@@ -25,7 +25,7 @@ import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, inne
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -400,7 +400,9 @@ export type Commit = { lid: CommitCase[]; kid: CommitCase[] };
  *  tests, whether it has a test only the run decides, whether its steps can match nothing / fail
  *  clean, and the kinds at which it has no commit form (an interpolated template arm). */
 export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; cut?: boolean };
-type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[] };
+// slashLits: the slash literals (slashFormsOf; none: []). A token carrying one is a slash whose form its
+// reader demands, so no commit act decides it: the frame does, where each candidate reads it itself.
+type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[]; slashLits: readonly string[] };
 /** The frame's Dispatch once a Commit decides some keys: a `lid` / `kid` group whose every token the
  *  commit switch returns at (it fails there, or commits with no `unless`) is never reached by the
  *  frame, so it is dropped (and `ranked` recomputed over the candidates left). Where the switch
@@ -451,6 +453,9 @@ export function commitOf(cands: CommitCand[], P: CommitTables): Commit | undefin
   const actAt = (cs: Cls[]): CommitAct | null | 'frame' => {
     const V = cands.map((_, j) => j).filter((j) => cs.some((c) => viable(j, c)));
     if (V.length === 0) return null;
+    // (a slash literal: its candidates read the token in the form each demands; a commit act would take
+    // it as the guessed form, as the first-token test it skips would)
+    if (cs.some((c) => c.lit !== null && P.slashLits.includes(c.lit))) return 'frame';
     if (V.some((j) => cs.some((c) => viable(j, c) && cands[j]!.frameAt?.includes(c.kind)))) return 'frame';
     const sure = V.filter((j) => cs.every((c) => certain(j, c)));
     if (sure.length > 1) return 'frame';
@@ -973,6 +978,9 @@ export type ParserIR = {
    *  token's `expected …` diagnostic names (total parsing); a token without one is named by its name. */
   tokenLabels: Record<string, string>;
   regexCtx: RegexCtx | null;   // null unless the grammar has a regex token with context
+  /** The slash forms (grammar-analysis.ts slashFormsOf: the regex token and the punctuation literals
+   *  that begin as it does): a token of one is read in the form its reader demands; absent: none. */
+  slash?: SlashForms;
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
   container: ContainerPlan | null;  // null unless the grammar has a markup container arm (optional end tags)
@@ -1177,7 +1185,168 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
 export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }): ParserIR {
-  return buildIR(grammar, facts);
+  const ir = buildIR(grammar, facts);
+  const slash = slashFormsOf(grammar);
+  if (slash !== null) slashCheck(ir, slash);
+  return ir;
+}
+// ── SLASH FORMS: what makes the parser's reading of a slash one answer in every engine ──
+// Every engine re-lexes a slash in the form its reader demands (grammar-analysis.ts slashFormsOf:
+// the regex token, `/`, `/=`; tsc's reScanSlashToken). Where two candidates of one longest match
+// read a slash in two forms, the one tried second fails the parse at it (a conflict), so the
+// engines agree only where they try the same candidates in the same order at a slash and read
+// nothing else of its form. These facts of the plan make that so; a grammar that breaks one is
+// refused here (slashCheck), by name:
+// (1) No token-set test reads a slash's form: every set of ParserIR.tokenSets and every predictive
+//     switch's keys holds every slash form or none (buildIR's closedSet makes the FIRST-like sets
+//     so; a set the grammar writes itself, a `not` over one slash form, reads that form and has no
+//     place in a test).
+// (2) No recognize form reaches a read of a slash form: a recognize rule, a lookahead body and a
+//     pick frame keep no node, and a conflict is found through the nodes the building parse keeps.
+//     A read is a literal step of a slash literal (a delimiter too), a step of the regex token, or a
+//     call of a Pratt rule that reads one (its NUD takes the regex token or a slash prefix operator,
+//     its LED loop a slash operator or postfix, a template hole's rule reads one, or an arm does).
+// (3), (4) Every reader of a slash demands its form: only a Pratt rule's NUD and LED read one, each
+//     where slashDemands puts the demand.
+// (5) No candidate tests the token after a possible slash (a SECOND set, a pair).
+// With them, an engine that keeps a demand the reference undid (a committed arm's, a failed
+// sub-attempt's) reads the same forms and reaches the same verdicts: the last demand at an offset
+// decides, every read demands anew, and no test reads a form it did not demand.
+// Which rules and lookaheads reach a read of a slash form (a least fixed point over the calls): a
+// literal, separator or token step of one, or a Pratt rule whose NUD takes the regex token or a slash
+// prefix operator, whose LED loop a slash operator or postfix, or whose template holes run a reader.
+// A rule outside it parses no slash, and neither does a candidate (`arm`: an rd rule's alternative, a
+// Pratt rule's NUD arm) whose steps reach none: it demands nothing (no trail hooks).
+export function slashReaders(ir: ParserIR, slash: SlashForms): { rules: Set<string>; looks: boolean[]; reads: (st: Step) => boolean; arm: (r: RdRule | PrattRule, i: number) => boolean } {
+  const isLit = (v: string): boolean => slash.lits.includes(v);
+  const ruleReads = new Set<string>(), lookReads = new Array<boolean>(ir.lookaheads.length).fill(false);
+  const reads = (st: Step): boolean => (st.t === 'lit' && isLit(st.value)) || (st.t === 'altlit' && st.opts.some((o) => isLit(o.value))) || (st.t === 'sep' && isLit(st.delim))
+    || (st.t === 'tok' && (st.name === slash.regex || (st.hole !== undefined && ruleReads.has(st.hole))))
+    || ((st.t === 'rule' || st.t === 'ruleBp') && ruleReads.has(st.name)) || (st.t === 'look' && lookReads[st.id]!)
+    || (st.t === 'cut' && reads(st.test)) || stepKids(st).some(reads);
+  const prattReads = (r: PrattRule): boolean => r.nudToks.includes(slash.regex) || r.postfixToks.includes(slash.regex)
+    || r.prefix.some((p) => isLit(p.op)) || r.binary.some((b) => isLit(b.op)) || r.postfix.some((p) => isLit(p.op))
+    || [r.nudTplHole, r.postfixTplHole].some((h) => h !== undefined && ruleReads.has(h));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of ir.rules) {
+      if (ruleReads.has(r.name)) continue;
+      if ((r.kind === 'pratt' && prattReads(r)) || ruleBodies(r).some((b) => b.some(reads))) { ruleReads.add(r.name); changed = true; }
+    }
+    ir.lookaheads.forEach((b, id) => { if (!lookReads[id] && b.some(reads)) { lookReads[id] = true; changed = true; } });
+  }
+  const arm = (r: RdRule | PrattRule, i: number): boolean => {
+    if (!ruleReads.has(r.name)) return false;
+    if (r.kind === 'rd') return r.alts[i]!.some(reads);
+    const a = r.nudOrder[i]!;
+    switch (a.kind) {
+      case 'tok': return r.nudTplHole !== undefined && ruleReads.has(r.nudTplHole);
+      case 'bracket': return r.nudBrackets[a.index]!.steps.some(reads);
+      case 'seq': return r.nudSeqs[a.index]!.some(reads);
+      case 'capped': return r.nudCapped[a.index]!.steps.some(reads);
+      case 'prefix': return true;
+    }
+  };
+  return { rules: ruleReads, looks: lookReads, reads, arm };
+}
+// Where a Pratt rule DEMANDS a slash's form, in every engine (the trail's demand sites,
+// src/ir/trail.algo.ts): its NUD at a slash literal where the regex token is a NUD leaf (the regex),
+// its LED loop at the regex token where a binary operator is a slash literal (division). slashCheck's
+// (4) refuses every other read of a slash form, so every reader of a slash demands its form.
+export const slashDemands = (r: PrattRule, slash: SlashForms): { nud: boolean; led: boolean } =>
+  ({ nud: r.nudToks.includes(slash.regex), led: r.binary.some((b) => slash.lits.includes(b.op)) });
+export function slashCheck(ir: ParserIR, slash: SlashForms): void {
+  const isLit = (v: string): boolean => slash.lits.includes(v);
+  const forms = (m: TokenSet): string[] => [...m.toks.filter((k) => k === slash.regex), ...m.lits.filter(isLit)];
+  const partial = (m: TokenSet): boolean => { const n = forms(m).length; return n > 0 && n < slash.lits.length + 1; };
+  const show = (m: TokenSet): string => `{${[...m.lits, ...m.toks].join(' ')}}`;
+  // (1) the sets, each named by a rule that tests it
+  const users = new Map<number, string>();
+  const use = (id: number | undefined, who: string) => { if (id !== undefined && !users.has(id)) users.set(id, who); };
+  const useGuard = (g: Guard, who: string) => { if (g === null) return; use(g.first?.id, who); use(g.second?.id, who); g.lead.forEach((l) => use(l.set, who)); g.pairs?.forEach((x) => { use(x.when.id, who); use(x.second.id, who); }); };
+  const useSteps = (steps: readonly Step[], who: string) => steps.forEach(function walk(st: Step) {
+    if (st.t === 'ahead' || st.t === 'aheadCtx' || st.t === 'follow') use(st.set, who);
+    if ((st.t === 'star' || st.t === 'opt' || st.t === 'sep') && st.guard !== undefined) use(st.guard, who);
+    if (st.t === 'cut') walk(st.test);
+    stepKids(st).forEach(walk);
+  });
+  for (const r of ir.rules) {
+    if (r.kind === 'rd') r.altGuard.forEach((g, i) => useGuard(g, `rule ${r.name} alternative ${r.altNames[i]}`));
+    else { r.nudSeqGuard.forEach((g) => useGuard(g, `rule ${r.name}`)); r.nudCappedGuard.forEach((g) => useGuard(g, `rule ${r.name}`)); }
+    ruleBodies(r).forEach((b) => useSteps(b, `rule ${r.name}`));
+  }
+  ir.lookaheads.forEach((b, id) => useSteps(b, `lookahead #${id}`));
+  ir.tokenSets.forEach((m, id) => {
+    if (partial(m)) throw new Error(`slash forms: token set #${id} ${show(m)} holds ${forms(m).join(' ')} but not every slash form (${[slash.regex, ...slash.lits].join(' ')}): a test of it reads which form the lexer guessed (${users.get(id) ?? 'no rule names it'})`);
+  });
+  const sigs = (fs: readonly FirstSig[] | undefined, who: string) => fs?.forEach((f) => { if (f !== null && partial(f)) throw new Error(`slash forms: ${who} switches on ${show(f)}, which holds ${forms(f).join(' ')} but not every slash form`); });
+  for (const r of ir.rules) {
+    if (r.kind === 'rd' && r.predictive) sigs(r.altFirst, `rule ${r.name}`);
+    for (const b of ruleBodies(r)) b.forEach(function walk(st: Step) { if (st.t === 'alt' && st.predictive) sigs(st.firsts, `a choice in rule ${r.name}`); stepKids(st).forEach(walk); });
+  }
+  // (1) also keeps a token's candidates one list whatever its form: a Dispatch keys a group on one
+  // literal or token only, and a key that holds a slash form holds them all. A commit point's arm is
+  // tried first at its keys and ends the list when it commits: keyed on a slash form, the candidates
+  // a slash reaches would depend on the form the lexer guessed.
+  for (const r of ir.rules) {
+    for (const sec of (r.kind === 'rd' ? r.altDispatch : r.nudDispatch).sections) {
+      const g = sec.by === 'rest' ? undefined : sec.groups.find((x) => x.key === slash.regex || isLit(x.key));
+      if (g) throw new Error(`slash forms: rule ${r.name} reaches candidates ${g.arms.join(' ')} by the ${sec.by} ${g.key} alone, not by every slash form`);
+    }
+    if (r.kind === 'pratt') for (const c of r.nudCut ?? []) {
+      const k = c.keys?.find(isLit);
+      if (k !== undefined) throw new Error(`slash forms: rule ${r.name}'s commit point (arm ${r.nudNames[c.arm]}) is keyed on ${k}: it is tried first, and ends the candidates, at one slash form only`);
+    }
+  }
+  // (2) which rules and lookaheads reach a read (a least fixed point over the calls)
+  const byName = new Map(ir.rules.map((r) => [r.name, r] as const));
+  const { rules: ruleReads, looks: lookReads, reads } = slashReaders(ir, slash);
+  // (3) the parser demands a slash's form only where a Pratt rule reads one: its NUD at a slash (the
+  // regex token is a NUD leaf) and its LED loop at the regex token (a slash operator). A literal, a
+  // separator or a token step of a slash form would read it as the lexer guessed.
+  const direct = (st: Step): boolean => (st.t === 'lit' && isLit(st.value)) || (st.t === 'altlit' && st.opts.some((o) => isLit(o.value))) || (st.t === 'sep' && isLit(st.delim)) || (st.t === 'tok' && st.name === slash.regex);
+  const directIn = (steps: readonly Step[]): boolean => steps.some(function walk(st: Step): boolean { return direct(st) || (st.t === 'cut' && walk(st.test)) || stepKids(st).some(walk); });
+  for (const r of ir.rules) if (ruleBodies(r).some(directIn)) throw new Error(`slash forms: rule ${r.name} reads a slash form in a step (a literal, separator or token of ${[slash.regex, ...slash.lits].join(' ')}): the parser demands a slash's form only in a Pratt rule's NUD and LED`);
+  ir.lookaheads.forEach((b, id) => { if (directIn(b)) throw new Error(`slash forms: lookahead #${id} reads a slash form in a step`); });
+  const why = (steps: readonly Step[]): string => {
+    const found: string[] = [];
+    steps.forEach(function walk(st: Step) {
+      if (found.length) return;
+      if ((st.t === 'rule' || st.t === 'ruleBp') && ruleReads.has(st.name)) found.push(`it calls ${st.name}`);
+      else if (st.t === 'look' && lookReads[st.id]) found.push(`it runs lookahead #${st.id}`);
+      else if (st.t === 'tok' && st.hole !== undefined && ruleReads.has(st.hole)) found.push(`its template's holes run ${st.hole}`);
+      else if (reads(st) && stepKids(st).length === 0) found.push(`it reads ${st.t === 'tok' ? st.name : st.t === 'sep' ? st.delim : st.t === 'lit' ? st.value : 'a slash literal'}`);
+      else stepKids(st).forEach(walk);
+    });
+    return found[0] ?? 'it reads one';
+  };
+  for (const name of ir.forms.recognizeRules) if (ruleReads.has(name)) throw new Error(`slash forms: rule ${name} is parsed in recognize form and reaches a read of a slash form (${why(ruleBodies(byName.get(name)!).flat())}): a demand there could not be checked against the candidates competing for the slash`);
+  ir.lookaheads.forEach((b, id) => { if (lookReads[id]) throw new Error(`slash forms: lookahead #${id} reaches a read of a slash form (${why(b)}): a demand there could not be checked against the candidates competing for the slash`); });
+  for (const r of ir.rules) if (r.kind === 'rd' && r.pick && r.alts.some((alt) => alt.some(reads))) throw new Error(`slash forms: rule ${r.name} recognizes its candidates before it builds one (a pick), and a candidate reaches a read of a slash form (${why(r.alts.flat())})`);
+  // (4) every reader of a slash demands its form. (3) leaves the Pratt rules' NUD and LED; a NUD
+  // arm keyed on a slash form alone (a slash prefix operator, a bracket led by one) is refused by
+  // (1)'s dispatch keys, an LED bracket's leading literal is a step of (3). What is left is the LED
+  // loop's operators and tokens, where a slash is read only at slashDemands' binary operators: a
+  // slash postfix operator, or the regex token as a postfix token, would read the lexer's guess.
+  for (const r of ir.rules) {
+    if (r.kind !== 'pratt') continue;
+    const at = [...r.postfix.filter((p) => isLit(p.op)).map((p) => `the postfix operator ${p.op}`), ...(r.postfixToks.includes(slash.regex) ? [`the postfix token ${slash.regex}`] : [])];
+    if (at.length) throw new Error(`slash forms: rule ${r.name}'s LED loop reads a slash form at ${at.join(', ')}, where no engine demands one (slashDemands: a slash binary operator)`);
+  }
+  // (5) no candidate tests the token after a slash: which token follows a slash depends on its form
+  // (a regex runs to its closing slash), and the test runs before any reader demands one. So no
+  // SECOND set and no pair is tested where the first token may be a slash (the interpreter skips the
+  // test there: slashLead; a printed engine has none to skip).
+  const mayLead = (m: TokenSet | null): boolean => m === null || forms(m).length > 0;
+  const second = (g: Guard, who: string) => {
+    if (g === null) return;
+    if (g.second !== null && mayLead(g.first)) throw new Error(`slash forms: ${who} tests the token after its first (${show(g.second)}), and its first may be a slash`);
+    for (const x of g.pairs ?? []) if (mayLead(x.when)) throw new Error(`slash forms: ${who} tests the token after ${show(x.when)}, which holds a slash`);
+  };
+  for (const r of ir.rules) {
+    if (r.kind === 'rd') r.altGuard.forEach((g, i) => second(g, `rule ${r.name} alternative ${r.altNames[i]}`));
+    else [...r.nudSeqGuard, ...r.nudCappedGuard].forEach((g) => second(g, `rule ${r.name}`));
+  }
 }
 /**
  * calleeFirstGuards: whether a star / opt / sep body that is one rd rule's call, with no FIRST of
@@ -1540,6 +1709,18 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       default: return null;
     }
   };
+  // SLASH FORMS (grammar-analysis.ts slashFormsOf): a slash is ONE token the parser reads in the form
+  // its reader demands (the regex token, `/`, `/=`; every engine re-lexes it so). A set a candidate's
+  // admission is tested with (a FIRST, a SECOND, a follow set, a predictive switch's keys) holds every
+  // slash form or none (closedSet, where the set is made), so no such test reads which form the lexer
+  // guessed. The grammar's own one-token tests (`ahead`, from a `not`) are its reads, checked
+  // (slashCheck), not closed.
+  const slash = slashFormsOf(grammar);
+  const closedSet = (m: TokenSet): TokenSet => {
+    if (slash === null) return m;
+    const syms = closeSlash([...m.lits, ...m.toks.map((k) => KIND + k)], slash, (k) => KIND + k, (l) => l);
+    return syms.length === m.lits.length + m.toks.length ? m : { lits: syms.filter((x) => !x.startsWith(KIND)), toks: syms.filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
+  };
   const tokenSets: TokenSet[] = [];
   const tokenSetIds = new Map<string, number>();
   const tokenSetOf = (m: TokenSet): number => {
@@ -1707,7 +1888,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       if (tokenNames.has(k)) { toks.push(k); if (templateTokens.has(k)) toks.push('$templateHead'); }   // an interpolated template opens with its head
       else lits.push(gtComps.includes(k) ? k[0]! : k);                                                   // a composed operator begins at its lead's token ('>' or '<')
     }
-    return { lits, toks };
+    return closedSet({ lits, toks });
   };
   const guardSet = (m: TokenSet): GuardSet => { const id = tokenSetOf(m); return { id, ...tokenSets[id]! }; };
   // earlier: the candidates declared before `e` in its list, tried wherever they can match.
@@ -1910,9 +2091,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     if (steps.length === 0) return null;
     const s = steps[0];
     switch (s.t) {
-      case 'lit': return { lits: [gtComps.includes(s.value) ? s.value[0]! : s.value], toks: [] };   // a composed operator begins at its lead's token
-      case 'tok': return { lits: [], toks: templateTokens.has(s.name) ? [s.name, '$templateHead'] : [s.name] };   // an interpolated template opens with its head
-      case 'altlit': return { lits: s.opts.map((o) => o.value), toks: [] };
+      case 'lit': return closedSet({ lits: [gtComps.includes(s.value) ? s.value[0]! : s.value], toks: [] });   // a composed operator begins at its lead's token
+      case 'tok': return closedSet({ lits: [], toks: templateTokens.has(s.name) ? [s.name, '$templateHead'] : [s.name] });   // an interpolated template opens with its head
+      case 'altlit': return closedSet({ lits: s.opts.map((o) => o.value), toks: [] });
       case 'rule': case 'ruleBp': { const f = ruleLead.get(s.name); return f === undefined ? null : f; }
       case 'alt': {
         const lits = new Set<string>(); const toks = new Set<string>();
@@ -1962,7 +2143,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // It is emitted only where it can refuse a token the list is actually tried at: one that begins
   // another candidate of the same list. A refusal no such token reaches would be a test with
   // nothing to refute.
-  const concrete = concreteFirst(grammar, a, { kindsOf: (l) => [...kindsOf(l)], gtComps });
+  const concrete = concreteFirst(grammar, a, { kindsOf: (l) => [...kindsOf(l)], gtComps, slash });
   {
     const kinds = [...tokens.map((t) => t.name), ...(tpl ? ['$templateHead', '$templateMiddle', '$templateTail'] : [])];
     const grammarLits = concrete.literals.filter((l) => !gtComps.includes(l));
@@ -2223,7 +2404,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
     };
     const nullableList = (steps: Step[]): boolean => steps.every(nullableStep);
-    const P = { kinds, puncts, kindsOf, tokenSets, ctxWords };
+    const P = { kinds, puncts, kindsOf, tokenSets, ctxWords, slashLits: slash?.lits ?? [] };
     for (const r of rules) {
       if (r.kind === 'rd') {
         if (r.predictive || r.alts.length < 2) continue;
@@ -2240,13 +2421,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
             case 'tok': {
               const k = r.nudToks[n.index]!;
               const tplArm = r.nudTplHole !== undefined && tpl !== null && k === tpl.token;
-              return { first: { lits: [], toks: tplArm ? [k, '$templateHead'] : [k] }, lead: [], runtime: false, nullable: false, clean: true, ...(tplArm ? { frameAt: ['$templateHead'] } : {}) };
+              return { first: closedSet({ lits: [], toks: tplArm ? [k, '$templateHead'] : [k] }), lead: [], runtime: false, nullable: false, clean: true, ...(tplArm ? { frameAt: ['$templateHead'] } : {}) };
             }
-            case 'bracket': { const b = r.nudBrackets[n.index]!; return { first: { lits: [b.first], toks: [] }, lead: [], runtime: false, nullable: nullableList(b.steps), clean: listFailsClean(b.steps) }; }
+            case 'bracket': { const b = r.nudBrackets[n.index]!; return { first: closedSet({ lits: [b.first], toks: [] }), lead: [], runtime: false, nullable: nullableList(b.steps), clean: listFailsClean(b.steps) }; }
             case 'seq': { const g = r.nudSeqGuard[n.index]!; const st = guardedSteps(g, r.nudSeqs[n.index]!); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: n.capBp !== undefined || (g !== null && g.second !== null), nullable: nullableList(st), clean: listFailsClean(st) }; }
             case 'capped': { const g = r.nudCappedGuard[n.index]!; const st = guardedSteps(g, r.nudCapped[n.index]!.steps); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: true, nullable: nullableList(st), clean: listFailsClean(st) }; }
             // (a level cap is tested where the arm runs, committed or not: refused, nothing else at its key admits the token)
-            case 'prefix': return { first: { lits: ops, toks: [] }, lead: [], runtime: false, nullable: false, clean: false };
+            case 'prefix': return { first: closedSet({ lits: ops, toks: [] }), lead: [], runtime: false, nullable: false, clean: false };
           }
         };
         const c = commitOf(r.nudOrder.map((n, j): CommitCand => ({ ...nudCand(n), ...(cutArms.has(j) ? { cut: true } : {}) })), P);
@@ -2256,7 +2437,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   }
 
   planBracketChecks(rules, {
-    kindsOf, gtComps, tokenSetOf, nullable: (n) => a.nullableRules.has(n),
+    kindsOf, gtComps, tokenSetOf, closedSet, nullable: (n) => a.nullableRules.has(n),
     first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
   });
   rules.forEach((r) => { if (r.kind === 'pratt') cutsFirst(r, kindsOf); });
@@ -2287,7 +2468,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   }
   // The goals: each one's context word and goal word, the two parts of the word its equations make.
   const goals = goalWords(grammar);
-  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
+  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -2313,6 +2494,7 @@ type Profile = { net: number; min: number } | null;
 type BracketFacts = {
   kindsOf: (l: string) => ReadonlySet<string>; gtComps: readonly string[]; tokenSetOf: (m: TokenSet) => number;
   nullable: (rule: string) => boolean; first: (rule: string) => ReadonlySet<string> | null;   // concreteFirst's FIRST of a rule (null: not a grammar rule)
+  closedSet: (m: TokenSet) => TokenSet;   // a FIRST-like set closed over the slash forms (buildIR closedSet)
 };
 function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
   const contents = new Map<string, (steps: Step[]) => boolean>();   // per open literal: whether a step list is closed
@@ -2428,7 +2610,7 @@ function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
         const closed = contents.get(pair[0])!;
         const j = steps.findIndex((x, i) => i > k && x.t === 'lit' && x.value === pair[1] && closed(steps.slice(k + 1, i)));
         const f = j > k ? listFirst(steps.slice(j + 1)) : null;
-        if (f !== null && !f.empty && f.lits.size > 0) out.push({ t: 'follow', open: pair[0], close: pair[1], set: P.tokenSetOf({ lits: [...f.lits], toks: [] }) });
+        if (f !== null && !f.empty && f.lits.size > 0) out.push({ t: 'follow', open: pair[0], close: pair[1], set: P.tokenSetOf(P.closedSet({ lits: [...f.lits], toks: [] })) });
       }
       out.push(s);
     });
@@ -3266,7 +3448,7 @@ export const prefixCapTest = (r: PrattRule, minBp: string, pbp: string): string 
   const caps = [...new Set(r.prefix.flatMap((p) => (p.cap === undefined ? [] : [p.cap])))].sort((x, y) => x - y);
   return caps.map((c) => (r.prefix.every((p) => p.rbp < c) ? `${minBp} < ${c}` : `(${minBp} < ${c} || ${pbp} >= ${c})`)).join(' && ');
 };
-const nudTakesBp = (r: PrattRule): boolean => r.nudOrder.some((a) => a.kind === 'capped' || (a.kind === 'seq' && a.capBp !== undefined)) || r.prefix.some((p) => p.cap !== undefined);
+export const nudTakesBp = (r: PrattRule): boolean => r.nudOrder.some((a) => a.kind === 'capped' || (a.kind === 'seq' && a.capBp !== undefined)) || r.prefix.some((p) => p.cap !== undefined);
 // Whether `bp` takes the binding power: something reads it (nud, a prefix or binary or postfix
 // operator, a precedence-gated led, a re-bind) or a step calls the rule at one. A rule without
 // is called at none, natively or by the recovery's interpreter (recovery-family.ts nativeCases).
@@ -3452,6 +3634,10 @@ export const hasFollowSteps = (ir: ParserIR): boolean => {
 export const hasBoundedArms = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudBracketClose.some((c) => c !== null));
 // The bracket matches' cells (cursor.algo.ts bmAt): kept by every target where a scan of the check runs.
 export const hasBracketCells = (ir: ParserIR): boolean => hasFollowSteps(ir) || hasBoundedArms(ir);
+// Whether the bracket checks ask the stream's slash tokens (cursor.algo.ts slashIn): a grammar with
+// slash forms that has a bracket check. Its lexer records them (each target's slash literals' lines and
+// regex scan), and each engine entry that sets the token list sets their list.
+export const hasSlashSkips = (ir: ParserIR): boolean => ir.slash !== undefined && hasBracketCells(ir);
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
@@ -4860,7 +5046,12 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // suffixes [REC_S_LONGEST n list*] (inside the container's REC_S_MK when P ends in one), as
 // shareCond prints it; the interpreter takes it where its frame is strict (recovery-family.ts riRdIn).
 // sites: the trailer cell of the candidate memo's sites per rule (candMemoSites), or -1 where there is none.
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number };
+// slash: the trailer cell of the trail's hooks (trail.algo.ts) where the grammar has slash forms and the
+// target prints the trail (`trail`), else -1: [regex kid, nLits, lid*, then per rule id -1 (it reaches no
+// read of a slash form: slashReaders) or a reference to [nud, led, then per candidate in the interpreter's
+// order (sites'): 1 where the native candidate carries the hooks (slashReaders' arm)]]; nud 1: its NUD
+// demands the regex token at a slash literal, led 1: its LED loop demands division at the regex token.
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number; slash: number };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:
@@ -4885,7 +5076,7 @@ export const RESERVED_RULES = ['$error', '$missing'] as const;
 export const reservedRuleIds = (ar: ArenaIdPlan): [number, number] => [ar.ruleNames.length, ar.ruleNames.length + 1];
 // The id plan of a module emitted with the option: the reserved names after the grammar's.
 export const withReservedRules = (ar: ArenaIdPlan): ArenaIdPlan => ({ ...ar, ruleNames: [...ar.ruleNames, ...RESERVED_RULES] });
-export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): RecoveryTables {
+export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, trail = false): RecoveryTables {
   // Declared target contexts are not in the recovery encoding yet (the interpreter would ignore
   // their checks and accept what the parser rejects): refused by name.
   if (ir.assignTargets) throw new Error(`portable recovery: grammar ${ir.grammarName} declares target contexts (Grammar.assignTargets), which total parsing does not encode yet`);
@@ -5131,7 +5322,21 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     if (xs.some((x) => x !== null)) siteOf[rid(r.name)] = ref(emit(xs.map((x) => x ?? -1)));
   }
   const sites = siteOf.some((c) => c !== -1) ? [ref(emit(siteOf))] : [];
+  // The trail's hooks (RecoveryTables.slash), in the same order as the sites.
+  const slash: Cell[] = [];
+  if (trail && ir.slash) {
+    const sf = ir.slash, sr = slashReaders(ir, sf);
+    const slOf: Cell[] = Array.from({ length: n }, () => -1);
+    for (const r of ir.rules) {
+      if (!sr.rules.has(r.name)) continue;
+      const bounded = (a: NudRef): boolean => r.kind === 'pratt' && a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
+      const order = r.kind === 'rd' ? r.alts.map((_, i) => i) : [...r.nudOrder.keys()].sort((x, y) => Number(bounded(r.nudOrder[x]!)) - Number(bounded(r.nudOrder[y]!)) || x - y);
+      const nud = r.kind === 'pratt' && r.nudToks.includes(sf.regex), led = r.kind === 'pratt' && r.binary.some((b) => sf.lits.includes(b.op));
+      slOf[rid(r.name)] = ref(emit([nud ? 1 : 0, led ? 1 : 0, ...order.map((i) => (sr.arm(r, i) ? 1 : 0))]));
+    }
+    slash.push(ref(emit([kidOf(ids, sf.regex), sf.lits.length, ...sf.lits.map((l) => lidOf(ids, l)), ...slOf])));
+  }
   const head = [errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex];
-  data[2 + n] = emit([...head, ...shares, ...sites]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, sites: sites.length ? head.length + shares.length : -1 };
+  data[2 + n] = emit([...head, ...shares, ...sites, ...slash]);
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, sites: sites.length ? head.length + shares.length : -1, slash: slash.length ? head.length + shares.length + sites.length : -1 };
 }

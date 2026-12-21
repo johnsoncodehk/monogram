@@ -219,7 +219,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Regex>: one token: committed to regex (#10)
   - <PrivateField>: one token: committed to privateField (#25)
   - two tokens (SECOND): jSXElement (#0) only before '>'|Ident; asyncArrow (#18) only before '('|'<'; arrow (#19) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#20) only before Ident; arrowIdentifier (#21) only before '=>'
-  - longest match: a candidate frame (a mark per new best) at `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over jSXElement (#0), ident (#6), template (#9), prefixOp (#11), newDotTarget (#12), construct (#13) and 14 more
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over jSXElement (#0), ident (#6), template (#9), prefixOp (#11), newDotTarget (#12), construct (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
   - `<`: by attempt, in order: led_lt, led_lt2 then the binary operator (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(alt(SpreadElement \| Expr), ',')`)
@@ -516,7 +516,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>: one token: committed to template (#16)
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail> and 1 more: no candidate, the list fails
   - <Regex>: one token: committed to regex (#11)
-  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#13), new_ (#15), template (#16), function_ (#19), generator (#20) and 2 more
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#13), new_ (#15), template (#16), function_ (#19), generator (#20) and 2 more
 - NewTarget LED (3 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' …))`)
@@ -561,7 +561,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `(`, `[`, `{`: one token: committed to newTarget (#0)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 2 more: one token: committed to newTarget (#0)
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail> and 1 more: no candidate, the list fails
-  - longest match: a candidate frame (a mark per new best) at `class`, over newTarget (#0), class_ (#1)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `class`, over newTarget (#0), class_ (#1)
 - ClassHeritage LED (5 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
@@ -621,7 +621,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Decorator>: one token: committed to decl (#17)
   - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#16) at `await` only before 'using'; using (#16) at `using` only before '['|'{'|Ident; decl (#17) at `abstract`, `accessor`, `override`, `private` and 3 more only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20; decl (#17) at `async` only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…16; decl (#17) at `const` only before 'enum'; decl (#17) at `import` only before '*'|'defer'|'type'|'{'|Ident|String; decl (#17) at `interface`, `namespace`, `type` only before Ident; decl (#17) at `module` only before Ident|String; decl (#17) at `static` only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; if_ (#2) only before '('; for_ (#3) only before '('|'await'; while_ (#4) only before '('; switch_ (#6) only before '('; try_ (#11) only before '{'; labelled (#12) only before ':'; with_ (#15) only before '('; using (#16) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at `declare`, the keys above where an `unless` candidate admits the token, over variable (#1), labelled (#12), using (#16), decl (#17), expr (#18)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `declare`, the keys above where an `unless` candidate admits the token, over variable (#1), labelled (#12), using (#16), decl (#17), expr (#18)
 - one token, no mark: 1 star, 1 opt
 - Stmt / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Stmt / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
@@ -777,7 +777,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `let`, `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `<`, `@` and 3 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
+  - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `/`, `/=` and 5 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
 - ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`
 - ForHead / declaration: `alt(many((',' ForBinding)) ';' opt(Expr many((… …))) ';…`: by attempt; takes a mark: branch 0: it can fail after `many((',' ForBinding))`; branch 1: it can fail after `'in'`; branch 2: it can fail after `'of'`
 - ForHead / declaration: `many((',' ForBinding))`: one token; takes a mark: it can fail after `','`
@@ -813,7 +813,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over declaration (#0), of (#1)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, the keys above where an `unless` candidate admits the token, over declaration (#0), of (#1)
 - ForAwaitHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt('of' Expr) \| !…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`
 - ForAwaitHead / declaration: `alt('of' Expr)`: one token; takes a mark: branch 0: it can fail after `'of'`
 - ForAwaitHead / declaration: `alt('using' \| 'await' sameLine 'using')`: one token; takes a mark: branch 1: it can fail after `'await'`

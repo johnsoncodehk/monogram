@@ -6,8 +6,9 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, FORM_SKIP, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { emitTrailFamily } from '../ir/trail-family.ts';
+import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, slashDemands, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, FORM_SKIP, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -76,6 +77,9 @@ const commitTs = (conds: string[], body: string, fail: string, returns = false) 
 // `ranked` candidate — ties it and was declared earlier. `bi` (the best one's index) is kept only
 // in a list that has ranked candidates.
 const beatsTs = (d: Dispatch, pos: string, i: number) => d.ranked.includes(i) ? `(${pos} > bestPos || ${pos} === bestPos && ${i} < bi)` : `${pos} > bestPos`;
+// A candidate of a rule that reads a slash (SLASH_RULES): its mark taken at its start (_mk), its
+// comparison settles it first (_bt: trail.algo.ts won) and its end undoes it unless taken (_bk: ended).
+const btTs = (d: Dispatch, i: number) => (d.ranked.includes(i) ? `_btr(bestPos, pos === bestPos && ${i} < bi)` : '_bt(bestPos)');
 const markTs = (d: Dispatch, i: number) => (d.marked.includes(i) ? ` bi = ${i};` : '');
 const biTs = (d: Dispatch) => (d.ranked.length ? ', bi = -1' : '');
 // How a step is printed: 'w' builds through the builder (onto the engine's child stack, see
@@ -106,11 +110,11 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 const cfmOnTs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
 const memoCondTs = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && cfmEnd(${site}, ${start}, ml, ${cond})`);
 const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ml = cfmIn(${site});`);
-const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string, site: number | null = null) => m === 'r'
+const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string, site: number | null = null, sl = false) => m === 'r'
   ? `{ if (${cond} && pos > bestPos) bestPos = pos; back(save); }`
   : m === 's'
-  ? `{ const c = _n, tn = _tn; if (${cond} && ${beatsTs(d, 'pos', i)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } back(save); }`
-  : `{ const c = _n;${memoOpenTs(site)} if (${memoCondTs(site, cond, 'save')} && ${beatsTs(d, 'pos', i)}) { ${win} } else _n = c; back(save); }`;
+  ? `{ const c = ${sl ? '_mk()' : '_n'}, tn = _tn; if (${cond} && ${sl ? btTs(d, i) : beatsTs(d, 'pos', i)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } ${sl ? '_bk' : 'back'}(save); }`
+  : `{ const c = ${sl ? '_mk()' : '_n'};${memoOpenTs(site)} if (${memoCondTs(site, cond, 'save')} && ${sl ? btTs(d, i) : beatsTs(d, 'pos', i)}) { ${win} } else _n = c; ${sl ? '_bk' : 'back'}(save); }`;
 
 /** Emit kid/lid lookup tables into generated lexer source. */
 // indent: the grammar's Tok carries `fl` (an indent grammar's token flags beyond nl; mk_tok gives 0).
@@ -190,7 +194,22 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
-  return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
+  return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${slashRecTs(ir, t.name)}${push}pos = e; continue; } }`;
+}
+// The record of a slash token (cursor.algo.ts slAt): its index, where the grammar's bracket checks ask
+// them (hasSlashSkips) and the token is the regex token or a slash literal (ParserIR.slash). Not while a signature is
+// being decided: every token read ahead for it is dropped again at the rewind.
+const slashRecTs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `${ir.elements?.signature ? 'if (specTok < 0) ' : ''}sl?.push(toks.length); ` : '');
+// Whether token t is a slash token (the regex token or a slash literal).
+const slashToksTs = (ir: ParserIR, ids: LexIdPlan): string => [`t.kid === ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid === ${lidOf(ids, l)}`)].join(' || ');
+// A grammar whose lexer records its slash tokens: lexFrom takes the list (before toks; a relex window
+// passes none), and lexAll passes a new one, kept with the tokens it indexes (_sl, _slOf), which the engine reads (slAt, slLen).
+function slashLexTs(ir: ParserIR, text: string): string {
+  if (!hasSlashSkips(ir)) return text;
+  const from = /(function lexFrom\([^)]*)toks: Tok\[\], limit\?: number\)/;
+  const all = /(function lexAll\(src: string\): \[Tok\[\], LexErr \| null\] \{\n  const toks: Tok\[\] = \[\];\n)(  return \[toks, lexFrom\([^\n]*), toks\)\.err\];/;
+  if (!from.test(text) || !all.test(text)) throw new Error('ts: a lexer with slash forms needs lexFrom and a lexAll that calls it (slashLexTs)');
+  return `let _sl: number[] = [];\nlet _slOf: Tok[] | null = null;\n${text.replace(from, '$1sl: number[] | null, toks: Tok[], limit?: number)').replace(all, '$1  _sl = []; _slOf = toks;\n$2, _sl, toks).err];')}`;
 }
 
 // One token at a dispatch site: the shared scanner says where it ends; the lexer records it.
@@ -211,8 +230,9 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if (total) { e = -2 - e; err = { kind: 1, off: pos, end: e }; ${ext}${push}pos = e; continue; } ` : '';
   const escErr = identLike.has(name) ? ` if (e < -1) { ${escTotal}${tsFail('1', 'pos', '-2 - e')} }` : '';
-  const scan = `{ let e = ${shared.scanner(name)}(src, pos); if (e >= 0) { ${ext}${push}pos = e; continue; }${escErr} }`;
-  return rxTok !== undefined && name === rxTok ? `    if (!prevIsValue()) ${scan}` : `    ${scan}`;
+  const scan = `{ let e = ${shared.scanner(name)}(src, pos); if (e >= 0) { ${ext}${slashRecTs(ir, name)}${push}pos = e; continue; }${escErr} }`;
+  // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt).
+  return rxTok !== undefined && name === rxTok ? `    if (${ir.slash ? 'rxAt(pos, !prevIsValue())' : '!prevIsValue()'}) ${scan}` : `    ${scan}`;
 }
 
 function buildLexCandidates(
@@ -552,7 +572,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos + ${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
+    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const rxBitTables = rx ? `${tsFlagTable('_divT', lidFlagTable(ids, rx.divisionTexts))}
 ${tsFlagTable('_divK', kidFlagTable(ids, rx.divisionTypes))}
@@ -880,6 +900,9 @@ let REC_ROWS = false;
 let ENTRY_ITER = '';
 let ENTRY_RULE = '';
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
+// The rules that reach a read of a slash form (parser-ir.ts slashReaders): their candidates carry the trail's hooks.
+let SLASH_RULES: Set<string> = new Set();
+let SLASH_ARM: (r: RdRule | PrattRule, i: number) => boolean = () => false;
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
 // Re-parse on demand (shape-plan.ts Restart): a Pratt rule's spine attribute set around its
@@ -1110,7 +1133,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the rows of the best it beat (candTs).
     openBest: (d) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(d)}${tf ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
-    cand: (d, i, cond, site) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`, site),
+    cand: (d, i, cond, site) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`, site, SLASH_ARM(r, i)),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
     closeBest: w ? `  pos = bestPos;${tf ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
@@ -1162,6 +1185,13 @@ const capTs = (cap: NodeCap): string => (cap === 'arm' ? 'true' : cap === 'tail'
 const NUD_FAIL_TS = '{ return nudNone(); }';
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
   const d = r.nudDispatch;
+  // Slash forms (trail.algo.ts): a rule that reaches a read hooks its NUD candidates (candTs) and puts
+  // the log back when its NUD fails; one whose NUD takes the regex token demands it at a slash literal,
+  // one with a slash operator demands division at the regex token where its LED loop reads.
+  const sl = SLASH_RULES.has(r.name);
+  const dm = sl ? slashDemands(r, ir.slash!) : null;
+  const nudDemand = dm?.nud ? ir.slash!.lits.map((l) => `t.lid === ${lidOf(ids, l)}`).join(' || ') : null;
+  const ledDemand = dm?.led ? kidOf(ids, ir.slash!.regex) : null;
   // Each arm's form, the postfix and binary nodes' (parser-ir prattForms); lf masks the low bits.
   const F = prattForms(r, ir, ids), fm = (i: number) => armFormTs(F.nud[i]!, true);
   const lf = (f: string) => lowTs(ir, f);
@@ -1185,24 +1215,25 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
-    nudSeq: (i, cond, tail, cap, site) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap)), site),
+    nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = ${SLASH_ARM(r, i) ? '_mk()' : '_n'}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${SLASH_ARM(r, i) ? btTs(d, i) : beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; ${SLASH_ARM(r, i) ? '_bk' : 'back'}(save); }`,
+    nudSeq: (i, cond, tail, cap, site) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap)), site, SLASH_ARM(r, i)),
     // (first at its key: its slot c is the list's b, as a committed arm's; parser-ir.ts cutsFirst)
-    nudCut: (i, cond, tail, cap, site) => `{ const c = _n, pc = cutHit; cutHit = false;${memoOpenTs(site)} const ok = ${site === null ? cond : `ml >= 0 && cfmEndCut(${site}, save, ml, ${cond})`}; const h = cutHit; cutHit = pc;
-    if (h) { if (ok) { ${finRTs(r.name, `nud${i}`, 'c', 'save')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; } back(save); _n = b; return nudNone(); }
-    if (ok && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finR', fm(i), tail, capTs(cap))} } else _n = c; back(save); }`,
+    // (with the trail: the committed arm that matched is settled and kept, its mark popped: won(true, ..))
+    nudCut: (i, cond, tail, cap, site) => { const k = SLASH_ARM(r, i); return `{ const c = ${k ? '_mk()' : '_n'}, pc = cutHit; cutHit = false;${memoOpenTs(site)} const ok = ${site === null ? cond : `ml >= 0 && cfmEndCut(${site}, save, ml, ${cond})`}; const h = cutHit; cutHit = pc;
+    if (h) { if (ok) { ${k ? 'won(true, bestPos, _mks.pop()!); ' : ''}${finRTs(r.name, `nud${i}`, 'c', 'save')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; } ${k ? '_bk' : 'back'}(save); _n = b; return nudNone(); }
+    if (ok && ${k ? btTs(d, i) : beatsTs(d, 'pos', i)}) { ${won(i, 'finR', fm(i), tail, capTs(cap))} } else _n = c; ${k ? '_bk' : 'back'}(save); }`; },
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `  { const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined${preCapTs(r)}) {
-      const c = _n;
+      const c = ${sl ? '_mk()' : '_n'};
       leafSlotW('$operator', t);
       pos++;
       if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`))}) {
-        if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { back(save); _n = b; _capped = false; return false; }
-        if (${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', `${r.name}_PRE_FORM[t.lid]!`, true, 'false')} } else _n = c;
+        if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { ${sl ? '_bk' : 'back'}(save); _n = b; _capped = false; return false; }
+        if (${sl ? btTs(d, i) : beatsTs(d, 'pos', i)}) { ${won(i, 'finP', `${r.name}_PRE_FORM[t.lid]!`, true, 'false')} } else _n = c;
       } else _n = c;
-      back(save);
+      ${sl ? '_bk' : 'back'}(save);
     } }`,
     dispatch: dispatchTsL('t'),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node (the
@@ -1280,14 +1311,14 @@ function parse${r.name}W(): boolean {
   return ${r.name}_bpW(${bp ? '0' : ''});
 }`,
     bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bpW(${bp ? 'minBp: number' : ''}): boolean {
-  const b = _n;${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
-  if (!${r.name}_nudW(${nudBp ? 'minBp' : ''})) return false;
+  const b = _n${sl ? ', m = _lg.length' : ''};${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
+  if (!${r.name}_nudW(${nudBp ? 'minBp' : ''})) ${sl ? '{ if (_lg.length > m) undo(m); return false; }' : 'return false;'}
   let form = _form;
   if (_capped) return true;   // an assignment-level arrow admits no led${tail === 'none' ? '' : `
   ${tail === 'reassigned' ? 'let' : 'const'} tailClosed = _tail;`}
   ${label ? 'ledLoop: ' : ''}for (;;) {
     const t = peek();
-    if (t === null) break;${rsOf(r.name) ? '\n    if (pos === _stop) break;' : ''}`,
+    if (t === null) break;${rsOf(r.name) ? '\n    if (pos === _stop) break;' : ''}${ledDemand === null ? '' : `\n    if (t.kid === ${ledDemand} && demand(0)) continue;`}`,
     bpClose: `${rsOf(r.name) ? `  ${rsCheck(r.name, `_iv[${rsOf(r.name)!.k}]`, 'pos')}\n` : ''}  _capped = false;
   _form = form;
   return true;
@@ -1295,7 +1326,7 @@ function parse${r.name}W(): boolean {
     nudEnter: (bp) => `function ${r.name}_nudW(${bp ? 'minBp: number' : ''}): boolean {
   _capped = false;
   const t = peek();
-  if (t === null) return false;`,
+  if (t === null) return false;${nudDemand === null ? '' : `\n  if ((${nudDemand}) && demand(1)) return ${r.name}_nudW(${bp ? 'minBp' : ''});`}`,
     nudOpen: `  const save = pos, b = _n;
   let bestPos = save${biTs(d)}, bf = 0, bt = false, bc = false;`,
     nudClose: `  // A sub-parse may leave _capped set (e.g. grouping a capped arrow): only a capped arm that
@@ -1334,7 +1365,11 @@ function rbMark(): number { rbMark_r1 = _n; return pos; }
 function rbReset(p: number, s: number, _c: number, _e: number): void { back(p); _n = s; }
 function rbPos(): number { return pos; }
 function rbTokLid(i: number): number { return toks[i]!.lid; }
-function rbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = rbStep(led, 1, d); toks = full; return ok; }
+${ir.slash ? `let _cf: Tok[] = [], _cc = -1;
+const rbOff = tkOff;
+function rbAt(o: number): number { let a = 0, b = toks.length; while (a < b) { const m = (a + b) >> 1; if (toks[m]!.off < o) a = m + 1; else b = m; } return a; }
+function capCut(): Tok[] { toks = _cf; return toks.slice(0, rbAt(_cc)); }
+` : ''}function rbCapped(led: number, i: number, d: number): boolean { const full = toks${hasSlashSkips(ir) ? ', s = _slOf' : ''}${ir.slash ? ', c = _cc, f = c < 0 ? full : _cf' : ''};${ir.slash ? ' _cf = f; _cc = rbOff(i);' : ''} toks = full.slice(0, i);${hasSlashSkips(ir) ? ' if (s === full) _slOf = toks;' : ''} const ok = rbStep(led, 1, d);${ir.slash ? ' _cc = c; toks = _cf === f ? full : c < 0 ? _cf : capCut();' : ' toks = full;'}${hasSlashSkips(ir) ? ' _slOf = s;' : ''} return ok; }
 let rbmDepth = 0, rbmEpoch = 0, rbmCap = 0;
 let _rbm = new Int32Array(0);
 function rbmGet(led: number, i: number, f: number): number { const at = (i * ${sites.length} + led) * 5 + f; return at < _rbm.length ? _rbm[at]! : 0; }
@@ -1427,8 +1462,8 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 // (a document's sites hand the budget out in DEPTH_QUANT steps to bound each row's reach, _site);
 // _deepAt: the token where the first entry past the limit began (-1: none), after which every entry
 // fails (the budget is DEPTH_STICKY below anything it could be).
-function depthRuntimeTs(ir: ParserIR): string {
-  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1;
+function depthRuntimeTs(ir: ParserIR, conf: boolean): string {
+  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1;${conf ? '\nlet _conf = 0;   // 1: the parse stopped at _deepAt for a slash read in two forms (lgConflict), not the nesting limit' : ''}
 // A level's end: the call's result, the level given back.
 function _lv(r: boolean): boolean { _bud++; return r; }
 // The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
@@ -1440,7 +1475,7 @@ function _deep(w: number): boolean {
   return false;
 }
 // A parse's start: depth 0, nothing past the limit.
-function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; }
+function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;${conf ? ' _conf = 0;' : ''} }
 `;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
@@ -1449,7 +1484,7 @@ const levelTs = (call: string): string => `((--_bud >= 0 || _deep(1)) && _lv(${c
 const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call) : call);
 // A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
 const lvBinTs = (on: true | undefined, info: string, call: string): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call)})` : call);
-function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
+function engineRuntime(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids, 'w', candMemoSites(ir).of.get(r.name)!))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
@@ -1875,7 +1910,7 @@ function altLitR(lids: number[]): boolean {
   for (const lid of lids) if (matchLitR(lid)) return true;
   return false;
 }
-${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir)}${ruleFns}
+${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir, recovery && !!ir.slash)}${ruleFns}
 
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
@@ -1934,16 +1969,17 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
-    st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}
+    st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}${ir.slash ? `
+    if (_mt !== null) { st.spare = _tb; st.tb = null; st.th = []; }` : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
   _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
-  pos = 0;
+  pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;' : ''}
   lookReset();
-  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -1953,7 +1989,10 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
-  _hs.fill(null);   // the stack keeps no handle of this parse alive
+  _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `
+  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
+  _lg.length = 0;   // (the lexer reads the log only during a parse)
+  if (_lxE !== null) return null;` : ''}
   // Accepting or rejecting is the parser's verdict, never the builder's: an accepted parse whose
   // builder kept no single node for the root (the entry rule) breaks the builder contract.
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
@@ -1968,8 +2007,8 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 export function parseWith<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): H | null {
   _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
-  toks = lex(src);
-  return runW(builder);
+  toks = ${ir.slash ? 'lexP' : 'lex'}(src);
+  return ${ir.slash ? 'lxThrow(runW(builder))' : 'runW(builder)'};
   } finally { _busy = false; }
 }
 
@@ -1995,13 +2034,21 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
-  let [prevToks, tk, lexErr] = scanMetaToks(src);${tsTarget.shared.relexTakes(ir) ? `
+  let [prevToks, tk, lexErr${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToks(src);${hasSlashSkips(ir) ? ' _sl = sl; _slOf = tk;' : ''}${tsTarget.shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
   let align: Align | null = null;
   let root: H | null = null;
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
-  // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
+  // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).${ir.slash ? `
+  const bad = lexErr !== null;
+  _enter(); try {${sites ? `
+  if (recording) siteBegin(st, false, 0, 0, 0, 0, tk.length, src.length);` : ''}
+  _src = src; _lxBad = bad;
+  root = parseWithToks(tk, builder); lexErr = _lxE;${sites ? `
+  if (recording) siteEnd(st, root !== null);` : ''}
+  } finally { _busy = false; }
+  if (bad) { prevToks = []; tk = []; }` : `
   if (lexErr !== null) { prevToks = []; tk = []; }
   else {
     _enter(${ir.goals ? 'goal' : ''}); try {${sites ? `
@@ -2010,7 +2057,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     root = parseWithToks(tk, builder);${sites ? `
     if (recording) siteEnd(st, root !== null);` : ''}
     } finally { _busy = false; }
-  }
+  }`}
   return {
     text(): string { return text; },
     root(): H | null { return root; },
@@ -2026,7 +2073,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       const [nextText, nextToks, nextTk, ${tsTarget.shared.relexTakes(ir) ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: 'edits', check: 'validate' })};
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       prevToks = nextToks;
-      tk = nextTk;${tsTarget.shared.relexTakes(ir) ? `
+      tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${tsTarget.shared.relexTakes(ir) ? `
       look = nextLook;` : ''}
       lexErr = nextErr;
       if (lexErr !== null) {
@@ -2034,10 +2081,11 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         tk = [];${tsTarget.shared.relexTakes(ir) ? `
         look = [];` : ''}
         root = null;${sites ? `
-        st.tb = null; st.th = [];` : ''}
+        st.tb = null; st.th = [];` : ''}${ir.slash ? `
+        _src = text; _lxBad = true; root = parseWithToks(scanMetaToks(text)[1], builder); lexErr = _lxE; _busy = false;` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
-        align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? true : null } : lexReject;
-        return null;
+        align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? ${ir.slash ? `checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''})` : 'true'} : null } : lexReject;
+        return ${ir.slash ? 'root' : 'null'};
       }
       const newN = prevToks.length;
       const core = { oldN, newN, prefix, suffix, relexed };
@@ -2258,7 +2306,7 @@ ${reuseFns}`;
 
 const TS_TYPES: Record<Ty, string> = {
   int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
-  metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', edits: 'Edit[]',
+  metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', idxs: 'number[]', edits: 'Edit[]',
 };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const TS_OPS: Record<BinOp, [string, number]> = {
@@ -2451,7 +2499,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
         if (!s.declare) return [`${pat} = ${s.call};`];
         return [`${s.names.some((n) => s.reassigned(n)) ? 'let' : 'const'} ${pat} = ${s.call};`];
       },
-      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
+      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, ...(s.slash ? [s.sl ?? 'null'] : []), s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
       lexAll: (_cx, s) => [`${s.total ? 'let' : 'const'} [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.total ? ', true' : ''});`],
     },
   },  record: {
@@ -2505,6 +2553,7 @@ export const tsTarget = defineParserTarget({
   name: 'typescript',
   ext: 'ts',
   lowering: tsLowering,
+  trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
     if (opts.shape) {
@@ -2595,7 +2644,7 @@ function bmPut(i: number, v: number): void {
   _bm[i] = v;
 }
 function bmNoneOk(): boolean { return toks.length <= _bmNone; }
-function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }
+function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }${hasSlashSkips(ir) ? `\nfunction slAt(k: number): number { return _sl[k]!; }\nfunction slLen(): number { if (toks !== _slOf) { _sl = []; for (let i = 0; i < toks.length; i++) { const t = toks[i]!; if (${slashToksTs(ir, ids)}) _sl.push(i); } _slOf = toks; } return _sl.length; }` : ''}
 ` : ''}// Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
@@ -2629,6 +2678,83 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // A validating Doc edit clears `_busy` once its parse is done, before checkTreeEq calls parse().
 // A total document's edit refuses first (`if (_busy) _enter();`), before it assigns its text and
 // tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
+// The trail's run-time part (trail.algo.ts externs and the candidate hooks) in a grammar with slash forms.
+// The log `_lg` (offset * 2 + form; the lexer reads it, rxAt); the lexer's per-token states `_mt` and
+// long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own (a
+// document's lists stay its own; the document's window relex needs them); a candidate's mark on `_mks`
+// (pushed at its start, _mk, which also gives the child stack's height the candidate keeps as its slot c;
+// popped at its end, _bk).
+// A re-bind's capped operand runs on a prefix of the token list (rbCapped: toks.slice): a demand there
+// re-lexes the whole list (_cf, kept while a cap is open) and cuts it again at the innermost cap's offset
+// (_cc; -1: none open; capCut), as the interpreter maps its parseLimit. A cut list's common prefix with the
+// old one is the full lists' (a list cut at an equal prefix ends at the same token), its common suffix none.
+// The scan maps its own indices back from offsets (rebind.algo.ts `relex`); a re-lex starts the re-bind
+// memo's next epoch (toksNew: rbmNew).
+// A text the lexer's guesses do not lex may lex in the forms the parse demands (a regex guessed after
+// `}` that swallows a quote): the parse runs on the tokens before the error (lexP; a re-lex that meets
+// one keeps those too, _lxBad: the lexer's states and tokens of a fresh scan, which stops there), and
+// the text's lexer error, if the lex with the forms it demanded still meets one, is thrown after it
+// (runW). (The interpreter lexes such a text totally instead; the verdicts agree: a parse that accepts
+// reads no token at or past an error, and the final stream must lex without one in both.)
+// A recovering parse (the emit option \`recovery\`), and a strict run over a total lex that found an error, read a
+// total lex's tokens (_tot, set by parseTotalToks): a demand there lexes the whole text totally again, which the
+// strict window relex does not do. What the recovery interpreter keeps of the text ahead is offsets
+// (recovery-family.ts RM_*), its marks hold the log's length, and enGen names the log's state (each entry's id is
+// its own, so the last one's stands for the whole log).
+// The end of a parse (runW): the demands at or past where it ended read no token it took and are undone, as a
+// candidate's are (settle), so a rejected text's error is of the forms the parse kept.
+// toksNew: toks is another list (a relex's, or the total lex's again after a strict run that demanded):
+// the caches by token index start again, and the slash list is made from the tokens when next asked
+// (slLen: a list the lexer kept none for, a document's or a relex's, gets one; a document changes its
+// lists in place, so its parse entries (parseWithToks, the total document's) drop the list too).
+// docLexBadTs: with slash forms a document's text whose lex fails (the lexer's guess may be what fails)
+// is parsed on the tokens before the error, as parse() does (lexP); its error (lexError()) is the lex's
+// in the forms the parse demanded, none where those lex; its lists stay empty (the next edit relexes all).
+// siteEnd: a parse that demanded a slash form (_mt !== null) recorded rows over a stream the document's
+// lists are not: the next edit adopts none of them.
+// _sl / _slOf: the slash tokens' indices of the last lexAll (or made by slLen) and the tokens they index (cursor.algo.ts slAt).
+function trailRuntimeTs(ir: ParserIR, recovery: boolean): string {
+  const cap = hasRebind(ir), tf = tplCookedUsed(ir);
+  return `${recovery ? `let _tot = false, _gid = 0;
+const _lgi: number[] = [];
+function enGen(): number { return _lg.length === 0 ? 0 : _lgi[_lg.length - 1]!; }
+function enOff(i: number): number { const l = ${cap ? '_cc >= 0 ? _cf : toks' : 'toks'}; return i < 0 ? -1 : i < l.length ? l[i]!.off : 2147483647; }
+function enAt(o: number): number { let a = 0, b = toks.length; while (a < b) { const m = (a + b) >> 1; if (toks[m]!.off < o) a = m + 1; else b = m; } return a; }
+` : ''}let _lg: number[] = [], lgTaken = false, _mt: AlignMeta[] | null = null, _lk: number[] = [];
+const _mks: number[] = [];
+function lgLen(): number { return _lg.length; }
+function lgAt(k: number): number { return _lg[k]!; }
+function lgSet(k: number, v: number): void { _lg[k] = v;${recovery ? ' _lgi[k] = ++_gid;' : ''} }
+function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); }
+function lgCut(n: number): void { _lg.length = n; }
+let relexWin_r1 = 0;
+function relexWin(o: number): number {${recovery ? `
+  // (the failure registers are token indices: mapped by the offset they stood at)
+  const dpo = enOff(_deepAt)${tf ? ', tfo = enOff(_tf)' : ''};
+  if (_tot) {${cap ? '\n    const cut = _cc >= 0; if (cut) toks = _cf;' : ''}
+    const u = toks; toks = lexAll(_src, true)[0];
+    let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++;
+    if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}
+${cap ? '    if (cut) _cf = toks, toks = capCut();\n' : ''}    toksNew(); relexWin_r1 = 0; return q;
+  }` : ''}
+${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false);
+  let q = p, r = s;
+  if (err === null) { _mt = m; toks = t; _lk = l; } else {
+    const u = toks; [_mt, toks] = scanMetaToks(_src); _lk = []; _lxBad = true; r = 0;
+    for (q = 0; q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!);) q++;
+  }
+${recovery ? `  if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}\n` : ''}${hasRebind(ir) ? '  if (cut) _cf = toks, toks = capCut(), r = 0;\n' : ''}  toksNew(); relexWin_r1 = r; return q;
+}
+function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
+let _lxBad = false, _lxE: LexErr | null = null;
+function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }
+function lxThrow<T>(r: T): T { if (_lxE !== null) throw lexError(_src, _lxE); return r; }
+function lgConflict(o: number): void { if (_deepAt < 0) { let k = 0; while (k < toks.length && toks[k]!.off < o) k++; _deepAt = k; _bud -= ${DEPTH_STICKY};${recovery ? ' _conf = 1;' : ''} } }
+function _mk(): number { _mks.push(_lg.length); return _n; }
+function _bt(best: number): boolean { return lgTaken = won(pos > best, best, _mks[_mks.length - 1]!); }
+function _btr(best: number, r: boolean): boolean { return lgTaken = won(pos > best || r, best, _mks[_mks.length - 1]!); }
+function _bk(sp: number): void { const t = _mks.pop()!; if (lgTaken) lgTaken = false; else ended(t); back(sp); }`;
+}
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     ENTRY_SITES = hasEntrySites(ir) && SHAPE === null;
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
@@ -2641,8 +2767,9 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
+    { const sr = ir.slash ? slashReaders(ir, ir.slash) : null; SLASH_RULES = sr?.rules ?? new Set(); SLASH_ARM = sr?.arm ?? (() => false); }
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
-// The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
+// This target has no CLI runner: the library is imported and called in process.
 
 type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
 export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number /* the flags beyond nl: comment 2, multi-line flow 4 */' : ''} };
@@ -2653,7 +2780,7 @@ export type Leaf = { tokenType: string; offset: number; end: number };
 export type Node = { rule: string; children: Cst[]; offset: number; end: number };
 export type Cst = Node | Leaf;
 
-${tsLexErr(ir)}${recovery ? tsTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false)}
+${tsLexErr(ir)}${recovery ? tsTotalParam(slashLexTs(ir, lexer(ir, ids, shared, true))) : slashLexTs(ir, lexer(ir, ids, shared, false))}
 
 let toks: Tok[] = [];
 let pos = 0;
@@ -2666,7 +2793,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 let _capped = false;
-${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
+${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
@@ -2679,7 +2806,7 @@ let _src = '';
 let _busy = false;
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
-function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
+function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (7 int32 each), both grown with the records (never with the text)
@@ -2700,7 +2827,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering)}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2717,10 +2844,10 @@ ${recovery ? '  if (q >= 0 && pos > _tf) { _tf = pos; _tq = q; }\n' : ''}  retur
 }
 ` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.container ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
-${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
+${engineRuntime(ir, ids, recovery)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no
 // parser state touched. parse(src) lexes and parses; the CST is plain objects, independent of
-// any later call. No I/O — see emitRunner() for the stdin → JSON wrapper.
+// any later call. No I/O: nothing is read from stdin or written to stdout.
 export function tokenize(src: string): Token[] {
   return lex(src).map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }));
 }
@@ -2730,9 +2857,9 @@ export function parse(src: string${goalOptTs(ir)}): ShapeValue | null {
   _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _iv = _IV0.slice();
-  toks = lex(src);
+  toks = ${ir.slash ? 'lexP' : 'lex'}(src);
   _esc = escScan(src, toks, ${J(SHAPE.identCookTokens.map((t) => { const k = ids.kids.indexOf(t); if (k < 0) throw new Error(`tsTarget: the cooked token ${t} has no kind id`); return k; }))});
-  const root = runW(_shapeBuilder);
+  const root = ${ir.slash ? 'lxThrow(runW(_shapeBuilder))' : 'runW(_shapeBuilder)'};
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
   } finally { _busy = false; }
@@ -2740,7 +2867,7 @@ export function parse(src: string${goalOptTs(ir)}): ShapeValue | null {
 ${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Cst | null {
   _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
-  return parseTokens(lex(src));
+  return ${ir.slash ? 'lxThrow(parseTokens(lexP(src)))' : 'parseTokens(lex(src))'};
   } finally { _busy = false; }
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
@@ -2772,7 +2899,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
     return shorterDispatch(cases, fn, (cs) => `switch (${on}) {${cs.map(([k, c]) => ` case ${k}: return ${use(c)};`).join('')} }${none}`,
       (slots) => ({ body: `const f = [${slots.map((x) => x ?? '').join(', ')}][${on}];\n  if (f !== undefined) return ${use('f')};${none}` })).body;
   };
-  const MW = REC_ROWS ? 4 : 3;
+  const MW = (REC_ROWS ? 4 : 3) + (ir.slash ? 1 : 0);
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
@@ -2795,7 +2922,7 @@ function enPeekKid(): number { const t = peek(); return t === null ? -1 : t.kid;
 function enPeekLid(): number { const t = peek(); return t === null ? -1 : t.lid; }
 function enPeekNl(): boolean { const t = peek(); return t !== null && t.nl; }
 function enPeekWide(): boolean { const t = peek(); return t !== null && t.end > t.off; }
-${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
+${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\n' : ''}${hasSlashSkips(ir) && hasFollowSteps(ir) ? 'function enFollowLex(o: number, c: number, k: number): boolean { slLo = 0; slHi = 1e9; const r = follow(o, c, k); slHi = 0; return r; }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
 function enComp(l: number): boolean { return _matchComp(l); }
 function enTok(k: number): boolean { return matchTokW(k); }
 function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }
@@ -2837,22 +2964,22 @@ function enTplEsc(): number {
 }
 function enPickOut(): void { _pkDepth--; }
 ` : ''}function enSh(): number { return _n; }
-function enMark(): number { _rmarks.push(pos, _n, _rm.length${REC_ROWS ? ', _tn' : ''}); return _rmarks.length / ${MW} - 1; }
-function enReset(k: number): void { back(_rmarks[${MW} * k]!); _n = _rmarks[${MW} * k + 1]!; _rm.length = _rmarks[${MW} * k + 2]!;${REC_ROWS ? ' _tn = _rmarks[4 * k + 3]!;' : ''} }
+function enMark(): number { _rmarks.push(pos, _n, _rm.length${REC_ROWS ? ', _tn' : ''}${ir.slash ? ', _lg.length' : ''}); return _rmarks.length / ${MW} - 1; }
+function enReset(k: number): void { ${ir.slash ? `if (_lg.length > _rmarks[${MW} * k + ${MW - 1}]!) undo(_rmarks[${MW} * k + ${MW - 1}]!); ` : ''}back(_rmarks[${MW} * k]!); _n = _rmarks[${MW} * k + 1]!; _rm.length = _rmarks[${MW} * k + 2]!;${REC_ROWS ? ` _tn = _rmarks[${MW} * k + 3]!;` : ''} }
 function enUnmark(k: number): void { _rmarks.length = ${MW} * k; }
 function enMarkDrop(k: number): void { _rmarks.splice(${MW} * k, ${MW}); }
 ${REC_ROWS ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
 function enTn(): number { return _tn; }
-function enMarkTn(k: number): number { return _rmarks[4 * k + 3]!; }
+function enMarkTn(k: number): number { return _rmarks[${MW} * k + 3]!; }
 function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
 function enRb(d: number): void { _rb += d; }
 function enTnCut(t: number): void { _tn = t; }
 function enIter(${iterFn === '' ? '_p' : 'p'}: number): number {${iterFn === '' ? '' : `
   if (!_rec) return -1;
-  const n0 = _n, tn0 = _tn;
+  const n0 = _n, tn0 = _tn${ir.slash ? ', lm = _lg.length' : ''};
   lookReset();
   if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return 1;
-  back(p); _n = n0; _tn = tn0;
+  ${ir.slash ? 'if (_lg.length > lm) undo(lm); ' : ''}back(p); _n = n0; _tn = tn0;
   return 0;`}${iterFn === '' ? '\n  return -1;' : ''}
 }
 function enRun(r: number, set: number, lim: number): void {
@@ -2893,7 +3020,7 @@ function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
 function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); }
 function enDepOut(w: number): void { _bud += w; }
 function enDepReset(): void { _depReset(); }
-function enDeepAt(): number { return _deepAt; }
+function enDeepAt(): number { return _deepAt; }${ir.slash ? '\nfunction enConf(): number { return _conf; }' : ''}
 function enDepBud(): number { return _bud; }
 function enDepRoom(): number { return _room; }
 function enDepSet(b: number, r: number): void { _bud = b; _room = r; }
@@ -2923,20 +3050,22 @@ function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]
 function enSteps(): number { return _rsteps; }
 function enStepsSet(n: number): void { _rsteps = n; }
 function enScan(): void { _rscan++; }
-${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
+${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call' + (ir.slash ? ', kept over a demand as rbCapped keeps it' : '') + '.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks' + (hasSlashSkips(ir) ? ', s = _slOf' : '') + (ir.slash ? ', c = _cc, f = c < 0 ? full : _cf; _cf = f; _cc = rbOff(i);' : ';') + ' toks = full.slice(0, i);' + (hasSlashSkips(ir) ? ' if (s === full) _slOf = toks;' : '') + ' const ok = riRbStep(led, 1, d);' + (ir.slash ? ' _cc = c; toks = _cf === f ? full : c < 0 ? _cf : capCut();' : ' toks = full;') + (hasSlashSkips(ir) ? ' _slOf = s;' : '') + ' return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and
  * verdict on every input. \`steps\`: the interpreted steps it took.
  */
 export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: number): { root: H | null; steps: number } {
   _enter(); try {
-  _src = src;
+  _src = src;${ir.slash ? `
+  // (with slash forms: on the tokens before a lex error, the log empty, as runW parses: the trail's hooks in its steps)
+  toks = lexP(src);` : `
   const [ts, err] = lexAll(src);
   if (err !== null) return { root: null, steps: 0 };
-  toks = ts;
+  toks = ts;`}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
-  pos = 0;
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
+  pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _rmarks = [];
@@ -2946,7 +3075,10 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length && _deepAt < 0;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
-  _hs.fill(null);
+  _hs.fill(null);${ir.slash ? `
+  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
+  _lg.length = 0;
+  if (_lxE !== null) return { root: null, steps: _rsteps };` : ''}
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
   return { root, steps: _rsteps };
   } finally { _busy = false; }
@@ -2976,7 +3108,7 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
 // the last one's).
 function rejectOf(): Diag {
   let look = lookEnd();
-  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''}, _deepAt);
+  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''}, _deepAt${ir.slash ? ', _conf' : ''});
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
 // attempts one scope took, repair-memory records the window scans walked.
@@ -2986,15 +3118,21 @@ export function lastTotalWork(): { steps: number; attempts: number; maxAttempts:
 // The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
 // parse). A strict parse that accepts it would be a total lex that
-// changed a valid text's tokens: loud.
-function strictOf<H>(src: string, builder: Builder<H>): Diagnostic {
+// changed a valid text's tokens: loud.${ir.slash ? `
+// With slash forms parse() parses a text whose strict lex fails on the tokens before the error (lexP:
+// the forms it demands may lex): where that accepts, its root (parseTotal's, with no errors). So too where the
+// guess lexes but a total lex finds its error (a regex guessed over a template's end) and the parse demanded.` : ''}
+function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   const [st, se] = lexAll(src);
-  if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };
+  ${ir.slash ? '_lxBad = se !== null;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
   toks = st;
-  if (runW(builder) !== null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
-  return diagnosticOf(src, rejectOf());
+  ${ir.slash ? `const r = runW(builder);
+  if (r !== null) { if (se !== null || _mt !== null) return { root: r };` : 'if (runW(builder) !== null)'} throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');${ir.slash ? ' }' : ''}
+  return ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());
 }
-/** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
+${ir.slash ? `// A lexer error as a diagnostic.
+function lexDiag(src: string, e: LexErr): Diagnostic { return { offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }; }
+` : ''}/** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
  *  has them, an unterminated token delivered as its kind (where it ends: lex-family.ts openForm). */
 export function tokenizeTotal(src: string): Token[] {
   return lexAll(src, true)[0].map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }));
@@ -3024,7 +3162,8 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
   if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
 `}  if (err === null) return parseTotalToks(src, ts, false, [], builder);
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
-  const strict = strictOf(src, builder);
+  const strict = strictOf(src, builder);${ir.slash ? `
+  if (!('message' in strict)) return { root: strict.root, errors: [] };` : ''}
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts, lexFlags(src, ts)), builder), strict };
   } finally { _busy = false; }
 }
@@ -3035,11 +3174,16 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
   _rwork = [0, 0, 0, 0];
-  toks = ts;
+  toks = ts;${ir.slash ? ` _tot = soft;
+  // The lexer diagnostics of the stream the parse ended on: lexd, or where it demanded slash forms its own.
+  const lexdOf = (): Diagnostic[] => _mt === null ? lexd : lexDiagnostics(src, toks, lexFlags(src, toks));` : ''}
   const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
-  if (root !== null) return { root, errors: lexd };
-  const strict = soft ? undefined : diagnosticOf(src, rejectOf());
+  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
+  const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
+  // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
+  if (toks !== ts) { toks = ts; toksNew(); } _tot = true;
+  _mks.length = 0; _mt = null; lgTaken = false;` : ''}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
   lookReset();
@@ -3060,7 +3204,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
   _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _rscan];
-  const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset);
+  ${ir.slash ? '_lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
 /** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */
@@ -3077,7 +3221,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
 /**
  * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal) and parsed
  * totally (parseTotal, with cstBuilder). Created from or edited into any text, its tokens and
- * lexer diagnostics are a fresh total lex's, and its tree (root), diagnostics (errors) and strict
+ * lexer diagnostics are a fresh total lex's${ir.slash ? ' (with each slash in the form its tree reads it in)' : ''}, and its tree (root), diagnostics (errors) and strict
  * error (strict) are parseTotal's of its text. An edit relexes a window (relex-family.ts, its total
  * relex) and parses the document's own tokens: where the text before and after the edit parses
  * strictly, it reuses the top-level entries the edit cannot affect as createDoc does; otherwise it
@@ -3090,7 +3234,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
-  let [meta, ts, err] = scanMetaToksTotal(src);
+  let [meta, ts, err${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToksTotal(src);${hasSlashSkips(ir) ? ' _sl = sl; _slOf = ts;' : ''}
   if (err !== null) { meta = []; ts = []; }${shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
@@ -3099,14 +3243,16 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
-  let soft = false;
-  let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
+  let soft = false;${ir.slash ? `
+  // The list the tree's leaves are of, where its parse demanded a slash form (else null: ts, the list an edit relexes).
+  let own: Tok[] | null = null;` : ''}
+  let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(${ir.goals ? 'goal' : ''}); try {
     strictOfSoft = null;
-    soft = false;
+    soft = false;${ir.slash ? ' own = null;' : ''}
     if (err !== null) {${SITES ? `
       st.tb = null; st.th = [];` : ''}
       // parseTotal's: no root, and parse()'s error (the strict lex's)
@@ -3115,37 +3261,40 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       return 0;
     }
     const lexd = lexDiagnostics(text, ts, flags);
-    soft = flags.length > 0 || lexd.length > 0;
+    soft = flags.length > 0 || lexd.length > 0;${ir.slash ? `
+    // parse()'s verdict first (strictOf): a soft text it accepts (with slash forms only) keeps its tree, no strict error
+    if (soft) { _src = text; const s = strictOf(text, cstBuilder); if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; } strictOfSoft = { d: s }; }` : ''}
     ${SITES ? `if (soft) { st.tb = null; st.th = []; }
     else if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
     } else siteBegin(st, false, 0, 0, 0, 0, ts.length, text.length);
-    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
+    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.slash ? ' if (_mt !== null) own = toks;' : ''}${SITES ? `
     ${REC_ROWS ? `if (!soft) {
       // (a recovered tree's table is kept too: its rows are native parses of their tokens)
       const reused = siteEnd(st, true);${ENTRY_SITES ? `
-      st.rec = tree.strict !== undefined;` : ''}
+      st.rec = ${ir.slash ? 'tree.errors.length > 0' : 'tree.strict !== undefined'};` : ''}
       if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
       return reused;
     }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
     return 0;
     } finally { _busy = false; }
   };
+  // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
+  const strict = (): Diagnostic | undefined => {
+    if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
+    if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; } finally { _busy = false; } }
+    return strictOfSoft.d;
+  };
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
-    tokens(): Token[] { return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
-    lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, ts, flags); },
+    tokens(): Token[] { return ${ir.slash ? '(own ?? ts)' : 'ts'}.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
+    lexDiagnostics(): Diagnostic[] { return ${ir.slash ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
     lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
     root(): Cst | null { return tree.root; },
     errors(): Diagnostic[] { return tree.errors; },
-    // a soft text's strict error needs a strict lex: computed when asked
-    strict(): Diagnostic | undefined {
-      if (!soft) return tree.strict;
-      if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }
-      return strictOfSoft.d;
-    },
+    strict,
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
       if (_busy) _enter();
@@ -3155,7 +3304,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
-      ts = nextErr === null ? nextTs : [];${shared.relexTakes(ir) ? `
+      ts = nextErr === null ? nextTs : [];${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${shared.relexTakes(ir) ? `
       look = nextErr === null ? nextLook : [];` : ''}
       flags = nextErr === null ? nextFlags : [];
       err = nextErr;
@@ -3167,7 +3316,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
         const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});
-        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(tree.strict ?? null) === JSON.stringify(fresh.strict ?? null));
+        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(${ir.slash && REC_ROWS && ENTRY_SITES ? 'strict()' : 'tree.strict'} ?? null) === JSON.stringify(fresh.strict ?? null));
       }` : ''}
     },
   };

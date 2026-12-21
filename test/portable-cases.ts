@@ -651,6 +651,30 @@ const EXPORT_DECLS = {
     'export return;', 'export async\nfunction f() {}', 'export {} {}', 'export while (x) {}',
   ],
 };
+// A slash's form is the parser's (tsc's reScanSlashToken; the specification's lexical goal): where an
+// operator may stand it is division, where an expression begins a regex, whatever the token before
+// it guesses. Each accept was rejected on master (the lexer's guess read a regex), each reject was
+// accepted on master or stays rejected; verdicts are tsc's and, for JavaScript, acorn's.
+const SLASH_FORMS = {
+  accept: ['x = {} / 2 / 1;', 'x = a ? b : {} / 2 / 1;', 'x = function(){} / 2 / 1;', 'x = class{} / 2 / 1;', 'var of = 4; of / 2 / 1;',
+    'x = (a = {} / 1, b = (2 / 3)) => 0;', 'for (x of {} / 2 / 1);', 'x = [{} / 2 / 1];', 'f({} / 2 / 1);', 'x = `${ {} / 2 / 1 }`;',
+    'x = /re/g.test(s) / 2;', 'if (x) /re/g.test(s);', 'x = a\n/re/g;', '{}\n/re/.test(s);',
+    // the guess (a regex `/ 2, '/`) leaves a quote no token begins with: the parser's forms lex
+    "x = {} / 2, '/';"],
+  reject: ["x = {} / 2, '/;", '{} / 2 / 1;', 'x = {}\n/re/.test(s);', 'function* g() { yield / 2 / 1; }', 'x = function(){}\n/re/.test(s);', 'x = {} / 2 /;'],
+  // `yield` is an identifier outside a generator (a module's code is strict: acorn rejects it there)
+  // parseTotal of a text parse() accepts though its guessed lex fails gives parse()'s root and no errors
+  // (the recovery gate: parse accepts, parseTotal rejects; a fuzz-edits find)
+  // (and where the guess, a regex over the template's end, lexes strictly but not totally)
+  js: ['yield / 2 / 1;', "/=/={}/2,'/'((x)in z)", 'x = `${ {} / 2 }`; y = ({} / 2);'],
+  ts: ['x as A<B> / 2 / 3;', 'var of = 4; of / 2 / 1;', 'function f(x)\n/re/.test(s);', 'x as {} / 2 / 1;', 'x = <T>{} / 2 / 1;',
+    'x satisfies A<B> / 2 / 3;', 'type T = {}\n/re/g.test(s);', 'type T = A<B>\n/re/g.test(s);',
+    // a demand inside a conditional's capped operand: the arrow candidate of `(p = …)` fails after the inner
+    // conditional's greedy operand (`(b = …): d => e`) demanded `/`; the expression candidate re-enters it,
+    // finds its end in the re-bind memo and reads the slash first in the capped operand
+    'x = a ? (p = c ? (b = {} / 1 / 2) : d => e) : z;'],
+  tsReject: ['x as A<B>\n/re/.test(s);'],
+};
 export const CASES: Case[] = [
   {
     grammar: 'calc', path: './fixtures/calc.ts',
@@ -1121,7 +1145,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept, ...RESTRICTED_FORMS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...COALESCE_MIX.accept, ...JS_AWAIT_RETURN_SUPER.accept, ...JS_NO_GOAL,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...SLASH_FORMS.accept, ...SLASH_FORMS.js, ...COALESCE_MIX.accept, ...JS_AWAIT_RETURN_SUPER.accept, ...JS_NO_GOAL,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -1182,7 +1206,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...JS_PATTERN_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.jsReject,
+      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...JS_PATTERN_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...SLASH_FORMS.reject, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1241,7 +1265,7 @@ export const CASES: Case[] = [
       'x = `${a}` / 2 / 3;', 'x = `a${b}c${d}` / e / f;',
       'x = a.new / 2 / 3;', 'x = a.default / b / c;', 'x = a?.typeof / 2 / 3;', 'x = a.return / 2 / 3;', 'class C { #x = 1; m() { return this.#x / 2 / 3; } }',
       'function f() { return /re/.test(x); }', 'x = typeof /re/;', 'switch (a) { case /re/: break; }',
-      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_HOLES.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept, ...TS_TYPE_LIMITS.accept,
+      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_HOLES.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept, ...TS_TYPE_LIMITS.accept, ...SLASH_FORMS.accept, ...SLASH_FORMS.ts,
       // A class heritage is a LeftHandSideExpression (see the JavaScript cases).
       'f(class extends (a, b) {});', 'f(class extends a[0] {});', 'f(class extends a`t` {});', 'f(class extends a?.b() {});',
       // `return` takes an expression only on its own line (a restricted production), so a
@@ -1442,7 +1466,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...RESTRICTED_FORMS.ts, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, ...NUMERIC_FRACTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...RESTRICTED_FORMS.ts, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, ...NUMERIC_FRACTION.reject, ...SLASH_FORMS.reject, ...SLASH_FORMS.tsReject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',
@@ -1584,6 +1608,10 @@ export const CASES: Case[] = [
   {
     grammar: 'typescriptreact', path: '../typescriptreact.ts',
     accept: [
+      // an element whose head reads as a type-parameter signature up to its `)`: the lexer reads ahead to there and starts
+      // again at the `<`. The bracket check of the arrow head after it has to know the slashes in that head (its guessed
+      // regex `/ b(1), c = (3 /` hides a bracket), not the one read ahead inside the element, which is no token.
+      '<b>(1,1,1,1,1,1,1/2)</b>; (p = {} / b(1), c = (3 / 1)) => p;',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top
       'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;',
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',

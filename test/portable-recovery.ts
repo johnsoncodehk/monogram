@@ -3,7 +3,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
-import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
+import { checkContract, damage, slashLexOf, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
 import { DEPTH_LIMIT, buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
@@ -249,6 +249,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
   const lex = runners.find((r) => r.lexToks)!.lexToks!;
   // The tokens total parsing reads (the TS target's total lex), for every runner's bound.
   const lexTotal = runners.find((r) => r.lexTotal)?.lexTotal;
+  const slashLex = slashLexOf(grammar);
   // A sample token of each kind that is no literal, for P10's `expected <Kind>` repairs, and a
   // minimal operand of each Pratt rule, for its `expected <Rule>` (withOperandSamples).
   const kindSamples = new Map<string, string>();
@@ -349,7 +350,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       if (r.lexToks) {
         // The tokens the tree is made of (a total lex's); P5 over the repairs' diagnostics. P10 is not
         // checkable on a text a total lex found an error in: a repaired text is still no lexer's.
-        const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
+        const lexd = (r.lexTotal ?? r.lexToks)(srcs[i]!)!, toks = slashLex === null ? lexd : slashLex.toks(srcs[i]!, lexd, JSON.parse(g.cst) as CstNode, r.lexTotal!);
         const strict = r.interp([srcs[i]!], INTERP_ALL)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
           (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole, r.lexToks);
@@ -483,7 +484,7 @@ const interpRef = new Map<string, number[]>();
 const FACTS_OF: Record<string, PortableFacts> = { typescript: TS_FACTS, go: GO_FACTS, rust: RS_FACTS };
 function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: Outcome[], tokenize: (s: string) => Tok[], bad: string[]): void {
   const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
-  const nRules = portableIR(grammar).rules.length;
+  const nRules = portableIR(grammar).rules.length, slashLex = slashLexOf(grammar);
   for (const depth of [INTERP_ALL, INTERP_MIXED]) {
     const got = r.interp(srcs, depth);
     const key = `${c.grammar}/${depth}/${JSON.stringify(FACTS_OF[r.label])}`;
@@ -498,7 +499,8 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       if (g.leaves) { if (g.leaves[0] === g.leaves[1]) leafEq++; else bad.push(`interpreter (depth ${depth}): ${g.leaves[1]} leaves offered, the native parse ${g.leaves[0]} — ${at(i)}`); }
       if (ref && ref[i] !== g.steps) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, a target of the same plan ${ref[i]} — ${at(i)}`);
       let nTok = 0;
-      try { nTok = tokenize(srcs[i]!).length; } catch { /* a lexer error: the interpreter takes no step */ }
+      // (a lexer error: the interpreter takes no step, but with slash forms it runs on the tokens before the error)
+      try { nTok = tokenize(srcs[i]!).length; } catch (e) { nTok = slashLex?.lexed(srcs[i]!, e) ?? 0; }
       const bound = (nTok + 1) * nRules;
       maxK = Math.max(maxK, g.steps / bound);
       if (g.steps > INTERP_K * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${INTERP_K} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
@@ -574,6 +576,12 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
 // The contract (recovery-contract.ts) measures whether a repair is valid, not whether a better one
 // was there; these pin the better one where a cheaper valid repair once won.
 const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
+  typescript: [
+    // The repairs of `a*b` in place of `a/b`: a bracket check refuses the arrow head `(x:T, …]` (no `=>` after a `)`),
+    // which was run all the same for the slash inside it, and its failure at the end drew the repairs there: the
+    // whole statement was one `$error` (recovery-family.ts riListOf).
+    ['[(x:T, a/b]; b', [[3, 3, "expected ')'"], [3, 3, "expected ']'"], [3, 3, "expected ';'"], [3, 11, "unexpected ':'"]]],
+  ],
   // The tag repairs (recovery-family.ts "Repairs scoped by a tag"): each was the whole text one `$error` before them.
   html: [
     // (a) a tag that does not parse is one `$error` in its element's place (its end tag is then stray: (c))

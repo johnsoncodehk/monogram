@@ -1,0 +1,24 @@
+// Trail family: the parser's reading of a slash in the form it demands (the log of demands, the
+// window re-lex and index map, a candidate's settle and undo), authored once in trail.algo.ts
+// (algo-TS) and printed as engine methods of every target over the cursor's fields. This module
+// instantiates it; each target prints the externs (the log's storage, the window re-lex over its
+// document lists, the caches it drops, the conflict's failure).
+
+import { type Fn, type Lowering, printFns } from './algo-ir.ts';
+import * as TR from './trail.algo.gen.ts';
+
+const trailFns = (empty: boolean): Fn[] => [
+  TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(),
+  TR.rxAt(), TR.demand(), TR.relexAt(), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
+];
+export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;
+
+// (the @rare functions that only @rare ones call: Rust needs no attribute on them)
+const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle']);
+
+// `only`: the methods it admits (Rust prints rxAt on the lexer's half of the trail, the rest on the parser). `empty`:
+// a candidate's fast test compares the log's length with 0, not with its mark (Rust: the compare then loads no
+// second operand; TS and Go print the mark's).
+export function emitTrailFamily(L: Lowering, only?: (name: string) => boolean, empty = false): string {
+  return printFns(L, trailFns(empty).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);
+}

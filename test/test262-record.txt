@@ -9,9 +9,6 @@ annexB/language/comments/single-line-html-close-first-line-3.js
 annexB/language/comments/single-line-html-close-unicode-separators.js
 annexB/language/comments/single-line-html-close.js
 annexB/language/comments/single-line-html-open.js
-## reject/lexer-division-after-object-literal
-language/expressions/division/bigint-toprimitive.js
-language/expressions/division/bigint-wrapped-values.js
 ## accept/strict-mode
 language/arguments-object/10.5-1gs.js
 language/block-scope/syntax/function-declarations/in-statement-position-if-expression-statement-else-statement.js
@@ -1607,6 +1604,3 @@ annexB/language/comments/single-line-html-close-first-line-3.js
 annexB/language/comments/single-line-html-close-unicode-separators.js
 annexB/language/comments/single-line-html-close.js
 annexB/language/comments/single-line-html-open.js
-## ts/as-javascript
-language/expressions/division/bigint-toprimitive.js
-language/expressions/division/bigint-wrapped-values.js

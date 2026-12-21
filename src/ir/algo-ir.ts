@@ -14,13 +14,13 @@ export type RecTy = `rec_${string}`;
 export type RecListTy = `recs_${string}`;
 // An optional record: one record of a declared type, or none.
 export type OptTy = `opt_${string}`;
-// `ints`: a list of plain ints (an int stack, a decoded int table).
+// `ints`: a list of plain ints (an int stack, a decoded int table). `idxs`: a list of token indices, in the engine's width.
 // A SHAPE VALUE (the AST a shape builds, src/shape/shape-plan.ts): `val_any` is the uniform handle (a
 // node, a list, a record, a scalar, or absent); `vals_any` a list of them. The suffix leaves room
 // for typed handles (`val_<Kind>`).
 export type ValTy = `val_${string}`;
 export type ValListTy = `vals_${string}`;
-export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'edits' | RecListTy | ValListTy;
+export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'idxs' | 'edits' | RecListTy | ValListTy;
 export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
 export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
@@ -158,7 +158,9 @@ export type Stmt =
   // and `err` (an `opt_LexErr` local): the lexer's error, or none. The lexer itself is emitted per
   // target outside this IR; `state` follows its parameter order. `total`: a total lex's step (the
   // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
-  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean }
+  // `slash`: the lexer records its slash tokens (parser-ir.ts hasSlashSkips) into a list the step passes and
+  // nothing reads (a window's tokens are not the stream's).
+  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
   // or none; with an error the tokens are unspecified). `total`: a total lex (as lexStep's).
   | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean }
@@ -205,7 +207,7 @@ export function unitMask(rs: CodeRange[], base: number): string {
   return `0x${m.toString(16)}`;
 }
 
-export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', edits: 'edit' };
+export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', idxs: 'idx', edits: 'edit' };
 
 // A constant int table a family reads (`tab`): its values, each >= -1. It is printed PACKED (one
 // string literal, `packInts`) and decoded by the shared `unpackInts` when the target's engine first
@@ -489,7 +491,7 @@ export interface RelexLowering {
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
-    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean }): Lines;
+    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null }): Lines;
     lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean }): Lines;
   };
 }
@@ -810,6 +812,7 @@ class Printer implements Cx {
         case 'lexStep':
           for (const n of [s.pos, ...s.state, s.err]) { mutable.add(n); reassigned.add(n); }
           mutable.add(s.out);
+          if (s.sl) mutable.add(s.sl);
           break;
         case 'if': scan(s.then); if (s.else) scan(s.else); break;
         case 'while': case 'for': case 'forEach': scan(s.body); break;
@@ -964,7 +967,7 @@ class Printer implements Cx {
       }
       case 'lexStep': {
         if (this.env.get(s.err)?.ty !== 'opt_LexErr') throw new Error(`algo-ir: lexStep err ${s.err} is no opt_LexErr local`);
-        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true });
+        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl) });
       }
       case 'lexAll': {
         this.checkTy('opt_LexErr');
@@ -1008,7 +1011,7 @@ class Printer implements Cx {
       retTys: f.ret,
       params: f.params.map((p) => {
         if (p.ref && !isRec(p.ty)) throw new Error(`algo-ir: ${f.name}: only a record is passed by reference`);
-        return { name: this.id(p.name), type: p.ref ? this.recL().refType(recName(p.ty as RecTy)) : this.type(p.ty, p.take ? 'local' : 'param'), mut: p.take === true && this.mutable.has(p.name) };
+        return { name: this.id(p.name), type: p.ref ? this.recL().refType(recName(p.ty as RecTy)) : this.type(p.ty, p.take ? 'local' : 'param'), mut: p.take ? this.mutable.has(p.name) : p.ref !== true && this.reassigned.has(p.name) };
       }),
       rets: f.ret.map((t) => this.type(t, 'ret')),
       // An empty doc prints no comment.

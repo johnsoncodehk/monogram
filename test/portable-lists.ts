@@ -3,6 +3,7 @@
 // and, when it accepts, the oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, and the recovery emission's default prefix.
+import { SLASH_CONFLICT } from '../src/grammar/grammar-analysis.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
 import { applyEdits, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, cstInOracleForm, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
 
@@ -57,6 +58,11 @@ const DEEP: Record<string, { open: string; mid: string; close: string; depth: nu
   typescript: [{ open: '(', mid: '1', close: ')', depth: 145 }],
   html: [{ open: '<b>', mid: 'x', close: '</b>', depth: 145 }],
 };
+
+// A text whose slash two candidates read in two forms (trail.algo.ts lgConflict: `return` as the keyword and the regex
+// `/aa/a`, or as a name and two divisions), and its strict error: at that slash and in its own words, the interpreter's.
+// Fails when a target reports what stopped the parse as the nesting limit (each did).
+const CONFLICTS: Record<string, [string, number][]> = { regexjs: [['return /aa/a ;', 7], ['x; return /aa/a ; y;', 10]] };
 
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8Batches(init: string, batches: EditBatch[]): EditBatch[] {
@@ -388,6 +394,13 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
     }
 
     if (c.grammar === 'javascript') unicodeParity(r, oracleOut);
+
+    const conflicts = CONFLICTS[c.grammar] ?? [];
+    if (conflicts.length) r.total(conflicts.map(([src]) => src)).forEach((t, j) => {
+      const [src, off] = conflicts[j]!, got = JSON.stringify(t.strict?.slice(0, 3)), want = JSON.stringify([off, off + 1, SLASH_CONFLICT]), it = oracleOut(src).err;
+      if (got === want && it === `Parse error at offset ${off}: ${SLASH_CONFLICT}`) return;
+      gate.failures++; console.log(`  ${c.grammar}/${r.label}: conflict ${JSON.stringify(src)}: strict error ${got}, expected ${want}; the interpreter: ${it}`);
+    });
 
     for (const d of r.runOnStack ? DEEP[c.grammar] ?? [] : []) {
       const src = d.open.repeat(d.depth) + d.mid + d.close.repeat(d.depth), got = r.runOnStack!(src, STACK_KB);

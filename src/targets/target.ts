@@ -16,7 +16,8 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
 // memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck).
 // goals (a runner's only): the grammar's goal names (Grammar.goals), for the runner's `batch <goal>` mode.
-export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; goals?: readonly string[] }
+// slash (a runner's only): the grammar has slash forms, so the Go runner parses through the library's parseText.
+export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; goals?: readonly string[]; slash?: boolean }
 
 export interface Target {
   name: string;

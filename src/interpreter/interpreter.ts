@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, slashFormsOf } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 import { nameRule } from '../grammar/grammar-names.ts';
@@ -37,7 +37,7 @@ export function getText(node: { offset: number; end: number }, source: string): 
 }
 
 // The lexer is the generated one (lexer.ts), compiled in-process once per grammar.
-const tokenizers = new WeakMap<Grammar, (source: string) => Token[]>();
+const tokenizers = new WeakMap<Grammar, (source: string, forced?: ReadonlyMap<number, boolean>) => Token[]>();
 
 export function createParser(grammar: Grammar) {
   let lex = tokenizers.get(grammar);
@@ -46,6 +46,17 @@ export function createParser(grammar: Grammar) {
     tokenizers.set(grammar, lex);
   }
   const tokenize = lex;
+  // The lexer that records a character no token begins with as a token (lexer.ts `recovering`): the
+  // stream a parse with slash forms runs on once the lexer's guesses fail to lex (reslash).
+  let lexTotal: ((source: string, forced?: ReadonlyMap<number, boolean>) => Token[]) | null = null;
+  const tokenizeTotal = (source: string, forced?: ReadonlyMap<number, boolean>): Token[] => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced);
+  // The slash forms (grammar-analysis.ts slashFormsOf): the regex token and the slash literals.
+  const slash = slashFormsOf(grammar);
+  const rxName: string | null = slash?.regex ?? null;
+  const slashLit = new Set(slash?.lits ?? []);
+  // Whether t is a slash, in either form: its form is the reader's (reslash), so a test that reads
+  // a token's form without demanding one reads both.
+  const slashLead = (t: Token | null): boolean => t !== null && (t.type === '' ? slashLit.has(t.text) : t.type === rxName);
   // A memo key joins a position with the context word: pos * CTX_SPAN + word.
   const CTX_SPAN = ctxSpan(grammar.params);
   const holeCtx = grammar.tokens.find((t) => t.template?.holeCtx !== undefined)?.template?.holeCtx;
@@ -183,12 +194,14 @@ export function createParser(grammar: Grammar) {
   function keyMatchesTok(key: string, tok: Token): boolean {
     if (tokenNames.has(key)) {
       if (tok.type === key) return true;
+      if (key === rxName) return tok.type === '' && slashLit.has(tok.text);   // a slash read as the regex (reslash)
       return templateTokenNames.has(key) && tok.type === '$templateHead';  // interpolated template
     }
     if (isKeywordLiteral(key)) {
       return tok.type !== '' && tok.text === key;       // keyword → ident token
     }
-    return tok.type === '' && tok.text === key;       // punctuation
+    // punctuation; a slash literal also where the regex token stands (reslash reads it as the literal)
+    return tok.type === '' ? tok.text === key : tok.type === rxName && slashLit.has(key);
   }
   // Conservative: return true unless the alternative provably cannot start here.
   function canStart(first: FirstTok | undefined, tok: Token | null): boolean {
@@ -434,7 +447,13 @@ export function createParser(grammar: Grammar) {
       if (names) node.arm = names.ops.get(node.rule)?.[form] ?? fail(`${node.rule} has no ${form} operator form`);
     };
     const fail = (why: string): never => { throw new Error(`arms: ${why}`); };
-    const tokens = tokenize(source);
+    // A text the lexer's guesses do not lex may lex in the forms the parser demands (a regex guessed
+    // after `}` that swallows a quote): with slash forms the parse then runs on the total lexer's
+    // stream, and the text is accepted only if the lexer, with the forms the parse demanded, lexes it
+    // (checked after the parse; its error is the text's error).
+    let total = false;
+    let tokens: Token[];
+    try { tokens = tokenize(source); } catch (e) { if (rxName === null) throw e; total = true; tokens = tokenizeTotal(source); }
     let pos = 0;
     let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
     // The farthest piece a `cooked` template reference refused (its token index; -1: none) and the
@@ -484,6 +503,103 @@ export function createParser(grammar: Grammar) {
       return tokens[pos] ?? null;
     }
 
+    // ── Slash forms: the parser's demand re-lexes a slash (tsc's reScanSlashToken) ──
+    // The lexer's context rule guesses each slash's form from the token before it. Where the parser
+    // reads one in the other form (a reference to the regex token at a slash literal; a slash literal,
+    // or an operator, at the regex token), the token is re-lexed in the demanded form. The stream is a
+    // pure function of the text and the LOG of demands: a list of (offset, form); the lexer's regex
+    // attempt at an offset takes the last demand there, else its context rule. A demand lexes the text
+    // again whole: every index into the old stream is mapped to the new one (by offset where the
+    // streams differ), the memo is dropped (its entries are positions in the old stream) and `gen`
+    // counts the change. Tokens below the reader's position are the same in both streams.
+    // A FAILED candidate's demands are undone: a longest-match candidate's MARK is the log's length
+    // at its start (the loop's BASELINE: when it opened, or when its live best was taken), and the
+    // end of a candidate that is not taken truncates the log to it and lexes again. A candidate that
+    // succeeds keeps the demands it made below its end (the slashes it consumed); those at or past
+    // its end read no token it consumed and are undone (settle). Two candidates that both succeed
+    // and read one slash in two forms below the live best's end are a CONFLICT: a syntax error at
+    // that slash. The portable engines run the same steps (src/ir/trail.algo.ts).
+    // Counted over test262 language + annexB and ts-repo conformance + compiler (37,082 files):
+    // 13 demands (round 6).
+    const log: [number, boolean][] = [];
+    let gen = 0;
+    let base = 0;
+    const same = (x: Token, y: Token) => x.offset === y.offset && x.type === y.type && x.text.length === y.text.length;
+    // The text lexed with the log's demands (the total lexer once the guessing one has thrown: the two
+    // lex alike wherever the guessing one does not throw, so the stream stays a function of the log).
+    function lexLog(): Token[] {
+      const forced = new Map(log);
+      if (!total) try { return tokenize(source, forced); } catch { total = true; }
+      return tokenizeTotal(source, forced);
+    }
+    // Make nt the stream, mapping every index the parse keeps outside its frames; false when nothing changes.
+    function adopt(nt: Token[]): boolean {
+      let p = 0;
+      while (p < tokens.length && p < nt.length && same(tokens[p], nt[p])) p++;
+      let a = tokens.length, b = nt.length;
+      while (a > p && b > p && same(tokens[a - 1], nt[b - 1])) { a--; b--; }
+      if (a === p && b === p) return false;
+      const map = (j: number): number => {
+        if (j < p) return j;
+        if (j >= a) return j + b - a;
+        let k = p;
+        while (k < b && nt[k].offset < tokens[j].offset) k++;
+        return k;
+      };
+      maxPos = map(maxPos);
+      if (tplFailTok >= 0) tplFailTok = map(tplFailTok);
+      if (parseLimit >= 0) parseLimit = map(parseLimit);
+      pos = map(pos);
+      tokens = nt;
+      memo.clear();
+      gen++;
+      return true;
+    }
+    // Demand form rx (true: the regex) of the slash at token i (= pos): false when it does not lex
+    // differently (the demand is dropped).
+    function reslash(i: number, rx: boolean): boolean {
+      log.push([tokens[i].offset, rx]);
+      if (adopt(lexLog())) return true;
+      log.pop();
+      return false;
+    }
+    // Put back the demands of mark m (the log's length then).
+    function undoTo(m: number): void {
+      if (log.length > m) { log.length = m; adopt(lexLog()); }
+    }
+    // Where the token at pos begins (the end of the text past the last token): a candidate's end.
+    function endOffset(): number { return pos < tokens.length ? tokens[pos].offset : source.length; }
+    // A candidate of the loop at `start` that succeeded (ending at pos), against the live best (ending
+    // at token bestPos of the baseline's stream; bestPos === start: none), before the two are compared.
+    // Its demands at or past its end are undone. The first slash it reads in another form than the
+    // baseline is a conflict if the best consumed it (bestPos past the k tokens below it); below it
+    // the two streams agree, and with no conflict they agree below both ends, so `pos > bestPos`
+    // compares them exactly. That slash is found from the least offset d it still demands: where
+    // undoing its demands at d changes no token, they read the baseline's form there (a sub-attempt
+    // that failed read it in the other form; no frame undid it), so they go and the next offset is d.
+    function settle(start: number, bestPos: number): void {
+      if (log.length === base) return;
+      const end = endOffset();
+      let w = base;
+      for (let k = base; k < log.length; k++) if (log[k][0] < end) log[w++] = log[k];
+      if (w < log.length) { log.length = w; adopt(lexLog()); }
+      if (bestPos === start) return;
+      for (;;) {
+        let d = source.length;
+        for (let k = base; k < log.length; k++) if (log[k][0] < d) d = log[k][0];
+        if (d === source.length) return;
+        let k = 0;
+        while (k < tokens.length && tokens[k].offset < d) k++;
+        if (bestPos <= k) return;
+        w = base;
+        for (let j = base; j < log.length; j++) if (log[j][0] !== d) log[w++] = log[j];
+        log.length = w;
+        if (adopt(lexLog())) throw new Error(`Parse error at offset ${d}: ${SLASH_CONFLICT}`);
+      }
+    }
+    // The end of a candidate that is not taken: its demands are undone.
+    function drop(): void { undoTo(base); }
+
     // The punctuator read at token i where an operator or a composite literal is read: a lone
     // `>` (or `<`: a composite's lead, gtLeads) extends over each adjacent single-character token
     // after it while the text stays a composite (gtComposites; one token per character); any other
@@ -509,7 +625,7 @@ export function createParser(grammar: Grammar) {
 
     // Match a literal string against current token
     function matchLiteral(value: string): CstLeaf | null {
-      const tok = peek();
+      let tok = peek();
       if (!tok) return null;
 
       if (isKeywordLiteral(value)) {
@@ -520,7 +636,8 @@ export function createParser(grammar: Grammar) {
         }
         return null;
       }
-      // Punctuation literal
+      // Punctuation literal (a slash literal where the regex token stands: re-lexed as the literal)
+      if (tok.type === rxName && slashLit.has(value) && reslash(pos, false)) tok = peek()!;
       if (tok.type === '' && tok.text === value) {
         if (++pos > maxPos) maxPos = pos;
         return { tokenType: '$punct', offset: tok.offset, end: tok.offset + tok.text.length };
@@ -535,8 +652,10 @@ export function createParser(grammar: Grammar) {
 
     // Match a token ref
     function matchToken(name: string): CstLeaf | null {
-      const tok = peek();
+      let tok = peek();
       if (!tok) return null;
+      // the regex token where a slash literal stands: re-lexed as the regex
+      if (name === rxName && tok.type === '' && slashLit.has(tok.text) && reslash(pos, true)) tok = peek()!;
       if (tok.type === name) {
         if (++pos > maxPos) maxPos = pos;
         return { tokenType: name, offset: tok.offset, end: tok.offset + tok.text.length };
@@ -658,25 +777,34 @@ export function createParser(grammar: Grammar) {
       const startTok = tokens[saved] ?? null;
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
 
-      for (const alt of alts) {
-        if (!altMightStart(alt, startTok)) continue;
-        if (!altMightSecond(alt, startTok2)) continue;
+      // The markup container arm (HTML element with children) is matched by a
+      // dedicated path that honours optional end tags — content stops at a trigger
+      // sibling and the close tag may be omitted (see matchMarkupContainer). For all
+      // OTHER elements it reproduces the plain sequence match byte-for-byte.
+      const run = (alt: RuleExpr): CstNode | null => {
         pos = saved;
-        // The markup container arm (HTML element with children) is matched by a
-        // dedicated path that honours optional end tags — content stops at a trigger
-        // sibling and the close tag may be omitted (see matchMarkupContainer). For all
-        // OTHER elements it reproduces the plain sequence match byte-for-byte.
         const children = (markupContainer && alt === markupContainer.arm)
           ? matchMarkupContainer()
           : matchExpr(alt);
-        if (children !== null && pos > bestPos) {
-          const startOff = children.length > 0 ? childOffset(children[0]) : offset();
-          const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
-          bestNode = { rule: rule.name, children, offset: startOff, end: endOff };
-          built(bestNode, alt);
-          bestPos = pos;
-        }
+        if (children === null) return null;
+        const startOff = children.length > 0 ? childOffset(children[0]) : offset();
+        const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
+        const node: CstNode = { rule: rule.name, children, offset: startOff, end: endOff };
+        built(node, alt);
+        return node;
+      };
+      const base0 = base; base = log.length; try {
+      for (const alt of alts) {
+        if (!altMightStart(alt, startTok)) continue;
+        if (!slashLead(startTok) && !altMightSecond(alt, startTok2)) continue;
+        const node = run(alt);
+        if (node !== null) settle(saved, bestPos);
+        if (node !== null && pos > bestPos) {
+          bestNode = node;
+          bestPos = pos; base = log.length;
+        } else drop();
       }
+      } finally { base = base0; }
 
       if (bestNode) { pos = bestPos; return bestNode; }
       pos = saved;
@@ -696,21 +824,30 @@ export function createParser(grammar: Grammar) {
       let tailClosed = false;
       const startTok = tokens[saved] ?? null;
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
-      for (const atom of atoms) {
-        if (!altMightStart(atom, startTok)) continue;
-        if (!altMightSecond(atom, startTok2)) continue;
+      const run = (atom: RuleExpr): CstNode | null => {
         pos = saved;
         const children = matchExpr(atom);
-        if (children !== null && pos > bestAtomPos) {
-          const startOff = children.length > 0 ? childOffset(children[0]) : offset();
-          const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
-          node = { rule: rule.name, children, offset: startOff, end: endOff };
-          built(node, atom);
-          bestAtomPos = pos;
+        if (children === null) return null;
+        const startOff = children.length > 0 ? childOffset(children[0]) : offset();
+        const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
+        const n: CstNode = { rule: rule.name, children, offset: startOff, end: endOff };
+        built(n, atom);
+        return n;
+      };
+      const base0 = base; base = log.length; try {
+      for (const atom of atoms) {
+        if (!altMightStart(atom, startTok)) continue;
+        if (!slashLead(startTok) && !altMightSecond(atom, startTok2)) continue;
+        const n = run(atom);
+        if (n !== null) settle(saved, bestAtomPos);
+        if (n !== null && pos > bestAtomPos) {
+          node = n;
+          bestAtomPos = pos; base = log.length;
           const items = atom.type === 'seq' ? atom.items : [atom];
           tailClosed = selfRefName(items[items.length - 1], rule.name);
-        }
+        } else drop();
       }
+      } finally { base = base0; }
       if (!node) { pos = saved; return null; }
       pos = bestAtomPos;
 
@@ -843,19 +980,88 @@ export function createParser(grammar: Grammar) {
       // an ordinary candidate's, taken in declaration order below (not run again). With several cut
       // arms the earliest-declared one that commits is the choice.
       let committed: RuleExpr | null = null;
-      const ran = new Map<RuleExpr, [CstChild[] | null, number]>();
-      for (const nud of cutNuds.get(rule.name) ?? []) {
-        const capBp = armCap(nud);
-        if (capBp !== null && minBp >= capBp) continue;
-        if (!altMightStart(nud, startTok) || !altMightSecond(nud, startTok2)) continue;
-        pos = saved;
+      // A cut arm's run: its children, end and the splice count it ran under (a later re-lex of a
+      // slash makes it stale: it is run again where it is taken).
+      const ran = new Map<RuleExpr, [CstChild[] | null, number, number]>();
+      const runCut = (nud: RuleExpr): CstChild[] | null => {
         const prev = cutHit; cutHit = false;
         const bp = nudBpOf.get(nud), cut = nud.cut!;
         const ch = bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp);
         const hit = cutHit; cutHit = prev;
-        ran.set(nud, [ch, pos]);
-        if (hit) { committed = nud; break; }
+        if (hit) committed = nud;
+        return ch;
+      };
+      // The NUD candidates' loop opens here: a cut arm's run is a candidate not yet taken (its demands
+      // are undone after it; a run so made stale by `gen` is run again where it is taken).
+      const base0 = base, m0 = log.length; base = m0; try {
+      for (const nud of cutNuds.get(rule.name) ?? []) {
+        const capBp = armCap(nud);
+        if (capBp !== null && minBp >= capBp) continue;
+        if (!altMightStart(nud, startTok) || (!slashLead(startTok) && !altMightSecond(nud, startTok2))) continue;
+        pos = saved;
+        const ch = runCut(nud);
+        ran.set(nud, [ch, pos, gen]);
+        drop();
+        if (committed !== null) break;
       }
+      // One NUD candidate run from `saved`: its node and what the loop records of it, null when it
+      // does not match, 'fail' when it fails the whole expression.
+      type NudRun = { node: CstNode; closed: boolean; capped: boolean };
+      const runNud = (nud: RuleExpr, capBp: number | null): NudRun | null | 'fail' => {
+        pos = saved;
+        const items = nud.type === 'seq' ? nud.items : [nud];
+
+        // prefix $ pattern
+        if (items[0]?.type === 'prefix') {
+          const tok = peek();
+          if (!tok) return null;
+          const key = tok.text;
+          const op = prefixOps.get(key);
+          // A gated operator (`await`) exists only where its `when` holds in the rule's family.
+          const info = op?.when !== undefined && (ctxWord & op.when.mask) !== op.when.val ? undefined : op;
+          // A capped prefix (Python `not`) begins an operand only below its own level.
+          if (!info || (info.capBp !== undefined && minBp >= info.capBp)) return null;
+          // A prefix with a level cap begins no operand of a level read at or above it.
+          const lvCap = lvCaps?.prefix.get(key);
+          if (lvCap !== undefined && minBp >= lvCap) return null;
+          // A capped prefix's node is the sequence `op $` (its operator a literal leaf), as
+          // the portable engine lowers it; an ordinary prefix's operator is an `$operator` leaf.
+          let opLeaf: CstLeaf | null;
+          if (info.capBp !== undefined) opLeaf = matchLiteral(key);
+          else {
+            if (++pos > maxPos) maxPos = pos;
+            opLeaf = { tokenType: '$operator', offset: tok.offset, end: tok.offset + tok.text.length };
+          }
+          if (!opLeaf) return null;
+          const rhs = parsePratt(rule, info.rbp);
+          // A target-requiring prefix (`++`/`--`) operand must be a LeftHandSideExpression
+          // (`++-x`, `++ ++x`, `++x--` are syntax errors). Fail hard like noUnaryLhs.
+          if (rhs && info.requireAssignTarget && notAssignTarget(rhs)) return 'fail';
+          if (!rhs) return null;
+          const node: CstNode = { rule: rule.name, children: [opLeaf, rhs], offset: opLeaf.offset, end: rhs.end };
+          if (info.capBp !== undefined) unaryNodes.add(node);
+          builtOp(node, 'prefix', key);
+          return { node, closed: true, capped: false };   // a prefix NUD is never capped
+        }
+
+        const nudBp = nudBpOf.get(nud), r = ran.get(nud);
+        let children: CstChild[] | null;
+        if (r !== undefined && r[2] === gen) { pos = r[1]; children = r[0]; }
+        else if (r !== undefined) children = runCut(nud);
+        else children = nudBp === undefined ? matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
+        if (children === null) return null;
+        const startOff = children.length > 0 ? childOffset(children[0]) : offset();
+        const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
+        const node: CstNode = { rule: rule.name, children, offset: startOff, end: endOff };
+        built(node, nud);
+        const endsSelf = selfRefName(items[items.length - 1], rule.name);
+        const unary = nudBp !== undefined || selfAtLevel(items[items.length - 1], rule.name);
+        if (unary) unaryNodes.add(node);
+        // The LONGEST match wins; record whether it is capped: a capped arm, or one whose
+        // trailing self operand returned capped (`...() => {}`: CAP PROPAGATION, below).
+        return { node, closed: endsSelf || unary, capped: capBp !== null || (endsSelf && _prattCapped) };
+      };
+      pos = saved;
       for (const nud of nuds) {
         if (committed !== null && nud !== committed) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
@@ -866,66 +1072,18 @@ export function createParser(grammar: Grammar) {
         const capBp = nudCapOf(nud);
         if (capBp !== null && minBp >= capBp) continue;
         if (!altMightStart(nud, startTok)) continue;
-        if (!altMightSecond(nud, startTok2)) continue;
-        pos = saved;
-        const items = nud.type === 'seq' ? nud.items : [nud];
-
-        // prefix $ pattern
-        if (items[0]?.type === 'prefix') {
-          const tok = peek();
-          if (tok) {
-            const key = tok.text;
-            const op = prefixOps.get(key);
-            // A gated operator (`await`) exists only where its `when` holds in the rule's family.
-            const info = op?.when !== undefined && (ctxWord & op.when.mask) !== op.when.val ? undefined : op;
-            // A capped prefix (Python `not`) begins an operand only below its own level.
-            // A prefix with a level cap begins no operand of a level read at or above it.
-            const lvCap = lvCaps?.prefix.get(key);
-            if (info && (info.capBp === undefined || minBp < info.capBp) && (lvCap === undefined || minBp < lvCap)) {
-              // A capped prefix's node is the sequence `op $` (its operator a literal leaf), as
-              // the portable engine lowers it; an ordinary prefix's operator is an `$operator` leaf.
-              let opLeaf: CstLeaf | null;
-              if (info.capBp !== undefined) opLeaf = matchLiteral(key);
-              else {
-                if (++pos > maxPos) maxPos = pos;
-                opLeaf = { tokenType: '$operator', offset: tok.offset, end: tok.offset + tok.text.length };
-              }
-              if (!opLeaf) continue;
-              const rhs = parsePratt(rule, info.rbp);
-              // A target-requiring prefix (`++`/`--`) operand must be a LeftHandSideExpression
-              // (`++-x`, `++ ++x`, `++x--` are syntax errors). Fail hard like noUnaryLhs.
-              if (rhs && info.requireAssignTarget && notAssignTarget(rhs)) return null;
-              if (rhs && pos > bestNudPos) {
-                lhs = { rule: rule.name, children: [opLeaf, rhs], offset: opLeaf.offset, end: rhs.end };
-                if (info.capBp !== undefined) unaryNodes.add(lhs);
-                builtOp(lhs, 'prefix', key);
-                bestNudPos = pos;
-                nudClosed = true;
-                capped = false;   // a prefix NUD is never capped
-              }
-            }
-          }
-          continue;
-        }
-
-        const nudBp = nudBpOf.get(nud), r = ran.get(nud);
-        if (r !== undefined) pos = r[1];
-        const children = r !== undefined ? r[0] : nudBp === undefined ? matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
-        if (children !== null && pos > bestNudPos) {
-          const startOff = children.length > 0 ? childOffset(children[0]) : offset();
-          const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
-          lhs = { rule: rule.name, children, offset: startOff, end: endOff };
-          built(lhs, nud);
-          bestNudPos = pos;
-          const endsSelf = selfRefName(items[items.length - 1], rule.name);
-          const unary = nudBp !== undefined || selfAtLevel(items[items.length - 1], rule.name);
-          nudClosed = endsSelf || unary;
-          if (unary) unaryNodes.add(lhs);
-          // The LONGEST match wins; record whether it is capped: a capped arm, or one whose
-          // trailing self operand returned capped (`...() => {}`: CAP PROPAGATION, below).
-          capped = capBp !== null || (endsSelf && _prattCapped);
-        }
+        if (!slashLead(startTok) && !altMightSecond(nud, startTok2)) continue;
+        const run = runNud(nud, capBp);
+        if (run === 'fail') { undoTo(m0); return null; }
+        if (run !== null) settle(saved, bestNudPos);
+        if (run !== null && pos > bestNudPos) {
+          lhs = run.node;
+          bestNudPos = pos; base = log.length;
+          nudClosed = run.closed;
+          capped = run.capped;
+        } else drop();
       }
+      } finally { base = base0; }
       if (!lhs) return null;
       pos = bestNudPos;
 
@@ -940,8 +1098,10 @@ export function createParser(grammar: Grammar) {
 
       // LED loop
       while (true) {
-        const tok = peek();
+        let tok = peek();
         if (!tok) break;
+        // An operator's place: the regex token here is re-lexed as a slash literal (division).
+        if (tok.type === rxName && reslash(pos, false)) tok = peek()!;
 
         const ledSaved = pos;
         let matched = false;
@@ -1368,31 +1528,35 @@ export function createParser(grammar: Grammar) {
       // (afterOpen, greedyEnd). A nested same-shape operator (e.g. a nested
       // ternary) contributes its own depth-0 `sepLit`, so we try candidates in
       // order and accept the first where the capped operand lands exactly on it.
-      let depth = 0;
-      const candidates: number[] = [];
-      for (let i = afterOpen; i < greedyEnd; i++) {
+      // A slash form demanded under the scan (in a capped operand or the rest) re-lexes the
+      // stream: the scan keeps its candidate, its end and the enclosing cap as offsets and maps
+      // them back to indices after each try (the engines' rbScanFrom, rebind.algo.ts `relex`).
+      const at = (o: number): number => { let a = 0, b = tokens.length; while (a < b) { const m = (a + b) >> 1; if (tokens[m].offset < o) a = m + 1; else b = m; } return a; };
+      const off = (j: number): number => (j < tokens.length ? tokens[j].offset : Infinity);
+      const oEnd = off(greedyEnd);
+      let depth = 0, end = greedyEnd;
+      for (let i = afterOpen; i < end; i++) {
         const t = tokens[i];
         if (t.type !== '') continue;                 // only punctuation carries brackets/sep
         if (t.text === '(' || t.text === '[' || t.text === '{') depth++;
         else if (t.text === ')' || t.text === ']' || t.text === '}') depth--;
-        else if (depth === 0 && t.text === info.sepLit) candidates.push(i);
-      }
-
-      for (const sepIdx of candidates) {
-        // Re-parse the operand capped so it cannot consume the token at sepIdx;
-        // accept only if the operand consumes everything up to exactly there.
-        pos = afterOpen;
-        const prevLimit = parseLimit;
-        parseLimit = sepIdx;
-        const reOperand = parseOperand();
-        parseLimit = prevLimit;
-        if (!reOperand || pos !== sepIdx) continue;
-
-        const sepLeaf = matchLiteral(info.sepLit);
-        if (!sepLeaf) continue;
-        const rest = matchSeq(led.items.slice(info.restAt));
-        if (rest === null) continue;
-        return [openLeaf, reOperand, sepLeaf, ...rest];
+        else if (depth === 0 && t.text === info.sepLit) {
+          // Re-parse the operand capped so it cannot consume the token at i;
+          // accept only if the operand consumes everything up to exactly there.
+          const oi = t.offset, prevOff = parseLimit < 0 ? -1 : off(parseLimit);
+          pos = afterOpen;
+          parseLimit = i;
+          const reOperand = parseOperand();
+          parseLimit = prevOff < 0 ? -1 : at(prevOff);
+          i = at(oi);
+          if (reOperand && pos === i) {
+            const sepLeaf = matchLiteral(info.sepLit);
+            const rest = sepLeaf ? matchSeq(led.items.slice(info.restAt)) : null;
+            if (rest !== null) return [openLeaf, reOperand, sepLeaf!, ...rest];
+          }
+          i = at(oi + 1) - 1;
+          end = at(oEnd);
+        }
       }
 
       pos = saved;
@@ -1459,6 +1623,7 @@ export function createParser(grammar: Grammar) {
       return empty;
     }
     const result = parseRule(entry);
+    if (total) tokenize(source, new Map(log));   // the forms the parse demanded must lex (throws the lexer's error)
     // A piece a cooked reference refused, where no match reached past it: the parse's error.
     if ((!result || pos < tokens.length) && tplFailTok >= 0 && tplFailTok >= maxPos) {
       throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`);

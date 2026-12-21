@@ -14,7 +14,7 @@
 // loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
-import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
+import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
@@ -1135,8 +1135,11 @@ export function analyzeGrammar(grammar: Grammar) {
 // Which kinds may carry a literal is the lexer plan's (`kindsOf`, a superset; none: no token does),
 // handed in as data: this analysis knows the grammar, not the lexer. A symbol is a literal's text,
 // or KIND + a token kind's name.
+// A SLASH is one token read in several forms (slashFormsOf: the regex token, `/`, `/=`): the parser
+// re-lexes it in the form its reader demands, so a match that begins with one form begins at a slash
+// in any form, and a symbol set holds every slash form or none (closeSlash, at each leaf).
 export const KIND = '\u0000';
-export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[] };
+export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[]; slash: SlashForms | null };
 export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGrammar>, lex: ConcreteLex) {
   const literals = new Set<string>();
   const collect = (e: RuleExpr): void => {
@@ -1150,11 +1153,13 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
   const litSym = (v: string): string => (lex.gtComps.includes(v) ? '>' : v);
   const ofKind = new Map<string, string[]>();
   for (const l of literals) for (const k of lex.kindsOf(l)) (ofKind.get(k) ?? ofKind.set(k, []).get(k)!).push(l);
-  const kindSyms = (k: string): string[] => [KIND + k, ...(ofKind.get(k) ?? []), ...(a.templateTokenNames.has(k) ? [KIND + '$templateHead'] : [])];
+  const close = (syms: string[]): string[] => closeSlash(syms, lex.slash, (n) => KIND + n, (l) => l);
+  const kindSyms = (k: string): string[] => close([KIND + k, ...(ofKind.get(k) ?? []), ...(a.templateTokenNames.has(k) ? [KIND + '$templateHead'] : [])]);
+  const litSyms = (v: string): string[] => close([litSym(v)]);
   // The one token a `not` body tests, as symbols (null: the body reads more, or not exactly one).
   const oneToken = (e: RuleExpr): string[] | null => {
     switch (e.type) {
-      case 'literal': return lex.gtComps.includes(e.value) ? null : [e.value];
+      case 'literal': return lex.gtComps.includes(e.value) ? null : litSyms(e.value);
       case 'ref': return a.tokenNames.has(e.name) ? kindSyms(e.name) : null;
       case 'group': return e.ctx !== undefined || e.when !== undefined ? null : oneToken(e.body);
       case 'seq': return e.items.length === 1 ? oneToken(e.items[0]!) : null;
@@ -1188,7 +1193,7 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
   }
   function first(e: RuleExpr): F {
     switch (e.type) {
-      case 'literal': return { syms: new Set([litSym(e.value)]), empty: false };
+      case 'literal': return { syms: new Set(litSyms(e.value)), empty: false };
       case 'ref': return a.tokenNames.has(e.name) ? { syms: new Set(kindSyms(e.name)), empty: false } : ruleF.get(e.name)!;
       case 'seq': return seqF(e.items);
       case 'alt': { const fs = e.items.map(first); return { syms: new Set(fs.flatMap((f) => [...f.syms])), empty: fs.some((f) => f.empty) }; }
@@ -1212,7 +1217,7 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     /** The symbols a non-empty match of `e` can begin with. */
     first1: (e: RuleExpr): Set<string> => first(e).syms,
     /** The symbols a set of keys (each a literal text or a token kind, as exprFirst gives them) admits. */
-    keySyms: (keys: Iterable<string>): Set<string> => new Set([...keys].flatMap((k) => (a.tokenNames.has(k) ? kindSyms(k) : [litSym(k)]))),
+    keySyms: (keys: Iterable<string>): Set<string> => new Set([...keys].flatMap((k) => (a.tokenNames.has(k) ? kindSyms(k) : litSyms(k)))),
     /** The grammar's literal texts (rules and operators). */
     literals: [...literals],
     /** The grammar's literal texts a token of `kind` may be. */
@@ -1507,4 +1512,37 @@ export function directivesOf(grammar: Grammar, region: CodeElementRegion): Direc
     for (const a of altsOf(rules.get(name)!.body)) for (const q of a) if (q.type === 'quantifier') item(q.body, name);
   }
   return out;
+}
+
+/** The syntax error at a slash two candidates of one longest match read in two forms (interpreter.ts settle; trail.algo.ts settle). */
+export const SLASH_CONFLICT = 'the slash is read both as division and as a regular expression';
+
+// ── Slash forms (parser-directed regex / division) ──
+// The regex token (flag `regex`) and the punctuation literals that begin where it begins (`/`,
+// `/=`): the two forms the lexer gives the same text in, chosen by its context rule
+// (`regexContext`, prevIsValue). The rule is a guess from the token before; the parser knows
+// which form it reads (tsc's reScanSlashToken): a reference to the regex token reads a slash
+// literal there as the regex, and a slash literal or an operator read where the regex token stands
+// reads it as the literal. Every engine re-lexes the token in the form its reader demands. Null:
+// no regex token, or none of the grammar's literals (its rules' and its operators', the lexer's
+// literal set) begins where it does.
+export type SlashForms = { regex: string; lits: readonly string[] };
+export function slashFormsOf(grammar: Pick<Grammar, 'tokens' | 'rules' | 'precs'>): SlashForms | null {
+  const rx = grammar.tokens.filter((t) => t.flags.includes('regex'));
+  if (rx.length === 0) return null;
+  if (rx.length > 1) throw new Error(`slash forms: ${rx.length} regex tokens (${rx.map((t) => t.name).join(', ')}); a grammar has at most one`);
+  const first = tokenPatternFirstCharSet(rx[0]);
+  if (first === null || first.nonAscii) throw new Error(`slash forms: the regex token ${rx[0].name} must begin with ASCII characters`);
+  const literals = new Set([...grammar.rules.flatMap((r) => collectLiterals(r.body)), ...grammar.precs.flatMap((lv) => lv.operators.map((o) => o.value))]);
+  const lits = [...literals].filter((l) => l.length > 0 && !isKeywordLiteral(l) && first.ascii.has(l.charCodeAt(0))).sort();
+  return lits.length === 0 ? null : { regex: rx[0].name, lits };
+}
+/** A slash token read in any of its forms: a set test of one of them must read all of them (the
+ *  slash forms' closure, a FIRST-like set's): the symbols `syms` plus every slash form when they hold
+ *  one. A symbol is a literal's text or `kind(name)` of a token kind. */
+export function closeSlash<T extends string>(syms: Iterable<T>, forms: SlashForms | null, kind: (name: string) => T, lit: (text: string) => T): T[] {
+  const out = [...syms];
+  if (forms === null) return out;
+  const all = [kind(forms.regex), ...forms.lits.map(lit)];
+  return out.some((s) => all.includes(s)) ? [...new Set([...out, ...all])] : out;
 }

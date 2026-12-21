@@ -169,18 +169,23 @@ function growTok() {
 // A standalone tokenizer module: columns + the lexer + `tokenize(source): Token[]`.
 // The lexer reads `recovering` / `docLex` (recovery is the emitted parser's concern; here it
 // is off, so every lex error throws).
-export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(spec)): string {
+export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(spec), recovering = false): string {
   const names: string[] = [];
   for (const [n, k] of st.typeKind) names[k] = n;
   return [
     `const K_PUNCT = ${st.KIND_PUNCT};`,
     `const K_NAMES = ${J(names)};`,
-    `const recovering = false;`,
+    `const recovering = ${recovering};`,
     `const docLex = [];`,
+    // The parser's demanded slash forms (offset -> true: a regex, false: division), or null:
+    // the context rule alone decides (prevIsValue). Set for one tokenize call.
+    `let lexForced = null;`,
     emitTokenColumns(st),
     emitLexer(spec, st).code,
-    `function tokenize(source) {`,
-    `  lexFull(source);`,
+    `function tokenize(source, forced) {`,
+    `  lexForced = forced ?? null;`,
+    `  docLex.length = 0;`,
+    `  try { lexFull(source); } finally { lexForced = null; }`,
     `  const out = new Array(tokN);`,
     `  for (let i = 0; i < tokN; i++) {`,
     `    const off = tkOff[i], fl = tkFl[i];`,
@@ -194,8 +199,12 @@ export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(s
 
 // The generated tokenizer, compiled in-process (new Function — needs `unsafe-eval` under a
 // Content-Security-Policy; emitted parser modules never evaluate code).
-export function compileTokenizer(spec: LexSpec): (source: string) => Token[] {
-  return new Function(emitTokenizerModule(spec) + '\nreturn tokenize;')();
+// `forced` (offset -> true: a regex, false: division) replaces the regex context rule at those
+// offsets: the parser's demand where it reads a slash (interpreter.ts reslash).
+// `recovering`: a character no token begins with is a one-character token of no kind (and an
+// unterminated template ends at the end of the text) instead of an error.
+export function compileTokenizer(spec: LexSpec, recovering = false): (source: string, forced?: ReadonlyMap<number, boolean>) => Token[] {
+  return new Function(emitTokenizerModule(spec, lexSymtab(spec), recovering) + '\nreturn tokenize;')();
 }
 
 // The non-ASCII members of JS \s (the /u-free set), baked as a charCode test so a
@@ -218,7 +227,7 @@ function unitIn(v: string, set: CSet): string {
   return rs.length ? `(${rs.map(([a, b]) => (a === b ? `${v} === ${a}` : `(${v} >= ${a} && ${v} <= ${b})`)).join(' || ')})` : 'false';
 }
 // Emit the lexer for `spec` over the id spaces of `st`.
-// Reads from its host: tkK… columns (emitTokenColumns), K_PUNCT, recovering, docLex.
+// Reads from its host: tkK… columns (emitTokenColumns), K_PUNCT, recovering, docLex, lexForced.
 function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: boolean } {
   if ((spec as { markup?: unknown }).markup) throw new Error('lexer: markup mode is gone: a markup file is a root element region (elements.entry: \'root\', docs/REGIONS.md)');
   const indent = spec.indent ?? undefined;
@@ -1042,7 +1051,9 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     const reOf = (v: 'R' | 'B') => (v === 'B' ? a.m.blockRe! : a.m.re);
     const body = (v: 'R' | 'B', i: string) => {
       if (a.m.isRegex) {
-        emit(`${i}if (!prevIsValue()) {`);
+        // A forced decision at this offset (lexForced: the parser's demand, tokenize's second
+        // argument) replaces the context rule's.
+        emit(`${i}if (lexForced === null || !lexForced.has(pos) ? !prevIsValue() : lexForced.get(pos)) {`);
         emitMatcherTry(a.m, reOf(v), i + '  ');
         emit(`${i}}`);
       } else emitMatcherTry(a.m, reOf(v), i);

@@ -120,6 +120,9 @@ export interface TargetDefinition {
   lowering?: Lowering;
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string;
   emitRunner?(opts?: EmitOptions): string;
+  // The target prints the slash trail (trail-family.ts) in its engine, so its recovery interpreter
+  // carries the trail's hooks too (recoveryTables' `slash`). Absent: neither.
+  trail?: boolean;
 }
 
 export interface PortableTarget extends Target {
@@ -145,7 +148,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
-    rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
+    rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
     arenaFamily: (L) => emitArenaFamily(L ?? lowering()),
     walkFamily: (part, L) => ({ live: emitLiveFamily, shift: emitShiftFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),
@@ -153,8 +156,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
-      const rt = recoveryTables(ir, ids, ar);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true);
+      const rt = recoveryTables(ir, ids, ar, def.trail === true);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

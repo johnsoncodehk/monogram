@@ -34,6 +34,8 @@ import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
+import { slashFormsOf } from '../src/grammar/grammar-analysis.ts';
+import { lexAsOf } from './recovery-contract.ts';
 import { emitParser, type EmitOptions, type Target } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
@@ -192,6 +194,7 @@ export type TsLib = {
   tokenizeTotal?(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
   createDoc(src: string, opts?: { validate?: boolean; builder?: unknown; goal?: string }): TsDoc;
+  __lexTotalAs?(src: string, forms: [number, boolean][]): ReturnType<TsLib['tokenize']>;
   /** tok-spans in process (TS_TOK_SPANS). */
   __tok_spans(src: string): string | null;
   parseTotal(src: string, builder: unknown): TsTotal;
@@ -397,7 +400,8 @@ export type Runner = {
   /** (TS target) the target's tokens of src (kind '' for punctuation; lid 0: no literal), or null on a lexer error. */
   lexToks?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
   /** (TS target) the tokens total parsing reads (tokenizeTotal: a total lex), or null where none is emitted or it stops. */
-  lexTotal?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
+  /** (forms: slashes read as said, by offset; true: the regex token) */
+  lexTotal?: (src: string, forms?: [number, boolean][]) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
 };
 // One parseTotal outcome: accepted (a tree and no diagnostic), whether it gave a tree, each
 // diagnostic as [off, end, message, relOff, relEnd, relMessage] (relOff -1: no related location),
@@ -662,10 +666,10 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
     const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
-    const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}) };
+    const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}), slash: slashFormsOf(grammar) !== null };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
-    writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS);
+    writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS + lexAsOf(tsLibSrc));
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
     const runners: Runner[] = [{
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs, goal) => srcs.map((src) => tsRun(tsLib, src, goal)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
@@ -674,7 +678,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
-    lexTotal: (src) => { try { return (tsLib.tokenizeTotal ?? tsLib.tokenize)(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
+    lexTotal: (src, forms) => { try { return (forms ? tsLib.__lexTotalAs!(src, forms) : (tsLib.tokenizeTotal ?? tsLib.tokenize)(src)).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {

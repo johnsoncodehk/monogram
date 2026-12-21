@@ -1,0 +1,216 @@
+/* Trail family (algo-TS: the subset is described in src/algo-ts.ts): the parser's reading of a slash
+   in the form it demands (grammar-analysis.ts slashFormsOf; tsc's reScanSlashToken), authored once
+   and printed as engine methods of every target. Compiled by `npm run gen` into trail.algo.gen.ts;
+   trail-family.ts instantiates it. The interpreter runs the same steps (interpreter.ts reslash,
+   settle, drop).
+
+   The stream is a pure function of the text and the LOG: a list of demands, each `offset * 2 + rx`
+   (rx 1: the regex token, 0: division). The lexer's regex attempt at an offset takes the last demand
+   there, else its context rule (rxAt). A demand re-lexes a window around the slash (the document's
+   window relex, relexWin) and maps every index the parse keeps outside its frames (mapIdx); the
+   caches whose entries are positions in the old stream are dropped.
+
+   A longest-match candidate's MARK is the log's length at its start (the loop's baseline: what it
+   opened with, or what its live best kept). A candidate that is not taken is undone to its mark
+   (undo); one that succeeds keeps the demands below its end (the slashes it consumed) and undoes the
+   rest, and where it reads a slash the best consumed in another form, the text is a CONFLICT: a
+   syntax error at that slash (settle). */
+import { type bool, type idx, type int, type toks } from './algo-ts-prelude.ts';
+
+/* Generation-time input. `empty`: a candidate's end asks whether the log is empty instead of whether it grew
+   past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest. */
+declare const $: { empty: bool };
+
+declare let pos: idx;
+declare let toks: toks;
+declare let peekEnd: idx;
+declare let maxLook: idx;
+
+/* The log (each target keeps an int list): its length, entry k, entry k set, a demand appended, and
+   the list cut to n entries. */
+// @method @reads
+export declare function lgLen(): int;
+// @method @reads
+export declare function lgAt(k: int): int;
+// @method
+export declare function lgSet(k: int, v: int): void;
+// @method
+export declare function lgPush(v: int): void;
+// @method
+export declare function lgCut(n: int): void;
+/* The stream re-lexed over a window around offset o, in the log's forms (the document's window relex
+   with the text unchanged over [o, o + 1)): the token list (and the lexer's per-token states, made
+   on the first demand of a parse) replaced, the slash tokens' list remade; the count of tokens kept
+   before the window and after it (the alignment's prefix and suffix). The caches whose entries are
+   positions in the stream (the memos, the bracket cells, the slash stretch) are dropped. */
+// @method
+export declare function relexWin(o: int): [idx, idx];
+/* The position moved back (cursor.algo.ts). */
+// @method
+declare function back(sp: idx): void;
+/* The text is a conflict at offset o: the parse fails there. */
+// @method
+export declare function lgConflict(o: int): void;
+
+/* The form the lexer gives the slash at offset o: the last demand there, else d (the context rule's). */
+// @rare @method @reads
+export function rxAt(o: int, d: bool): bool {
+  let k: int = lgLen();
+  while (k > 0) {
+    k = k - 1;
+    let v: int = lgAt(k);
+    if (v >> 1 === o) return v - ((v >> 1) << 1) === 1;
+  }
+  return d;
+}
+
+/* Demand form rx (1: the regex token, 0: division) of the slash at pos: false where it lexes the same
+   (the demand is dropped). */
+// @rare @method
+export function demand(rx: int): bool {
+  let o: int = toks[pos].off;
+  lgPush((o << 1) + rx);
+  if (relexAt(o)) return true;
+  lgCut(lgLen() - 1);
+  return false;
+}
+
+/* The stream re-lexed around offset o in the log's forms, every index the parse keeps mapped:
+   false where no token changed. */
+// @rare @method
+export function relexAt(o: int): bool {
+  let n0: idx = toks.length;
+  let a: int = tkOff(pos);
+  let b: int = tkOff(maxLook);
+  let c: int = tkOff(peekEnd);
+  let [p, s] = relexWin(o);
+  if (p + s >= n0 && p + s >= toks.length) return false;
+  pos = mapIdx(pos, a, p, s, n0);
+  maxLook = mapIdx(maxLook, b, p, s, n0);
+  peekEnd = mapIdx(peekEnd, c, p, s, n0);
+  return true;
+}
+
+// @rare @method
+export function relexOff(o: int): void {
+  if (relexAt(o)) return;
+}
+
+/* Where token j begins; past the last token, past any offset. */
+// @rare @method @reads
+export function tkOff(j: idx): int {
+  if (j < toks.length) return toks[j].off;
+  return 2147483647;
+}
+
+/* Index j of the old stream (of n0 tokens; o where it began) in the new one: the same below the
+   prefix p, moved with the suffix s, else the first new token at or past o. */
+// @rare @method @reads
+export function mapIdx(j: idx, o: int, p: idx, s: idx, n0: idx): idx {
+  if (j < p) return j;
+  if (j >= n0 - s) return j + toks.length - n0;
+  let k: idx = p;
+  while (k < toks.length && toks[k].off < o) k = k + 1;
+  return k;
+}
+
+/* The least (lo) or greatest offset demanded in the log from entry t on; -1 for none. */
+// @rare @method @reads
+export function lgEdge(t: int, lo: bool): int {
+  let r: int = -1;
+  let k: int = t;
+  while (k < lgLen()) {
+    let o: int = lgAt(k) >> 1;
+    if (r < 0 || (lo && o < r) || (!lo && o > r)) r = o;
+    k = k + 1;
+  }
+  return r;
+}
+
+/* The demands at offset o removed from the log from entry t on. */
+// @rare @method
+export function lgDrop(t: int, o: int): void {
+  let w: int = t;
+  let k: int = t;
+  let n: int = lgLen();
+  while (k < n) {
+    let v: int = lgAt(k);
+    if (v >> 1 !== o) {
+      lgSet(w, v);
+      w = w + 1;
+    }
+    k = k + 1;
+  }
+  lgCut(w);
+}
+
+/* A candidate of mark t that succeeded, ending at pos, against the live best ending at token `best` (of
+   the baseline's stream; no best: the candidate's start, below every slash it demands). Its demands
+   at or past its end are undone. The first slash it reads in another form than the baseline is a
+   conflict if the best consumed it; below it the streams agree, and with no conflict they agree below
+   both ends, so the two ends compare exactly. That slash is found from the least offset o it still
+   demands: where undoing its demands at o changes no token, they read the baseline's form there (a
+   sub-attempt that failed read it in the other form, with no frame to undo it), so they go and the
+   next offset is o. Whether they conflict: the stream is then the baseline's, not the candidate's. */
+// @rare @method
+export function settle(best: idx, t: int): bool {
+  let end: int = tkOff(pos);
+  let o: int = lgEdge(t, false);
+  while (o >= end) {
+    lgDrop(t, o);
+    relexOff(o);
+    o = lgEdge(t, false);
+  }
+  o = lgEdge(t, true);
+  while (o >= 0 && best > 0 && tkOff(best - 1) >= o) {
+    lgDrop(t, o);
+    if (relexAt(o)) {
+      lgConflict(o);
+      return true;
+    }
+    o = lgEdge(t, true);
+  }
+  return false;
+}
+
+/* The log put back to mark t: each later demand undone, last first. */
+// @rare @method
+export function undo(t: int): void {
+  let k: int = lgLen();
+  while (k > t) {
+    k = k - 1;
+    let v: int = lgAt(k);
+    lgCut(k);
+    relexOff(v >> 1);
+  }
+}
+
+/* A candidate of mark t that succeeded (b: it beats the best ending at `best`): whether it is taken: b
+   holds and it is in no conflict (its tree is of a stream that is no more). Its demands are settled,
+   and undone unless it is taken. The log is asked once a candidate, here or in `ended`: almost none
+   demands a slash, and a flag kept between the two was half of what the trail cost a parse. */
+// @inline @method
+export function won(b: bool, best: idx, t: int): bool {
+  if ($.empty) {
+    if (lgLen() > 0) return wonOf(b, best, t);
+  } else {
+    if (lgLen() > t) return wonOf(b, best, t);
+  }
+  return b;
+}
+// @rare @method
+export function wonOf(b: bool, best: idx, t: int): bool {
+  if (!settle(best, t) && b) return true;
+  undo(t);
+  return false;
+}
+
+/* The end of a candidate of mark t that was not taken: its demands undone. The caller puts the position back after. */
+// @inline @method
+export function ended(t: int): void {
+  if ($.empty) {
+    if (lgLen() > 0) undo(t);
+  } else {
+    if (lgLen() > t) undo(t);
+  }
+}

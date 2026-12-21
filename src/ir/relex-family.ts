@@ -36,7 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
-import { type ParserIR, buildLexIdPlan, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { hardLexKinds } from './indent-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
@@ -85,6 +85,10 @@ export interface RelexMode {
   kidOf: (tok: string) => number;
   // The lexer error kinds a total lex does not continue past (indent-family.ts hardLexKinds).
   hard: number[];
+  // The lexer records its slash tokens (parser-ir.ts hasSlashSkips): scanMetaToks returns their list beside the tokens, so
+  // a document's first bracket check does not make it by a loop over every token (2.6% of opening a 22,000-token text);
+  // a window's step passes the lexer none (its tokens are not the stream's).
+  slash?: boolean;
   // A total lex's relex (the recovery module's total document, relexTotalMode): every step lexes
   // totally (an unterminated token is a token; an unknown character a token of no kind); only, in
   // indent mode, an error of INDENT_ERRORS (hardLexKinds) stops it. The functions are the strict ones'
@@ -104,6 +108,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     window,
     newline,
     regex,
+    ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
@@ -201,8 +206,8 @@ export function lexState(m: RelexMode): StateField[] {
 }
 
 const stateLets = (m: RelexMode): Stmt[] => lexState(m).map((f) => let_(f.name, f.ty, f.init));
-const lexStep = (m: RelexMode, text: string, pos: string, out: string): Stmt =>
-  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}) });
+const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string): Stmt =>
+  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}) });
 // A total step's error that is no stop (an unterminated token, an unknown character, an identifier's
 // invalid escape: each is a token, its diagnostic derived from the tokens by lexDiags) is dropped,
 // so `err` holds only the one a total lex stops at.
@@ -339,24 +344,25 @@ function scanMetaToksFn(m: RelexMode): Fn {
   }
   return {
     name: nm(m, 'scanMetaToks'),
-    doc: `${doc} One lexFrom step per token so each meta records the lexer state after it.\nBoth lists grow as tokens are pushed: their length is known only once the scan ends.`,
+    doc: `${doc} One lexFrom step per token so each meta records the lexer state after it.\nBoth lists grow as tokens are pushed: their length is known only once the scan ends.${m.slash ? '\nThe last result: the indices of the slash tokens.' : ''}`,
     params: [{ name: 'src', ty: 'str' }],
-    ret: ['metas', 'toks', ERR],
+    ret: ['metas', 'toks', ERR, ...(m.slash ? ['idxs' as const] : [])],
     body: [
       let_('toks', 'toks', newList('toks')),
       let_('meta', 'metas', newList('metas')),
+      ...(m.slash ? [let_('sl', 'idxs', newList('idxs'))] : []),
       let_('pos', 'int', I(0)),
       let_('err', ERR, NO_ERR),
       ...stateLets(m),
       while_(lt('pos', len('src')), [
         let_('before', 'int', len('toks')),
-        lexStep(m, 'src', 'pos', 'toks'),
+        lexStep(m, 'src', 'pos', 'toks', 'sl'),
         ...softErr(m),
-        if_(failed('err'), [ret('meta', 'toks', 'err')]),
+        if_(failed('err'), [ret('meta', 'toks', 'err', ...(m.slash ? ['sl'] : []))]),
         if_(eq(len('toks'), 'before'), [BREAK]),
         ...stepToks(m, 'toks', [push('meta', metaOf(m, 't'))]),
       ]),
-      ret('meta', 'toks', 'err'),
+      ret('meta', 'toks', 'err', ...(m.slash ? ['sl'] : [])),
     ],
   };
 }
@@ -367,7 +373,7 @@ const checkStreamEqFn = (m: RelexMode): Fn => ({
   params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }],
   ret: ['bool'],
   body: [
-    { k: 'letCall', names: ['fresh', 'freshTk', 'err'], call: call(nm(m, 'scanMetaToks'), 'text') },
+    { k: 'letCall', names: ['fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text') },
     if_(failed('err'), [ret(F)]),
     if_(or(ne(len('fresh'), len('meta')), ne(len('freshTk'), len('tk'))), [ret(F)]),
     for_('i', I(0), len('fresh'), [

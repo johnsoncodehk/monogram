@@ -21,7 +21,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, gets one v
 `"use strict";` prepended for `onlyStrict`). What depends on the mode, or on a goal's rule the grammar does not
 model, is a class of its own below (`needs-parameter`).
 
-**23096 of 24677 agree (93.6%).**
+**23098 of 24677 agree (93.6%).**
 
 ## Scoreboard
 
@@ -36,7 +36,7 @@ model, is a class of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9112 | 1377 | 665 | 2 | 0 |
+| `expressions` | 11156 | 9114 | 1377 | 665 | 0 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 9 | 5 | 0 | 0 |
@@ -62,7 +62,7 @@ model, is a class of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
-| **total** | **24677** | **20190** | **2906** | **1571** | **10** | **0** |
+| **total** | **24677** | **20192** | **2906** | **1571** | **8** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -81,15 +81,12 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `reject/lexer-division-after-object-literal`: a `/` after an object literal's `}` is lexed as a regular expression | 2 | 2 | grammar bug: fix | `language/expressions/division/bigint-toprimitive.js`<br>`language/expressions/division/bigint-wrapped-values.js` |
 | `reject/annexb-html-comments`: HTML-like comments (Annex B) | 8 | 8 | needs a parameterised production the engine lacks (roadmap item 4) | `annexB/language/comments/multi-line-html-close.js`<br>`annexB/language/comments/single-line-html-close-first-line-1.js`<br>`annexB/language/comments/single-line-html-close-unicode-separators.js` |
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 2 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 8 |
 
-- `reject/lexer-division-after-object-literal` — `f({ a: 1 } / 2n, "/")`: after a `}` the lexer reads `/` as a regular expression (a `}` that ends a block or a function body is followed by a regex), but this `}` ends an object literal, a value. Which `}` it is, is the parser's knowledge: the lexer's regex / division choice needs that context (the lexer lane's; the `/` after a hex / octal / binary number was the same class's other cause, fixed).
 - `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). The goals are the parser's: the lexer reads every goal alike, and accepting them there would change the meaning of valid module code.
 
 ### WE-ACCEPT: SyntaxErrors the grammar parses
@@ -138,7 +135,7 @@ class, not classed again. A rejection tsc does not share and the JavaScript gram
 TypeScript grammar bug with no class yet (`ts/unknown`), and fails the gate. The negative tests are not asked of
 the TypeScript grammar; there it is held to tsc's parser ([CORRECTNESS.md](CORRECTNESS.md)).
 
-**20188 of 20200 valid tests parse (99.9%)** · by design 10 · as in JavaScript 2 · unclassified 0 · crash 0
+**20190 of 20200 valid tests parse (100.0%)** · by design 10 · as in JavaScript 0 · unclassified 0 · crash 0
 
 | cell | cause | files | witness | evidence |
 |---|---|---:|---|---|
@@ -146,7 +143,6 @@ the TypeScript grammar; there it is held to tsc's parser ([CORRECTNESS.md](CORRE
 | `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 1 | `language/literals/numeric/legacy-octal-integer.js` | tsc TS1121: Octal literals are not allowed. Use the syntax '0o0'. |
 | `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 1 | `language/literals/numeric/non-octal-decimal-integer.js` | tsc TS1489: Decimals with leading zeros are not allowed. |
 | `ts/by-design` | TypeScript rejects it (JavaScript class `reject/annexb-html-comments`) | 1 | `annexB/language/comments/single-line-html-open.js` | tsc TS1110: Type expected. |
-| `ts/as-javascript` | the JavaScript class `reject/lexer-division-after-object-literal` | 2 | `language/expressions/division/bigint-toprimitive.js` | tsc's .ts parser accepts it |
 
 ## Early errors: the checks not written yet
 
@@ -184,7 +180,7 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 23096 | 93.6% | 20190 (100.0%) | 2906 (64.9%) |
+| `javascript.ts` (interpreter) | 23098 | 93.6% | 20192 (100.0%) | 2906 (64.9%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |

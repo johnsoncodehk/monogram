@@ -20,8 +20,10 @@ import { type int, type idx, type bool, $when, $anyEq } from './algo-ts-prelude.
    it; enRmLen / enRmCut) and a document's reuse table (the rows a recovering parse records; enTn /
    enTnCut), and a scan runs with a re-bind open (enRb: no recording form is called under one).
    `memo`: rbLed keeps a failed greedy operand (the native forms'). `opens` / `closes`: the literal
-   ids of the brackets (parser-ir.ts rebindBrackets). */
-declare const $: { held: bool; memo: bool; opens: readonly int[]; closes: readonly int[] };
+   ids of the brackets (parser-ir.ts rebindBrackets). `relex`: the grammar has slash forms, so a parse
+   may re-lex the token list under a scan (a demand in a capped operand or in the rest): the scan keeps
+   its candidate and its end as text offsets and maps them back to indices after each try. */
+declare const $: { held: bool; memo: bool; relex: bool; opens: readonly int[]; closes: readonly int[] };
 
 /* Each engine form's part: a mark of the position, the children list and the builder, as four
    ints (what the form's mark holds), and the undo to one; the position; the literal id of token i. */
@@ -33,6 +35,12 @@ export declare function rbReset(p: int, s: int, c: int, e: int): void;
 export declare function rbPos(): int;
 // @method
 export declare function rbTokLid(i: int): int;
+/* With `relex`: the offset token i begins at (past the last: a value above every offset), and the
+   index of the first token that begins at or after offset o (the token count: none). */
+// @method
+export declare function rbOff(i: int): int;
+// @method
+export declare function rbAt(o: int): int;
 /* rbLed's memo (each engine form's store, cleared to zeros): cell (led, i), field f (rbLedIn); the
    context word in force (0 where the grammar has none). */
 // @method
@@ -95,6 +103,7 @@ export function rbBracket(l: int): int {
 export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int, a3: int, _ah: int, _at: int, i0: int, g: int): bool {
   let i: int = i0;
   let depth: int = 0;
+  let og: int = $when($.relex, rbOff(g));
   while (i < g) {
     let l: int = rbTokLid(i);
     let br: int = rbBracket(l);
@@ -102,6 +111,7 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
       depth = depth + br;
     } else {
       if (depth === 0 && l === sep) {
+        let oi: int = $when($.relex, rbOff(i));
         rbReset(a0, a1, a2, a3);
         if ($.held) {
           enRmCut(_ah);
@@ -112,7 +122,12 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
         let capOk: bool = rbCapped(led, i, d);
         cfmCapClose(ch);
         if ($.memo) rbmCap = rbmCap - 1;
+        if ($.relex) i = rbAt(oi);
         if (capOk && rbPos() === i && (rbStep(led, 2, d) && rbStep(led, 3, d))) return true;
+        if ($.relex) {
+          i = rbAt(oi + 1) - 1;
+          g = rbAt(og);
+        }
       }
     }
     i = i + 1;
@@ -133,7 +148,8 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
    Without it a chain whose operand absorbs the rest of the chain (`A extends infer X extends C ?
    D : …`, `c ? (a) : x => c ? …`) parses that rest again at each level's scan: 3^n operand parses,
    now n^2. The memo lives for one epoch, the outermost rbLed call (every re-parse of a chain
-   happens inside it), and only over that call's token list: off inside a capped operand (rbmCap).
+   happens inside it), and only over one token list (a re-lex starts the next epoch, rbmNew): off
+   inside a capped operand (rbmCap).
    Kept on the failure path only (the operand matched and L2 did not follow).
 
    `@rare`: called from the Pratt loop on a branch it seldom takes. */
@@ -141,11 +157,16 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
 export function rbLed(led: int, sep: int, d: int): bool {
   let ok: bool = false;
   if ($.memo) {
-    if (rbmDepth === 0) {
-      rbmEpoch = rbmEpoch + 1;
-      if (rbmEpoch === 2147483647) {
-        rbmClear();
-        rbmEpoch = 1;
+    /* (an epoch begins in two places only where a relex begins one: rbmNew) */
+    if ($.relex) {
+      if (rbmDepth === 0) rbmNew();
+    } else {
+      if (rbmDepth === 0) {
+        rbmEpoch = rbmEpoch + 1;
+        if (rbmEpoch === 2147483647) {
+          rbmClear();
+          rbmEpoch = 1;
+        }
       }
     }
     rbmDepth = rbmDepth + 1;
@@ -154,6 +175,17 @@ export function rbLed(led: int, sep: int, d: int): bool {
   }
   if ($.held) ok = rbLedIn(led, sep, d);
   return ok;
+}
+
+/* The memo's next epoch: every cell kept before it is stale (rbLed's outermost call; a parse whose
+   token list changed, by a re-lex: the cells hold indices into the old list). */
+// @method @rare
+export function rbmNew(): void {
+  rbmEpoch = rbmEpoch + 1;
+  if (rbmEpoch === 2147483647) {
+    rbmClear();
+    rbmEpoch = 1;
+  }
 }
 
 /* rbLed past its connector (inside its epoch with `memo`; `held` and `memo` are the two instances). Memo cell fields: 0 the epoch, 1 the

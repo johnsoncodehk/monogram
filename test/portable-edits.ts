@@ -6,6 +6,7 @@
 // `recovery`: createTotalDoc, a document of any text) after the same one-character edits, the edits
 // that introduce, remove and edit inside each kind of unterminated token, and a typing trace: its
 // tokens and lexer diagnostics ≡ a fresh total lex's, in every target alike.
+import { slashFormsOf } from '../src/grammar/grammar-analysis.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
@@ -134,6 +135,9 @@ const NEST_EDIT_DOCS: { doc: string; ins: string[] }[] = [
   'class C { m() { x; y } static { z } n = 1; *o() { yield (p); q } }\nr;',
   'switch (k) { case 1: p; { q } break; default: r; s }\nfor (;;) { if (a) { b } else { c = d\ne; g } }\nh;',
 ].map((doc) => ({ doc, ins: NEST_INS }));
+// The last `}` deleted: the repair's bar is then at the end of the text, and members of the old tree whose parse read up
+// to it must not be taken over in a run (recovery-family.ts riBarMin).
+NEST_EDIT_DOCS.push({ doc: 'class A{c;x(){}\ny}', ins: [' '] });
 // (types: members of an interface and of an object type, a class and a function in a namespace)
 const NEST_EDIT_DOCS_TS: { doc: string; ins: string[] }[] = [
   { doc: 'interface I { m(): void; get a(): T }\nnamespace N { class D<T> { private x: T; f(): void { let y: { k: 1; l(): T }; y } } }\nz;', ins: NEST_INS },
@@ -285,8 +289,24 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     'let a = <T,>x</T>;\nlet b = <T extends U>y</T>;',
     'let m = new Map</* c */string, X>();',
     'let a = <a b="\\" c=\'d\ne\'>t</a>;\nlet z = "q";',
+    // a type-parameter signature read ahead and found to be an element: the slashes of the tokens read ahead went on
+    // being asked for by the bracket checks of a fresh parse, not of an edited document (which lists its own again).
+    // The first two texts are broken, a different recovery; the third is valid, and a fresh parse rejected it
+    { doc: '<b>({(x:T=x=<>/', ins: [' '] }, { doc: '<T,>(<b>(/>', ins: [' '] }, { doc: '<b>(1,1,1,1,1,1,1/2)</b>; (p = {} / b(1), c = (3 / 1)) => p;', ins: [' '] },
+    // a strict run that demanded a slash form examined tokens of a list that is gone: the related place of its error was
+    // one past the examined extent in the document (whose run notes it per entry), and none in a fresh parse
+    { doc: '<T extends U>(a=({})={}/b)=><b/>;c,{}/(/', ins: [' '] },
+    // an unterminated token after a type-parameter signature: the strict lex of the edited text, which stops at it, wrote
+    // the tokens it read ahead into the document's own list (Go)
+    { doc: '<b>(</"', ins: [' '] },
   ],
-  javascriptreact: ['let s = `a${b}c${`${d}`}`;\nx = 1;', "let a = <><p>It's</p>{`${<b/>}`}</>;\nx</*c*/y;", 'x = <a/> / 2; y = <b c={1}>t</b>;'],
+  javascriptreact: ['let s = `a${b}c${`${d}`}`;\nx = 1;', "let a = <><p>It's</p>{`${<b/>}`}</>;\nx</*c*/y;", 'x = <a/> / 2; y = <b c={1}>t</b>;',
+    // the lexer's guess (a regex `/ 2, '/`) leaves a quote no token begins with, the parser's forms lex: a
+    // document of it and of each edit has parse()'s tree (it had none, or threw from edit())
+    { doc: "x = {} / 2, '/';\ny;", ins: [' ', "'"] },
+    // a parse that demands division (the lexer's guess is the regex `/ 2; y = 3 /`) records rows over its own
+    // stream, not the document's list: an edit after it reuses none of them (Go: siteTab.dem)
+    { doc: 'x = {} / 2; y = 3 / 4;\nz = 5;\nw = 6;', ins: [' '] }],
   // an edit inside a failed attribute string's read, past the element's end (`{x}` → `{x'}`),
   // makes it a string
   // and a token at depth 0 right after the read's end (`ab`, past the line the failed attempt read):
@@ -404,8 +424,26 @@ const sameState = (a: TotalState, b: TotalState): boolean => a.e === b.e && JSON
 const sameTotal = (a: TotalState, t: Total): boolean => JSON.stringify([a.x, a.g, a.p]) === JSON.stringify([t.cst ?? null, t.errors, t.strict]);
 // A state with no tree: only the documented case, a total lex stopped (an invalid escape in a template).
 let treeless = 0;
-function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[], bad: string[], label: (i: number, k: number) => string): TotalState[][] {
+// The tokens of a state against the leaves of its tree, in order: each leaf spans whole tokens (one; the tokens of a
+// composite `>>`) and none is left out. null, or the first offset where they part. Fails where a total document hands
+// out the lexer's guess while its tree was read with a slash in the other form (`{} / 2, 3 / 4`: a regex in tokens(),
+// two divisions in the tree). Of grammars with slash forms only: elsewhere every parse reads the one list.
+const treeTokens = (a: TotalState): number | null => {
+  let k = 0;
+  const walk = (n: { children?: unknown[]; offset: number; end: number; tokenType?: string }): number | null => {
+    if (n.children !== undefined) { for (const c of n.children) { const r = walk(c as typeof n); if (r !== null) return r; } return null; }
+    if (n.tokenType === undefined) return null;
+    if (a.t[k] !== n.offset) return n.offset;
+    while (k < a.t.length && a.t[k + 1]! < n.end) k += 5;
+    if (a.t[k + 1] !== n.end) return n.offset;
+    k += 5;
+    return null;
+  };
+  return walk(JSON.parse(a.x!)) ?? (k < a.t.length ? a.t[k]! : null);
+};
+function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[], bad: string[], label: (i: number, k: number) => string, slash: boolean): TotalState[][] {
   const got = r.totalEdit(sessions.map((s) => JSON.stringify({ init: s.init, batches: s.batches })));
+  if (slash) got.forEach((ss, i) => ss.forEach((a, k) => { const at = a.x === null ? null : treeTokens(a); if (at !== null) bad.push(`${label(i, k)}: tokens() is not the list the tree's leaves are of, from offset ${at} on`); }));
   const texts = sessions.flatMap((s) => s.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [s.init]).slice(1));
   const total = r.total(texts);
   const stopped = sessions.flatMap((s, i) => got[i]!.slice(1, s.batches.length + 1).map((a) => a.e >= 0));
@@ -809,6 +847,9 @@ const TOTAL_FAILED_SCAN_SESSIONS: { name: string; init: string; batches: EditBat
   { name: 'unknown character after a failed identifier-escape scan', init: '\\u{', batches: [[[3, 3, 'a}']]] },
   { name: 'unterminated string after a failed string scan', init: '"\\x1', batches: [[[4, 4, 'E']]] },
   { name: 'unterminated string, a long reader the first edit recorded', init: '"\\x1\nb;', batches: [[[7, 7, 'c']], [[4, 4, 'E']]] },
+  // A bracket check of the edited text asks for its slash tokens (cursor.algo.ts slashIn: the arrow head, whose guessed
+  // regex `/ b(1), c = (3 /` hides a bracket); the Go document answered from the list of the text before, which has none.
+  { name: 'slash tokens typed into a bracket checked before', init: '(a = {} * b(1), c = (3 * 1)) => a;', batches: [[[8, 9, '/'], [23, 24, '/']], [[8, 9, '*']], [[8, 9, '/']]] },
 ];
 // ── (end land/total-relex-failed-scan) ──
 
@@ -825,6 +866,9 @@ const GOAL_EDIT_SESSIONS: { goal: string; name: string; init: string; batches: E
   { goal: 'module', name: 'a module edited three times', init: 'a;\n', batches: [[[3, 3, 'return;']], [[3, 10, '']], [[3, 3, 'var await;']]] },
 ];
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
+  const slash = slashFormsOf(grammar) !== null;
+  // The strict lex accepts the text and the total lex adds nothing to it (the tail of a hole open at the end).
+  const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };
   // The total document's states per runner, compared across the targets after the runners ran.
   const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
   for (const r of runners) {
@@ -866,7 +910,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       // Doc's (the total relex costs a valid edit nothing).
       {
         const tb: string[] = [];
-        const got = totalCheck(r, sessions.map((x) => ({ init: x.init, batches: [[x.e]] })), tb, (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}`);
+        const got = totalCheck(r, sessions.map((x) => ({ init: x.init, batches: [[x.e]] })), tb, (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}`, slash);
         totalStates.push({ label: r.label, kind: 'one-character edits', states: got, name: (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}` });
         let valid = 0, invalid = 0, vv = 0;
         sessions.forEach((x, i) => {
@@ -874,8 +918,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
           if (!st) return;
           if (st.d.length > 0 || unknownChar(st)) invalid++;
           // the strict Doc lexed the old text and the edited one: equal windows
-          const st0 = got[i]![0]!, lexes = (q: TotalState): boolean => q.e < 0 && q.d.length === 0 && !unknownChar(q);
-          if (a && a.relexed !== undefined && lexes(st0) && lexes(st)) {
+          // (a grammar with slash forms: a state's tokens are its tree's, so whether the lexer's own reading, the one a
+          // relex keeps, meets an error is asked of the lexer)
+          const st0 = got[i]![0]!, lexes = (q: TotalState, text: () => string): boolean => q.e < 0 && (slash ? lexesClean(text()) : q.d.length === 0 && !unknownChar(q));
+          if (a && a.relexed !== undefined && lexes(st0, () => x.init) && lexes(st, () => applyEdits(x.init, [[x.e]]))) {
             valid++;
             if (a.relexed !== st.r) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: total relex window ${st.r} ≠ the strict Doc's ${a.relexed}`);
           }
@@ -895,19 +941,19 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
     if (HOLE_EDIT_GRAMMARS.has(c.grammar)) {
       const tb: string[] = [];
       const kinds = TOTAL_KIND_EDITS.map((k) => ({ init: k.init, batches: [[k.batch]] as EditBatch[] }));
-      const ks = totalCheck(r, kinds, tb, (i) => TOTAL_KIND_EDITS[i]!.kind);
+      const ks = totalCheck(r, kinds, tb, (i) => TOTAL_KIND_EDITS[i]!.kind, slash);
       // each introduced kind shows: a lexer diagnostic, or a token of no kind
       TOTAL_KIND_EDITS.forEach((k, i) => {
         const st = ks[i]![1]!, open = st.d.length > 0 || unknownChar(st);
         if (open !== !k.kind.endsWith('removed')) tb.push(`${k.kind}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
       });
       const malformed = [...MALFORMED_EDITS, { init: 'x = `a`;\ny;', batches: [[[6, 6, '!']], [[5, 5, '\\u{'], [3, 99, '']], [[9, 10, 'z']]] as EditBatch[] }];
-      const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
-      const fl = totalCheck(r, TOTAL_FLAG_SESSIONS, tb, (i, k) => `${TOTAL_FLAG_SESSIONS[i]!.name}, edit ${k}`);
+      const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`, slash);
+      const fl = totalCheck(r, TOTAL_FLAG_SESSIONS, tb, (i, k) => `${TOTAL_FLAG_SESSIONS[i]!.name}, edit ${k}`, slash);
       // the nesting limit across an edit (DEPTH_EDIT): the total document's states ≡ parseTotal's, the strict Doc's ≡ a fresh parse's
       {
         const de = DEPTH_EDIT[c.grammar]!;
-        const states = totalCheck(r, [de], tb, (_, k) => `nesting limit, edit ${k}`)[0]!;
+        const states = totalCheck(r, [de], tb, (_, k) => `nesting limit, edit ${k}`, slash)[0]!;
         const texts = de.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [de.init]);
         const want = [false, true, false];
         states.forEach((st, k) => { if ((st.g.length > 0) !== want[k]) tb.push(`nesting limit, edit ${k}: ${st.g.length} diagnostics, expected ${want[k] ? 'the limit\'s' : 'none'}`); });
@@ -922,10 +968,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       }));
       totalStates.push({ label: r.label, kind: 'sessions over flagged tokens', states: fl, name: (i) => TOTAL_FLAG_SESSIONS[i]!.name });
       // (land/total-relex-failed-scan) tokens made after a failed scan
-      const fs = totalCheck(r, TOTAL_FAILED_SCAN_SESSIONS, tb, (i, k) => `${TOTAL_FAILED_SCAN_SESSIONS[i]!.name}, edit ${k}`);
+      const fs = totalCheck(r, TOTAL_FAILED_SCAN_SESSIONS, tb, (i, k) => `${TOTAL_FAILED_SCAN_SESSIONS[i]!.name}, edit ${k}`, slash);
       totalStates.push({ label: r.label, kind: 'tokens made after a failed scan', states: fs, name: (i) => TOTAL_FAILED_SCAN_SESSIONS[i]!.name });
       const trace = typingTrace();
-      const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
+      const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`, slash);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
       const states = ts[0]!.slice(1);
       // the strict Doc over each prefix of the trace: where the text parses strictly before and after
@@ -951,7 +997,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
     const adoptBreaks = ADOPT_BREAK[c.grammar];
     if (adoptBreaks) {
       const tb: string[] = [];
-      const got = totalCheck(r, adoptBreaks, tb, (i, k) => `breaking edit after adopted nodes, session ${i}, batch ${k}`);
+      const got = totalCheck(r, adoptBreaks, tb, (i, k) => `breaking edit after adopted nodes, session ${i}, batch ${k}`, slash);
       got.forEach((st, i) => {
         if (st.length !== 5) return;
         if (!strictTree(st[0]!) || !strictTree(st[4]!)) tb.push(`breaking edit, session ${i}: the text before the break or after its undoing does not parse strictly`);
@@ -967,7 +1013,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
     const brokenReuse = BROKEN_REUSE[c.grammar];
     if (brokenReuse) {
       const tb: string[] = [];
-      const got = totalCheck(r, brokenReuse, tb, (i, k) => `broken-text reuse, ${brokenReuse[i]!.name}, batch ${k}`);
+      const got = totalCheck(r, brokenReuse, tb, (i, k) => `broken-text reuse, ${brokenReuse[i]!.name}, batch ${k}`, slash);
       let rows = 0;
       got.forEach((st, i) => {
         const b = brokenReuse[i]!;

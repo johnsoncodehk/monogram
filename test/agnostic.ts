@@ -2,7 +2,7 @@
 // named NOTHING like TypeScript's, with no template/regex/backtick at all, run
 // on the same engine. If the engine still hardcoded 'Ident'/'Template'/backtick,
 // these assertions would fail.
-import { token, rule, defineGrammar, alt, many, opt, sep, none, seq, plus, oneOf, range, anyChar, star, noneOf } from '../src/api.ts';
+import { token, rule, defineGrammar, alt, many, opt, sep, none, seq, plus, oneOf, range, anyChar, star, noneOf, left, op } from '../src/api.ts';
 import { tokenPatternStartsWithDecimal } from '../src/grammar/token-pattern.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { generateLanguageConfig } from '../src/editor/gen-vscode-config.ts';
@@ -210,6 +210,25 @@ check('gen-textmate no-comma constraint keyword derived from type-param rule (su
   check('raw text, exact case: `[pre]` body runs past `[!PRE]` to `[!pre]`', raw('[pre]z[!PRE]w[!pre]').join('|') === 'z[!PRE]w');
   check('raw text: a name not declared raw keeps code children', raw('[p] q [!p]').length === 0);
   check('raw text: parses on the shared engine', pv.parse('[a][code] x [b] [!code] w [!a]').rule !== undefined);
+}
+
+{
+  // Slash forms: one candidate reads a slash in both forms, the second time back in the form the
+  // best already read. Stmt's first candidate reads `p / a /b ;` as division; the second one's
+  // `opt` reads the slash as a regex (`/ a /b`, kept by the Expr it ran), fails at `!`, and then
+  // reads the slash as division again. Its stream equals the best's, so the two never read one
+  // slash in two forms: no conflict (a least-demanded-offset test saw one and rejected the text).
+  const Id = token(seq(range('a', 'z'), star(range('a', 'z'))), { identifier: true });
+  const Rx = token(seq('/', noneOf('/', '\n'), star(noneOf('/', '\n')), '/', star(range('a', 'z'))), {
+    regex: true, regexContext: { divisionAfterTypes: ['Id'], divisionAfterTexts: [')'], regexAfterTexts: [], regexAfterParenKeywords: [], memberAccessTexts: [], postfixAfterValueTexts: [] },
+  });
+  const SExpr = rule(($) => [Id, Rx, ['(', $, ')'], [$, op, $]]);
+  const SStmt = rule(() => [[SExpr, ';'], [opt(Id, SExpr, '!'), SExpr, ';']]);
+  const SProg = rule(() => [many(SStmt)]);
+  const gs = defineGrammar({ name: 'slashflip', tokens: { Id, Rx }, prec: [left('/')], rules: { SExpr, SStmt, SProg }, entry: SProg });
+  const ps = createParser(gs);
+  check('slash forms: a slash read back in the best\'s form is no conflict', (() => { try { ps.parse('p / a /b ;'); return true; } catch (e) { console.log('   ', String(e)); return false; } })());
+  check('slash forms: the regex reading still parses', (() => { try { ps.parse('p /a/ ! q ;'); return true; } catch { return false; } })());
 }
 
 console.log(fail === 0 ? `\n${ok}/${ok} agnosticism checks pass — engine has no TS-specific token assumptions` : `\n${fail} FAILED`);

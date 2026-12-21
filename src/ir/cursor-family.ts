@@ -5,9 +5,10 @@
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as CU from './cursor.algo.gen.ts';
 
-const CURSOR_FNS: Fn[] = [CU.back(), CU.lookEnd(), CU.lookReset(), CU.matchLitR(), CU.matchTokR(), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt(), CU.follow(), CU.closesBefore(), CU.cutAt()];
+// `slash`: the grammar has slash forms (ParserIR.slash): the bracket checks ask slashIn before a skip.
+const cursorFns = (slash: boolean): Fn[] => [CU.back(), CU.lookEnd(), CU.lookReset(), CU.matchLitR(), CU.matchTokR(), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt(), { ...CU.follow({ slash }), inline: slash }, CU.closesBefore({ slash }), ...(slash ? [CU.slAt(), CU.slLen(), CU.slashIn(), CU.slashSeek()] : []), CU.cutAt()];
 
 // The family's methods `only` admits (a target prints the helpers its plan calls).
-export function emitCursorFamily(L: Lowering, only: (name: string) => boolean): string {
-  return printFns(L, CURSOR_FNS, [], [], [], (f) => only(f.name), false, CU.ENGINE_FIELDS);
+export function emitCursorFamily(L: Lowering, only: (name: string) => boolean, slash = false): string {
+  return printFns(L, cursorFns(slash), [], [], [], (f) => only(f.name), false, CU.ENGINE_FIELDS);
 }

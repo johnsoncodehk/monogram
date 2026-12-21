@@ -60,13 +60,15 @@ if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 // `files`: more inputs than the parity corpus (whose envspec inputs are mostly one line).
 const ENV = ['A=1\nB=2\nC=3', 'A=fn(1,\n2)\nB=3\nC=4', 'A=1\n# note\nB=2\n\n\nC=3', 'X\nA=1\nB=fn(a,\nb)\nC=3', Array.from({ length: 12 }, (_, i) => `K${i}=${i}`).join('\n')];
 const ENVTPL = ['A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s`\nC=1', 'A=1\nB=`z`\nC=`a${b}c${d}e`'];
+const REBINDS = ['a ? (b) : c => d;\nx;\ny;', 'a ? (b) : c => d ? (e) : f => g;\nx;\ny;', 'a ? (p = c ? (b) : d => e) : z;\nx;\ny;'];
 const GRAMMARS: { name: string; path: string; files?: () => string[] }[] = [
   ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'postjs', 'seqjs', 'sljs', 'arrowjs', 'ledjs', 'noinjs', 'longestjs', 'guardjs', 'lookrec']
     .map((name) => ({ name, path: `./fixtures/${name}.ts`, files: name === 'envspec' ? () => ENV : name === 'envtpl' ? () => ENVTPL : undefined })),
   // (javascript: also real code with statements nested in functions, for its nested rows: the first
   // source files below, their types removed by Node's type stripping)
   { name: 'javascript', path: '../javascript.ts', files: () => [...['javascript', 'typescript'].map((g) => readFileSync(`${ROOT}tree-sitter/${g}/grammar.js`, 'utf8')), ...srcFiles(4).map((t) => stripTypeScriptTypes(t))] },
-  { name: 'typescript', path: '../typescript.ts', files: () => srcFiles(12) },
+  // (typescript: also statements whose conditional's operand is bound again, so its scan's reads are noted)
+  { name: 'typescript', path: '../typescript.ts', files: () => [...REBINDS, ...srcFiles(12)] },
 ];
 function srcFiles(n: number): string[] { return (readdirSync(`${ROOT}src`, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts')).sort().slice(0, n).map((f) => readFileSync(`${ROOT}src/${f}`, 'utf8')); }
 const MAX_EDIT_INPUTS = 120;   // accepted corpus inputs (≥ 2 entries) that seed edit sessions, per grammar
@@ -98,12 +100,30 @@ const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
 // stream reads one at or past its end as none), with the stream a -1 was written over, and size the
 // cells: no token is read. A cell's answer is the scan's, whose reads a follow step notes through the
 // token after the close (guarded above), so the extent is the scan's. Only these functions may read it.
-const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt'];
+// slashSeek (the stretch between slash tokens, cursor.algo.ts) ends one at the stream's end where no
+// slash token follows: a length, no token.
+const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek'];
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
 // which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
 // candidate's end, which it examined: within the extent already, so they need no note; and the
 // token tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
+const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx'];
+// The re-bind's scan under slash forms keeps its candidate and its end as text offsets (rebind.algo.ts
+// `relex`): rbOff(i), where token i begins, and rbAt(o), the first token at or past offset o, a binary
+// search. The tokens the search probes on its way may lie past the extent, but its answer r is a fact
+// about two tokens only: offsets ascend, so r is the one index with token r - 1 before o and token r
+// (or the end) not before it. The oracle checks that fact at each call and notes r, as it notes rbOff's
+// index: a re-bind that asks for a token the parse did not examine makes the true extent larger than
+// the recorded one, and the gate fails.
+const REBIND_OFFSETS = `
+function rbOff(i: number): number { _saw(i); return tkOff(i); }
+function rbAt(o: number): number {
+  const r = _rbSearch(o), t = _trailToks();
+  if ((r > 0 && t[r - 1]!.off >= o) || (r < t.length && t[r]!.off < o)) throw new Error('oracle: rbAt(' + o + ') = ' + r + ' is not the first token at or past it');
+  _saw(r);
+  return r;
+}`;
 // The iteration of the entry repetition in a TS parser's entry group, and plan B's head (null
 // without one): the functions their sites call (parser-ir.ts ENTRY_GID, ENTRY_HEAD_GID).
 const entryGroupIter = (lib: string): string => /\b_site\((\w+), 1(?:, true)?\)/.exec(lib)?.[1] ?? (() => { throw new Error('oracle: no entry group in the TS parser'); })();
@@ -117,6 +137,19 @@ function oracleSource(lib: string): string {
   if (a < 0 || b < a) throw new Error('oracle: parse engine bounds not found');
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
+  // The trail's re-lex bookkeeping (src/ir/trail.algo.ts, target-ts.ts trailRuntimeTs): a demand re-lexes
+  // a slash the parse has read (pos, inside the extent) and maps the parse's indices by the offsets of
+  // tokens it read; a conflict's token is found by offset. No token test: what they read is no extent
+  // (renamed before the guards are: tkOff's `j < toks.length` is no token test).
+  const rebinds = engine.includes('\nfunction rbAt(');
+  if (rebinds) engine = engine.replace('\nconst rbOff = tkOff;', '').replace('\nfunction rbAt(', '\nfunction _rbSearch(');
+  for (const f of [...TRAIL_BOOKKEEPING, '_rbSearch']) {
+    const at = engine.indexOf(`\nfunction ${f}(`);
+    if (at < 0) continue;
+    const line = engine.indexOf('\n', at + 1);
+    const end = engine.slice(at, line).endsWith('}') ? line : engine.indexOf('\n}\n', at);
+    engine = engine.slice(0, at) + engine.slice(at, end).replace(/\btoks(?=\.length|\[)/g, '_trailToks()') + engine.slice(end);
+  }
   for (const g of GUARDS) engine = engine.split(g.test).join(g.below !== undefined ? `_sawBelow(${g.index}, ${g.below})` : `${g.past ? '!' : ''}_saw(${g.index})`);
   for (const f of LENGTH_ONLY) {
     const at = engine.indexOf(`\nfunction ${f}(`);
@@ -124,6 +157,11 @@ function oracleSource(lib: string): string {
     const end = engine.indexOf('\n}\n', at);
     engine = engine.slice(0, at) + engine.slice(at, end).split('toks.length').join('_toksLen()') + engine.slice(end);
   }
+  engine += '\nfunction _trailToks(): Tok[] { return toks; }';
+  if (rebinds) engine += REBIND_OFFSETS;
+  // With slash forms a parse may demand a slash in the form the lexer did not give it (_mt, the
+  // re-lexed lists, then set): a document keeps no row of such a parse (target-ts.ts siteEnd).
+  const trail = /\nfunction lgPush\(/.test(lib);
   engine += '\nfunction _toksLen(): number { return toks.length; }';
   const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])/g) ?? []);
   const stray = left.filter((x) => !READS.has(x));
@@ -142,7 +180,7 @@ function oracleSource(lib: string): string {
   // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a
   // node is the head.
   const entsOf = `const root = parseTokens(all) as any;
-  if (root === null) return null;
+  if (root === null) return null;${trail ? '\n  if (_mt !== null) return [];' : ''}
   const starts: number[] = [];
   let headFirst = false;
   for (let i = 0, k = 0; i < root.children.length; i++) {
@@ -159,14 +197,14 @@ function _sawBelow(i: number, lim: number): boolean { if (i < lim) _saw(i); retu
 ${engine}${lib.slice(b)}
 export function __oracle(src: string): [number, number, number][] | null {
   ${/\nlet _src\b/.test(lib) ? '_src = src;' : '// (no rule of this grammar reads the source text: the module has no _src)'}
-  const all = lex(src);
+  let all = lex(src);
   ${entsOf}
   const out: [number, number, number][] = [];
   for (const e of ents) {
     toks = all; pos = e.tokStart; _seen = 0; _n = 0;
     ${resets}
     ${reruns}
-    if (!n || pos !== e.tokEnd) throw new Error('oracle: entry at token ' + e.tokStart + ' did not parse alone to token ' + e.tokEnd);
+    if (!n || pos !== e.tokEnd) throw new Error('oracle: entry at token ' + e.tokStart + ' did not parse alone to token ' + e.tokEnd + ' (' + JSON.stringify(src.slice(0, 80)) + ')');
     out.push([e.tokStart, e.tokEnd, Math.max(e.tokEnd, _seen)]);
   }
   return out;

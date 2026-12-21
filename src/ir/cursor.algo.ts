@@ -3,6 +3,11 @@
    Compiled by `npm run gen` into cursor.algo.gen.ts; cursor-family.ts instantiates it. */
 import { type bool, type idx, type int, type lid, type toks } from './algo-ts-prelude.ts';
 
+/* Generation-time input. `slash`: the grammar has slash forms (ParserIR.slash: a regex token and
+   punctuation literals that begin as it does), whose tokens the parser may read in another form
+   than the lexer's (a relex): a skip may not rest on a stretch that holds one (slashIn). */
+declare const $: { slash: bool };
+
 /* The engine's fields (each target keeps them under these names): the position, the token list,
    and the look extent: peekEnd one past the latest peek, maxLook the furthest token peeked before
    the last move back. */
@@ -14,6 +19,11 @@ declare let maxLook: idx;
    candidate (parser-ir.ts PrattRule.nudCut) clears it before the arm, reads it after, and puts back
    the one it found (an arm inside the arm has its own). */
 declare let cutHit: bool;
+/* The stretch between the two slash tokens around the last range slashIn asked about (slashSeek):
+   none lies strictly between slLo and slHi (0 and the end of the stream where none is on that side).
+   Each engine entry that sets the token list sets both to 0, a stretch no range fits in. */
+declare let slLo: idx;
+declare let slHi: idx;
 
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 // @inline @method
@@ -167,7 +177,14 @@ export function closeAt(open: lid, close: lid): idx {
 // It reads the tokens up to the one after the close (to the end when none closes), and they go
 // into the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the
 // `open` step decides).
-// @method
+/* With slash forms, false only where no slash token lies inside the brackets (to the end when
+   none closes): one there may be read in its other form by the candidate (a regex that hides a
+   bracket, a division that ends one), and a candidate that reads one may compete for it (a
+   conflict), so a skip would answer for a run the engines do not agree on (slashIn). */
+/* @inline: kept out of line by Rust's optimiser once its slash check was added. Measured against
+   master both ways (profile runs 50641203138 inlined, 50642796767 not): inlined, typescript.js -0.02%
+   / jsx-corpus.tsx +0.12% / jsx-corpus.jsx +0.14%; not, +0.04% / +0.16% / +0.12%. */
+// @inline @method
 export function follow(open: lid, close: lid, set: int): bool {
   let i: idx = pos;
   if (i >= toks.length) return true;
@@ -179,8 +196,14 @@ export function follow(open: lid, close: lid, set: int): bool {
     e = i + 1;
   }
   if (e > maxLook) maxLook = e;
-  if (i < toks.length) return followIn(set, i);
-  return false;
+  /* (i: one past the close, or the end when none closes; the close itself is no slash token) */
+  if ($.slash) {
+    if (i < toks.length && followIn(set, i)) return true;
+    return slashIn(pos, i);
+  } else {
+    if (i < toks.length) return followIn(set, i);
+    return false;
+  }
 }
 
 // RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.
@@ -189,12 +212,57 @@ export function follow(open: lid, close: lid, set: int): bool {
 // and kept, and the next bounded arm at the same bracket asks its cell. Its answer, false where the
 // scan reaches the end of the stream, does not depend on what follows (false runs the arm, which the
 // skip never changes the result of): nothing to record.
+/* With slash forms, true only where no slash token lies inside the brackets either (slashIn): the
+   skipped candidate would end before the best, and a loser that read a slash there in another form
+   than the best did is a conflict the engines must all see. */
 // @method
 export function closesBefore(open: lid, close: lid, end: idx): bool {
   let v: int = bmAt(pos);
-  if (v > 0) return v < end;
-  if (v === 0 - 1 && bmNoneOk()) return false;
-  return bmScan(open, close, end) + 1 < end;
+  if ($.slash) {
+    if (v > 0) return v < end && !slashIn(pos, v - 1);
+    if (v === 0 - 1 && bmNoneOk()) return false;
+    let m: idx = bmScan(open, close, end);
+    return m + 1 < end && !slashIn(pos, m);
+  } else {
+    if (v > 0) return v < end;
+    if (v === 0 - 1 && bmNoneOk()) return false;
+    return bmScan(open, close, end) + 1 < end;
+  }
+}
+
+/* The stream's slash tokens (the regex token's and the slash literals'): token k's index, in order
+   (each target keeps the list the lexer recorded: its regex scan and its slash literals' lines), and
+   how many. */
+// @method @reads
+export declare function slAt(k: int): idx;
+// @method @reads
+export declare function slLen(): int;
+
+// Whether a slash token lies strictly between tokens a and b (no call while they fit the stretch).
+// @inline @method
+export function slashIn(a: idx, b: idx): bool {
+  if (a >= slLo && b <= slHi) return false;
+  return slashSeek(a, b);
+}
+
+/* slashIn where the range leaves the stretch: the stretch around a (the first slash token past a, by
+   halving the list) becomes the cursor's. */
+/* @rare: kept out of line so the bracket checks, which are inlined into the parse, stay their size
+   (measured inlined: Rust's checker.ts +0.28% instructions, almost all in the callers' inlining). */
+// @method @rare
+export function slashSeek(a: idx, b: idx): bool {
+  let l: int = 0;
+  let h: int = slLen();
+  while (l < h) {
+    let m: int = (l + h) >> 1;
+    if (slAt(m) <= a) l = m + 1;
+    else h = m;
+  }
+  slLo = 0;
+  if (l > 0) slLo = slAt(l - 1);
+  slHi = toks.length;
+  if (l < slLen()) slHi = slAt(l);
+  return slHi < b;
 }
 
 /* A commit point (parser-ir.ts Step 'cut'): zero-width and always true; where its test held (b) the

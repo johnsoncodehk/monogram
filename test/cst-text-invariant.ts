@@ -33,6 +33,7 @@ import { cachedEmit } from './emit-cache.ts';
 import { parityInputs, type Tok } from './parity-corpus.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { scratchDir } from './scratch.ts';
+import { lexAsOf, slashLexOf } from './recovery-contract.ts';
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html'];
 // A directory of this run's own: two runs at once must not read each other's emitted module.
@@ -97,19 +98,24 @@ function checkText(tree: AnyCst, toks: Tok[], src: string, tag: string): void {
   if (textSamples.length < 12) textSamples.push(`${tag}: ${why} — ${JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)}`);
 }
 
-type EmittedTs = { parseTotal(s: string, b: unknown): { root: AnyCst | null; errors: unknown[] }; cstBuilder: unknown; tokenizeTotal(s: string): { off: number; text: string }[] };
+type EmittedTs = { parseTotal(s: string, b: unknown): { root: AnyCst | null; errors: unknown[] }; cstBuilder: unknown; tokenizeTotal(s: string): EmTok[]; __lexTotalAs?(s: string, forms: [number, boolean][]): EmTok[] };
+type EmTok = { off: number; end: number; kind: string; text: string };
 // The emitted parser of a grammar: its verdict on a text, the tree it hands out (accepted or
 // recovered) and, for a recovered tree, the tokens it parsed when they are not the strict lex's.
 let totalLexDiffers = 0;
 const sameToks = (a: Tok[], b: Tok[]) => a.length === b.length && a.every((t, i) => t.offset === b[i].offset && t.text === b[i].text);
 async function emittedOf(name: string, grammar: Grammar): Promise<(src: string, toks: Tok[]) => { ok: boolean; tree: AnyCst | null; toks: Tok[] }> {
   const emPath = `${TMP}/${name}.mts`;
-  writeFileSync(emPath, cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
+  const lib = cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true }));
+  writeFileSync(emPath, lib + lexAsOf(lib));
+  const slashLex = slashLexOf(grammar);
   const em = (await import(emPath + '?v=' + process.pid)) as EmittedTs;
   return (src, toks) => {
     const t = em.parseTotal(src, em.cstBuilder);
-    if (t.errors.length === 0) return { ok: true, tree: t.root, toks };
-    const total = em.tokenizeTotal(src).map((k) => ({ offset: k.off, text: k.text }) as Tok);
+    // (with slash forms: the tokens in the forms the tree states)
+    const read = (guess: EmTok[]): EmTok[] => (slashLex === null || t.root === null ? guess : slashLex.toks(src, guess, t.root, em.__lexTotalAs!));
+    if (t.errors.length === 0) return { ok: true, tree: t.root, toks: slashLex === null ? toks : read(em.tokenizeTotal(src)).map((k) => ({ offset: k.off, text: k.text }) as Tok) };
+    const total = read(em.tokenizeTotal(src)).map((k) => ({ offset: k.off, text: k.text }) as Tok);
     if (!sameToks(total, toks)) totalLexDiffers++;
     return { ok: false, tree: t.root, toks: total };
   };

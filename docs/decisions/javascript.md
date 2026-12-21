@@ -88,7 +88,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <PrivateField>: one token: committed to privateField (#24)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (SECOND): asyncArrow (#17) only before '('; arrow (#18) only before ')'|'...'|'@'|'['|'{'|Decorator|…1; asyncArrowIdentifier (#19) only before Ident; arrowIdentifier (#20) only before '=>'; namedClass (#34) only before '('|'.'|'@'|'class'|Decorator|Ident; anonymousClass (#35) only before '('|'.'|'@'|'class'|'extends'|'{'|…2
-  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), newNamedClass (#13) and 13 more
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `async`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), newNamedClass (#13) and 13 more
 - Expr LED (7 connectors, 39 binary operators):
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(alt(SpreadElement \| Expr), ',')`)
   - `.`: one token: led_dot
@@ -200,7 +200,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>: one token: committed to template (#17)
   - <Regex>: one token: committed to regex (#11)
   - <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#14), new_ (#16), template (#17), function_ (#20), generator (#21) and 2 more
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#14), new_ (#16), template (#17), function_ (#20), generator (#21) and 2 more
 - NewTarget LED (2 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
@@ -231,7 +231,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `(`, `[`, `{`: one token: committed to newTarget (#0)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 3 more: one token: committed to newTarget (#0)
   - <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - longest match: a candidate frame (a mark per new best) at `class`, over newTarget (#0), class_ (#1)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `class`, over newTarget (#0), class_ (#1)
 - ClassHeritage LED (4 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
@@ -273,7 +273,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String>, <Template> and 3 more: one token: committed to expr (#16) (takes a mark: it can fail after `Expr`)
   - <Decorator>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; if_ (#2) only before '('; for_ (#3) only before '('|'await'; while_ (#4) only before '('; switch_ (#6) only before '('; try_ (#11) only before '{'; labelled (#12) only before ':'; with_ (#15) only before '('
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over labelled (#12), expr (#16)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, the keys above where an `unless` candidate admits the token, over labelled (#12), expr (#16)
 - one token, no mark: 2 star, 2 opt
 - Statement / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Statement / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
@@ -322,7 +322,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#2) at `await` only before 'using'; using (#2) at `using` only before Ident; declaration (#3) at `async` only before 'function'
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; using (#2) only before 'using'|Ident; declaration (#3) only before '('|'*'|'.'|'@'|'class'|'function'|…2
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over statement (#0), variable (#1), using (#2), declaration (#3)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, the keys above where an `unless` candidate admits the token, over statement (#0), variable (#1), using (#2), declaration (#3)
 - Stmt / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Stmt / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Stmt / using: `opt('await' when(4:0) sameLine)`: one token; takes a mark: it can fail after `'await'`
@@ -412,7 +412,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `let`, `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `@`, `[` and 2 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
+  - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `/`, `/=` and 4 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
 - ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' when(4:0) sameLin…`; branch 2: it can fail after `'var'`
 - ForHead / declaration: `alt(many((',' ForBinding)) ';' opt(Expr many((… …))) ';…`: by attempt; takes a mark: branch 0: it can fail after `many((',' ForBinding))`; branch 1: it can fail after `'in'`; branch 2: it can fail after `'of'`
 - ForHead / declaration: `many((',' ForBinding))`: one token; takes a mark: it can fail after `','`
@@ -450,7 +450,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over declaration (#0), of (#1)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, the keys above where an `unless` candidate admits the token, over declaration (#0), of (#1)
 - ForAwaitHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt('of' Expr) \| !…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`
 - ForAwaitHead / declaration: `alt('of' Expr)`: one token; takes a mark: branch 0: it can fail after `'of'`
 - ForAwaitHead / declaration: `alt('using' \| 'await' sameLine 'using')`: one token; takes a mark: branch 1: it can fail after `'await'`

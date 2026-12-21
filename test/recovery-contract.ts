@@ -28,6 +28,9 @@
 //   is written touching both, as the input had them (a grammar's `adjacent` reads that gap:
 //   `<a v-:/>` repaired with a name after `:` is `<a v-:href/>`), unless the lexer would then join it
 //   to a neighbour (`(1)2` with `in` supplied): then between blanks, as everywhere else.
+import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
+import { slashFormsOf } from '../src/grammar/grammar-analysis.ts';
+import type { Grammar } from '../src/grammar/types.ts';
 export type Tok = { off: number; end: number; kind: string; text: string };
 /** The P10 substitute of a missing operand (`expected <Rule>`, a Pratt rule's NUD repair), added to
  *  `samples` (a sample token per kind) by rule name: a minimal operand of the rule, the grammar's
@@ -263,3 +266,41 @@ export function summarize(label: string, rows: (ContractRow | null)[]): string {
     `  P10 checkable on ${mo.length + we.length} (${pct(mo.length + we.length, rs.length)}): $missing only ${mo.length} (holds ${mo.filter((r) => r.p10ok).length}), with $error ${we.length} (holds ${we.filter((r) => r.p10ok).length}); unchecked ${un.length}`,
   ].join('\n');
 }
+
+// In a grammar with slash forms a parse reads a slash in the form it demands, so the tokens of a tree are the
+// lexer's in the forms the tree states: a leaf that begins with a slash is the regex token or a slash literal.
+// Where those are the lexer's guesses the tokens are the guessed ones (`toks`); else the total lex runs again with
+// the tree's forms (TS_LEX_AS), and a tree is held to that: a leaf of no such lex, or a token of it that is no leaf, fails.
+// (lexed: the tokens the strict lexer gives before its error, the ones an interpreted strict parse runs on.)
+type SlashLex = { toks: <T extends { off: number; kind: string }>(src: string, toks: T[], root: Node, lex: (src: string, forms: [number, boolean][]) => T[] | null) => T[]; lexed: (src: string, error: unknown) => number };
+export function slashLexOf(grammar: Grammar): SlashLex | null {
+  const forms = slashFormsOf(grammar);
+  if (forms === null) return null;
+  const lex = compileTokenizer(lexSpecOf(grammar), true);
+  return {
+    toks: (src, toks, root, lexTotal) => {
+      const guess = new Map(toks.map((t) => [t.off, t.kind === forms.regex])), forced = new Map<number, boolean>();
+      let differs = false;
+      const walk = (x: Node): void => {
+        if (x.children) { x.children.forEach(walk); return; }
+        const rx = x.tokenType === forms.regex;
+        if (!rx && !forms.lits.includes(src.slice(x.offset, x.end))) return;
+        forced.set(x.offset, rx);
+        if (guess.get(x.offset) !== rx) differs = true;
+      };
+      walk(root);
+      return differs ? lexTotal(src, [...forced])! : toks;
+    },
+    lexed: (src, error) => {
+      const at = /at offset (\d+)/.exec((error as Error).message);
+      if (at === null) throw error;
+      return lex(src).filter((t) => t.offset < Number(at[1])).length;
+    },
+  };
+}
+// (a grammar with slash forms) The total lex of src with the slash at each offset of `forms` read as said (true: the regex token).
+const TS_LEX_AS = `
+export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] { _lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); try { return tokenizeTotal(src); } finally { _lg = []; } }
+`;
+// (appended to a TypeScript recovery emission; nothing where the grammar has no slash forms)
+export const lexAsOf = (tsLib: string): string => (/\nlet _tot = /.test(tsLib) ? TS_LEX_AS : '');
