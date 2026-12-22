@@ -228,10 +228,8 @@ being moved into the shared layer first (item 1), and after that a new target is
   the engine cannot count lines); ini (no definition, only dialects, so no one oracle). The large
   ones (ruby, perl, c/c++, groovy) each need an instrumentable official parser and a corpus.
 - **What `xml.ts` accepts and XML does not** (each document of the W3C suite is listed in
-  `test/xml-conformance.json`): an end tag that differs from its start tag in case only
-  (`<A></a>`: the engine compares a container's names case-folded, an HTML fact, so an exact
-  comparison has to be a declared one), two attributes of one name, and what an entity declaration
-  decides. The first two are for the static checks' term calculus, which cannot compare two texts yet.
+  `test/xml-conformance.json`): two attributes of one name, and what an entity declaration
+  decides. The first is for the static checks' term calculus, which cannot compare two texts yet.
 - **tree-sitter for a markup grammar with text tokens of its own** (XML's CDATA section): the
   generator refuses such a grammar as a whole, and `src/cli.ts` prints the reason.
 - **Incremental lex for stateful grammars**: token-stream, markup and indent grammars re-lex a local

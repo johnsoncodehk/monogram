@@ -304,6 +304,11 @@ export interface ElementRegion {
   // a unit no name begins with) the tag has no name and goes on as anywhere in a tag. The void and
   // raw-text tests read it. ABSENT → no name position (tag tokens everywhere).
   tagName?: string;
+  // The names of elements are compared in any case (toLowerCase): an end tag closes the start tag of its name (HTML
+  // `<div></DIV>`), and `markup.optionalEndTags` finds a name in its lists. A root region's fact (the only one whose
+  // parser compares names). ABSENT → exactly (XML, JSX). `voidTags` and `rawText` declare theirs apart: Vue closes
+  // `<Foo>` with `</foo>`, yet its `<Input>` is no void element.
+  ignoreNameCase?: true;
   // VOID elements: in an OPEN tag a `tagName` token whose text is one of `tags` (ASCII
   // case-insensitively under `ignoreCase`) is of type `token` instead (HTML `<br>`): the
   // parser's void arm matches it by type. Needs `tagName`.

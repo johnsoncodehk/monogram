@@ -280,10 +280,10 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Statements spoiled by an earlier one: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 1.84% vs 0.27% | 201 vs 4 of 32,199 |
-| JavaScript | 93.6% · 64.2% | 2.87% vs 0.88% | 3 vs 0 of 12,596 |
-| JSX | 100.0% · 52.5% | 8.48% vs 6.08% | 0 vs 0 of 3,126 |
-| TSX | 97.5% · 65.7% | 5.91% vs 4.35% | 42 vs 0 of 16,595 |
+| TypeScript | 99.1% · 76.4% | 1.56% vs 0.27% | 209 vs 4 of 32,199 |
+| JavaScript | 93.6% · 64.2% | 2.77% vs 0.88% | 3 vs 0 of 12,596 |
+| JSX | 100.0% · 52.5% | 8.05% vs 6.08% | 0 vs 0 of 3,126 |
+| TSX | 97.5% · 65.7% | 5.49% vs 4.35% | 41 vs 0 of 16,595 |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
 <!-- coverage:end -->
@@ -320,16 +320,14 @@ cannot express: [docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md).
   `typescript.ts` (kept buffers; time not measured;
   [docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landoxcast-text)).
   Its CST build executes 6% to 30% fewer than oxc on the same texts.
-- On monogram `bf18adc` (AMD EPYC 9V74), a parse with a kept builder takes 19% to 36% less time
-  than oxc's on the eight timed inputs (22% less on the TypeScript compiler's `checker.ts`), and
-  executes 12% fewer instructions on `checker.ts`: fewer on nine of the ten counted inputs, and
-  0.5% more on `typescript.d.ts`. Time ratios move with the CPU model (the day before, an Intel
-  runner gave 14% to 32% less for a nearby commit); instruction counts do not.
+- Building the CST, monogram `73afbea1` with a kept builder takes less time than oxc on the eight timed inputs: 14% to
+  21% less on the TypeScript compiler's `checker.ts`, 6% to 37% over all eight, on three CPU models. There is one
+  exception: on the Intel one the 2 MB synthetic file took 5% more. With a new builder for each parse the two largest
+  files are level with oxc (2% less to 4% more) and the other six take 2% to 52% less.
+- It executes 10% fewer instructions than oxc on `checker.ts`, fewer on eight of the ten counted inputs, and 3% more on
+  `typescript.d.ts`. Time moves with the CPU model; instruction counts do not.
 - On element code it is the other way round: on TSX and JSX conformance code that both parsers
-  accept, monogram executes 22% to 39% more instructions than oxc (`143e93b`;
-  [docs/MEASUREMENT.md](docs/MEASUREMENT.md#the-element-inputs-tsx-and-jsx)).
-- Three days earlier, before the lexer and decision work of 2026-11-22, the same comparison had
-  oxc ahead on most inputs, with monogram at 1.42 times oxc's instructions on `checker.ts`.
+  accept, monogram executes 20% and 13% more instructions than oxc with a kept builder, 23% and 21% more with a new one.
 - Every pull request that touches the parser is measured against its merge base on every
   target: Rust and Go instruction counts (Callgrind), TypeScript and JavaScript block-execution
   counts, allocator calls and page faults. A change that moves one target only is listed as

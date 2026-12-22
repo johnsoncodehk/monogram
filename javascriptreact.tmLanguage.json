@@ -46,6 +46,9 @@
       "include": "#new-expr"
     },
     {
+      "include": "#arrow-function-params-below"
+    },
+    {
       "include": "#arrow-function-params"
     },
     {
@@ -236,7 +239,7 @@
     }
   ],
   "repository": {
-    "hole-brackets": {
+    "nested-brackets-curly": {
       "begin": "\\{",
       "beginCaptures": {
         "0": {
@@ -251,7 +254,7 @@
       },
       "patterns": [
         {
-          "include": "#hole-brackets"
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -287,7 +290,7 @@
       },
       "patterns": [
         {
-          "include": "#hole-brackets"
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -1314,7 +1317,7 @@
           "name": "meta.embedded.expression.js.jsx",
           "patterns": [
             {
-              "include": "#hole-brackets"
+              "include": "#nested-brackets-curly"
             },
             {
               "include": "$self"
@@ -1330,6 +1333,206 @@
     "privatefield": {
       "name": "variable.other.property.js.jsx",
       "match": "#(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*"
+    },
+    "nested-brackets-round": {
+      "begin": "\\(",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.js.jsx"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "nested-brackets-square": {
+      "begin": "\\[",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.square.js.jsx"
+        }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.square.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "bind-default": {
+      "begin": "(=)(?!>)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.assignment.js.jsx"
+        }
+      },
+      "end": "(?=[,}\\])])",
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-prop": {
+      "patterns": [
+        {
+          "include": "#operator-rest-hzlt"
+        },
+        {
+          "include": "#object-property-dyow"
+        },
+        {
+          "include": "#punctuation-destructuring-ezdx"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:[,}\\]]|=(?!>)|$|#!|/\\*\\*|///|//|/\\*))",
+          "name": "variable.parameter.js.jsx"
+        },
+        {
+          "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-elem": {
+      "patterns": [
+        {
+          "include": "#operator-rest-hzlt"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:[,}\\]]|=(?!>)|$|#!|/\\*\\*|///|//|/\\*))",
+          "name": "variable.parameter.js.jsx"
+        },
+        {
+          "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-object": {
+      "begin": "(?:^|(?<=[\\[{:]|[,(]|\\*/|\\.\\.\\.))\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.binding-pattern.object.js.jsx"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.binding-pattern.object.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#param-bind-prop"
+        }
+      ]
+    },
+    "param-bind-array": {
+      "begin": "(?:^|(?<=[\\[{:]|[,(]|\\*/|\\.\\.\\.))\\s*(\\[)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.binding-pattern.array.js.jsx"
+        }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.binding-pattern.array.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#param-bind-elem"
+        }
+      ]
+    },
+    "parameter-list": {
+      "patterns": [
+        {
+          "include": "#parameter-name"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
     },
     "code-block": {
       "begin": "\\{",
@@ -1381,18 +1584,6 @@
         }
       ]
     },
-    "nested-parens": {
-      "begin": "\\(",
-      "end": "\\)",
-      "patterns": [
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
     "declaration-params": {
       "name": "meta.parameters.js.jsx",
       "begin": "\\(",
@@ -1409,13 +1600,7 @@
       },
       "patterns": [
         {
-          "include": "#parameter-name"
-        },
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
+          "include": "#parameter-list"
         }
       ]
     },
@@ -1496,7 +1681,7 @@
     },
     "method-signature": {
       "name": "meta.method.js.jsx",
-      "begin": "\\b((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
+      "begin": "(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
       "beginCaptures": {
         "1": {
           "name": "entity.name.function.js.jsx"
@@ -1523,28 +1708,16 @@
         }
       }
     },
-    "bind-default": {
-      "begin": "(=)",
-      "beginCaptures": {
-        "1": {
-          "name": "keyword.operator.assignment.js.jsx"
-        }
-      },
-      "end": "(?=[,}\\])])",
-      "patterns": [
-        {
-          "include": "$self"
-        }
-      ]
-    },
     "const-bind-prop": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.js.jsx"
+          "include": "#operator-rest-hzlt"
         },
         {
           "include": "#object-property-dyow"
+        },
+        {
+          "include": "#punctuation-destructuring-ezdx"
         },
         {
           "include": "#bind-default"
@@ -1561,14 +1734,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "const-bind-elem": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.js.jsx"
+          "include": "#operator-rest-hzlt"
         },
         {
           "include": "#bind-default"
@@ -1585,13 +1760,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "const-bind-object": {
-      "begin": "\\{",
+      "begin": "(\\{)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.object.js.jsx"
         }
       },
@@ -1608,9 +1786,9 @@
       ]
     },
     "const-bind-array": {
-      "begin": "\\[",
+      "begin": "(\\[)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.array.js.jsx"
         }
       },
@@ -1629,11 +1807,13 @@
     "mut-bind-prop": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.js.jsx"
+          "include": "#operator-rest-hzlt"
         },
         {
           "include": "#object-property-dyow"
+        },
+        {
+          "include": "#punctuation-destructuring-ezdx"
         },
         {
           "include": "#bind-default"
@@ -1650,14 +1830,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "mut-bind-elem": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.js.jsx"
+          "include": "#operator-rest-hzlt"
         },
         {
           "include": "#bind-default"
@@ -1674,13 +1856,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "mut-bind-object": {
-      "begin": "\\{",
+      "begin": "(\\{)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.object.js.jsx"
         }
       },
@@ -1697,9 +1882,9 @@
       ]
     },
     "mut-bind-array": {
-      "begin": "\\[",
+      "begin": "(\\[)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.array.js.jsx"
         }
       },
@@ -2032,7 +2217,7 @@
       ]
     },
     "arrow-parameter": {
-      "match": "\\b((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>)",
+      "match": "(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>)",
       "captures": {
         "1": {
           "name": "variable.parameter.js.jsx"
@@ -2041,9 +2226,11 @@
     },
     "arrow-function-params": {
       "name": "meta.parameters.arrow.js.jsx",
-      "begin": "(\\()(?=[^()]*\\)\\s*(?::\\s*[^=>{]*)?\\s*=>)",
       "beginCaptures": {
         "1": {
+          "name": "punctuation.definition.parameters.begin.js.jsx"
+        },
+        "2": {
           "name": "punctuation.definition.parameters.begin.js.jsx"
         }
       },
@@ -2055,18 +2242,46 @@
       },
       "patterns": [
         {
-          "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,:)?=])",
-          "captures": {
-            "1": {
-              "name": "keyword.operator.spread.js.jsx"
-            },
-            "2": {
-              "name": "variable.parameter.js.jsx"
+          "include": "#parameter-list"
+        }
+      ],
+      "begin": "(\\()(?=(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>)|(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)"
+    },
+    "arrow-function-params-below": {
+      "begin": "(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*$)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.bracket.round.js.jsx"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))",
+          "end": "(?=\\))",
+          "name": "meta.parameters.arrow.js.jsx",
+          "patterns": [
+            {
+              "include": "#parameter-list"
             }
-          }
+          ]
         },
         {
-          "include": "#nested-parens"
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -2413,6 +2628,9 @@
           "include": "#new-expr"
         },
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -2661,7 +2879,7 @@
       ]
     },
     "parameter-name": {
-      "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,)=])",
+      "match": "(?:^|(?<=[,(]|\\*/))\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)()(?=\\s*(?:[,)=]|$|#!|/\\*\\*|///|//|/\\*))",
       "captures": {
         "1": {
           "name": "keyword.operator.spread.js.jsx"
@@ -2758,6 +2976,34 @@
         }
       ]
     },
+    "punctuation-destructuring-ezdx": {
+      "begin": "(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)",
+      "end": ":",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.destructuring.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "object-property-dyow": {
+      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
+      "captures": {
+        "1": {
+          "name": "variable.object.property.js.jsx"
+        },
+        "3": {
+          "name": "punctuation.destructuring.js.jsx"
+        }
+      }
+    },
     "declaration-params-list-xwez": {
       "patterns": [
         {
@@ -2793,17 +3039,6 @@
         }
       ]
     },
-    "object-property-dyow": {
-      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
-      "captures": {
-        "1": {
-          "name": "variable.object.property.js.jsx"
-        },
-        "3": {
-          "name": "punctuation.destructuring.js.jsx"
-        }
-      }
-    },
     "variable-object-list-rwst": {
       "patterns": [
         {
@@ -2818,6 +3053,10 @@
           "name": "support.class.component.js.jsx"
         }
       ]
+    },
+    "operator-rest-hzlt": {
+      "match": "(\\.\\.\\.)",
+      "name": "keyword.operator.rest.js.jsx"
     }
   }
 }

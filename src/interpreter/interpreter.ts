@@ -1442,7 +1442,8 @@ export function createParser(grammar: Grammar) {
         children.push(...result);
       }
 
-      const triggers = c.optionalEnd.get(openName.toLowerCase());
+      const key = (name: string) => (c.ignoreCase ? name.toLowerCase() : name);
+      const triggers = c.optionalEnd.get(key(openName));
 
       // Content: a `*` over the content rule. For an optional-end element, stop the
       // repetition when the next start tag is a trigger sibling (it belongs to the
@@ -1461,15 +1462,15 @@ export function createParser(grammar: Grammar) {
 
       // Close tag: items[closeStart .. end]  (tagOpen, closeMarker, Name, tagClose). Match
       // the whole sequence, but only ACCEPT it when the close-tag name equals the open-tag
-      // name (case-insensitive — HTML tag names are ASCII-case-insensitive). A mismatched
+      // name (in any case where the grammar says so, ElementRegion.ignoreNameCase). A mismatched
       // close belongs to an ANCESTOR, so an optional-end element must not greedily consume it
-      // (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul). Name equality is the HTML
+      // (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul). Name equality is a
       // well-formed invariant, so this never rejects valid already-supported input.
       const beforeClose = pos;
       const close = matchSeq(c.items.slice(c.closeStart));
       if (close !== null) {
         const closeName = close.find((ch, i) => i > 0 && 'tokenType' in ch && c.nameTokens.has(ch.tokenType)) as CstLeaf | undefined;
-        if (!closeName || source.slice(closeName.offset, closeName.end).toLowerCase() === openName.toLowerCase()) {
+        if (!closeName || key(source.slice(closeName.offset, closeName.end)) === key(openName)) {
           children.push(...close);
           return children;
         }
@@ -1493,7 +1494,7 @@ export function createParser(grammar: Grammar) {
       if (!t1) return false;
       if (t1.type === '' && t1.text === markupContainer!.closeMarker) return false;
       if (!markupContainer!.nameTokens.has(t1.type)) return false;   // not a name token
-      return triggers.has(t1.text.toLowerCase());
+      return triggers.has(markupContainer!.ignoreCase ? t1.text.toLowerCase() : t1.text);
     }
 
     // Mixfix operand re-bound (see ledMixfix). The LED shape is

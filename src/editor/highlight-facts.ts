@@ -1887,6 +1887,41 @@ export function arrowParamDelims(grammar: Grammar): { open: string; close: strin
   return { open: (node[w[0]] as { value: string }).value, close: (node[w[2]] as { value: string }).value };
 }
 
+/** The keywords an arrow function's parameter list may follow directly (`async (x) => …`): from each the
+ *  list's opening literal is reached past zero-width items and rule references (type parameters) only.
+ *  Not in a type (`new (x: T) => U`), where the list is no function's. */
+export function arrowParamPrefixWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar);
+  const { tokenNames, typeRuleNames } = highlightFacts(grammar);
+  const opens = new Set(arrowParamWindows(grammar, isAnyLit, (e) => e.type === 'sep', isAnyLit).map(w => g.node[w[0]]));
+  const between = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'not' || (e.type === 'ref' && !tokenNames.has(e.name));
+  return [...new Set(findWindows(g, [isKeywordItem], (r) => g.rootKind[r] !== 'rule' || !typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name)).filter(([k]) => reachesThrough(g, k, between, (e) => opens.has(e)))
+    .map(([k]) => (g.node[k] as { value: string }).value))];
+}
+
+/** The type operators between a parameter's name and a type (`x is T`): operator keywords before a type
+ *  that some arm holds right after the identifier token. The name before one is a value's, no type's. */
+export function typePredicateKeywords(grammar: Grammar): string[] {
+  const g = armGraph(grammar);
+  const { identToken, typeKeywords, typeRuleNames } = highlightFacts(grammar);
+  const zeroWidth = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'not';
+  const names = findWindows(g, [(e) => e.type === 'ref' && e.name === identToken?.name]);
+  return typeKeywords.filter(kw => getScope(grammar.scopeOverrides, kw)?.startsWith('keyword.operator')
+    && names.some(([p]) => reachable(g, p, zeroWidth, isLit(kw)).some(k => reachesThrough(g, k, zeroWidth, (e) => e.type === 'ref' && typeRuleNames.has(e.name)))));
+}
+
+/** The modifier keywords (scoped storage.modifier) that may stand before a parameter's name
+ *  (`constructor(private readonly x = 1)`): what the element of a parameter list can begin with. */
+export function parameterModifiers(grammar: Grammar): string[] {
+  const { node } = armGraph(grammar);
+  const first = analyzeGrammar(grammar).exprFirst;
+  const words = new Set<string>();
+  for (const w of arrowParamWindows(grammar, isAnyLit, (e) => e.type === 'sep', isAnyLit))
+    for (const t of first((node[w[1]] as { element: RuleExpr }).element) ?? [])
+      if (isKeywordLiteral(t) && getScope(grammar.scopeOverrides, t)?.startsWith('storage.modifier')) words.add(t);
+  return [...words];
+}
+
 const isKeywordItem = (e: RuleExpr): e is { type: 'literal'; value: string } => e.type === 'literal' && isKeywordLiteral(e.value);
 const ruleRoots = (g: ArmGraph) => (r: number) => g.rootKind[r] === 'rule';
 const rootOfRule = (g: ArmGraph, grammar: Grammar, name: string): number => {
@@ -2523,6 +2558,9 @@ const FACTS = {
   propertyAccess: (g: Grammar) => propertyAccess(g),
   bareArrowParam: (g: Grammar) => hasBareArrowParam(g),
   parenArrowParams: (g: Grammar) => hasParenArrowParams(g),
+  arrowParamPrefixWords: (g: Grammar) => arrowParamPrefixWords(g),
+  typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
+  parameterModifiers: (g: Grammar) => parameterModifiers(g),
   ternary: (g: Grammar) => hasTernary(g),
   /** Keywords directly followed by a `@type` rule reference (none without `@type` rules). */
   typeKeywords: (g: Grammar) => highlightFacts(g).typeRuleNames.size > 0 ? findTypeKeywordPatterns(g, highlightFacts(g).typeRuleNames) : [],

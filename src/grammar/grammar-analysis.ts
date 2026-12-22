@@ -344,8 +344,8 @@ export function markupAttributeNameToken(grammar: Grammar, who: string, drawsTex
 
 /** The markup CONTAINER arm — `tagOpen Name … tagClose content* tagOpen closeMarker Name tagClose`
  *  (an element with children) of a ROOT region — and the data its two rules read:
- *    • the end tag's name is the start tag's (compared ASCII-case-insensitively), in every markup
- *      grammar (a root region with a close marker), whatever else it declares;
+ *    • the end tag's name is the start tag's (exactly, or in any case: ElementRegion.ignoreNameCase), in
+ *      every markup grammar (a root region with a close marker), whatever else it declares;
  *    • an element named in `optionalEnd` stops its content at a start tag whose name is one of
  *      its triggers, and its end tag may be omitted (markup.optionalEndTags; empty without it).
  *  Recognised STRUCTURALLY, from the markup delimiters and the name token — no tag name is
@@ -361,15 +361,18 @@ export interface MarkupContainer {
   closeNameIdx: number;     // index of the end tag's name (a token ref)
   nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name)
   tagOpen: string; closeMarker: string;   // the root region's delimiters the container's tests read
-  optionalEnd: Map<string, Set<string>>;  // lowercased name → lowercased trigger start-tag names
+  ignoreCase: boolean;                    // names are compared lowercased (ElementRegion.ignoreNameCase)
+  optionalEnd: Map<string, Set<string>>;  // name → trigger start-tag names (lowercased under ignoreCase)
 }
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
   // the parser facts of a markup file: its root region's delimiters and its optional end tags
   const el = grammar.elements;
+  if (el?.ignoreNameCase && el.entry !== 'root') throw new Error('elements.ignoreNameCase: only a root region\'s parser compares the names of a start and an end tag');
   if (el?.entry !== 'root' || el.closeMarker === undefined) return null;
+  const ignoreCase = !!el.ignoreNameCase, key = (name: string): string => (ignoreCase ? name.toLowerCase() : name);
   const optionalEnd = new Map<string, Set<string>>();
   for (const [name, triggers] of Object.entries(grammar.markup?.optionalEndTags ?? {})) {
-    optionalEnd.set(name.toLowerCase(), new Set(triggers.map(t => t.toLowerCase())));
+    optionalEnd.set(key(name), new Set(triggers.map(key)));
   }
   const open = el.tagOpen, close = el.tagClose, cm = el.closeMarker;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
@@ -391,7 +394,7 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
       if (!isLit(items[contentIdx - 1], close)) continue;   // the start tag's `>` precedes content
       return {
         arm: alt, items, openNameIdx: 1, contentIdx, closeStart: n - 4, closeNameIdx: n - 2,
-        nameTokens: new Set([openName.name, closeName.name]), optionalEnd, tagOpen: open, closeMarker: cm,
+        nameTokens: new Set([openName.name, closeName.name]), ignoreCase, optionalEnd, tagOpen: open, closeMarker: cm,
       };
     }
   }

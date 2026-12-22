@@ -154,7 +154,7 @@ type StepOp =
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name (the register is its index); always true.
 // more: the next two tokens are not a start tag that ends the element (a trigger of its optional end).
-// same: the token just matched spells the element's name (case-insensitively).
+// same: the token just matched spells the element's name (in any case under ContainerPlan.ignoreCase).
 // optional: the element's end tag may be absent (its name has an optional end).
 export type MkOp = 'open' | 'more' | 'same' | 'optional';
 export type Alt = Step[];
@@ -1661,7 +1661,8 @@ export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.te
 // containerFns). Parser facts of a root region, apart from its lexer facts (ElementPlan).
 export type ContainerPlan = {
   nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens)
-  optionalEnd: [string, string[]][];    // lowercased element name -> the lowercased start-tag names that end it
+  ignoreCase: boolean;                  // names are compared lowercased (ElementRegion.ignoreNameCase)
+  optionalEnd: [string, string[]][];    // element name -> the start-tag names that end it (lowercased under ignoreCase)
 };
 /** The container arm's steps: its start tag with the name kept in the register, its content while no
  *  trigger start tag follows, then its end tag with the same name or, for an optional end, nothing
@@ -2092,7 +2093,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
   const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
   if (markupArm && markupArm.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup container: an operator in the container arm');
-  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
+  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], ignoreCase: markupArm.ignoreCase, optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),

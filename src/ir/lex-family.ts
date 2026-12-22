@@ -1499,7 +1499,7 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
 }
 
 // ---- a root region's name tests and the markup container's (ElementPlan.root, ContainerPlan) ----
-// A tag name is compared as the interpreter compares it, by toLowerCase: the ASCII fold, and U+212A
+// A tag name is compared as the interpreter compares it: exactly, or by toLowerCase: the ASCII fold, and U+212A
 // (KELVIN SIGN), the one character beyond ASCII that lowercases into ASCII (k).
 export const MK_FOLD_FN = 'lexMkFold', MK_SAME_FN = 'lexMkSame', MK_OPTIONAL_FN = 'lexMkOptional', MK_TRIGGER_FN = 'lexMkTrigger';
 const KELVIN = String.fromCharCode(0x212a);
@@ -1655,7 +1655,18 @@ function rootFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
 }
 
 function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
-  return [{
+  const same = { name: MK_SAME_FN, params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool' as const] };
+  const exactly = (a: Ex, bb: Ex, names: string[]): Expr => any(names.map((k) => and(eq(sub(bb, a), litLen(k)), hasAt(a, k))));
+  const named = c.ignoreCase ? isAny : exactly;
+  return [...(!c.ignoreCase ? [{
+    ...same, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b).',
+    body: [
+      if_(ne(sub('d', 'c'), sub('b', 'a')), [boolRet(F)]),
+      let_('i', 'a'), let_('j', 'c'),
+      while_(lt('i', 'b'), [if_(ne(code('i'), code('j')), [boolRet(F)]), set('i', add('i', I(1))), set('j', add('j', I(1)))]),
+      boolRet(T),
+    ],
+  }] as Fn[] : [{
     name: MK_FOLD_FN,
     doc: 'Where the text at c that equals s[a, b) once both are lowercased ends, or -1 (s[a, b) is ASCII).',
     params: [str, int('a'), int('b'), int('c')], ret: ['int'],
@@ -1672,17 +1683,16 @@ function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
       ret('j'),
     ],
   }, {
-    name: MK_SAME_FN, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b), whatever their case.',
-    params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
+    ...same, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b), whatever their case.',
     body: [boolRet(eq({ k: 'call', fn: MK_FOLD_FN, args: [x('s'), x('a'), x('b'), x('c')] }, 'd'))],
-  }, ...(c.optionalEnd.length === 0 ? [] : [{
+  }] as Fn[]), ...(c.optionalEnd.length === 0 ? [] : [{
     name: MK_OPTIONAL_FN, doc: 'Whether the element named s[a, b) may omit its end tag.',
     params: [str, int('a'), int('b')], ret: ['bool'],
-    body: [boolRet(isAny('a', 'b', c.optionalEnd.map(([k]) => k)))],
+    body: [boolRet(named('a', 'b', c.optionalEnd.map(([k]) => k)))],
   }, {
     name: MK_TRIGGER_FN, doc: 'Whether a start tag named s[c, d) ends the element named s[a, b) (its optional end).',
     params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
-    body: [...c.optionalEnd.map(([k, ts]) => if_(isName('a', 'b', k), [boolRet(isAny('c', 'd', ts))])), boolRet(F)],
+    body: [...c.optionalEnd.map(([k, ts]) => if_(named('a', 'b', [k]), [boolRet(named('c', 'd', ts))])), boolRet(F)],
   }] as Fn[])];
 }
 

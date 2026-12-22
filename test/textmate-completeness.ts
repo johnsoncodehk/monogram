@@ -652,7 +652,9 @@ function checkShapeRobustness(): void {
       ],
     },
     {
-      name: "paren-arrow", observable: (tm => { const r = tm.repository['arrow-function-params']; return !!r && JSON.stringify(r).includes('variable.parameter'); }),
+      name: "paren-arrow", observable: (tm => { // the region, with the entries it names (its content is the shared #parameter-list)
+        const seen = new Set<string>(), text = (k: string): string => { if (seen.has(k) || !tm.repository[k]) return ''; seen.add(k); const j = JSON.stringify(tm.repository[k]); return j + [...j.matchAll(/"#([^"]+)"/g)].map(m => text(m[1])).join(''); };
+        return text('arrow-function-params').includes('variable.parameter'); }),
       factorings: [
         { label: "canonical", build: () => { const Pm = rule(() => [[Id]]); const E = rule((s) => [['(', sep(Pm, ','), ')', '=>', s], [Id]]); const P = rule(() => [[many(E)]]); return { name: 'pra1', scopeName: 'source.pra1', tokens: { Id }, rules: { Pm, E, P }, entry: P }; } },
         { label: "opt-tail", build: () => { const Pm = rule(() => [[Id]]); const Ty = rule(() => [[Id]]); const E = rule((s) => [['(', sep(Pm, ','), ')', opt(':', Ty), '=>', s], [Id]]); const P = rule(() => [[many(E)]]); return { name: 'pra2', scopeName: 'source.pra2', tokens: { Id }, rules: { Pm, Ty, E, P }, entry: P }; } },
