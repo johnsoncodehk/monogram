@@ -3801,7 +3801,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // separator + optional node properties + the block-scalar introducer (auto-detect `intro`, or the
     // explicit `introClass${bsDigitAlt(n)}`), then a blank/comment rest-of-line.
     const seqHeader = (header: string) =>
-      `(?=(?:${seqLeadCls}[\\t ]+)*[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$))`;
+      `(?:${seqLeadCls}[\\t ]+)*[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$)`;
     // The innermost latch — IDENTICAL in shape to `bsIntroRule`: a whitespace-only `[\t ]*` lead-in (NOT
     // `\G`-anchored) so it matches the `|`/`>` introducer AFTER `bsHeaderIncs` have scoped the inline
     // header (`key:`/anchor/tag). Two flaws of a `\G`-anchored skip the no-`\G` form avoids: a `\G[^…]*`
@@ -3813,10 +3813,11 @@ function finishedRules(of: Grammar): TmGrammar {
     // (floors at the first content line, relative to the consuming `while`'s advanced `\G`); EXPLICIT
     // (`|N`) uses a LITERAL `{N}` floor — ` {N}` admits a body line at exactly the floor (deeper/at-floor
     // is content), `[\t ]*$` keeps blanks, and a SHALLOWER line (a dedented comment/sibling) releases it.
+    // The body is deeper than the entry's keys, whose column `\G` is at: a line at that column is a key.
     const seqLatchAuto = {
       begin: `[\\t ]*(${intro})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
-      while: '\\G',
+      while: '\\G(?=[\\t ]|$)',
       patterns: funkyBody(bsContent),
     };
     const seqLatchExplicit = (n: number) => ({
@@ -3838,11 +3839,13 @@ function finishedRules(of: Grammar): TmGrammar {
     // advances by this level's width), and its body self-includes (deeper dash) + every latch + header
     // includes + #comment. `selfKey` is its own repository key (for the self-include). The opener `header`
     // is the AUTO `intro` (it admits `|`/`>`/`|N`), so ONE region handles all indicators; the body's
-    // ordered latches pick the right floor per key.
+    // ordered latches pick the right floor per key. A line at the keys' column stays only when it is such
+    // a header too; any other (`- a: |` … `  b: c`) ends the region and is read as the key it is, since
+    // the region has no rules for a value.
     const emitSeqBlockScalar = (selfKey: string, header: string, latches: TmPattern[]): TmPattern => ({
-      begin: `\\G( *+)(${seqDashRe})([\\t ]+)${seqHeader(header)}`,
+      begin: `\\G( *+)(${seqDashRe})([\\t ]+)(?=${seqHeader(header)})`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
-      while: '\\G(?>\\1[\\t ]\\3|[\\t ]*$)',
+      while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${seqHeader(header)})|[\\t ]*$)`,
       patterns: [{ include: `#${selfKey}` }, ...latches, ...bsHeaderIncs, ...commentIncs],
     });
     // Expose the introducer / inner-rule / header-includes to §2b (the `? |` explicit-key variant).
@@ -6964,6 +6967,14 @@ function finishedRules(of: Grammar): TmGrammar {
     // block's deeper lines are structural — a sequence item / mapping entry — not a plain-scalar fold). It
     // self-includes #block-value (a nested `key:`-EOL value) and #block-sequence (a deeper compact sequence).
     if (repository['block-value']) repository['block-value'].patterns = seqBody.filter(p => p.include !== '#block-fold');
+  }
+  // An outer dash level of a compact nest (`- - a: |` … `    b: c`) goes on at a line its inner level
+  // ended at, so it reads the values of such a line: every token rule, none of the line-spanning ones.
+  const blockScalarToken = grammar.indent?.blockScalar?.token.toLowerCase();
+  const seqScalar = blockScalarToken ? repository[`${blockScalarToken}-seq`] : undefined;
+  if (seqScalar?.patterns) {
+    const headerOnly = seqScalar.patterns.filter(p => !p.include || repository[p.include.slice(1)] === seqScalar);
+    seqScalar.patterns = [...headerOnly, ...orderedPatterns.filter(p => !(p.include && repository[p.include.slice(1)]?.while))];
   }
 
   // Additive: a `#expression` sub-grammar for expression-only embeds (Vue `{{ }}`). The

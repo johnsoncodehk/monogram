@@ -88,15 +88,12 @@
       },
       "patterns": [
         {
-          "match": "(\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n))|(\\\\.)",
-          "captures": {
-            "1": {
-              "name": "constant.character.escape.yaml"
-            },
-            "2": {
-              "name": "invalid.illegal.constant.character.escape.yaml"
-            }
-          }
+          "match": "\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)",
+          "name": "constant.character.escape.yaml"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.constant.character.escape.yaml"
         }
       ]
     },
@@ -125,6 +122,14 @@
     "anchor": {
       "name": "entity.name.type.anchor.yaml",
       "match": "&[^\\t\\n\\f\\r \\[\\]{},]+"
+    },
+    "alias": {
+      "name": "variable.other.alias.yaml",
+      "match": "\\*[^\\t\\n\\f\\r \\[\\]{},]+"
+    },
+    "tag": {
+      "name": "storage.type.tag.yaml",
+      "match": "!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*)"
     },
     "blockscalar": {
       "begin": "^([ \\t]*)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))",
@@ -167,7 +172,7 @@
           "name": "punctuation.yaml"
         }
       },
-      "while": "\\G(?>\\1[\\t ]\\3|[\\t ]*$)",
+      "while": "\\G(?>\\1[\\t ]\\3(?=[\\t ]|(?:[\\-?][\\t ]+)*[^\\n]*?:[\\t ]+(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))|[\\t ]*$)",
       "patterns": [
         {
           "include": "#blockscalar-seq"
@@ -362,10 +367,37 @@
           ]
         },
         {
-          "include": "#control-flow-block-scalar-gogl"
+          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.flow.block-scalar.yaml"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "include": "#comment"
+                }
+              ]
+            }
+          },
+          "while": "\\G(?=[\\t ]|$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-lanr"
+            }
+          ]
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#comment"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
+        },
+        {
+          "include": "#flow-sequence"
+        },
+        {
+          "include": "#flow-mapping"
         },
         {
           "include": "#dquotekey"
@@ -374,24 +406,40 @@
           "include": "#squotekey"
         },
         {
-          "include": "#key"
+          "include": "#key-or-docstart-or-docend-or-num-or-boolnull-or-plain"
         },
         {
-          "match": "(&[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*))|(:|\\?|-|\\{|,|\\}|\\[|\\])|((?<![^\\t\\n\\f\\r ])#[^\\n]*)",
-          "captures": {
-            "1": {
-              "name": "entity.name.type.anchor.yaml"
-            },
-            "2": {
-              "name": "storage.type.tag.yaml"
-            },
-            "3": {
-              "name": "punctuation.yaml"
-            },
-            "4": {
-              "name": "comment.line.number-sign.yaml"
-            }
-          }
+          "include": "#dquote"
+        },
+        {
+          "include": "#squote"
+        },
+        {
+          "include": "#yamldirective-to-directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#indent"
+        },
+        {
+          "include": "#dedent"
+        },
+        {
+          "include": "#newline"
+        },
+        {
+          "include": "#anchor"
         }
       ]
     },
@@ -417,7 +465,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -429,7 +480,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -455,7 +512,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -467,7 +527,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -493,7 +559,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -505,7 +574,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -531,7 +606,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -543,7 +621,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -569,7 +653,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -581,7 +668,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -607,7 +700,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -619,7 +715,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -645,7 +747,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -657,7 +762,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -683,7 +794,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -695,7 +809,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -721,7 +841,10 @@
           "contentName": "string.unquoted.block.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -733,7 +856,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -746,7 +875,10 @@
           "name": "string.unquoted.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -758,7 +890,19 @@
           "include": "#key-or-num-or-boolnull-or-plain"
         },
         {
-          "include": "#anchor-to-punctuation-kktv"
+          "include": "#anchor"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -771,7 +915,10 @@
           "name": "entity.name.tag.yaml"
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -783,7 +930,19 @@
           "include": "#key-or-num-or-boolnull-or-plain"
         },
         {
-          "include": "#anchor-to-punctuation-kktv"
+          "include": "#anchor"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -792,7 +951,10 @@
       "while": "\\G(?=[ \\t]*$|\\1(?=[ \\t]*\\S)(?![ \\t]*(?:#|-[\\t ]|\\?[\\t ]|(?:---|\\.\\.\\.)(?:[\\t ]|$)|[^\\n\\[{\\]}]*?:(?:[\\t ]|$))))",
       "patterns": [
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -804,7 +966,19 @@
           "include": "#key-or-num-or-boolnull-or-plain"
         },
         {
-          "include": "#anchor-to-punctuation-kktv"
+          "include": "#anchor"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#punctuation"
         },
         {
           "match": "(?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))+",
@@ -930,7 +1104,19 @@
           "include": "#squote"
         },
         {
-          "include": "#yamldirective-to-alias"
+          "include": "#yamldirective-to-directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
         },
         {
           "include": "#indent"
@@ -1034,7 +1220,19 @@
           "include": "#squote"
         },
         {
-          "include": "#yamldirective-to-alias"
+          "include": "#yamldirective-to-directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
         },
         {
           "include": "#indent"
@@ -1074,6 +1272,14 @@
           "include": "#control-flow-block-scalar-list-mgav"
         }
       ]
+    },
+    "directive-malformed": {
+      "match": "^[ \\t]*(%[^\\n]*?)[\\t ]*$",
+      "captures": {
+        "1": {
+          "name": "keyword.other.directive.yaml"
+        }
+      }
     },
     "flow-key-double": {
       "name": "string.quoted.double.yaml entity.name.tag.yaml",
@@ -1174,18 +1380,13 @@
           "include": "#flow-mapping"
         },
         {
-          "match": "(&[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*))|(\\*[^\\t\\n\\f\\r \\[\\]{},]+)",
-          "captures": {
-            "1": {
-              "name": "entity.name.type.anchor.yaml"
-            },
-            "2": {
-              "name": "storage.type.tag.yaml"
-            },
-            "3": {
-              "name": "variable.other.alias.yaml"
-            }
-          }
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#alias"
         },
         {
           "include": "#dquote"
@@ -1225,15 +1426,11 @@
       },
       "patterns": [
         {
-          "match": "((?<![^\\t\\n\\f\\r ])#[^\\n]*)|(,)",
-          "captures": {
-            "1": {
-              "name": "comment.line.number-sign.yaml"
-            },
-            "2": {
-              "name": "punctuation.separator.sequence.yaml"
-            }
-          }
+          "include": "#comment"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.sequence.yaml"
         },
         {
           "include": "#flow-sequence-map-key"
@@ -1296,15 +1493,11 @@
       },
       "patterns": [
         {
-          "match": "((?<![^\\t\\n\\f\\r ])#[^\\n]*)|(,)",
-          "captures": {
-            "1": {
-              "name": "comment.line.number-sign.yaml"
-            },
-            "2": {
-              "name": "punctuation.separator.mapping.yaml"
-            }
-          }
+          "include": "#comment"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.mapping.yaml"
         },
         {
           "include": "#flow-mapping-map-key"
@@ -1351,22 +1544,9 @@
         }
       ]
     },
-    "key-or-num-or-boolnull-or-plain": {
-      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$)))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
-      "captures": {
-        "1": {
-          "name": "entity.name.tag.yaml"
-        },
-        "2": {
-          "name": "string.unquoted.yaml constant.numeric.yaml"
-        },
-        "3": {
-          "name": "string.unquoted.yaml constant.language.yaml"
-        },
-        "4": {
-          "name": "string.unquoted.yaml"
-        }
-      }
+    "punctuation": {
+      "match": ":|\\?|-|\\{|,|\\}|\\[|\\]",
+      "name": "punctuation.yaml"
     },
     "key-or-docstart-or-docend-or-num-or-boolnull-or-plain": {
       "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$)))|(^---(?=[\\t ]|\\r|\\n|$))|(^\\.\\.\\.(?=[\\t ]|\\r|\\n|$))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
@@ -1391,13 +1571,51 @@
         }
       }
     },
+    "key-or-num-or-boolnull-or-plain": {
+      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$)))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
+      "captures": {
+        "1": {
+          "name": "entity.name.tag.yaml"
+        },
+        "2": {
+          "name": "string.unquoted.yaml constant.numeric.yaml"
+        },
+        "3": {
+          "name": "string.unquoted.yaml constant.language.yaml"
+        },
+        "4": {
+          "name": "string.unquoted.yaml"
+        }
+      }
+    },
     "control-flow-block-scalar-list-mgav": {
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-gogl"
+          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.flow.block-scalar.yaml"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "include": "#comment"
+                }
+              ]
+            }
+          },
+          "while": "\\G",
+          "patterns": [
+            {
+              "include": "#unquoted-block-lanr"
+            }
+          ]
         },
         {
-          "include": "#docstart-to-explicit-key-indicator"
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
           "include": "#dquotekey"
@@ -1409,7 +1627,13 @@
           "include": "#key"
         },
         {
-          "include": "#anchor-to-punctuation"
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -1494,7 +1718,19 @@
           "include": "#squote"
         },
         {
-          "include": "#yamldirective-to-alias"
+          "include": "#yamldirective-to-directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
         },
         {
           "include": "#indent"
@@ -1510,50 +1746,32 @@
         }
       ]
     },
-    "control-flow-block-scalar-gogl": {
-      "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-      "beginCaptures": {
-        "1": {
-          "name": "keyword.control.flow.block-scalar.yaml"
-        },
-        "2": {
-          "patterns": [
-            {
-              "include": "#comment"
-            }
-          ]
-        }
-      },
+    "unquoted-block-lanr": {
+      "begin": "$",
       "while": "\\G",
       "patterns": [
         {
-          "begin": "$",
+          "begin": "\\G( ++)$",
+          "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
+          "contentName": "string.unquoted.block.yaml"
+        },
+        {
+          "begin": "\\G(?!$)(?=( *+))",
+          "end": "\\G(?!\\1)(?=[\\t ]*+#)",
+          "patterns": [
+            {
+              "begin": "\\G( *+)",
+              "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
+              "contentName": "string.unquoted.block.yaml"
+            }
+          ]
+        },
+        {
+          "begin": "(?!\\G)(?=[\\t ]*+#)",
           "while": "\\G",
           "patterns": [
             {
-              "begin": "\\G( ++)$",
-              "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-              "contentName": "string.unquoted.block.yaml"
-            },
-            {
-              "begin": "\\G(?!$)(?=( *+))",
-              "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-              "patterns": [
-                {
-                  "begin": "\\G( *+)",
-                  "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-                  "contentName": "string.unquoted.block.yaml"
-                }
-              ]
-            },
-            {
-              "begin": "(?!\\G)(?=[\\t ]*+#)",
-              "while": "\\G",
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
+              "include": "#comment"
             }
           ]
         }
@@ -1606,69 +1824,6 @@
         }
       ]
     },
-    "docstart-to-explicit-key-indicator": {
-      "match": "(^---(?=[\\t ]|\\r|\\n|$))|(^\\.\\.\\.(?=[\\t ]|\\r|\\n|$))|((\\?)([\\t ]+)(?:(?:(&[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*)))[\\t ]+)*((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*))|((\\?)(?=[\\t ]*(?:#|$)))",
-      "captures": {
-        "1": {
-          "name": "entity.other.document.begin.yaml"
-        },
-        "2": {
-          "name": "entity.other.document.end.yaml"
-        },
-        "4": {
-          "name": "punctuation.definition.map.key.yaml"
-        },
-        "6": {
-          "name": "entity.name.type.anchor.yaml"
-        },
-        "7": {
-          "name": "storage.type.tag.yaml"
-        },
-        "8": {
-          "name": "entity.name.tag.yaml"
-        },
-        "10": {
-          "name": "punctuation.definition.map.key.yaml"
-        }
-      }
-    },
-    "anchor-to-punctuation": {
-      "match": "(&[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*))|(:|\\?|-|\\{|,|\\}|\\[|\\])",
-      "captures": {
-        "1": {
-          "name": "entity.name.type.anchor.yaml"
-        },
-        "2": {
-          "name": "storage.type.tag.yaml"
-        },
-        "3": {
-          "name": "punctuation.yaml"
-        }
-      }
-    },
-    "yamldirective-to-alias": {
-      "match": "(%YAML[ \\t]+[0-9]+\\.[0-9]+(?=[ \\t]*(?:\\r|\\n|$)|[ \\t]+#))|(%(?!YAML[ \\t])(?:[^\\n#]|#(?<=[^\\t\\n\\f\\r ]#))*)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*))|(^[ \\t]*(%[^\\n]*?)[\\t ]*$)|(:|\\?|-|\\{|,|\\}|\\[|\\])|(\\*[^\\t\\n\\f\\r \\[\\]{},]+)",
-      "captures": {
-        "1": {
-          "name": "keyword.other.directive.yaml"
-        },
-        "2": {
-          "name": "keyword.other.directive.yaml"
-        },
-        "3": {
-          "name": "storage.type.tag.yaml"
-        },
-        "5": {
-          "name": "keyword.other.directive.yaml"
-        },
-        "6": {
-          "name": "punctuation.yaml"
-        },
-        "7": {
-          "name": "variable.other.alias.yaml"
-        }
-      }
-    },
     "explicit-key-to-explicit-key-indicator": {
       "match": "((\\?)([\\t ]+)(?:(?:(&[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*)))[\\t ]+)*((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*))|((\\?)(?=[\\t ]*(?:#|$)))",
       "captures": {
@@ -1689,23 +1844,25 @@
         }
       }
     },
-    "anchor-to-punctuation-kktv": {
-      "match": "(&[^\\t\\n\\f\\r \\[\\]{},]+)|(\\*[^\\t\\n\\f\\r \\[\\]{},]+)|(!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*))|((?<![^\\t\\n\\f\\r ])#[^\\n]*)|(:|\\?|-|\\{|,|\\}|\\[|\\])",
+    "docstart-to-docend": {
+      "match": "(^---(?=[\\t ]|\\r|\\n|$))|(^\\.\\.\\.(?=[\\t ]|\\r|\\n|$))",
       "captures": {
         "1": {
-          "name": "entity.name.type.anchor.yaml"
+          "name": "entity.other.document.begin.yaml"
         },
         "2": {
-          "name": "variable.other.alias.yaml"
+          "name": "entity.other.document.end.yaml"
+        }
+      }
+    },
+    "yamldirective-to-directive": {
+      "match": "(%YAML[ \\t]+[0-9]+\\.[0-9]+(?=[ \\t]*(?:\\r|\\n|$)|[ \\t]+#))|(%(?!YAML[ \\t])(?:[^\\n#]|#(?<=[^\\t\\n\\f\\r ]#))*)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.directive.yaml"
         },
-        "3": {
-          "name": "storage.type.tag.yaml"
-        },
-        "4": {
-          "name": "comment.line.number-sign.yaml"
-        },
-        "5": {
-          "name": "punctuation.yaml"
+        "2": {
+          "name": "keyword.other.directive.yaml"
         }
       }
     }
