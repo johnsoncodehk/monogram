@@ -577,3 +577,8 @@ request.
 | **Monogram** | **CST, conformance-proven** | **derived from the parser grammar** | **yes** |
 
 Every tool here has a real parser; none *derives the highlighter from the parser's own grammar as a single source* — the one thing Monogram is for.
+
+## License
+
+[MIT](LICENSE). The rules for JSDoc comments in the TextMate grammars and the list of HTML's character names come from other
+projects; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has their licenses. If you publish a generated grammar that contains them, include that file.
