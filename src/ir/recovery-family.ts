@@ -647,8 +647,8 @@ const riArmOf = (arms: number): Fn => method('riArm', [['r', 'int'], ['j', 'int'
 // what `use` finishes it with, bound to a local first (an engine method's argument calls none).
 const withArm = (arms: number, j: Expr, use: (w: Expr) => Stmt[]): Stmt[] => (arms < 0 ? use(v('r')) : [let_('aw', call('riArm', v('r'), j)), ...use(v('aw'))]);
 // A Pratt rule's arms after its NUD arms and leds:
-const armOps = (k: number): Expr => add(add(T(sec(P_ARMS)), T(sec(P_LED))), n(k));   // ... the postfix operators', the binary ones', then the postfix tokens'
-const ARM_POSTOP = 0, ARM_BIN = 1, ARM_POST = 2;
+const armOps = (k: number): Expr => add(add(T(sec(P_ARMS)), T(sec(P_LED))), n(k));   // ... the postfix operators', the binary ones', the interpolated template's, then the postfix tokens'
+const ARM_POSTOP = 0, ARM_BIN = 1, ARM_TPL = 2, ARM_POST = 3;
 // Where x stands in list l ([n x*]; its length: nowhere).
 const riAt = method('riAt', [['l', 'int'], ['x', 'int']], ['int'], [
   let_('i', n(0)),
@@ -1458,7 +1458,7 @@ const finLedAs = (w: Expr, form: Expr, progRead = true): Stmt[] => [
 ];
 // The led at record x matched: its node; capped by its trailing operand (capsFromTail), it returns
 // at once, still capped (PrattLowering.ledArm); else the tail closes when the led closes it.
-// ... as the rule's arm j (the postfix token's of kind `kid`, looked up in the record's list).
+// ... as the rule's arm j (finPost: a postfix token's, of kind `kid`, looked up in the record's list).
 const finLed = (arms: number, j: Expr, form: Expr, progRead = true): Stmt[] => withArm(arms, j, (w) => finLedAs(w, form, progRead));
 const finPost = (arms: number, kid: Expr): Stmt[] => [...(arms < 0 ? [] : [let_('pj', call('riAt', sec(P_POST_TOK), kid))]), ...finLed(arms, add(armOps(ARM_POST), v('pj')), n(0))];
 const ledWonOf = (arms: number): Stmt[] => [
@@ -1508,7 +1508,7 @@ const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, s
     if_(and(not(v('prog')), eq(v('tc'), n(0)), call('riIn', sec(P_POST_TOK), v('kid'))), [run('enLeafKid'), ...finPost(arms, v('kid'))]),
     if_(and(not(v('prog')), eq(v('tc'), n(0)), ge(at(v('rec'), P_POST_HOLE), n(0)), eq(v('kid'), T(n(1)))), [
       ...lvCall(isT(v('rec'), P_LV_POSTTPL), 'okt', call('enTpl', at(v('rec'), P_POST_HOLE))),
-      if_(v('okt'), finPost(arms, T(n(1)))),
+      if_(v('okt'), finLed(arms, armOps(ARM_TPL), n(0))),
     ]),
     if_(not(v('prog')), [
       let_('q', call('riOp', sec(P_POST), n(3), v('lid'))),

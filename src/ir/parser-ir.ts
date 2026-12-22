@@ -5079,7 +5079,7 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // demands the regex token at a slash literal, led 1: its LED loop demands division at the regex token.
 // arms: the trailer cell of the arms' node words (ParserIR.arms; engine-arms.ts), or -1 where nodes carry none:
 // per rule id a reference to its words, an rd rule's by alternative, a Pratt rule's NUD arms as its record lists
-// them, its leds, its postfix operators', its binary operators', then its postfix tokens'.
+// them, its leds, its postfix operators', its binary operators', its interpolated template's, then its postfix tokens'.
 export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number; slash: number; arms: number };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
@@ -5371,10 +5371,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   const arms: Cell[] = [];
   if (ir.arms) {
     const armOf: Cell[] = Array.from({ length: n }, () => -1);
+    // (an interpolated template is its token's postfix arm, as the native loop's: prattForms postTok; null: the rule has none)
+    const tplPost = (r: PrattRule): string | null => { const j = ir.tpl ? r.postfixToks.indexOf(ir.tpl.token) : -1; return j < 0 ? null : `post${j}`; };
     for (const r of ir.rules) {
-      const keys = r.kind === 'rd' ? r.alts.map((_, i) => `alt${i}`)
-        : [...recordNuds(r).map((i) => `nud${i}`), ...r.leds.map((_, i) => `led${i}`), 'postop', 'bin', ...r.postfixToks.map((_, i) => `post${i}`)];
-      armOf[rid(r.name)] = ref(emit(keys.map((k) => ir.arms!.word(r.name, k, rid(r.name)))));
+      const keys: (string | null)[] = r.kind === 'rd' ? r.alts.map((_, i) => `alt${i}`)
+        : [...recordNuds(r).map((i) => `nud${i}`), ...r.leds.map((_, i) => `led${i}`), 'postop', 'bin', tplPost(r), ...r.postfixToks.map((_, i) => `post${i}`)];
+      armOf[rid(r.name)] = ref(emit(keys.map((k) => (k === null ? rid(r.name) : ir.arms!.word(r.name, k, rid(r.name))))));
     }
     arms.push(ref(emit(armOf)));
   }
