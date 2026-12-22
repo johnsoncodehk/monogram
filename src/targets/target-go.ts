@@ -12,12 +12,12 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { candMemoSites, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -2993,14 +2993,15 @@ func (p *${recv}) demand_${r.name}(op, form, p0, stop int) bool {
 \treturn p.twinForm(int((form>>${DEFER_SHIFT})&7) - 1, p0, stop)&${D.pass} != 0
 }`).join('\n')}`;
 }
+// A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
+const markCellsGo = (recv: string): string => `func (p *${recv}) rbMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
+func (p *${recv}) rbReset(q, sb, nb, kb int) { ${goBuildOf(recv).resetTo()} }
+`;
 function rebindRuntimeGo(recv: string, ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   const sites = [...(RB_SITES.get(ids)?.get(recv) ?? new Map<string, number>()).keys()].map((k) => JSON.parse(k) as string[]);
-  const reset = goBuildOf(recv).resetTo();
   return `
-func (p *${recv}) rbMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
-func (p *${recv}) rbReset(q, sb, nb, kb int) { ${reset} }
-${ir.slash ? `func (p *${recv}) rbCapped(led, i, d int) bool { full, c, r := p.capOpen(i); ok := p.rbStep(led, 1, d); p.capClose(full, c, r); return ok }` : `func (p *${recv}) rbCapped(led, i, d int) bool { full := p.toks; p.toks = full[:i]; ok := p.rbStep(led, 1, d); p.toks = full; return ok }`}
+${markCellsGo(recv)}${ir.slash ? `func (p *${recv}) rbCapped(led, i, d int) bool { full, c, r := p.capOpen(i); ok := p.rbStep(led, 1, d); p.capClose(full, c, r); return ok }` : `func (p *${recv}) rbCapped(led, i, d int) bool { full := p.toks; p.toks = full[:i]; ok := p.rbStep(led, 1, d); p.toks = full; return ok }`}
 func (p *${recv}) rbmGet(led, i, f int) int { at := (i*${sites.length}+led)*5 + f; if at < len(p.rbm) { return int(p.rbm[at]) }; return 0 }
 func (p *${recv}) rbmPut(led, i, f, v int) {
 \tat := (i*${sites.length}+led)*5 + f
@@ -3772,7 +3773,7 @@ func SlimJSONWith(b *SlimBuilder, root int32) string {
 }
 
 const GO_TYPES: Record<Ty, string> = {
-  int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
+  int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
   metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', idxs: '[]int32', edits: '[]Edit',
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
@@ -3780,6 +3781,7 @@ const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uin
 const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
+  band: ['&', 0], bor: ['|', 0],
   or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], ult: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
 };
 const GO_IND = '\t';
@@ -3828,10 +3830,10 @@ const goWalkLowering = (): Lowering => {
 const GO_KEYWORDS = new Set(['break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map', 'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var']);
 const goIdent = (n: string): string => (GO_KEYWORDS.has(n) ? `${n}_` : n);
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
-  engine: (f) => `${rv}.${f}`,
+  engine: (f, parse) => `${rv}.${parse ? 'p.' : ''}${f}`,
   units: UNITS,
   ident: goIdent,
-  num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int' },
+  num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8' },
   type: (t) => goType(t),
   cast: (_cx, r, nat) => ({ ...r, c: `${nat}(${r.c})`, nat, prec: ATOM }),
   owns: false,
@@ -3906,11 +3908,11 @@ ${[...ones, ...wides].join('\n')}
       if (op === 'ult') { const u = (c: string) => `uint(${c})`; return { c: `${u(a.c)} < ${u(b.c)}`, prec: 4 }; }
       const [sp, p] = GO_OPS[op];
       const side = (r: R, right: boolean): string =>
-        (r.prec < p || (right && r.prec === p) || ((op === 'shr' || op === 'shl') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
+        (r.prec < p || (right && r.prec === p) || ((op === 'shr' || op === 'shl' || op === 'band' || op === 'bor') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
       return { c: `${side(a, false)} ${sp} ${side(b, true)}`, prec: p };
     },
     // An engine method is one of the recovery engine `rv *recov`.
-    call: (name, args, method) => `${method ? `${rv}.` : ''}${name}(${args.join(', ')})`,
+    call: (name, args, method, parse) => `${method ? `${rv}.` : ''}${parse ? `p.${goLib(name)}` : name}(${args.join(', ')})`,
     len: (cx, l) => cx.atom(`len(${l.c})`, 'int', 'int'),
     code: (cx, s, i) => cx.atom(`int(${goWrap(s, ATOM)}[${i.c}])`, 'int', 'int'),
     hasAt: (cx, s, i, lit) => cx.atom(`strings.HasPrefix(${goWrap(s, ATOM)}[${i.c}:], ${goLit(lit)})`, 'bool', 'bool'),
@@ -3986,7 +3988,8 @@ func tab${name}Decoded() []int {
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val}`],
-      push: (_cx, l, r) => [`${l} = append(${l}, ${r.c})`],
+      push: (_cx, l, rs) => [`${l} = append(${l}, ${rs.map((r) => r.c).join(', ')})`],
+      truncate: (cx, l, r) => [`${l} = ${l}[:${cx.coerce(r, 'int')}]`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
       // (a meta's and a token's positions are stored in their own widths)
       shiftAt: (cx, l, ty, i, d) => { const at = `${l}[${cx.coerce(i, 'int')}]`, by = cx.coerce(d, 'int'); return ty === 'metas' ? [`${at}.Off += int32(${by})`, `${at}.End += int32(${by})`] : [`${at}.Off = uint32(int(${at}.Off) + ${by})`, `${at}.End = uint32(int(${at}.End) + ${by})`]; },
@@ -4136,7 +4139,9 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 // module and touching none of it. ParseTotal runs the entry rule as parseWithW does (runW, the
 // builder engine, for every builder); on a reject the recovery family decides the diagnostic from
 // the position the entry stopped at and the tokens the parse examined.
-// The interpreter's engine (src/ir/recovery-family.ts ENGINE_EXTERNS) over the builder engine parserW:
+// What the recovering parse of a document (recovE) keeps of its rows (recovery-family.ts rowFns).
+const recRowsGo = (ir: ParserIR): RecRows => (REC_ROWS_GO ? { iter: ENTRY_SITES && entryIterOne(ir) } : null);
+// The interpreter's engine (src/ir/recovery-family.ts engineFns) over the builder engine parserW:
 // each a call of what its native functions do. recov is a struct of its own, so the default
 // module's parserW is unchanged; the native dispatch by id is a switch over the plan's ids
 // (ParserIR.forms says which functions exist in building form).
@@ -4175,19 +4180,13 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
     }
     if (arms.length) recRule = `\n\tif p := rv.p; p.rec${hasRebind(ir) ? ' && p.rb == 0' : ''} {\n\t\tswitch r {${arms.join('')}\n\t\t}\n\t}`;
   }
-  // (enIter: an entry group whose iteration is one call leaving one slot)
-  const eg = ir.sites?.entry ?? null;
-  const iterBody = E && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null ? ENTRY_ITER_GO : '';
-  if (E && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
-  const out = `// ${RV}: the interpreter's engine over p, the marks it took, the plan's decoded table, the offset
-// of the node it last finished, the binary operator it last read, and the steps of the run.
+  const iterBody = E && recRowsGo(ir)?.iter ? ENTRY_ITER_GO : '';
+  if (E && recRowsGo(ir)?.iter && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
+  const out = `// ${RV}: the interpreter's state (recovery-family.ts ENGINE_FIELDS) over p, the plan's decoded table, the
+// memo of interpreted rule entries (riMemo), and the binary operator it last read.
 type ${RV} struct {
 	p *${PT}
-	marks []mark
-	rmh ${ir.slash ? '[][2]int // at each mark: the repair list\'s length, the slash log\'s (one list: a second one grew 5 times a keystroke)' : '[]int'}${E ? '\n\trmt []int // the reuse table\'s length at each mark (enReset cuts the table back)' : ''}
-	rm []int
-	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
-	tabrt []int
+	marks, rm, mo, tabrt${ir.container ? ', opens' : ''} []int
 	finOff, opN, steps, scanned int
 	opEnd uint32
 }
@@ -4195,32 +4194,10 @@ type ${RV} struct {
 func newRecov${NT}(p *${PT}) *${RV} {
 	rm := make([]int, ${RM_DIAGS}, ${RM_DIAGS} + 64)
 	rm[${RM_FAIL}], rm[${RM_PROBE}], rm[${RM_SP}] = -1, -1, -1
-	return &${RV}{p: p, rm: rm, tabrt: tabrtDecoded()}
+	return &${RV}{p: p, marks: make([]int, 0, 64), rm: rm, tabrt: tabrtDecoded()}
 }
-func (rv *${RV}) enPos() int { return rv.p.pos }
-func (rv *${RV}) enSetPos(q int) { rv.p.pos = q }
-func (rv *${RV}) enBack(q int) { rv.p.back(q) }
-${ir.slash ? `// (the trail's hooks: recovery-family.ts TRAIL_EXTERNS)
-func (rv *${RV}) lgLen() int { return rv.p.lgLen() }
-func (rv *${RV}) won(b bool, best, t int) bool { return rv.p.won(b, best, t) }
-func (rv *${RV}) ended(t int) { rv.p.ended(t) }
-func (rv *${RV}) undo(t int) { rv.p.undo(t) }
-func (rv *${RV}) demand(rx int) bool { return rv.p.demand(rx) }
-func (rv *${RV}) enOff(i int) int { return rv.p.enOff(i) }
-func (rv *${RV}) enAt(o int) int { return rv.p.enAt(o) }
-func (rv *${RV}) enGen() int { return rv.p.enGen() }
-` : ''}func (rv *${RV}) enPeekKid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Kid) }
-func (rv *${RV}) enPeekLid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Lid) }
-func (rv *${RV}) enPeekNl() bool { t := rv.p.peek(); return t != nil && t.Nl }
-func (rv *${RV}) enPeekWide() bool { t := rv.p.peek(); return t != nil && t.End > t.Off }
-${ir.indent ? `func (rv *${RV}) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n` : ''}${hasAdjacentSteps(ir) ? `func (rv *${RV}) enAdjacent() bool { return rv.p.${goLib('adjacent')}() }\n` : ''}${hasFollowSteps(ir) ? `func (rv *${RV}) enFollow(o int, c int, k int) bool { return rv.p.${goLib('follow')}(uint16(o), uint16(c), k) }\n` : ''}${hasSlashSkips(ir) && hasFollowSteps(ir) ? `func (rv *${RV}) enFollowLex(o int, c int, k int) bool { p := rv.p; p.slLo, p.slHi = 0, 1<<30; r := p.follow(uint16(o), uint16(c), k); p.slHi = 0; return r }\n` : ''}${hasBoundedArms(ir) ? `func (rv *${RV}) enClosesBefore(o int, c int, e int) bool { return rv.p.${goLib('closesBefore')}(uint16(o), uint16(c), e) }\n` : ''}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.matchLit(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
-func (rv *${RV}) enComp(l int) bool { return rv.p.${goLib('matchComp')}(uint16(l)) }
+${hasRebind(ir) ? '' : markCellsGo(PT)}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.matchLit(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
 func (rv *${RV}) enTok(k int) bool { return ${E ? `rv.p.matchTok(uint16(k))` : `rv.p.${goLib('tokW')}(uint16(k)) && rv.p.takeW(uint16(k))`} }
-func (rv *${RV}) enAhead(set int, is bool) bool { return rv.p.${goLib('ahead')}(set, is) }
-func (rv *${RV}) enCtxWord() bool { return rv.p.${goLib('ctxWord')}() }
-func (rv *${RV}) enWhen(mask, val int) bool { return int(rv.p.ctx)&mask == val }
-func (rv *${RV}) enCtxSet(keep, set int) { rv.p.ctx = uint8(int(rv.p.ctx)&keep | set) }
-func (rv *${RV}) enSecondIn(set int) bool { return rv.p.${goLib('secondIn')}(set) }
 func (rv *${RV}) enInSet(k, lid, kid int) bool { w := k >> 5; return (_tokenSets[lid][w]|_tokenSets[_tokenSetKid+kid][w])&(1<<(k&31)) != 0 }
 func (rv *${RV}) enLook(id int) bool {
 	${disp('id', 'ntLook', `func(*${PT}) bool`, nc.look, (i) => `look${i}`, (c) => c(''))}
@@ -4255,31 +4232,8 @@ ${nc.pick.map(([k, r]) => `\tcase ${k}: return rv.p.pick${r}()`).join('\n')}
 }
 func (rv *${RV}) enPickOut() { rv.p.pkDepth-- }
 ` : ''}func (rv *${RV}) enSh() int { return len(rv.p.scratch) }
-${E ? `// (a mark also holds the reuse table's length: enReset cuts the table back; the arena is cut to the mark, so an
-// undone attempt leaves no node behind)
-func (rv *recovE) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, ${ir.slash ? '[2]int{len(rv.rm), len(rv.p.lg)}' : 'len(rv.rm)'}); rv.rmt = append(rv.rmt, rv.p.tn); return len(rv.marks) - 1 }
-func (rv *recovE) enReset(k int) { ${ir.slash ? 'if g := rv.rmh[k][1]; len(rv.p.lg) > g { rv.p.undo(g) }; ' : ''}rv.p.reset(rv.marks[k]); rv.rm = rv.rm[:rv.rmh[k]${ir.slash ? '[0]' : ''}]; rv.p.tn = rv.rmt[k] }
-func (rv *recovE) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k]; rv.rmt = rv.rmt[:k] }
-func (rv *recovE) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...); rv.rmt = append(rv.rmt[:k], rv.rmt[k+1:]...) }
-` : `func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, ${ir.slash ? '[2]int{len(rv.rm), len(rv.p.lg)}' : 'len(rv.rm)'}); return len(rv.marks) - 1 }
-func (rv *recov) enReset(k int) { ${ir.slash ? 'if g := rv.rmh[k][1]; len(rv.p.lg) > g { rv.p.undo(g) }; ' : ''}m := rv.marks[k]; rv.p.back(m.pos); rv.p.${goLib('drop')}(m.sb, m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]${ir.slash ? '[0]' : ''}] }
-func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
-func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...) }
-`}${E ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
-func (rv *recovE) enTn() int { return rv.p.tn }
-func (rv *recovE) enMarkTn(k int) int { return rv.rmt[k] }
-func (rv *recovE) enRowsDown(lo, mid int) { if rv.p.rec { rv.p.${goLib('rowsDown')}(lo, mid) } }
-${hasRebind(ir) ? 'func (rv *recovE) enRb(d int) { rv.p.rb += d }\nfunc (rv *recovE) enTnCut(t int) { rv.p.tn = t }\n' : ''}func (rv *recovE) enIter(${iterBody === '' ? '_' : 'q'} int) int {${iterBody === '' ? '' : `
-	p := rv.p
-	if !p.rec { return -1 }
-	m, tn0 := p.mark(), p.tn${ir.slash ? '\n\tlm := len(p.lg)' : ''}
-	p.lookReset()
-	if p.site(func() bool { return ${iterBody} }, ${ENTRY_GID}, false) && p.pos > q { return 1 }
-	${ir.slash ? 'if len(p.lg) > lm { p.undo(lm) }\n\t' : ''}p.reset(m)
-	p.tn = tn0
-	return 0`}${iterBody === '' ? '\n\treturn -1' : ''}
-}
-func (rv *recovE) enRun(r, set, lim int) {
+${E ? `${iterBody === '' ? '' : `func (rv *recovE) enIterSite() bool { p := rv.p; return p.site(func() bool { return ${iterBody} }, ${ENTRY_GID}, false) }
+`}func (rv *recovE) enRun(r, set, lim int) {
 	p := rv.p
 	if !p.rec || p.ob == nil || ${hasRebind(ir) ? 'p.rb != 0 || ' : ''}p.pos >= len(p.toks) { return }
 	rid := 0
@@ -4289,52 +4243,16 @@ func (rv *recovE) enRun(r, set, lim int) {
 	key := rid${SITE_WORD ? ` | int(p.ctx) << ${SITE_WORD_SHIFT}` : ''}
 	if q := p.siteSeek(len(p.oh), p.pos, key, p.rPrefix, p.rSuf, p.rHint); q >= 0 { p.siteAdopt(q, key, true, lim, set) }
 }
-` : `// The reuse table under the interpreter: ParseTotal's (no document: no table, nothing to adopt; a total
-// document's recovering parse runs in the direct engine, recovE).
-func (rv *recov) enTn() int { return 0 }
-func (rv *recov) enMarkTn(k int) int { return 0 }
-func (rv *recov) enRowsDown(lo, mid int) {}
-${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) int { return -1 }
-func (rv *recov) enRun(r, set, lim int) {}
-`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}${hasNudCuts(ir) ? `func (rv *${RV}) enCut() bool { return rv.p.cutHit }\nfunc (rv *${RV}) enCutSet(b bool) { rv.p.cutHit = b }\n` : ''}${ir.goalWhen ? `func (rv *${RV}) enGoalWhen(mask, val int) bool { return int(rv.p.gw)&mask == val }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
-func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
-func (rv *${RV}) enRmLen() int { return len(rv.rm) }
-func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
-func (rv *${RV}) enRmCut(n int) { rv.rm = rv.rm[:n] }
-${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
+` : ''}func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }
+func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
 func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
-func (rv *${RV}) enTokN() int { return len(rv.p.toks) }
-${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enMiss(r int) {
-	p := rv.p
-	off := 0
-	if p.pos < len(p.toks) { off = int(p.toks[p.pos].Off) } else if p.pos > 0 { off = int(p.toks[p.pos-1].End) }
-	${E ? 'p.scratch = append(p.scratch, p.finish(uint16(r), len(p.scratch), off, p.pos))' : `n := p.finishW(uint16(r), len(p.scratch), off, p.pos)
-	if n.present { p.scratch = append(p.scratch, n.h) }`}
-	rv.finOff = off
-}
-func (rv *${RV}) enLookEnd() int { return rv.p.lookEnd() }
-func (rv *${RV}) enLookSet(e int) { rv.p.maxLook, rv.p.peekEnd = e, 0 }
-func (rv *${RV}) enDepIn(w int) bool { rv.p.bud -= w; return rv.p.bud >= 0 || rv.p.deep(w) }
-func (rv *${RV}) enDepOut(w int) { rv.p.bud += w }
-func (rv *${RV}) enDepReset() { rv.p.depReset() }
-func (rv *${RV}) enDeepAt() int { return rv.p.deepAt }${ir.slash ? `\nfunc (rv *${RV}) enConf() int { return rv.p.conf }` : ''}
-func (rv *${RV}) enDepBud() int { return rv.p.bud }
-func (rv *${RV}) enDepRoom() int { return rv.p.room }
-func (rv *${RV}) enDepSet(b, r int) { rv.p.bud, rv.p.room = b, r }
-func (rv *${RV}) enWin(r, c, save, sb int) {
-	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), c, rv.p.offAt(save), save)
-	rv.p.scratch = rv.p.scratch[:sb]
-	${E ? 'rv.p.scratch = append(rv.p.scratch, n)' : 'if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }'}
-	rv.finOff = ${nodeOff('n')}
-}
-func (rv *${RV}) enFinLed(r, sb, off, tok int) {
+${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enFin(r, sb, off, tok int) {
 	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), sb, off, tok)
 	${E ? 'rv.p.scratch = append(rv.p.scratch, n)' : 'if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }'}
 	rv.finOff = ${nodeOff('n')}
 }
-func (rv *${RV}) enFinOff() int { return rv.finOff }
 func (rv *${RV}) enOpLid() int {
 	p := rv.p
 	t := p.peek()
@@ -4352,59 +4270,14 @@ func (rv *${RV}) enHeadLid(sb int) int {
 	if sb >= len(rv.p.scratch) { return 0 }
 	return int(lidOf(${E ? `rv.p.${goLib('headLeafText')}(rv.p.scratch[sb])` : `rv.p.${goLib('headLeafTextW')}(spanned{h: rv.p.scratch[sb], present: true})`}))
 }
-func (rv *${RV}) enSt(k int) int {
-	p := rv.p
-	switch k {
-	case ${ST_CAPPED}:
-		if p.capped { return 1 }
-		return 0
-	case ${ST_FORM}:
-		return int(p.form)
-	case ${ST_TAIL}:
-		if p.tail { return 1 }
-		return 0${ir.container ? `
-	case ${ST_MK}:
-		return p.mk` : ''}
-	}
-	return int(p.ctx)
-}
-func (rv *${RV}) enSetSt(k, v int) {
-	p := rv.p
-	switch k {
-	case ${ST_CAPPED}:
-		p.capped = v != 0
-	case ${ST_FORM}:
-		p.form = uint8(v)
-	case ${ST_TAIL}:
-		p.tail = v != 0${ir.container ? `
-	case ${ST_MK}:
-		p.mk = v` : ''}
-	default:
-		p.ctx = uint8(v)
-	}
-}
-func (rv *${RV}) enTick() { rv.steps++ }
-func (rv *${RV}) enSteps() int { return rv.steps }
-func (rv *${RV}) enStepsSet(n int) { rv.steps = n }
-func (rv *${RV}) enScan() { rv.scanned++ }
 ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 \tswitch op {
 ${mkOpsOf(ir.container).map((o) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${MK_OPS.indexOf(o)}:\n\t\treturn rv.p.${goLibAs(`${f}@${PT}`, f)}()\n`; }).join('')}\t}
 \treturn false
 }
-func (rv *${RV}) enMkPush(i int) { rv.mks = append(rv.mks, i) }
-func (rv *${RV}) enMkPop() { rv.mks = rv.mks[:len(rv.mks)-1] }
-func (rv *${RV}) enMkN() int { return len(rv.mks) }
-func (rv *${RV}) enMkAt(i int) int { return rv.mks[i] }
 func (rv *${RV}) enMkIs(a, b int) bool { o, t := &rv.p.toks[a], &rv.p.toks[b]; return ${shared.markupFn('same')}(rv.p.src, int(o.Off), int(o.End), int(t.Off), int(t.End)) }
-` : ''}${hasRebind(ir) ? `// The re-bind (rebind-family.ts): the builder engine's marks and token read; the capped operand interpreted.
-func (rv *${RV}) rbMark() (int, int, int, int) { return rv.p.rbMark() }
-func (rv *${RV}) rbReset(q, sb, nb, kb int) { rv.p.rbReset(q, sb, nb, kb) }
-func (rv *${RV}) rbPos() int { return rv.p.pos }
-func (rv *${RV}) rbTokLid(i int) int { return int(rv.p.toks[i].Lid) }
-${ir.slash ? `func (rv *${RV}) rbOff(i int) int { return rv.p.rbOff(i) }
-func (rv *${RV}) rbAt(o int) int { return rv.p.rbAt(o) }
-func (rv *${RV}) riRbCapped(led, i, d int) bool { full, c, r := rv.p.capOpen(i); ok := rv.riRbStep(led, 1, d); rv.p.capClose(full, c, r); return ok }` : `func (rv *${RV}) riRbCapped(led, i, d int) bool { full := rv.p.toks; rv.p.toks = full[:i]; ok := rv.riRbStep(led, 1, d); rv.p.toks = full; return ok }`}
+` : ''}${hasRebind(ir) ? `// The re-bind's capped operand, interpreted (rebind-family.ts).
+${ir.slash ? `func (rv *${RV}) riRbCapped(led, i, d int) bool { full, c, r := rv.p.capOpen(i); ok := rv.riRbStep(led, 1, d); rv.p.capClose(full, c, r); return ok }` : `func (rv *${RV}) riRbCapped(led, i, d int) bool { full := rv.p.toks; rv.p.toks = full[:i]; ok := rv.riRbStep(led, 1, d); rv.p.toks = full; return ok }`}
 ` : ''}${E ? `
 // recoverE is a total document's recovering parse of p's tokens, in the arena of its strict run (the table
 // restarted, rec and rcv on: the caller's): its root and its diagnostics (the lexer's, lexd, among them).
@@ -4519,7 +4392,7 @@ function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg${hasTagRepairs(ir) ? ', TxtOff, TxtEnd' : ''} int }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb, T0 int }
+type bestCand struct{ Pos, Off, Won, Form, H0, Hb, T0 int; Tail, Capped bool }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
 // (the lexer's literal table _lids)
 func litText(x int) string { return _lids[x] }
@@ -4531,7 +4404,7 @@ ${shared.lexDiags(ir)}
 ${shared.relexTotal(ir)}
 ${recoveryEngineGo(ir, shared, verify)}${REC_ROWS_GO ? `
 // ---- the recovering interpreter again, over the direct engine: a total document's recovering parse (REC_ROWS_GO) ----
-${shared.recoveryFamily(ir, true, verify, goLoweringFor('rv', 'recovE'))}
+${shared.recoveryFamily(ir, true, verify, recRowsGo(ir), goLoweringFor('rv', 'recovE'))}
 ${recoveryEngineGo(ir, shared, verify, true)}` : ''}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {

@@ -8,7 +8,8 @@ import { type TextUnits, utf8Of, unitLen } from '../grammar/text-units.ts';
 
 // `pos`: a token index or text offset held in a record field (a lowering may store it narrow).
 // `idx`: a count or list index, never negative (a lowering may give it its unsigned size type).
-export type Num = 'int' | 'lid' | 'depth' | 'pos' | 'idx';
+// `byte`: an engine field of 0..255 (a state word); read it through `toInt` before arithmetic.
+export type Num = 'int' | 'lid' | 'depth' | 'pos' | 'idx' | 'byte';
 // A record a family declares (`RecordDecl`), and a list of such records.
 export type RecTy = `rec_${string}`;
 export type RecListTy = `recs_${string}`;
@@ -27,7 +28,8 @@ export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
 export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
 // ult: a < b with both read as unsigned ints of the target's width (a negative int above every
 // non-negative one; ints of 32 bits or less, as a row's are).
-export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'ult' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
+// band / bor: the bitwise and / or of two ints.
+export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'band' | 'bor' | 'lt' | 'ult' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
 export const COMPARISON = new Set<BinOp>(['lt', 'ult', 'le', 'gt', 'ge', 'eq', 'ne']);
 
 // Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
@@ -100,6 +102,8 @@ export type Expr =
   | { k: 'cat'; parts: Expr[] }
   // Element i of a declared constant int table (`IntTable`), an int; 0 <= i < its length.
   | { k: 'tab'; t: string; i: Expr }
+  // A number as an int (its arithmetic may go below zero, which an idx's may not).
+  | { k: 'toInt'; e: Expr }
   // A field of the engine (`EngineField`), read in a method.
   | { k: 'eng'; f: string }
   // ── Shape values (src/shape/shape-plan.ts: a shape's construct plans), printed by Lowering.shape ──
@@ -130,8 +134,12 @@ export type Expr =
 export type Stmt =
   | { k: 'let'; name: string; ty: Ty; init: Expr }
   | { k: 'set'; name: string; e: Expr }
-  | { k: 'setAt'; list: string; i: Expr; e: Expr }
-  | { k: 'push'; list: string; e: Expr }
+  // `eng` (setAt, push, truncate): the list is the engine field of that name, not a local.
+  | { k: 'setAt'; list: string; i: Expr; e: Expr; eng?: boolean }
+  // `more`: the values appended after `e` in the same step (none of them reads the list).
+  | { k: 'push'; list: string; e: Expr; more?: Expr[]; eng?: boolean }
+  // The list cut to its first n elements, n <= its length (a pop: length - 1).
+  | { k: 'truncate'; list: string; n: Expr; eng?: boolean }
   // A value pushed onto a value list under construction (vNewList).
   | { k: 'vPush'; list: string; e: Expr }
   // Every element of a list (of the same type) pushed onto a local list, in order.
@@ -188,12 +196,14 @@ export interface Param { name: string; ty: Ty; ref?: boolean; take?: boolean }
 // printed and called as the lowering spells a method; a method calls any function, a non-method
 // only non-methods. `reads`: a method that only reads the engine (it calls only such methods), so
 // another method's argument may call it (Rust: `&self`, which a `&mut self` call's argument may borrow).
-export interface Fn { name: string; doc: string; params: Param[]; ret: Ty[]; body: Stmt[]; inline?: boolean; cold?: boolean; rare?: boolean; extern?: boolean; method?: boolean; reads?: boolean }
+// `of: 'parse'` (an extern method, an engine field): it is the PARSE's that the family's engine drives, not the engine's
+// own. The recovery interpreter's engine holds a parse and the interpreter's state; the lowering spells both accesses.
+export interface Fn { name: string; doc: string; params: Param[]; ret: Ty[]; body: Stmt[]; inline?: boolean; cold?: boolean; rare?: boolean; extern?: boolean; method?: boolean; reads?: boolean; of?: 'parse' }
 export type CodeRange = [number, number];
 // A field of the engine a family's methods read and write directly (`eng` / `setEng`): its state
 // that every target keeps under one name (the parser's position, token list, look extent). The
 // family declares its type; the lowering spells the access (`Lowering.engine`) and keeps the field.
-export interface EngineField { name: string; ty: Ty }
+export interface EngineField { name: string; ty: Ty; of?: 'parse' }
 // A record type a family declares: its fields in declaration order. The lowering spells the
 // record's type and its field reads; a field's type is a number kind or bool.
 export interface RecordDecl { name: string; fields: { name: string; ty: Num | 'bool' }[] }
@@ -255,7 +265,7 @@ export const UNPACK_INTS: Fn = {
     { k: 'return', es: [iv('out')] },
   ],
 };
-export const isNum = (t: Ty): t is Num => t === 'int' || t === 'lid' || t === 'depth' || t === 'pos' || t === 'idx';
+export const isNum = (t: Ty): t is Num => t === 'int' || t === 'lid' || t === 'depth' || t === 'pos' || t === 'idx' || t === 'byte';
 export const isRec = (t: Ty): t is RecTy => t.startsWith('rec_');
 export const isRecList = (t: Ty): t is RecListTy => t.startsWith('recs_');
 export const isOpt = (t: Ty): t is OptTy => t.startsWith('opt_');
@@ -327,6 +337,8 @@ type Lines = string[];
 // What a target supplies to print the IR: its complete surface syntax plus its type, ownership,
 // storage and capacity decisions. None may add control flow the IR does not contain.
 export interface Lowering {
+  // The target's parse keeps no node arena (its nodes are objects): a mark's two arena cells would always be 0.
+  noArena?: true;
   // The units the target's strings are indexed in: every offset and length it prints is in them.
   units: TextUnits;
   ident(name: string): string;
@@ -355,8 +367,8 @@ export interface Lowering {
     literal(v: number | boolean | string): Printed;
     not(r: R): Printed;
     bin(op: BinOp, a: R, b: R): Printed;
-    // `method`: the callee is an engine method (Fn.method).
-    call(name: string, args: string[], method?: boolean): string;
+    // `method`: the callee is an engine method (Fn.method); `parse`: the parse's (Fn.of).
+    call(name: string, args: string[], method?: boolean, parse?: boolean): string;
     len(cx: Cx, l: R): R;
     code(cx: Cx, s: R, i: R): R;
     hasAt(cx: Cx, s: R, i: R, lit: string): R;
@@ -409,8 +421,8 @@ export interface Lowering {
   // Family-declared records (`RecordDecl`): `type` spells `rec_` / `recs_` types too.
   record?: RecordLowering;
   // The access to engine field `name` (already an identifier) from a method. Absent: a family
-  // that reads engine fields cannot be printed for the target.
-  engine?(name: string): string;
+  // that reads engine fields cannot be printed for the target. `parse`: the parse's (EngineField.of).
+  engine?(name: string, parse: boolean): string;
   // Shape values (`val_` / `vals_` types and the shape constructs). Absent: a shape-building plan
   // cannot be printed for the target, and the printer says so (it never guesses a spelling).
   shape?: ShapeLowering;
@@ -483,7 +495,8 @@ export interface RelexLowering {
   };
   stmt: {
     setAt(id: string, i: string, val: string): Lines;
-    push(cx: Cx, list: string, r: R): Lines;
+    push(cx: Cx, list: string, rs: R[]): Lines;
+    truncate(cx: Cx, list: string, n: R): Lines;
     // list = list with [a, b) replaced by from[0, n) (in place where the target can); list[i] moved by delta.
     spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
     shiftAt(cx: Cx, list: string, ty: ListTy, i: R, delta: R): Lines;
@@ -520,12 +533,12 @@ class Printer implements Cx {
   private sets: Map<string, CharSet>;
   private recs: Map<string, RecordDecl>;
   private tabs: Set<string>;
-  private engs: Map<string, Ty>;
+  private engs: Map<string, EngineField>;
   private L: Lowering;
 
   constructor(lowering: Lowering, fns: Fn[], sets: CharSet[], records: RecordDecl[] = [], tables: IntTable[] = [], fields: EngineField[] = []) {
     this.L = lowering;
-    this.engs = new Map(fields.map((f) => [f.name, f.ty]));
+    this.engs = new Map(fields.map((f) => [f.name, f]));
     this.sigs = new Map(fns.map((f) => [f.name, f]));
     this.sets = new Map(sets.map((c) => [c.name, c]));
     this.recs = new Map(records.map((r) => [r.name, r]));
@@ -551,11 +564,11 @@ class Printer implements Cx {
 
   // Engine field f, read or written by the method being printed: its type and its spelling.
   private eng(f: string): { ty: Ty; c: string } {
-    const ty = this.engs.get(f);
-    if (ty === undefined) throw new Error(`algo-ir: undeclared engine field ${f}`);
+    const g = this.engs.get(f);
+    if (g === undefined) throw new Error(`algo-ir: undeclared engine field ${f}`);
     if (!this.L.engine) throw new Error('algo-ir: the lowering prints no engine fields');
     if (!this.cur?.method) throw new Error(`algo-ir: engine field ${f} outside a method`);
-    return { ty, c: this.L.engine(this.id(f)) };
+    return { ty: g.ty, c: this.L.engine(this.id(f), g.of === 'parse') };
   }
 
   private shapeL(): ShapeLowering {
@@ -605,6 +618,11 @@ class Printer implements Cx {
         if (!v) throw new Error(`algo-ir: unknown variable ${e.name}`);
         if (v.lent && this.L.lent) return { ...this.L.lent.read(this.id(e.name)), ty: 'str', nat: 'str', owned: false };
         return this.atom(this.id(e.name), v.ty, this.nat(v.ty), { owned: v.owned });
+      }
+      case 'toInt': {
+        const r = this.expr(e.e);
+        if (!isNum(r.ty)) throw new Error(`algo-ir: toInt of ${r.ty}`);
+        return { ...this.coerceR(r, this.nat('int')), ty: 'int' };
       }
       case 'eng': {
         const g = this.eng(e.f);
@@ -790,7 +808,14 @@ class Printer implements Cx {
     // another method: the family binds it to a local first.
     const callsMethod = (x: unknown): boolean => typeof x === 'object' && x !== null && (((x as Expr).k === 'call' && this.sigs.get((x as Expr & { k: 'call' }).fn)?.method === true && this.sigs.get((x as Expr & { k: 'call' }).fn)?.reads !== true) || Object.values(x).some(callsMethod));
     if (fn.method && e.args.some(callsMethod)) throw new Error(`algo-ir: an argument of the engine method ${e.fn} calls an engine method: bind it to a local first`);
-    return this.L.expr.call(this.id(e.fn), args, fn.method === true);
+    return this.L.expr.call(this.id(e.fn), args, fn.method === true, fn.of === 'parse');
+  }
+
+  // The list a setAt, push or truncate changes: a local's, or an engine field's.
+  private listAt(s: { list: string; eng?: boolean }): { id: string; ty: ListTy } {
+    const g = s.eng ? this.eng(s.list) : { ty: this.env.get(s.list)?.ty ?? 'int', c: this.id(s.list) };
+    if (!isList(g.ty)) throw new Error(`algo-ir: ${s.list} is no list`);
+    return { id: g.c, ty: g.ty };
   }
 
   // Collects the locals `body` mutates (into `mutable`) and assigns (into `reassigned`): the
@@ -801,7 +826,8 @@ class Printer implements Cx {
       switch (s.k) {
         case 'set': mutable.add(s.name); reassigned.add(s.name); break;
         case 'setCall': for (const n of s.names) { mutable.add(n); reassigned.add(n); } break;
-        case 'setAt': case 'push': case 'extend': case 'shiftAt': mutable.add(s.list); break;
+        case 'setAt': case 'push': case 'truncate': if (!s.eng) mutable.add(s.list); break;
+        case 'extend': case 'shiftAt': mutable.add(s.list); break;
         case 'spliceIn': mutable.add(s.list); reassigned.add(s.list); break;
         case 'setField': mutable.add(s.name); break;
         case 'run': {
@@ -872,17 +898,18 @@ class Printer implements Cx {
         return S.set(this.id(s.name), val);
       }
       case 'setAt': {
-        const v = this.env.get(s.list)!;
-        const elem = elemOf(v.ty as ListTy);
+        const l = this.listAt(s);
+        const elem = elemOf(l.ty);
         const i = this.expr(s.i), r = this.expr(s.e);
         const val = isNum(elem) ? this.coerce(r, this.nat(elem)) : r.c;
-        return this.rx().stmt.setAt(this.id(s.list), this.coerce(i, this.rx().index), val);
+        return this.rx().stmt.setAt(l.id, this.coerce(i, this.rx().index), val);
       }
       case 'push': {
         // a numeric element is coerced to the list's element type, as setAt does
-        const elem = elemOf(this.env.get(s.list)!.ty as ListTy), r = this.expr(s.e);
-        return this.rx().stmt.push(this, this.id(s.list), isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r);
+        const l = this.listAt(s), elem = elemOf(l.ty);
+        return this.rx().stmt.push(this, l.id, [s.e, ...(s.more ?? [])].map((e) => { const r = this.expr(e); return isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r; }));
       }
+      case 'truncate': return this.rx().stmt.truncate(this, this.listAt(s).id, this.expr(s.n));
       case 'vPush': {
         if (!isValList(this.env.get(s.list)?.ty ?? 'int')) throw new Error(`algo-ir: vPush onto ${s.list}, not a value list`);
         return this.shapeL().vPush(this, this.id(s.list), this.valR(s.e));

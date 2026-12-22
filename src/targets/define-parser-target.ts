@@ -11,7 +11,7 @@ import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
-import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
+import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitArenaFamily, emitCountFamily, emitJsonFamily, emitLiveFamily, emitShiftFamily } from '../ir/arena-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
@@ -39,7 +39,7 @@ export interface SharedAlgorithms {
   // `methods`: only its engine methods (true) or only the free functions (false), for a target
   // that prints its engine's methods inside the receiver's declaration.
   // L: another lowering (a target printing the interpreter's methods a second time, over another engine type)
-  recoveryFamily(ir: ParserIR, methods?: boolean, verify?: boolean, L?: Lowering): string;
+  recoveryFamily(ir: ParserIR, methods?: boolean, verify?: boolean, rows?: RecRows, L?: Lowering): string;
   // The mixfix operand re-bind (src/ir/rebind-family.ts) for one engine form: its free function
   // (`free`, once per module) or its method; `L`: the engine form's lowering, where the target
   // spells a method's receiver per form (default: the target's lowering).
@@ -152,12 +152,12 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
     arenaFamily: (L) => emitArenaFamily(L ?? lowering()),
     walkFamily: (part, L) => ({ live: emitLiveFamily, shift: emitShiftFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),
-    recoveryFamily: (ir, methods, verify = false, L) => {
+    recoveryFamily: (ir, methods, verify = false, rows = null, L) => {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar, def.trail === true);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

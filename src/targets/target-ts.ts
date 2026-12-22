@@ -8,8 +8,8 @@ import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { candMemoSites, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -1325,14 +1325,17 @@ function rbSite(ids: LexIdPlan, steps: string[]): number {
   m.push(steps);
   return m.length - 1;
 }
+// A mark as its four cells (no arena here: the last two are 0, and only the re-bind reads them), and the
+// parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
+const markCellsTs = (rebind: boolean): string => `let rbMark_r1 = 0${rebind ? ', rbMark_r2 = 0, rbMark_r3 = 0' : ''};
+function rbMark(): number { rbMark_r1 = _n; return pos; }
+function rbReset(p: number, s: number, _c: number, _e: number): void { back(p); _n = s; }
+`;
 function rebindRuntimeTs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   const sites = RB_SITES.get(ids) ?? [];
   return `
-let rbMark_r1 = 0, rbMark_r2 = 0, rbMark_r3 = 0;
-function rbMark(): number { rbMark_r1 = _n; return pos; }
-function rbReset(p: number, s: number, _c: number, _e: number): void { back(p); _n = s; }
-function rbPos(): number { return pos; }
+${markCellsTs(true)}function rbPos(): number { return pos; }
 function rbTokLid(i: number): number { return toks[i]!.lid; }
 ${ir.slash ? `let _cf: Tok[] = [], _cc = -1;
 const rbOff = tkOff;
@@ -2274,11 +2277,12 @@ ${reuseFns}`;
 }
 
 const TS_TYPES: Record<Ty, string> = {
-  int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
+  int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', byte: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
   metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', idxs: 'number[]', edits: 'Edit[]',
 };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const TS_OPS: Record<BinOp, [string, number]> = {
+  band: ['&', 0], bor: ['|', 0],
   or: ['||', 1], and: ['&&', 2], eq: ['===', 3], ne: ['!==', 3], lt: ['<', 4], ult: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
 };
 const TS_IND = '  ';
@@ -2315,14 +2319,17 @@ const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
 // The TypeScript reserved words (strict mode and module code included): the one place a TypeScript identifier is made from a name (a local, parameter or function of the IR) is `tsIdent`; a reserved word takes a `_` suffix.
 const TS_RESERVED = new Set(['arguments', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'eval', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield']);
 const tsIdent = (n: string): string => (TS_RESERVED.has(n) ? `${n}_` : n);
+// The engine's names the module spells with a leading underscore: the parse's state words, and the recovery interpreter's.
+const TS_ENGINE_OWN = new Set(['bud', 'room', 'deepAt', 'conf', 'capped', 'form', 'tail', 'ctx', 'gw', 'mk', 'rec', 'tn', 'rb', 'rm', 'marks', 'opens', 'steps', 'scanned', 'finOff', 'deep', 'depReset', 'matchComp', 'rowsDown']);
 const tsLowering: Lowering = {
   // the parser's state is the module's (one parse at a time: _enter)
-  engine: (f) => f,
+  engine: (f) => (TS_ENGINE_OWN.has(f) ? `_${f}` : f),
   units: UNITS,
   ident: tsIdent,
-  num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number' },
+  num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', byte: 'number' },
   type: (t) => (isRecList(t) ? `${recName(t)}[]` : isRec(t) ? recName(t) : isOpt(t) ? `${recName(t)} | null` : isValList(t) ? 'ShapeValue[]' : isValTy(t) ? 'any' : TS_TYPES[t]),
   owns: false,
+  noArena: true,
   // Shape values: the evaluator's own representation (src/shape/shape2-eval.ts ShapeValue), absent as
   // undefined; the helpers are the shape runtime's (shapeRuntimeTs).
   shape: {
@@ -2378,10 +2385,10 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       if (op === 'ult') { const u = (c: string) => `(${c} >>> 0)`; return { c: `${u(a.c)} < ${u(b.c)}`, prec: 4 }; }
       const [sp, p] = TS_OPS[op];
       const side = (r: R, right: boolean): string =>
-        (r.prec < p || (right && r.prec === p) || ((op === 'shr' || op === 'shl') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
+        (r.prec < p || (right && r.prec === p) || ((op === 'shr' || op === 'shl' || op === 'band' || op === 'bor') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
       return { c: `${side(a, false)} ${sp} ${side(b, true)}`, prec: p };
     },
-    call: (name, args) => (SHAPE && name in SHAPE_SLOT_TS ? SHAPE_SLOT_TS[name]!(args) : name in SITE_CELL_TS ? SITE_CELL_TS[name]!(args) : `${name}(${args.join(', ')})`),
+    call: (name, args) => (SHAPE && name in SHAPE_SLOT_TS ? SHAPE_SLOT_TS[name]!(args) : name in SITE_CELL_TS ? SITE_CELL_TS[name]!(args) : `${TS_ENGINE_OWN.has(name) ? '_' : ''}${name}(${args.join(', ')})`),
     len: (cx, l) => cx.atom(`${tsWrap(l, ATOM)}.length`, 'int', 'number'),
     code: (cx, s, i) => cx.atom(`${tsWrap(s, ATOM)}.charCodeAt(${i.c})`, 'int', 'number'),
     hasAt: (cx, s, i, lit) => cx.atom(`${tsWrap(s, ATOM)}.startsWith(${J(lit)}, ${i.c})`, 'bool', 'bool'),
@@ -2453,7 +2460,8 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val};`],
-      push: (_cx, l, r) => [`${l}.push(${r.c});`],
+      push: (_cx, l, rs) => [`${l}.push(${rs.map((r) => r.c).join(', ')});`],
+      truncate: (_cx, l, r) => [`${l}.length = ${r.c};`],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
       // (a Tok and a meta are objects the list holds: moved where they are)
       shiftAt: (_cx, l, _ty, i, d) => [`${l}[${i.c}].off += ${d.c}; ${l}[${i.c}].end += ${d.c};`],
@@ -2853,7 +2861,9 @@ ${liftedFns(ids)}`;
 // The emit option `recovery` (src/emit.ts): total parsing's entry, a region appended to the default
 // module and touching none of it. A rejected parse is run again for its reject facts (the cold path:
 // valid input is runW's parse alone); the recovery family decides the diagnostic and its words.
-// The interpreter's engine (src/ir/recovery-family.ts ENGINE_EXTERNS) over this module's parse state:
+// What the recovering parse of a document keeps of its rows (recovery-family.ts rowFns).
+const recRowsTs = (ir: ParserIR): RecRows => (REC_ROWS ? { iter: ENTRY_SITES && entryIterOne(ir) } : null);
+// The interpreter's engine (src/ir/recovery-family.ts engineFns) over this module's parse state:
 // each a call of what the native functions do. The module is the engine, so they are module
 // functions; the native dispatch by id is a switch over the plan's ids or a table of the functions,
 // the shorter (ParserIR.forms says which functions exist in building form).
@@ -2867,37 +2877,18 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
     return shorterDispatch(cases, fn, (cs) => `switch (${on}) {${cs.map(([k, c]) => ` case ${k}: return ${use(c)};`).join('')} }${none}`,
       (slots) => ({ body: `const f = [${slots.map((x) => x ?? '').join(', ')}][${on}];\n  if (f !== undefined) return ${use('f')};${none}` })).body;
   };
-  const MW = (REC_ROWS ? 4 : 3) + (ir.slash ? 1 : 0);
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
   if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; const i = ir.sites!.rules.indexOf(name); recrid[k] = i < 0 ? 0 : ir.sites!.base + i + 1; }
-  // (enIter: an entry group whose iteration is one call leaving one slot)
-  const eg = ir.sites?.entry ?? null;
-  const iterFn = REC_ROWS && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null ? ENTRY_ITER : '';
-  if (REC_ROWS && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
+  const iterFn = recRowsTs(ir)?.iter ? ENTRY_ITER : '';
+  if (recRowsTs(ir)?.iter && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `const _RNAMES: string[] = ${J(withReservedRules(ar).ruleNames)};
-// The marks (position, children height, repair memory length${REC_ROWS ? ', reuse table length' : ''}) the interpreter takes, ${REC_ROWS ? 4 : 3} ints each;
-// the repair memory (recovery-family.ts RM_*); the offset of the node last finished; the
-// interpreted steps of the run.
-let _rmarks: number[] = [];
-let _rm: number[] = [];
-let _rfinOff = 0, _rsteps = 0, _rscan = 0, _ropLid = 0;
-function enPos(): number { return pos; }
-function enSetPos(p: number): void { pos = p; }
-function enBack(p: number): void { back(p); }
-function enPeekKid(): number { const t = peek(); return t === null ? -1 : t.kid; }
-function enPeekLid(): number { const t = peek(); return t === null ? -1 : t.lid; }
-function enPeekNl(): boolean { const t = peek(); return t !== null && t.nl; }
-function enPeekWide(): boolean { const t = peek(); return t !== null && t.end > t.off; }
-${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\n' : ''}${hasSlashSkips(ir) && hasFollowSteps(ir) ? 'function enFollowLex(o: number, c: number, k: number): boolean { slLo = 0; slHi = 1e9; const r = follow(o, c, k); slHi = 0; return r; }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
-function enComp(l: number): boolean { return _matchComp(l); }
+// The interpreter's state (recovery-family.ts ENGINE_FIELDS), and the lid of the binary operator last read.
+let _marks: number[] = [], _rm: number[] = [];
+let _finOff = 0, _steps = 0, _scanned = 0, _ropLid = 0;
+${hasRebind(ir) ? '' : markCellsTs(false)}function enLit(l: number): boolean { return matchLitW(l); }
 function enTok(k: number): boolean { return matchTokW(k); }
-function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }
-function enCtxWord(): boolean { return ctxWord(); }
-function enWhen(mask: number, val: number): boolean { return (_ctx & mask) === val; }
-function enCtxSet(keep: number, set: number): void { _ctx = (_ctx & keep) | set; }
-function enSecondIn(set: number): boolean { return secondIn(set); }
 function enInSet(k: number, lid: number, kid: number): boolean { const w = k >>> 5; return (((_SETS[lid * _SET_WIDTH + w]! | _SETS[(_SET_KID + kid) * _SET_WIDTH + w]!) >>> (k & 31)) & 1) === 1; }
 function enLook(id: number): boolean {
   ${disp('id', nc.look, (i) => `look${i}`, (f) => `${f}()`)}
@@ -2932,25 +2923,8 @@ function enTplEsc(): number {
 }
 function enPickOut(): void { _pkDepth--; }
 ` : ''}function enSh(): number { return _n; }
-function enMark(): number { _rmarks.push(pos, _n, _rm.length${REC_ROWS ? ', _tn' : ''}${ir.slash ? ', _lg.length' : ''}); return _rmarks.length / ${MW} - 1; }
-function enReset(k: number): void { ${ir.slash ? `if (_lg.length > _rmarks[${MW} * k + ${MW - 1}]!) undo(_rmarks[${MW} * k + ${MW - 1}]!); ` : ''}back(_rmarks[${MW} * k]!); _n = _rmarks[${MW} * k + 1]!; _rm.length = _rmarks[${MW} * k + 2]!;${REC_ROWS ? ` _tn = _rmarks[${MW} * k + 3]!;` : ''} }
-function enUnmark(k: number): void { _rmarks.length = ${MW} * k; }
-function enMarkDrop(k: number): void { _rmarks.splice(${MW} * k, ${MW}); }
-${REC_ROWS ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
-function enTn(): number { return _tn; }
-function enMarkTn(k: number): number { return _rmarks[${MW} * k + 3]!; }
-function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
-function enRb(d: number): void { _rb += d; }
-function enTnCut(t: number): void { _tn = t; }
-function enIter(${iterFn === '' ? '_p' : 'p'}: number): number {${iterFn === '' ? '' : `
-  if (!_rec) return -1;
-  const n0 = _n, tn0 = _tn${ir.slash ? ', lm = _lg.length' : ''};
-  lookReset();
-  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return 1;
-  ${ir.slash ? 'if (_lg.length > lm) undo(lm); ' : ''}back(p); _n = n0; _tn = tn0;
-  return 0;`}${iterFn === '' ? '\n  return -1;' : ''}
-}
-function enRun(r: number, set: number, lim: number): void {
+${REC_ROWS ? `${iterFn === '' ? '' : `function enIterSite(): boolean { return _site(${iterFn}, ${ENTRY_GID}, false); }
+`}function enRun(r: number, set: number, lim: number): void {
   if (!_rec || _ob === null || _rb !== 0 || pos >= toks.length) return;
   const rid0 = _RECRID[r];
   if (!rid0) return;
@@ -2960,20 +2934,9 @@ function enRun(r: number, set: number, lim: number): void {
 }
 // A rule's recording form, and its row id when it is a site callee (0: none), by the rule's id.
 const _RECF: ((() => boolean) | undefined)[] = [${recf.join(', ')}];
-const _RECRID: number[] = [${recrid.join(', ')}];` : `// (no reuse table under the interpreter: recovery-family.ts ENGINE_EXTERNS)
-function enTn(): number { return 0; }
-function enMarkTn(_k: number): number { return 0; }
-function enRowsDown(_lo: number, _mid: number): void {}
-function enRb(_d: number): void {}
-function enTnCut(_t: number): void {}
-function enIter(_p: number): number { return -1; }
-function enRun(_r: number, _set: number, _lim: number): void {}`}
-${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
-function enRmSet(i: number, v: number): void { _rm[i] = v; }
-function enRmLen(): number { return _rm.length; }
-${hasNudCuts(ir) ? 'function enCut(): boolean { return cutHit; }\nfunction enCutSet(b: boolean): void { cutHit = b; }\n' : ''}${ir.goalWhen ? 'function enGoalWhen(mask: number, val: number): boolean { return (_gw & mask) === val; }\n' : ''}function enRmPush(v: number): void { _rm.push(v); }
-function enRmCut(n: number): void { _rm.length = n; }
-${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
+const _RECRID: number[] = [${recrid.join(', ')}];
+` : ''}function enDrop(c: number, d: number): void { if (_n === d + 1) { _keep(c, d); return; } _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }
+// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
 // array kept for the next parse, not made again) per parse.
 const _mo: number[] = [];
 let _moN = 0;
@@ -2981,44 +2944,21 @@ function enMo(i: number): number { return _mo[i]!; }
 function enMoSet(i: number, v: number): void { _mo[i] = v; if (i >= _moN) _moN = i + 1; }
 function enMoLen(): number { return _moN; }
 function enMoCut(n: number): void { _moN = n; }
-function enTokN(): number { return toks.length; }
-${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
-function enLookEnd(): number { return lookEnd(); }
-function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
-function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); }
-function enDepOut(w: number): void { _bud += w; }
-function enDepReset(): void { _depReset(); }
-function enDeepAt(): number { return _deepAt; }${ir.slash ? '\nfunction enConf(): number { return _conf; }' : ''}
-function enDepBud(): number { return _bud; }
-function enDepRoom(): number { return _room; }
-function enDepSet(b: number, r: number): void { _bud = b; _room = r; }
-function litText(x: number): string { return _LIDS[x]!; }
+${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
-function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _mkS = [];' : ''} }
-function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r]!, c, save); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
-function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r]!, sb); _rfinOff = _sp[sb * _SW]!; }
-function enFinOff(): number { return _rfinOff; }
+function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _opens = [];' : ''} }
+function enFin(r: number, sb: number, off: number, tok: number): void { if (_n > sb) finR(_RNAMES[r]!, sb, tok); else _put(_RNAMES[r]!, sb, off, off, tok, off, off); _finOff = _sp[sb * _SW]!; }
 function enOpLid(): number { _ropLid = _opLid(peek()!); return _ropLid; }
 function enLeafOpN(): void { opLeafW(peek()!, _ropLid); pos += _opN; }
 function enLeafOp(): void { leafSlotW('$operator', peek()!); pos++; }
 function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++; }
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
-function enSt(k: number): number { return ${ir.container ? `k === ${ST_MK} ? _mk : ` : ''}k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
-function enSetSt(k: number, v: number): void { ${ir.container ? `if (k === ${ST_MK}) _mk = v; else ` : ''}if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else _ctx = v; }
-${ir.container ? `// the open containers of the interpreted frames (recovery-family.ts MARKUP_EXTERNS)
-let _mkS: number[] = [];
-function enMkPush(i: number): void { _mkS.push(i); }
-function enMkPop(): void { _mkS.pop(); }
-function enMkN(): number { return _mkS.length; }
-function enMkAt(i: number): number { return _mkS[i]!; }
+${ir.container ? `// the open containers of the interpreted frames
+let _opens: number[] = [];
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
-` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
-function enSteps(): number { return _rsteps; }
-function enStepsSet(n: number): void { _rsteps = n; }
-function enScan(): void { _rscan++; }
-${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call' + (ir.slash ? ', kept over a demand as rbCapped keeps it' : '') + '.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks' + (hasSlashSkips(ir) ? ', s = _slOf' : '') + (ir.slash ? ', c = _cc, f = c < 0 ? full : _cf; _cf = f; _cc = rbOff(i);' : ';') + ' toks = full.slice(0, i);' + (hasSlashSkips(ir) ? ' if (s === full) _slOf = toks;' : '') + ' const ok = riRbStep(led, 1, d);' + (ir.slash ? ' _cc = c; toks = _cf === f ? full : c < 0 ? _cf : capCut();' : ' toks = full;') + (hasSlashSkips(ir) ? ' _slOf = s;' : '') + ' return ok; }\n' : ''}/**
+` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call' + (ir.slash ? ', kept over a demand as rbCapped keeps it' : '') + '.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks' + (hasSlashSkips(ir) ? ', s = _slOf' : '') + (ir.slash ? ', c = _cc, f = c < 0 ? full : _cf; _cf = f; _cc = rbOff(i);' : ';') + ' toks = full.slice(0, i);' + (hasSlashSkips(ir) ? ' if (s === full) _slOf = toks;' : '') + ' const ok = riRbStep(led, 1, d);' + (ir.slash ? ' _cc = c; toks = _cf === f ? full : c < 0 ? _cf : capCut();' : ' toks = full;') + (hasSlashSkips(ir) ? ' _slOf = s;' : '') + ' return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and
  * verdict on every input. \`steps\`: the interpreted steps it took.
@@ -3036,9 +2976,9 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
-  _rmarks = [];
+  _marks = [];
   _rmFresh();
-  _rsteps = 0;
+  _steps = 0;
   _depReset();
   const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length && _deepAt < 0;
   const sole = ok && _soleOk(0);
@@ -3046,9 +2986,9 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   _hs.fill(null);${ir.slash ? `
   settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
   _lg.length = 0;
-  if (_lxE !== null) return { root: null, steps: _rsteps };` : ''}
+  if (_lxE !== null) return { root: null, steps: _steps };` : ''}
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
-  return { root, steps: _rsteps };
+  return { root, steps: _steps };
   } finally { _busy = false; }
 }`;
 }
@@ -3058,8 +2998,8 @@ function recoveryRegionTs(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: number; arg: number${hasTagRepairs(ir) ? '; txtOff: number; txtEnd: number' : ''} };
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-type BestCand = { pos: number; off: number; won: number; form: number; tail: number; capped: number; h0: number; hb: number; t0: number };
-${shared.recoveryFamily(ir, undefined, verify)}
+type BestCand = { pos: number; off: number; won: number; form: number; tail: boolean; capped: boolean; h0: number; hb: number; t0: number };
+${shared.recoveryFamily(ir, undefined, verify, recRowsTs(ir))}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
@@ -3158,9 +3098,9 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _builder = builder;
   _n = 0;
   _capped = false; _form = 0; _tail = false; _ctx = ${ir.goals ? `_gw & ${ir.goalCtx}` : '0'};
-  _rmarks = [];
+  _marks = [];
   _rmFresh();
-  _rsteps = 0; _rscan = 0;${REC_ROWS ? `
+  _steps = 0; _scanned = 0;${REC_ROWS ? `
   // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
   if (_rec) { _tn = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
   riTotal();${REC_ROWS ? `
@@ -3171,7 +3111,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   if (!sole) throw new Error('the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)');
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
-  _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _rscan];
+  _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
   ${ir.slash ? '_lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }

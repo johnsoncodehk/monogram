@@ -147,7 +147,7 @@ try {
 // comments, for every lexer mode; the printed forms are counted against the IR: every statement,
 // operator, index and negation the IR holds reaches the lowering and comes out as its own form.
 // Not a supported language; a proof that all syntax lives in the lowering.
-const OP: Record<BinOp, string> = { add: '+', sub: '-', shr: 'shr', shl: 'shl', lt: '<', ult: 'u<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
+const OP: Record<BinOp, string> = { add: '+', sub: '-', shr: 'shr', shl: 'shl', band: 'bit-and', bor: 'bit-or', lt: '<', ult: 'u<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
 const form = (...xs: string[]) => `(${xs.join(' ')})`;
 const nest = (lines: string[]) => lines.map((l) => '  ' + l);
 const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -156,7 +156,8 @@ const at = (c: string) => ({ c, prec: ATOM });
 const sexpr: Lowering = {
   units: 'utf8',  // what the lowering got by omission (text-units.ts reads anything but 'utf16' as utf8)
   ident: kebab,
-  num: { int: 'int', lid: 'lid', depth: 'int', pos: 'int', idx: 'int' },
+  num: { int: 'int', lid: 'lid', depth: 'int', pos: 'int', idx: 'int', byte: 'int' },
+  engine: (f, parse) => form('state', parse ? 'parse' : 'engine', f),
   type: (t) => t,
   cast: (_cx, r, nat) => ({ ...r, c: form('as', nat, r.c), nat, prec: ATOM }),
   owns: false,
@@ -223,7 +224,8 @@ const sexpr: Lowering = {
     },
     stmt: {
       setAt: (id, i, val) => [form('set-nth!', id, i, val)],
-      push: (_cx, l, r) => [form('push!', l, r.c)],
+      push: (_cx, l, rs) => [form('push!', l, ...rs.map((r) => r.c))],
+      truncate: (_cx, l, r) => [form('truncate!', l, r.c)],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [form('splice!', l, a.c, b.c, from.c, n.c)],
       shiftAt: (_cx, l, _ty, i, d) => [form('shift-nth!', l, i.c, d.c)],
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
@@ -277,7 +279,7 @@ const target = defineParserTarget({
 
 // IR census: what the printed forms must account for.
 const HEAD: Partial<Record<Stmt['k'], string[]>> = {
-  let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], if: ['if', 'when'], while: ['while'], for: ['for'],
+  let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], truncate: ['truncate!'], setEng: ['set!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
   lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
   spliceIn: ['splice!'], shiftAt: ['shift-nth!'],
@@ -295,6 +297,7 @@ function census(fns: Fn[]): Map<string, number> {
     if (e.k === 'none') bump('none');
     if (e.k === 'some') bump('some');
     if (e.k === 'isSome') bump('some?');
+    if (e.k === 'eng') bump('state');
     if (e.k === 'code') bump('char-code');
     if (e.k === 'hasAt') bump('starts-at?');
     if (e.k === 'inSet') bump('in-set?');
@@ -315,6 +318,7 @@ function census(fns: Fn[]): Map<string, number> {
   };
   const st = (s: Stmt): void => {
     if (s.k === 'switch') { bump('case-of'); ex(s.on); for (const c of s.cases) { bump('when-is'); c.body.forEach(st); } bump('otherwise'); s.else.forEach(st); return; }
+    if (s.k === 'setEng' || ((s.k === 'setAt' || s.k === 'push' || s.k === 'truncate') && s.eng)) bump('state');
     if (s.k !== 'run') bump(s.k === 'comment' ? ';;' : HEAD[s.k]!.join('|'));
     for (const [key, v] of Object.entries(s)) {
       if (key === 'then' || key === 'else' || key === 'body') (v as Stmt[] | undefined)?.forEach(st);

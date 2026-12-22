@@ -15,7 +15,7 @@
 // repair and how it is worded. No extern reads a node: a node is made through the builder's
 // node / finish, so any builder (a CST, a shape's) takes the reserved rules like the grammar's.
 
-import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
+import { type Expr, type Fn, type Lowering, type EngineField, type Num, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
@@ -73,7 +73,7 @@ export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFT
 // match began (the best's rows are from there).
 const BEST: RecordDecl = {
   name: 'BestCand',
-  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb', 't0'].map((name) => ({ name, ty: 'int' as const })),
+  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb', 't0'].map((name) => ({ name, ty: name === 'tail' || name === 'capped' ? 'bool' as const : 'int' as const })),
 };
 
 const v = (name: string): Expr => ({ k: 'var', name });
@@ -194,85 +194,162 @@ const ext = (name: string, params: [string, Ty0][], ret: Ty0[] = []): Fn => ({ n
 // An extern that only reads the engine (another method's argument may call it).
 const extR = (name: string, params: [string, Ty0][], ret: Ty0[]): Fn => ({ ...ext(name, params, ret), reads: true });
 // The engine, as the interpreter sees it (each target prints these over its own parse state).
-export const ENGINE_EXTERNS: Fn[] = [
-  // The position: read, set, and moved back (as the native backtrack does, folding what was examined).
-  extR('enPos', [], ['int']), ext('enSetPos', [['p', 'int']]), ext('enBack', [['p', 'int']]),
-  // The token at the position: its kid (-1 at the end of input), lid, and whether a line break precedes it.
-  ext('enPeekKid', [], ['int']), ext('enPeekLid', [], ['int']), ext('enPeekNl', [], ['bool']),
-  // Whether the token at the position has a width (a total lex's zero-width tokens: a template tail
-  // that closes a hole open at the end of input, indent mode's layout tokens).
-  ext('enPeekWide', [], ['bool']),
-  // The building matchers: a literal, a composed '>' literal, a token kind.
-  ext('enLit', [['l', 'int']], ['bool']), ext('enComp', [['l', 'int']], ['bool']), ext('enTok', [['k', 'int']], ['bool']),
-  ext('enAhead', [['set', 'int'], ['is', 'bool']], ['bool']), ext('enCtxWord', [], ['bool']), ext('enWhen', [['mask', 'int'], ['val', 'int']], ['bool']), ext('enCtxSet', [['keep', 'int'], ['set', 'int']]), ext('enSecondIn', [['set', 'int']], ['bool']),
+// ── The interpreter's engine: its state, and the parse it drives (`of: 'parse'`, algo-ir.ts Fn) ──
+// Its own: the repair memory (RM_*), the marks taken (markFns), the open containers of the interpreted frames (their
+// start-tag name tokens), the interpreted steps, the repair-memory records walked by a window scan (the scan counter),
+// the offset of the node last finished. The parse's: every target keeps them under these names.
+const own_ = (name: string, ty: EngineField['ty']): EngineField => ({ name, ty });
+const its = (name: string, ty: EngineField['ty']): EngineField => ({ name, ty, of: 'parse' });
+const ENGINE_FIELDS: EngineField[] = [
+  own_('rm', 'ints'), own_('marks', 'ints'), own_('opens', 'ints'), own_('steps', 'int'), own_('scanned', 'int'), own_('finOff', 'int'),
+  its('pos', 'idx'), its('toks', 'toks'), its('peekEnd', 'idx'), its('maxLook', 'idx'), its('bud', 'int'), its('room', 'int'), its('deepAt', 'int'), its('conf', 'int'),
+  its('capped', 'bool'), its('form', 'byte'), its('tail', 'bool'), its('ctx', 'byte'), its('gw', 'byte'), its('mk', 'idx'), its('cutHit', 'bool'),
+  its('slLo', 'idx'), its('slHi', 'idx'), its('rec', 'bool'), its('tn', 'idx'), its('rb', 'int'),
+];
+// A method of the parse the interpreter calls as the native functions do.
+const pext = (name: string, params: [string, Num | 'bool'][], ret: (Num | 'bool')[] = [], reads = false): Fn =>
+  ({ name, doc: '', params: params.map(([pn, ty]) => ({ name: pn, ty })), ret, body: [], extern: true, method: true, reads, of: 'parse' });
+// The position moved back, the extent examined and its start (cursor.algo.ts); the next token in a token set, a word the
+// context reserves, the token after it in a set; a composed '>' literal; the nesting limit's slow path (w levels entered
+// past the budget) and its reset to a parse's start; a mark's four cells (rebind.algo.ts) and the
+// parse put back to them.
+const PARSE_EXTERNS: Fn[] = [
+  pext('back', [['p', 'idx']]), pext('lookEnd', [], ['idx'], true), pext('lookReset', []),
+  pext('ahead', [['set', 'idx'], ['is', 'bool']], ['bool']), pext('ctxWord', [], ['bool']), pext('secondIn', [['set', 'idx']], ['bool']), pext('matchComp', [['l', 'lid']], ['bool']),
+  pext('deep', [['w', 'int']], ['bool']), pext('depReset', []),
+  pext('rbMark', [], ['int', 'int', 'int', 'int']), pext('rbReset', [['q', 'int'], ['sb', 'int'], ['nb', 'int'], ['kb', 'int']]),
+];
+// The token at the position, a peek (it moves the extent examined): what `read` gives of it, `none` at the end of input.
+const peekFn = (name: string, ty: Ty0, none: Expr, read: (t: Expr) => Expr, params: [string, Ty0][] = []): Fn => method(name, params, [ty], [
+  setE('peekEnd', add(eng('pos'), n(1))),
+  if_(ge(eng('pos'), { k: 'len', e: eng('toks') }), [ret(none)]),
+  ret(read(cell('toks', eng('pos')))),
+]);
+const tokF = (t: Expr, f: 'off' | 'end' | 'kid' | 'lid' | 'fl'): Expr => ({ k: 'tokInt', t, f });
+// A mark: the position and stack height, the repair memory's length (MK_RM), (rows) the reuse table's (MK_TN), (arena)
+// the node arena's two, (slash) the log's of demands, last. A mark is named by its first cell's index.
+const MK_RM = 2, MK_TN = 3;
+const ARENA_CELLS = (arena: boolean): string[] => (arena ? ['nb', 'kb'] : ['_', '_']);
+const markFns = (rows: boolean, slash: boolean, arena: boolean): Fn[] => {
+  const nb = 3 + (rows ? 1 : 0), size = nb + (arena ? 2 : 0) + (slash ? 1 : 0), m = (k: number): Expr => cell('marks', k === 0 ? v('k') : add(v('k'), n(k)));
+  return [
+    method('enMark', [], ['int'], [
+      { k: 'letCall', names: ['q', 'sb', ...ARENA_CELLS(arena)], call: call('rbMark') },
+      pushE('marks', v('q'), v('sb'), RM_LEN, ...(rows ? [int(eng('tn'))] : []), ...(arena ? [v('nb'), v('kb')] : []), ...(slash ? [call('lgLen')] : [])),
+      ret(sub(lenE('marks'), n(size))),
+    ]),
+    // Everything since mark k undone (the mark kept): the demands first, whose undoing re-lexes the text back.
+    method('enReset', [['k', 'int']], [], [
+      ...(slash ? [if_(gt(call('lgLen'), m(size - 1)), [run('undo', m(size - 1))])] : []),
+      run('rbReset', m(0), m(1), ...(arena ? [m(nb), m(nb + 1)] : [n(0), n(0)])),
+      rmCut(m(MK_RM)),
+      ...(rows ? [setE('tn', m(MK_TN))] : []),
+    ]),
+    // Mark k dropped with every later one; mark k dropped alone (the later ones keep their order).
+    method('enUnmark', [['k', 'int']], [], [cutE('marks', v('k'))]),
+    method('enMarkDrop', [['k', 'int']], [], [
+      let_('i', add(v('k'), n(size))),
+      while_(lt(v('i'), lenE('marks')), [{ k: 'setAt', list: 'marks', i: sub(v('i'), n(size)), e: cell('marks', v('i')), eng: true }, inc('i')]),
+      cutE('marks', sub(lenE('marks'), n(size))),
+    ]),
+  ];
+};
+// The reuse table under the interpreter: a document's recovering parse keeps rows (docs/REGIONS.md "Reuse in a broken
+// text"), any other keeps none (rows null: a length of 0 and nothing done). Its length, and its length at mark k; rows
+// mid.. moved down over rows lo..mid-1 (of slots a longest match dropped); a cut back to length t. A re-bind opens
+// (enRb 1) / closes (-1): while one is open the native calls are the plain forms (no row made, none adopted: its marks hold
+// no table length and its capped operand reads a cut stream).
+// enIter: one iteration of the entry repetition from token p, natively in its recording form (the old row there adopted,
+// else parsed and its row made): 1 it consumed, 0 it did not (nothing changed); -1 the engine records no rows (a one-shot
+// total parse, or a grammar whose entry has no recording form: rows.iter): the interpreter runs the iteration natively
+// itself (riIter).
+export type RecRows = { iter: boolean } | null;
+// Whether the entry repetition's iteration is one call leaving one slot (its recording form is then enIterSite's).
+export const entryIterOne = (ir: ParserIR): boolean => { const eg = ir.sites?.entry ?? null; return eg !== null && eg.rules.length > 0 && eg.head === null; };
+const rowFns = (rows: RecRows, rebind: boolean, slash: boolean, arena: boolean): Fn[] => {
+  const m = (name: string, params: [string, Ty0][], ret_: Ty0[], body: Stmt[], none: Stmt[] = []): Fn => ({ ...method(name, rows ? params : params.map(([p, ty]) => [`_${p}`, ty]), ret_, rows ? body : none), reads: name === 'enTn' || name === 'enMarkTn' });
+  return [
+    m('enTn', [], ['int'], [ret(int(eng('tn')))], [ret(n(0))]),
+    m('enMarkTn', [['k', 'int']], ['int'], [ret(cell('marks', add(v('k'), n(MK_TN))))], [ret(n(0))]),
+    m('enRowsDown', [['lo', 'int'], ['mid', 'int']], [], [if_(eng('rec'), [run('rowsDown', v('lo'), v('mid'))])]),
+    // (the re-bind's scan, rebind.algo.ts, cuts the repair memory and the table back itself)
+    ...(rebind ? [{ ...method('enRmLen', [], ['int'], [ret(RM_LEN)]), reads: true }, method('enRmCut', [['h', 'int']], [], [rmCut(v('h'))]), m('enRb', [['d', 'int']], [], [setE('rb', add(eng('rb'), v('d')))]), m('enTnCut', [['t', 'int']], [], [setE('tn', v('t'))])] : []),
+    ...(rows?.iter ? [m('enIter', [['p', 'int']], ['int'], [
+      if_(not(eng('rec')), [ret(n(-1))]),
+      { k: 'letCall', names: ['q', 'sb', ...ARENA_CELLS(arena)], call: call('rbMark') },
+      let_('tn0', int(eng('tn'))),
+      ...(slash ? [let_('lm', call('lgLen'))] : []),
+      run('lookReset'),
+      if_(and(call('enIterSite'), gt(POS, v('p'))), [ret(n(1))]),
+      ...(slash ? [if_(gt(call('lgLen'), v('lm')), [run('undo', v('lm'))])] : []),
+      run('rbReset', v('q'), v('sb'), ...(arena ? [v('nb'), v('kb')] : [n(0), n(0)])),
+      setE('tn', v('tn0')),
+      ret(n(0)),
+    ]), ext('enIterSite', [], ['bool'])] : [method('enIter', [['_p', 'int']], ['int'], [ret(n(-1))])]),
+    // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an iteration may begin
+    // with, -1 none): the old rows of r's iterations from the position adopted as one block, each only while its look
+    // ends more than 2 tokens before lim (riNat's keep test).
+    rows ? ext('enRun', [['r', 'int'], ['set', 'int'], ['lim', 'int']]) : m('enRun', [['r', 'int'], ['set', 'int'], ['lim', 'int']], [], []),
+    ...(rows ? [pext('rowsDown', [['lo', 'idx'], ['mid', 'idx']])] : []),
+  ];
+};
+// The engine, as the interpreter sees it: what it does over the parse's state, and the externs each target prints.
+const engineFns = (slash: boolean): Fn[] => [
+  // The token at the position: its kid (-1 at the end of input), lid, whether a line break precedes it, and whether it
+  // has a width (a total lex's zero-width tokens: a template tail that closes a hole open at the end of input, indent
+  // mode's layout tokens).
+  peekFn('enPeekKid', 'int', n(-1), (t) => tokF(t, 'kid')), peekFn('enPeekLid', 'int', n(-1), (t) => tokF(t, 'lid')),
+  peekFn('enPeekNl', 'bool', fls, (t) => ({ k: 'tokNl', t })), peekFn('enPeekWide', 'bool', fls, (t) => gt(tokF(t, 'end'), tokF(t, 'off'))),
+  // The examined extent reset to e.
+  method('enLookSet', [['e', 'int']], [], [setE('maxLook', v('e')), setE('peekEnd', n(0))]),
+  // The nesting limit (parser-ir.ts DepthPlan), the native functions' count: w levels entered (false: past the limit,
+  // nothing entered, and every later entry fails until a reset: depReset, where an attempt, an iteration or a probe
+  // starts from riTotal). Its fields: `bud` and `room`, the levels left before the slow path, and past it within the
+  // limit (a memo entry's reach, riMemo, is measured by handing a rule the levels left in DEPTH_QUANT steps, as a
+  // document's site does: target-ts.ts _site); `deepAt`, the token where the first entry past the limit began since the
+  // reset (-1: none).
+  method('enDepIn', [['w', 'int']], ['bool'], [setE('bud', sub(eng('bud'), v('w'))), ret(or(ge(eng('bud'), n(0)), call('deep', v('w'))))]),
+  // A candidate tried from token `save`, its children from height c, won: its node replaces the list from height sb.
+  method('enWin', [['r', 'int'], ['c', 'int'], ['save', 'int'], ['sb', 'int']], [], [
+    let_('off', n(0)),
+    if_(lt(v('save'), TOK_N), [set('off', tokF(cell('toks', v('save')), 'off'))]),
+    run('enFin', v('r'), v('c'), v('off'), v('save')),
+    if_(lt(v('sb'), v('c')), [run('enDrop', v('sb'), v('c'))]),
+  ]),
+  // A node of rule r with no children at the position (zero-width: at its token, or after the last token at the end of
+  // input), appended to the list.
+  method('enMiss', [['r', 'int']], [], [
+    let_('off', n(0)),
+    if_(lt(eng('pos'), { k: 'len', e: eng('toks') }), [set('off', tokF(cell('toks', eng('pos')), 'off'))], [if_(gt(eng('pos'), n(0)), [set('off', tokF(cell('toks', sub(eng('pos'), n(1))), 'end'))])]),
+    let_('sh', call('enSh')),
+    run('enFin', v('r'), v('sh'), v('off'), POS),
+  ]),
+  // The building matchers: a literal, a token kind.
+  ext('enLit', [['l', 'int']], ['bool']), ext('enTok', [['k', 'int']], ['bool']),
   // Whether a token of literal id lid and kind kid is in token set `set` (the native `ahead` test's membership).
   extR('enInSet', [['set', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool']),
   // The native functions: a lookahead body, a rule (its node appended), a Pratt rule at a binding
   // power (its node appended), a shared step, an interpolated template whose holes rule `hole` parses.
   ext('enLook', [['id', 'int']], ['bool']), ext('enRule', [['r', 'int']], ['bool']), ext('enBp', [['r', 'int'], ['bp', 'int']], ['bool']),
   ext('enShared', [['i', 'int']], ['bool']), ext('enTpl', [['hole', 'int']], ['bool']),
-  // The children list's height and a cut back to h (nothing else undone); a mark of the position,
-  // the list and the builder, undone to (kept) and dropped (with every later one).
-  ext('enSh', [], ['int']), ext('enMark', [], ['int']), ext('enReset', [['k', 'int']]), ext('enUnmark', [['k', 'int']]),
-  // Mark k dropped alone (the later ones keep their order, one index lower).
-  ext('enMarkDrop', [['k', 'int']]),
-  // The reuse table of a recording parse (a total document's recovering parse: docs/REGIONS.md
-  // "Reuse in a broken text"; an engine whose recovering parse keeps no rows answers 0 / false and
-  // does nothing). Its length, and its length at mark k (a mark holds it: enReset cuts the table
-  // back); rows mid.. moved down over rows lo..mid-1 (of slots a longest match dropped).
-  extR('enTn', [], ['int']), extR('enMarkTn', [['k', 'int']], ['int']), ext('enRowsDown', [['lo', 'int'], ['mid', 'int']]),
-  // One iteration of the entry repetition from token p, natively in its recording form (the old row
-  // there adopted, else parsed and its row made): 1 it consumed, 0 it did not (nothing changed); -1 the
-  // engine records no rows (a one-shot total parse, or a grammar whose entry has no recording form): the
-  // interpreter runs the iteration natively itself (riIter).
-  ext('enIter', [['p', 'int']], ['int']),
-  // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an
-  // iteration may begin with, -1 none): the old rows of r's iterations from the position adopted as
-  // one block, each only while its look ends more than 2 tokens before lim (riNat's keep test).
-  ext('enRun', [['r', 'int'], ['set', 'int'], ['lim', 'int']]),
-  // A candidate tried from token `save`, its children from height c, won: its node replaces the
-  // list from height sb. A Pratt continuation's node over the left operand from height sb, the
-  // left's offset and first token its span's fallback and first token. The offset of the node either finished.
-  ext('enWin', [['r', 'int'], ['c', 'int'], ['save', 'int'], ['sb', 'int']]), ext('enFinLed', [['r', 'int'], ['sb', 'int'], ['off', 'int'], ['tok', 'int']]), ext('enFinOff', [], ['int']),
+  // The children list's height; the children from height c to d dropped, those after them moved down to c (a candidate's
+  // node over the best it beat; a suffix that beat the best so far: the native parser's StepLowering.longest).
+  ext('enSh', [], ['int']), ext('enDrop', [['c', 'int'], ['d', 'int']]),
+  // The children from height sb made the node of rule r, appended (`finOff`: its offset): off its offset when it has
+  // none, tok its first token.
+  ext('enFin', [['r', 'int'], ['sb', 'int'], ['off', 'int'], ['tok', 'int']]),
   // The binary operator at the position (a '>' composed with the tokens after it): its lid, and its
   // leaf over every token it spans. A prefix / postfix operator's leaf; the token's leaf of its kind.
   ext('enOpLid', [], ['int']), ext('enLeafOpN', []), ext('enLeafOp', []), ext('enLeafKid', []),
   // The lid of the text of the first leaf of the node at height sb (0: none).
   ext('enHeadLid', [['sb', 'int']], ['int']),
-  // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter); one repair-memory
-  // record walked by a window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep: the scan counter).
-  ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []), ext('enScan', []),
-  // The interpreted steps counted so far (enTick), read and put back: a native iteration riIter runs through the
-  // plan (riStep at depth 0) counts none, as the document's enIter does.
-  extR('enSteps', [], ['int']), ext('enStepsSet', [['n', 'int']]),
-  // The repair memory (total parsing): a list of ints the family lays out (RM_*): its cell i, set,
-  // its length, one more cell, and a cut back to length n. A mark holds its length and a reset cuts
-  // back to it, so the repairs a losing attempt recorded vanish with its nodes.
-  extR('enRm', [['i', 'int']], ['int']), ext('enRmSet', [['i', 'int'], ['v', 'int']]), extR('enRmLen', [], ['int']), ext('enRmPush', [['v', 'int']]), ext('enRmCut', [['n', 'int']]),
-  // A node of rule r with no children at the position (zero-width: at its token, or after the last
-  // token at the end of input), appended to the list (its offset: enFinOff).
-  ext('enMiss', [['r', 'int']]),
-  // The examined extent (one past the furthest token examined: lookEnd), and its reset to e.
-  extR('enLookEnd', [], ['int']), ext('enLookSet', [['e', 'int']]),
-  // The nesting limit (parser-ir.ts DepthPlan), the native functions' count: w levels entered
-  // (false: past the limit, nothing entered, and every later entry fails until a reset) and left;
-  // the count reset to a parse's start (depth 0, nothing past the limit: where an attempt, an
-  // iteration or a probe starts from riTotal); the token where the first entry past the limit
-  // began since the reset (-1: none).
-  ext('enDepIn', [['w', 'int']], ['bool']), ext('enDepOut', [['w', 'int']]), ext('enDepReset', []), extR('enDeepAt', [], ['int']),
-  // The count's budget and room (the levels left before the slow path, and past it within the limit)
-  // read and set: a memo entry's reach (riMemo) is measured by handing a rule the levels left in
-  // DEPTH_QUANT steps, as a document's site does (target-ts.ts _site).
-  extR('enDepBud', [], ['int']), extR('enDepRoom', [], ['int']), ext('enDepSet', [['b', 'int'], ['r', 'int']]),
+  ...PARSE_EXTERNS,
+  ...(slash ? TRAIL_EXTERNS : []),
 ];
 // A rule with RdRule.pick (parser-ir.ts markPicks): its pick function (-2: no pair live; else the
 // winner of its candidates, -1 none, recognized natively), which enters a live frame that
 // enPickOut leaves, so the kept ends serve the interpreted winner's own picks too.
 const PICK_EXTERNS: Fn[] = [ext('enPick', [['r', 'int']], ['int']), ext('enPickOut', [])];
-// A grammar with a commit point (PrattRule.nudCut): the engine's cut flag (cursor.algo.ts cutHit), read and set.
-const CUT_EXTERNS: Fn[] = [extR('enCut', [], ['bool']), ext('enCutSet', [['b', 'bool']])];
-// The goal word (parser-ir.ts "The goal word"), for a plan with a goal-only parameter: it passes (word & mask) === val.
-const GOAL_EXTERNS: Fn[] = [extR('enGoalWhen', [['mask', 'int'], ['val', 'int']], ['bool'])];
 // The native dispatch by id behind enLook, enRule, enBp, enShared, enTpl and enPick: per extern, the plan's
 // ids and what each calls (a lookahead's and a shared step's index, a rule's name). Every target
 // spells a case list two ways, a switch and a table of its functions indexed by id (a hole where
@@ -328,17 +405,13 @@ export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT
 // riNat's outcome: the native call failed, or matched and was kept; otherwise (>= 0) it matched, ending
 // at that token, and was undone (interpret the frame).
 export const NAT_FAILED = -1, NAT_KEPT = -2;
-export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
-// A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
-export const ST_MK = 4;
-const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
 // The markup container's tests (parser-ir.ts MK_OPS): the index of `more`.
 const MK_MORE = 1;
 // A markup grammar's engine: its element-name register's test op (MK_OPS) at the position, as the native step does.
-// Recovering, the open containers of the interpreted frames (the tag repairs, below): the index of each one's start-tag name token (a stack:
-// enMkPush / enMkPop around a container's steps; enMkN its depth, enMkAt entry i from the outermost); enMkIs: whether
+// Recovering, the open containers of the interpreted frames (the tag repairs, below): the index of each one's start-tag name token (the
+// engine's `opens`, a stack from the outermost: mkPush / mkPop around a container's steps); enMkIs: whether
 // the name tokens at indexes a and b name the same element (the register's `same` test on two tokens).
-const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool']), ext('enMkPush', [['i', 'int']]), ext('enMkPop', []), extR('enMkN', [], ['int']), extR('enMkAt', [['i', 'int']], ['int']), extR('enMkIs', [['a', 'int'], ['b', 'int']], ['bool'])];
+const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool']), extR('enMkIs', [['a', 'int'], ['b', 'int']], ['bool'])];
 // The region's delimiters and name kinds (lids / kids) the tag repairs read; null: no markup container.
 export type MkIds = { open: number; close: number; marker: number; names: number[] };
 // Whether the grammar has the tag repairs (a markup container in a root element region): its Diag has txtOff / txtEnd.
@@ -350,10 +423,6 @@ export function mkIdsOf(ir: ParserIR, ids: LexIdPlan): MkIds | null {
 // A plan with groups sharing a prefix (RecoveryTables.shares): the children from height c to d
 // dropped, those after them moved down to c (a suffix that beat the best so far: the native
 // parser's StepLowering.longest).
-const SHARE_EXTERNS: Fn[] = [ext('enDrop', [['c', 'int'], ['d', 'int']])];
-// (a grammar with a re-bind) A re-bind opens (1) / closes (-1): while one is open the native calls are the
-// plain forms (no row made, none adopted: its marks hold no table length and its capped operand reads a cut stream).
-const RB_ROW_EXTERNS: Fn[] = [ext('enRb', [['d', 'int']]), ext('enTnCut', [['t', 'int']])];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -379,6 +448,27 @@ const if_ = (c: Expr, then: Stmt[], els?: Stmt[]): Stmt => (els ? { k: 'if', c, 
 const while_ = (c: Expr, body: Stmt[]): Stmt => ({ k: 'while', c, body });
 const brk: Stmt = { k: 'break' };
 const tru: Expr = { k: 'bool', v: true }, fls: Expr = { k: 'bool', v: false };
+// The engine's fields (engineFields): read, read as an int, written, one more.
+const eng = (f: string): Expr => ({ k: 'eng', f });
+const int = (e: Expr): Expr => ({ k: 'toInt', e });
+const setE = (f: string, e: Expr): Stmt => ({ k: 'setEng', f, e });
+const bump = (f: string): Stmt => setE(f, add(eng(f), n(1)));
+const cell = (list: string, i: Expr): Expr => ({ k: 'at', list: eng(list), i });
+const lenE = (list: string): Expr => int({ k: 'len', e: eng(list) });
+const pushE = (list: string, e: Expr, ...more: Expr[]): Stmt => ({ k: 'push', list, e, ...(more.length ? { more } : {}), eng: true });
+const cutE = (list: string, to: Expr): Stmt => ({ k: 'truncate', list, n: to, eng: true });
+const POS = int(eng('pos')), TOK_N = lenE('toks'), TN = call('enTn'), LOOK_END = int(call('lookEnd'));
+// Whether the word in field f passes a test: (word & mask) === val.
+const wordIs = (f: string, mask: Expr, val: Expr): Expr => eq(bin('band', int(eng(f)), mask), val);
+// The context word (word & keep) | set.
+const setWord = (keep: Expr, bits: Expr): Stmt => setE('ctx', bin('bor', bin('band', int(eng('ctx')), keep), bits));
+// The node flags and the context word kept in locals, and put back.
+const saveSt: Stmt[] = [let_('stC', eng('capped'), 'bool'), let_('stF', int(eng('form'))), let_('stT', eng('tail'), 'bool'), let_('stX', int(eng('ctx')))];
+const putSt: Stmt[] = [setE('capped', v('stC')), setE('form', v('stF')), setE('tail', v('stT')), setE('ctx', v('stX'))];
+// The repair memory's cells (RM_*), and the open containers of the interpreted frames.
+const RM_LEN = lenE('rm'), rmAt = (i: Expr): Expr => cell('rm', i), rmPush = (...e: [Expr, ...Expr[]]): Stmt => pushE('rm', ...e), rmCut = (to: Expr): Stmt => cutE('rm', to);
+const rmSet = (i: Expr, e: Expr): Stmt => ({ k: 'setAt', list: 'rm', i, e, eng: true });
+const MK_N = lenE('opens'), mkAt = (i: Expr): Expr => cell('opens', i), mkPush = (e: Expr): Stmt => pushE('opens', e), mkPop = cutE('opens', sub(MK_N, n(1)));
 // Table cell base + k, and whether it holds 1.
 const at = (base: Expr, k: number): Expr => T(k === 0 ? base : add(base, n(k)));
 // The record a reference cell refers to (-1: none); the table holds references relative to their cell.
@@ -419,12 +509,12 @@ const riIn = method('riIn', [['l', 'int'], ['x', 'int']], ['bool'], [
 const riGuardIn = method('riGuardIn', [['g', 'int']], ['int'], [
   if_(lt(v('g'), n(0)), [ret(n(0))]),
   if_(lt(call('enPeekKid'), n(0)), [ret(n(1))]),
-  if_(and(ge(at(v('g'), 0), n(0)), not(call('enAhead', at(v('g'), 0), tru))), [ret(n(1))]),
+  if_(and(ge(at(v('g'), 0), n(0)), not(call('ahead', at(v('g'), 0), tru))), [ret(n(1))]),
   let_('nl', at(v('g'), 2)),
   let_('i', n(0)),
   while_(lt(v('i'), v('nl')), [
     let_('x', add(add(v('g'), n(3)), add(add(v('i'), v('i')), v('i')))),
-    let_('hit', or(call('enAhead', at(v('x'), 0), tru), and(isT(v('x'), 2), call('enCtxWord'))), 'bool'),
+    let_('hit', or(call('ahead', at(v('x'), 0), tru), and(isT(v('x'), 2), call('ctxWord'))), 'bool'),
     if_(ne(v('hit'), isT(v('x'), 1)), [ret(n(1))]),
     inc('i'),
   ]),
@@ -432,12 +522,12 @@ const riGuardIn = method('riGuardIn', [['g', 'int']], ['int'], [
   let_('np', T(v('pb'))),
   let_('fs', R(add(add(v('pb'), n(1)), add(v('np'), v('np'))))),
   if_(and(ge(v('fs'), n(0)), not(call('riSig', v('fs')))), [ret(n(1))]),
-  let_('w', call('riNear', add(call('enPos'), n(1))), 'bool'),
-  if_(and(ge(at(v('g'), 1), n(0)), not(v('w')), not(call('enSecondIn', at(v('g'), 1)))), [ret(n(2))]),
+  let_('w', call('riNear', add(POS, n(1))), 'bool'),
+  if_(and(ge(at(v('g'), 1), n(0)), not(v('w')), not(call('secondIn', at(v('g'), 1)))), [ret(n(2))]),
   set('i', n(0)),
   while_(lt(v('i'), v('np')), [
     let_('x', add(add(v('pb'), n(1)), add(v('i'), v('i')))),
-    if_(and(not(v('w')), call('enAhead', at(v('x'), 0), tru), not(call('enSecondIn', at(v('x'), 1)))), [ret(n(2))]),
+    if_(and(not(v('w')), call('ahead', at(v('x'), 0), tru), not(call('secondIn', at(v('x'), 1)))), [ret(n(2))]),
     inc('i'),
   ]),
   ret(n(0)),
@@ -446,7 +536,7 @@ const riGuardIn = method('riGuardIn', [['g', 'int']], ['int'], [
 const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
   let_('r', call('riGuardIn', v('g'))),
   if_(eq(v('r'), n(0)), [ret(tru)]),
-  run('riFail', sub(add(call('enPos'), v('r')), n(1))),
+  run('riFail', sub(add(POS, v('r')), n(1))),
   ret(fls),
 ]);
 // A rule (by id), interpreted with d levels left, or native at d = 0. Recovering, native first (riNat:
@@ -454,7 +544,7 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
 // failure kept in this attempt under the key of the state now is read back, not run again.
 const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
-  if_(ne(call('enRm', n(RM_REC)), n(0)), [
+  if_(ne(rmAt(n(RM_REC)), n(0)), [
     let_('nat', call('riNat', v('r'), n(-1))),
     if_(eq(v('nat'), n(NAT_KEPT)), [ret(tru)]),
     ret(call('riMemo', v('r'), v('d'), v('nat'))),
@@ -483,7 +573,7 @@ const own0 = (whole: boolean): Expr[] => (whole ? [n(0)] : []);
 const riUndo = method('riUndo', [['k', 'int']], [], [run('enReset', v('k')), run('enUnmark', v('k'))]);
 const undo = (k: string): Stmt => run('riUndo', v(k));
 // A best candidate won: it ended at pos, its node at off with form, tail and capped flag.
-const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 'int'], ['tail', 'int'], ['capped', 'int']], [], [
+const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 'int'], ['tail', 'bool'], ['capped', 'bool']], [], [
   { k: 'setField', name: 'best', f: 'pos', e: v('pos') },
   { k: 'setField', name: 'best', f: 'off', e: v('off') },
   { k: 'setField', name: 'best', f: 'won', e: n(1) },
@@ -492,9 +582,9 @@ const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 
   { k: 'setField', name: 'best', f: 'capped', e: v('capped') },
 ]);
 riBestSet.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
-const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn') } });
+const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: fls, capped: fls, h0: RM_LEN, hb: RM_LEN, t0: TN } });
 // The position after a longest match: where its best candidate ended (each candidate went back to save).
-const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
+const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [setE('pos', fld(v('best'), 'pos'))])];
 // A candidate of rule r's longest match tried from token `save` (the list from height sb), its
 // children from height c, under mark k, that matched (ok): when it ends past the best so far its
 // node replaces the list from sb and it is the best (with the node's form, tail and capped flag),
@@ -506,25 +596,25 @@ const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fl
 // slash (RecoveryTables.slash >= 0): the trail's hooks (trail.algo.ts) on the candidate as the native one
 // carries them: lgm, the log's length when it began (riSl; -1: it carries none), compared (won) where it
 // matched, and at its end undone unless taken (ended), the position put back.
-const riCandOf = (slash: number): Fn => { const f = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int'], ...(slash < 0 ? [] : [['lgm', 'int'] as [string, Ty0]])], [], [
+const riCandOf = (slash: number): Fn => { const f = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'bool'], ['capped', 'bool'], ...(slash < 0 ? [] : [['lgm', 'int'] as [string, Ty0]])], [], [
   let_('x', fld(v('best'), 'hb')),
   let_('win', fls, 'bool'),
   if_(v('ok'), [
-    let_('e', call('enPos')),
-    let_('rn', call('riRepN', v('x'), call('enRmLen'))),
+    let_('e', POS),
+    let_('rn', call('riRepN', v('x'), RM_LEN)),
     let_('rb', call('riRepN', fld(v('best'), 'h0'), v('x'))),
     let_('lb', call('riRepLast', fld(v('best'), 'h0'), v('x'))),
     // (a tie of end and repairs: the candidate whose zero-width repair lies later, at the failure that
     // placed the bar rather than before it, wins: `<aA>` at the end of input takes the end tag the
     // failure asks for, not a self-closing `/` before the `>`; otherwise the earlier-declared one)
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))))),
+    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), RM_LEN), v('lb'))))))),
     // (two candidates that read one slash in two forms: a conflict, which stops the parse as the nesting limit does
     // (trail.algo.ts lgConflict). In a scope being repaired (a bar) at least one of them may hold a repair, so the
     // text is not read two ways: the parse goes on, the earlier candidate kept)
     ...(slash < 0 ? [] : [if_(ge(v('lgm'), n(0)), [
-      let_('dp', call('enDeepAt')), let_('bd', call('enDepBud')), let_('ro', call('enDepRoom')),
+      let_('dp', eng('deepAt')), let_('bd', eng('bud')), let_('ro', eng('room')),
       set('win', call('won', v('win'), fld(v('best'), 'pos'), v('lgm'))),
-      if_(and(lt(v('dp'), n(0)), ge(call('enDeepAt'), n(0)), gt(rm(RM_NB), n(0))), [run('enDepReset'), run('enDepSet', v('bd'), v('ro'))]),
+      if_(and(lt(v('dp'), n(0)), ge(eng('deepAt'), n(0)), gt(rm(RM_NB), n(0))), [run('depReset'), setE('bud', v('bd')), setE('room', v('ro'))]),
     ])]),
   ]),
   if_(v('win'), [
@@ -532,12 +622,12 @@ const riCandOf = (slash: number): Fn => { const f = method('riCand', [['r', 'int
     run('enUnmark', v('k')),
     run('enWin', v('r'), v('c'), v('save'), v('sb')),
     if_(gt(v('x'), fld(v('best'), 'h0')), [run('riRmDrop', fld(v('best'), 'h0'), v('x'))]),
-    { k: 'setField', name: 'best', f: 'hb', e: call('enRmLen') },
-    let_('o', call('enFinOff')),
-    run('riBestSet', call('enPos'), v('o'), v('form'), v('tail'), v('capped'), v('best')),
+    { k: 'setField', name: 'best', f: 'hb', e: RM_LEN },
+    let_('o', eng('finOff')),
+    run('riBestSet', POS, v('o'), v('form'), v('tail'), v('capped'), v('best')),
   ], [undo('k')]),
   ...(slash < 0 ? [] : [if_(and(ge(v('lgm'), n(0)), not(v('win'))), [run('ended', v('lgm'))])]),
-  run('enBack', v('save')),
+  run('back', v('save')),
 ]);
 f.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
 return f; };
@@ -571,21 +661,19 @@ const riSlLedOf = (slash: number): Fn => method('riSlLed', [['r', 'int'], ['kid'
   ret(call('demand', n(0))),
 ]);
 const TRAIL_EXTERNS: Fn[] = [
-  extR('lgLen', [], ['int']),
-  ext('won', [['b', 'bool'], ['best', 'int'], ['t', 'int']], ['bool']),
-  ext('ended', [['t', 'int']]),
-  ext('undo', [['t', 'int']]),
-  ext('demand', [['rx', 'int']], ['bool']),
+  pext('lgLen', [], ['int'], true),
+  pext('won', [['b', 'bool'], ['best', 'idx'], ['t', 'int']], ['bool']),
+  pext('ended', [['t', 'int']]),
+  pext('undo', [['t', 'int']]),
+  pext('demand', [['rx', 'int']], ['bool']),
   // The text offset token i begins at (past the last: a value above every offset; before the first: -1; a re-bind's cut list is read
   // whole), and the first token that begins at or after offset o. The state of the log of demands (0: empty): two
   // equal states hold the same demands, so the token stream is the same.
-  extR('enOff', [['i', 'int']], ['int']),
-  extR('enAt', [['o', 'int']], ['int']),
-  extR('enGen', [], ['int']),
-  // What stopped the parse where enDeepAt says it stopped: 1 a slash read in two forms (trail.algo.ts lgConflict), 0 the nesting limit.
-  extR('enConf', [], ['int']),
+  pext('enOff', [['i', 'int']], ['int'], true),
+  pext('enAt', [['o', 'int']], ['int'], true),
+  pext('enGen', [], ['int'], true),
 ];
-const slFns = (slash: number): Fn[] => (slash < 0 ? [] : [riSlAOf(slash), riSl, riSlNudOf(slash), riSlLedOf(slash), ...TRAIL_EXTERNS]);
+const slFns = (slash: number): Fn[] => (slash < 0 ? [] : [riSlAOf(slash), riSl, riSlNudOf(slash), riSlLedOf(slash)]);
 // A candidate's mark (riSl) taken where it begins: `lgm`, and the argument riCand takes.
 const slMk = (slash: number, j: Expr): Stmt[] => (slash < 0 ? [] : [let_('lgm', call('riSl', v('r'), j))]);
 const slArg = (slash: number): Expr[] => (slash < 0 ? [] : [v('lgm')]);
@@ -605,7 +693,7 @@ const riKeyFail = (p: Expr): Stmt[] => [if_(not(v('rf')), [run('riFail', p), set
 // separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
 // began). `pr` names the local that keeps the outer probe.
 const probe = (pr: string, body: Stmt[]): Stmt[] => [
-  let_(pr, call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), call('enPos')), ...body, run('enRmSet', n(RM_PROBE), v(pr)),
+  let_(pr, rmAt(n(RM_PROBE))), rmSet(n(RM_PROBE), POS), ...body, rmSet(n(RM_PROBE), v(pr)),
 ];
 // An rd rule (record rec). The single and the predictive forms take their one admitted
 // alternative's match (an empty one too); a longest-match list keeps a candidate only when it
@@ -656,7 +744,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     ...slMkRd(slash),
     let_('ok', candList(sites, v('i'), lst), 'bool'),
     ...tail,
-    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), ...slArg(slash), v('best')),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), fls, fls, ...slArg(slash), v('best')),
     if_(v('one'), [brk]),
   ])]);
   const candOwn: Stmt[] = [
@@ -666,7 +754,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
     if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', candList(sites, v('i'), lst)), ...tail])]),
-    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), ...slArg(slash), v('best')),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), fls, fls, ...slArg(slash), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
   const s0 = whole ? v('s') : v('save');
@@ -681,15 +769,15 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     undo('k'),
   ];
   const retryOwn: Stmt[] = [
-    let_('pr', call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), add(v('save'), n(1))),
+    let_('pr', rmAt(n(RM_PROBE))), rmSet(n(RM_PROBE), add(v('save'), n(1))),
     let_('ok', call('riRdIn', v('r'), v('rec'), v('d'), n(2)), 'bool'),
-    run('enRmSet', n(RM_PROBE), v('pr')),
+    rmSet(n(RM_PROBE), v('pr')),
     if_(v('ok'), [ret(tru)]),
   ];
   return method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
     let_('na', at(v('rec'), 2)),
     let_('one', or(measure ? eq(low2(at(v('rec'), 1)), n(1)) : isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
-    let_('save', call('enPos')),
+    let_('save', POS),
     let_('sb', call('enSh')),
     ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
     { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(s0) },
@@ -751,14 +839,14 @@ const riSiteOf = (sites: number): Fn => method('riSite', [['r', 'int'], ['j', 'i
 ]);
 const riCm = method('riCm', [['r', 'int'], ['j', 'int'], ['l', 'int'], ['d', 'int']], ['bool'], [
   let_('k', call('riSite', v('r'), v('j'))),
-  if_(or(lt(v('k'), n(0)), ne(call('enRm', n(RM_REC)), n(0))), [ret(call('riList', v('l'), v('d')))]),
-  let_('s', call('enPos')),
-  let_('ml', call('enCfmIn', v('k'))),
+  if_(or(lt(v('k'), n(0)), ne(rmAt(n(RM_REC)), n(0))), [ret(call('riList', v('l'), v('d')))]),
+  let_('s', POS),
+  let_('ml', call('cfmIn', v('k'))),
   if_(lt(v('ml'), n(0)), [ret(fls)]),
   let_('ok', call('riList', v('l'), v('d')), 'bool'),
-  ret(call('enCfmEnd', v('k'), v('s'), v('ml'), v('ok'))),
+  ret(call('cfmEnd', v('k'), v('s'), v('ml'), v('ok'))),
 ]);
-const CFM_EXTERNS: Fn[] = [ext('enCfmIn', [['k', 'int']], ['int']), ext('enCfmEnd', [['k', 'int'], ['s', 'int'], ['ml', 'int'], ['ok', 'bool']], ['bool'])];
+const CFM_EXTERNS: Fn[] = [pext('cfmIn', [['k', 'int']], ['int']), pext('cfmEnd', [['k', 'int'], ['s', 'int'], ['ml', 'int'], ['ok', 'bool']], ['bool'])];
 // A candidate's steps l: under its memo site (rule r's candidate j) where the plan has sites.
 const candList = (sites: number, j: Expr, l: Expr): Expr => (sites < 0 ? call('riList', l, v('d')) : call('riCm', v('r'), j, l, v('d')));
 // refuted (a grammar with slash forms and follow steps): the bracket check of the list's `follow` step refuses the
@@ -777,10 +865,10 @@ const riListOf = (refuted: boolean): Fn => method('riList', [['l', 'int'], ['d',
     while_(lt(v('i'), v('nn')), [
       let_('s', R(add(add(v('l'), n(1)), v('i')))),
       if_(not(call('riStep', v('s'), v('d'))), [
-        if_(eq(call('enGen'), v('g0')), [run('enRmSet', n(RM_FAIL), v('f0')), run('enRmSet', n(RM_KEPT), v('n0'))]),
+        if_(eq(call('enGen'), v('g0')), [rmSet(n(RM_FAIL), v('f0')), rmSet(n(RM_KEPT), v('n0'))]),
         ret(fls),
       ]),
-      if_(and(and(eq(T(v('s')), n(REC_S_FOLLOW)), ne(rm(RM_REC), n(0))), and(not(call('riBarIn', call('enPos'), n(INF))), not(call('enFollowLex', S1, S2, S3)))), [
+      if_(and(and(eq(T(v('s')), n(REC_S_FOLLOW)), ne(rm(RM_REC), n(0))), and(not(call('riBarIn', POS, n(INF))), not(call('enFollowLex', S1, S2, S3)))), [
         set('g0', call('enGen')),
         set('f0', rm(RM_FAIL)),
         set('n0', rm(RM_KEPT)),
@@ -793,13 +881,13 @@ const riListOf = (refuted: boolean): Fn => method('riList', [['l', 'int'], ['d',
 // An attempt undone when it fails (a repetition body, an optional, an ordered branch, an element
 // after a separator): step x (lst: step list x) with d levels, run as a probe when pb.
 const riTry = method('riTry', [['x', 'int'], ['d', 'int'], ['lst', 'bool'], ['pb', 'bool']], ['bool'], [
-  let_('pr', call('enRm', n(RM_PROBE))),
-  if_(v('pb'), [run('enRmSet', n(RM_PROBE), call('enPos'))]),
+  let_('pr', rmAt(n(RM_PROBE))),
+  if_(v('pb'), [rmSet(n(RM_PROBE), POS)]),
   let_('k', call('enMark')),
   let_('ok', fls, 'bool'),
   if_(v('lst'), [set('ok', call('riList', v('x'), v('d')))], [set('ok', call('riStep', v('x'), v('d')))]),
   if_(v('ok'), [run('enUnmark', v('k'))], [undo('k')]),
-  run('enRmSet', n(RM_PROBE), v('pr')),
+  rmSet(n(RM_PROBE), v('pr')),
   ret(v('ok')),
 ]);
 const op = (k: number, body: Stmt[]): Stmt => if_(eq(v('op'), n(k)), body);
@@ -808,24 +896,29 @@ const op = (k: number, body: Stmt[]): Stmt => if_(eq(v('op'), n(k)), body);
 // is false), the call's result in name, the level left.
 const lvCall = (flag: Expr, name: string, c: Expr): Stmt[] => [
   let_(name, fls, 'bool'),
-  if_(or(not(flag), call('enDepIn', n(1))), [set(name, c), if_(flag, [run('enDepOut', n(1))])]),
+  if_(or(not(flag), call('enDepIn', n(1))), [set(name, c), if_(flag, [setE('bud', add(eng('bud'), n(1)))])]),
 ];
 const S1 = at(v('s'), 1), S2 = at(v('s'), 2), S3 = at(v('s'), 3), S1R = atR(v('s'), 1), S2R = atR(v('s'), 2), S3R = atR(v('s'), 3);
 // A body guard that refuses: a failure at the position, as the body's attempt would have been (a
 // plan with more guards records the same failures: the bars do not depend on the plan).
-const guarded = (body: Stmt[]): Stmt => if_(and(ge(S1, n(0)), not(call('enAhead', S1, tru))), [run('riFail', call('enPos')), ...body]);
+const guarded = (body: Stmt[]): Stmt => if_(and(ge(S1, n(0)), not(call('ahead', S1, tru))), [run('riFail', POS), ...body]);
 // An indent grammar's engine: whether the token at the position carries token flag f (indent-family.ts TOK_*).
-const INDENT_EXTERNS: Fn[] = [ext('enPeekFl', [['f', 'int']], ['bool'])];
+const INDENT_EXTERNS: Fn[] = [peekFn('enPeekFl', 'bool', fls, (t) => ne(bin('band', int(tokF(t, 'fl')), v('f')), n(0)), [['f', 'int']])];
 // The cursor's `adjacent` test (cursor.algo.ts), for a plan with an `adjacent` step (hasAdjacentSteps).
-const ADJ_EXTERNS: Fn[] = [ext('enAdjacent', [], ['bool'])];
+const ADJ_EXTERNS: Fn[] = [pext('adjacent', [], ['bool'])];
 // The cursor's bracket check (cursor.algo.ts `follow`, `closesBefore`), for a plan with follow steps
 // or bounded NUD arms (parser-ir.ts BRACKET CHECK): the interpreted frame refuses the candidates
 // and skips the arms the native one does, so both offer the builder the same leaves.
-const FOLLOW_EXTERNS: Fn[] = [ext('enFollow', [['open', 'int'], ['close', 'int'], ['set', 'int']], ['bool'])];
-// (the same check with no regard to a slash inside the brackets, riListOf: a runtime asks `follow` with slashIn's
-// stretch set to the whole stream, so it finds none, and closes the stretch again)
-const FOLLOW_LEX_EXTERNS: Fn[] = [ext('enFollowLex', [['open', 'int'], ['close', 'int'], ['set', 'int']], ['bool'])];
-const CLOSES_EXTERNS: Fn[] = [ext('enClosesBefore', [['open', 'int'], ['close', 'int'], ['end', 'int']], ['bool'])];
+const FOLLOW_EXTERNS: Fn[] = [pext('follow', [['open', 'lid'], ['close', 'lid'], ['set', 'int']], ['bool'])];
+// (the same check with no regard to a slash inside the brackets, riListOf: slashIn's stretch set to the whole stream, so
+// it finds none, and closed again)
+const FOLLOW_LEX = method('enFollowLex', [['open', 'int'], ['close', 'int'], ['set', 'int']], ['bool'], [
+  setE('slLo', n(0)), setE('slHi', n(1 << 30)),
+  let_('ok', call('follow', v('open'), v('close'), v('set')), 'bool'),
+  setE('slHi', n(0)),
+  ret(v('ok')),
+]);
+const CLOSES_EXTERNS: Fn[] = [pext('closesBefore', [['open', 'lid'], ['close', 'lid'], ['end', 'idx']], ['bool'])];
 // A call of a TAG RULE (cell 2: every alternative begins with the region's tagOpen) at a tagOpen, while recovering with
 // a bar placed (the tag repairs (a) and (c), riMkTagOk / riMkEndOk; (b) is the container's, riMkEnd). The attempt's farthest failure is set aside (`tf`) so the call's own can be read after
 // it; the call is under a mark (`kt`), its repairs counted from `th`. The tag as one `$error` (riMkTagOk, riMkTagDo)
@@ -836,7 +929,7 @@ const CLOSES_EXTERNS: Fn[] = [ext('enClosesBefore', [['open', 'int'], ['close', 
 // by their end, then by fewer repairs, as a longest match's candidates do (riCand). An end tag of an
 // open container is neither reading: the call fails (the list it stands in ends, and the container's end tag follows).
 const tagCall = (mk: MkIds): Stmt[] => [
-  let_('pt', call('enPos')),
+  let_('pt', POS),
   let_('tg', and(eq(S2, n(1)), gt(v('d'), n(0)), ne(rm(RM_REC), n(0)), gt(rm(RM_NB), n(0)), eq(call('enPeekLid'), n(mk.open))), 'bool'),
   if_(not(v('tg')), [...lvCall(isT(v('s'), 3), 'o1', call('riRule', S1, v('d'))), ret(v('o1'))]),
   // An end tag (tagOpen, closeMarker) begins no element: with a bar in it, it is skipped or ends the list, untried.
@@ -846,25 +939,25 @@ const tagCall = (mk: MkIds): Stmt[] => [
     if_(eq(v('t0'), n(2)), [ret(fls)]),
   ]),
   let_('tf', rm(RM_FAIL)),
-  let_('th', call('enRmLen')),
-  run('enRmSet', n(RM_FAIL), n(-1)),
+  let_('th', RM_LEN),
+  rmSet(n(RM_FAIL), n(-1)),
   let_('kt', call('enMark')),
   ...lvCall(isT(v('s'), 3), 'ok', call('riRule', S1, v('d'))),
   let_('fe', rm(RM_FAIL)),
   let_('ee', n(-1)),
-  let_('lb', call('enRm', add(n(RM_BARS - 1), rm(RM_NB)))),
-  if_(and(v('ok'), ge(call('riRepN', v('th'), call('enRmLen')), n(2)), or(bin('le', v('fe'), v('lb')), call('riMkLast', v('pt')))), [set('ee', call('enPos'))]),
+  let_('lb', rmAt(add(n(RM_BARS - 1), rm(RM_NB)))),
+  if_(and(v('ok'), ge(call('riRepN', v('th'), RM_LEN), n(2)), or(bin('le', v('fe'), v('lb')), call('riMkLast', v('pt')))), [set('ee', POS)]),
   let_('tc', n(0)),
   if_(or(ge(v('ee'), n(0)), and(not(v('ok')), gt(v('fe'), v('pt')))), [set('tc', call('riMkTagOk', v('pt'), v('fe'), v('ee')))]),
   if_(gt(v('tc'), n(0)), [run('enReset', v('kt'))]),
   run('enUnmark', v('kt')),
-  if_(gt(v('tf'), rm(RM_FAIL)), [run('enRmSet', n(RM_FAIL), v('tf'))]),
+  if_(gt(v('tf'), rm(RM_FAIL)), [rmSet(n(RM_FAIL), v('tf'))]),
   if_(eq(v('tc'), n(1)), [run('riMkTagDo', v('pt')), ret(tru)]),
   if_(eq(v('tc'), n(2)), [ret(fls)]),
   ret(v('ok')),
 ];
 const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean, goalWhen: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
-  run('enTick'),
+  bump('steps'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
   if_(bin('le', v('op'), n(REC_S_TOK)), [ret(or(call('riMatch', v('op'), S1), call('riMiss', v('op'), S1)))]),
@@ -881,23 +974,23 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // rows follow one another, so one comparison each against the least bar from the position).
   op(REC_S_STAR, [
     while_(tru, [
-      let_('p0', call('enPos')),
+      let_('p0', POS),
       let_('ok', fls, 'bool'),
-      if_(and(ge(S1, n(0)), not(call('enAhead', S1, tru))), [run('riFail', v('p0'))], [
+      if_(and(ge(S1, n(0)), not(call('ahead', S1, tru))), [run('riFail', v('p0'))], [
         set('ok', call('riTry', S2R, v('d'), fls, tru)),
         if_(and(v('ok'), gt(v('d'), n(0))), [
           let_('rs', S2R),
           if_(eq(T(v('rs')), n(REC_S_RULE)), [
             let_('rr', at(v('rs'), 1)),
             let_('rg', S1),
-            let_('rl', call('riBarMin', call('enPos'))),
+            let_('rl', call('riBarMin', POS)),
             // (the block's examined extent, measured as riNat measures a frame's, is a failure past
             // the block's end as the kept frames' are: riKept; a row's own that does not reach past
             // the block's end lies at or before it, where the next iteration fails or goes on)
-            let_('rk', call('enLookEnd')),
+            let_('rk', LOOK_END),
             run('enLookSet', n(0)),
             run('enRun', v('rr'), v('rg'), v('rl')),
-            let_('rx', call('enLookEnd')),
+            let_('rx', LOOK_END),
             if_(gt(v('rk'), v('rx')), [run('enLookSet', v('rk'))], [run('enLookSet', v('rx'))]),
             run('riKept', v('rx')),
           ]),
@@ -908,7 +1001,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
         if_(call('riErrTok', v('p0')), [set('ok', call('riTry', S2R, v('d'), fls, tru))]),
         if_(v('ok'), [run('enUnmark', v('ke'))], [undo('ke')]),
       ]),
-      if_(or(not(v('ok')), eq(call('enPos'), v('p0'))), [brk]),
+      if_(or(not(v('ok')), eq(POS, v('p0'))), [brk]),
     ]),
     ret(tru),
   ]),
@@ -922,7 +1015,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     let_('el', S2R),
     if_(not(call('riTry', v('el'), v('d'), fls, tru)), [ret(tru)]),
     while_(tru, [
-      let_('pd', call('enPos')),
+      let_('pd', POS),
       let_('km', call('enMark')),
       let_('dl', call('enLit', S3), 'bool'),
       let_('rp', fls, 'bool'),
@@ -937,7 +1030,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
       if_(not(v('dl')), [run('enUnmark', v('km')), brk]),
       // (a failed element is undone by riTry; a repaired delimiter with it)
       let_('ok2', call('riTry', v('el'), v('d'), fls, tru), 'bool'),
-      if_(or(not(v('ok2')), and(v('rp'), bin('le', call('enPos'), v('pd')))), [
+      if_(or(not(v('ok2')), and(v('rp'), bin('le', POS, v('pd')))), [
         if_(v('rp'), [run('enReset', v('km'))]),
         run('enUnmark', v('km')), brk,
       ]),
@@ -948,7 +1041,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   op(REC_S_ALTLIT, [
     let_('i', n(0)),
     while_(lt(v('i'), S1), [if_(call('enLit', T(add(add(v('s'), n(2)), v('i')))), [ret(tru)]), inc('i')]),
-    run('riFail', call('enPos')),
+    run('riFail', POS),
     ret(fls),
   ]),
   // An ordered choice: the first branch its FIRST signature admits (-1: any) that matches; a
@@ -959,7 +1052,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
       let_('a', add(add(v('s'), n(3)), add(v('i'), v('i')))),
       let_('f', atR(v('a'), 0)),
       let_('adm', or(lt(v('f'), n(0)), call('riSig', v('f'))), 'bool'),
-      if_(not(v('adm')), [run('riFail', call('enPos'))]),
+      if_(not(v('adm')), [run('riFail', POS)]),
       if_(v('adm'), [
         if_(call('riTry', atR(v('a'), 1), v('d'), tru, tru), [ret(tru)]),
         if_(eq(S1, n(1)), [brk]),
@@ -971,7 +1064,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     // at its first token), the first that matches (a statement's `asi()` supplies its ';'). A branch
     // that was tried had its repairs after its first token already; trying it again would repeat
     // its work at every nesting level (the cost grows with the depth: `A<B<C<D<E<const const, x>`).
-    let_('pa', call('enPos')),
+    let_('pa', POS),
     if_(call('riRep', v('pa')), [
       set('i', n(0)),
       while_(lt(v('i'), S2), [
@@ -990,24 +1083,24 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // extent (as riNat measures a native frame's); a token-set test the test itself (riWinSet), so a
   // repair at its token is refused only where it would flip the verdict.
   op(REC_S_LOOK, [
-    let_('lo', call('enPos')),
-    let_('lk', call('enLookEnd')),
+    let_('lo', POS),
+    let_('lk', LOOK_END),
     run('enLookSet', n(0)),
     let_('ok', eq(call('enLook', S1), eq(S2, n(1))), 'bool'),
-    let_('x', call('enLookEnd')),
+    let_('x', LOOK_END),
     if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
     if_(v('ok'), [run('riWin', v('lo'), v('x'))]),
     ret(v('ok')),
   ]),
   op(REC_S_AHEAD, [
-    let_('ok', call('enAhead', S1, eq(S2, n(1))), 'bool'),
-    if_(v('ok'), [run('riWinSet', call('enPos'), n(RK_SET), add(add(S1, S1), S2))]),
+    let_('ok', call('ahead', S1, eq(S2, n(1))), 'bool'),
+    if_(v('ok'), [run('riWinSet', POS, n(RK_SET), add(add(S1, S1), S2))]),
     ret(v('ok')),
   ]),
   op(REC_S_AHEADCTX, [
     let_('ok', fls, 'bool'),
-    if_(eq(S2, n(1)), [set('ok', or(call('enAhead', S1, tru), call('enCtxWord')))], [set('ok', and(call('enAhead', S1, fls), not(call('enCtxWord'))))]),
-    if_(v('ok'), [let_('ca', call('riCtxArg', add(add(S1, S1), S2))), run('riWinSet', call('enPos'), n(RK_SETCTX), v('ca'))]),
+    if_(eq(S2, n(1)), [set('ok', or(call('ahead', S1, tru), call('ctxWord')))], [set('ok', and(call('ahead', S1, fls), not(call('ctxWord'))))]),
+    if_(v('ok'), [let_('ca', call('riCtxArg', add(add(S1, S1), S2))), run('riWinSet', POS, n(RK_SETCTX), v('ca'))]),
     ret(v('ok')),
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
@@ -1017,32 +1110,32 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above)
   ...(flags ? [op(REC_S_FLAG, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))))])] : []),
   // (the `adjacent` step: the next token begins where the one before it ended)
-  ...(adjacent ? [op(REC_S_ADJ, [ret(call('enAdjacent'))])] : []),
+  ...(adjacent ? [op(REC_S_ADJ, [ret(call('adjacent'))])] : []),
   // (the `follow` step: the token after the matching close begins what the candidate needs there,
   // its reads in the look extent. Only where the frame is strict from the position on: a bar at or
   // after it lets a repair change the tokens the check reads, the close it finds or the one after,
   // `(a) b` repaired to `(a) => b`, so the candidate runs, as it did before the check.)
-  ...(follow ? [op(REC_S_FOLLOW, [ret(or(call('riBarIn', call('enPos'), n(INF)), call('enFollow', S1, S2, S3)))])] : []),
+  ...(follow ? [op(REC_S_FOLLOW, [ret(or(call('riBarIn', POS, n(INF)), call('follow', S1, S2, S3)))])] : []),
   // (a commit point, PrattRule.nudCut: true; its test, S1, sets the engine's cut flag where it holds. The
   // test's windows are dropped: a commit point does not narrow the arm's language (where its test fails
   // the arm goes on), so a repair inside the tokens it read leaves a text the arm still derives: `() {}`,
   // the arrow supplies its `=>` before the `{` the test read)
   ...(cuts ? [op(REC_S_CUT, [
-    let_('wl', call('enRmLen')),
+    let_('wl', RM_LEN),
     let_('fr', eq(call('riRepN', rm(RM_CUTF), v('wl')), n(0)), 'bool'),
-    if_(and(call('riStep', S1R, v('d')), v('fr')), [run('enCutSet', tru)]),
-    run('enRmCut', v('wl')),
+    if_(and(call('riStep', S1R, v('d')), v('fr')), [setE('cutHit', tru)]),
+    rmCut(v('wl')),
     ret(tru),
   ])] : []),
-  // A `when` test: the context word in force passes (word & mask) === val (the target's enWhen).
-  op(REC_S_WHEN, [ret(call('enWhen', S1, S2))]),
-  ...(goalWhen ? [op(REC_S_GWHEN, [ret(call('enGoalWhen', S1, S2))])] : []),
-  // A `ctx` body: in the word (word & keep) | set (the target's enCtxSet), the one in force put back after.
+  // A `when` test: the context word in force passes (word & mask) === val (wordIs).
+  op(REC_S_WHEN, [ret(wordIs('ctx', S1, S2))]),
+  ...(goalWhen ? [op(REC_S_GWHEN, [ret(wordIs('gw', S1, S2))])] : []),
+  // A `ctx` body: in the word (word & keep) | set (setWord), the one in force put back after.
   op(REC_S_CTX, [
-    let_('c0', call('enSt', n(ST_CTX))),
-    run('enCtxSet', S1, S2),
+    let_('c0', int(eng('ctx'))),
+    setWord(S1, S2),
     let_('ok', call('riList', S3R, v('d')), 'bool'),
-    run('enSetSt', n(ST_CTX), v('c0')),
+    setE('ctx', v('c0')),
     ret(v('ok')),
   ]),
   // A shared step: the native function at d = 0 (where it is printed in building form), else its body.
@@ -1056,25 +1149,25 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // table over theirs, which are from the table's length at the step's start), any other is undone;
   // the position is left at the winner's end. None matched: false.
   ...(shares ? [op(REC_S_LONGEST, [
-    let_('gp', call('enPos')),
+    let_('gp', POS),
     let_('gc', call('enSh')),
-    let_('gt', call('enTn')),
+    let_('gt', TN),
     let_('ge', n(-1)),
     let_('gj', n(0)),
     while_(lt(v('gj'), S1), [
       let_('gh', call('enSh')),
       let_('gk', call('enMark')),
       let_('gok', call('riList', R(add(add(v('s'), n(2)), v('gj'))), v('d')), 'bool'),
-      if_(and(v('gok'), gt(call('enPos'), v('ge'))), [
+      if_(and(v('gok'), gt(POS, v('ge'))), [
         if_(ne(v('gh'), v('gc')), [run('enRowsDown', v('gt'), call('enMarkTn', v('gk'))), run('enDrop', v('gc'), v('gh'))]),
         run('enUnmark', v('gk')),
-        set('ge', call('enPos')),
+        set('ge', POS),
       ], [undo('gk')]),
-      run('enBack', v('gp')),
+      run('back', v('gp')),
       inc('gj'),
     ]),
     if_(lt(v('ge'), n(0)), [ret(fls)]),
-    run('enSetPos', v('ge')),
+    setE('pos', v('ge')),
     ret(tru),
   ])] : []),
   ...(mk ? [
@@ -1083,10 +1176,10 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     // sets the register to the token before the position: the same index), and its last S2 steps (the end tag) that
     // fail are undone and may be supplied (riMkEnd).
     op(REC_S_MK, [
-      let_('m0', call('enSt', n(ST_MK))),
+      let_('m0', int(eng('mk'))),
       if_(or(eq(S2, n(0)), eq(rm(RM_REC), n(0))), [
         let_('ok0', call('riList', S1R, v('d')), 'bool'),
-        run('enSetSt', n(ST_MK), v('m0')),
+        setE('mk', v('m0')),
         ret(v('ok0')),
       ]),
       let_('l', S1R),
@@ -1094,22 +1187,22 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
       let_('nn', T(v('l'))),
       let_('i', n(0)),
       let_('ok', tru, 'bool'),
-      run('enMkPush', sub(call('enPos'), n(1))),
+      mkPush(sub(POS, n(1))),
       while_(and(v('ok'), lt(v('i'), v('nh'))), [set('ok', call('riStep', R(add(add(v('l'), n(1)), v('i'))), v('d'))), inc('i')]),
       if_(v('ok'), [
-        let_('pc', call('enPos')),
+        let_('pc', POS),
         let_('kc', call('enMark')),
         while_(and(v('ok'), lt(v('i'), v('nn'))), [set('ok', call('riStep', R(add(add(v('l'), n(1)), v('i'))), v('d'))), inc('i')]),
         if_(v('ok'), [run('enUnmark', v('kc'))], [undo('kc'), set('ok', call('riMkEnd', v('pc')))]),
       ]),
-      run('enMkPop'),
-      run('enSetSt', n(ST_MK), v('m0')),
+      mkPop,
+      setE('mk', v('m0')),
       ret(v('ok')),
     ]),
     // A test of the register; `more` read the token at the position and the one after (a start tag's
     // name): passed, it leaves that window (riWin), as a lookahead body does.
     op(REC_S_MKTEST, [
-      let_('p', call('enPos')),
+      let_('p', POS),
       let_('ok', call('enMk', S1), 'bool'),
       if_(and(v('ok'), eq(S1, n(MK_MORE))), [run('riWin', v('p'), add(v('p'), n(2)))]),
       ret(v('ok')),
@@ -1142,21 +1235,19 @@ const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int
   while_(lt(v('i'), T(v('tb'))), [if_(eq(T(v('x')), v('lid')), [ret(v('x'))]), inc('x', v('w')), inc('i')]),
   ret(n(-1)),
 ]);
-// A NUD arm tried from `save` (its children from height c, mark k): riCand. fromTail: the arm's
-// node takes the capped flag its trailing operand left (PrattRule.nudSeqCapsFromTail), when true.
+// A NUD arm tried from `save` (its children from height c, mark k): riCand.
 // word: the match runs in the word (word & keep) | set, the one in force put back after (a NUD
 // template arm: PrattRule.nudTplCtx, the record's P_NUD_KEEP / P_NUD_SET). lv: the match is a counted
 // call site of the nesting limit (lvCall).
 const tplWord: [Expr, Expr] = [at(v('rec'), P_NUD_KEEP), at(v('rec'), P_NUD_SET)];
-const nudCand = (slash: number, ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr, lv?: Expr, word?: [Expr, Expr]): Stmt[] => [
+const nudCand = (slash: number, ok: Expr, lv: Expr, word: [Expr, Expr]): Stmt[] => [
   let_('c', call('enSh')),
   let_('k', call('enMark')),
   ...slMk(slash, v('i')),
-  ...(word === undefined ? [] : [let_('c0', call('enSt', n(ST_CTX))), run('enCtxSet', word[0], word[1])]),
-  ...(lv === undefined ? [let_('ok', ok, 'bool')] : lvCall(lv, 'ok', ok)),
-  ...(word === undefined ? [] : [run('enSetSt', n(ST_CTX), v('c0'))]),
-  ...(fromTail === undefined ? [] : [let_('cp', capped), if_(and(fromTail, ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))])]),
-  run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), form, tail, fromTail === undefined ? capped : v('cp'), ...slArg(slash), v('best')),
+  let_('c0', int(eng('ctx'))), setWord(word[0], word[1]),
+  ...lvCall(lv, 'ok', ok),
+  setE('ctx', v('c0')),
+  run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), fls, fls, ...slArg(slash), v('best')),
 ];
 // The NUD: every arm a candidate of a longest match. It returns whether one matched and the
 // offset of its node, and leaves the node's capped flag, form and tail in the engine.
@@ -1202,7 +1293,7 @@ const riTplNear = method('riTplNear', [['p', 'int']], ['bool'], [
 const riTplPieceOf = (c: TplCooked): Fn => method('riTplPiece', [['p', 'int']], ['bool'], [
   let_('q', call('enTplEsc')),
   if_(lt(v('q'), n(0)), [ret(tru)]),
-  if_(call('riTplNear', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), fired, ret(tru)]),
+  if_(call('riTplNear', v('p')), [rmPush(n(DK_BADESC), v('q'), n(c.tok)), fired, ret(tru)]),
   ret(fls),
 ]);
 // The NUD's interpolated template from token p, its holes rule `hole`, its row's template cell `mode`:
@@ -1215,11 +1306,11 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
   if_(call('enTplCk', v('hole')), [run('enUnmark', v('k')), ret(tru)]),
   run('enReset', v('k')), run('enUnmark', v('k')),
   if_(or(not(call('riTplNear', v('p'))), not(call('enTpl', v('hole')))), [ret(fls)]),
-  let_('e', call('enPos')),
+  let_('e', POS),
   let_('i', v('p')),
   let_('dep', n(0)),
   while_(lt(v('i'), v('e')), [
-    run('enSetPos', v('i')),
+    setE('pos', v('i')),
     let_('kid', call('enPeekKid')),
     let_('own', eq(v('i'), v('p')), 'bool'),
     if_(and(eq(v('kid'), n(c.head)), gt(v('i'), v('p'))), [inc('dep')]),
@@ -1227,15 +1318,15 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
     if_(and(eq(v('kid'), n(c.tail)), gt(v('dep'), n(0))), [set('dep', sub(v('dep'), n(1)))]),
     if_(v('own'), [
       let_('q', call('enTplEsc')),
-      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), fired]),
+      if_(ge(v('q'), n(0)), [rmPush(n(DK_BADESC), v('q'), n(c.tok)), fired]),
     ]),
     inc('i'),
   ]),
-  run('enSetPos', v('e')),
+  setE('pos', v('e')),
   ret(tru),
 ]);
-// The engine's capped flag, form and tail (ST_CAPPED, ST_FORM, ST_TAIL) as f0, f1, f2.
-const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt', n(ST_FORM))), let_('f2', call('enSt', n(ST_TAIL)))];
+// The engine's capped flag, form and tail as f0, f1, f2.
+const ST_LETS = [let_('f0', eng('capped'), 'bool'), let_('f1', int(eng('form'))), let_('f2', eng('tail'), 'bool')];
 // own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
 // NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
 // its left operand: enFinLed), so the entry leaves one node.
@@ -1263,7 +1354,7 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
     ] : []),
     let_('hit', (or(
       and(eq(v('tag'), n(REC_N_BRACKET)), eq(v('lid'), at(v('x'), 1)),
-        ...(bounded ? [or(lt(at(v('x'), 5), n(0)), call('riBarIn', v('save'), n(INF)), le(fld(v('best'), 'pos'), add(v('save'), n(1))), not(call('enClosesBefore', at(v('x'), 1), at(v('x'), 5), fld(v('best'), 'pos'))))] : [])),
+        ...(bounded ? [or(lt(at(v('x'), 5), n(0)), call('riBarIn', v('save'), n(INF)), le(fld(v('best'), 'pos'), add(v('save'), n(1))), not(call('closesBefore', at(v('x'), 1), at(v('x'), 5), fld(v('best'), 'pos'))))] : [])),
       and(eq(v('tag'), n(REC_N_SEQ)), ...(cappedSeq ? [or(lt(at(v('x'), 5), n(0)), lt(v('minBp'), at(v('x'), 5)))] : []), call('riGuard', atR(v('x'), 1))),
       and(eq(v('tag'), n(REC_N_CAPPED)), lt(v('minBp'), at(v('x'), 3)), call('riGuard', atR(v('x'), 1))),
     )), 'bool'),
@@ -1273,16 +1364,15 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
       ...slMk(slash, v('i')),
       // (with the memory's length when it began: a cut it reaches past a repair of its own that it keeps commits
       // nothing, as the strict parse does not reach it there)
-      ...(cuts ? [let_('cfl', fls, 'bool'), let_('cf0', n(0)), if_(v('pre'), [set('cfl', call('enCut')), run('enCutSet', fls), set('cf0', rm(RM_CUTF)), run('enRmSet', n(RM_CUTF), call('enRmLen'))])] : []),
+      ...(cuts ? [let_('cfl', fls, 'bool'), let_('cf0', n(0)), if_(v('pre'), [set('cfl', eng('cutHit')), setE('cutHit', fls), set('cf0', rm(RM_CUTF)), rmSet(n(RM_CUTF), RM_LEN)])] : []),
       let_('ok', candList(sites, v('i'), atR(v('x'), 2)), 'bool'),
-      ...(cuts ? [let_('chit', fls, 'bool'), if_(v('pre'), [set('chit', call('enCut')), run('enCutSet', v('cfl')), run('enRmSet', n(RM_CUTF), v('cf0'))])] : []),
-      let_('tl', n(0)),
-      let_('cp', n(1)),
+      ...(cuts ? [let_('chit', fls, 'bool'), if_(v('pre'), [set('chit', eng('cutHit')), setE('cutHit', v('cfl')), rmSet(n(RM_CUTF), v('cf0'))])] : []),
+      let_('tl', fls, 'bool'),
+      let_('cp', tru, 'bool'),
       let_('pf', n(0)),
       if_(ne(v('tag'), n(REC_N_CAPPED)), [
-        set('tl', at(v('x'), 3)),
-        set('cp', n(0)),
-        if_(and(isT(v('x'), 4), ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))]),
+        set('tl', isT(v('x'), 3)),
+        set('cp', and(isT(v('x'), 4), eng('capped'))),
         ...(unaryNud ? [set('pf', T(add(v('x'), sub(v('w'), n(1)))))] : []),
       ]),
       run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), v('tl'), v('cp'), ...slArg(slash), v('best')),
@@ -1296,16 +1386,16 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
 // cuts: the grammar has a commit point (PrattRule.nudCut; the record's P_CUT section: per cut arm, in
 // the arms' order, its index and its row's offset in P_ARMS). Before the arms, each cut arm that is a
 // candidate (its cap and guard) runs first, as the native frame runs it (first at its keys), with the
-// engine's cut flag cleared (enCutSet) and read after (enCut; the one found put back): set, the arm is
+// engine's cut flag cleared (`cutHit`) and read after (the one found put back): set, the arm is
 // the choice, the only candidate (its failure the NUD's, its repairs made inside it); clear, it is an
 // ordinary candidate, and the arms' loop skips it (`cy`: the next cut cell).
 const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, sites: number, cuts: boolean, preCaps: boolean, slash: number): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
-  run('enSetSt', n(ST_CAPPED), n(0)),
+  setE('capped', fls),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
   // (a slash literal where the NUD takes the regex token: demanded, then read again)
   ...(slash < 0 ? [] : [if_(call('riSlNud', v('r'), v('lid')), [set('kid', call('enPeekKid')), set('lid', call('enPeekLid'))])]),
-  let_('save', call('enPos')), let_('sb', call('enSh')),
+  let_('save', POS), let_('sb', call('enSh')),
   { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(v('save')) },
   ...(cuts ? [
     let_('cut', fls, 'bool'),
@@ -1330,7 +1420,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         let_('c', call('enSh')),
         let_('k', call('enMark')),
         run('enLeafKid'),
-        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), tru, n(0), n(0), n(0), ...(slash < 0 ? [] : [n(-1)]), v('best')),
+        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), tru, n(0), fls, fls, ...(slash < 0 ? [] : [n(-1)]), v('best')),
       ] : [
         // A `cooked` reference's whole template (TPL_COOKED_ALL): its piece must have a cooked value,
         // or be repaired (riTplPiece), the repair recorded under the candidate's mark.
@@ -1338,13 +1428,13 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         let_('k', call('enMark')),
         let_('lv', or(ne(at(v('x'), 2), n(TPL_COOKED_ALL)), call('riTplPiece', v('save'))), 'bool'),
         if_(v('lv'), [run('enLeafKid')]),
-        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), n(0), n(0), ...(slash < 0 ? [] : [n(-1)]), v('best')),
+        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), fls, fls, ...(slash < 0 ? [] : [n(-1)]), v('best')),
       ]),
       // An interpolated template: matched in the word the record holds for it (PrattRule.nudTplCtx), the
       // one in force put back after, as REC_S_CTX does.
       ...(cooked === null
-        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(slash, call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0), undefined, isT(v('rec'), P_LV_NUDTPL), tplWord))]
-        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(slash, call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0), undefined, isT(v('rec'), P_LV_NUDTPL), tplWord))]),
+        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(slash, call('enTpl', at(v('rec'), P_NUD_HOLE)), isT(v('rec'), P_LV_NUDTPL), tplWord))]
+        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(slash, call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), isT(v('rec'), P_LV_NUDTPL), tplWord))]),
       inc('x', n(3)),
     ], [
       if_(eq(v('tag'), n(REC_N_PREFIX)), [
@@ -1352,18 +1442,18 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         // where the word passes; mask 0 for every other operator); with preCaps its level cap (-1:
         // none), an operand only while minBp is below it (grammar-analysis levelCaps).
         let_('p', call('riOp', sec(P_PRE), n(preCaps ? 7 : 6), v('lid'))),
-        if_(and(ge(v('p'), n(0)), call('enWhen', at(v('p'), 4), at(v('p'), 5)), ...(preCaps ? [or(lt(at(v('p'), 6), n(0)), lt(v('minBp'), at(v('p'), 6)))] : [])), [
+        if_(and(ge(v('p'), n(0)), wordIs('ctx', at(v('p'), 4), at(v('p'), 5)), ...(preCaps ? [or(lt(at(v('p'), 6), n(0)), lt(v('minBp'), at(v('p'), 6)))] : [])), [
           let_('c', call('enSh')),
           let_('k', call('enMark')),
           ...slMk(slash, v('i')),
           run('enLeafOp'),
           ...lvCall(isT(v('rec'), P_LV_PRE), 'ok', operand(at(v('p'), 1))),
           // An operand that is not the target the operator requires fails the whole Pratt call.
-          if_(and(v('ok'), isT(v('p'), 2), ne(call('enSt', n(ST_FORM)), n(0))), [
-            undo('k'), ...(slash < 0 ? [] : [if_(ge(v('lgm'), n(0)), [run('ended', v('lgm'))])]), run('enSetSt', n(ST_CAPPED), n(0)), ret(fls, n(0)),
+          if_(and(v('ok'), isT(v('p'), 2), ne(int(eng('form')), n(0))), [
+            undo('k'), ...(slash < 0 ? [] : [if_(ge(v('lgm'), n(0)), [run('ended', v('lgm'))])]), setE('capped', fls), ret(fls, n(0)),
           ]),
           let_('pf', at(v('p'), 3)),
-          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), n(1), n(0), ...slArg(slash), v('best')),
+          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), tru, fls, ...slArg(slash), v('best')),
         ]),
         inc('x', n(1)),
       ], [
@@ -1389,7 +1479,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
     if_(ge(v('kid'), n(0)), [
       let_('ke', call('enMark')),
       let_('sk', call('riErrTok', v('save')), 'bool'),
-      let_('eo', call('enFinOff')),
+      let_('eo', eng('finOff')),
       // (not across a line break: a token that ends its line ends an unfinished construct, `x = ;`)
       let_('oke', fls, 'bool'),
       if_(and(v('sk'), not(call('enPeekNl'))), [
@@ -1399,20 +1489,20 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
       if_(v('oke'), [
         run('enUnmark', v('ke')),
         ...ST_LETS,
-        ...(whole ? [if_(eq(v('own'), n(1)), [run('enFinLed', v('r'), v('sb'), v('eo'), v('save'))])] : []),
-        run('riBestSet', call('enPos'), v('eo'), v('f1'), v('f2'), v('f0'), v('best')),
+        ...(whole ? [if_(eq(v('own'), n(1)), [run('enFin', v('r'), v('sb'), v('eo'), v('save'))])] : []),
+        run('riBestSet', POS, v('eo'), v('f1'), v('f2'), v('f0'), v('best')),
       ], [undo('ke')]),
     ]),
     // A supplied operand's first token is not known here, so none is supplied inside a window.
     if_(and(eq(fld(v('best'), 'won'), n(0)), call('riInWin', v('save'))), [run('riFail', v('save'))]),
     if_(and(eq(fld(v('best'), 'won'), n(0)), not(call('riInWin', v('save')))), [
       run('riRepNode', T(TR(1)), n(DK_MISS_RULE), v('r')),
-      let_('mo', call('enFinOff')),
-      run('riBestSet', fld(v('best'), 'pos'), v('mo'), n(0), n(0), n(0), v('best')),
+      let_('mo', eng('finOff')),
+      run('riBestSet', fld(v('best'), 'pos'), v('mo'), n(0), fls, fls, v('best')),
     ]),
   ]),
   // A sub-parse may leave the capped flag set: only a capped arm that won makes this node capped.
-  run('enSetSt', n(ST_CAPPED), fld(v('best'), 'capped')), run('enSetSt', n(ST_FORM), fld(v('best'), 'form')), run('enSetSt', n(ST_TAIL), fld(v('best'), 'tail')),
+  setE('capped', fld(v('best'), 'capped')), setE('form', fld(v('best'), 'form')), setE('tail', fld(v('best'), 'tail')),
   ...wonPos,
   ret(gt(fld(v('best'), 'won'), n(0)), fld(v('best'), 'off')),
 ]);
@@ -1420,22 +1510,22 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
 // postfix tokens and templates, postfix and binary operators) while one binds. The left operand
 // is the node at height sb.
 const ledOk = (x: Expr): Expr => and(
-  not(and(isT(x, 4), eq(v('tc'), n(1)))),
+  not(and(isT(x, 4), v('tc'))),
   or(lt(at(x, 2), n(0)), gt(at(x, 2), v('minBp'))),
   not(and(isT(x, 3), v('nl'))),
   or(lt(at(x, 8), n(0)), not(call('riIn', atR(x, 8), v('head')))),
-  call('enWhen', at(x, 10), at(x, 11)),   // a gated led (PrattRule.ledWhen; mask 0: none)
+  wordIs('ctx', at(x, 10), at(x, 11)),   // a gated led (PrattRule.ledWhen; mask 0: none)
 );
 // `progRead`: a later test of this iteration reads `prog` (the binary arm is the last: it does not set it).
 const finLed = (form: Expr, progRead = true): Stmt[] => [
-  run('enFinLed', v('r'), v('sb'), v('leftOff'), v('start')), set('leftOff', call('enFinOff')), set('fm', form), ...(progRead ? [set('prog', tru)] : []),
+  run('enFin', v('r'), v('sb'), v('leftOff'), v('start')), set('leftOff', eng('finOff')), set('fm', form), ...(progRead ? [set('prog', tru)] : []),
 ];
 // The led at record x matched: its node; capped by its trailing operand (capsFromTail), it returns
 // at once, still capped (PrattLowering.ledArm); else the tail closes when the led closes it.
 const ledWon: Stmt[] = [
   ...finLed(at(v('x'), 7)),
-  if_(and(isT(v('x'), 6), ne(call('enSt', n(ST_CAPPED)), n(0))), [run('enSetSt', n(ST_FORM), v('fm')), ret(tru)]),
-  if_(isT(v('x'), 5), [set('tc', n(1))]),
+  if_(and(isT(v('x'), 6), eng('capped')), [setE('form', v('fm')), ret(tru)]),
+  if_(isT(v('x'), 5), [set('tc', tru)]),
 ];
 // `rebind`: the grammar has a re-bind (rebind-family.ts): a led that has one runs riRbLed.
 // opAt: the grammar has an operandsAt operator (parser-ir.ts hasOperandsAt): a binary row's cell 6 is
@@ -1444,14 +1534,14 @@ const ledWon: Stmt[] = [
 // (slash: a rule that reaches a read of a slash form puts the log back when its NUD fails, and demands
 // division at the regex token where its LED loop reads: riSlLed)
 const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, slash: number): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
-  let_('start', call('enPos')),
+  let_('start', POS),
   let_('sb', call('enSh')),
   ...(slash < 0 ? [] : [let_('lm', call('lgLen'))]),
   { k: 'letCall', names: ['ok', 'leftOff'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d'), ...(whole ? [v('own')] : [])) },
   if_(not(v('ok')), [...(slash < 0 ? [] : [if_(and(ge(call('riSlA', v('r')), n(0)), gt(call('lgLen'), v('lm'))), [run('undo', v('lm'))])]), ret(fls)]),
-  let_('fm', call('enSt', n(ST_FORM))),
-  if_(ne(call('enSt', n(ST_CAPPED)), n(0)), [ret(tru)]),
-  let_('tc', call('enSt', n(ST_TAIL))),
+  let_('fm', int(eng('form'))),
+  if_(eng('capped'), [ret(tru)]),
+  let_('tc', eng('tail'), 'bool'),
   while_(tru, [
     let_('kid', call('enPeekKid')),
     if_(lt(v('kid'), n(0)), [brk]),
@@ -1476,16 +1566,16 @@ const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, s
       inc('x', n(12)),
       inc('j'),
     ]),
-    if_(and(not(v('prog')), eq(v('tc'), n(0)), call('riIn', sec(P_POST_TOK), v('kid'))), [run('enLeafKid'), ...finLed(n(0))]),
-    if_(and(not(v('prog')), eq(v('tc'), n(0)), ge(at(v('rec'), P_POST_HOLE), n(0)), eq(v('kid'), T(n(1)))), [
+    if_(and(not(v('prog')), not(v('tc')), call('riIn', sec(P_POST_TOK), v('kid'))), [run('enLeafKid'), ...finLed(n(0))]),
+    if_(and(not(v('prog')), not(v('tc')), ge(at(v('rec'), P_POST_HOLE), n(0)), eq(v('kid'), T(n(1)))), [
       ...lvCall(isT(v('rec'), P_LV_POSTTPL), 'okt', call('enTpl', at(v('rec'), P_POST_HOLE))),
       if_(v('okt'), finLed(n(0))),
     ]),
     if_(not(v('prog')), [
       let_('q', call('riOp', sec(P_POST), n(3), v('lid'))),
-      if_(and(ge(v('q'), n(0)), eq(v('tc'), n(0)), gt(at(v('q'), 1), v('minBp')), or(not(isT(v('rec'), P_POST_SAMELINE)), not(v('nl')))), [
+      if_(and(ge(v('q'), n(0)), not(v('tc')), gt(at(v('q'), 1), v('minBp')), or(not(isT(v('rec'), P_POST_SAMELINE)), not(v('nl')))), [
         if_(and(isT(v('q'), 2), ne(v('fm'), n(0))), [ret(fls)]),
-        run('enLeafOp'), ...finLed(n(1)), set('tc', n(1)),
+        run('enLeafOp'), ...finLed(n(1)), set('tc', tru),
       ]),
     ]),
     if_(not(v('prog')), [
@@ -1499,20 +1589,20 @@ const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, s
       ...lvCall(isT(v('b'), 5), 'okr', operand(at(v('b'), 2))),
       if_(not(v('okr')), [undo('kb'), brk]),
       // an operandsAt operator's right operand of FORM_SKIP fails the call at the operator
-      ...(opAt ? [if_(and(isT(v('b'), 6), eq(call('enSt', n(ST_FORM)), n(3))), [undo('kb'), ret(fls)])] : []),
+      ...(opAt ? [if_(and(isT(v('b'), 6), eq(int(eng('form')), n(3))), [undo('kb'), ret(fls)])] : []),
       run('enUnmark', v('kb')),
       ...finLed(opAt ? at(v('b'), 7) : n(1), false),
       // A capped right operand caps this node: it returns at once, still capped (PrattLowering.binary).
-      if_(ne(call('enSt', n(ST_CAPPED)), n(0)), [run('enSetSt', n(ST_FORM), opAt ? v('fm') : n(1)), ret(tru)]),
-      set('tc', n(1)),
+      if_(eng('capped'), [setE('form', opAt ? v('fm') : n(1)), ret(tru)]),
+      set('tc', tru),
     ]),
   ]),
   // The scope's entry (own 1, 2) with tokens left: where a repair fires they are extra, one `$error`
   // node of them all, and the entry's node holds it as its last child (riRdInOf's tail).
-  ...(whole ? [if_(and(ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1)), run('enFinLed', v('r'), v('sb'), v('leftOff'), v('start'))])] : []),
+  ...(whole ? [if_(and(ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1)), run('enFin', v('r'), v('sb'), v('leftOff'), v('start'))])] : []),
   // A sub-parse's capped flag is not this node's (PrattLowering.bpClose).
-  run('enSetSt', n(ST_CAPPED), n(0)),
-  run('enSetSt', n(ST_FORM), v('fm')),
+  setE('capped', fls),
+  setE('form', v('fm')),
   ret(tru),
 ]);
 
@@ -1543,15 +1633,15 @@ const INF = 1 << 30;
  *  the edit fuzz at or below 44, so 125 = 1.5 x 83. The interpreted frames share the stack with the
  *  native levels: DEPTH_LIMIT is measured with these 125 frames on it. */
 export const RI_LEVELS = 125;
-const rm = (i: number): Expr => call('enRm', n(i));
+const rm = (i: number): Expr => rmAt(n(i));
 // A repair was made (RM_FIRED rises).
-const fired: Stmt = run('enRmSet', n(RM_FIRED), add(rm(RM_FIRED), n(1)));
+const fired: Stmt = rmSet(n(RM_FIRED), add(rm(RM_FIRED), n(1)));
 // Cells [a, b) of the repair memory removed (the cells after them moved down).
 const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
-  let_('ln', call('enRmLen')),
+  let_('ln', RM_LEN),
   let_('i', v('b')),
-  while_(lt(v('i'), v('ln')), [run('enRmSet', sub(add(v('a'), v('i')), v('b')), call('enRm', v('i'))), inc('i')]),
-  run('enRmCut', sub(v('ln'), sub(v('b'), v('a')))),
+  while_(lt(v('i'), v('ln')), [rmSet(sub(add(v('a'), v('i')), v('b')), rmAt(v('i'))), inc('i')]),
+  rmCut(sub(v('ln'), sub(v('b'), v('a')))),
 ]);
 // Whether a bar lies in [lo, hi].
 const riBarInOf = (slash: number): Fn => method('riBarIn', [['lo', 'int'], ['hi', 'int']], ['bool'], [
@@ -1559,7 +1649,7 @@ const riBarInOf = (slash: number): Fn => method('riBarIn', [['lo', 'int'], ['hi'
   ...(slash < 0 ? [] : [if_(eq(v('nb'), n(0)), [ret(fls)]), let_('lx', off(slash, v('lo'))), let_('hx', off(slash, v('hi')))]),
   let_('i', n(0)),
   while_(lt(v('i'), v('nb')), [
-    let_('b', call('enRm', add(n(RM_BARS), v('i')))),
+    let_('b', rmAt(add(n(RM_BARS), v('i')))),
     if_(and(ge(v('b'), v(slash < 0 ? 'lo' : 'lx')), bin('le', v('b'), v(slash < 0 ? 'hi' : 'hx'))), [ret(tru)]),
     inc('i'),
   ]),
@@ -1573,7 +1663,7 @@ const riBarMinOf = (slash: number): Fn => method('riBarMin', [['p', 'int']], ['i
   let_('m', n(slash < 0 ? INF : -1)),
   let_('i', n(0)),
   while_(lt(v('i'), v('nb')), [
-    let_('b', call('enRm', add(n(RM_BARS), v('i')))),
+    let_('b', rmAt(add(n(RM_BARS), v('i')))),
     if_(and(ge(v('b'), v(slash < 0 ? 'p' : 'px')), slash < 0 ? lt(v('b'), v('m')) : or(lt(v('m'), n(0)), lt(v('b'), v('m')))), [set('m', v('b'))]),
     inc('i'),
   ]),
@@ -1581,13 +1671,13 @@ const riBarMinOf = (slash: number): Fn => method('riBarMin', [['p', 'int']], ['i
 ]);
 // A required match failed at token p: the attempt's farthest failure.
 // (slash: riFailO takes the failure as the memory keeps it, an offset.)
-const failMax = (name: string): Fn => method(name, [['p', 'int']], [], [if_(gt(v('p'), rm(RM_FAIL)), [run('enRmSet', n(RM_FAIL), v('p'))])]);
+const failMax = (name: string): Fn => method(name, [['p', 'int']], [], [if_(gt(v('p'), rm(RM_FAIL)), [rmSet(n(RM_FAIL), v('p'))])]);
 const riFailFns = (slash: number): Fn[] => (slash < 0 ? [failMax('riFail')] : [method('riFail', [['p', 'int']], [], [run('riFailO', off(slash, v('p')))]), failMax('riFailO')]);
 const failKept = (slash: number, e: Expr): Stmt => run(slash < 0 ? 'riFail' : 'riFailO', e);
 // The match of step op (REC_S_LIT / COMP: a literal, lid x; REC_S_TOK: a token of kind x).
 const riMatch = method('riMatch', [['op', 'int'], ['x', 'int']], ['bool'], [
   if_(eq(v('op'), n(REC_S_LIT)), [ret(call('enLit', v('x')))]),
-  if_(eq(v('op'), n(REC_S_COMP)), [ret(call('enComp', v('x')))]),
+  if_(eq(v('op'), n(REC_S_COMP)), [ret(call('matchComp', v('x')))]),
   ret(call('enTok', v('x'))),
 ]);
 // Whether a repair fires at token p (where a required item failed): a bar is near (in [p, p + 2])
@@ -1605,35 +1695,35 @@ const riRep = method('riRep', [['p', 'int']], ['bool'], [
 const riWinOf = (slash: number): Fn => method('riWin', [['lo', 'int'], ['hi', 'int']], [], [
   if_(call('riBarIn', v('lo'), add(v('hi'), n(1))), [
     ...(slash < 0 ? [] : [let_('last', n(-1)), if_(gt(v('hi'), v('lo')), [set('last', off(slash, sub(v('hi'), n(1))))])]),
-    run('enRmPush', n(RK_WIN)), run('enRmPush', v('lo')), run('enRmPush', v(slash < 0 ? 'hi' : 'last')),
+    rmPush(n(RK_WIN), v('lo'), v(slash < 0 ? 'hi' : 'last')),
   ]),
 ]);
 // A passed token-set test at token p (kind RK_SET / RK_SETCTX, arg as the layout says): its window,
 // kept as riWin's is.
 const riWinSet = method('riWinSet', [['p', 'int'], ['kind', 'int'], ['arg', 'int']], [], [
-  if_(call('riBarIn', v('p'), add(v('p'), n(2))), [run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', v('arg'))]),
+  if_(call('riBarIn', v('p'), add(v('p'), n(2))), [rmPush(v('kind'), v('p'), v('arg'))]),
 ]);
 // An `aheadCtx` window's arg: set * 2 + is (s2), shifted left by the context bits, plus the context in
 // force (its low bits: the words' bits; riSetPass reads them back).
 const riCtxArg = method('riCtxArg', [['s2', 'int']], ['int'], [
   let_('nb', T(TR(7))),
-  let_('cx', call('enSt', n(ST_CTX))),
+  let_('cx', int(eng('ctx'))),
   ret(add(bin('shl', v('s2'), v('nb')), sub(v('cx'), bin('shl', bin('shr', v('cx'), v('nb')), v('nb'))))),
 ]);
 // Whether the lookahead window of cell i ends past token p (its end after p; slash: its last token at or after p).
-const winPast = (slash: number, i: Expr, p: Expr): Expr => (slash < 0 ? gt(call('enRm', add(i, n(2))), p) : ge(call('enRm', add(i, n(2))), off(slash, p)));
+const winPast = (slash: number, i: Expr, p: Expr): Expr => (slash < 0 ? gt(rmAt(add(i, n(2))), p) : ge(rmAt(add(i, n(2))), off(slash, p)));
 // Whether window cell i covers token p.
 const riCoversOf = (slash: number): Fn => method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
-  let_('lo', call('enRm', add(v('i'), n(1)))),
-  if_(eq(call('enRm', v('i')), n(RK_WIN)), [ret(and(bin('le', v('lo'), v('p')), slash < 0 ? lt(v('p'), call('enRm', add(v('i'), n(2)))) : winPast(slash, v('i'), v('p'))))]),
+  let_('lo', rmAt(add(v('i'), n(1)))),
+  if_(eq(rmAt(v('i')), n(RK_WIN)), [ret(and(bin('le', v('lo'), v('p')), slash < 0 ? lt(v('p'), rmAt(add(v('i'), n(2)))) : winPast(slash, v('i'), v('p'))))]),
   ret(eq(v('lo'), v('p'))),
 ]);
 // Whether token p lies in a live window.
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
-    run('enScan'),
-    if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
+  while_(lt(add(v('i'), n(2)), RM_LEN), [
+    bump('scanned'),
+    if_(and(ge(rmAt(v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
     inc('i', n(3)),
   ]),
   ret(fls),
@@ -1641,8 +1731,8 @@ const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
 // Whether the token-set test of window cell i passes on a token (lid, kid; kid < 0: the end of
 // input, where only a negative test passes), as the native `ahead` / `aheadCtx` test would.
 const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
-  let_('arg', call('enRm', add(v('i'), n(2)))),
-  let_('wc', eq(call('enRm', v('i')), n(RK_SETCTX)), 'bool'),
+  let_('arg', rmAt(add(v('i'), n(2)))),
+  let_('wc', eq(rmAt(v('i')), n(RK_SETCTX)), 'bool'),
   let_('nb', n(0)),
   if_(v('wc'), [set('nb', T(TR(7)))]),
   let_('s2', bin('shr', v('arg'), v('nb'))),
@@ -1670,11 +1760,11 @@ const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'in
 // p passes on it.
 const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
-    run('enScan'),
-    let_('kd', call('enRm', v('i'))),
+  while_(lt(add(v('i'), n(2)), RM_LEN), [
+    bump('scanned'),
+    let_('kd', rmAt(v('i'))),
     if_(and(eq(v('kd'), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(fls)]),
-    if_(and(gt(v('kd'), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
+    if_(and(gt(v('kd'), n(RK_WIN)), eq(rmAt(add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
     inc('i', n(3)),
   ]),
   ret(tru),
@@ -1695,7 +1785,7 @@ const riSupLit = method('riSupLit', [['p', 'int'], ['l', 'int']], ['bool'], [
 const riRepN = method('riRepN', [['a', 'int'], ['b', 'int']], ['int'], [
   let_('c', n(0)),
   let_('i', v('a')),
-  while_(lt(v('i'), v('b')), [if_(lt(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
+  while_(lt(v('i'), v('b')), [if_(lt(rmAt(v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
   ret(v('c')),
 ]);
 // The text offset of the last zero-width repair (a supplied literal, token or operand: its node's
@@ -1704,8 +1794,8 @@ const riRepLast = method('riRepLast', [['a', 'int'], ['b', 'int']], ['int'], [
   let_('m', n(-1)),
   let_('i', v('a')),
   while_(lt(v('i'), v('b')), [
-    let_('kd', call('enRm', v('i'))),
-    if_(and(lt(v('kd'), n(RK_WIN)), ne(v('kd'), n(DK_SKIP)), gt(call('enRm', add(v('i'), n(1))), v('m'))), [set('m', call('enRm', add(v('i'), n(1))))]),
+    let_('kd', rmAt(v('i'))),
+    if_(and(lt(v('kd'), n(RK_WIN)), ne(v('kd'), n(DK_SKIP)), gt(rmAt(add(v('i'), n(1))), v('m'))), [set('m', rmAt(add(v('i'), n(1))))]),
     inc('i', n(3)),
   ]),
   ret(v('m')),
@@ -1714,14 +1804,14 @@ const riRepLast = method('riRepLast', [['a', 'int'], ['b', 'int']], ['int'], [
 const riWinDrop = method('riWinDrop', [], [], [
   let_('j', n(RM_DIAGS)),
   let_('i', n(RM_DIAGS)),
-  while_(lt(v('i'), call('enRmLen')), [
-    if_(lt(call('enRm', v('i')), n(RK_WIN)), [
-      run('enRmSet', v('j'), call('enRm', v('i'))), run('enRmSet', add(v('j'), n(1)), call('enRm', add(v('i'), n(1)))), run('enRmSet', add(v('j'), n(2)), call('enRm', add(v('i'), n(2)))),
+  while_(lt(v('i'), RM_LEN), [
+    if_(lt(rmAt(v('i')), n(RK_WIN)), [
+      rmSet(v('j'), rmAt(v('i'))), rmSet(add(v('j'), n(1)), rmAt(add(v('i'), n(1)))), rmSet(add(v('j'), n(2)), rmAt(add(v('i'), n(2)))),
       inc('j', n(3)),
     ]),
     inc('i', n(3)),
   ]),
-  run('enRmCut', v('j')),
+  rmCut(v('j')),
 ]);
 // Whether the scope's entry, stopped here with tokens left, takes them as one trailing `$error`
 // (riRdInOf's tail, riBpIn's): a repair fires here (riNear) and the attempt recorded no failure where
@@ -1730,10 +1820,10 @@ const riWinDrop = method('riWinDrop', [], [], [
 // `(b` extra): the attempt fails instead and the next one repairs there; when that one stops here
 // again (its failure at a bar already), the tokens left are extra.
 const riTailOkOf = (slash: number): Fn => method('riTailOk', [], ['bool'], [
-  let_('p', call('enPos')),
+  let_('p', POS),
   let_('f', rm(RM_FAIL)),
   let_('nb', rm(RM_NB)),
-  ret(and(ge(call('enPeekKid'), n(0)), call('riNear', v('p')), or(bin('le', v('f'), off(slash, v('p'))), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))))),
+  ret(and(ge(call('enPeekKid'), n(0)), call('riNear', v('p')), or(bin('le', v('f'), off(slash, v('p'))), and(gt(v('nb'), n(0)), bin('le', v('f'), rmAt(add(n(RM_BARS - 1), v('nb')))))))),
 ]);
 // Whether a repair can fire at token p (riRep, nothing recorded).
 const riNear = method('riNear', [['p', 'int']], ['bool'], [
@@ -1755,27 +1845,27 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   let_('nl', call('enPeekLid')),
   let_('nk', call('enPeekKid')),
   if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
-  let_('ln', call('enRmLen')),
+  let_('ln', RM_LEN),
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), v('ln')), [
-    run('enScan'),
-    if_(and(gt(call('enRm', v('i')), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), call('enRm', v('i')), call('enRm', add(v('i'), n(2))))]),
+    bump('scanned'),
+    if_(and(gt(rmAt(v('i')), n(RK_WIN)), eq(rmAt(add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), rmAt(v('i')), rmAt(add(v('i'), n(2))))]),
     inc('i', n(3)),
   ]),
   ret(tru),
 ]);
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
 const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int']], [], [
-  run('enFinLed', T(TR(0)), v('c'), n(0), v('p')),
-  run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', call('enPos')), fired,
+  run('enFin', T(TR(0)), v('c'), n(0), v('p')),
+  rmPush(v('kind'), v('p'), POS), fired,
 ]);
 // A zero-width node of rule r at the position, and its repair (kind, the node's offset, arg). The
 // offset is the node's, not a token index: at the end of a capped operand's tokens (a re-bind's
 // cap) it lies after the cap's last token, which the token after it would not say.
 const riRepNode = method('riRepNode', [['r', 'int'], ['kind', 'int'], ['arg', 'int']], [], [
   run('enMiss', v('r')),
-  let_('o', call('enFinOff')),
-  run('enRmPush', v('kind')), run('enRmPush', v('o')), run('enRmPush', v('arg')), fired,
+  let_('o', eng('finOff')),
+  rmPush(v('kind'), v('o'), v('arg')), fired,
 ]);
 // Whether literal l may be supplied at token p (take 0), or taken out as the extra token at p (take
 // 1), as a text edit that lexes to the stream the repair claims (parser-ir.ts recoveryTables, cells
@@ -1792,31 +1882,31 @@ const riLexOk = method('riLexOk', [['l', 'int'], ['p', 'int'], ['take', 'int']],
 ]);
 // The kind of the last token with a width before index p (-1: none). Those tokens were read already.
 const riKidBefore = method('riKidBefore', [['p', 'int']], ['int'], [
-  let_('save', call('enPos')),
-  let_('le', call('enLookEnd')),
+  let_('save', POS),
+  let_('le', LOOK_END),
   let_('i', sub(v('p'), n(1))),
   let_('k', n(-1)),
   while_(and(lt(v('k'), n(0)), ge(v('i'), n(0))), [
-    run('enSetPos', v('i')),
+    setE('pos', v('i')),
     if_(call('enPeekWide'), [set('k', call('enPeekKid'))]),
     set('i', sub(v('i'), n(1))),
   ]),
-  run('enSetPos', v('save')),
+  setE('pos', v('save')),
   run('enLookSet', v('le')),
   ret(v('k')),
 ]);
 // Whether a token from index q on has a width. It reads the tokens up to the first one with a width
 // (or the end), so the lookahead mark takes them in (an edit there changes this answer).
 const riWideFrom = method('riWideFrom', [['q', 'int']], ['bool'], [
-  let_('save', call('enPos')),
-  let_('le', call('enLookEnd')),
+  let_('save', POS),
+  let_('le', LOOK_END),
   let_('w', fls, 'bool'),
-  run('enSetPos', v('q')),
+  setE('pos', v('q')),
   while_(and(not(v('w')), ge(call('enPeekKid'), n(0))), [
-    if_(call('enPeekWide'), [set('w', tru)], [let_('nx', add(call('enPos'), n(1))), run('enSetPos', v('nx'))]),
+    if_(call('enPeekWide'), [set('w', tru)], [let_('nx', add(POS, n(1))), setE('pos', v('nx'))]),
   ]),
-  let_('e', call('enLookEnd')),
-  run('enSetPos', v('save')),
+  let_('e', LOOK_END),
+  setE('pos', v('save')),
   if_(gt(v('le'), v('e')), [set('e', v('le'))]),
   run('enLookSet', v('e')),
   ret(v('w')),
@@ -1825,7 +1915,7 @@ const riWideFrom = method('riWideFrom', [['q', 'int']], ['bool'], [
 // fires it is repaired: when it is the token after, the token at the position is extra (an `$error`
 // node over it, then the match); else it is supplied (a `$missing` node). Otherwise a failure.
 const riMissOf = (stateKinds: boolean, relex: boolean): Fn => method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
-  let_('p', call('enPos')),
+  let_('p', POS),
   if_(not(call('riRep', v('p'))), [ret(fls)]),
   if_(ge(call('enPeekKid'), n(0)), [
     let_('k', call('enMark')),
@@ -1854,41 +1944,41 @@ const riMissOf = (stateKinds: boolean, relex: boolean): Fn => method('riMiss', [
 // The index of the name token of an end tag at token p (tagOpen, closeMarker, a name kind), else -1. It reads the
 // three tokens, so the lookahead mark takes them in.
 const riMkNameOf = (mk: MkIds): Fn => method('riMkName', [['p', 'int']], ['int'], [
-  let_('save', call('enPos')),
-  let_('le', call('enLookEnd')),
+  let_('save', POS),
+  let_('le', LOOK_END),
   let_('q', n(-1)),
-  run('enSetPos', v('p')),
+  setE('pos', v('p')),
   if_(eq(call('enPeekLid'), n(mk.open)), [
-    run('enSetPos', add(v('p'), n(1))),
+    setE('pos', add(v('p'), n(1))),
     if_(eq(call('enPeekLid'), n(mk.marker)), [
-      run('enSetPos', add(v('p'), n(2))),
+      setE('pos', add(v('p'), n(2))),
       let_('kd', call('enPeekKid')),
       if_(mk.names.map((k) => eq(v('kd'), n(k))).reduce((a, b) => or(a, b)), [set('q', add(v('p'), n(2)))]),
     ]),
   ]),
-  let_('e', call('enLookEnd')),
-  run('enSetPos', v('save')),
+  let_('e', LOOK_END),
+  setE('pos', v('save')),
   if_(gt(v('le'), v('e')), [set('e', v('le'))]),
   run('enLookSet', v('e')),
   ret(v('q')),
 ]);
 // Whether the token after token p is the closeMarker (p a tagOpen: an end tag begins there).
 const riMkIsEndOf = (mk: MkIds): Fn => method('riMkIsEnd', [['p', 'int']], ['bool'], [
-  let_('save', call('enPos')),
-  let_('le', call('enLookEnd')),
-  run('enSetPos', add(v('p'), n(1))),
+  let_('save', POS),
+  let_('le', LOOK_END),
+  setE('pos', add(v('p'), n(1))),
   let_('r', eq(call('enPeekLid'), n(mk.marker)), 'bool'),
-  let_('e', call('enLookEnd')),
-  run('enSetPos', v('save')),
+  let_('e', LOOK_END),
+  setE('pos', v('save')),
   if_(gt(v('le'), v('e')), [set('e', v('le'))]),
   run('enLookSet', v('e')),
   ret(v('r')),
 ]);
 // Whether the name token at index q names an open container: one of the stack's entries but its innermost `skip`.
 const riMkOpenIs = method('riMkOpenIs', [['q', 'int'], ['skip', 'int']], ['bool'], [
-  let_('i', sub(sub(call('enMkN'), n(1)), v('skip'))),
+  let_('i', sub(sub(MK_N, n(1)), v('skip'))),
   while_(ge(v('i'), n(0)), [
-    if_(call('enMkIs', call('enMkAt', v('i')), v('q')), [ret(tru)]),
+    if_(call('enMkIs', mkAt(v('i')), v('q')), [ret(tru)]),
     set('i', sub(v('i'), n(1))),
   ]),
   ret(fls),
@@ -1905,22 +1995,22 @@ const riMkEnd = method('riMkEnd', [['pc', 'int']], ['bool'], [
     let_('q', call('riMkName', v('pc'))),
     if_(or(lt(v('q'), n(0)), not(call('riMkOpenIs', v('q'), n(1)))), [ret(fls)]),
   ]),
-  run('riRepNode', T(TR(1)), n(DK_MISS_LIT), sub(n(-1), call('enMkAt', sub(call('enMkN'), n(1))))),
+  run('riRepNode', T(TR(1)), n(DK_MISS_LIT), sub(n(-1), mkAt(sub(MK_N, n(1))))),
   ret(tru),
 ]);
 // The extent of the tag whose tagOpen is at token p0: its tokens up to the first tagClose (taken in), else up to the
 // next tagOpen or the end of input. x * 2 + cl: x the index where it ends (the tagClose's, cl 1; else of what stands
 // after the tag, cl 0). It reads those tokens, so the lookahead mark takes them in.
 const riMkExtOf = (mk: MkIds): Fn => method('riMkExt', [['p0', 'int']], ['int'], [
-  let_('save', call('enPos')),
-  let_('le', call('enLookEnd')),
+  let_('save', POS),
+  let_('le', LOOK_END),
   let_('x', add(v('p0'), n(1))),
-  run('enSetPos', v('x')),
-  while_(and(ge(call('enPeekKid'), n(0)), ne(call('enPeekLid'), n(mk.close)), ne(call('enPeekLid'), n(mk.open))), [inc('x'), run('enSetPos', v('x'))]),
+  setE('pos', v('x')),
+  while_(and(ge(call('enPeekKid'), n(0)), ne(call('enPeekLid'), n(mk.close)), ne(call('enPeekLid'), n(mk.open))), [inc('x'), setE('pos', v('x'))]),
   let_('cl', n(0)),
   if_(and(ge(call('enPeekKid'), n(0)), eq(call('enPeekLid'), n(mk.close))), [set('cl', n(1))]),
-  let_('e', call('enLookEnd')),
-  run('enSetPos', v('save')),
+  let_('e', LOOK_END),
+  setE('pos', v('save')),
   if_(gt(v('le'), v('e')), [set('e', v('le'))]),
   run('enLookSet', v('e')),
   ret(add(add(v('x'), v('x')), v('cl'))),
@@ -1971,7 +2061,7 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
   let_('xe', call('riMkExt', v('p0'))),
   let_('x', bin('shr', v('xe'), n(1))),
   let_('c', call('enSh')),
-  while_(lt(call('enPos'), sub(v('xe'), v('x'))), [run('enLeafKid')]),
+  while_(lt(POS, sub(v('xe'), v('x'))), [run('enLeafKid')]),
   run('riErrNode', v('c'), v('p0'), n(DK_SKIP)),
   ret(),
 ]);
@@ -1985,29 +2075,29 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 // parse failed, inside this frame's window: the frame is interpreted there and repaired at that
 // token, not cut short where its caller failed after it (`f` + `;` before the `(`).
 const riKeptOf = (slash: number): Fn => method('riKept', [['x', 'int']], [], [
-  if_(and(gt(sub(v('x'), n(1)), call('enPos')), gt(off(slash, sub(v('x'), n(1))), rm(RM_KEPT))), [run('enRmSet', n(RM_KEPT), off(slash, sub(v('x'), n(1))))]),
+  if_(and(gt(sub(v('x'), n(1)), POS), gt(off(slash, sub(v('x'), n(1))), rm(RM_KEPT))), [rmSet(n(RM_KEPT), off(slash, sub(v('x'), n(1))))]),
 ]);
 // The native call of rule r (bp < 0) or Pratt rule r at bp: ok, and x, one past the farthest token it
 // examined (the examined extent before it is kept: the larger of the two).
 const natCall: Stmt[] = [
-  let_('lk', call('enLookEnd')),
+  let_('lk', LOOK_END),
   run('enLookSet', n(0)),
   let_('ok', fls, 'bool'),
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),
-  let_('x', call('enLookEnd')),
+  let_('x', LOOK_END),
   if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
 ];
 const riNatOf = (slash: number): Fn => method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
   if_(eq(rm(RM_REC), n(0)), [ret(n(NAT_FAILED))]),
-  let_('start', call('enPos')),
+  let_('start', POS),
   let_('k', call('enMark')),
   // The engine's flags as the native call found them, put back when it is undone, so the interpreted frame starts where the native one did.
-  ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
+  ...saveSt,
   ...natCall,
   if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(n(NAT_KEPT))]),
-  let_('e', off(slash, call('enPos'))),
+  let_('e', off(slash, POS)),
   undo('k'),
-  ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
+  ...putSt,
   if_(v('ok'), [ret(v('e'))]),
   ret(n(NAT_FAILED)),
 ]);
@@ -2017,7 +2107,7 @@ const riNatOf = (slash: number): Fn => method('riNat', [['r', 'int'], ['bp', 'in
 // export type` because `x` follows; a `,` supplied before `x` makes that member no parse).
 const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
   ...natCall,
-  if_(v('ok'), [run('riKept', v('x')), run('riWin', call('enPos'), v('x'))]),
+  if_(v('ok'), [run('riKept', v('x')), run('riWin', POS, v('x'))]),
   ret(v('ok')),
 ]);
 // Termination T2 (recovering only): the interpreted rd / Pratt frames entered at one position with
@@ -2043,26 +2133,26 @@ const riFrameInOf = (whole: boolean): Fn => method('riFrameIn', [['r', 'int'], [
 const riFrameOf = (whole: boolean, slash: number): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ['nb', 'int'], ['nat', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(frame)]),
   // the least d a frame entered (RM_LOW: riMemo, where a run's interpreted frames reached RI_LEVELS)
-  if_(lt(v('d'), rm(RM_LOW)), [run('enRmSet', n(RM_LOW), v('d'))]),
-  let_('p', call('enPos')),
+  if_(lt(v('d'), rm(RM_LOW)), [rmSet(n(RM_LOW), v('d'))]),
+  let_('p', POS),
   let_('sp', rm(RM_SP)),
   let_('sd', rm(RM_SD)),
   let_('nd', n(1)),
   if_(eq(v('sp'), v('p')), [set('nd', add(v('sd'), n(1)))]),
   if_(gt(v('nd'), add(add(T(n(0)), T(n(0))), n(2))), [ret(fls)]),
-  run('enRmSet', n(RM_SP), v('p')), run('enRmSet', n(RM_SD), v('nd')),
-  ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
-  let_('len0', call('enRmLen')),
+  rmSet(n(RM_SP), v('p')), rmSet(n(RM_SD), v('nd')),
+  ...saveSt,
+  let_('len0', RM_LEN),
   let_('f0', rm(RM_FIRED)),
   let_('k', call('enMark')),
   let_('ok', frame, 'bool'),
-  run('enRmSet', n(RM_SP), v('sp')), run('enRmSet', n(RM_SD), v('sd')),
+  rmSet(n(RM_SP), v('sp')), rmSet(n(RM_SD), v('sd')),
   // (where it ends where the native call did, its tree is kept: the verdict and the extent are the strict ones)
   let_('diff', fls, 'bool'),
-  if_(v('ok'), [set('diff', or(lt(v('nat'), n(0)), ne(off(slash, call('enPos')), v('nat'))))], [set('diff', ge(v('nat'), n(0)))]),
-  if_(and(v('diff'), ne(rm(RM_FIRED), v('f0')), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
+  if_(v('ok'), [set('diff', or(lt(v('nat'), n(0)), ne(off(slash, POS), v('nat'))))], [set('diff', ge(v('nat'), n(0)))]),
+  if_(and(v('diff'), ne(rm(RM_FIRED), v('f0')), eq(call('riRepN', v('len0'), RM_LEN), n(0))), [
     undo('k'),
-    ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
+    ...putSt,
     set('ok', fls),
     if_(ge(v('nat'), n(0)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
   ], [run('enUnmark', v('k'))]),
@@ -2081,21 +2171,21 @@ const riUnitOf = (whole: boolean, slash: number): Fn => method('riUnit', [['el',
     let_('nat', call('riNat', v('e'), n(-1))),
     let_('ok', eq(v('nat'), n(NAT_KEPT)), 'bool'),
     if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(RI_LEVELS - 1), n(-1), v('nat'), n(1)))]),
-    if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', call('enPos')), ret(fls)]),
+    if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', POS), ret(fls)]),
     ret(v('ok')),
   ] : [ret(and(call('riRule', T(TR(2)), n(RI_LEVELS)), lt(call('enPeekKid'), n(0))))]),
   while_(tru, [
-    let_('p0', call('enPos')),
+    let_('p0', POS),
     if_(not(call('riStep', v('el'), n(RI_LEVELS))), [ret(fls)]),
-    let_('p1', call('enPos')),
+    let_('p1', POS),
     if_(bin('le', v('p1'), v('p0')), [ret(fls)]),
     if_(gt(off(slash, v('p1')), v('upto')), [ret(tru)]),
   ]),
 ]);
 // The attempts at one scope: attempt 0 strict, each next one with one more bar; whether one matched
 // (its nodes and repairs kept; a failed one undone).
-const riAttemptsOf = (slash: number, deep = (x: Stmt): Stmt[] => (slash < 0 ? [x] : [if_(eq(call('enConf'), n(0)), [x])])): Fn => method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool'], [
-  run('enRmSet', n(RM_NB), n(0)),
+const riAttemptsOf = (slash: number, deep = (x: Stmt): Stmt[] => (slash < 0 ? [x] : [if_(eq(eng('conf'), n(0)), [x])])): Fn => method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool'], [
+  rmSet(n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
   // (kx: kept extents place bars; kb, kg: the first bar placed from one, and the attempt's own failure)
   // One kept bar per chain: once a bar was placed from a kept extent (kb >= 0), the bars after it are the ordinary
@@ -2106,33 +2196,33 @@ const riAttemptsOf = (slash: number, deep = (x: Stmt): Stmt[] => (slash < 0 ? [x
   let_('kb', n(-1)),
   let_('kg', n(-1)),
   while_(tru, [
-    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_KEPT), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_SP), n(-1)), run('enRmSet', n(RM_SD), n(0)),
-    run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
-    if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [run('enRmSet', n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
+    rmSet(n(RM_FAIL), n(-1)), rmSet(n(RM_KEPT), n(-1)), rmSet(n(RM_PROBE), n(-1)), rmSet(n(RM_SP), n(-1)), rmSet(n(RM_SD), n(0)),
+    rmSet(n(RM_ATT), add(rm(RM_ATT), n(1))),
+    if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [rmSet(n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
     let_('k', call('enMark')),
-    run('enDepReset'),
+    run('depReset'),
     // (an attempt that went past the nesting limit failed, whatever it matched, and the scope's
     // attempts end: a bar repairs no depth; its fallback's `$error` says so, RM_DEEP)
-    if_(and(call('riUnit', v('el'), v('upto')), lt(call('enDeepAt'), n(0))), [run('enUnmark', v('k')), ret(tru)]),
+    if_(and(call('riUnit', v('el'), v('upto')), lt(eng('deepAt'), n(0))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
-    if_(ge(call('enDeepAt'), n(0)), [...deep(run('enRmSet', n(RM_DEEP), call('enDeepAt'))), brk]),
+    if_(ge(eng('deepAt'), n(0)), [...deep(rmSet(n(RM_DEEP), eng('deepAt'))), brk]),
     let_('g', rm(RM_FAIL)),
     let_('f', v('g')),
     if_(and(v('kx'), lt(v('kb'), n(0)), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
     let_('nb', rm(RM_NB)),
-    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS)), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))), [
+    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS)), and(gt(v('nb'), n(0)), bin('le', v('f'), rmAt(add(n(RM_BARS - 1), v('nb')))))), [
       // The attempts stopped (no failure past the last bar). Where a bar was placed from a kept
       // extent, they go back to the first such bar and place the ordinary failure of its attempt
       // there, with kept extents placing no bar from then on: the bars that follow are the ones
       // ordinary failures alone place, so a scope matches wherever it matched without kept extents.
       if_(lt(v('kb'), n(0)), [brk]),
       set('nb', v('kb')), set('f', v('kg')), set('kx', fls), set('kb', n(-1)),
-      if_(or(lt(v('f'), n(0)), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))), [brk]),
+      if_(or(lt(v('f'), n(0)), and(gt(v('nb'), n(0)), bin('le', v('f'), rmAt(add(n(RM_BARS - 1), v('nb')))))), [brk]),
     ], [
       if_(and(lt(v('kb'), n(0)), gt(v('f'), v('g'))), [set('kb', v('nb')), set('kg', v('g'))]),
     ]),
-    run('enRmSet', add(n(RM_BARS), v('nb')), v('f')),
-    run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
+    rmSet(add(n(RM_BARS), v('nb')), v('f')),
+    rmSet(n(RM_NB), add(v('nb'), n(1))),
   ]),
   ret(fls),
 ]);
@@ -2153,33 +2243,33 @@ const riAttemptsOf = (slash: number, deep = (x: Stmt): Stmt[] => (slash < 0 ? [x
 // limit) and ends at a probed token where el parses strictly within the limit. Only text past the limit changes:
 // elsewhere no probe goes past it and a SKIP node probes every token as before.
 const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
-  let_('p0', call('enPos')),
+  let_('p0', POS),
   let_('c', call('enSh')),
   let_('kind', n(DK_SKIP)),
-  if_(ge(rm(RM_DEEP), n(0)), [set('kind', n(DK_DEEP)), run('enRmSet', n(RM_DEEP), n(-1))]),
+  if_(ge(rm(RM_DEEP), n(0)), [set('kind', n(DK_DEEP)), rmSet(n(RM_DEEP), n(-1))]),
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
   run('enLeafKid'),
   while_(ge(call('enPeekKid'), n(0)), [
     let_('e', n(-1)),
     if_(and(ge(v('el'), n(0)), or(lt(v('sync'), n(0)), call('riSig', v('sync')))), [
-      let_('p1', call('enPos')),
+      let_('p1', POS),
       let_('k', call('enMark')),
-      let_('lk', call('enLookEnd')),
+      let_('lk', LOOK_END),
       run('enLookSet', n(0)),
-      run('enDepReset'),
+      run('depReset'),
       let_('ok', call('riStep', v('el'), n(0)), 'bool'),
-      let_('p2', call('enPos')),
-      let_('x', call('enLookEnd')),
+      let_('p2', POS),
+      let_('x', LOOK_END),
       if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
       undo('k'),
-      set('e', call('enDeepAt')),
+      set('e', eng('deepAt')),
       if_(and(v('ok'), gt(v('p2'), v('p1')), lt(v('e'), n(0))), [brk]),
       // (x: one past the last token examined; one that looked at the end of input examined the last token)
-      if_(gt(v('x'), call('enTokN')), [set('x', call('enTokN'))]),
+      if_(gt(v('x'), TOK_N), [set('x', TOK_N)]),
       if_(and(eq(v('kind'), n(DK_DEEP)), gt(sub(v('x'), n(2)), v('e'))), [set('e', sub(v('x'), n(2)))]),
     ]),
     run('enLeafKid'),
-    while_(and(le(call('enPos'), v('e')), ge(call('enPeekKid'), n(0))), [run('enLeafKid')]),
+    while_(and(le(POS, v('e')), ge(call('enPeekKid'), n(0))), [run('enLeafKid')]),
   ]),
   run('riErrNode', v('c'), v('p0'), v('kind')),
 ]);
@@ -2201,18 +2291,18 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // (k: the mark riTotal took before it; an iteration that matched nothing, or went past the nesting
 // limit whatever it consumed, is undone to k)
 const riIter = method('riIter', [['el', 'int'], ['p', 'int'], ['k', 'int']], ['bool'], [
-  run('enDepReset'),
+  run('depReset'),
   let_('r', call('enIter', v('p'))),
   if_(lt(v('r'), n(0)), [
-    let_('st', call('enSteps')),
-    let_('ok', and(call('riStep', v('el'), n(0)), gt(call('enPos'), v('p'))), 'bool'),
-    run('enStepsSet', v('st')),
+    let_('st', int(eng('steps'))),
+    let_('ok', and(call('riStep', v('el'), n(0)), gt(POS, v('p'))), 'bool'),
+    setE('steps', v('st')),
     if_(not(v('ok')), [run('enReset', v('k')), ret(fls)]),
     set('r', n(1)),
   ]),
   if_(eq(v('r'), n(0)), [ret(fls)]),
-  if_(ge(call('enDeepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
-  run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
+  if_(ge(eng('deepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
+  rmSet(n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
 ]);
 // The scan base (RM_WB: the records from RM_DIAGS that no window scan reads again, counted in cells): top-level entry p
@@ -2227,18 +2317,18 @@ const riIter = method('riIter', [['el', 'int'], ['p', 'int'], ['k', 'int']], ['b
 const riWbAdvOf = (slash: number): Fn => method('riWbAdv', [['p', 'int'], ['l', 'int']], [], [
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(v('i'), v('l')), [
-    run('enScan'),
-    let_('kd', call('enRm', v('i'))),
+    bump('scanned'),
+    let_('kd', rmAt(v('i'))),
     if_(eq(v('kd'), n(RK_WIN)), [if_(winPast(slash, v('i'), v('p')), [brk])]),
-    if_(gt(v('kd'), n(RK_WIN)), [if_(ge(call('enRm', add(v('i'), n(1))), v('p')), [brk])]),
+    if_(gt(v('kd'), n(RK_WIN)), [if_(ge(rmAt(add(v('i'), n(1))), v('p')), [brk])]),
     inc('i', n(3)),
   ]),
-  run('enRmSet', n(RM_WB), sub(v('i'), n(RM_DIAGS))),
+  rmSet(n(RM_WB), sub(v('i'), n(RM_DIAGS))),
 ]);
 const riTotalOf = (slash: number): Fn => method('riTotal', [], [], [
-  run('enRmSet', n(RM_REC), n(1)),
-  run('enRmSet', n(RM_ATT), n(0)),
-  run('enRmSet', n(RM_DEEP), n(-1)),
+  rmSet(n(RM_REC), n(1)),
+  rmSet(n(RM_ATT), n(0)),
+  rmSet(n(RM_DEEP), n(-1)),
   let_('entry', T(TR(2))),
   let_('el', R(TR(3))),
   let_('sync', R(TR(4))),
@@ -2248,10 +2338,10 @@ const riTotalOf = (slash: number): Fn => method('riTotal', [], [], [
   ], [
     let_('pp', n(-1)),
     while_(ge(call('enPeekKid'), n(0)), [
-      let_('p', call('enPos')),
+      let_('p', POS),
       let_('k', call('enMark')),
-      run('enRmSet', n(RM_DEEP), n(-1)),
-      let_('l', call('enRmLen')),
+      rmSet(n(RM_DEEP), n(-1)),
+      let_('l', RM_LEN),
       if_(or(call('riIter', v('el'), v('p'), v('k')), call('riAttempts', v('el'), off(slash, v('p')))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
@@ -2263,7 +2353,7 @@ const riTotalOf = (slash: number): Fn => method('riTotal', [], [], [
           run('enReset', n(0)),
           set('ok', call('riAttempts', v('el'), off(slash, v('p')))),
           // (it matched before, so it matches again: natively when attempt 0 matched it, riIter)
-          if_(not(v('ok')), [run('enSetPos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), off(slash, v('pp')))), [])])]),
+          if_(not(v('ok')), [setE('pos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), off(slash, v('pp')))), [])])]),
           run('enUnmark', n(0)),
         ]),
         if_(not(v('ok')), [run('riSkip', v('el'), v('sync'))]),
@@ -2274,7 +2364,7 @@ const riTotalOf = (slash: number): Fn => method('riTotal', [], [], [
     run('enWin', v('entry'), v('sb'), n(0), v('sb')),
   ]),
   run('riWinDrop'),
-  run('enRmSet', n(RM_REC), n(0)),
+  rmSet(n(RM_REC), n(0)),
 ]);
 // A repair's diagnostic (kind, t, arg as riErrNode / riRepNode recorded them): a skip spans its
 // tokens [t, arg); a zero-width repair (a missing literal, token or operand; a skip at the end of
@@ -2352,7 +2442,7 @@ const low2 = (c: Expr): Expr => sub(c, bin('shl', bin('shr', c, n(2)), n(2)));
 const outAt = (e: Expr): Expr => add(add(add(e, n(ME_KEY)), mo(add(e, n(ME_NS)))), add(add(mo(add(e, n(ME_NW))), mo(add(e, n(ME_NW)))), mo(add(e, n(ME_NW)))));
 // The engine's memo list: its cell i, set (i at the length: one more cell), its length, cut back to
 // n; the token list's length (a re-bind's capped operand reads a shorter one: rebind-family.ts).
-const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet', [['i', 'int'], ['v', 'int']]), extR('enMoLen', [], ['int']), ext('enMoCut', [['n', 'int']]), extR('enTokN', [], ['int'])];
+const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet', [['i', 'int'], ['v', 'int']]), extR('enMoLen', [], ['int']), ext('enMoCut', [['n', 'int']])];
 // The verifying emission's (EmitOptions.recovery 'verify'): a kept outcome that its rule,
 // interpreted again, does not give (throws / panics).
 const VERIFY_EXTERNS: Fn[] = [ext('enMoBad', [])];
@@ -2397,8 +2487,8 @@ const riMeasureOf = (slash: number): Fn => method('riMeasure', [['rec', 'int'], 
   ]),
   if_(lt(v('adm'), n(2)), [ret(n(-2))]),
   run('riMoOpen'),
-  let_('save', call('enPos')),
-  let_('h0', call('enRmLen')),
+  let_('save', POS),
+  let_('h0', RM_LEN),
   let_('bi', n(-1)),
   let_('be', off(slash, v('save'))),
   let_('bn', n(0)),
@@ -2409,8 +2499,8 @@ const riMeasureOf = (slash: number): Fn => method('riMeasure', [['rec', 'int'], 
     if_(keyOut(at(v('a'), 2)), riKeyFail(v('save')), [if_(call('riGuard', atR(v('a'), 0)), [
       let_('k', call('enMark')),
       if_(call('riList', atR(v('a'), 1), v('d')), [
-        let_('e', off(slash, call('enPos'))),
-        let_('nr', call('riRepN', v('h0'), call('enRmLen'))),
+        let_('e', off(slash, POS)),
+        let_('nr', call('riRepN', v('h0'), RM_LEN)),
         // (riCand's rule)
         if_(or(gt(v('e'), v('be')), and(eq(v('e'), v('be')), ge(v('bi'), n(0)), lt(v('nr'), v('bn')))), [set('bi', v('i')), set('be', v('e')), set('bn', v('nr'))]),
       ]),
@@ -2424,9 +2514,9 @@ const riMeasureOf = (slash: number): Fn => method('riMeasure', [['rec', 'int'], 
 // Whether repair-memory cell i is a window open at token p: one a read inside a rule entered at p can
 // meet (riWinOk, riSupLit and riErrTok read the windows at a token at or after the rule's start).
 const riMoWinOf = (slash: number): Fn => method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
-  let_('kd', call('enRm', v('i'))),
+  let_('kd', rmAt(v('i'))),
   if_(eq(v('kd'), n(RK_WIN)), [ret(winPast(slash, v('i'), v('p')))]),
-  ret(and(gt(v('kd'), n(RK_WIN)), ge(call('enRm', add(v('i'), n(1))), v('p')))),
+  ret(and(gt(v('kd'), n(RK_WIN)), ge(rmAt(add(v('i'), n(1))), v('p')))),
 ]);
 // The key of rule r entered at token p (riMemo computes its scalars) is every input of the rule's
 // interpretation that it does not set itself (recmemo NOTES.md "Key derivation"):
@@ -2435,9 +2525,9 @@ const riMoWinOf = (slash: number): Fn => method('riMoWin', [['i', 'int'], ['p', 
 //   probe      RM_PROBE as riNear reads it: every token it is asked about is at p - 1 or later (the
 //              NUD's own repair reads the token before it), so a probe before p - 1 is one value;
 //   sd         RM_SD when RM_SP is p (riFrame's termination T2 counts the frames entered at p), else 0;
-//   ctx        the context word (ST_CTX): enWhen, enCtxWord, riGuardIn, riCtxArg, the native calls;
+//   ctx        the context word (`ctx`): wordIs, ctxWord, riGuardIn, riCtxArg, the native calls;
 //   mk         (slash) the state of the log of demands, which the token stream is a function of;
-//              (markup) the element-name register (ST_MK) and the open containers (riMkOpenIs,
+//              (markup) the element-name register (`mk`) and the open containers (riMkOpenIs,
 //              riMkEnd read them all);
 //   attempt    RM_ATT (the memo holds one attempt's: riMoAtt): its bars, read by riBarIn;
 //   windows    the repair memory's windows open at p (riMoWin), in order: riWinOk, riSupLit, riInWin
@@ -2456,28 +2546,28 @@ const keyArgs = keyPs.map(([k]) => v(k));
 const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any', 'bool'], ['d', 'int']], ['int'], [
   let_('hc', call('riMoHead', v('p'), v('r'))),
   if_(ne(mo(v('hc')), rm(RM_ATT)), [ret(n(-1))]),
-  let_('ln', call('enRmLen')),
+  let_('ln', RM_LEN),
   let_('e', mo(add(v('hc'), n(1)))),
   while_(ge(v('e'), n(0)), [
     if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_TN))), v('tn')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
       eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0))),
-      bin('le', mo(add(outAt(v('e')), n(MO_REACH))), add(call('enDepBud'), call('enDepRoom'))),
+      bin('le', mo(add(outAt(v('e')), n(MO_REACH))), add(eng('bud'), eng('room'))),
       call('riMoFloorOk', mo(add(outAt(v('e')), n(MO_FLOOR))), v('d'))), [
       let_('ns', mo(add(v('e'), n(ME_NS)))),
       let_('same', tru, 'bool'),
       ...(markup ? [
-        set('same', eq(v('ns'), call('enMkN'))),
+        set('same', eq(v('ns'), MK_N)),
         let_('q', n(0)),
-        while_(and(v('same'), lt(v('q'), v('ns'))), [set('same', eq(mo(add(add(v('e'), n(ME_KEY)), v('q'))), call('enMkAt', v('q')))), inc('q')]),
+        while_(and(v('same'), lt(v('q'), v('ns'))), [set('same', eq(mo(add(add(v('e'), n(ME_KEY)), v('q'))), mkAt(v('q')))), inc('q')]),
       ] : []),
       let_('nw', mo(add(v('e'), n(ME_NW)))),
       let_('j', n(0)),
       let_('i', add(n(RM_DIAGS), rm(RM_WB))),
       while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
-        run('enScan'),
+        bump('scanned'),
         if_(call('riMoWin', v('i'), v('p')), [
           let_('w', add(add(add(v('e'), n(ME_KEY)), v('ns')), add(add(v('j'), v('j')), v('j')))),
-          set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), call('enRm', v('i'))), eq(mo(add(v('w'), n(1))), call('enRm', add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), call('enRm', add(v('i'), n(2)))))),
+          set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), rmAt(v('i'))), eq(mo(add(v('w'), n(1))), rmAt(add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), rmAt(add(v('i'), n(2)))))),
           inc('j'),
         ]),
         inc('i', n(3)),
@@ -2502,25 +2592,25 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   let_('nx', n(-1)),
   if_(eq(mo(v('hc')), rm(RM_ATT)), [set('nx', mo(add(v('hc'), n(1))))]),
   let_('ns', n(0)),
-  ...(markup ? [set('ns', call('enMkN'))] : []),
+  ...(markup ? [set('ns', MK_N)] : []),
   moPush(v('nx')), moPush(v('r')), moPush(v('p')), moPush(v('tn')), moPush(v('pr')), moPush(v('sd')), moPush(v('cx')), moPush(v('mk')), moPush(v('ns')), moPush(n(0)),
-  ...(markup ? [let_('q', n(0)), while_(lt(v('q'), v('ns')), [moPush(call('enMkAt', v('q'))), inc('q')])] : []),
+  ...(markup ? [let_('q', n(0)), while_(lt(v('q'), v('ns')), [moPush(mkAt(v('q'))), inc('q')])] : []),
   let_('nw', n(0)),
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), v('len0')), [
-    run('enScan'),
-    if_(call('riMoWin', v('i'), v('p')), [moPush(call('enRm', v('i'))), moPush(call('enRm', add(v('i'), n(1)))), moPush(call('enRm', add(v('i'), n(2)))), inc('nw')]),
+    bump('scanned'),
+    if_(call('riMoWin', v('i'), v('p')), [moPush(rmAt(v('i'))), moPush(rmAt(add(v('i'), n(1)))), moPush(rmAt(add(v('i'), n(2)))), inc('nw')]),
     inc('i', n(3)),
   ]),
   run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
-  let_('cx1', call('enSt', n(ST_CTX))),
-  let_('mk1', markup ? call('enSt', n(ST_MK)) : n(0)),
-  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')), moPush(v('h')), moPush(v('fl')),
-  let_('ln', call('enRmLen')),
+  let_('cx1', int(eng('ctx'))),
+  let_('mk1', markup ? int(eng('mk')) : n(0)),
+  moPush(v('st')), moPush(POS), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')), moPush(v('h')), moPush(v('fl')),
+  let_('ln', RM_LEN),
   moPush(sub(v('ln'), v('len0'))),
   moPush(v('kf')),
   set('i', v('len0')),
-  while_(lt(v('i'), v('ln')), [moPush(call('enRm', v('i'))), inc('i')]),
+  while_(lt(v('i'), v('ln')), [moPush(rmAt(v('i'))), inc('i')]),
   run('enMoSet', v('hc'), rm(RM_ATT)),
   run('enMoSet', add(v('hc'), n(1)), v('e')),
 ]);
@@ -2532,20 +2622,20 @@ const riMoReplayOf = (markup: boolean, slash: number): Fn => method('riMoReplay'
   let_('fl', mo(add(v('o'), n(MO_FLOOR)))),
   let_('lw', n(0)),
   if_(gt(v('fl'), n(0)), [set('lw', sub(v('d'), v('fl')))]),
-  if_(lt(v('lw'), rm(RM_LOW)), [run('enRmSet', n(RM_LOW), v('lw'))]),
+  if_(lt(v('lw'), rm(RM_LOW)), [rmSet(n(RM_LOW), v('lw'))]),
   let_('ok', eq(mo(add(v('o'), n(MO_OK))), n(1)), 'bool'),
-  if_(v('ok'), [run('enSetPos', mo(add(v('o'), n(MO_END))))]),
+  if_(v('ok'), [setE('pos', mo(add(v('o'), n(MO_END))))]),
   failKept(slash, mo(add(v('o'), n(MO_FAIL)))),
-  if_(gt(mo(add(v('o'), n(MO_LOOK))), call('enLookEnd')), [run('enLookSet', mo(add(v('o'), n(MO_LOOK))))]),
-  run('enSetSt', n(ST_CTX), mo(add(v('o'), n(MO_CTX)))),
-  ...(markup ? [run('enSetSt', n(ST_MK), mo(add(v('o'), n(MO_MK))))] : []),
+  if_(gt(mo(add(v('o'), n(MO_LOOK))), LOOK_END), [run('enLookSet', mo(add(v('o'), n(MO_LOOK))))]),
+  setE('ctx', mo(add(v('o'), n(MO_CTX)))),
+  ...(markup ? [setE('mk', mo(add(v('o'), n(MO_MK))))] : []),
   let_('kp', mo(add(v('o'), n(MO_KEPT)))),
-  if_(gt(v('kp'), rm(RM_KEPT)), [run('enRmSet', n(RM_KEPT), v('kp'))]),
+  if_(gt(v('kp'), rm(RM_KEPT)), [rmSet(n(RM_KEPT), v('kp'))]),
   let_('nc', mo(add(v('o'), n(MO_NC)))),
   let_('i', n(0)),
-  while_(lt(v('i'), v('nc')), [run('enRmPush', mo(add(add(v('o'), n(MO_CELLS)), v('i')))), inc('i')]),
+  while_(lt(v('i'), v('nc')), [rmPush(mo(add(add(v('o'), n(MO_CELLS)), v('i')))), inc('i')]),
   // a replayed repair is one made here (riFrame reads RM_FIRED)
-  if_(gt(call('riRepN', sub(call('enRmLen'), v('nc')), call('enRmLen')), n(0)), [fired]),
+  if_(gt(call('riRepN', sub(RM_LEN, v('nc')), RM_LEN), n(0)), [fired]),
   ret(v('ok')),
 ]);
 // Rule r while recovering (d > 0): its kept outcome under the key of the state now, or it is
@@ -2553,55 +2643,55 @@ const riMoReplayOf = (markup: boolean, slash: number): Fn => method('riMoReplay'
 // pass, a rule of ParserIR.memo: every outcome). Its farthest failure and examined extent are its
 // own while it runs (from nothing), then the maxima again.
 const riMemoOf = (verify: boolean, markup: boolean, measure: boolean, slash: number): Fn => method('riMemo', [['r', 'int'], ['d', 'int'], ['nat', 'int']], ['bool'], [
-  let_('p', call('enPos')),
+  let_('p', POS),
   run('riMoAtt'),
   let_('msr', fls, 'bool'),
   ...(measure ? [let_('rec', T(add(n(2), v('r')))), set('msr', and(eq(T(v('rec')), n(REC_RD)), ge(at(v('rec'), 1), n(4)), gt(mo(n(MO_DEPTH)), n(0))))] : []),
-  let_('tn', call('enTokN')),
+  let_('tn', TOK_N),
   let_('pr', rm(RM_PROBE)),
   if_(ge(v('pr'), sub(v('p'), n(1))), [set('pr', add(sub(v('pr'), v('p')), n(2)))], [set('pr', n(0))]),
   let_('sd', n(0)),
   if_(eq(rm(RM_SP), v('p')), [set('sd', rm(RM_SD))]),
-  let_('cx', call('enSt', n(ST_CTX))),
+  let_('cx', int(eng('ctx'))),
   // (slash: the log's state, in the register's place: no grammar has both, recoveryFamilyFns)
-  let_('mk', markup ? call('enSt', n(ST_MK)) : slash < 0 ? n(0) : call('enGen')),
+  let_('mk', markup ? int(eng('mk')) : slash < 0 ? n(0) : call('enGen')),
   let_('e', call('riMoFind', ...keyArgs, v('msr'), v('d'))),
   if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'), v('nat'))] : []), ret(call('riMoReplay', v('e'), v('d')))]),
-  let_('len0', call('enRmLen')),
+  let_('len0', RM_LEN),
   let_('sh0', call('enSh')),
-  let_('tb0', call('enTn')),
+  let_('tb0', TN),
   let_('f0', rm(RM_FAIL)),
   let_('n0', rm(RM_KEPT)),
-  let_('lk', call('enLookEnd')),
-  run('enRmSet', n(RM_FAIL), n(-1)),
-  run('enRmSet', n(RM_KEPT), n(-1)),
+  let_('lk', LOOK_END),
+  rmSet(n(RM_FAIL), n(-1)),
+  rmSet(n(RM_KEPT), n(-1)),
   run('enLookSet', n(0)),
   // The nesting limit: the run gets the levels left, rr, handed out DEPTH_QUANT at a time (the
   // engine's slow path), so the budget it ends with, h, bounds the levels it reached; then the budget
   // is what it was (or h, the levels handed out). A run that went past the limit is not kept.
-  let_('b0', call('enDepBud')),
-  let_('rr', add(v('b0'), call('enDepRoom'))),
-  let_('dk', lt(call('enDeepAt'), n(0)), 'bool'),
-  if_(v('dk'), [let_('nb', v('rr')), if_(gt(v('nb'), n(DEPTH_QUANT)), [set('nb', n(DEPTH_QUANT))]), run('enDepSet', v('nb'), sub(v('rr'), v('nb')))]),
+  let_('b0', eng('bud')),
+  let_('rr', add(v('b0'), eng('room'))),
+  let_('dk', lt(eng('deepAt'), n(0)), 'bool'),
+  if_(v('dk'), [let_('nb', v('rr')), if_(gt(v('nb'), n(DEPTH_QUANT)), [set('nb', n(DEPTH_QUANT))]), setE('bud', v('nb')), setE('room', sub(v('rr'), v('nb')))]),
   let_('lw0', rm(RM_LOW)),
-  run('enRmSet', n(RM_LOW), n(INF)),
+  rmSet(n(RM_LOW), n(INF)),
   let_('ok', call('riRuleFr', v('r'), v('d'), v('nat')), 'bool'),
   // RI_LEVELS: the frames the run went below the entry (MO_FLOOR), then the least d again
   let_('lw', rm(RM_LOW)),
   let_('fl', sub(v('d'), v('lw'))),
   if_(le0('lw'), [set('fl', sub(n(0), v('d')))]),
-  if_(lt(v('lw0'), v('lw')), [run('enRmSet', n(RM_LOW), v('lw0'))]),
-  let_('h', call('enDepBud')),
-  if_(lt(call('enDeepAt'), n(0)), [let_('nb2', v('b0')), if_(gt(v('h'), v('nb2')), [set('nb2', v('h'))]), run('enDepSet', v('nb2'), sub(v('rr'), v('nb2')))], [set('dk', fls)]),
+  if_(lt(v('lw0'), v('lw')), [rmSet(n(RM_LOW), v('lw0'))]),
+  let_('h', eng('bud')),
+  if_(lt(eng('deepAt'), n(0)), [let_('nb2', v('b0')), if_(gt(v('h'), v('nb2')), [set('nb2', v('h'))]), setE('bud', v('nb2')), setE('room', sub(v('rr'), v('nb2')))], [set('dk', fls)]),
   let_('f', rm(RM_FAIL)),
   let_('kf', rm(RM_KEPT)),
   failKept(slash, v('f0')),
-  if_(gt(v('n0'), rm(RM_KEPT)), [run('enRmSet', n(RM_KEPT), v('n0'))]),
-  let_('x', call('enLookEnd')),
+  if_(gt(v('n0'), rm(RM_KEPT)), [rmSet(n(RM_KEPT), v('n0'))]),
+  let_('x', LOOK_END),
   if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
   let_('st', n(2)),
   if_(v('ok'), [set('st', n(1))], [
-    if_(and(eq(call('enPos'), v('p')), eq(call('enSh'), v('sh0')), eq(call('enRmLen'), v('len0')), eq(call('enTn'), v('tb0'))), [set('st', n(0))]),
+    if_(and(eq(POS, v('p')), eq(call('enSh'), v('sh0')), eq(RM_LEN, v('len0')), eq(TN, v('tb0'))), [set('st', n(0))]),
   ]),
   // (slash: a match that kept a demand is not kept: read back, it would not make the demand again)
   ...(slash < 0 ? [] : [if_(and(ne(v('st'), n(0)), ne(call('enGen'), v('mk'))), [set('dk', fls)])]),
@@ -2611,40 +2701,40 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean, slash: num
 // (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives
 // the same outcome (else enMoBad), and is undone.
 const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int'], ['nat', 'int']], [], [
-  let_('p', call('enPos')),
+  let_('p', POS),
   let_('sh0', call('enSh')),
-  let_('cx0', call('enSt', n(ST_CTX))),
-  ...(markup ? [let_('mk0', call('enSt', n(ST_MK)))] : []),
-  let_('lk', call('enLookEnd')),
+  let_('cx0', int(eng('ctx'))),
+  ...(markup ? [let_('mk0', int(eng('mk')))] : []),
+  let_('lk', LOOK_END),
   let_('k', call('enMark')),
   let_('f0', rm(RM_FAIL)),
   let_('n0', rm(RM_KEPT)),
-  run('enRmSet', n(RM_FAIL), n(-1)),
-  run('enRmSet', n(RM_KEPT), n(-1)),
+  rmSet(n(RM_FAIL), n(-1)),
+  rmSet(n(RM_KEPT), n(-1)),
   run('enLookSet', n(0)),
-  let_('len0', call('enRmLen')),
+  let_('len0', RM_LEN),
   let_('oi', n(0)),
   let_('lw0', rm(RM_LOW)),
   if_(call('riRuleFr', v('r'), v('d'), v('nat')), [set('oi', n(1))]),
-  run('enRmSet', n(RM_LOW), v('lw0')),
+  rmSet(n(RM_LOW), v('lw0')),
   let_('o', outAt(v('e'))),
   let_('st', mo(add(v('o'), n(MO_OK)))),
   let_('o1', n(0)),
   if_(eq(v('st'), n(1)), [set('o1', n(1))]),
   let_('nc', mo(add(v('o'), n(MO_NC)))),
-  let_('bad', or(ne(v('oi'), v('o1')), ne(rm(RM_FAIL), mo(add(v('o'), n(MO_FAIL)))), ne(call('enLookEnd'), mo(add(v('o'), n(MO_LOOK)))), ne(call('enSt', n(ST_CTX)), mo(add(v('o'), n(MO_CTX)))), ne(rm(RM_KEPT), mo(add(v('o'), n(MO_KEPT)))), ne(sub(call('enRmLen'), v('len0')), v('nc'))), 'bool'),
-  ...(markup ? [if_(ne(call('enSt', n(ST_MK)), mo(add(v('o'), n(MO_MK)))), [set('bad', tru)])] : []),
-  if_(and(eq(v('st'), n(1)), ne(call('enPos'), mo(add(v('o'), n(MO_END))))), [set('bad', tru)]),
-  if_(and(eq(v('st'), n(0)), or(ne(call('enPos'), v('p')), ne(call('enSh'), v('sh0')))), [set('bad', tru)]),
+  let_('bad', or(ne(v('oi'), v('o1')), ne(rm(RM_FAIL), mo(add(v('o'), n(MO_FAIL)))), ne(LOOK_END, mo(add(v('o'), n(MO_LOOK)))), ne(int(eng('ctx')), mo(add(v('o'), n(MO_CTX)))), ne(rm(RM_KEPT), mo(add(v('o'), n(MO_KEPT)))), ne(sub(RM_LEN, v('len0')), v('nc'))), 'bool'),
+  ...(markup ? [if_(ne(int(eng('mk')), mo(add(v('o'), n(MO_MK)))), [set('bad', tru)])] : []),
+  if_(and(eq(v('st'), n(1)), ne(POS, mo(add(v('o'), n(MO_END))))), [set('bad', tru)]),
+  if_(and(eq(v('st'), n(0)), or(ne(POS, v('p')), ne(call('enSh'), v('sh0')))), [set('bad', tru)]),
   let_('i', n(0)),
-  while_(and(not(v('bad')), lt(v('i'), v('nc'))), [set('bad', ne(call('enRm', add(v('len0'), v('i'))), mo(add(add(v('o'), n(MO_CELLS)), v('i'))))), inc('i')]),
+  while_(and(not(v('bad')), lt(v('i'), v('nc'))), [set('bad', ne(rmAt(add(v('len0'), v('i'))), mo(add(add(v('o'), n(MO_CELLS)), v('i'))))), inc('i')]),
   if_(v('bad'), [run('enMoBad')]),
-  run('enRmSet', n(RM_FAIL), v('f0')),
-  run('enRmSet', n(RM_KEPT), v('n0')),
+  rmSet(n(RM_FAIL), v('f0')),
+  rmSet(n(RM_KEPT), v('n0')),
   undo('k'),
   run('enLookSet', v('lk')),
-  run('enSetSt', n(ST_CTX), v('cx0')),
-  ...(markup ? [run('enSetSt', n(ST_MK), v('mk0'))] : []),
+  setE('ctx', v('cx0')),
+  ...(markup ? [setE('mk', v('mk0'))] : []),
 ]);
 
 // Step k of the led at record x for the re-bind (rebind-family.ts): 0 the connector, 1 the operand,
@@ -2661,17 +2751,17 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1): Fn[] {
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, arena = true): Fn[] {
   // (the tag repairs keep token indices ahead of the position; an indent grammar's total lex can stop)
   if (slash >= 0 && (markup !== null || flags)) throw new Error('recovery: a grammar with slash forms and a markup container or indentation is not supported');
   return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null, slash), riMemoOf(verify, markup !== null, measure, slash), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites, slash), riListOf(slash >= 0 && follow), ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, sites, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, sites, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites, opAt, slash),
-    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? FOLLOW_LEX_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(cuts ? CUT_EXTERNS : []), ...(goalWhen ? GOAL_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
-    ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0), ...RB_EXTERNS_INTERP] : [])];
+    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0).filter((f) => f.name !== 'rbMark' && f.name !== 'rbReset').map((f): Fn => ({ ...f, of: 'parse' })), ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, sites, cuts, preCaps, opAt, goalWhen, slash), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, sites, cuts, preCaps, opAt, goalWhen, slash, rows, !L.noArena), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true, ENGINE_FIELDS);
 }
