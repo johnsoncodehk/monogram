@@ -15,9 +15,8 @@
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
-import { tokenPatternFirstCharSet } from './token-pattern.ts';
-import type { TokenPattern } from './types.ts';
+import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern } from './types.ts';
+import { tokenPatternFirstCharSet, tokenPatternToRegex } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
 const patternFirst = (p: Parameters<typeof patternInfoOf>[0]): [number, number][] => patternInfoOf(p).first as [number, number][];
 
@@ -1362,10 +1361,13 @@ export const JS_WS: TokenPattern = { type: 'charClass', negate: false, items: [
 // Code trivia as a pattern: blanks and the grammar's skip tokens (comments).
 export const triviaPattern = (tokens: readonly TokenDecl[]): TokenPattern =>
   ({ type: 'repeat', body: { type: 'alt', items: [JS_WS, ...tokens.filter((t) => t.flags.includes('skip')).map((t) => t.pattern)] }, min: 0, greedy: true });
-// What a signature begins with after its type-parameter list, in the text: its bracket and what a parameter list
-// can begin with, code trivia before each.
-export function signatureStart(tokens: readonly TokenDecl[], sig: { open: string; begin: TokenPattern }): TokenPattern {
-  return { type: 'seq', items: [triviaPattern(tokens), sig.open, triviaPattern(tokens), sig.begin] };
+// What a signature begins with after its type-parameter list, in the text, as a regex's source: its bracket and what
+// a parameter list can begin with, code trivia before each. A comment is matched whole or not at all, as a lexer
+// matches it (the lookahead with its back reference: a regex does not give back what it matched there), else
+// `// (a: b)` would begin a signature inside the comment.
+export function signatureStart(tokens: readonly TokenDecl[], sig: { open: string; begin: TokenPattern }): string {
+  const trivia = (n: number): string => `(?=(?<trivia${n}>${tokenPatternToRegex(triviaPattern(tokens))}))\\k<trivia${n}>`;
+  return `${trivia(1)}${tokenPatternToRegex(sig.open)}${trivia(2)}(?:${tokenPatternToRegex(sig.begin)})`;
 }
 // The units the lexers' guess at a signature reads for its closer (lex-family.ts EL_GUESS_FN): a bound, so that a
 // text of n such heads costs O(n).

@@ -33,8 +33,6 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   `operand` entry, raw `<script>` and a `<style>` raw unless its body starts with `{`), with its
   rows in `test/text-dialect.ts`.
 
-  every lexing mode (strict and recovering), so both passes lex one stream.
-
 - **Root region** (`entry: 'root'`): the file is the children of a frame that never pops
   (`html.ts`). Its own facts: a tag-name state (`tagName`: right after `tagOpen` / `tagOpen
   closeMarker` that token alone is tried, by its own pattern, and lexed nowhere else; where it does
@@ -274,7 +272,6 @@ two behaviours on a toy where they differ (an element right after a value).
   demands text where a `(` follows (step `retag`). Such a demand lexes the text again from there; the
   guess is right on every such head of tsc's own TSX tests, so it is rare. In an expression
   `<T>(x: T) => x` stays an error, as in tsc: that is a rule of the grammar (`noLoneName` in `jsx.ts`).
-
 
 ## Directives
 

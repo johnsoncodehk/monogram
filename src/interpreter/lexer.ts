@@ -498,7 +498,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     const tp = el.typeParameters;
     if (tp?.signature) {
       const re = (p: TokenPattern) => `new RegExp(${J(`(?:${tokenPatternSource({ pattern: p })})`)}, 'y')`, sg = tp.signature;
-      emit(`const LX_SIG = ${re(signatureStart(spec.tokens, sg))}, LX_TRIVIA = ${re(triviaPattern(spec.tokens))}, LX_SIG_SURE = ${re(sg.certain)}, LX_SIG_UNCLOSED = ${re(sg.unclosed)};`);
+      emit(`const LX_SIG = new RegExp(${J(signatureStart(spec.tokens, sg))}, 'y'), LX_TRIVIA = ${re(triviaPattern(spec.tokens))}, LX_SIG_SURE = ${re(sg.certain)}, LX_SIG_UNCLOSED = ${re(sg.unclosed)};`);
     }
     if (tp?.head) emit(`const LX_TP_HEAD = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tp.head })})`)}, 'y');`);
   }

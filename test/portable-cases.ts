@@ -1629,6 +1629,9 @@ export const CASES: Case[] = [
       // text the lexer takes for a parameter list, and a list it takes for text: the parser demands the other reading. A
       // comment before the bracket is text in the element, so the text token begins before the bracket did
       'x = <li>(a: b), c</li>;', 'x = <li>/* c */ (a: b), c</li>;', 'x = <a.b>(a?: b); c</a.b>;', 'interface I { <T>(x); }',
+      // a comment before the bracket is skipped or is text, whole; comments in a list's head; an attribute `extends`
+      'x = <b>// (a: b)</b>;', 'x = </* c */T /* </T> */ extends U>(b = "</T>") => 1;', 'x = <const/* c */T, // d\n>(b) => 1;',
+      'x = <a extends = "b" />;', 'x = <a extends />;', 'x = <a extends /* c */ = "b">t</a>;', 'x = <a //,\nb />;',
       // `<<` is two `<`: the second opens no element, the operand after it may
       'x << <a/>;', 'x << / /> y;', '<p>{x << <a>b</a>}</p>;',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top

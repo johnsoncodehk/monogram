@@ -44,15 +44,18 @@ const JSXText = token(plus(noneOf('{', '<', '>', '}')));
 const JSXString = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", star(noneOf("'")), "'")), { scope: 'string.quoted' });
 
 // A `<` at an operand position that begins a TYPE-PARAMETER list (TypeScript bases only), as
-// tsc decides it under JSX: `<T,`, `<T =`, `<const T,`, `<T extends U` (not `extends=` /
-// `extends>` / `extends/`, which are attributes), and a `<T>` head followed by a parameter
-// list that ends in `=>` or `:` (a function / constructor type or a call signature in a type).
+// tsc decides it under JSX: `<T,`, `<T =`, `<const T,`, `<T extends U` (not `extends =` /
+// `extends >` / `extends /`, which are attributes). A `<T>` followed by a
+// parameter list (a function / constructor type or a call signature in a type) is the parser's to tell.
 const ws = star(oneOf(' ', '\t', '\n', '\r'));
 const idStart = oneOf(range('a', 'z'), range('A', 'Z'), '_', '$');
 const idCont = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '$');
+// Blanks only: a pattern that skips comments can pass every unit, so each tag would count as read to the end of the
+// text, and each edit would lex the rest again; a list with a comment in its head is the parser's to tell too.
+// (After `extends` the blanks are refused with the others: the blank run must not give one back.)
 const typeParameterHead = seq(
   ws, optPattern(seq('const', plus(oneOf(' ', '\t', '\n', '\r')))), idStart, star(idCont), ws,
-  altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf('=', '>', '/')))),
+  altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf(' ', '\t', '\n', '\r', '=', '>', '/')))),
 );
 // What a parameter list can begin with after its `(`, and what only a parameter list does: `(x: T`,
 // `(x?: T`, `(...x`; and `(x,` too where the list is not closed (`(one, two), three` is text).
@@ -176,6 +179,13 @@ const isLiteral = (e: RuleExpr, v: string): boolean => e.type === 'literal' && e
 const loneName: RuleExpr = { type: 'not', body: { type: 'seq', items: [
   { type: 'literal', value: '<' }, { type: 'quantifier', kind: '?', body: { type: 'literal', value: 'const' } }, { type: 'ref', name: 'Ident' }, { type: 'literal', value: '>' },
 ] } };
+// `not('<' const? Name extends)` before the element an expression begins with, where no `=`, `>` or `/>` follows the
+// `extends`: the other half of isArrowFunctionInJsx. (With `,` or `=` after the name no element matches. In an
+// element's children and as an attribute's value tsc asks nothing: `<p><a extends b /></p>` is one.)
+const listHead: RuleExpr = { type: 'not', body: { type: 'seq', items: [
+  { type: 'literal', value: '<' }, { type: 'quantifier', kind: '?', body: { type: 'literal', value: 'const' } }, { type: 'ref', name: 'Ident' }, { type: 'literal', value: 'extends' },
+  { type: 'not', body: { type: 'alt', items: [{ type: 'literal', value: '=' }, { type: 'literal', value: '>' }, { type: 'ref', name: 'JSXSelfClose' }] } },
+] } };
 function noLoneName(e: RuleExpr): RuleExpr {
   if (e.type === 'group') return { ...e, body: noLoneName(e.body), ...(e.cut ? { cut: noLoneName(e.cut) } : {}) };   // (cut: the arm up to its commit point)
   if (e.type !== 'seq' || !e.items.some(it => isLiteral(it, '=>'))) return e;
@@ -201,7 +211,7 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
     const alts = r.body.type === 'alt' ? r.body.items : [r.body];
     const kept = alts.filter(a => !(a.type === 'seq' && isLiteral(a.items[0], '<'))).map(a => (hasTypes ? noLoneName(a) : a));
     const jsxRef: RuleExpr = { type: 'ref', name: 'JSXElement' };
-    return { ...r, body: { type: 'alt', items: [jsxRef, ...kept] } };
+    return { ...r, body: { type: 'alt', items: [hasTypes ? { type: 'seq', items: [listHead, jsxRef] } : jsxRef, ...kept] } };
   });
   // The parser uses the LAST rule as the entry point, so splice the JSX rules in
   // BEFORE the base's entry rule rather than after it.

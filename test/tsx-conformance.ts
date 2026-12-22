@@ -111,6 +111,12 @@ const validTsx: string[] = [
   // comments in a type-parameter list and after it
   `const f = <T /* c */,>(x: T) => x;`,
   `type F = <T /* c */>/* d */(x: T) => T;`,
+  `const f = </* c */T /* </T> */ extends U>(x = "</T>") => x;`,
+  `const f = <const/* c */T, // d\n>(x: T) => x;`,
+  // a comment before the bracket is text in an element, whole
+  `const a = <b>// (a: b)</b>;`,
+  // an attribute named `extends`, blanks and comments after it
+  `const a = [<a extends = "b" />, <a extends />, <a extends /* c */ = "b" />, <a //,\nb />];`,
   // an attribute string is the tag's own token: no escapes, may span lines (tsc's scanJsxAttributeValue)
   `let a = <a b="\\" c="d" />;`,
   `let a = <a b='\\' c='it"s' d="it's" />;`,

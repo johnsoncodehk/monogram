@@ -1,6 +1,6 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
-import { tokenEscapeValidPatternSource, tokenPatternToRegex } from '../grammar/token-pattern.ts';
+import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
@@ -52,7 +52,7 @@ export function createParser(grammar: Grammar) {
   const tokenizeTotal = (source: string, forced?: ReadonlyMap<number, boolean>): Token[] => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced);
   // The rules that read a type-parameter list whose tagOpen the lexer may have opened an element at, and
   // what follows such a list in that reading (recode).
-  const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(tokenPatternToRegex(signatureStart(grammar.tokens, grammar.elements!.typeParameters!.signature!)), 'y') : null;
+  const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(signatureStart(grammar.tokens, grammar.elements!.typeParameters!.signature!), 'y') : null;
   // An element arm with children, where the lexer may have read a list at its tagOpen (retag).
   const isTagArm = (e: RuleExpr): boolean => sigStart !== null && e.type === 'seq' && e.items[0]?.type === 'literal' && e.items[0].value === grammar.elements!.tagOpen && e.items.some((it) => it.type === 'ref' && it.name === grammar.elements!.closeTag);
   const tagArms = new Set(grammar.rules.flatMap((r) => (r.body.type === 'alt' ? r.body.items : [r.body]).filter(isTagArm)));
