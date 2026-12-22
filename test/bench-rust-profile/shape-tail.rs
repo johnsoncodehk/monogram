@@ -7,30 +7,27 @@
 //   --check F        whether the root's value is built (not missing): the input is covered
 
 #[inline(never)]
-fn mono_prof_shape(src: &str) -> (bool, usize) {
+fn mono_prof_shape(src: &str) -> bool {
     let r = parse_shape(src);
-    let out = match &r { Ok(a) => (true, a.node_count()), Err(_) => (false, 0) };
+    let ok = r.is_ok();
     drop(std::hint::black_box(r));
-    out
+    ok
 }
 
 #[inline(never)]
-fn mono_prof_shape_reuse<'s>(src: &'s str, a: &mut Ast<'s>) -> (bool, usize) {
-    let ok = parse_shape_into(src, a).is_ok();
-    (ok, a.node_count())
-}
+fn mono_prof_shape_reuse<'s>(src: &'s str, a: &mut Ast<'s>) -> bool { parse_shape_into(src, a).is_ok() }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (mode, path) = (args[1].as_str(), args[2].as_str());
     let src = std::fs::read_to_string(path).expect("read input");
     match mode {
-        "--once" => { let (ok, n) = mono_prof_shape(&src); println!("{} {} shape bytes={} nodes={}", if ok { "BUILT" } else { "MISSING" }, path, src.len(), n); }
+        "--once" => { let ok = mono_prof_shape(&src); println!("{} {} shape bytes={}", if ok { "BUILT" } else { "MISSING" }, path, src.len()); }
         "--once-reuse" => {
             let mut a = Ast::default();
             let _ = parse_shape_into(&src, &mut a);
-            let (ok, n) = mono_prof_shape_reuse(&src, &mut a);
-            println!("{} {} shape-reuse bytes={} nodes={}", if ok { "BUILT" } else { "MISSING" }, path, src.len(), n);
+            let ok = mono_prof_shape_reuse(&src, &mut a);
+            println!("{} {} shape-reuse bytes={}", if ok { "BUILT" } else { "MISSING" }, path, src.len());
         }
         "--check" => match parse_shape(&src) { Ok(_) => println!("BUILT {}", path), Err(e) => println!("MISSING {} {}", path, e) },
         _ => { eprintln!("usage: shape-prof --once|--once-reuse|--check <file>"); std::process::exit(2); }

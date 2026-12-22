@@ -967,7 +967,8 @@ export interface AssignTargetContext { leaves: string[]; containers?: Record<str
  * consumer keyed by rule name (a shape: `defineShape` in src/shape.ts) is checked by TypeScript.
  * Arm and child names are not in the type: half of them are DERIVED from the syntax at load time
  * (src/grammar/grammar-names.ts), so their check is the consumer's load-time check. */
-/** One `contextualScopes` entry: a token's or a literal's scope within the listed rules. */
+/** One `contextualScopes` entry: a token's or a literal's scope within the listed places: a rule (`Decl`) or one
+ * named arm of it (`Decl.exportAll`; grammar-names.ts placeBody). */
 export type ContextualScope = { token: string; within: string[]; scope: string } | { literal: string; within: string[]; scope: string };
 
 export interface Grammar<R extends string = string> {

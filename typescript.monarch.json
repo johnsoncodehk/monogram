@@ -450,7 +450,7 @@
         {
           "cases": {
             "typeof": {
-              "token": "operator",
+              "token": "keyword",
               "next": "@typeValue"
             }
           }
@@ -468,24 +468,24 @@
         "@ident",
         {
           "cases": {
-            "keyof": "operator",
-            "typeof": "operator",
+            "keyof": "keyword",
+            "typeof": "keyword",
             "readonly": "keyword",
-            "is": "operator",
+            "is": "keyword",
             "abstract": "keyword",
-            "new": "operator",
-            "asserts": "operator",
+            "new": "keyword",
+            "asserts": "keyword",
             "extends": "keyword",
-            "infer": "operator",
+            "infer": "keyword",
             "true": "keyword",
             "false": "keyword",
             "null": "keyword",
             "undefined": "keyword",
             "void": "keyword",
             "this": "keyword",
-            "unique": "operator",
+            "unique": "keyword",
             "in": "keyword",
-            "as": "operator",
+            "as": "keyword",
             "break": "keyword",
             "case": "keyword",
             "catch": "keyword",
@@ -493,7 +493,7 @@
             "continue": "keyword",
             "debugger": "keyword",
             "default": "keyword",
-            "delete": "operator",
+            "delete": "keyword",
             "do": "keyword",
             "else": "keyword",
             "export": "keyword",
@@ -501,7 +501,7 @@
             "for": "keyword",
             "if": "keyword",
             "import": "keyword",
-            "instanceof": "operator",
+            "instanceof": "keyword",
             "return": "keyword",
             "super": "keyword",
             "switch": "keyword",
@@ -904,7 +904,7 @@
         "identifier"
       ],
       [
-        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|let|const|var|enum)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|for|while|do|break|continue|return|try|catch|finally|throw|with|debugger|let|const|var|enum)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
         "identifier"
       ],
       [
@@ -918,15 +918,15 @@
         {
           "cases": {
             "is": {
-              "token": "operator",
+              "token": "keyword",
               "next": "@type_1_first"
             },
             "as": {
-              "token": "operator",
+              "token": "keyword",
               "next": "@type_2_first"
             },
             "satisfies": {
-              "token": "operator",
+              "token": "keyword",
               "next": "@type_3_first"
             }
           }
@@ -1144,11 +1144,11 @@
         {
           "cases": {
             "keyof": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "typeof": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "readonly": {
@@ -1156,7 +1156,7 @@
               "switchTo": "@root"
             },
             "is": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "abstract": {
@@ -1164,11 +1164,11 @@
               "switchTo": "@root"
             },
             "new": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "asserts": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "extends": {
@@ -1176,7 +1176,7 @@
               "switchTo": "@root"
             },
             "infer": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "true": {
@@ -1196,7 +1196,7 @@
               "switchTo": "@value"
             },
             "void": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "this": {
@@ -1204,7 +1204,7 @@
               "switchTo": "@value"
             },
             "unique": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "import": {
@@ -1220,7 +1220,7 @@
               "switchTo": "@root"
             },
             "as": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "get": {
@@ -1284,7 +1284,7 @@
               "switchTo": "@value"
             },
             "instanceof": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "target": {
@@ -1304,7 +1304,7 @@
               "switchTo": "@root"
             },
             "satisfies": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "meta": {
@@ -1440,7 +1440,7 @@
               "switchTo": "@value"
             },
             "delete": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "NaN": {
@@ -1677,26 +1677,26 @@
         "@ident",
         {
           "cases": {
-            "keyof": "operator",
-            "typeof": "operator",
+            "keyof": "keyword",
+            "typeof": "keyword",
             "readonly": "keyword",
-            "is": "operator",
+            "is": "keyword",
             "abstract": "keyword",
-            "new": "operator",
-            "asserts": "operator",
+            "new": "keyword",
+            "asserts": "keyword",
             "extends": "keyword",
-            "infer": "operator",
+            "infer": "keyword",
             "true": "keyword",
             "false": "keyword",
             "null": "keyword",
             "undefined": "keyword",
-            "void": "operator",
+            "void": "keyword",
             "this": "keyword",
-            "unique": "operator",
+            "unique": "keyword",
             "import": "keyword",
             "function": "keyword",
             "in": "keyword",
-            "as": "operator",
+            "as": "keyword",
             "get": "keyword",
             "set": "keyword",
             "export": "keyword",
@@ -1712,12 +1712,12 @@
             "async": "keyword",
             "static": "keyword",
             "super": "keyword",
-            "instanceof": "operator",
+            "instanceof": "keyword",
             "target": "keyword",
             "class": "keyword",
             "implements": "keyword",
             "yield": "keyword",
-            "satisfies": "operator",
+            "satisfies": "keyword",
             "meta": "keyword",
             "defer": "keyword",
             "source": "keyword",
@@ -1751,7 +1751,7 @@
             "from": "keyword",
             "constructor": "keyword",
             "require": "identifier",
-            "delete": "operator",
+            "delete": "keyword",
             "NaN": "keyword",
             "Infinity": "keyword",
             "arguments": "keyword",

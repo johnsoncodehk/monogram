@@ -34,9 +34,9 @@
       "include": "#text-token-reference-to-text-token-bare-ampersand"
     },
     {
-      "match": "((\\]\\]>|[\\v\\f]))|((?:(?<![^>])[ \\t\\r\\n]+(?=<|$)))",
+      "match": "(?:(\\]\\]>|[\\v\\f]))|(?:(?:(?<![^>])[ \\t\\r\\n]+(?=<|$)))",
       "captures": {
-        "2": {
+        "1": {
           "name": "invalid.illegal.character-data.xml"
         }
       }
@@ -663,30 +663,30 @@
           "name": "entity.other.attribute-name.xml"
         },
         {
-          "match": "((=)\\s*((\")(?:(?!\\?>)[^\"])*(\")))|((=)\\s*((')(?:(?!\\?>)[^'])*(')))",
+          "match": "(?:(=)\\s*((\")(?:(?!\\?>)[^\"])*(\")))|(?:(=)\\s*((')(?:(?!\\?>)[^'])*(')))",
           "captures": {
-            "2": {
+            "1": {
               "name": "punctuation.separator.key-value.xml"
             },
-            "3": {
+            "2": {
               "name": "string.quoted.double.xml"
             },
-            "4": {
+            "3": {
               "name": "punctuation.definition.string.begin.xml"
             },
-            "5": {
+            "4": {
               "name": "punctuation.definition.string.end.xml"
             },
-            "7": {
+            "5": {
               "name": "punctuation.separator.key-value.xml"
             },
-            "8": {
+            "6": {
               "name": "string.quoted.single.xml"
             },
-            "9": {
+            "7": {
               "name": "punctuation.definition.string.begin.xml"
             },
-            "10": {
+            "8": {
               "name": "punctuation.definition.string.end.xml"
             }
           }
@@ -705,12 +705,12 @@
       "name": "variable.other.xml"
     },
     "text-token-reference-to-text-token-bare-ampersand": {
-      "match": "((&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));))|((&))",
+      "match": "(?:(&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));))|(?:(&))",
       "captures": {
-        "2": {
+        "1": {
           "name": "constant.character.entity.xml"
         },
-        "4": {
+        "2": {
           "name": "invalid.illegal.bad-ampersand.xml"
         }
       }

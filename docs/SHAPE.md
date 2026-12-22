@@ -10,8 +10,8 @@
 > TYPED data ([`src/shape/shape-types.ts`](../src/shape/shape-types.ts) derives the types: a struct per node
 > kind, an enum per union of kinds, closed string enums, lists, records; any site with no typed
 > form is a `ShapeTypeError` listing every one; [`src/targets/rust-shape.ts`](../src/targets/rust-shape.ts) prints
-> them: one arena per kind, `Id<Kind>`, `parse_shape(src)` -> `Ast` with `root()` and
-> `to_json()`), for a shape with no inherited attribute (the typed target refuses variants; tsc's shape has none).
+> them: `Id<Kind>`, `parse_shape(src)` -> `Ast` with `root()`, `get(id)`, `items(list)`, `text(string)` and
+> `to_json()`; see "Reading the typed Rust AST"), for a shape with no inherited attribute (the typed target refuses variants; tsc's shape has none).
 > Gate `shape-typed-rust`: the typed AST's JSON ≡ the evaluator. The first generation (a
 > positional spec taken by `emitTs` / `emitRust` with `{ shape }`) is deleted; git history has it.
 
@@ -103,6 +103,46 @@ What is checked, and where:
 - **An arm with no term is UNMAPPED**, never passed through implicitly: evaluating one throws
   `ShapeUnmapped` naming it (a pass-through is written: `parenthesized: child('expression')`).
   `--shape` lists every left-out arm evaluation can reach.
+
+### Reading the typed Rust AST
+
+`ast.get(id)` gives the node an id names, as the struct of its kind; the type of the id decides which. A field that holds one of
+several kinds is an enum of ids. For the calc shape above:
+
+```rust
+fn eval(ast: &Ast, e: Expr) -> f64 {
+    match e {
+        Expr::Num(id) => ast.get(id).value,
+        Expr::Add(id) => { let n = ast.get(id); eval(ast, n.left) + eval(ast, n.right) }
+        Expr::Sub(id) => { let n = ast.get(id); eval(ast, n.left) - eval(ast, n.right) }
+        Expr::Mul(id) => { let n = ast.get(id); eval(ast, n.left) * eval(ast, n.right) }
+        Expr::Div(id) => { let n = ast.get(id); eval(ast, n.left) / eval(ast, n.right) }
+        Expr::Neg(id) => -eval(ast, ast.get(id).operand),
+        Expr::Name(id) => panic!("{} has no value", ast.text(ast.get(id).name)),
+        Expr::Missing => unreachable!(),
+    }
+}
+fn values(ast: &Ast) -> Vec<f64> {
+    let ProgramValue::Program(program) = ast.root();
+    ast.items(ast.get(program).body).filter_map(|s| match s {
+        Stmt::ExpressionStatement(id) => Some(eval(ast, ast.get(id).expression)),
+        Stmt::Let(_) => None,
+    }).collect()
+}
+```
+
+Before 2026-12-22 every kind had its own list with a number for a name, and the same line was `let n = &ast.a2[id.0 as usize];`.
+
+- The structs, enums, lists and ids are small `Copy` values: pass them by value. `get` reads the node out of one buffer that holds
+  all nodes; there is nothing to borrow but the `Ast`.
+- An id belongs to the tree it was read from. Two mistakes the compiler cannot see: an id given to the `Ast` of another text, and an
+  id kept over a `parse_shape_into` that filled its `Ast` again. In a build with debug assertions (`cargo build`, `cargo test`) `get`
+  finds nearly all of them and panics with a message that says so. A release build does not check: `get` panics, or gives a node whose
+  fields mean nothing, whose ids may lead in a circle, so a walk that starts there may not end. It is never undefined behaviour. An
+  id cannot be made by hand: its number is private.
+- `Id` is `Eq` and `Hash`, for a table with facts about nodes beside the tree. Two ids are comparable only within one tree and one kind.
+- A tool that parses many texts keeps one `Ast` and calls `parse_shape_into`: its buffers are reused. With `parse_shape` the C library may give
+  the memory back to the system after every parse and fetch it again, which costs up to half of the time, depending on the size of the text.
 
 ### Names a shape depends on, and what renames them
 

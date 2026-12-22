@@ -244,6 +244,17 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'for (const k in object) {}', 'object', 'support.type.primitive', false],             // a variable, not the type
   ['ts', "const k = 'a' as const;", 'const;', 'storage.modifier', true],
   ['ts', "const k = 'a' as const;", 'const;', 'entity.name.type', false],
+  ['ts', 'x = a as B;', 'as', 'keyword.control.as', true],
+  ['ts', 'x = a as B;', 'as', 'keyword.operator.expression.as', false],                       // blue in VS Code's themes, where `as` is purple
+  ['ts', 'for (const a of b) {}', 'of', 'keyword.operator.expression.of', true],
+  ['ts', 'for (const a of b) {}', 'of', 'keyword.control.loop', false],
+  ['ts', "import type { A } from 'a';", 'type', 'keyword.control.type', true],
+  ['ts', "import type { A } from 'a';", 'type', 'storage.type.type', false],
+  ['ts', 'type A = B;', 'type', 'storage.type.type', true],                                   // the same word, at the head of a declaration
+  ['ts', "type A = import('a').B;", 'import', 'keyword.operator.expression.import', true],
+  ['ts', "import 'a';", 'import', 'keyword.operator.expression.import', false],
+  ['ts', 'type A = new () => B;', 'new', 'keyword.control.new', true],
+  ['ts', 'new A();', 'new', 'keyword.control.new', false],
   ['ts', 'const limit = 1;', 'limit', 'variable.other.constant', true],
   ['ts', 'const limit = 1;', 'limit', 'variable.other.readwrite', false],                      // it is not read-write
   ['ts', 'const run = () => 1;', 'run', 'entity.name.function', true],
@@ -253,6 +264,8 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'type A = B<string>;', 'B', 'entity.name.type', true],
   ['ts', 'f(a as B, c);', 'B', 'variable.other.readwrite', false],
   ['ts', 'type A = typeof limit;', 'limit', 'entity.name.type', false],                        // the operand of `typeof` is a value
+  ['ts', 'class A extends b.C {}', 'C', 'entity.other.inherited-class', true],
+  ['ts', 'class A extends b.C {}', 'C', 'variable.other.property', false],                     // a base class, not a property
   ['ts', 'z.object({});', 'object', 'support.type.primitive', false],
   ['ts', 'x = /ab+/g;', '+', 'string.regexp keyword.operator.quantifier.regexp', true],
   ['ts', 'class A { @b.c() d }', 'c(', 'variable.other.property', true],

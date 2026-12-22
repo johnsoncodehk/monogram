@@ -161,6 +161,8 @@ async function fetchAll(): Promise<void> {
 }
 
 // ── the gate's sample: a few files per grammar, enough to notice a rise in seconds ────────────
+/** Sources of the sample alone: the repository of a package CORPUS takes from npm, at the same version. */
+const SAMPLE_GIT: Record<string, [repo: string, commit: string]> = { mobx: ['mobxjs/mobx', '8e70a7c8688dd2bda286833b2a1ed64bd3562a72'] };   // 7.1.8
 /** `<source>/<path>` at the source's pinned commit: files spread evenly over CORPUS, and the ones where a
  *  region swallowed code (TypeScript, TSX, JavaScript, YAML) when the sample was chosen. */
 const SAMPLE: Record<Lang, string[]> = {
@@ -178,6 +180,7 @@ const SAMPLE: Record<Lang, string[]> = {
     'excalidraw/packages/excalidraw/components/App.pan.ts',
     'excalidraw/packages/excalidraw/mermaid.ts',
     'vscode/src/vs/editor/browser/editorExtensions.ts',
+    'mobx/packages/mobx/src/core/atom.ts',   // class fields without a `;`, a comment between two of them
   ],
   tsx: [
     'shadcn/apps/v4/examples/aria/command-rtl.tsx',
@@ -264,8 +267,9 @@ const SAMPLE: Record<Lang, string[]> = {
     'home-assistant/homeassistant/components/rachio/services.yaml',
   ],
 };
-const samplePath = (f: string): string => { const i = f.indexOf('/'); return `${CACHE}/sample/${f.slice(0, i)}-${GIT[f.slice(0, i)]![1].slice(0, 12)}${f.slice(i)}`; };
-const sampleUrl = (f: string): string => { const i = f.indexOf('/'), [repo, commit] = GIT[f.slice(0, i)]!; return `https://raw.githubusercontent.com/${repo}/${commit}${f.slice(i)}`; };
+const sampleSource = (name: string) => GIT[name] ?? SAMPLE_GIT[name]!;
+const samplePath = (f: string): string => { const i = f.indexOf('/'); return `${CACHE}/sample/${f.slice(0, i)}-${sampleSource(f.slice(0, i))[1].slice(0, 12)}${f.slice(i)}`; };
+const sampleUrl = (f: string): string => { const i = f.indexOf('/'), [repo, commit] = sampleSource(f.slice(0, i)); return `https://raw.githubusercontent.com/${repo}/${commit}${f.slice(i)}`; };
 export const sampleFiles = (lang: Lang): CodeFile[] => SAMPLE[lang].map((name) => {
   if (!existsSync(samplePath(name))) throw new Error(`${samplePath(name)} is missing: run \`node test/real-code.ts --fetch=sample\` (test/check.ts does it before the gates start)`);
   return { name, text: readFileSync(samplePath(name), 'utf8') };

@@ -1155,10 +1155,11 @@ const Program = rule(() => [
 export const jsScopes = {
   'keyword.control.conditional': ['if', 'else'],
   'keyword.control.switch': ['switch', 'case', 'default'],
-  'keyword.control.loop': ['for', 'while', 'do', 'in', 'of', 'break', 'continue'],
+  'keyword.control.loop': ['for', 'while', 'do', 'break', 'continue'],
   'keyword.control.flow': ['return', 'await', 'yield'],
   'keyword.control.trycatch': ['try', 'catch', 'finally', 'throw'],
-  'keyword.control': ['debugger', 'with'],
+  'keyword.other.debugger': ['debugger'],
+  'keyword.control': ['with'],
   'keyword.control.import': ['import'],
   // `defer` before a namespace import, scoped by position (gen-textmate's phase-modifier handling), as in TypeScript.
   'keyword.control.import.phase': ['defer'],
@@ -1174,7 +1175,10 @@ export const jsScopes = {
   'storage.modifier': ['static', 'async', 'accessor'],
   'storage.type.property': ['get', 'set'],
   'keyword.other.extends': ['extends'],
+  'keyword.control.as': ['as'],
   'keyword.operator.expression': ['instanceof', 'new', 'delete', 'void', 'typeof'],
+  'keyword.operator.expression.in': ['in'],
+  'keyword.operator.expression.of': ['of'],
   'keyword.operator.assignment': ['=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '??=', '||=', '&&='],
   'keyword.operator.comparison': ['==', '!=', '===', '!=='],
   'keyword.operator.relational': ['<', '>', '<=', '>='],
@@ -1324,6 +1328,8 @@ const javascript = defineGrammar({
   },
 
   scopes: jsScopes,
+  // `import('a')` is an operator beside its operand, as in VS Code's grammar, and no import declaration.
+  contextualScopes: [{ literal: 'import', within: 'Expr.import_', scope: 'keyword.operator.expression.import' }],
   canonicalRepoNames: jsBaseCanonical,
 
   entry: Program,

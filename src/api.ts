@@ -2,6 +2,7 @@ import type { LedPrec, Grammar, TokenDecl, DeclarationBody, PrecLevel, PrecOpera
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, goalWords, whenTest } from './grammar/grammar-utils.ts';
 import { markupInjectMoved } from './grammar/markup-view.ts';
+import { placeBody } from './grammar/grammar-names.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
   notPrecededBy, oneOf, optPattern, plus, precededBy, range, repeat,
@@ -118,6 +119,8 @@ type Alternative = Element | Sequence | ArmNode;
 // `Array.isArray` does not narrow a readonly array: this does.
 const isSequence = (x: Alternative): x is Sequence => Array.isArray(x);
 type RuleBody = (self: RuleRef) => Alternative[];
+/** Where a contextual scope holds: a rule, or one named arm of it ('Rule.arm'). */
+type Place = RuleRef | string;
 
 export class RuleRef {
   readonly __kind = 'rule' as const;
@@ -845,9 +848,9 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   rules: R;
   scopes?: Record<string, string[]>;
   // Highlight-only contextual scopes: token T (or literal L, such as a punctuation `':'`) carries
-  // scope S within rule R (its immediate enclosing rule) — see Grammar.contextualScopes for
-  // generator fidelity.
-  contextualScopes?: ({ token: TokenRef; within: RuleRef | RuleRef[]; scope: string } | { literal: string; within: RuleRef | RuleRef[]; scope: string })[];
+  // scope S within rule R (its immediate enclosing rule), or within one named arm of it, written
+  // 'Rule.arm' (`'Decl.exportAll'`) — see Grammar.contextualScopes for generator fidelity.
+  contextualScopes?: ({ token: TokenRef; within: Place | Place[]; scope: string } | { literal: string; within: Place | Place[]; scope: string })[];
   entry?: RuleRef;       // omitted: the entry is the last rule (findEntryRule)
   markup?: MarkupFacts;  // a markup file's highlight / parser facts (its lexing facts: `elements` with entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX), by token TYPE names like `markup`
@@ -979,15 +982,18 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     const leaf = 'literal' in entry ? `literal ${JSON.stringify(entry.literal)}` : `token '${names.get(entry.token)}'`;
     const withinRefs = Array.isArray(entry.within) ? entry.within : [entry.within];
     const within = withinRefs.map((ref) => {
+      if (typeof ref === 'string') {
+        if (!ref.includes('.') || !placeBody(rules, ref)) throw new Error(`contextualScopes entry for ${leaf}: '${ref}' names no arm ('Rule.arm') of the grammar`);
+        return ref;
+      }
       const ruleName = names.get(ref);
       if (!ruleName) throw new Error(`contextualScopes entry for ${leaf} references an undeclared rule`);
       return ruleName;
     });
     if ('literal' in entry) {
-      // the literal must be one the entry's rules can hold (written in one of them, directly)
-      if (!within.some((r) => collectLiterals(rules.find((x) => x.name === r)!.body).includes(entry.literal))) {
-        throw new Error(`contextualScopes entry for ${leaf}: no rule of ${within.join(', ')} writes that literal`);
-      }
+      // the literal must be one every place of the entry holds (written in it, directly)
+      const without = within.filter((r) => !collectLiterals(placeBody(rules, r)!).includes(entry.literal));
+      if (without.length) throw new Error(`contextualScopes entry for ${leaf}: ${without.join(', ')} does not write that literal`);
       return { literal: entry.literal, within, scope: entry.scope };
     }
     const tokenName = names.get(entry.token);

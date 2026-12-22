@@ -4,7 +4,7 @@ import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markup
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern, ContributesManifest } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
+import { directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, operandEntry, attributePlan, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   tokenEscapePatternSource,
@@ -685,11 +685,9 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
       const mid = parts.slice(1, -1);
       result[key] = {
         match: `(${escapeRegex(first)})(${tokenPatternToRegex(mid.length === 1 ? mid[0] : { type: 'seq', items: mid })})(${escapeRegex(last)})`,
-        captures: {
-          '1': { name: `${t.delimiters}.${langName}` },
-          '2': { name: `${t.scope}.${langName}` },
-          '3': { name: `${t.delimiters}.${langName}` },
-        },
+        // the delimiters are part of what they delimit, and have its colour where a theme has none for them
+        name: `${t.scope}.${langName}`,
+        captures: { '1': { name: `${t.delimiters}.${langName}` }, '3': { name: `${t.delimiters}.${langName}` } },
       };
     } else result[key] = { match: tokenPatternToRegex(m), name: `${t.scope}.${langName}` };
     textKeys.push(key);
@@ -3153,19 +3151,24 @@ function finishedRules(of: Grammar): TmGrammar {
     size: words ? 2 : 1,
   });
   // A constant's word (`undefined`, `NaN`), or a name the rules do not know (`arguments`), is a member's name
-  // like any other where one is declared: `NaN() {}`, `{ NaN: 1 }`, and the field `NaN = 1`. Asked after the
-  // word is read, so that no other word pays for it.
+  // like any other where one is declared: `NaN() {}`, `{ NaN: 1 }`, and the field `NaN = 1`.
   // - Before a `(` always: none of them is called.
   // - A key's `:` touches it, and a value stands behind it on the line; what stands before a key is a list's
   //   separator or bracket, or the line's indentation (`a ? NaN: 1`, `case NaN: f()` have more).
   // - A field's `=` is told by what stands before too; there a modifier may (`static NaN = 1`).
-  const constantAbstain = (scope: string, words: string[]): string => {
-    const keys = facts.clauseKeys, builtin = words.every(w => facts.builtinNames.has(w));
-    if (!keys || !(builtin || scope.startsWith('constant.language'))) return '';
-    const behind = (before: string[]) => before.flatMap(b => words.flatMap(w => [`${b}${escapeRegex(w)}`, `${b}\\s${escapeRegex(w)}`])).join('|');
-    const list = keys.inList.filter(b => !b.endsWith('\\s')).join('');
-    const field = `(?:(?!\\s*=(?![=>]))|(?<=${behind([`[^\\s\\w${list}]`])}))`;
-    return builtin ? `(?!\\s*[${keys.colon}(])${field}` : `(?!\\s*\\()(?:(?!${keys.colon}\\s*\\S)|(?<=${behind([`[^\\s${list}]`])}))${field}`;
+  // Once a rule of its own reads every key of an object literal ahead of this one, the key's part can go.
+  // The words are looked for first, so that no other word pays for the rest, and that stands once for all of
+  // them. `\s` and `\w` stand in no class: there each writes out its Unicode ranges, which made this one
+  // question a fifth of what the JavaScript grammar costs to compile.
+  const constantAbstains = (scope: string, words: string[]): boolean =>
+    !!facts.clauseKeys && words.every(w => /^\w+$/.test(w)) && (scope.startsWith('constant.language') || words.every(w => facts.builtinNames.has(w)));
+  const constantMatch = (groups: string[][]): string => {
+    const keys = facts.clauseKeys!, builtin = groups.flat().every(w => facts.builtinNames.has(w)), words = groups.map(g => g.join('|'));
+    const list = `[${keys.inList.filter(b => !b.endsWith('\\s')).join('')}]`;
+    const inNoList = `(?<=\\S|\\S\\s)(?<!${list}|${list}\\s)`, noModifier = '(?<!\\w\\s)', assigned = '\\s*=(?![=>])';
+    const free = builtin ? `(?:${inNoList}${noModifier}|(?!\\w++${assigned}))`
+      : `(?:${inNoList}(?:${noModifier}|(?!\\w++${assigned}))|(?!\\w++(?:${keys.colon}\\s*\\S|${assigned})))`;
+    return `\\b(?=(?:${words.join('|')})\\b)${free}(?:${words.map(w => `(${w})`).join('|')})(?!\\s*${builtin ? `[${keys.colon}(]` : '\\('})`;
   };
   // the name of a class's member, private ones included (`#a`)
   const memberName = `${facts.privateFields ? '#?' : ''}${identPattern}`;
@@ -3282,10 +3285,11 @@ function finishedRules(of: Grammar): TmGrammar {
       repository[key] = {
         begin: escapeRegex(open),
         beginCaptures: { '0': { name: `${scope}.${langName}` } },
-        end: escapeRegex(close),
+        // (no element of a list holds a `;` outside a bracket of its own: one never closed ends there)
+        end: `${escapeRegex(close)}${close === ']' && facts.allLiterals.has(';') ? '|(?=;)' : ''}`,
         endCaptures: { '0': { name: `${scope}.${langName}` } },
         // (an arrow function's parameter list opens with a bracket of its own: tried first)
-        patterns: [...open === facts.arrowParamDelims?.open ? arrowParamIncludes : [], { include: `#${key}` }, { include: '$self' }],
+        patterns: [...open === facts.arrowParamDelims?.open ? arrowParamIncludes : [], { include: `#${key}` }, ...close === ']' ? [')', '}'].flatMap(nestedBracket) : [], { include: '$self' }],
       };
     }
     return [{ include: `#${key}` }];
@@ -3334,11 +3338,14 @@ function finishedRules(of: Grammar): TmGrammar {
   // where these override rules are tried before the token's flat rule; top-level occurrences
   // keep the token's declared scope. (tree-sitter consumes the same declaration exactly, as
   // `(rule (token) @capture)` queries.)
-  // A literal entry matches the literal's text (a keyword literal between word boundaries).
+  // A literal entry matches the literal's text. A KEYWORD's place is told by its neighbours instead
+  // (highlight-facts' scopedPlaces), wherever a rule draws it.
   const ctxKeyOf = (entry: ContextualScope, i: number) => `ctx-scope-${i}-${'literal' in entry ? 'literal' : entry.token.toLowerCase()}`;
+  const scopedPlaces = facts.scopedPlaces;
   const ctxOverrideIncludes = (grammar.contextualScopes ?? []).map((entry, i) => {
+    if (scopedPlaces.some(w => w.entry === entry)) return null;
     const target = 'token' in entry ? grammar.tokens.find((t) => t.name === entry.token) : undefined;
-    const match = 'literal' in entry ? (isKeywordLiteral(entry.literal) ? `\\b${escapeRegex(entry.literal)}\\b` : escapeRegex(entry.literal))
+    const match = 'literal' in entry ? escapeRegex(entry.literal)
       : target ? tokenPatternSource(target) : null;
     if (match === null) return null;
     const ctxKey = ctxKeyOf(entry, i);
@@ -3695,7 +3702,13 @@ function finishedRules(of: Grammar): TmGrammar {
       // key on the full path color it like the official grammar. Same family
       // (`variable`) → correctness is unchanged; only the path is finer.
       const emittedScope = tok === identToken ? `${scope}.readwrite` : scope;
-      repository[key] = {
+      // A decorator that is one token with its mark (`@name`): the scope names what follows the mark.
+      const mark = scope.startsWith('entity.name.function.decorator') ? tokenPatternLiteralPrefix(tok) : undefined, source = tokenPatternSource(tok);
+      if (mark && !isKeywordLiteral(mark) && source.startsWith(escapeRegex(mark))) repository[key] = {
+        match: `(${escapeRegex(mark)})(${source.slice(escapeRegex(mark).length)})`,
+        captures: { '1': { name: `punctuation.decorator.${langName}` }, '2': { name: `${scope}.${langName}` } },
+      };
+      else repository[key] = {
         // A space-separated scope (e.g. `string.unquoted constant.language` for a YAML plain
         // scalar that resolves to a constant) becomes a multi-scope TM name — each part namespaced
         // with `langName` independently. No-op for the common single-scope case.
@@ -5240,6 +5253,11 @@ function finishedRules(of: Grammar): TmGrammar {
   // ── 3b. Declaration pattern detection & generation ──
   const declarations = facts.declarations;
   const declarationKeywords = new Set(declarations.map(d => d.keyword));
+  const inHeads = new Set(declarations.flatMap(d => d.heritage));   // words read in a declaration's head
+  // A name where nothing else can stand: far cheaper to compile than the identifier's own pattern.
+  const nameChars = `a-zA-Z0-9_${identExtraClass(identToken)}${unicodeIdentClasses(grammar).cont && '\\x{80}-\\x{10FFFF}'}`, wholeName = `[${nameChars}]++`;
+  // after a whole name: no member of it follows
+  const notMemberAhead = `(?!\\s*(?:${[...facts.memberAccessTexts, '['].map(escapeRegex).join('|')}))`;
 
   if (declarations.length > 0) {
     // A `{ … }` declaration body is a bracket region (begin `{` / end `}`), so its depth nests
@@ -5326,7 +5344,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // modifiers) and then `extends`, `=`, `,`, `>` or nothing, or it goes on with a constraint.
       const paramWords = [...allTypeParamKws].filter(isKeywordLiteral).map(escapeRegex), then = [...allTypeParamKws, ','].map(k => (isKeywordLiteral(k) ? `${escapeRegex(k)}\\b` : escapeRegex(k)));
       const typeParamsEnd = typeLines
-        ? `|(?=[;)\\]}])|${lineEnds([...typeLines.continuers, ...[...allTypeParamKws].filter(k => !isKeywordLiteral(k)), ','], '>',
+        ? `|(?=[;)\\]}])|${lineEnds([...typeLines.continuers, ...[...allTypeParamKws].filter(k => !isKeywordLiteral(k)), ',', '?', ':'], '>',
           `(?:(?:${paramWords.join('|')})\\s+)*${identPattern}\\s*(?:$|${[...then, ...commentAhead, '>'].join('|')})`)}` : '';
       repository['declaration-type-params'] = {
         name: `meta.type.parameters.${langName}`,
@@ -5438,10 +5456,40 @@ function finishedRules(of: Grammar): TmGrammar {
       }
     }
 
+    // The bases a heritage word lists (`extends a.B<T>, C`, `extends mixin(D)`), up to the body or the
+    // next such word: in `a.B` the last name is the base and those before it are namespaces, and in
+    // `mixin(…)` the name is called. A bracket is a region of its own, so a `{` in it is not the body.
+    const heritageWords = [...new Set(declarations.flatMap(d => d.heritage))];
+    const heritageAhead = heritageWords.length ? `(?:${heritageWords.map(escapeRegex).join('|')})\\b` : '';
+    if (heritageWords.length) {
+      const dot = facts.propertyAccess.hasDot;
+      const called = `\\s*(?:\\(${angleBracket ? '|<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>\\s*\\(' : ''})`;
+      const word = `(?!(?:${[...facts.reservedWords].map(escapeRegex).join('|')})\\b)(${wholeName})`;
+      const generic = repository['generic-type'];
+      const typeArguments = generic ? [{ begin: '<', beginCaptures: { '0': generic.beginCaptures!['2'] }, end: generic.end, endCaptures: generic.endCaptures, patterns: generic.patterns }] : [];
+      repository['heritage-bases'] = {
+        patterns: [
+          ...dot ? [{
+            match: `${word}\\s*(\\.)(?=\\s*(?:${wholeName}\\s*\\.\\s*)*${wholeName}${notMemberAhead}(?!${called}))`,
+            captures: { '1': { name: `entity.name.type.module.${langName}` }, '2': { name: `${getScope(scopeOverrides, '.') ?? 'punctuation.accessor'}.${langName}` } },
+          }] : [],
+          { match: `${word}${notMemberAhead}(?!${called})`, captures: { '1': { name: `entity.other.inherited-class.${langName}` } } },
+          { match: `${word}(?=${called})`, captures: { '1': { name: `entity.name.function.${langName}` } } },
+          ...typeArguments,
+          ...[')', ']'].flatMap(nestedBracket),
+          { include: '$self' },
+        ],
+      };
+      for (const kw of heritageWords) repository[`${kw}-heritage`] = emitKeywordRegion({
+        kw, kwScope: `${getScope(scopeOverrides, kw)!}.${langName}`, wordEnd: true, notAfter: facts.memberAccessTexts,
+        end: `(?=[{;}]|\\b${heritageAhead})`, patterns: [{ include: '#heritage-bases' }],
+      });
+    }
+
     // Per-declaration begin/end scopes
     for (const decl of declarations) {
       const key = `${decl.keyword}-declaration`;
-      const innerPatterns: (TmPattern | { include: string })[] = [];
+      const innerPatterns: (TmPattern | { include: string })[] = decl.heritage.map(kw => ({ include: `#${kw}-heritage` }));
 
       if (decl.hasTypeParams && repository['declaration-type-params']) {
         innerPatterns.push({ include: '#declaration-type-params' });
@@ -5540,7 +5588,7 @@ function finishedRules(of: Grammar): TmGrammar {
         captures['3'] = { name: `${decl.nameScope}.${langName}` };
         nameCapIdx = 3;
       } else {
-        beginRegex = `\\b(${escapeRegex(decl.keyword)})\\s+(${identPattern})`;
+        beginRegex = `\\b(${escapeRegex(decl.keyword)})\\s+${decl.unnamed && decl.heritage.length ? `(?!${heritageAhead})` : ''}(${identPattern})`;
         captures['1'] = { name: `${decl.keywordScope}.${langName}` };
         captures['2'] = { name: `${decl.nameScope}.${langName}` };
         nameCapIdx = 2;
@@ -5570,6 +5618,20 @@ function finishedRules(of: Grammar): TmGrammar {
       repository[key] = declPattern;
       topPatterns.push({ include: `#${key}` });
 
+      // A form without a name (`class { … }`, `class extends B { … }`): the keyword, then the body or
+      // what may stand in the head before it.
+      if (decl.unnamed && !decl.hasParams) {
+        const anonKey = `${decl.keyword}-anon-declaration`;
+        repository[anonKey] = {
+          name: `meta.${decl.keyword}.${langName}`,
+          begin: `${facts.memberAccessTexts.length ? `(?<!${facts.memberAccessTexts.map(escapeRegex).join('|')})` : ''}\\b(${escapeRegex(decl.keyword)})\\b(?=\\s*(?:[{${decl.hasTypeParams ? '<' : ''}]${decl.heritage.length ? `|${heritageAhead}` : ''}))`,
+          beginCaptures: { '1': { name: `${decl.keywordScope}.${langName}` } },
+          end,
+          patterns: innerPatterns,
+        };
+        topPatterns.push({ include: `#${anonKey}` });
+      }
+
       // Anonymous form of a function-like declaration: the keyword followed
       // DIRECTLY by its parameter list with NO name (e.g. `function (x) {}`,
       // `function* () {}` — a function EXPRESSION). The named begin above
@@ -5578,8 +5640,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // fall through to the flat value/property-access patterns and be
       // mis-scoped. Only emitted for function-like declarations (named via
       // entity.name.function) that have both a parameter list and a body —
-      // the universal JS/TS anonymous-function-expression shape. Classes are
-      // naturally excluded (their begin carries no params).
+      // the universal JS/TS anonymous-function-expression shape.
       if (decl.hasParams && decl.hasBody && decl.nameScope.includes('entity.name.function')) {
         const anonCaptures: Record<string, { name: string }> = {
           '1': { name: `${decl.keywordScope}.${langName}` },
@@ -5719,7 +5780,6 @@ function finishedRules(of: Grammar): TmGrammar {
       // (a bracket in a string is none of the list's: `f(`if (a`) + `) {`)`)
       const quotes = members.quotes.map(escapeForCharClass).join(''), strings = members.quotes.map(q => `${escapeRegex(q)}(?:[^${escapeForCharClass(q)}\\\\]|\\\\.)*${escapeRegex(q)}`).join('|');
       const within = (depth: number): string => `(?:[^()${quotes}]${strings && `|${strings}`}${depth ? `|\\(${within(depth - 1)}\\)` : ''})*`;
-      const nameChars = `a-zA-Z0-9_${identExtraClass(identToken)}${unicodeIdentClasses(grammar).cont && '\\x{80}-\\x{10FFFF}'}`;   // (a name for certain: the list follows)
       // (a type as far as it tells `f(a): T {` from the end of a conditional, `f(a) : g({`, `f(a) : [{`; it ends
       // with a name, a closer or a string: the `{` of `f(): T<A, {` is its own)
       const typeText = `(?:[^(){};=\\[]|\\[(?!\\s*${body})|\\{[^{}]*\\})`, type = hasTypeAnnotations ? `(?:\\s*:\\s*(?:\\([^()]*\\)\\s*=>(?!\\s*${body})|(?!\\s)${typeText})${typeText}*(?<=[${nameChars}>\\])}${quotes}]))?` : '';
@@ -5873,7 +5933,7 @@ function finishedRules(of: Grammar): TmGrammar {
   for (const cp of contextualPatterns) {
     if (seenContextual.has(cp.keyword)) continue;
     // Skip keywords that are now handled as declaration scopes
-    if (declarationKeywords.has(cp.keyword)) continue;
+    if (declarationKeywords.has(cp.keyword) || inHeads.has(cp.keyword)) continue;
     seenContextual.add(cp.keyword);
 
     const key = `${cp.keyword}-definition`;
@@ -6018,7 +6078,7 @@ function finishedRules(of: Grammar): TmGrammar {
       let g = 0;
       for (const kw of starAllKws) {
         const mods = phaseModsByKw.get(kw) ?? [];
-        const kwG = ++g; captures[String(kwG)] = { name: `${kwScope}.${langName}` };
+        const kwG = ++g; captures[String(kwG)] = { name: `${getScope(scopeOverrides, kw) ?? kwScope}.${langName}` };
         let branch = `(${escapeRegex(kw)})\\s+`;
         if (mods.length) {
           const modG = ++g; captures[String(modG)] = { name: `${phaseScope}.${langName}` };
@@ -6086,6 +6146,13 @@ function finishedRules(of: Grammar): TmGrammar {
       },
     };
     topPatterns.push({ include: '#import-default-binding' });
+  }
+
+  // A keyword whose place its followers tell (`import(`), ahead of its flat match (and beside the import's
+  // own patterns, which it is joined with).
+  for (const { word, scope, ahead } of scopedPlaces) if (ahead.length) {
+    repository[`placed-word-${word}`] = { match: `\\b${escapeRegex(word)}\\b(?=\\s*(?:${ahead.map(escapeRegex).join('|')}))`, name: `${scope}.${langName}` };
+    topPatterns.push({ include: `#placed-word-${word}` });
   }
 
   // ── 4b. Function call detection ──
@@ -6158,42 +6225,18 @@ function finishedRules(of: Grammar): TmGrammar {
     topPatterns.push({ include: '#object-method-key' });
   }
 
-  // ── 4b1b. Constructor-call keywords (keyword + rule-ref + '(' → entity.name.function) ──
-  const constructorKws = facts.constructorKeywords;
-  // A callee that can BEGIN with a regular expression (`new /re/()`: a MemberExpression is a
-  // PrimaryExpression, a regex literal among them) holds the regex literal pattern ahead of the
-  // name, so the `/` after the keyword opens a regex inside the region as it does outside.
-  const ctorFirst = analyzeGrammar(grammar).exprFirst;
-  const regexTok = facts.regexTokenName;
-  for (const { kw, callees } of constructorKws) {
-    const calleeRegex = regexTok !== undefined && repository['regex-literal'] !== undefined
-      && callees.some((r) => { const f = ctorFirst({ type: 'ref', name: r }); return f === null || f.has(regexTok); });
-    const kwScope = getScope(scopeOverrides, kw)!;
-    const ctorEndChars = new Set<string>();
-    for (const ch of ['(', ')', '}', ']', ',', '=']) {
-      if (allLiterals.has(ch)) ctorEndChars.add(ch);
-    }
-    if (angleBracket) ctorEndChars.add('<');
-    if (allLiterals.has(';')) ctorEndChars.add(';');
-    const ctorEndEsc = [...ctorEndChars].map(escapeForCharClass).join('');
-    const ctorEnd = ctorEndEsc ? `(?=[${ctorEndEsc}])` : '(?=[(])';
-    const key = `${kw}-expression`;
-    repository[key] = emitKeywordRegion({
-      name: `meta.${kw}-expr.${langName}`,
-      kw,
-      kwScope: `${kwScope}.${langName}`,
-      wordEnd: true,
-      notAfter: facts.memberAccessTexts,
-      end: ctorEnd,
-      patterns: [
-        ...(calleeRegex ? [{ include: '#regex-literal' }] : []),
-        {
-          match: identPattern,
-          name: `entity.name.function.${langName}`,
-        },
-      ],
-    });
-    topPatterns.push({ include: `#${key}` });
+  // ── 4b1b. Constructor-call keywords (`new A(…)`: the called name → entity.name.function) ──
+  // `new a` calls `a` without a `(` too. Of a callee of several names the last is the one called, and the
+  // ordinary rules draw those before it. Whatever else follows the keyword (`this`, a class, a regular
+  // expression, `a[b]`) is left to its own rules.
+  for (const { kw, words } of facts.constructorKeywords) {
+    const kwName = { name: `${getScope(scopeOverrides, kw)!}.${langName}` }, called = { name: `entity.name.function.${langName}` };
+    const notAfter = facts.memberAccessTexts.length ? `(?<!${facts.memberAccessTexts.map(escapeRegex).join('|')})` : '';
+    const head = `${notAfter}\\b(${escapeRegex(kw)})\\s+`, name = `${words.length ? `(?!(?:${words.map(escapeRegex).join('|')})\\b)` : ''}${wholeName}`;
+    // The names before the called one are drawn as they are anywhere else.
+    const qualifier = facts.propertyAccess.hasDot ? `((?:${wholeName}\\s*\\.\\s*)*)` : '()';
+    repository[`${kw}-expression`] = { match: `${head}(?=${name})${qualifier}(${wholeName})${notMemberAhead}`, captures: { '1': kwName, '2': { patterns: [{ include: '$self' }] }, '3': called } };
+    topPatterns.push({ include: `#${kw}-expression` });
   }
 
   // ── 4b2. Property access detection ──
@@ -6355,7 +6398,8 @@ function finishedRules(of: Grammar): TmGrammar {
     //    what follows a parameter begins a parameter list; anything else is an expression in
     //    brackets (its own brackets held by nested regions).
     const round = nestedBracket(facts.arrowParamDelims?.close ?? ')').map(p => repository[p.include.slice(1)])[0];
-    if (round?.beginCaptures) {
+    if (!round?.beginCaptures) throw new Error('an arrow function\'s parameter list needs its closing bracket among the literals');
+    {
       const separator = escapeRegex(angleBracket?.separator ?? ',');
       repository['arrow-function-params-below'] = {
         begin: `${functionPos}(\\()(?=\\s*$)`, beginCaptures: { '1': round.beginCaptures['0'] }, end: '\\)', endCaptures: round.endCaptures,
@@ -6487,14 +6531,16 @@ function finishedRules(of: Grammar): TmGrammar {
     };
 
     for (const kw of typeKws) {
+      // A word that lists bases is that in a declaration's head; one that no type has is nothing else.
+      if (inHeads.has(kw) && !declarations.some(d => d.typeParamKeywords.includes(kw))) continue;
       const key = `${kw}-typekw`;
       const baseScope = getScope(scopeOverrides,kw) ?? 'keyword.other';
-      const kwScope = `${baseScope}.${kw}`;
+      const kwScope = baseScope.endsWith(`.${kw}`) ? baseScope : `${baseScope}.${kw}`;
       // A contextual operator keyword (e.g. `as`/`keyof`/`is`/`satisfies`) opens
       // this type scope ONLY in operator position — followed by an operand. The
       // guard keeps `const as = 1` / `as()` / `as.x` from being mis-scoped as a
-      // type keyword. Reserved type keywords (`extends`, `implements`) are
-      // unconditional — they are never identifiers.
+      // type keyword. Other type keywords are unconditional — they are never identifiers
+      // (but the name of a property, where a class's bases have a rule of their own).
       const guard = contextualOps.has(kw) ? ctxOpGuard : '';
 
       repository[key] = emitKeywordRegion({
@@ -6616,6 +6662,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // the SAME patterns: each contextual operator's, and the flat group that holds an operator of a
     // type (`typeof x`).
     const operatorExprIncludeKeys: string[] = [];
+    const constants: { scope: string; words: string[] }[] = [];   // the constants that may be a member's name: one rule
     const typeOperatorGroup = (kws: string[]) => kws.some(k => facts.typeBody?.valueAfter.includes(k));
     for (const [scope, kws] of keywordGroups) {
       // `*.const` is a binding MARKER subtype (drives the const-binding rule), not a
@@ -6710,7 +6757,8 @@ function finishedRules(of: Grammar): TmGrammar {
         const isBuiltinClass = scope === 'support.class' || scope.startsWith('support.class.');
         const valueAbstain = isBuiltinClass && valuePosOpeners.length > 0
           ? `(?!\\s*(?:${valuePosOpeners.join('|')}))`
-          : constantAbstain(scope, kws);
+          : '';
+        const flatMatch = (words: string[]) => (!valueAbstain && constantAbstains(scope, kws) ? constantMatch([words]) : `${keywordAlternation(words)}${valueAbstain}`);
         // Literals the lexer gives another named token: one pattern per such token, ranked just
         // ahead of that token's pattern (see lexedByToken).
         const byToken = new Map<string, string[]>();
@@ -6722,15 +6770,22 @@ function finishedRules(of: Grammar): TmGrammar {
         }
         if (flat.length > 0) {
           repository[key] = {
-            match: `${keywordAlternation(flat)}${valueAbstain}`,
+            match: flatMatch(flat),
             name: `${scope}.${langName}`,
           };
-          topPatterns.push({ include: `#${key}` });
+          if (scope.startsWith('constant.language') && constantAbstains(scope, kws)) {
+            if (!constants.length) topPatterns.push({ include: '#constant-words' });
+            constants.push({ scope, words: flat });
+            // (its own rule stays for a type, which reads a constant that is no literal type by it, see
+            // supportConstIncludes, and for the names other grammars include it by)
+            const inType = hasTypeAnnotations && flat.some(w => !facts.typeContextKeywords.has(w));
+            if (!inType && !Object.values(grammar.canonicalRepoNames ?? {}).flat().includes(key)) delete repository[key];
+          } else topPatterns.push({ include: `#${key}` });
           if (isOperatorExpr) operatorExprIncludeKeys.push(key);
         }
         for (const [tk, lits] of byToken) {
           const bkey = `${key}-${tk}`;
-          repository[bkey] = { match: `${keywordAlternation(lits)}${valueAbstain}`, name: `${scope}.${langName}` };
+          repository[bkey] = { match: flatMatch(lits), name: `${scope}.${langName}` };
           topPatterns.push({ include: `#${bkey}` });
           keywordBeforeToken.set(bkey, tk);
           if (isOperatorExpr) operatorExprIncludeKeys.push(bkey);
@@ -6751,11 +6806,14 @@ function finishedRules(of: Grammar): TmGrammar {
       // entry, placed at the same position as the flat group so a real declaration-head
       // keyword still wins, while a `.`/`?.`-adjacent property-access base falls through
       // to identifier/property scoping.
-      if (ctxDeclKws.length > 0) {
-        const dkey = `${key}-decl`;
+      // The declaration's own rule draws the word at its head, so a word whose other places have a scope of
+      // their own (`import type`) has that one here.
+      const besideOf = (kw: string) => scopedPlaces.find(w => w.beside && w.word === kw)?.scope;
+      for (const [i, declScope] of [...new Set(ctxDeclKws.map(kw => besideOf(kw) ?? scope))].entries()) {
+        const dkey = `${key}-decl${i || ''}`;
         repository[dkey] = {
-          match: `${keywordAlternation(ctxDeclKws)}(?!\\s*(?:${accessorOpeners.join('|')}))`,
-          name: `${scope}.${langName}`,
+          match: `${keywordAlternation(ctxDeclKws.filter(kw => (besideOf(kw) ?? scope) === declScope))}(?!\\s*(?:${accessorOpeners.join('|')}))`,
+          name: `${declScope}.${langName}`,
         };
         topPatterns.push({ include: `#${dkey}` });
       }
@@ -6782,6 +6840,11 @@ function finishedRules(of: Grammar): TmGrammar {
         if (contextualOps.has(kw)) operatorExprIncludeKeys.push(ckey);
       }
     }
+
+    if (constants.length) repository['constant-words'] = {
+      match: constantMatch(constants.map(c => c.words)),
+      captures: Object.fromEntries(constants.map((c, i) => [String(i + 1), { name: `${c.scope}.${langName}` }])),
+    };
 
     // Inject type-related support patterns into type annotation contexts so
     // primitives (`string`, `number`, `void`) keep their specific scope in types.
@@ -6866,6 +6929,12 @@ function finishedRules(of: Grammar): TmGrammar {
         // keep the include only if it still has keywords NOT promoted to type-builtin
         return kws.some(kw => !typeBuiltinLiteralSet.has(kw));
       });
+      // The words a `contextualScopes` entry gives a scope of their own in a type.
+      const placedInTypes = scopedPlaces.filter(w => w.inType);
+      if (placedInTypes.length) repository['type-placed-word'] = {
+        match: `${nameStart}${noMember}(?:${placedInTypes.map(w => `(${escapeRegex(w.word)})`).join('|')})${nameEnd}`,
+        captures: Object.fromEntries(placedInTypes.map((w, i) => [String(i + 1), { name: `${w.scope}.${langName}` }])),
+      };
       const typeRelatedIncludes = [
         // Comments first: a `//` / `/* */` may sit anywhere in type position
         // (notably inside a multiline generic argument list). Without these the
@@ -6888,6 +6957,7 @@ function finishedRules(of: Grammar): TmGrammar {
         // type-position storage modifiers (`readonly T[]` → storage.modifier).
         ...typeStorageModIncludes,
         ...supportConstIncludes.map(scope => ({ include: `#scope-${scope.replace(/\./g, '-')}` })),
+        ...placedInTypes.length ? [{ include: '#type-placed-word' }] : [],
         ...operatorExprIncludeKeys.map(key => ({ include: `#${key}` })),
       ];
       // Every other RESERVED word with a scope of its own keeps it: no type has such a word for a name
@@ -6899,7 +6969,7 @@ function finishedRules(of: Grammar): TmGrammar {
       const byScope = new Map<string, string[]>();
       for (const w of facts.reservedWords) {
         const scope = getScope(scopeOverrides, w);
-        if (scope && !inTypes.has(w) && !declarationKeywords.has(w)) byScope.set(scope, [...byScope.get(scope) ?? [], w]);
+        if (scope && !inTypes.has(w) && !declarationKeywords.has(w) && !placedInTypes.some(p => p.word === w)) byScope.set(scope, [...byScope.get(scope) ?? [], w]);
       }
       if (byScope.size) {
         repository['type-reserved-word'] = {
@@ -7206,7 +7276,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // its name may be a string: read with the list after it, ahead of the string alone
     if (key === 'member-with-body') return 0.99;
     if (scope.startsWith('string.')) return 1;
-    if (scope.includes('entity.name.function.decorator')) return 1.5;
+    if ((entry?.captures?.['2']?.name ?? scope).includes('entity.name.function.decorator')) return 1.5;   // its mark is its first capture
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     if (key === 'object-method-key') return 1.85;
     // A keyword word that is a name there beats every region a keyword opens (1.9, 2) and every
@@ -7227,6 +7297,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // for the contextual-keyword-as-binding case; leftmost-match handles the region
     // one token to the right, this rank wins the position-0 tie.
     if (key === 'import-default-binding') return 2;
+    if (key.startsWith('placed-word-')) return 2;
     if (scope.includes('constant.numeric')) return 3; // stable sort preserves DSL token order
     if (scope.includes('keyword.operator') && key.startsWith('scope-')) return 4;
     if (scope.includes('keyword.control')) return 5;
@@ -7236,7 +7307,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // it claims a `%`-led line the clean tokens left, beating the stray-scalar mis-scope it exists to fix.
     if (key === 'directive-malformed') return 6.5;
     if (scope.includes('storage.') || scope.includes('keyword.other')) return 6;
-    if (scope.includes('constant.language')) return 7;
+    if (scope.includes('constant.language') || key === 'constant-words') return 7;
     if (scope.includes('variable.language')) return 7.5;
     if (scope.includes('support.')) return 7.5;
     if (key === 'operator-overrides') return 8;
@@ -7338,9 +7409,12 @@ function finishedRules(of: Grammar): TmGrammar {
   const included = (grammar.contextualScopes ?? []).length ? JSON.stringify(repository) : '';
   const tagEntry = tagNameContextualScope(grammar, view);
   const attrEntries = view ? attributePlan(grammar, view).contextual : [];
-  tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
-    entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
-      : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
+  tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) => {
+    const word = facts.scopedPlaces.find(w => w.entry === entry);
+    if (word) return word.untold.length ? [contextualScopeRefusal(entry, `before ${word.untold.join(', ')} nothing beside the word tells this place from its others`)] : [];
+    return entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
+      : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')];
+  }));
   nameBracesAsVsCode(tm);
   return tm;
 }

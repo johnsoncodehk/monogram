@@ -62,7 +62,7 @@ export const STATES: Record<string, string[]> = {
   'value.arguments': ['variable.language', ...VARIABLE],
   'method.call': FUNCTION,
   'class.new': [...TYPE, ...FUNCTION],                                          // `new A()`: a class, called
-  'class.heritage': [...TYPE, 'entity.other.inherited-class', 'entity.name.type.module', ...VARIABLE, ...PROPERTY],   // `extends a.B`: an expression whose value is a class
+  'class.heritage': [...TYPE, 'entity.other.inherited-class', 'entity.name.type.module'],   // `extends a.B`: a class, and the namespace it is in
   decorator: [...VARIABLE, ...FUNCTION, ...PROPERTY, ...TYPE],                  // `@a.b`: any expression; it names a function
   'import.binding': [...VARIABLE, ...TYPE],                                     // the file does not say whether it is a type or a value
   'meta.property': [...PROPERTY, 'variable.language', 'keyword.control', 'support.type'],   // `import.meta`, `new.target`: fixed words written as a property, so the look of one is right also where a theme leaves properties plain
@@ -70,8 +70,10 @@ export const STATES: Record<string, string[]> = {
   'constant.builtin': ['constant.language'],
   'constant.type': ['constant.language', 'support.type.builtin', 'support.type.primitive'],   // `null`, `undefined`, `true` as a type
   // ── the rest ──
-  // the convention does not assign words such as `new`, `await`, `of`, `import` to one keyword class
-  keyword: ['keyword.control', 'keyword.operator.expression', 'keyword.operator.new', 'keyword.other', 'storage.type', 'storage.modifier'],
+  // The convention does not assign words such as `new`, `await`, `of`, `import` to one keyword class, but VS Code's
+  // themes draw two, and a reader knows each word in its colour there (keywordRole): one is no second truth for the other.
+  keyword: ['keyword.operator.expression', 'keyword.operator.new', 'keyword.other', 'storage.type', 'storage.modifier'],
+  'keyword.control': ['keyword.control'],
   number: ['constant.numeric'],
   compare: ['keyword.operator.relational', 'keyword.operator.arithmetic'],      // `<` `>` `/` as operators: plain would be a bracket
   operator: ['keyword.operator', ''],
@@ -138,6 +140,17 @@ const SAME: Record<string, string> = {
 };
 const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || (ts.isParenthesizedExpression(e) && isFunction(e.expression)));
 const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFunctionTypeNode(t) || (ts.isUnionTypeNode(t) && t.types.some(isFunctionType)) || (ts.isParenthesizedTypeNode(t) && isFunctionType(t.type)));
+/** The words VS Code draws as control flow wherever they stand; the other keywords are operators, declarations and modifiers. */
+const CONTROL = new Set([K.IfKeyword, K.ElseKeyword, K.SwitchKeyword, K.CaseKeyword, K.DefaultKeyword, K.ForKeyword, K.WhileKeyword, K.DoKeyword, K.BreakKeyword, K.ContinueKeyword, K.ReturnKeyword, K.AwaitKeyword, K.YieldKeyword,
+  K.TryKeyword, K.CatchKeyword, K.FinallyKeyword, K.ThrowKeyword, K.WithKeyword, K.ImportKeyword, K.ExportKeyword, K.FromKeyword, K.AsKeyword, K.SatisfiesKeyword]);
+function keywordRole(n: ts.Node): string {
+  const p = n.parent;
+  const control = n.kind === K.ImportKeyword ? !ts.isImportTypeNode(p) && !ts.isCallExpression(p)       // `import('a')`: an operator, in a type and in code
+    : n.kind === K.TypeKeyword ? !ts.isTypeAliasDeclaration(p)                                          // `import type`, `export type`, `{ type A }`
+      : n.kind === K.NewKeyword ? ts.isConstructorTypeNode(p)                                           // `new () => T` as a type
+        : CONTROL.has(n.kind);
+  return control ? 'keyword.control' : 'keyword';
+}
 const isTag = (n: ts.Node | undefined): boolean => !!n && (ts.isJsxOpeningElement(n) || ts.isJsxClosingElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningFragment(n) || ts.isJsxClosingFragment(n));
 
 function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string {
@@ -148,7 +161,7 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
   if (isTag(q.parent) && (q.parent as ts.JsxOpeningElement).tagName === q) return ts.isJsxNamespacedName(q) || (q === n && base === 'tag.name') ? 'tag.name' : q === n ? 'jsx.component' : 'jsx.member';
   if (ts.isJsxNamespacedName(p)) return 'attribute.name';
   if (text === 'const' && ts.isTypeReferenceNode(p)) return 'keyword';                     // `as const`
-  if (text === 'default' && (ts.isImportSpecifier(p) || ts.isExportSpecifier(p))) return 'keyword';
+  if (text === 'default' && (ts.isImportSpecifier(p) || ts.isExportSpecifier(p))) return 'keyword.control';
   if (ts.isTypePredicateNode(p) || (ts.isParameter(p) && p.name === n)) {
     if (text === 'this') return 'type.this';
     return ts.isParameter(p) && (isFunctionType(p.type) || isFunction(p.initializer)) ? 'parameter.fn' : 'parameter';
@@ -258,7 +271,7 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
     else if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) add(t.start, t.end, nameRole(n, base));
     else if (n.kind === K.ThisKeyword || n.kind === K.ThisType) add(t.start, t.end, isTag(n.parent) || isTag(n.parent.parent) ? 'this.super' : n.kind === K.ThisType || ts.isThisTypeNode(n.parent) ? 'type.this' : ts.isTypeQueryNode(n.parent) ? 'type.this' : 'this.super');
     else if (n.kind === K.UndefinedKeyword || (base === 'constant.builtin' && ts.isLiteralTypeNode(n.parent))) add(t.start, t.end, 'constant.type');
-    else add(t.start, t.end, t.cat === 'punct' ? punctuationRole(n, base) : base);
+    else add(t.start, t.end, t.cat === 'punct' ? punctuationRole(n, base) : base === 'keyword' ? keywordRole(n) : base);
   }
   comments(prev, text.length);
   return out;

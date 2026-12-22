@@ -10,7 +10,8 @@
 // The detectors below moved here from src/editor/gen-textmate.ts unchanged (bbcaf41). Some still return
 // Oniguruma regex source rather than the neutral fact (noted at each); separating the fact from its
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
-import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
+import { placeBody } from '../grammar/grammar-names.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
@@ -44,6 +45,8 @@ export function getScope(overrides: Map<string, string[]>, key: string): string 
 // free by scoping its declaration keyword `storage.type.<kind>`.
 export const TYPE_NAME_LEAF: Record<string, string> = { type: 'alias', namespace: 'module', module: 'module' };
 
+const INHERITED = 'entity.other.inherited-class';
+
 export function inferIdentScope(keyword: string, scopeOverrides: Map<string, string[]>): string | null {
   const scope = getScope(scopeOverrides, keyword);
   if (!scope) return null;
@@ -60,7 +63,7 @@ export function inferIdentScope(keyword: string, scopeOverrides: Map<string, str
   // Scope-convention driven (like the storage.type.* mappings above), not keyed on
   // any specific word — a grammar that scopes its inheritance keyword `*.extends`
   // gets `entity.other.inherited-class` for the following identifier automatically.
-  if (/(^|\.)extends$/.test(scope)) return 'entity.other.inherited-class';
+  if (/(^|\.)extends$/.test(scope)) return INHERITED;
   return null;
 }
 
@@ -991,6 +994,8 @@ export interface DeclInfo {
   endHint?: string;       // for bodyless decls: next literal after name/type-params
   midLiterals: string[];  // non-alphabetic literals between keyword and name (e.g., ['*'] for function*)
   qualifiedName: boolean; // name is a dotted EntityName (e.g., `namespace A.B.C`): name followed by ('.' Ident)*
+  heritage: string[];     // the words of its head that list bases (scoped `*.extends`; e.g., ['extends', 'implements'])
+  unnamed: boolean;       // some form has no name and no parameter list: `{` may follow the keyword (`class { … }`)
 }
 
 /** Whether some arm of `body` (a rule body) is exactly `'<' sep(…, ',') '>'` (a type-parameter
@@ -1098,15 +1103,17 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
   // The fold after the name. tp: 0 looking for the type-parameter rule (until a literal), 1 found
   // (looking for the end hint: the next literal), 2 done. qual: 0 next item, 1 after `.`, 2 a
   // dotted name, 3 not.
-  type S = { body: boolean; params: boolean; tp: 0 | 1 | 2; tpRule: string | null; endHint: string | null; qual: 0 | 1 | 2 | 3 };
+  type S = { body: boolean; params: boolean; tp: 0 | 1 | 2; tpRule: string | null; endHint: string | null; qual: 0 | 1 | 2 | 3; heritage: string[] };
+  const heritageWords = [...grammar.scopeOverrides.keys()].filter(w => isKeywordLiteral(w) && inferIdentScope(w, grammar.scopeOverrides) === INHERITED);
+  const beginsWith = (e: RuleExpr, w: string): boolean => isLit(w)(e) || (e.type === 'ref' && !tokenNames.has(e.name) && ruleBeginsWith(grammar, e.name, isLit(w)));
   const step = (s: S, e: RuleExpr): S => {
-    const n = { ...s, body: s.body || isBody(e), params: s.params || isParams(e) };
+    const n = { ...s, body: s.body || isBody(e), params: s.params || isParams(e), heritage: s.body ? s.heritage : heritageWords.filter(w => s.heritage.includes(w) || beginsWith(e, w)) };
     if (s.tp === 0) { const t = tpRuleOf(e); if (t) { n.tp = 1; n.tpRule = t; } else if (e.type === 'literal') n.tp = 2; }
     else if (s.tp === 1 && e.type === 'literal') { n.tp = 2; n.endHint = e.value; }
     n.qual = s.qual === 0 ? (isLit('.')(e) ? 1 : 3) : s.qual === 1 ? (e.type === 'ref' && tokenNames.has(e.name) ? 2 : 3) : s.qual;
     return n;
   };
-  const key = (s: S) => `${+s.body}${+s.params}${s.tp}${s.tpRule}\0${s.endHint}\0${s.qual}`;
+  const key = (s: S) => `${+s.body}${+s.params}${s.tp}${s.tpRule}\0${s.endHint}\0${s.qual}\0${s.heritage}`;
   type Prefix = { keyword: string; key: number[]; midLits: string[]; ends: S[] };
   const prefixes: Prefix[] = [];
   for (let r = 0; r < g.body.length; r++) {
@@ -1119,7 +1126,7 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
           const e = g.node[n];
           if (e.type === 'ref' && tokenNames.has(e.name)) {
             const mid = path.slice(1).map(p => g.node[p]);
-            const init: S = { body: mid.some(isBody), params: mid.some(isParams), tp: 0, tpRule: null, endHint: null, qual: 0 };
+            const init: S = { body: mid.some(isBody), params: mid.some(isParams), tp: 0, tpRule: null, endHint: null, qual: 0, heritage: [] };
             const ends = g.isLast[n] ? [init] : [];
             for (const f of g.follow[n]) ends.push(...foldArmsFrom(g, f, init, step, key));
             prefixes.push({ keyword: kw.value, key: armOrderKey(g, [...path, n], [], true), midLits: mid.flatMap(e => e.type === 'literal' ? [e.value] : []), ends });
@@ -1150,6 +1157,8 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
       endHint: ends.find(s => !s.body && s.endHint !== null)?.endHint ?? undefined,
       midLiterals,
       qualifiedName: ends.some(s => s.qual === 2),
+      heritage: heritageWords.filter(w => ends.some(s => s.heritage.includes(w))),
+      unnamed: ends.some(s => s.body) && hasWindow(g, [isLit(keyword), isLit('{')]),
     });
   }
   return results;
@@ -1665,7 +1674,7 @@ function leftCornerPrattRules(rule: string, byName: Map<string, RuleExpr>, pratt
  *  infix operators like `as`/`in`/`instanceof` that FIRST skips; the expression rule may be a comma
  *  list of that operator rule, whose own literals are only the comma), plus the keywords the grammar
  *  SCOPES as expression-level constants / globals and its operators: the words of the precedence table
- *  (`typeof` / `void` / `delete`: no literals of a rule) and those that double as names. */
+ *  (`typeof` / `await`: no literals of a rule) and those that double as names. */
 export function expressionKeywords(grammar: Grammar): Set<string> {
   const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
   const kw = new Set<string>();
@@ -1681,8 +1690,7 @@ export function expressionKeywords(grammar: Grammar): Set<string> {
   for (const [lit, scopes] of grammar.scopeOverrides) {
     if (isExprKeyword(lit) && scopes.some(s => exprScopePrefixes.some(p => s.startsWith(p)))) kw.add(lit);
   }
-  // (Owed: `await`, scoped keyword.control, is one too; `{{ await x }}` draws it as a name.)
-  for (const l of grammar.precs) for (const o of l.operators) if (isExprKeyword(o.value) && getScope(grammar.scopeOverrides, o.value)?.startsWith('keyword.operator')) kw.add(o.value);
+  for (const l of grammar.precs) for (const o of l.operators) if (isExprKeyword(o.value)) kw.add(o.value);
   for (const w of highlightFacts(grammar).contextualOperatorKeywords) kw.add(w);
   return kw;
 }
@@ -1902,7 +1910,7 @@ export function statementStartKeywords(grammar: Grammar): Set<string> {
     if (typeContextKeywords.has(kw) || !first.has(kw)) continue;
     if (scopes.some(s =>
       s.startsWith('storage.type') ||
-      s.startsWith('keyword.control') ||
+      s.startsWith('keyword.control') || s.startsWith('keyword.other') ||
       s.startsWith('storage.modifier'))) {
       stmtStartKeywords.add(kw);
     }
@@ -2152,6 +2160,41 @@ export function typeValueOperands(grammar: Grammar): { word: string; notBefore: 
   }));
 }
 
+/** A keyword whose scope a `contextualScopes` entry gives by its place, and how a reader of text tells the
+ *  place. `inType`: in a type rule, so whatever reads a type. In code: `beside`, the entries cover every
+ *  place but the head of the word's own declaration (`type X = …`), which has a rule of its own; or
+ *  `ahead`, the literals that follow it there and follow it nowhere else. `untold`: what else follows it
+ *  there (a literal, a token's name), which tells no place. */
+export interface ScopedPlace { entry: ContextualScope; word: string; scope: string; inType: boolean; beside: boolean; ahead: string[]; untold: string[] }
+export function scopedPlaces(grammar: Grammar): ScopedPlace[] {
+  const entries = (grammar.contextualScopes ?? []).flatMap(e => 'literal' in e && isKeywordLiteral(e.literal) ? [e] : []);
+  if (!entries.length) return [];
+  const g = armGraph(grammar), { typeRuleNames, declarations, tokenNames } = highlightFacts(grammar), { exprFirst } = analyzeGrammar(grammar);
+  const within = (e: RuleExpr, out: Set<RuleExpr>): Set<RuleExpr> => {
+    out.add(e);
+    if (e.type === 'seq' || e.type === 'alt') e.items.forEach(i => within(i, out));
+    else if (e.type === 'quantifier' || e.type === 'group') within(e.body, out);
+    else if (e.type === 'sep') within(e.element, out);
+    return out;
+  };
+  const held = entries.map(e => new Set(e.within.flatMap(p => [...within(placeBody(grammar.rules, p)!, new Set())])));
+  const inTypeRule = (p: number) => typeRuleNames.has(grammar.rules[g.ruleIndex[g.root[p]]].name);
+  const zeroWidth = (e: RuleExpr) => zeroWidthItem(e) || e.type === 'not';
+  const next = (p: number) => reachable(g, p, zeroWidth, e => !zeroWidth(e)).map(n => g.node[n]);
+  return entries.map((entry, i) => {
+    const { literal: word, scope } = entry, all = g.node.flatMap((e, p) => isLit(word)(e) ? [p] : []);
+    const mine = all.filter(p => held[i].has(g.node[p])), code = mine.filter(p => !inTypeRule(p));
+    const rest = all.filter(p => !inTypeRule(p) && !entries.some((e, k) => e.literal === word && e.scope === scope && held[k].has(g.node[p])));
+    const heads = rest.length > 0 && declarations.some(d => d.keyword === word)
+      && rest.every(p => g.first[g.root[p]].includes(p) && next(p).every(e => e.type === 'ref' && tokenNames.has(e.name)));
+    const follow = (ps: number[]) => [...new Set(ps.flatMap(p => next(p).flatMap(e => [...exprFirst(e) ?? []])))];
+    const mineAhead = follow(code), elsewhere = new Set(follow(rest)), tells = (l: string) => !elsewhere.has(l) && !tokenNames.has(l) && !isKeywordLiteral(l);
+    const beside = code.length > 0 && heads;
+    return { entry, word, scope, inType: mine.some(inTypeRule), beside, ahead: beside ? [] : mineAhead.filter(tells),
+      untold: beside ? [] : mineAhead.filter(l => !tells(l)) };
+  });
+}
+
 const wordAt = (g: ArmGraph, p: number): string => (g.node[p] as { value: string }).value;
 const isKeywordItem = (e: RuleExpr): e is { type: 'literal'; value: string } => e.type === 'literal' && isKeywordLiteral(e.value);
 const ruleRoots = (g: ArmGraph) => (r: number) => g.rootKind[r] === 'rule';
@@ -2172,22 +2215,24 @@ export function directParamKeywords(grammar: Grammar): { keyword: string; keywor
 
 /** Constructor-call keywords (`new NewTarget (…)`): a keyword scoped keyword.operator.expression,
  *  directly followed by a rule reference (the callee) with a `(` later in the arm; each with the
- *  rules that stand right after it (followed by anything), in the order a rule-body arm scan meets
- *  them. Rule bodies only. */
-export function constructorKeywords(grammar: Grammar): { kw: string; callees: string[] }[] {
+ *  reserved words that can stand right after it (`new this.a()`, `new class { … }`), in the order a
+ *  rule-body arm scan meets them. Rule bodies only. */
+export function constructorKeywords(grammar: Grammar): { kw: string; words: string[] }[] {
   const g = armGraph(grammar);
   const { tokenNames } = highlightFacts(grammar);
   const kwThenRule = [isKeywordItem, (e: RuleExpr) => e.type === 'ref' && !tokenNames.has(e.name)];
   const value = (p: number) => (g.node[p] as { value: string }).value;
-  const name = (p: number) => (g.node[p] as { name: string }).name;
-  const calleeWindows = findWindows(g, [...kwThenRule, () => true], ruleRoots(g));
-  const calleePairs = inArmOrder(g, calleeWindows.map(w => ({ value: `${value(w[0])}\0${name(w[1])}`, window: w })));
+  const { exprFirst } = analyzeGrammar(grammar), reserved = collectReservedWords(grammar);
+  const wordsAfter = (kw: string): string[] => {
+    const next = findWindows(g, [isLit(kw), () => true], ruleRoots(g)).flatMap(([, n]) => [...exprFirst(g.node[n]) ?? []]);
+    return [...new Set(next)].filter(w => reserved.has(w));
+  };
   const met: { value: string; window: number[]; gapFree: boolean[] }[] = [];
   for (const [k, b] of findWindows(g, kwThenRule, ruleRoots(g))) {
     if (!getScope(grammar.scopeOverrides, value(k))?.startsWith('keyword.operator.expression')) continue;
     for (const p of reachable(g, b, () => true, isLit('('))) met.push({ value: value(k), window: [k, b, p], gapFree: [false, true] });
   }
-  return inArmOrder(g, met).map(kw => ({ kw, callees: calleePairs.filter(c => c.startsWith(`${kw}\0`)).map(c => c.slice(kw.length + 1)) }));
+  return inArmOrder(g, met).map(kw => ({ kw, words: wordsAfter(kw) }));
 }
 
 /** The keywords directly followed (past `sameLine` assertions) by a non-token rule reference that
@@ -2223,7 +2268,7 @@ export function ruleBeginsWith(grammar: Grammar, name: string, head: (e: RuleExp
 }
 
 /** The import / export keywords (scoped keyword.control.import, not phase modifiers), those that
- *  introduce a namespace `*` (directly, or through a rule that begins with one), and per such
+ *  introduce a namespace `*` (directly, or through a rule that begins with one; `export` too), and per such
  *  keyword the phase modifiers that may stand between it and the `*` (`import defer * as ns`). */
 export function importStar(grammar: Grammar): { importExportKws: Set<string>; starAllKws: Set<string>; phaseModsByKw: Map<string, string[]> } {
   const g = armGraph(grammar);
@@ -2287,6 +2332,10 @@ export function importStar(grammar: Grammar): { importExportKws: Set<string>; st
       }
     }
   }
+  // `export * from`, `export * as`: a reserved word before a `*` that a word of the statement follows (a name or an
+  // operand follows the `*` of a generator, of `yield *` and of a product)
+  const { reservedWords } = highlightFacts(grammar);
+  for (const [a] of findWindows(g, [isKeywordItem, isLit('*'), isKeywordItem])) { const kw = wordAt(g, a); if (reservedWords.has(kw)) starAllKws.add(kw); }
   return { importExportKws, starAllKws, phaseModsByKw };
 }
 
@@ -2995,6 +3044,7 @@ const FACTS = {
   regexTokenName: (g: Grammar) => g.tokens.find(t => t.flags.includes('regex'))?.name,
   contextualOperatorKeywords: (g: Grammar) => findContextualOperatorKeywords(g),
   loopConnectorKeywords: (g: Grammar) => loopConnectorKeywords(g),
+  scopedPlaces: (g: Grammar) => scopedPlaces(g),
   contextualAccessibilityModifiers: (g: Grammar) => findContextualAccessibilityModifiers(g),
   angleBracket: (g: Grammar) => detectAngleBracketAmbiguity(g),
   angleBracketCast: (g: Grammar) => detectAngleBracketCast(g),

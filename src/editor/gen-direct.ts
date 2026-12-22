@@ -25,9 +25,15 @@
 // `reference` one places the identifier.
 import type { Grammar } from '../grammar/types.ts';
 import { collectLiterals } from '../grammar/grammar-utils.ts';
-import { INVALID_ROLE, TEMPLATE_HOLE_ROLE, identifierNameHints, literalRole, positionRules, propertyOverrideName, tokenRole } from './highlight-roles.ts';
+import { INVALID_ROLE, TEMPLATE_HOLE_ROLE, contextualScopeRefusal, identifierNameHints, literalRole, positionRules, propertyOverrideName, tokenRole } from './highlight-roles.ts';
 
 const J = JSON.stringify;
+
+/** A place that is one named arm of a rule ('Rule.arm'): a tree's node tells its rule, not its arm. */
+const isArm = (place: string): boolean => place.includes('.');
+/** The `contextualScopes` entries this highlighter does not render, or not in every place they name. */
+export const directRefusals = (grammar: Grammar): { construct: string; reason: string }[] =>
+  (grammar.contextualScopes ?? []).filter((c) => c.within.some(isArm)).map((c) => contextualScopeRefusal({ ...c, within: c.within.filter(isArm) }, 'a node of the tree tells its rule, not its arm'));
 
 export function emitDirectHighlighter(grammar: Grammar): string {
   const roles: string[] = [];
@@ -74,7 +80,7 @@ export function emitDirectHighlighter(grammar: Grammar): string {
   const ctxLit = new Map<string, [string, number][]>();
   for (const c of [...(grammar.contextualScopes ?? [])].reverse()) {
     const [m, leaf] = 'literal' in c ? [ctxLit, c.literal] : [ctx, c.token];
-    for (const w of c.within) m.set(leaf, [...(m.get(leaf) ?? []), [w, role(c.scope)]]);
+    for (const w of c.within) if (!isArm(w)) m.set(leaf, [...(m.get(leaf) ?? []), [w, role(c.scope)]]);
   }
   const tpl = template?.template;
   const tplRoles = tpl ? [role(tokenRole(template!).scope), role(TEMPLATE_HOLE_ROLE)] : null;

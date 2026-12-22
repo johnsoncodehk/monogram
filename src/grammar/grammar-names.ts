@@ -256,6 +256,15 @@ export function nameRule(rule: RuleDecl): RuleNames {
 }
 
 /** A positional name: what an author should write instead. */
+/** What a place names: a rule (`Decl`), or one named arm of it (`Decl.exportAll`, as reports spell it): its
+ *  syntax. Undefined when the grammar has none of that name. */
+export function placeBody(rules: readonly RuleDecl[], place: string): RuleExpr | undefined {
+  const [name, arm] = place.split('.'), rule = rules.find((r) => r.name === name);
+  if (!rule || arm === undefined) return rule?.body;
+  const slot = nameRule(rule).arms.find((a) => a.name === arm);
+  return slot && (rule.body.type === 'alt' ? rule.body.items[slot.index] : rule.body);
+}
+
 export type NameFinding = { rule: string; arm: number; path: string; child?: number; name: string; clash: string; kind: 'arm' | 'branch' | 'child' };
 
 /** Every arm, inline branch and child whose derived name is positional (it shares its base with
