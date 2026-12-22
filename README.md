@@ -287,7 +287,7 @@ grammar draws more tokens wrong than VS Code's own today, for TSX fewer, for Jav
 | TypeScript | 99.1% · 76.4% | 0.01% vs 0.09% | 1 vs 53, looked for at 283,683 places |
 | JavaScript | 93.6% · 64.2% | 0.00% vs 0.03% | 0 vs 6, looked for at 101,135 places |
 | JSX | 100.0% · 52.5% | 0.01% vs 0.07% | 0 vs 0, looked for at 14,657 places |
-| TSX | 98.3% · 65.7% | 0.01% vs 0.23% | 10 vs 25, looked for at 94,755 places |
+| TSX | 98.3% · 65.7% | 0.00% vs 0.23% | 10 vs 25, looked for at 94,755 places |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.03% vs 0.00% | not counted |
 <!-- coverage:end -->
