@@ -110,6 +110,46 @@ the change did not touch. The cure is structural, never a local tweak: make the 
 instead of code (the operator row; punctuators as a table with one emit site), and move cold paths
 out of line so the hot loop stays small whatever the grammar declares.
 
+### One Intel run far off: where the code was placed (2026-12-22)
+`measure-bench` once timed the 2 MB synthetic file in reuse mode 26% slower at `73afbea1` than at the commit before the list
+growth change, at equal instructions (240.2M against 240.8M per parse). It repeats on Intel only, and it follows the placement
+of the code. New time ÷ old time, 9 rounds per cell, one figure per runner (lane jobs of 2026-12-22):
+
+| build of the same two parser sources | Xeon 6973P-C | Xeon 6975P-C | Xeon 8573C | EPYC 9V45, 9V74 |
+|:--|:--|:--|:--|:--|
+| the bench's own binaries | 1.089, 1.130, 1.179 | 1.039, 1.044, 1.048, 1.049 | 1.069 | 0.988, 0.994 |
+| the same binaries, heap in huge pages | 1.127, 1.276 | 1.042, 1.045 | | |
+| another `main` around the parser | 0.984, 1.005 | 0.981, 0.982 | | |
+| functions and loops aligned to 64 bytes | 0.970, 1.032 | 0.967, 0.976 | | |
+| `codegen-units=1` | 0.946, 0.966 | 0.970, 0.993 | | |
+
+On the 6975P-C, the only runner type that gave counters, the slower binary has fewer data TLB and L1 misses. That the
+processor's instruction front end is the cause is inferred, not measured. `checker.ts` and `typescript.d.ts` move by 1% to 3%.
+So: when one Intel run is far off and the instructions are equal, time the pair again with
+`RUSTFLAGS="-C codegen-units=1"`, or on another CPU, before looking for a cause in the change.
+
+### How far a list may grow in one step (2026-12-22)
+`room.algo.ts` lets the node and child lists of the Rust and Go parsers grow by at most 8 times in one step. Rust, fresh mode,
+45 TypeScript files, 5 rounds, six runners; a cell is the lowest and highest time over the version that doubled its lists:
+
+| largest step | mean of 45 files (geometric) | `parser.ts` | `checker.ts` | 2 MB synthetic file | `moduleNameResolver.ts` |
+|--:|--:|--:|--:|--:|--:|
+| 2 | 0.901 to 0.943 | 0.879 to 0.932 | 0.952 to 1.019 | 0.977 to 1.042 | 1.336 to 1.748 |
+| 3 | 0.867 to 0.913 | 0.985 to 1.041 | 0.911 to 0.963 | 0.809 to 0.875 | 1.325 to 1.750 |
+| 4 | 0.869 to 0.920 | 0.985 to 1.021 | 0.936 to 1.032 | 0.783 to 0.883 | 1.327 to 1.739 |
+| 8 (in use) | 0.803 to 0.865 | 1.035 to 1.106 | 0.964 to 1.025 | 0.736 to 0.845 | 1.310 to 1.775 |
+| 16 | 0.789 to 0.860 | 1.022 to 1.106 | 0.887 to 0.982 | 0.523 to 0.564 | 1.273 to 1.686 |
+
+The time follows the page faults. After each parse glibc returns the top of the heap to the system, and how much depends on the
+sizes of the freed blocks: `parser.ts` goes from 583 to 790 faults per parse, `moduleNameResolver.ts` from none to 240. It is a
+cost of parsing again and again in one process: with one parse per process `parser.ts` has equal faults before and after.
+
+Step 16 is faster than 8 in fresh mode and is not used, because of its memory. Against step 8, eight runs on five CPU types, 43
+files with `typescript.js`: time 0.958 to 0.987 on the mean, `typescript.js` 0.528 to 0.704; but the most memory alive during one
+parse rises by 40% on `binder.ts` and 34% on `emitter.ts`, and the resident peak of repeated parses by 31% to 37% on
+`nodeFactory.ts`. In reuse mode neither time (0.985 to 1.011) nor memory moves. Not tried: 16 only for lists that are already
+long.
+
 ## The harnesses
 
 | What | Where | When |
