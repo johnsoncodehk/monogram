@@ -281,7 +281,7 @@ What is compared: monogram's Rust parser builds a **CST** (every token is a leaf
 `typescript.ts` grammar; [oxc](https://github.com/oxc-project/oxc) builds a typed **AST**. They
 are not the same product, so a ratio compares two kinds of work on the same input, both parsing
 as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is under "Like for like":
-there monogram executes 9% to 12% fewer instructions than oxc on three of four inputs with kept buffers and 4% more on the fourth. Times are in the next section.
+there monogram executes 10% to 11% fewer instructions than oxc on three of four inputs with kept buffers and 8% more on the fourth. Times are in the next section.
 
 Method: [`test/bench-rust-oxc`](../test/bench-rust-oxc/run.sh) against `oxc_parser` 0.126.0:
 both parsers in one GitHub-hosted job, 9 alternating rounds, the median of the per-round time
@@ -291,47 +291,45 @@ Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across pa
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
 builder / allocator per parse; once mode is one parse per process.
 
-### monogram `47c3f8d7` (2026-12-22): time in three modes, and instructions
+### monogram `2e18e523` (2026-12-22): time in three modes, and instructions
 
-The current figures. Since `0cad5f31` (next section) a plain Rust parse no longer records what only an edited document needs
-(`land/watermark`), and more nodes of the typed AST are built from local variables (`land/typed-rules-direct`). Time: `measure-bench` runs
-51068459090, 51068475103, 51068492087 and 51068509810, 9 alternating rounds each; the modes and the reading are those of the next
+The current figures, and the first with the typed AST on whole files (`land/shape-tsc-cover`). Time: `measure-bench` runs
+51096190953, 51096198970, 51096206639 and 51096214160, 9 alternating rounds each; the modes and the reading are those of the next
 section. monogram ÷ oxc (below 1: monogram takes less time); a cell is the lowest and the highest of the machines' medians.
 
-| CST build, whole files | once | fresh | reuse |
+| CST build | once | fresh | reuse |
 |:--|--:|--:|--:|
-| `checker.ts` | 0.875 to 0.918 | 0.881 to 0.915 | 0.750 to 0.767 |
-| `typescript.js` | 0.884 to 0.924 | 0.912 to 0.978 | 0.755 to 0.788 |
-| `parser.ts` | 0.867 to 0.897 | 0.852 to 0.905 | 0.728 to 0.748 |
-| `typescript.d.ts` | 0.827 to 0.901 | 0.819 to 0.901 | 0.790 to 0.806 |
-| 2 MB synthetic file | 0.889 to 0.946 | 0.902 to 0.977 | 0.781 to 0.913 |
-| non-ASCII-heavy file | 0.801 to 0.880 | 0.836 to 0.913 | 0.698 to 0.729 |
-| `gen-textmate.ts` | 0.855 to 0.878 | 0.861 to 0.900 | 0.740 to 0.748 |
-| `typescript.ts` | 0.725 to 0.821 | 0.600 to 0.608 | 0.569 to 0.630 |
+| `checker.ts` | 0.848 to 0.887 | 0.883 to 0.916 | 0.726 to 0.813 |
+| `typescript.js` | 0.857 to 0.886 | 0.917 to 0.945 | 0.748 to 0.837 |
+| `parser.ts` | 0.839 to 0.869 | 0.853 to 0.879 | 0.703 to 0.783 |
+| `typescript.d.ts` | 0.816 to 0.856 | 0.822 to 0.831 | 0.741 to 0.833 |
+| 2 MB synthetic file | 0.862 to 0.926 | 0.907 to 0.928 | 0.754 to 0.785 |
+| non-ASCII-heavy file | 0.806 to 0.863 | 0.824 to 0.884 | 0.661 to 0.739 |
+| `gen-textmate.ts` | 0.847 to 0.866 | 0.864 to 0.892 | 0.719 to 0.782 |
+| `typescript.ts` | 0.750 to 0.768 | 0.608 to 0.618 | 0.586 to 0.626 |
 
-| on the part the typed shape covers | build | once | fresh | reuse |
-|:--|:--|--:|--:|--:|
-| `checker.ts` | typed AST | 0.953 to 0.981 | 0.579 to 0.713 | 0.810 to 0.859 |
-| `checker.ts` | CST | 0.896 to 0.953 | 0.893 to 0.926 | 0.756 to 0.776 |
-| `parser.ts` | typed AST | 0.949 to 1.012 | 0.581 to 0.720 | 0.797 to 0.803 |
-| `parser.ts` | CST | 0.897 to 0.954 | 0.518 to 0.643 | 0.762 to 0.770 |
-| `gen-textmate.ts` | typed AST | 1.169 to 1.237 | 0.959 to 1.093 | 1.005 to 1.014 |
-| `gen-textmate.ts` | CST | 0.965 to 0.996 | 0.876 to 0.951 | 0.818 to 0.840 |
-| `typescript.ts` | typed AST | 0.950 to 0.991 | 0.751 to 0.823 | 0.760 to 0.770 |
-| `typescript.ts` | CST | 0.722 to 0.782 | 0.660 to 0.693 | 0.587 to 0.638 |
+| typed AST build, whole files | once | fresh | reuse |
+|:--|--:|--:|--:|
+| `checker.ts` | 0.918 to 0.942 | 0.596 to 0.625 | 0.825 to 0.928 |
+| `parser.ts` | 0.929 to 0.980 | 0.546 to 0.568 | 0.770 to 0.833 |
+| `gen-textmate.ts` | 1.073 to 1.092 | 0.705 to 0.730 | 0.952 to 1.016 |
+| `typescript.ts` | 0.931 to 0.978 | 0.795 to 0.804 | 0.718 to 0.761 |
 
-- Machines: once: EPYC 9V45, EPYC 9V74, Intel Xeon 6973P-C, Intel Xeon Platinum 8573C; fresh: EPYC 7763 x2, Intel Xeon 6973P-C,
-  Intel Xeon 6975P-C; reuse: EPYC 9V74 x2, Intel Xeon Platinum 8573C x2.
-- Against `0cad5f31` in the same jobs the CST build takes 0.92 to 1.04 of the time, the typed build 0.92 to 1.04 except on `checker.ts` in
+- Machines: once: EPYC 7763, EPYC 9V74 x2, Intel Xeon Platinum 8573C; fresh: EPYC 7763, EPYC 9V74 x3; reuse: EPYC 7763, EPYC 9V45 x2,
+  Intel Xeon 6975P-C.
+- Earlier the same day the typed AST was timed on the parts the shape covered, at `47c3f8d7` (runs 51068459090, 51068475103, 51068492087, 51068509810): once 0.95 to
+  0.98, 0.95 to 1.01, 1.17 to 1.24 and 0.95 to 0.99 on `checker.ts`, `parser.ts`, `gen-textmate.ts` and `typescript.ts`. On `gen-textmate.ts` that part was a quarter of the file; whole, it
+  does better in time and worse in instructions (1.076 against 1.042, kept buffers), and why was not examined.
+- At `47c3f8d7`, against `0cad5f31` in the same jobs, the CST build took 0.92 to 1.04 of the time, the typed build 0.92 to 1.04 except on `checker.ts` in
   fresh mode: 0.67 to 0.74, at 11% fewer instructions. The rest of that step is
   the allocator's, not the parser's (lane job 51072035590, page faults and `brk` calls): after a parse glibc gives the free top of the heap
   back to the system when it is larger than twice the largest mapped block freed so far. On `checker.ts` that block is the token buffer, 4,892 KB, so the limit is
   9,784 KB. `0cad5f31` gave back 9,896 KB after every parse and touched them again (2,828 page faults a parse); one list less at the end of
-  the heap brings today's parser just under the limit (149 faults). It is luck of this length: with the same text cut to 40 lengths, both parsers
+  the heap brought `47c3f8d7` just under the limit (149 faults). It is luck of this length: with the same text cut to 40 lengths, both parsers
   give the memory back at 39. The two states are 4.2 to 4.8 and 6.3 to 8.4 ns per byte. Every figure in a `fresh` column of this file, monogram's and
   oxc's, can stand on either side of such a limit; `reuse` figures cannot.
 
-Instructions per parse (`measure-profile` full scope, run 51070651473), monogram ÷ oxc:
+Instructions per parse (`measure-profile` full scope, run 51096220595), monogram ÷ oxc:
 
 | input, CST build | reuse | fresh |
 |:--|--:|--:|
@@ -345,10 +343,9 @@ Instructions per parse (`measure-profile` full scope, run 51070651473), monogram
 | `typescript.ts` | 0.675 | 0.705 |
 | dense `;` | 0.983 | 0.986 |
 | dense `a+a+…` | 0.760 | 0.760 |
-| `jsx-corpus.tsx` | 1.136 | 1.160 |
-| `jsx-corpus.jsx` | 1.059 | 1.146 |
+| `jsx-corpus.tsx` | 1.143 | 1.167 |
+| `jsx-corpus.jsx` | 1.078 | 1.166 |
 
-`land/jsx-name-match`, which landed after this run, adds 0.7% to the count of `jsx-corpus.tsx` and 1.7% to that of `jsx-corpus.jsx`.
 The typed build's counts are under "Like for like".
 
 ### Time, one parse per process included (2026-12-22, `land/bench-typed`)
@@ -412,29 +409,23 @@ byte (65,533 for 65,536 bytes, run 51038965389), so it overstates what growing a
 
 `emitParser(grammar, rustTarget, { shape })` with the tsc shape's synthesized subset
 ([`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) builds a typed
-AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 51070651473 (2026-12-22, master `47c3f8d7`), on the part of each
-input the shape covers (every outermost statement and declaration whose value it builds, whole:
-`shape-inputs.ts`); both parsers accept each input with no error:
+AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 51096220595 (2026-12-22, master `2e18e523`), on the
+whole files (`shape-inputs.ts` gives the part a shape covers, which is all of these four); both parsers accept each input with no error:
 
-| covered input (share of the file) | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | at `0cad5f31` | CST ÷ oxc |
-|:--|--:|--:|--:|--:|--:|--:|--:|
-| `checker.ts` (79.8%), reuse | 85,237,208 | 89,741,302 | 100,976,899 | 1.053 | **0.889** | 1.000 | 0.844 |
-| `checker.ts`, fresh | 85,625,965 | 93,257,908 | 100,924,715 | 1.089 | **0.924** | 1.041 | 0.848 |
-| `parser.ts` (63.9%), reuse | 12,312,629 | 12,810,515 | 14,567,572 | 1.040 | **0.879** | 0.988 | 0.845 |
-| `parser.ts`, fresh | 12,674,686 | 13,980,662 | 14,570,813 | 1.103 | **0.959** | 1.076 | 0.870 |
-| `gen-textmate.ts` (26.4%), reuse | 7,695,369 | 8,937,766 | 8,578,876 | 1.161 | **1.042** | 1.162 | 0.897 |
-| `gen-textmate.ts`, fresh | 7,929,668 | 9,954,341 | 8,582,138 | 1.255 | **1.160** | 1.299 | 0.924 |
-| `typescript.ts` (83.5%), reuse | 2,009,020 | 2,693,943 | 2,956,988 | 1.341 | **0.911** | 0.952 | 0.679 |
-| `typescript.ts`, fresh | 2,081,304 | 2,940,058 | 2,959,244 | 1.413 | **0.994** | 1.033 | 0.703 |
+| input | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | CST ÷ oxc |
+|:--|--:|--:|--:|--:|--:|--:|
+| `checker.ts`, reuse | 98,227,279 | 103,571,732 | 116,705,519 | 1.054 | **0.887** | 0.842 |
+| `checker.ts`, fresh | 98,586,013 | 107,564,298 | 116,645,188 | 1.091 | **0.922** | 0.845 |
+| `parser.ts`, reuse | 17,405,524 | 18,430,057 | 20,573,253 | 1.059 | **0.896** | 0.846 |
+| `parser.ts`, fresh | 17,766,374 | 20,292,827 | 20,577,328 | 1.142 | **0.986** | 0.863 |
+| `gen-textmate.ts`, reuse | 15,723,714 | 19,451,027 | 18,078,365 | 1.237 | **1.076** | 0.870 |
+| `gen-textmate.ts`, fresh | 15,991,048 | 21,061,228 | 18,077,513 | 1.317 | **1.165** | 0.885 |
+| `typescript.ts`, reuse | 2,053,619 | 2,745,609 | 3,041,823 | 1.337 | **0.903** | 0.675 |
+| `typescript.ts`, fresh | 2,145,603 | 3,012,826 | 3,044,931 | 1.404 | **0.989** | 0.705 |
 
-With kept buffers the typed build executes 11%, 12% and 9% fewer instructions than oxc on `checker.ts`, `parser.ts` and `typescript.ts`,
-and 4% more on `gen-textmate.ts`; with new buffers per parse 8%, 4% and 1% fewer, and 16% more. `gen-textmate.ts`
+With kept buffers the typed build executes 11%, 10% and 10% fewer instructions than oxc on `checker.ts`, `parser.ts` and `typescript.ts`,
+and 8% more on `gen-textmate.ts`; with new buffers per parse 8%, 1% and 1% fewer, and 17% more. `gen-textmate.ts`
 is the text with the most strings and objects: decoding its string literals is part of what is left, and a new parse grows a list per node kind.
-
-**Covered is not yet the same as equal to tsc's tree.** Compared with the TypeScript compiler's own tree (lane job 51068902418, share of
-statements): `checker.ts` 79.8% built and 79.5% equal, `parser.ts` 64.3% and 61.6%, `gen-textmate.ts` 29.6% and 28.8%, `typescript.ts` 100% and
-99.8%. The nodes that differ are type names (`A.B`, `Map<K, V>`), the modifiers `export` and `declare`, `extends` and `implements` lists and the parameters of
-function types: the typed build puts a default there. No gate reports it yet, because the gate compares with the same reduced shape.
 
 `land/typed-rules-direct` took 1.9% to 7.0% off the typed build (kept buffers, against the master it was cut from, `dbeeca2e`). Statements, declarations, bindings and
 the arms with optional, alternative or repeated parts (objects, arrays, `new`, blocks) now build their node from local variables, as most expressions did
@@ -454,7 +445,7 @@ The one before that (`land/oxcast-text`, 1.9% to 11.2% off), on `checker.ts`, re
 - a union's kinds are numbered next to each other, so a node becomes its union's variant by one subtraction: −0.7%;
 - a node's arena grows out of line, so building a node needs no stack frame: about −2%.
 
-What the two trees hold, on the covered part of `checker.ts` (2.52 MB, 305,641 tokens): monogram
+What the two trees hold, on the part of `checker.ts` the shape covered before `land/shape-tsc-cover` (2.52 MB, 305,641 tokens; not counted again on the whole file): monogram
 265,427 nodes (23.2 bytes each on average) and 66,062 list words, 6.7 MB; oxc 242,147 nodes in 11.7 MB of arena. They
 agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenthesized expressions). They differ in this:
 
@@ -464,12 +455,8 @@ agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenth
 - both decode names and strings, and keep spans; neither keeps the other tokens or the comments' text (oxc
   also lists the comments' spans).
 
-The table was measured before `land/shape-tsc-cover`, on the part of each file the shape covered then; up to 3% of each part was built
-wrong (`Map` in `Map<K, V>` was a type reference around a name, a declaration after `export` had no `export` among its modifiers).
-Since that landing the shape covers all four files whole, and "covered" means built and equal to `tsc`'s node in kind, position, fields and
-order (gate `shape-typed-tsc`; per input in [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json)). `shape-inputs.ts` now
-gives the profile and the benchmark the whole file where all of it is covered, so the next run is the first on whole files.
-On the old parts the typed build of that landing executes between 0.5% fewer and 0.2% more instructions than the one before (run 51084928122).
+"Covered" means built and equal to `tsc`'s node in kind, position, fields and order (gate `shape-typed-tsc`; per input in
+[`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json)).
 
 What it does not speak for: type declarations (`typescript.d.ts` is not measured) and elements. Times are in the section above.
 
@@ -580,7 +567,7 @@ parsers accept every part and each joined input.
 | `jsx-corpus.tsx` (typescriptreact) | 168,466 | 319 | 10,380,015 | 13,982,077 | 1.347 | 10,366,486 | 14,436,673 | 1.393 |
 | `jsx-corpus.jsx` (javascriptreact) | 9,335 | 67 | 503,319 | 613,844 | 1.220 | 503,660 | 643,825 | 1.278 |
 
-(These are the counts of 2026-11-23; the current ones are in the section on `47c3f8d7` above.) On element code monogram executed
+(These are the counts of 2026-11-23; the current ones are in the section on `2e18e523` above.) On element code monogram executed
 22% to 39% more instructions than oxc, where on plain TypeScript
 it executes fewer (the table above). Per token of `jsx-corpus.tsx` (33,089 tokens) monogram runs
 422.6 instructions (reuse) against 297.1 on `checker.ts` in the same run, oxc 313.7 against 334.5:
