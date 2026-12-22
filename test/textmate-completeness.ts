@@ -326,7 +326,7 @@ export function tmTokenize(grammar: vsctm.IGrammar, text: string): TmTok[] {
 //  corpus are the SAME independent infrastructure the soundness checks use (no co-bias
 //  with gen-textmate's own detectors). A leaf painted SOME non-root scope discharges its
 //  recognise-and-scope obligation; whether that scope is the RIGHT one is soundness
-//  (test/scope-gap.ts + test/gap-ledger.ts), a separate axis.
+//  (test/style-grade.ts + test/gap-ledger.ts), a separate axis.
 // ════════════════════════════════════════════════════════════════════════════
 const CONTENT_OBLIGATION = new Set<Bucket>(['keyword', 'string', 'number', 'comment']);
 

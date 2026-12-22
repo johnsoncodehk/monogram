@@ -5,7 +5,7 @@
 // flat, the set of inputs where they disagree is provably NON-EMPTY. So the sites are CONSTRUCTED, not
 // waited for in a corpus, and each section asserts the RAW inner scope at the position the depth
 // decides: oracle-independent (a fixed expected scope, or the `yaml` package's CST), and floor-blind
-// (it checks the punctuation / string class directly; the role-graded scope-gap metric once reported
+// (it checks the punctuation / string class directly; a role-graded metric over a corpus once reported
 // 0 wrong while monogram#23/#24 sat in plain sight). One section per bug class:
 //   1. witnesses       one hand-built witness per scanner state field (monogram#23/#24 and generalisations)
 //   2. depth-sites     every declared indicator × every IR-derived value position (valuePositions) is punctuation

@@ -34,7 +34,7 @@ export function scopeAt(toks: TmTok[], pos: number): string[] {
 export const innerOf = (s: string[]): string => (s.length ? s[s.length - 1] : '(none)');
 
 // ── visual bucket of a scope chain — the level at which a highlight difference is actually visible.
-//    Same partition the scope-gap differential pass uses; the consistency check compares buckets so a
+//    The consistency check compares buckets so a
 //    `-` painted as string (punct≠string) is caught even though punctuation is a lexical-floor role. ──
 export type Bucket = 'invalid' | 'comment' | 'string' | 'number' | 'keyword' | 'name' | 'punct' | 'none';
 export function scopeBucket(chain: string[]): Bucket {

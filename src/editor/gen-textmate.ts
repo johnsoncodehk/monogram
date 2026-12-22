@@ -3774,8 +3774,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       patterns: [{ begin: '$', while: '\\G', contentName: bsContent }],
     });
     // EVERY compact-sequence block-scalar level carries the FULL latch set, because a single `- ` entry's
-    // mapping can mix indicators across its keys (`- aaa: |2` … `  bbb: |` — the §2a⁗ regression scope-gap
-    // caught: a per-indicator region opened by `|2` had only the `|2` latch, so the sibling `bbb: |`
+    // mapping can mix indicators across its keys (`- aaa: |2` … `  bbb: |` — the §2a⁗ regression the
+    // YAML corpus caught: a per-indicator region opened by `|2` had only the `|2` latch, so the sibling `bbb: |`
     // auto-scalar found no latch and fell to meta.stream). The EXPLICIT `|N` latches (digit 1-9) are
     // listed FIRST so a `|N` key takes the precise `{N}` floor; the AUTO latch is the fallback for a plain
     // `|`/`>`/`|-` (whose floor auto-detects from the first body line). Each latch keys on the block

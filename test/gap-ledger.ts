@@ -4,7 +4,7 @@
 //  The generative by-construction check (test/generative.ts) DISCOVERS divergences
 //  where the flat TextMate highlighter and the Monogram parser disagree on the
 //  visual role of a token in a grammar-DERIVED input — the floor-blind class the
-//  corpus-bound scope-gap metric is blind to (monogram#23/#24). That check REPORTS
+//  corpus-bound measure is blind to (monogram#23/#24). That check REPORTS
 //  them; this ledger OPERATIONALIZES them into a stable, commit-trackable artifact:
 //
 //    1. DISCOVER — for each of the 7 grammars, generate inputs deterministically
@@ -76,14 +76,14 @@ const tsAccepts = (kind: ts.ScriptKind) => (text: string): boolean => {
   } catch { return false; }
 };
 // YAML: the `yaml` package — a document with zero `.errors` is valid (the same independent authority
-// the scope-gap YAML oracle uses). A throw or any error ⇒ not valid.
+// test/yaml-oracle.ts uses). A throw or any error ⇒ not valid.
 const yamlAccepts = (text: string): boolean => {
   try { const docs = parseAllDocuments(text); return docs.length > 0 && docs.every((d: any) => (d.errors?.length ?? 0) === 0); }
   catch { return false; }
 };
 // HTML: parse5 is error-TOLERANT (never throws), so "valid" = it recovered a real element structure —
-// at least one element/tag node (not pure text / a dropped `</>`). This matches html-oracle.ts's own
-// emission gate (it only emits tag/attr roles when parse5 reports a tagName + location).
+// at least one element/tag node (not pure text / a dropped `</>`). A node counts when parse5
+// reports a tag name and a location for it.
 const htmlAccepts = (text: string): boolean => {
   try {
     const frag: any = parseFragment(text, { sourceCodeLocationInfo: true });
@@ -280,7 +280,7 @@ function renderMarkdown(gaps: Gap[], dropped: number, langCount: number): string
   lines.push('authority — typescript / yaml / parse5), the **flat TextMate highlighter** paints a token a');
   lines.push('different visual role than the **Monogram parser** assigns it by construction. These are the');
   lines.push('floor-blind divergences the generative scope≡role check (`test/generative.ts`) DISCOVERS over');
-  lines.push('grammar-derived inputs — the monogram#23/#24 class — which the corpus-bound scope-gap metric is');
+  lines.push('grammar-derived inputs — the monogram#23/#24 class — which a measure over a corpus is');
   lines.push('blind to (a small/clean corpus may never contain the shape, and the role-graded metric ignores');
   lines.push('punctuation-floor mis-paints). Each gap’s input is **minimized** (delta-debugged to a minimal');
   lines.push('repro that still parses and still diverges) and **fingerprinted** (a content hash, stable across');

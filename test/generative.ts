@@ -16,7 +16,7 @@
 //       an inner sequence `-` the parser knows is an indicator but a flat grammar folds
 //       into a string. The check is FLOOR-BLIND (it compares the visual bucket directly,
 //       incl. punctuation) so a `-` mis-painted as string is caught — the exact blind
-//       spot that hid #24 from the role-graded scope-gap metric.
+//       spot that hid #24 from a measure that leaves punctuation out.
 //
 //   HTML SITES (runHtmlSites, with html) — the self-close `/` site matrix against parse5, the
 //       detector's mutation proof, and the classifier lock (see that section).

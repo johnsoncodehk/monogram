@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  scope-coverage.ts — what Monogram is MISSING to be a drop-in REPLACEMENT for the
-//  official grammar. This is NOT correctness (scope-gap.ts already grades that
-//  against a neutral tsc oracle); it is drop-in COMPATIBILITY against the official
+//  official grammar. This is NOT correctness (style-grade.ts grades that
+//  against tsc); it is drop-in COMPATIBILITY against the official
 //  scope vocabulary — the coverage + fidelity that "more correct on the bug ledger"
 //  does not capture. Three views, each a quantified, repeatable gap:
 //
@@ -25,7 +25,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { oracle } from './oracle.ts';
 import { scopeFamily } from './highlight-engines.ts';
-import { ROLE_SPEC, roleFamily, normScope } from './scope-roles.ts';
+import { roleFamily, normScope } from './scope-roles.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const require = createRequire(import.meta.url);
@@ -133,7 +133,7 @@ let graded = 0;
 for (const text of CORPUS) {
   const mt = tokenize(mono, text), ot = tokenize(official, text);
   for (const g of oracle(text)) {
-    if (ROLE_SPEC[g.role].tier === 'lexical' || roleFamily(g.role) === 'punct') continue;
+    if (roleFamily(g.role) === 'punct') continue;
     const off = scopeAt(ot, g.start), mn = scopeAt(mt, g.start);
     if (!off || off === ROOT_OFF) continue; // official emits nothing → no compat signal
     graded++;

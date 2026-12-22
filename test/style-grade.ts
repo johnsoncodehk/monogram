@@ -1,0 +1,330 @@
+// style-grade.ts — what a reader of real code SEES: every token of a pinned sample of real files
+// (test/real-code.ts), drawn by the generated TextMate grammar and by VS Code's official one, against
+// what the parser says the token is (test/style-roles.ts).
+//   node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>]   both grammars on the whole sample
+//   node test/style-grade.ts --places                                               the places known to be drawn right or wrong
+//   node test/style-grade.ts --gate [--write]                                       the gate: --places, and the generated grammars
+//                                                                                   on the small sample against style-record.json
+// A theme DRAWS a token by the style (colour and font style) vscode-textmate gives its scope chain. A
+// token is drawn wrong in a theme when that style is none of the styles the theme gives the scopes that
+// state the token's role; plain text counts as right only for a role that may be plain, or in a theme that
+// leaves the role's first scope plain. It counts as DRAWN WRONG here when that holds in VS Code's
+// default dark or light theme, or in at least four of the ten themes below.
+// Not measured: what VS Code's language service adds on top (semantic highlighting), and files the
+// official parser rejects.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vsctm from 'vscode-textmate';
+import onig from 'vscode-oniguruma';
+import { EMBEDDED, parseRoles, REGIONS, STATES } from './style-roles.ts';
+import { corpus, officialPath, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
+
+const { INITIAL, Registry, parseRawGrammar } = vsctm;
+const require = createRequire(import.meta.url);
+const wasm = readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm'));
+await onig.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer);
+
+const LANGS: Record<Lang, { scope: string; suffix: string; generated: string; official: string }> = {
+  ts: { scope: 'source.ts', suffix: '.ts', generated: 'typescript.tmLanguage.json', official: 'TypeScript' },
+  tsx: { scope: 'source.tsx', suffix: '.tsx', generated: 'typescriptreact.tmLanguage.json', official: 'TypeScriptReact' },
+  js: { scope: 'source.js', suffix: '.js', generated: 'javascript.tmLanguage.json', official: 'JavaScript' },
+  jsx: { scope: 'source.js.jsx', suffix: '.js.jsx', generated: 'javascriptreact.tmLanguage.json', official: 'JavaScriptReact' },
+  html: { scope: 'text.html.basic', suffix: '.html', generated: 'html.tmLanguage.json', official: 'html' },
+  yaml: { scope: 'source.yaml', suffix: '.yaml', generated: 'yaml.tmLanguage.json', official: 'yaml' },
+};
+// Both HTML grammars embed the official JavaScript and CSS ones: the HTML row compares the HTML grammars.
+const EMBEDS: Record<string, string> = {
+  'source.js': 'JavaScript', 'source.css': 'css', 'source.yaml.1.0': 'yaml-1.0', 'source.yaml.1.1': 'yaml-1.1', 'source.yaml.1.2': 'yaml-1.2', 'source.yaml.1.3': 'yaml-1.3', 'source.yaml.embedded': 'yaml-embedded',
+};
+async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar> {
+  const registry = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p) => new onig.OnigScanner(p), createOnigString: (s) => new onig.OnigString(s) }),
+    loadGrammar: async (name) => {
+      const p = name === scope ? path : EMBEDS[name] && officialPath(EMBEDS[name]);
+      return p && existsSync(p) ? parseRawGrammar(readFileSync(p, 'utf8'), `${name}.json`) : null;
+    },
+  });
+  const g = await registry.loadGrammar(scope);
+  if (!g) throw new Error(`cannot load ${path}`);
+  return g;
+}
+
+/** VS Code's default dark and light colours, then eight widely installed themes. */
+const THEMES = ['dark-plus', 'light-plus', 'monokai', 'solarized-dark', 'github-dark', 'github-light', 'one-dark-pro', 'dracula', 'night-owl', 'catppuccin-mocha'];
+const DEFAULTS = 0b11, MANY = 4;
+const bits = (x: number): number => { let n = 0; for (; x; x &= x - 1) n++; return n; };
+const seen = (wrongIn: number): boolean => (wrongIn & DEFAULTS) !== 0 || bits(wrongIn) >= MANY;
+
+// The style of a scope chain, from vscode-textmate's own theme matcher (the walk its AttributedScopeStack does).
+type Matcher = { getDefaults(): { foregroundId: number }; match(path: object): { fontStyle: number; foregroundId: number } | null };
+const matchers: Matcher[] = [];
+const styles: Map<string, number>[] = THEMES.map(() => new Map());
+function loadThemes(): void {
+  for (const name of matchers.length ? [] : THEMES) {
+    const path = themePath(name);
+    if (!existsSync(path)) throw new Error(`${path} is missing: run \`node test/real-code.ts --fetch=sample\` (test/check.ts does it before the gates start)`);
+    const theme = JSON.parse(readFileSync(path, 'utf8')), foreground = theme.colors?.['editor.foreground'] ?? '#888888';
+    const registry = new Registry({
+      onigLib: Promise.resolve({} as vsctm.IOnigLib), loadGrammar: async () => null,
+      theme: { settings: [{ settings: { foreground, background: '#000001' } }, ...(theme.tokenColors ?? theme.settings)] },
+    });
+    matchers.push((registry as unknown as { _syncRegistry: { _theme: Matcher } })._syncRegistry._theme);
+  }
+}
+function style(theme: number, chain: readonly string[]): number {
+  const key = chain.join(' ');
+  let s = styles[theme]!.get(key);
+  if (s === undefined) {
+    const m = matchers[theme]!;
+    let colour = m.getDefaults().foregroundId, font = 0, path: object | null = null;
+    for (const scopes of chain) for (const scopeName of scopes.split(' ')) {
+      path = { scopeName, parent: path };
+      const r = m.match(path);
+      if (r && r.fontStyle !== -1) font = r.fontStyle;
+      if (r?.foregroundId) colour = r.foregroundId;
+    }
+    styles[theme]!.set(key, (s = colour * 64 + (font & 63)));
+  }
+  return s;
+}
+
+/** One grammar on one language: tokenizes, and says in which themes a scope chain draws a role wrong (a bit per theme). */
+class Drawing {
+  readonly chains: string[][] = [];
+  private ids = new Map<string, number>();
+  private memo = new Map<string, number>();
+  private accepted = new Map<string, Set<number>[]>();
+  private root: string;
+  private suffix: string;
+  private grammar: vsctm.IGrammar;
+  constructor(lang: Lang, grammar: vsctm.IGrammar) { this.root = LANGS[lang].scope; this.suffix = LANGS[lang].suffix; this.grammar = grammar; }
+  /** The chain id at every position (-1: line end), and whether each line starts inside an open region. */
+  run(text: string): { at: Int32Array; open: boolean[] } {
+    const at = new Int32Array(text.length + 1).fill(-1), open: boolean[] = [];
+    let state = INITIAL, offset = 0;
+    for (const raw of text.split('\n')) {
+      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+      open.push((state as unknown as { depth: number }).depth > 1);
+      const r = this.grammar.tokenizeLine(line, state);
+      for (const t of r.tokens) {
+        const key = t.scopes.join(' ');
+        let id = this.ids.get(key);
+        if (id === undefined) { this.ids.set(key, (id = this.chains.length)); this.chains.push(t.scopes); }
+        at.fill(id, offset + t.startIndex, offset + Math.min(t.endIndex, line.length));
+      }
+      state = r.ruleStack; offset += raw.length + 1;
+    }
+    return { at, open };
+  }
+  chain(id: number): string[] { return id < 0 ? [this.root] : this.chains[id]!; }
+  private stylesOf(role: string): Set<number>[] {
+    let a = this.accepted.get(role);
+    if (!a) {
+      const scopes = STATES[role];
+      if (!scopes) throw new Error(`role ${role} has no row in STATES`);
+      const styleOf = (theme: number, s: string) => style(theme, s ? [this.root, s + this.suffix] : [this.root]);
+      this.accepted.set(role, (a = THEMES.map((_, k) => {
+        const plain = styleOf(k, ''), set = new Set(scopes.map((s) => styleOf(k, s)));
+        if (!scopes.includes('') && styleOf(k, scopes[0]!) !== plain) set.delete(plain);
+        return set;
+      })));
+    }
+    return a;
+  }
+  wrongIn(id: number, role: string): number {
+    const key = `${id} ${role}`;
+    let wrong = this.memo.get(key);
+    if (wrong !== undefined) return wrong;
+    const chain = this.chain(id), region = REGIONS[role] ?? EMBEDDED[role];
+    wrong = 0;
+    if (region) {
+      const i = chain.findIndex((s) => region.test(s));
+      THEMES.forEach((_, k) => {
+        const plain = style(k, [this.root]);
+        // outside the region, or reset to plain text inside one that has a colour
+        if (i < 0 || (REGIONS[role] && /^(meta|source)\./.test(chain[chain.length - 1]!) && style(k, chain.slice(0, i + 1)) !== plain && style(k, chain) === plain)) wrong! |= 1 << k;
+      });
+    } else this.stylesOf(role).forEach((ok, k) => { if (!ok.has(style(k, chain))) wrong! |= 1 << k; });
+    this.memo.set(key, wrong);
+    return wrong;
+  }
+}
+
+interface Group { n: number; files: Set<string>; example: string }
+interface Side { drawing: Drawing; wrong: number; open: number; files: number; wrongs: Map<string, Group>; opens: Map<string, Group> }
+export interface Grade { files: number; rejected: number; tokens: number; statements: number; sides: Side[] }
+
+const short = (chain: string[]): string => chain.slice(1).map((s) => s.replace(/\.(tsx?|js\.jsx|jsx?|html|yaml|basic)$/, '')).pop() ?? 'plain';
+function note(groups: Map<string, Group>, key: string, file: CodeFile, at: number): void {
+  let g = groups.get(key);
+  if (!g) {
+    const a = file.text.lastIndexOf('\n', at - 1) + 1, e = file.text.indexOf('\n', at);
+    const line = `${file.text.slice(Math.max(a, at - 60), at)}«${file.text.slice(at, Math.min(e < 0 ? file.text.length : e, at + 60))}`;
+    groups.set(key, (g = { n: 0, files: new Set(), example: `${file.name}:${file.text.slice(0, at).split('\n').length}: ${line.trim()}` }));
+  }
+  g.n++; g.files.add(file.name);
+}
+
+export function grade(lang: Lang, files: CodeFile[], drawings: Drawing[]): Grade {
+  loadThemes();
+  const out: Grade = { files: 0, rejected: 0, tokens: 0, statements: 0, sides: drawings.map((drawing) => ({ drawing, wrong: 0, open: 0, files: 0, wrongs: new Map(), opens: new Map() })) };
+  for (const file of files) {
+    const { text } = file;
+    // a `.js` file with no element in it belongs to the JavaScript row
+    const parsed = lang === 'jsx' && !/<[A-Za-z>]/.test(text) ? undefined : parseRoles(lang, text);
+    if (!parsed) { out.rejected++; continue; }
+    out.files++;
+    const visible = parsed.roles.filter((t) => text.slice(t.start, t.end).trim() !== '');
+    out.tokens += visible.length;
+    out.statements += parsed.statements.length;
+    const line = new Map<number, number>(); { let l = 0; line.set(0, 0); for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) line.set(p + 1, ++l); }
+    for (const side of out.sides) {
+      const { drawing } = side, { at, open } = drawing.run(text), before = side.wrong;
+      for (const t of visible) {
+        // the worst place of the token decides: a comment that turns into code half-way is wrong
+        let worst = 0, where = t.start, last = -2;
+        for (let p = t.start; p < t.end; p++) {
+          const id = at[p]!;
+          if (id === last || text.charCodeAt(p) <= 32) continue;
+          last = id;
+          const w = drawing.wrongIn(id, t.role);
+          if (bits(w) > bits(worst) || (seen(w) && !seen(worst))) { worst = w; where = p; }
+        }
+        if (seen(worst)) { side.wrong++; note(side.wrongs, `${t.role} [${t.parent}] drawn ${short(drawing.chain(at[where]!))}`, file, where); }
+      }
+      if (side.wrong > before) side.files++;
+      // A region some earlier statement left open that changes how this one is drawn.
+      for (const s of parsed.statements) {
+        if (!open[line.get(s.start)!]) continue;
+        const alone = drawing.run(text.slice(s.start, s.end)).at;
+        for (let p = s.start, a = -2, b = -2; p < s.end; p++) {
+          if ((at[p] === a && alone[p - s.start] === b) || text.charCodeAt(p) <= 32) continue;
+          a = at[p]!; b = alone[p - s.start]!;
+          if (a === b) continue;
+          const x = drawing.chain(a), y = drawing.chain(b);
+          let differs = 0;
+          THEMES.forEach((_, k) => { if (style(k, x) !== style(k, y)) differs |= 1 << k; });
+          if (seen(differs)) { side.open++; note(side.opens, `after ${s.after}: drawn ${short(x)}`, file, p); break; }
+        }
+      }
+    }
+  }
+  return out;
+}
+const generated = async (lang: Lang): Promise<Drawing> => new Drawing(lang, await loadGrammar(LANGS[lang].scope, LANGS[lang].generated));
+const official = async (lang: Lang): Promise<Drawing> => {
+  const path = officialPath(LANGS[lang].official);
+  if (!existsSync(path)) throw new Error(`${path} is missing: run \`node test/real-code.ts --fetch\``);
+  return new Drawing(lang, await loadGrammar(LANGS[lang].scope, path));
+};
+
+// ── the judge itself: places a reader can check by eye ───────────────────────────────────────
+// code, the token, the scopes that draw it, and whether that is right. The chains are written out (what a
+// grammar did when the row was added), so a row tests the roles and the grade, never a grammar.
+const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: boolean][] = [
+  ['ts', 'this.pattern = 1;', 'pattern', 'variable.other.property', true],
+  ['ts', 'this.pattern = 1;', 'pattern', 'entity.other.property', false],                      // no theme has a colour for it: plain text
+  ['ts', '/** A named one. */', 'named', 'comment.block.documentation', true],
+  ['ts', '/** A named one. */', 'named', 'comment.block.documentation meta.embedded.block.jsdoc', false],   // reset to plain text
+  ['ts', '/// <reference path="a.d.ts" />', '=', 'comment.line.triple-slash.directive meta.tag keyword.operator.assignment', true],
+  ['ts', 'if (a) out.add(1);', 'out', 'variable.other.object', true],
+  ['ts', 'if (a) out.add(1);', 'out', 'storage.modifier', false],                              // a name, not the modifier
+  ['ts', 'for (const k in object) {}', 'object', 'support.type.primitive', false],             // a variable, not the type
+  ['ts', "const k = 'a' as const;", 'const;', 'storage.modifier', true],
+  ['ts', "const k = 'a' as const;", 'const;', 'entity.name.type', false],
+  ['ts', 'const limit = 1;', 'limit', 'variable.other.constant', true],
+  ['ts', 'const limit = 1;', 'limit', 'variable.other.readwrite', false],                      // it is not read-write
+  ['ts', 'const run = () => 1;', 'run', 'entity.name.function', true],
+  ['ts', 'const run = () => 1;', 'run', 'variable.other.constant', true],
+  ['ts', 'interface A { size: number }', 'size', 'variable.object.property', true],
+  ['ts', 'interface A { size: number }', 'size', 'entity.name.function', false],
+  ['ts', 'type A = B<string>;', 'B', 'entity.name.type', true],
+  ['ts', 'f(a as B, c);', 'B', 'variable.other.readwrite', false],
+  ['ts', 'type A = typeof limit;', 'limit', 'entity.name.type', false],                        // the operand of `typeof` is a value
+  ['ts', 'z.object({});', 'object', 'support.type.primitive', false],
+  ['ts', 'x = /ab+/g;', '+', 'string.regexp keyword.operator.quantifier.regexp', true],
+  ['ts', 'class A { @b.c() d }', 'c(', 'variable.other.property', true],
+  ['ts', 'x = a < b;', '<', 'keyword.operator.relational', true],
+  ['ts', 'x = a < b;', '<', 'punctuation.definition.typeparameters.begin', false],
+  ['ts', 'new A<B>();', '<', 'keyword.operator.relational', false],
+  ['ts', 'x = /ab/g;', '/ab/', 'string.regexp', true],
+  ['ts', "x = 'ab';", 'ab', 'string.regexp', false],                                           // a string swallowed by a regular expression
+  ['ts', 'x = `a${b.c}`;', '${', 'string.template punctuation.definition.template-expression.begin', true],
+  ['ts', 'x = `a${b.c}`;', '.', 'string.template', false],                                     // code, drawn as text
+  ['tsx', 'x = <Foo.Bar a="1">b</Foo.Bar>;', 'Foo', 'support.class.component', true],
+  ['tsx', 'x = <div a="1">b</div>;', 'a=', 'entity.other.attribute-name', true],
+  ['tsx', 'x = <div>if</div>;', 'if', 'keyword.control', false],
+  ['js', 'x = <div>b</div>;', 'div', 'entity.name.tag', true],
+  ['js', 'x = <div>b</div>;', 'div', 'variable.other.readwrite', false],                       // VS Code's JavaScript has elements
+  ['html', '<p class="a">b &amp; c</p>', 'class', 'entity.other.attribute-name', true],
+  ['html', '<p class="a">b &amp; c</p>', 'amp', 'constant.character.entity', true],
+  ['html', '<p class="a">b &amp; c</p>', 'amp', '', false],
+  ['html', '<p class="a">b &amp; c</p>', 'b ', 'string.quoted.double', false],
+  ['yaml', "a: 'b'\n", "'b'", 'string.quoted.single', true],
+  ['yaml', "a: 'b'\n", "'b'", '', false],
+  ['yaml', 'a: |\n  b: c\nd: e\n', 'd', 'string.unquoted.block', false],                        // a key swallowed by the block above it
+];
+function checkPlaces(): number {
+  loadThemes();
+  let failed = 0;
+  for (const [lang, code, token, scopes, right] of PLACES) {
+    const at = code.indexOf(token), role = parseRoles(lang, code)?.roles.find((t) => t.start <= at && at < t.end)?.role;
+    const chain = [LANGS[lang].scope, ...scopes.split(' ').filter(Boolean).map((s) => s + LANGS[lang].suffix)];
+    const drawing = new Drawing(lang, null as unknown as vsctm.IGrammar);
+    drawing.chains.push(chain);
+    if (role !== undefined && seen(drawing.wrongIn(0, role)) === !right) continue;
+    failed++;
+    console.log(`✗ ${JSON.stringify(code)}: ${JSON.stringify(token)} (${role ?? 'no role'}) drawn as ${scopes || 'plain text'} must grade ${right ? 'right' : 'wrong'}`);
+  }
+  return failed;
+}
+
+// ── entry points ─────────────────────────────────────────────────────────────────────────────
+const RECORD = 'test/style-record.json';
+type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number }>;
+async function gate(write: boolean): Promise<number> {
+  let failed = checkPlaces();
+  const old: Rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {}, now: Rec = {}, line: string[] = [];
+  for (const lang of Object.keys(LANGS) as Lang[]) {
+    const g = grade(lang, sampleFiles(lang), [await generated(lang)]), side = g.sides[0]!, was = old[lang];
+    if (g.rejected) { console.log(`✗ ${lang}: the parser rejects ${g.rejected} files of the sample`); failed++; }
+    now[lang] = { tokens: g.tokens, wrong: side.wrong, statementsOpen: side.open };
+    line.push(`${lang} ${side.wrong}/${g.tokens}`);
+    if (write) continue;
+    if (was?.tokens !== g.tokens) { console.log(`✗ ${lang}: ${g.tokens} tokens, the record has ${was?.tokens}: the sample or the roles changed; re-record with --gate --write`); failed++; continue; }
+    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['statements drawn wrong because a region stayed open', was.statementsOpen, side.open, side.opens]] as const) {
+      if (a === b) continue;
+      failed++;
+      if (b < a) { console.log(`✗ ${lang}: ${what}: ${b}, the record has ${a}. Better: keep it with \`node test/style-grade.ts --gate --write\``); continue; }
+      console.log(`✗ ${lang}: ${what} rose from ${a} to ${b}. The most frequent now:`);
+      show(groups, 12);
+    }
+  }
+  if (write) { writeFileSync(RECORD, `{\n${Object.entries(now).map(([l, r]) => `  ${JSON.stringify(l)}: ${JSON.stringify(r)}`).join(',\n')}\n}\n`); console.log(`${RECORD} written`); }
+  console.log(failed ? `${failed} failure(s)` : `${PLACES.length} places graded as they should be; tokens drawn wrong on the sample: ${line.join(', ')}`);
+  return failed;
+}
+function show(groups: Map<string, Group>, n: number): void {
+  for (const [key, g] of [...groups].sort((a, b) => b[1].n - a[1].n).slice(0, n)) console.log(`  ${String(g.n).padStart(6)} in ${String(g.files.size).padStart(4)} files  ${key}\n           ${g.example}`);
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2), option = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  if (args.includes('--gate')) process.exit((await gate(args.includes('--write'))) ? 1 : 0);
+  if (args.includes('--places')) { const f = checkPlaces(); console.log(`${PLACES.length - f}/${PLACES.length} places graded as they should be`); process.exit(f ? 1 : 0); }
+  const lang = args[0] as Lang;
+  if (!LANGS[lang]) { console.error('usage: node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>] | --gate [--write] | --places'); process.exit(1); }
+  const g = grade(lang, corpus(lang), [await generated(lang), await official(lang)]);
+  const pct = (n: number) => `${((100 * n) / g.tokens).toFixed(2)}%`, shown = Number(option('show') ?? 15);
+  console.log(`${lang}: ${g.files} files (${g.rejected} left out), ${g.tokens} tokens, ${g.statements} top-level statements that start a line`);
+  ['Monogram', 'official'].forEach((name, i) => {
+    const s = g.sides[i]!;
+    console.log(`\n${name}: ${s.wrong} tokens drawn wrong (${pct(s.wrong)}) in ${s.files} files; ${s.open} statements drawn wrong because a region stayed open`);
+    show(s.wrongs, shown); show(s.opens, 5);
+  });
+  const dump = (m: Map<string, Group>) => [...m].sort((a, b) => b[1].n - a[1].n).map(([key, v]) => ({ key, n: v.n, files: v.files.size, example: v.example }));
+  const file = option('json');
+  if (file) writeFileSync(file, JSON.stringify({ lang, files: g.files, rejected: g.rejected, tokens: g.tokens, statements: g.statements, sides: g.sides.map((s) => ({ wrong: s.wrong, open: s.open, files: s.files, wrongs: dump(s.wrongs), opens: dump(s.opens) })) }, null, 1));
+  // read by test/coverage-table.ts
+  console.log(`##STYLE## ${JSON.stringify({ tokens: g.tokens, statements: g.statements, wrong: g.sides.map((s) => s.wrong), open: g.sides.map((s) => s.open) })}`);
+}

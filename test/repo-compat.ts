@@ -17,8 +17,8 @@
 //      so this subset GATES the exit code.
 //
 //  Pass an optional grammar name to scope the run (`node test/repo-compat.ts javascript`).
-//  Skips gracefully (exit 0) if VS Code's official grammars aren't installed (dev-only,
-//  like the scope-gap benches). Run: node test/repo-compat.ts
+//  Skips gracefully (exit 0) if VS Code's official grammars aren't installed (dev-only).
+//  Run: node test/repo-compat.ts
 // ─────────────────────────────────────────────────────────────────────────────
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 

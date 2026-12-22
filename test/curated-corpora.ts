@@ -1,5 +1,5 @@
-// curated-corpora.ts — small hand-written corpora shared by the folded scope-gap / src-coverage drivers.
-// JSX (plain-JS + JSX halves) and realistic HTML — the languages with no public single-file corpus.
+// curated-corpora.ts — a small hand-written JSX corpus (plain-JS + JSX halves), shared by the src-coverage driver
+// and test/tree-sitter-verdicts.ts: JSX has no public single-file parser corpus.
 
 export const JSX_CASES: string[] = [
   // --- plain JS half ---
@@ -39,27 +39,4 @@ export const JSX_CASES: string[] = [
   'const deep = <a><b><c>deep</c></b></a>;',
   'const stringAttr = <div title=\'single\' alt="double" />;',
   'const boolAttr = <button autofocus formNoValidate>ok</button>;',
-];
-
-export const HTML_GENERAL: string[] = [
-  '<div class="container" id="main"><p>Hello <a href="/x">world</a>.</p></div>',
-  '<ul><li>one</li><li>two</li><li>three</li></ul>',
-  '<img src="a.png" alt="a picture" width="100" height="80">',
-  '<input type="text" name="q" placeholder="Search" disabled>',
-  '<button type="submit" class="btn btn-primary" data-id="42">Go</button>',
-  '<section><h1>Title</h1><p>Body with <strong>bold</strong> and <em>italic</em>.</p></section>',
-  '<nav><a href="/">Home</a> | <a href="/about">About</a></nav>',
-  '<form action="/submit" method="post"><label for="n">Name</label><input id="n"></form>',
-  '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
-  '<!-- a comment --><div><!-- inline --><span>x</span></div>',
-  '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-  '<br><hr>',
-  '<select><option value="1">One</option><option value="2" selected>Two</option></select>',
-  '<video controls width="320"><source src="m.mp4" type="video/mp4"></video>',
-  '<article data-index=3 hidden><header>H</header><footer>F</footer></article>',
-  '<span class="a b c" title="x y z">text</span>',
-  '<div\n  class="multi-line"\n  id="tag"\n  data-x="1">body</div>',
-  '<a href="https://example.com?a=1&b=2" target="_blank" rel="noopener">link</a>',
-  '<label>Email <input type="email" required></label>',
-  '<figure><img src="p.jpg" alt="photo"><figcaption>cap</figcaption></figure>',
 ];

@@ -2,8 +2,7 @@
 //  oracle.ts — the NEUTRAL answer key. Walk tsc's own parse tree and assign each
 //  leaf token a structural ROLE (scope-roles.ts), independent of any highlighter.
 //  Parameterised by ScriptKind so the SAME classification serves both TypeScript
-//  and JavaScript scope-gap adapters — share the
-//  analysis, never duplicate it.
+//  and JavaScript — share the analysis, never duplicate it.
 // ─────────────────────────────────────────────────────────────────────────────
 import ts from 'tsc-oracle';
 import { R } from './scope-roles.ts';
@@ -175,7 +174,7 @@ for (const name of Object.keys(ts.SyntaxKind)) {
   const v = (ts.SyntaxKind as any)[name];
   if (typeof v === 'number' && !/^(First|Last)/.test(name) && !(v in KIND_NAME)) KIND_NAME[v] = name;
 }
-const kindName = (k: number): string => KIND_NAME[k] ?? (ts.SyntaxKind[k] as string) ?? String(k);
+export const kindName = (k: number): string => KIND_NAME[k] ?? (ts.SyntaxKind[k] as string) ?? String(k);
 
 const isJSDoc = (k: number): boolean => k >= ts.SyntaxKind.FirstJSDocNode && k <= ts.SyntaxKind.LastJSDocNode;
 

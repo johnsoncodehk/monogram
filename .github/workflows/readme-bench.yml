@@ -7,10 +7,11 @@ name: README auto-regen
 #     (test/issue-table.ts) — Monogram's DERIVED grammars vs each hand-written OFFICIAL one on
 #     real reported bugs across TS / TSX / HTML / CSS / JS. Corpus-free: in-repo issue
 #     cases + the official grammars only.
-#   - the per-language alignment table (<!-- coverage:start/end -->), via
+#   - the per-language table (<!-- coverage:start/end -->), via
 #     `node test/coverage-table.ts --write` — Monogram's parser vs the OFFICIAL parser over a
-#     real corpus (agree · covered) plus the derived-vs-official highlighter axis. Needs the four
-#     pinned corpora below, cloned to the fixed /tmp paths the adapters hard-code.
+#     real corpus (agree · covered), and what themes draw wrong on real code with the generated and
+#     with the official TextMate grammar. Needs the three pinned parser corpora below, cloned to the
+#     fixed /tmp paths the adapters hard-code, and the real code test/real-code.ts pins and fetches.
 #   - docs/ALLOCATIONS.md, what one parse allocates per target (`node test/alloc-work.ts --write`):
 #     a report, not a gate (the gate alloc-work checks only its invariants), so no landing has to
 #     re-record it; this job keeps it current on master.
@@ -20,8 +21,9 @@ name: README auto-regen
 # clobber a cell with "—"). A failure in either regen aborts the job before the commit, so the
 # README is never left half-updated.
 #
-# Determinism: same inputs → same README. The official grammars are pinned at a VS Code tag; the
-# four corpora are pinned to commits (the TS tests/cases count alone swings the parser numbers).
+# Determinism: same inputs → same README. The official grammars, the themes and the real code are
+# pinned in test/real-code.ts; the parser corpora are pinned to commits below (the TS tests/cases
+# count alone swings the parser numbers).
 # Bump a pin deliberately to re-baseline.
 #
 # No infinite loop: the bot commit touches only README.md and docs/, which are NOT in the paths filter, so
@@ -43,7 +45,8 @@ on:
       - 'test/html-issue-cases.ts'
       # The coverage metric harness.
       - 'test/src-coverage*.ts'
-      - 'test/scope-gap*.ts'
+      - 'test/style-*.ts'
+      - 'test/real-code.ts'
       - 'test/coverage-table.ts'
       - 'test/alloc-work.ts'
       - 'test/alloc-instrument.ts'
@@ -58,13 +61,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Pinned VS Code tag whose bundled grammars are the "official" baseline (TS/TSX/HTML/CSS/JS/JSX).
-  OFFICIAL_TM_TAG: '1.96.0'
   # Corpus pins (commits) for the coverage table's parser axis. Bump to re-baseline. test262's pin
   # is test/test262.sha, the one place it is stated (ci.yml's test262 gate reads it too).
   TS_REPO_SHA: '6fbce89821d93a5b761581d9ac540455f38e9acb'
   YAML_SUITE_SHA: 'da267a5c4782e7361e82889e76c0dc7df0e1e870'
-  REDCMD_SHA: '1ae4e9d32f42878270b7c8593d18bee7d618e59f'
 
 jobs:
   update-readme:
@@ -85,16 +85,9 @@ jobs:
 
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
-      - name: Fetch pinned official VS Code grammars (TS / TSX / HTML / CSS / JS / JSX)
-        run: |
-          set -euo pipefail
-          base="https://raw.githubusercontent.com/microsoft/vscode/${OFFICIAL_TM_TAG}/extensions"
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/typescript-basics/syntaxes/TypeScript.tmLanguage.json"      -o /tmp/official-ts.json
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/typescript-basics/syntaxes/TypeScriptReact.tmLanguage.json" -o /tmp/official-tsx.json
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/html/syntaxes/html.tmLanguage.json"                         -o /tmp/official-html.json
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/css/syntaxes/css.tmLanguage.json"                           -o /tmp/official-css.json
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/javascript/syntaxes/JavaScript.tmLanguage.json"             -o /tmp/official-js.json
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/javascript/syntaxes/JavaScriptReact.tmLanguage.json"        -o /tmp/official-jsx.json
+      # Data only: nothing fetched is run.
+      - name: Fetch the official VS Code grammars, the themes and the real code (pinned in test/real-code.ts)
+        run: node test/real-code.ts --fetch
 
       - name: Clone pinned corpora to the fixed /tmp paths the coverage adapters read
         run: |
@@ -113,25 +106,11 @@ jobs:
           pinclone /tmp/ts-repo         https://github.com/microsoft/TypeScript           "$TS_REPO_SHA"    tests/cases
           pinclone /tmp/test262         https://github.com/tc39/test262                   "$(cat test/test262.sha)" test/language
           pinclone /tmp/yaml-test-suite https://github.com/yaml/yaml-test-suite           "$YAML_SUITE_SHA" src
-          pinclone /tmp/redcmd-yaml     https://github.com/RedCMD/YAML-Syntax-Highlighter "$REDCMD_SHA"     syntaxes
 
       - name: Regenerate the bug ledger (issues region)
-        env:
-          MONOGRAM_OFFICIAL_TM:   /tmp/official-ts.json
-          MONOGRAM_OFFICIAL_TSX:  /tmp/official-tsx.json
-          MONOGRAM_OFFICIAL_HTML: /tmp/official-html.json
-          MONOGRAM_OFFICIAL_CSS:  /tmp/official-css.json
-          MONOGRAM_OFFICIAL_JS:   /tmp/official-js.json
         run: npm run bench:issues
 
       - name: Regenerate the coverage table (coverage region)
-        env:
-          MONOGRAM_OFFICIAL_TS:   /tmp/official-ts.json
-          MONOGRAM_OFFICIAL_TSX:  /tmp/official-tsx.json
-          MONOGRAM_OFFICIAL_JS:   /tmp/official-js.json
-          MONOGRAM_OFFICIAL_JSX:  /tmp/official-jsx.json
-          MONOGRAM_OFFICIAL_HTML: /tmp/official-html.json
-          MONOGRAM_OFFICIAL_YAML: /tmp/redcmd-yaml/syntaxes/yaml.tmLanguage.json
         run: node test/coverage-table.ts --write
 
       - name: Regenerate the allocation report (docs/ALLOCATIONS.md)

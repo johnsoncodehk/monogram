@@ -183,8 +183,8 @@ const VALUE_END_BLOCK = followedBy(altPattern(
 // negative-lookbehind guard on Num / BoolNull used to honour. That guard is REMOVED (issue #12): a
 // negative lookbehind is rejected by TextMate 2.0 / GitHub-Linguist, so num/boolnull must stay
 // lookbehind-free to be portable. A `!␣`-tagged core value now types BY APPEARANCE — exactly what
-// the official grammar does (`! true` → constant.language.boolean there too) — a rare edge not in
-// the gradable corpus (the scope-gap metric is unchanged), traded for portable num/boolnull rules.
+// the official grammar does (`! true` → constant.language.boolean there too) — a rare edge no
+// corpus file has, traded for portable num/boolnull rules.
 // Numeric plain scalars (YAML 1.2 core schema): decimal / octal / hex integers, floats, ±.inf,
 // .nan. Anything outside the core schema (binary `0b…`, dates, `12:34:56`) stays a plain string,
 // matching what the `yaml` oracle resolves to a number.

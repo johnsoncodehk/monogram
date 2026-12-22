@@ -1,8 +1,8 @@
 // textmate-highlight-guards.ts — focused regression guards for TextMate-highlighter disambiguations
 // that COMPILE cleanly (so the RedCMD/Onigmo guard passes) yet can silently mean the wrong
 // thing. These were two green regressions in PR #13 (fixed 2026-06-07); kept here because the
-// scope-gap corpus does not contain `<operator> !/re/` or multi-line generic calls, so neither
-// the accuracy bench nor the Onigmo guard catches a re-break. Asserts SEMANTICS by tokenizing
+// measured corpora did not contain `<operator> !/re/` or multi-line generic calls, so neither
+// the measure nor the Onigmo guard catches a re-break. Asserts SEMANTICS by tokenizing
 // with vscode-oniguruma — the engine VS Code actually uses. See memory: redcmd-onigmo-guard.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';

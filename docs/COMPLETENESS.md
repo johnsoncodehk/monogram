@@ -27,7 +27,7 @@ Three separations keep the claim honest:
   the conformance run and `test/src-coverage.ts`.
 - **Highlighter** completeness (this document) is *coverage*: every obligation is
   recognised and scoped. Whether the scope is the *right* one at an ambiguous frontier is
-  **soundness** — `test/scope-gap.ts` and `test/gap-ledger.ts`, a separate axis.
+  **soundness** — `test/style-grade.ts` and `test/gap-ledger.ts`, a separate axis.
 - **TextMate-engine** expressiveness (can the regex model express the obligation at all?)
   is bounded by Oniguruma, not by Monogram; §"The frontier" settles where that bound
   actually lies.
@@ -218,7 +218,7 @@ arrow region) is a separate, soundness-gated change. **The completeness obligati
 ## Soundness — no ceiling, audited not assumed
 
 Completeness is *presence*; soundness is *correctness* — does each present construct read the
-*right* scope on every input. Soundness is not decided here (`test/scope-gap.ts` / `gap-ledger`), but
+*right* scope on every input. Soundness is not decided here (`test/style-grade.ts` / `gap-ledger`), but
 one structural question about it **is** settled: does gen-textmate have a *ceiling* — a scope obligation no
 TextMate grammar can reproduce, the wall the naive "regex < CFG" intuition predicts? By exhaustive
 audit the answer is **no ceiling on well-formed input** — and the reason is not that TextMate is
@@ -281,5 +281,5 @@ Written by `npm run gen` (`node test/textmate-completeness.ts --gen`); CI's arti
   killed with no false alarms, measuring (not asserting) the detector's power. `npm run completeness:mutation`.
 - `test/agnostic.ts` — detector shape-completeness: the detectors fire on structure, not on TS
   names, so "every shape that bears the obligation is detected" holds for any grammar.
-- `test/scope-gap.ts`, `test/gap-ledger.ts` — the **soundness** axis (is each painted scope
+- `test/style-grade.ts`, `test/gap-ledger.ts` — the **soundness** axis (is each painted scope
   correct?), the dual of this document, kept separate on purpose.

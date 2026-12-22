@@ -20,7 +20,7 @@
 import ts from 'tsc-oracle';
 import { existsSync } from 'node:fs';
 import { oracle } from './oracle.ts';
-import { ROLE_SPEC, roleFamily, acceptableFamilies } from './scope-roles.ts';
+import { roleFamily, acceptableFamilies } from './scope-roles.ts';
 import { loadTreeSitter, treeSitterFamilies, loadMonogramTreeSitter, monogramTreeSitterFamilies, monogramTreeSitterCaptures, familyAt, type Span } from './highlight-engines.ts';
 import { tests as issueTests, multiLineTests as issueMultiLine } from './issue-cases.ts';
 
@@ -51,7 +51,7 @@ function score(spansOf: (code: string) => Span[]): { correct: number; total: num
     let gold; try { gold = oracle(text); } catch { continue; }
     let spans: Span[]; try { spans = spansOf(text); } catch { spans = []; }
     for (const g of gold) {
-      if (ROLE_SPEC[g.role].tier === 'lexical' || roleFamily(g.role) === 'punct') continue;
+      if (roleFamily(g.role) === 'punct') continue;
       const ok = acceptableFamilies(g.role);
       total++;
       const fam = familyAt(spans, g.start);

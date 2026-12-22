@@ -6,7 +6,7 @@ A **gap** is a position where, on **valid input** (accepted by the language’s 
 authority — typescript / yaml / parse5), the **flat TextMate highlighter** paints a token a
 different visual role than the **Monogram parser** assigns it by construction. These are the
 floor-blind divergences the generative scope≡role check (`test/generative.ts`) DISCOVERS over
-grammar-derived inputs — the monogram#23/#24 class — which the corpus-bound scope-gap metric is
+grammar-derived inputs — the monogram#23/#24 class — which a measure over a corpus is
 blind to (a small/clean corpus may never contain the shape, and the role-graded metric ignores
 punctuation-floor mis-paints). Each gap’s input is **minimized** (delta-debugged to a minimal
 repro that still parses and still diverges) and **fingerprinted** (a content hash, stable across

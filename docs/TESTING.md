@@ -285,19 +285,28 @@ so. yaml's documents reuse no rows, so on yaml it checks the relex and the re-pa
 The COMPARATIVE numbers (Monogram **vs the official** grammar / parser) the README publishes:
 - **Parser** (`test/src-coverage*`) — Monogram's accept/reject (and HTML tree shape) vs the
   official parser, weighted by the official parser's own branch coverage.
-- **Highlighter** (`test/scope-gap*`) — Monogram's TextMate grammar vs the official one, both
-  graded against the parser's per-token roles ([vscode#203212](https://github.com/microsoft/vscode/issues/203212)).
+- **Highlighter** (`test/style-grade.ts`) — what themes draw wrong on a pinned sample of real code, with
+  Monogram's TextMate grammar and with the official one, against the official parser's roles
+  (`test/style-roles.ts`); how it counts is in
+  [HIGHLIGHTER-EVIDENCE.md](HIGHLIGHTER-EVIDENCE.md#reading-the-coverage-table).
 
-These need the external corpora (the TS repo, Test262, yaml-test-suite) + the VS Code / official
-grammars — so they run locally / in the README-bench workflow, **not** in `check`. Both run
-through ONE data-driven driver each (`scope-gap-run.ts <lang>`, `src-coverage-run.ts <lang>`).
+The parser metric needs the external corpora (the TS repo, Test262, yaml-test-suite), the highlighter
+one the official grammars, themes and real code of `test/real-code.ts` (`node test/real-code.ts --fetch`, about
+1 GB in `/tmp/monogram-real-code`), so they run in the README-bench workflow, **not** in `check`. Both run
+through ONE driver each (`style-grade.ts <lang>`, `src-coverage-run.ts <lang>`).
 
-> A metric number is **comparative and bounded**: "100%" means "100% of the *graded* tokens (the
-> oracle has a role for, above the punctuation floor) on the *fixed corpus*" — never "perfect".
+The gate `highlighter/real-code-style` (`node test/style-grade.ts --gate`) is the highlighter metric on a few
+files per grammar, generated grammars only: it fails when more tokens are drawn wrong, or more statements
+spoiled by an earlier one, than `test/style-record.json` holds. When a change draws fewer wrong it fails
+too, until the better number is kept with `node test/style-grade.ts --gate --write`: a record left too high
+would let the next change lose the gain unseen. `test/check.ts` fetches the files (about 5 MB, once) before the gates start.
+
+> A metric number is **comparative and bounded**: it speaks of the *fixed corpus* it was
+> taken on, never of all code.
 
 ## 3. Ledger — `KNOWN-GAPS.md` (`npm run ledger`)
 
-The metric above is corpus-bound, oracle-limited, and excludes the punctuation floor — so it is
+The metrics above are corpus-bound — so they are
 structurally blind to a whole class of real bugs. The **generative scope≡role check**
 (`test/generative.ts`, a gate) is **floor-blind** and **systematic** (it generates inputs from the
 grammar, deterministically), so it finds divergences where Monogram's own highlighter disagrees

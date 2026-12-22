@@ -99,7 +99,7 @@ export const cases: Issue12Case[] = [
 
   { id: '#14b', title: 'a compact-seq mapping with MIXED block-scalar indicators scopes every key (`- a: |2` then sibling `b: |`)',
     src: '- aaa: |2\n    xxx\n  bbb: |\n    yyy\n', at: 'bbb', col: 0,
-    should: (s) => /entity\.name\.tag/.test(s), why: 'the entry\'s mapping has two keys with DIFFERENT indicators (`|2` explicit, `|` auto, per yaml-test-suite 4WA9). The unified §2a⁗ seq region carries ALL latches (explicit |N + auto fallback), so the sibling key `bbb` and its `|` are scoped — not swallowed to meta.stream, which is what a per-indicator seq region did (it had only the `|2` latch, so the auto `|` sibling found none). Locks the regression scope-gap caught when the per-digit regions were unified' },
+    should: (s) => /entity\.name\.tag/.test(s), why: 'the entry\'s mapping has two keys with DIFFERENT indicators (`|2` explicit, `|` auto, per yaml-test-suite 4WA9). The unified §2a⁗ seq region carries ALL latches (explicit |N + auto fallback), so the sibling key `bbb` and its `|` are scoped — not swallowed to meta.stream, which is what a per-indicator seq region did (it had only the `|2` latch, so the auto `|` sibling found none). Locks the regression the corpus caught when the per-digit regions were unified' },
 
   { id: '#15', title: 'a `#` line at column 0 inside a root `|` block scalar is string content, not a comment',
     src: ' | # comment\n# string\n', at: '# string', col: 0,

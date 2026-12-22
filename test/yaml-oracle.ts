@@ -1,5 +1,5 @@
 // yaml-oracle.ts — the `yaml` package (eemeli; maintained, spec-compliant) → per-token structural
-// ROLE, the neutral answer key for the unified scope-gap harness. YAML has no neutral *highlighting*
+// ROLE, the neutral answer key for the highlighter measures. YAML has no neutral *highlighting*
 // oracle the way TS has tsc, so the closest INDEPENDENT authority is this parser — but the data-model
 // AST (`parseAllDocuments`) alone can't see presentation-only tokens (comments, directives, flow
 // punctuation, block-scalar boundaries), which is where the johnsoncodehk/monogram#12 bugs live.
@@ -20,8 +20,7 @@
 // independence property that makes tsc a fair oracle for TS.
 import { Parser, parseAllDocuments, isScalar, isMap, isSeq } from 'yaml';
 import { R } from './scope-roles.ts';
-import type { GoldToken } from './scope-gap.ts';
-import type { RoleName } from './scope-roles.ts';
+import type { GoldToken, RoleName } from './scope-roles.ts';
 
 const valueRole = (v: unknown): RoleName =>
   typeof v === 'number' ? R.litNumber
@@ -46,7 +45,7 @@ export function yamlOracle(text: string): GoldToken[] {
         case 'comment': add(off, off + src.length, R.comment); break;
         case 'doc-start': case 'doc-end': add(off, off + src.length, R.docMarker); break;   // --- / ...
         // A directive owns its whole line; its interior (name, handle, tag-prefix, version) is NEVER
-        // a comment or flow punctuation — grading the full span (see scope-gap.ts) catches a `#…`
+        // a comment or flow punctuation — grading the full span (test/style-grade.ts) catches a `#…`
         // mis-read as a comment (#8) or a `,` mis-read as a flow separator (#1).
         case 'directive': add(off, off + src.length, R.directive); break;
         case 'anchor': add(off + 1, off + src.length, R.anchor); break;   // name after &

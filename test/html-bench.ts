@@ -6,8 +6,8 @@
 //  tag name, attribute name, attribute value, comment — independent of either grammar.
 //
 //  For each role-bearing span we sample one offset, ask each engine for its scope there,
-//  and check the scope's family matches the role. Higher = more correct. Mirrors
-//  the scope-gap TS/JS adapters, with parse5 in tsc's seat.
+//  and check the scope's family matches the role. Higher = more correct. The oracle
+//  is parse5, as tsc is for the TypeScript family.
 //
 //  Set MONOGRAM_OFFICIAL_HTML to override the official grammar path.
 //  Run: node test/html-bench.ts

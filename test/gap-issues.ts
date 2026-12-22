@@ -65,7 +65,7 @@ function body(g: Gap): string {
   return [
     'Auto-filed by the **gap ledger** (`test/gap-ledger.ts` → `docs/KNOWN-GAPS.md`). The generative scope≡role',
     'check found a flat-highlighter divergence from the Monogram parser on **valid input** — the floor-blind',
-    'class the corpus-bound scope-gap metric is blind to. **This issue auto-CLOSES when the gap leaves the',
+    'class the corpus-bound measure is blind to. **This issue auto-CLOSES when the gap leaves the',
     'ledger** (i.e. when the highlighter is fixed and the next ledger regen drops it).',
     '',
     `- **Language:** ${g.language}`,
