@@ -55,7 +55,9 @@ mean reproducing those quirks; instead it follows the productions:
 | `import defer x from "m"`, `import defer { a } from "m"` | reject | accept | | The import-defer proposal defers a namespace import only (`import defer NameSpaceImport FromClause`). |
 | `import x = require("m")`, `x = import(a, b, c)`, `x = import(...a)` (JavaScript) | reject | accept | reject (acorn) | `import x = …` is TypeScript's. An ImportCall takes one or two AssignmentExpressions (`import ( AssignmentExpression , AssignmentExpression ,opt )`), and no spread. |
 | `try {} catch (e = 1) {}`, `try {} catch (e: T = 1) {}` | reject | accept | reject | A CatchParameter is a BindingIdentifier or a BindingPattern, with no Initializer; `tsc`'s parser reads a variable declaration there and leaves the initializer to the checker. |
-| `<a.b:c/>`, `<a:b.c/>`, `<a - b/>`, `<a-b></a -b>`, `<\u0061/>` (JSX) | accept | reject | | A known gap, not a choice: a JSX name's parts may stand apart, mix `:` and `.`, or hold a Unicode escape here (`JSXTagName`, `jsx.ts`). An end tag's name is compared with its start tag's part by part, so it matches however the parts are spaced. |
+| `<a - b/>`, `<a-b></a -b>`, `<\u0061/>` (JSX) | accept | reject | | A known gap, not a choice: a hyphenated JSX name's parts may stand apart, or hold a Unicode escape here (`JSXTagName`, `jsx.ts`): the lexer has no token for a JSX name. So `<a- b/>`, the name `a-` and an attribute `b`, is read as the name `a-b`. An end tag's name is compared with its start tag's part by part, so it matches however the parts are spaced. |
+| `<a-/>`, `<a--b/>`, `<a-1/>` (JSX) | reject | accept | | The same gap: a hyphen must be followed by an identifier here. |
+| `<a.b-c/>`, `<this.x-y/>` (JSX) | accept | reject | | The JSX specification: each part of a member name is a JSXIdentifier, which may hold hyphens. |
 
 `tsc` rejecting the first and accepting the others (its parser doesn't enforce those
 productions until the checker) is exactly why "match `tsc`" can't *be* the definition of

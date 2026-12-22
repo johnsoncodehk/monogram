@@ -1202,7 +1202,7 @@ const Decl = rule($ => [
   // is a contextual-keyword block, not a namespace name). tsc accepts both.
   ['declare', declSameLine, 'module', declSameLine, String_, asi()],
   ['declare', declSameLine, 'global', '{', many(Stmt), '}'],
-  arm('declared', field('declareKeyword', 'declare'), declSameLine, field('declaration', alt(arm('decl', field('decl', $)), arm('statement', not(not(alt('var', 'let', 'const', [opt('await', sameLine), 'using', sameLine, not(alt('[', '{')), Ident]))), field('stmt', Stmt))))),   // (`declare` before anything else is the identifier: a tagged template ``declare `x` ``)
+  arm('declared', field('declareKeyword', 'declare'), declSameLine, field('declaration', alt(arm('decl', not('global'), field('decl', $)), arm('statement', not(not(alt('var', 'let', 'const', [opt('await', sameLine), 'using', sameLine, not(alt('[', '{')), Ident]))), field('stmt', Stmt))))),   // (`declare` before anything else is the identifier: a tagged template ``declare `x` ``; not `global`: `declare global { … }` has an arm of its own, and its block would be read twice)
   // A declaration's prefix: decorators, then modifier words, parsed ONCE; the declaration it
   // prefixes is chosen after it (tsc's parseDeclaration: decorators, modifiers, then the keyword).
   // A second decorator run follows `export` (the export arms read it, `@dec export @e class C

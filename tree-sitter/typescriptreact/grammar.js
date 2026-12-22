@@ -344,11 +344,11 @@ module.exports = grammar({
 
     type_start: $ => choice(choice(reserved("reserved_1", $.ident), "void", "null", "this", "typeof", "new", "true", "false", "import", "function", $.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.template, "{", "[", "<", "|", "&", "*", "?", "!", "..."), seq("-", choice($.number, $.hex_number, $.octal_number, $.binary_number, $.big_int)), seq("(", choice(")", $.private_field, "@", $.decorator, "const", "default", "export", "in", $.type_start))),
 
-    jsxtag_name: $ => seq(choice(reserved("unreserved", $.ident), $._names_2), repeat(choice(seq(".", reserved("unreserved", $.ident)), seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident))))),
+    jsxtag_name: $ => seq(choice(reserved("unreserved", $.ident), $._names_2), optional(choice(seq(repeat1(seq($._same_line_25, "-", reserved("unreserved", $.ident))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))))),
 
     jsxattr_value: $ => choice($.jsxstring, seq("{", $.expression, "}"), $.jsxelement),
 
-    jsxattr: $ => choice(seq("{", "...", $.expression, "}"), seq(reserved("unreserved", $.ident), repeat(choice(seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident)))), optional(seq("=", $.jsxattr_value)))),
+    jsxattr: $ => choice(seq("{", "...", $.expression, "}"), seq(reserved("unreserved", $.ident), optional(choice(seq(repeat1(seq($._same_line_25, "-", reserved("unreserved", $.ident))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))), optional(seq("=", $.jsxattr_value)))),
 
     jsxcontainer: $ => seq("{", optional(choice(seq("...", $.expression), $.expression)), "}"),
 

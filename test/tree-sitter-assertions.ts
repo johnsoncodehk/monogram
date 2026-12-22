@@ -111,12 +111,15 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // The arms of the lone `declare` and of `global { }` without `declare` stand in a treeSitterRelax each, behind a look at their
 // first word that the parsers' statement dispatch reads (`not(not('declare'))`, `not(not('global'))`): two dropped one-token
 // lookaheads (lookahead1 81 -> 83 ts / tsx), whose arms repeat what grammar.js has already.
+// The JSX names of a namespace's local part and of a member carry their own hyphens (`a:b-c`, `a.b-c`), each with
+// `sameLine`, and stand twice, after a plain first word and after a hyphenated one: lowered +6 jsx / tsx. `declare` before a declaration that is not `global`:
+// no declaration of the tree-sitter grammar begins with `global` (the relaxation of that arm), so the test is vacuous (+1 ts / tsx).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescript:      { lowered: 165, vacuous: 64, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
-  javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
+  typescript:      { lowered: 165, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
+  javascriptreact: { lowered: 79,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
   // (lookahead: two more than typescript's, the arrow arms' `not(<Name>)`, jsx.ts noLoneName)
-  typescriptreact: { lowered: 167, vacuous: 64, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 68, 'left-context': 2 },
+  typescriptreact: { lowered: 173, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 68, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 
