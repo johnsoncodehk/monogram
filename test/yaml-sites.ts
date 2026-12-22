@@ -160,6 +160,20 @@ const cases: Case[] = [
     note: 'a bare explicit key `? a\\n  b` folds into the KEY "a b"' },
   { state: 'indent stack (explicit-key inline-value)', input: '? k: hello\n    more\n', find: 'more', want: 'string',
     notWant: 'entity.name.tag', note: 'an explicit key inline value folds the continuation as the VALUE, not the key' },
+
+  // ── quoted-scalar ESCAPES: `''` is one escape, never two adjacent scalars. The fold region reads the
+  //    quoted scalars of a line on its way to the `:` separator; read as either, n escapes had 2^n readings:
+  //    Oniguruma gave up (its retry limit), the whole line lost its scopes and took over 100 ms.
+  ...([['- run: \'echo ', "it''s ", "'"], ['run: \'echo ', "it''s ", "'"], ['- run: "echo ', 'it\\"s ', '"']] as const).flatMap(([open, unit, close]): Case[] => {
+    const input = `${open}${unit.repeat(20)}done${close}\n`, state = 'quoted-scalar escapes';
+    return [
+      { state, input, find: 'run', want: 'entity.name.tag', note: 'the key before a quoted value of 20 escapes' },
+      { state, input, find: unit, nth: 19, off: 2, want: 'constant.character.escape', note: 'the 20th escape' },
+      { state, input, find: 'done', want: 'string.quoted', note: 'the text after 20 escapes' },
+    ];
+  }),
+  // the `:` after an escape is still inside the scalar: the line is one scalar, not `key: value`
+  { state: 'quoted-scalar escapes', input: "- 'a'' b: c'\n  d\n", find: 'b: c', want: 'string.quoted', note: 'a `:` after an escaped quote is scalar text' },
 ];
 section('witnesses', (fail) => {
   for (const c of cases) {

@@ -3967,11 +3967,14 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       // engine skips the (optional) token and the bare class re-swallows the opening quote, re-mis-
       // reading the inner colon. Derived from the grammar's quoted-scalar tokens; a grammar with no
       // quoted scalar keeps the plain `flowEx` scan (byte-identical).
+      // Each token is ATOMIC, as the lexer reads it: `'a''b'` is one scalar with an escaped quote, never the two
+      // scalars `'a'` `'b'`. The scan is retried at every length until a `:` fits; with both readings open it tried
+      // every split of a run of n escapes (2^n), and Oniguruma gave the line up unscoped.
       const fcQuote = facts.flowCollections;
       const quotedScalarToks = [fcQuote?.dq, fcQuote?.sq].filter((s): s is string => !!s);
       const quoteCharCls = quotedScalarToks.map(t => escapeForCharClass(t[0] === '\\' ? t.slice(0, 2) : t[0])).join('');
       const keyToSep = quotedScalarToks.length
-        ? `(?:${quotedScalarToks.join('|')}|${flowEx.slice(0, -1)}${quoteCharCls}])*?`
+        ? `(?:${quotedScalarToks.map(t => `(?>${t})`).join('|')}|${flowEx.slice(0, -1)}${quoteCharCls}])*?`
         : `${flowEx}*?`;
       // The indicator-led arm (`-`/`?` then a value) and the bare `key:`-led arm. Each ends in a plain
       // VALUE confirmed by `(?=plainSrc)`. The indicator arm splits at the value-position guard: after
