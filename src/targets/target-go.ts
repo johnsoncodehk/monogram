@@ -10,6 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { EL_GUESS_FN } from '../ir/lex-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { candMemoSites, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
@@ -477,6 +478,8 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
     adjacent: () => `p.${goLib('adjacent')}()`,
     follow: (open, close, set) => `p.${goLib('follow')}(${open}, ${close}, ${set})`,
+    retag: (sig, open) => `p.retag(${sig}, ${open})`,
+    recode: (text, open, close) => `p.recode(${text}, ${open}, ${close})`,
     cutAt: (x) => `p.${goLib('cutAt')}(${x})`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
     goalWhen: (mask, val) => `(p.gw&${mask} == ${val})`,
@@ -854,8 +857,7 @@ const goLexErr = () => `// lexErr is a lexer error (relex-family.ts): its kind, 
 type lexErr struct { Kind, Off, End int }
 `;
 // A lexer error (relex-family.ts LexErr): recorded, and the lex ends: a jump to the loop's exit,
-// `lexFail` (with a type-parameter signature undecided, the exit returns to the loop, whose head
-// rewinds it). Go: an error path that continued the loop would carry err around every iteration
+// `lexFail`. Go: an error path that continued the loop would carry err around every iteration
 // (a loop phi); the jump leaves the loop's own state as it was.
 const goFail = (kind: string, off: string, end: string): string => `err = &lexErr{Kind: ${kind}, Off: ${off}, End: ${end}}; goto lexFail`;
 
@@ -880,8 +882,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escErr = identLike.has(name) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
   const scan = ['{', ...goBlock([...body, `if e >= 0 { ${ext}${slashRecGo(ir, name)}${push}pos = e; continue }`, ...escErr]), '}'];
   // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt),
-  // except while a type-parameter signature is speculated (trail.algo.ts, "The stream").
-  const lines = rxTok !== undefined && name === rxTok ? [`if ${ir.slash ? `rxLc(lg, pos, !prevIsValue()${ir.elements?.signature ? ', specTok >= 0' : ''})` : '!prevIsValue()'} {`, ...goBlock(scan), '}'] : scan;
+  const lines = rxTok !== undefined && name === rxTok ? [`if ${ir.slash ? `rxLc(lg, pos, !prevIsValue())` : '!prevIsValue()'} {`, ...goBlock(scan), '}'] : scan;
   return lines.map((l) => `\t\t${l}`).join('\n');
 }
 
@@ -897,7 +898,10 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 // The record of a slash token (cursor.algo.ts slAt): its index, where the grammar's bracket checks ask
 // them (hasSlashSkips) and the token is the regex token or a slash literal (ParserIR.slash). lexFrom
 // appends it to sl (goSlashParam).
-const slashRecGo = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `if sl != nil${ir.elements?.signature ? ' && specTok < 0' : ''} { *sl = append(*sl, int32(len(*acc))) }; ` : '');
+const slashRecGo = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `if sl != nil { *sl = append(*sl, int32(len(*acc))) }; ` : '');
+// The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
+const sigRecGo = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
+  ? `if n3 := len(*acc) - 3; sl != nil && prevLid == ${lidOf(ids, ir.elements.tagClose)} && n3 >= 0 && (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == ${lidOf(ids, ir.elements.tagOpen)} { *sl = append(*sl, int32(len(*acc))) }; ` : '');
 // A grammar with slash forms: lexFrom takes the parse's log (its demands decide a slash's form: rxLc;
 // nil, a lex with no parse, takes the context's guess) and, where the bracket checks ask them
 // (hasSlashSkips), the list it records its slash tokens in (before acc; a relex window passes nil for
@@ -911,8 +915,8 @@ function goSlashParam(ir: ParserIR, text: string): string {
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([\s\S]*?= lexFrom\([^\n]*)&out, limit\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('go: a lexer with slash forms needs lexFrom and a lexInto that calls it (goSlashParam)');
   return `${text.replace(from, `$1lg *[]int, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lg, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
-// rxLc: the slash at offset o in the log's form, else d (trail.algo.ts rxAt)${ir.elements?.signature ? '; d while a signature is speculated (spec)' : ''}.
-func rxLc(lg *[]int, o int, d bool${ir.elements?.signature ? ', spec bool' : ''}) bool { if lg == nil || len(*lg) == 0${ir.elements?.signature ? ' || spec' : ''} { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
+// rxLc: the slash${ir.elements?.signature ? ' (or tagOpen)' : ''} at offset o in the log's form, else d (trail.algo.ts rxAt).
+func rxLc(lg *[]int, o int, d bool) bool { if lg == nil || len(*lg) == 0 { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
 }
 // scanMetaToks's last result (relex-family.ts RelexMode.slash: the slash tokens' list) where it is called: into `to`, or dropped.
 const slResGo = (ir: ParserIR, to = '_'): string => (hasSlashSkips(ir) ? `, ${to}` : '');
@@ -1005,8 +1009,7 @@ func indToks(r []int, buf []Tok, from int) ([]Tok, *lexErr) {
 }
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
-// is their placement in the dispatch loop, the token push, and the type-parameter signature's
-// speculation (lexed as code to its verdict, then rewound: docs/REGIONS.md).
+// is their placement in the dispatch loop and the token push.
 function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
   head: string; scans: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[];
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
@@ -1020,7 +1023,7 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
 const lidElClose uint16 = ${lidOf(ids, el.tagClose)}
 ${root ? `const lidElMark uint16 = ${lidOf(ids, el.closeMarker)}` : `const lidHoleOpen uint16 = ${lidOf(ids, el.holeOpen)}
 const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}${elementReadsEq(el) ? `\nconst lidEq uint16 = ${lidOf(ids, '=')}` : ''}
-${sig ? `${p.goBoolArr('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
+`;
   // prevIsValue: in a tag nothing is a regex; the token that ended an element is a value.
   const prevIsValue = p.rxStateFrom.replace('\tprevIsValue := func() bool {\n', `\tprevIsValue := func() bool {
 \t\tif len(*acc) <= valueTo { return true }
@@ -1032,65 +1035,23 @@ ${sig ? `${p.goBoolArr('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   const rxParams = rx ? 'prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, ' : '';
   const rxRet = rx ? 'uint16, uint16, uint16, bool, bool, []bool, bool, bool, ' : '';
   const rxNames = rx ? 'prevLid, prevKid, bpLid, hasPrev, hasPrev2, parenHead, lastClose, lastBang, ' : '';
-  // hot: whether the loop head has work (an element or raw frame on top of the frame stack${sig ? ', or a
-  // signature undecided' : ''}), kept by every change of the stack's top${sig ? ' and of the speculation' : ''}; elEndAt: the token
+  // hot: whether the loop head has work (an element or raw frame on top of the frame stack),
+  // kept by every change of the stack's top; elEndAt: the token
   // count after the token that ended an element (that token is a value).
   const hotState = `\thot, elEndAt${rx ? ', valueTo' : ''} := false, -1${rx ? ', -1' : ''}
 \tif elEnded { elEndAt = len(*acc) }
 `;
-  // after the speculation's state (it reads specTok), before its rewind (which calls it)
   // valueTo: to which token count the previous token is a value (in a tag: every; else the token
   // that ended an element, while it is the last).
   const refreshFn = `\trefresh := func() {
 \t\ttop := 0
 \t\tif len(templateStack) > 0 { top = templateStack[len(templateStack)-1] }
-\t\thot = ${sig ? 'specTok >= 0 || ' : ''}top&2 != 0
+\t\thot = top&2 != 0
 ${rx ? `\t\tvalueTo = elEndAt
 \t\tif top&3 == 2 && top&12 != 0${dirs ? ' && top&12 != 12' : ''} { valueTo = 1 << 62 }
 ` : ''}\t}
 \trefresh()
 `;
-  const specState = sig ? `\t// A type-parameter signature being decided: the token index of its tagOpen (-1: none), the
-\t// state before it, how it was decided (a lexer error recorded while it is lexed decides it: the
-\t// head was an element; svErr holds the error recorded before it, which a total lex goes on past,
-\t// restored at the rewind), and the decision kept for the tagOpen it rewinds to.
-\tspecTok, specSeen, specBase, specClosedAt, specOff, specEnd, specAt := -1, 0, 0, -1, 0, 0, -1
-\tspecDone, specThen, specKeep := false, false, false
-\tvar svErr *lexErr
-\tsvPos, svNl, svPrevLid, svPrevKid, svBpLid, svHasPrev, svHasPrev2, svLastClose, svLastBang, svElEndAt, svAngle := 0, false, uint16(0), uint16(0), uint16(0), false, false, false, false, -1, 0
-\tvar svParen []bool
-\tvar svStack []int
-${refreshFn}\t// Each token the speculation lexes, read at the next loop head (a round lexes one token at most):
-\t// a closer that leaves the bracket stack at the signature's base (even by popping an empty one)
-\t// closes the group, again if it was closed; the token after the closer decides. Whether decided.
-\tspecStep := func() bool {
-\t\tif i := len(*acc) - 1; i >= specSeen {
-\t\t\tspecSeen = i + 1
-\t\t\tt := (*acc)[i]
-\t\t\tif t.Lid == lidRParen && i > specTok+3 && len(parenHead) == specBase { specClosedAt = i } else if specClosedAt >= 0 && i > specClosedAt { specClosedAt = -1; specDone = true; specThen = t.Kid == 0 && _elThen[t.Lid]; specOff = int(t.Off); specEnd = int(t.End) }
-\t\t}
-\t\treturn specDone
-\t}
-\t// The rewind to the signature's tagOpen: its position (pos and limit stay the loop's own locals;
-\t// failed: a lexer error decided it; err is the loop's, not captured here: a captured variable is
-\t// not kept in a register).
-\tspecRewind := func(failed bool) int {
-\t\tkeep := specDone && !failed && specThen
-\t\tre := n + 1
-\t\tif specDone && !failed { re = ${shared.elementFn('reach')}(src, *acc, specTok, specEnd) }
-\t\tif re > laEnd { laEnd = re }
-\t\tif keep { specUntil = specOff }
-\t\tspecAt = svPos; specKeep = keep
-\t\t*acc = (*acc)[:specTok]
-\t\tpendingNl = svNl; prevLid = svPrevLid; prevKid = svPrevKid; bpLid = svBpLid; hasPrev = svHasPrev; hasPrev2 = svHasPrev2
-\t\tlastClose = svLastClose; lastBang = svLastBang; elEndAt = svElEndAt; tagAngle = svAngle
-\t\tparenHead = append(parenHead[:0], svParen...)
-\t\ttemplateStack = append(templateStack[:0], svStack...)
-\t\tspecTok = -1; specClosedAt = -1; specDone = false
-\t\trefresh()
-\t\treturn svPos
-\t}
-` : '';
   // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends it,
   // unless it is a closeMarker; in an open tag a void name is of the void kind
   const nameAt = root ? `\t\tif rf := templateStack[0]; ${root.raw || root.inert ? `rf&${EL_NAME_AT} != 0` : `rf >= ${EL_NAME_AT}`} && (kid != 0 || lid != lidElMark) {
@@ -1117,21 +1078,13 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
   // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
   const opensTag = `strings.HasPrefix(src[pos:], ${J(el.tagOpen)})${el.tagStart ? ` && ${shared.elementFn('tagStart')}(src, pos + ${L})` : ''}${dirs || !el.tagOpenInTag ? ' && (len(templateStack) == 0 || templateStack[len(templateStack)-1]&3 != 2)' : ''}`;
   const entry = !operand ? `\t\tif ${opensTag} {\n${enter}\t\t}\n`
-    : !(el.head || sig) ? `\t\tif ${opensTag} && operandStarts() {\n${enter}\t\t}\n`
-    : `\t\tif ${opensTag}${sig ? ' && specTok < 0 && pos >= specUntil' : ''} && operandStarts() {
-\t\t\top := 0
-\t\t\t${sig ? 'if pos == specAt { op = 1; if specKeep { op = 0 }; specAt = -1 } else ' : ''}{ o, re := ${shared.elementFn('opens')}(src, pos); op = o; if re > laEnd { laEnd = re } }
-\t\t\tif op == 1 {
+    : !el.head ? `\t\tif ${opensTag} && operandStarts() {\n${enter}\t\t}\n`
+    : `\t\tif ${opensTag} && operandStarts() {
+\t\t\top, re := ${shared.elementFn('opens')}(src, pos)
+\t\t\tif re > laEnd { laEnd = re }
+\t\t\tif op == 1${sig ? ' && rxLc(lg, pos, true)' : ''} {
 ${enter}\t\t\t}
-${sig ? `\t\t\tif op == 2 {
-\t\t\t\tsvPos, svNl, svPrevLid, svPrevKid, svBpLid, svHasPrev, svHasPrev2 = pos, pendingNl, prevLid, prevKid, bpLid, hasPrev, hasPrev2
-\t\t\t\tsvLastClose, svLastBang, svElEndAt, svAngle = lastClose, lastBang, elEndAt, tagAngle
-\t\t\t\tsvParen = append(svParen[:0], parenHead...)
-\t\t\t\tsvStack = append(svStack[:0], templateStack...)
-\t\t\t\tsvErr, err = err, nil
-\t\t\t\tspecTok = len(*acc); specSeen = specTok; specBase = len(parenHead); specClosedAt = -1; specDone = false; hot = true; bound = 0
-\t\t\t}
-` : ''}\t\t}
+\t\t}
 `;
   // An element hole's closer at brace count 0 ends it (the closer is lexed inside the frame).
   const holeClose = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == 1 && strings.HasPrefix(src[pos:], ${J(el.holeClose)}) {
@@ -1155,6 +1108,14 @@ ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is p
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `\t\t\t\t// a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
 \t\t\t\tif fk < 0 { if lexHasLineTerm(src[pos:fe]) { pendingNl = true };${root ? ' templateStack[len(templateStack)-1] = ft;' : ''} pos = fe; continue }
+` : ''}${sig ? `\t\t\t\t// text after a tag's end: where a parameter list can begin in it, the parser may read it as code
+\t\t\t\t// (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
+\t\t\t\t// or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+\t\t\t\tif n3 := len(*acc) - 3; fk == ${kidOf(ids, el.text!)} && n3 >= 0 && (*acc)[n3+2].Lid == lidElClose {
+\t\t\t\t\tgv, gr := ${shared.elementFn('guess')}(src, pos)
+\t\t\t\t\tif gr > laEnd { laEnd = gr }
+\t\t\t\t\tif (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == lidElOpen && (len(templateStack) < 2 || templateStack[len(templateStack)-2]&3 != 2) && !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1]; refresh(); continue }
+${hasSlashSkips(ir) ? '\t\t\t\t\tif gv > 0 && sl != nil { *sl = append(*sl, int32(len(*acc))) }\n' : ''}\t\t\t\t}
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
 ${raw ? `\t\t\t\t// each element frame's current tag: the index of its tagOpen token (the name is the next)
 \t\t\t\tif uint16(fl) == lidElOpen { if fp == 6 { tagAt = append(tagAt, len(*acc)-1) } else if (fr>>2)&3 == 0 { tagAt[len(tagAt)-1] = len(*acc) - 1 } }
@@ -1205,40 +1166,39 @@ ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templa
 \t\t}
 ` : ''}`;
   // Code outside element frames pays one test per round (hot); the loop condition is the plain
-  // lexer's. A speculation lexes past the token limit to its verdict (the limit is tested first); one
-  // that reaches the end of the input (or a lexer error, its verdict) is rewound after the loop.
+  // lexer's.
   // The plain rounds (code outside element frames) are the inner loop, whose only bound is
   // \`bound\`: the input's end while no element work is pending, so its condition is the plain
   // lexer's; one round (pos + 1) after the frame step lexed nothing; 0 once a round makes work (an
-  // element entered or back on top${sig ? ', a signature begun' : ''}). The work (hot, kept by every change of the
-  // frame stack's top${sig ? ' and of the speculation' : ''}) is the outer loop's, so no plain round tests it.
-  // A lexer error jumps to lexFail (goFail)${sig ? '; with a signature undecided it is the verdict' : ''}.
-  const more = `pos < n && (limit <= 0 || len(*acc)-base < limit${sig ? ' || specTok >= 0' : ''})`;
-  const loop = `${sig ? 'lexLoop:\n' : ''}\tfor {
+  // element entered or back on top). The work (hot, kept by every change of the
+  // frame stack's top) is the outer loop's, so no plain round tests it.
+  // A lexer error jumps to lexFail (goFail).
+  const more = `pos < n && (limit <= 0 || len(*acc)-base < limit)`;
+  const loop = `\tfor {
 \t\tif !(${more}) {
-${sig ? '\t\t\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; continue }\n' : ''}\t\t\tbreak
+\t\t\tbreak
 \t\t}
 \t\tbound := n
 \t\tif hot {
-${sig ? '\t\tif specTok >= 0 && specStep() { pos = specRewind(err != nil); err = svErr; continue }\n' : ''}${frameStep}\t\tbound = pos + 1
+${frameStep}\t\tbound = pos + 1
 \t\t}
-\tfor pos < bound && (limit <= 0 || len(*acc)-base < limit${sig ? ' || specTok >= 0' : ''}) {
+\tfor pos < bound && (limit <= 0 || len(*acc)-base < limit) {
 \t\tc := int(src[pos])
 ${p.nlWs}${pre}${cascade}
 ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \t}
 \t}
 `;
-  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd, specUntil int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
+  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
-` : ''}${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
+` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tbase := len(*acc)
 ${loop}${p.tplEof}lexFail:
-${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
+\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
 }
-${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ['su', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
+${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
 }
 
 function renderLexByteDispatchGo(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, heads: Map<number, string> = new Map()): string {
@@ -1315,7 +1275,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos+${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `\t\tif strings.HasPrefix(src[pos:], ${J(p)})${notBefore(p)} { ${braceStep(p)}${slashRecGo(ir, p, true)}${pushPunct(p)}; pos += ${tlen(p)}; continue }`;
+    `\t\tif strings.HasPrefix(src[pos:], ${J(p)})${notBefore(p)} { ${braceStep(p)}${slashRecGo(ir, p, true)}${sigRecGo(ir, ids, p)}${pushPunct(p)}; pos += ${tlen(p)}; continue }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const goBoolArr = (name: string, flags: boolean[]) =>
     `var ${name} = []bool{${flags.map((b) => (b ? 'true' : 'false')).join(', ')}}`;
@@ -1775,7 +1735,7 @@ func (p *cursor) lgAt(k int) int { return p.lg[k] }
 func (p *cursor) lgSet(k, v int) { p.lg[k] = v${recovery ? '; p.gid++; p.lgi[k] = p.gid' : ''} }
 func (p *cursor) lgPush(v int) { if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
 func (p *cursor) lgCut(n int) { p.lg = p.lg[:n] }
-func (p *cursor) relexWin(o int) (int, int) {
+${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, _ := ${EL_GUESS_FN}(p.tx, o); return v }\n` : ''}func (p *cursor) relexWin(o int) (int, int) {
 ${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tcut := p.cc >= 0; if cut { p.toks = p.cf }\n' : ''}\tu := p.toks
 \tstk := lexStacks{lg: p.lg}
 \tt, err := lexInto(p.tx, nil, &stk${recovery ? ', p.tot' : ''})
@@ -1794,6 +1754,8 @@ func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.to
 func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false' : ''} }
 func (p *cursor) lexEnd() bool { p.settle(0, 0);${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
+// The other recorded tokens (sigRecGo; a text token a signature can begin in), where the list is made from the tokens.
+const sigToksGo = (ir: ParserIR, ids: LexIdPlan): string[] => { const e = ir.elements; return e?.signature ? [`t.Kid == ${kidOf(ids, e.text!)} && p.lgSig(int(t.Off)) > 0`, `t.Lid == ${lidOf(ids, e.signature.open)} && i > 2 && p.toks[i-1].Lid == ${lidOf(ids, e.tagClose)} && p.toks[i-2].Kid == ${kidOf(ids, ir.identToken!)} && p.toks[i-3].Lid == ${lidOf(ids, e.tagOpen)}`] : []; };
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -1811,7 +1773,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), undefined, false, TRAIL_VERIFY)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), undefined, false, TRAIL_VERIFY, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }

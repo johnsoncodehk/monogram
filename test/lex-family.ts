@@ -451,10 +451,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const tp = g.elements!.typeParameters!;
     const head = tp.head ? new RegExp(`(?:${tokenPatternToRegex(tp.head)})`, 'y') : null;
     const ident = g.tokens.find((t) => t.identifier)!;
-    const sig = tp.signature ? new RegExp(`\\s*(?:${tokenPatternToRegex(ident.pattern)})\\s*>\\s*\\(`, 'y') : null;
     const want = (s: string): number => {
       if (head) { head.lastIndex = 1; if (head.test(s)) return EL_NOT; }
-      if (sig) { sig.lastIndex = 1; if (sig.test(s)) return EL_SPECULATE; }
       return EL_OPEN;
     };
     const PIECES = ['T', 'const', 'extends', ' ', '\n', ',', '=', '==', '=>', '>', '/', '(', 'x', '_1', '$', ' ', 'U'];
