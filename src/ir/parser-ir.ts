@@ -2769,17 +2769,24 @@ export type Forms = {
 // set selects), a ctx body (the word set around the body's conjunction), a shared
 // step (ParserIR.shared: its function's call), and every leaf test. A StepLowering spells each
 // piece in one target's language, for one engine form (building or recognizing, ParserIR.forms)
-// over one receiver; it holds only that spelling.
+// over one receiver; it holds only that spelling: it is given ids, not texts, and answers, not the
+// step they are read from (which matcher a literal takes, whether a body is guarded, what mark an
+// attempt needs in this form, whether a call has a recording form, what a recognized context does).
 export type StepLowering = {
+  ids: LexIdPlan;
+  builds: boolean;                               // a building form; else it recognizes: it keeps no list and computes no form
+  records?: { rules: ReadonlySet<string>; shared: readonly boolean[] };   // a recording form: the rules and shared steps that have one (Forms.siteRules, siteShared)
+  noGuards?: true;                               // the target attempts bodies unguarded here (a guard only skips attempts that cannot match)
   inner(): StepLowering;                         // the lowering inside a body or a choice (a target whose closures take their own receiver)
-  shared(id: number): string;                    // a call of ParserIR.shared[id] in this form
-  lit(s: Step & { t: 'lit' }): string;
-  tok(name: string): string;
-  template(name: string, hole: string, lv: boolean): string;  // the template kind `name`: its token, or an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing); lv: the template's hole calls are one level (its matching wrapped in level)
+  shared(id: number, rec: boolean): string;      // a call of ParserIR.shared[id] in this form (rec: its recording form)
+  lit(lid: number): string;
+  comp(lid: number): string;                     // a composed '>' literal (gtCompLit)
+  tok(kid: number): string;
+  template(hole: string): string;                // an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
   // The nesting limit (DepthPlan): `call` (a boolean expression, a counted call site) as one level:
   // the level entered before it (past the limit: false, the call not made) and left after it.
   level(call: string): string;
-  rule(name: string): string;
+  rule(name: string, rec: boolean): string;      // rec: its recording form
   // An entry group's site (SitePlan.entry): `body` (one iteration of the entry repetition, row id
   // ENTRY_GID; or plan B's head, the body of the `opt` before it, ENTRY_HEAD_GID; in the plain building
   // form) as a reuse site of the group. Present only on the lowering of the entry rule's recording
@@ -2788,47 +2795,46 @@ export type StepLowering = {
   iter?(body: string, gid: number): string;
   site?(name: string, rid: number, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number): string;      // only a Pratt rule is called at a binding power
-  // Declared target contexts (assign-targets.ts; absent: the target does not print them): a
+  // Declared target contexts (assign-targets.ts; asked for in a building form only): a
   // container's child call `call` whose form must have the pass bits `mask`; the call that clears a
   // pending `last` child (after a ',', or before a sep element), returning true; the test of the
   // pass bit `mask` on the form of the node just returned.
-  acc?(call: string, mask: number): string;
-  accSep?(): string;
-  assignTarget?(mask: number): string;
-  dfix?(call: string, rule: string): string;    // a demand twin's Pratt call `call`, its form read as rule's (DemandIR): the position before it is the mark a re-parse starts from
-  accRun?(cond: string, f: ArmForm & { k: 'acc' }): string;   // a container arm's steps `cond` in a fresh accumulator; matched, the arm's form is `armForm` of it
-  armForm?(f: ArmForm, pratt: boolean): string;  // an arm's form when it won (a Pratt arm keeps its own low bits over a unit arm's)
-  // body: the inner step, as a boolean expression; guard: the body is attempted only when the next
-  // token is in ParserIR.tokenSets[guard] (null: always attempted); mark: the mark an attempt takes
-  // (MarkForm: none when the body fails clean, Step.clean; the position and the scratch list when it
-  // fails with leaves only, Step.leaves; else all of it)
+  acc(call: string, mask: number): string;
+  accSep(): string;
+  assignTarget(mask: number): string;
+  dfix(call: string, rule: string): string;    // a demand twin's Pratt call `call`, its form read as rule's (DemandIR): the position before it is the mark a re-parse starts from
+  accRun(cond: string, f: ArmForm & { k: 'acc' }): string;   // a container arm's steps `cond` in a fresh accumulator; matched, the arm's form is `armForm` of it
+  // body: the inner step, as a boolean expression; mark: the mark an attempt takes (MarkForm). A star's
+  // guard: each attempt only when the next token is in ParserIR.tokenSets[guard] (null: always); an
+  // opt's / sep's one attempt stands behind its guard already (guarded), so a refused one takes no mark.
   star(body: string, guard: number | null, mark: MarkForm): string;
-  opt(body: string, guard: number | null, mark: MarkForm): string;
-  sep(elem: string, delim: string, guard: number | null, mark: MarkForm): string;   // guard: of the first element
-  altlit(values: string[]): string;
-  look(id: number, is: boolean): string;         // a lookahead runs in recognize form whatever the form around it
+  opt(body: string, mark: MarkForm, guarded: boolean): string;
+  sep(elem: string, delim: number, mark: MarkForm, guarded: boolean): string;
+  altlit(lids: number[]): string;
+  look(id: number): string;                      // a lookahead runs in recognize form whatever the form around it
   ahead(set: number, is: boolean): string;
-  aheadCtx(set: number, is: boolean): string;
+  ctxWord(): string;                             // the next token is an operator word of the context in force (ParserIR.ctxWords)
   sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
   adjacent(): string;                // the cursor's `adjacent()` test (cursor.algo.ts), spelled for this form's receiver
-  follow(s: Step & { t: 'follow' }): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
+  follow(open: number, close: number, set: number): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
   cutAt(test: string): string;                 // a commit point (a `cut` step): the cursor's `cutAt(test)` (cursor.algo.ts), spelled for this form's receiver: true, and the cut flag set where test holds
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   goalWhen(mask: number, val: number): string;   // the goal word passes (word & mask) === val ("The goal word"; printed only for a grammar with a goal-only parameter)
-  mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
-  mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
+  mk(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container)
+  mkTest(op: MkOp): string;                     // a markup container's test of the register (MkOp)
   inPlace(kind: 'alt' | 'ctx', stmts: string): string;  // the step's statements (stepStmts) run where the step is
   ret(cond: string): string;                     // statements returning cond
   ctx(keep: number, set: number, cond: string): string;   // statements: cond in the word (word & keep) | set (ctxWord), the one in force put back after
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
-  guarded(first: NonNullable<FirstSig>, branch: string): string;   // the branch, tried only when the next token is in first
-  choice(peekAt: number, tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it); peekAt: the try before which the next token is read for the guards (-1: no guard)
-  predictive(arms: { first: NonNullable<FirstSig>; branch: string }[]): string;   // the one arm the next token selects, else false
+  tokenIs(by: 'lid' | 'kid', id: number, choice: boolean): string;   // the next token has the id: as a choice read it (peekChoice), or as a predictive choice or rule bound it
+  peekChoice: string;                            // reads the next token for a choice's guards (before the first try that has one)
+  guarded(test: string, branch: string): string;   // the branch, tried only when there is a next token and it passes test
+  choice(tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it)
+  predictive(arms: { test: string; branch: string }[]): string;   // the one arm the next token selects, else false
   // Statements: the LONGEST of the branches (conditions), each tried from where the position is:
   // the one ending farthest is kept (its children; the earliest on a tie, an empty match included)
-  // and the position left at its end, true; none matched: false (AltShare; absent: the target
-  // form prints no shared prefix and a rule that has one fails loudly).
-  longest?(branches: string[]): string;
+  // and the position left at its end, true; none matched: false (AltShare).
+  longest(branches: string[]): string;
   // A shape plan's step (Step.tag / Step.mark; only a shape-building form has it): `body`, the
   // step printed, and then its slot's tag set / its children preceded by the iteration marker.
   shaped?(s: Step, body: string): string;
@@ -2838,9 +2844,25 @@ export type StepLowering = {
 };
 // The mark a repetition's body attempt takes: 'none' (Step.clean: a failure undoes nothing),
 // 'leaves' (Step.leaves: the position and the scratch list's length, not the builder's checkpoint),
-// 'full' (the position, the scratch list's length and the builder's checkpoint).
+// 'full' (the position, the scratch list's length and the builder's checkpoint). A recognizing form
+// keeps no list: its every mark is the position alone ('full').
 export type MarkForm = 'none' | 'leaves' | 'full';
-export const markOf = (s: { clean?: true; leaves?: true }): MarkForm => (s.clean ? 'none' : s.leaves ? 'leaves' : 'full');
+const markOf = (s: { clean?: true; leaves?: true }, L: StepLowering): MarkForm => (s.clean ? 'none' : s.leaves && L.builds ? 'leaves' : 'full');
+// Whether the next token starts a branch or an alternative: its FIRST set's literals, then its kinds.
+const firstTest = (f: FirstSig, L: StepLowering, choice: boolean): string => (f === null ? 'false'
+  : `(${f.lits.map((l) => L.tokenIs('lid', lidOf(L.ids, l), choice)).join(' || ') || 'false'} || ${f.toks.map((k) => L.tokenIs('kid', kidOf(L.ids, k), choice)).join(' || ') || 'false'})`);
+// A candidate's Guard as conditions on the buffered token, in the order every target tests them
+// (keyed: the candidate is reached through its Dispatch key, which already tested the first token).
+export type GuardLowering = {
+  inSet(set: number): string;                    // the buffered token is in ParserIR.tokenSets[set]
+  second(set: number): string;                   // the token after it is
+  ctxWords(bits: number): string;                // the buffered token is an operator word of the context in force (bits: LeadTest.ctx)
+  pair?(when: number, second: number): string;   // Guard.pairs as one helper's call (absent: the two tests in place)
+};
+export const guardTests = (g: Guard, keyed: boolean, L: GuardLowering): string[] => (g === null ? [] : [
+  ...(keyed || g.first === null ? [] : [L.inSet(g.first.id)]), ...(g.second === null ? [] : [L.second(g.second.id)]),
+  ...g.lead.map((l) => `${l.is ? '' : '!'}${l.ctx ? `(${L.inSet(l.set)} || ${L.ctxWords(l.ctx)})` : L.inSet(l.set)}`),
+  ...(g.pairs ?? []).map((x) => (L.pair ? L.pair(x.when.id, x.second.id) : `(!${L.inSet(x.when.id)} || ${L.second(x.second.id)})`))]);
 const conjOf = (steps: Step[], L: StepLowering): string => (steps.length ? steps.map((x) => stepExpr(x, L)).join(' && ') : 'true');
 /** An arm's own sequence as its accept site's condition (its records taken, when it has any). */
 const armConj = (steps: Step[], L: StepLowering): string => {
@@ -2849,39 +2871,43 @@ const armConj = (steps: Step[], L: StepLowering): string => {
 };
 /** A step as a boolean expression: a shared step's call, else the step itself (stepBody). */
 export function stepExpr(s: Step, L: StepLowering): string {
-  if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return L.shared(s.share);
+  if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return L.shared(s.share, L.records?.shared[s.share] === true);
   if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined) && L.shaped) return L.shaped(s, stepBody(s, L));
   return stepBody(s, L);
 }
-// A target-context step (assign-targets.ts) printed by a target that does not print them yet.
-function need<F>(f: F | undefined, what: string): F {
-  if (f === undefined) throw new Error(`portable: this target does not print declared target contexts yet (step ${what})`);
-  return f;
-}
-function needMk<F>(f: F | undefined): F {
-  if (f === undefined) throw new Error('portable: this target form does not print markup containers');
-  return f;
-}
+// A separator's accumulator step: nothing in a recognizing form.
+const accSep = (L: StepLowering): string => (L.builds ? L.accSep() : 'true');
+// An opt's or sep's one attempt, made only when its guard admits the next token (refused: true).
+const attempt = (guard: number | undefined, L: StepLowering, run: (guarded: boolean) => string): string =>
+  (guard === undefined || L.noGuards ? run(false) : `(!${L.ahead(guard, true)} || ${run(true)})`);
 /** The step itself, printed in place (a shared step's function body; every other step's site). */
 export function stepBody(s: Step, L: StepLowering): string {
   switch (s.t) {
-    case 'lit': return s.accSep ? `(${L.lit(s)} && ${need(L.accSep, 'accSep')()})` : L.lit(s);
-    case 'tok': return s.hole === undefined ? L.tok(s.name) : L.template(s.name, s.hole, s.lv === true);
+    case 'lit': {
+      const lid = lidOf(L.ids, s.value), c = gtCompLit(L.ids, s) ? L.comp(lid) : L.lit(lid);
+      return s.accSep ? `(${c} && ${accSep(L)})` : c;
+    }
+    case 'tok': {
+      const t = L.tok(kidOf(L.ids, s.name));
+      if (s.hole === undefined) return t;
+      const c = L.template(s.hole);
+      return `(${t.includes(' && ') ? `(${t})` : t} || ${s.lv ? L.level(c) : c})`;
+    }
     case 'rule': case 'ruleBp': {
-      const c1 = s.t === 'rule' ? (s.site !== undefined && L.site ? L.site(s.name, s.site) : L.rule(s.name)) : L.ruleBp(s.name, s.bp);
+      const c1 = s.t === 'rule' ? (s.site !== undefined && L.site ? L.site(s.name, s.site) : L.rule(s.name, L.records?.rules.has(s.name) === true)) : L.ruleBp(s.name, s.bp);
       const c0 = s.lv ? L.level(c1) : c1;
-      const c = s.dfix !== undefined ? need(L.dfix, 'dfix')(c0, s.dfix) : c0;
-      return s.acc !== undefined ? need(L.acc, 'acc')(c, s.acc) : c;
+      const c = s.dfix !== undefined && L.builds ? L.dfix(c0, s.dfix) : c0;
+      return s.acc !== undefined && L.builds ? L.acc(c, s.acc) : c;
     }
     case 'star': {
       const I = L.inner(), st = s.step;
       const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true)) : I.site(st.name, st.site, true)) : stepExpr(st, I);
-      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s));
+      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, L.noGuards ? null : s.guard ?? null, markOf(s, L));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
-    case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, s.guard ?? null, markOf(s)); }
-    case 'sep': { const I = L.inner(); return L.sep(`${s.accSep ? `${need(I.accSep, 'accSep')()} && ` : ''}${stepExpr(s.elem, I)}`, s.delim, s.guard ?? null, markOf(s)); }
-    case 'altlit': return L.altlit(s.opts.map((o) => o.value));
+    case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return attempt(s.guard, L, (guarded) => L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, markOf(s, L), guarded)); }
+    case 'sep': { const I = L.inner(), b = `${s.accSep ? `${accSep(I)} && ` : ''}${stepExpr(s.elem, I)}`; return attempt(s.guard, L, (guarded) => L.sep(b, sepDelimLid(L.ids, s.delim), markOf(s, L), guarded)); }
+    case 'altlit': return L.altlit(s.opts.map((o) => lidOf(L.ids, o.value)));
     case 'alt': {
       if (s.or === undefined) return L.inPlace('alt', stepStmts(s, L.inner()));
       // A disjunction (disjunctionOf): the branches in trial order, a lead first; an empty
@@ -2896,18 +2922,20 @@ export function stepBody(s: Step, L: StepLowering): string {
       }
       return `(${terms.join(' || ')})`;
     }
-    case 'look': return L.look(s.id, s.is);
+    case 'look': return `${s.is ? '' : '!'}${L.look(s.id)}`;
     case 'ahead': return L.ahead(s.set, s.is);
-    case 'aheadCtx': return L.aheadCtx(s.set, s.is);
+    case 'aheadCtx': return s.is ? `(${L.ahead(s.set, true)} || ${L.ctxWord()})` : `(${L.ahead(s.set, false)} && !${L.ctxWord()})`;
     case 'seq': return `(${conjOf(s.steps, L)})`;
     case 'sameLine': return L.sameLine(s.flag);
     case 'adjacent': return L.adjacent();
     case 'when': return s.goal ? L.goalWhen(s.mask, s.val) : L.when(s.mask, s.val);
-    case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
-    case 'mkTest': return needMk(L.mkTest)(s.op);
-    case 'follow': return L.follow(s);
+    case 'mk': return L.inPlace('ctx', L.mk(conjOf(s.steps, L)));
+    case 'mkTest': return L.mkTest(s.op);
+    case 'follow': return L.follow(lidOf(L.ids, s.open), lidOf(L.ids, s.close), s.set);
     case 'cut': return L.cutAt(stepExpr(s.test, L));
-    case 'assignTarget': return need(L.assignTarget, 'assignTarget')(s.mask!);
+    case 'assignTarget':
+      if (!L.builds) throw new Error('portable: an assignTarget() step in a recognized body');
+      return L.assignTarget(s.mask!);
     case 'ctx': return L.inPlace('ctx', L.ctx(s.keep, s.set, conjOf(s.steps, L)));
   }
 }
@@ -2917,7 +2945,7 @@ export function stepStmts(s: Step, L: StepLowering): string {
   switch (s.t) {
     case 'alt': {
       const clean = (i: number) => s.clean?.[i] === true;
-      if (s.predictive) return L.predictive(s.branches.map((br, i) => ({ first: s.firsts![i]!, branch: L.branch(conjOf(br, L), clean(i)) })));
+      if (s.predictive) return L.predictive(s.branches.map((br, i) => ({ test: firstTest(s.firsts![i]!, L, false), branch: L.branch(conjOf(br, L), clean(i)) })));
       const firsts = s.firsts ?? [];
       const n = s.branches.length;
       // An empty unguarded branch always matches: it is the choice's last, and its end (no
@@ -2927,16 +2955,16 @@ export function stepStmts(s: Step, L: StepLowering): string {
       const tries = tried.map((br, i) => {
         const b = L.branch(conjOf(br, L), clean(i));
         const f = firsts[i] ?? null;
-        return isFirstGuardable(f, n) ? L.guarded(f, b) : b;
+        return isFirstGuardable(f, n) ? L.guarded(firstTest(f, L, true), b) : b;
       });
       // A lead (choiceLead) is tried first and the guards read the token after it refused.
       const k = s.lead;
       const order = k === undefined ? tries : [tries[k]!, ...tries.filter((_, i) => i !== k)];
       const peekAt = !tried.some((_, i) => isFirstGuardable(firsts[i] ?? null, n)) ? -1 : k === undefined ? 0 : 1;
-      return L.choice(peekAt, always < 0 ? order : [...order, L.ret('true')], always >= 0);
+      return L.choice((always < 0 ? order : [...order, L.ret('true')]).map((t, i) => (i === peekAt ? `${L.peekChoice}${t}` : t)), always >= 0);
     }
     case 'ctx': return L.ctx(s.keep, s.set, conjOf(s.steps, L));
-    case 'mk': return needMk(L.mk)(conjOf(s.steps, L));
+    case 'mk': return L.mk(conjOf(s.steps, L));
     default: return L.ret(stepBody(s, L));
   }
 }
@@ -2974,7 +3002,6 @@ export type RuleLowering = {
   noTokens: string;                              // the token list is empty (RdRule.emptyAlt)
   ind: string;                                   // a statement's indentation
   ifThen(test: string, then: string): string;    // `if test then` (no indentation)
-  first(f: FirstSig): string;                    // whether the buffered token starts an alternative (predictive)
   accept(i: number): string;                     // the statement returning alternative i's match
   open(clean: boolean): string;                  // PREDICTIVE / SINGLE: the checkpoint at entry (clean: RdRule.clean, only what accept reads)
   peekOrFail: string;                            // PREDICTIVE: buffer the next token; none: no match
@@ -3016,7 +3043,7 @@ export type PickFnLowering = {
 };
 // The steps `cond` of an arm, in its target-context accumulator when it is a container (ArmForm 'acc').
 function accCond(f: ArmForm | undefined, cond: string, S: StepLowering): string {
-  return f?.k === 'acc' ? need(S.accRun, 'accRun')(cond, f) : cond;
+  return f?.k === 'acc' && S.builds ? S.accRun(cond, f) : cond;
 }
 // ── The demand form of a target context (DemandIR), what every printer prints of it ──
 // A twin's body: its container arm's steps in the arm's accumulator (the building form's lowering:
@@ -3178,22 +3205,18 @@ export function candMemoSites(ir: Pick<ParserIR, 'rules'>): { n: number; of: Map
   CAND_MEMO.set(ir.rules, out);
   return out;
 }
-function needLongest(S: StepLowering): NonNullable<StepLowering['longest']> {
-  if (S.longest === undefined) throw new Error('portable: this target form does not print a shared prefix\'s longest match (StepLowering.longest)');
-  return S.longest;
-}
 // A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one).
 function shareCond(g: AltShare, S: StepLowering): string {
   const I = S.inner();
-  const longest = S.inPlace('alt', needLongest(I)(g.rests.map((b) => conjOf(b, I))));
-  const tail = g.mk === null ? longest : S.inPlace('ctx', needMk(S.mk)([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
+  const longest = S.inPlace('alt', I.longest(g.rests.map((b) => conjOf(b, I))));
+  const tail = g.mk === null ? longest : S.inPlace('ctx', S.mk([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
   return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');
 }
 function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites | null): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
   if (r.predictive) {
-    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(L.first(r.altFirst[i] ?? null), `{ ${L.ifThen(condAt(i, steps), L.accept(i))} }`)}`;
+    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${L.ifThen(condAt(i, steps), L.accept(i))} }`)}`;
     return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
   if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];

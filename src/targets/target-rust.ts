@@ -14,9 +14,9 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { candMemoSites, type CandMemoSites, hasSlashSkips, slashReaders, slashDemands, nudTakesBp, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, hasSlashSkips, slashReaders, slashDemands, nudTakesBp, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, FORM_SKIP, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, FORM_SKIP, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -44,21 +44,12 @@ const tlen = (text: string): number => unitLen(text, UNITS);
 const startByteEq = (posExpr: string, s: string): string =>
   tlen(s) === 1 ? `b[${posExpr}] == ${firstUnit(s, UNITS)}` : `src[${posExpr}..].starts_with(${J(s)})`;
 
-// Boolean expr testing whether the buffered token t starts branch i (FIRST set membership).
-// null FirstSig → 'false' (never matched here; predictive alts have all-non-null FIRSTs).
-const firstCond = (f: FirstSig, t: string, ids: LexIdPlan) => f
-  ? `(${f.lits.map((l) => `${t}.lid == ${lidOf(ids, l)}`).join(' || ') || 'false'} || ${f.toks.map((k) => `${t}.kid == ${kidOf(ids, k)}`).join(' || ') || 'false'})`
-  : 'false';
-// A longest-match candidate's Guard (parser-ir.ts) over the buffered token t, as conditions;
-// keyed: the candidate is reached through its Dispatch key, which already tested the first token.
-const guardCond = (g: Guard, t: string, keyed: boolean, recv = 'self'): string[] =>
-  g === null ? [] : [...(keyed || g.first === null ? [] : [`in_token_set(${g.first.id}, &${t})`]), ...(g.second !== null ? [`${recv}.${rsLib('second_in')}(${g.second.id})`] : []), ...g.lead.map((l) => leadRs(l, t, recv)),
-    ...(g.pairs ?? []).map((x) => `${recv}.${rsLib('pair_in')}(${x.when.id}, &${t}, ${x.second.id})`)];
-// A guard's lead test (parser-ir.ts LeadTest) on the buffered token t.
-const leadRs = (l: LeadTest, t: string, recv: string): string => {
-  const inS = l.ctx ? `(in_token_set(${l.set}, &${t}) || (${recv}.${rsLib('ctx')} & ${l.ctx} != 0 && in_ctx_words(${recv}.ctx, &${t})))` : `in_token_set(${l.set}, &${t})`;
-  return l.is ? inS : `!${inS}`;
-};
+// A longest-match candidate's Guard (parser-ir.ts guardTests) over the buffered token t.
+const guardCond = (g: Guard, t: string, keyed: boolean, recv = 'self'): string[] => guardTests(g, keyed, {
+  inSet: (set) => `in_token_set(${set}, &${t})`, second: (set) => `${recv}.${rsLib('second_in')}(${set})`,
+  ctxWords: (bits) => `(${recv}.${rsLib('ctx')} & ${bits} != 0 && in_ctx_words(${recv}.ctx, &${t}))`,
+  pair: (when, second) => `${recv}.${rsLib('pair_in')}(${when}, &${t}, ${second})`,
+});
 // `if <conds> <body>` as one statement (just the body when there is no condition).
 const ifRs = (conds: string[], body: string) => (conds.length ? `        if ${conds.join(' && ')} ${body}` : `        ${body}`);
 // A candidate list's Dispatch over the buffered token t: arm(i, keyed) is candidate i's statement.
@@ -2045,30 +2036,31 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
   const R = r ? '_r' : '';
   // A full-mark body in recording form: the combinator undoes the builder to its mark when the body
   // fails; the body itself puts the table's length back (the combinators are the plain form's).
+  const formRs = (mk: MarkForm): string => (mk === 'none' ? '_c' : mk === 'leaves' ? '_l' : R);
   const bodyM = (body: string, C: string) => (rec && C === '' ? `{ let tm = p.st.tn; if ${body} { true } else { p.st.tn = tm; false } }` : body);
   const L: StepLowering = {
     inner: () => (recv === 'p' ? L : rsSteps(ids, 'p', r, guards, rec)),
-    shared: (id) => `${recv}.${rsLib(`sub_${id}${rec && SITE_FORMS_RS.shared[id] ? '_s' : R}`)}()`,
-    lit: (s) => (gtCompLit(ids, s) ? `${recv}.${rsLib('match_comp')}(${lidOf(ids, s.value)})` : `${recv}.${rsLib(`match_lit${R}`)}(${lidOf(ids, s.value)})`),
-    tok: (name) => `${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)})`,
+    ids, builds: !r, ...(rec ? { records: SITE_FORMS_RS } : {}), ...(guards ? {} : { noGuards: true as const }),
+    shared: (id, s) => `${recv}.${rsLib(`sub_${id}${s ? '_s' : R}`)}()`,
+    lit: (lid) => `${recv}.${rsLib(`match_lit${R}`)}(${lid})`,
+    comp: (lid) => `${recv}.${rsLib('match_comp')}(${lid})`,
+    tok: (kid) => `${recv}.${rsLib(`match_tok${R}`)}(${kid})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole, lv) => { const c = r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`; return `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${lv ? levelRs(recv, c) : c})`; },
+    template: (hole) => (r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`),
     level: (call) => levelRs(recv, call),
-    rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${rec && SITE_FORMS_RS.rules.has(name) ? 's' : ''}parse_${name})`),
+    rule: (name, s) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${s ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (r ? rsDropRs(recv, `p.${name}_bp(${bp})`, `${recv}.${name}_bp(${bp})`) : `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`),
-    // Declared target contexts (assign-targets.ts): computed only in the building form (a
-    // recognized rd rule computes no form). A container arm's steps run in a fresh accumulator,
+    // Declared target contexts (assign-targets.ts). A container arm's steps run in a fresh accumulator,
     // the enclosing one kept in a local of the frame (no stack: nothing allocated per parse).
-    acc: (call, mask) => (r ? call : `(${call} && ${recv}.acc_k(${mask}))`),
-    accSep: () => (r ? 'true' : `${recv}.${rsLib('acc_s')}()`),
+    acc: (call, mask) => `(${call} && ${recv}.acc_k(${mask}))`,
+    accSep: () => `${recv}.${rsLib('acc_s')}()`,
     // A demand twin's Pratt child (DemandIR): the position before the call, then the call.
-    dfix: (call) => (r ? call : `{ let _m = ${recv}.pos as isize; let _ok = ${call}; ${recv}.dfix(_m, _ok) }`),
-    assignTarget: (mask) => { if (r) throw new Error('rust: an assignTarget() step in a recognized body'); return `(${recv}.form & ${mask}) != 0`; },
-    accRun: (cond, af) => (r ? cond : `{ let _a = ${recv}.acc; ${recv}.acc = ${af.init}; let _r = (${cond}); if _r { ${recv}.acc_out(${af.low}, ${af.last}); } ${recv}.acc = _a; _r }`),
-    armForm: armFormRs,
+    dfix: (call) => `{ let _m = ${recv}.pos as isize; let _ok = ${call}; ${recv}.dfix(_m, _ok) }`,
+    assignTarget: (mask) => `(${recv}.form & ${mask}) != 0`,
+    accRun: (cond, af) => `{ let _a = ${recv}.acc; ${recv}.acc = ${af.init}; let _r = (${cond}); if _r { ${recv}.acc_out(${af.low}, ${af.last}); } ${recv}.acc = _a; _r }`,
     // A body guard (parser-ir.ts annotateSteps): star tests it before each attempt inside an
     // out-of-line loop (`star_in`); opt / sep test it here and make their attempt out of line
     // (`opt_out` / `sep_by_out`). Both are `#[inline(never)]` and generic over the body, so each site
@@ -2083,27 +2075,17 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     // attempts that cannot match, so leaving it out is sound.
     // A clean body (Step.clean) is attempted without a mark: the `_c` forms (no state to undo, so
     // star / opt have one form for building and recognizing). A body that fails with leaves only
-    // (MarkForm 'leaves') takes the `_l` forms when building: the position and the scratch list,
-    // no builder checkpoint; recognizing, every mark is the position alone already (`_r`).
-    star: (body, g, mk) => {
-      const C = mk === 'none' ? '_c' : mk === 'leaves' && !r ? '_l' : R;
-      return g === null || !guards ? `${recv}.${rsLib(`star${C}`)}(|p| ${bodyM(body, C)})` : `${recv}.${rsLib(`star_in${C}`)}(${g}, |p| ${bodyM(body, C)})`;
-    },
-    opt: (body, g, mk) => {
-      const C = mk === 'none' ? '_c' : mk === 'leaves' && !r ? '_l' : R;
-      return g === null || !guards ? `${recv}.${rsLib(`opt${C}`)}(|p| ${bodyM(body, C)})` : `(!${recv}.${rsLib('ahead')}(${g}, true) || ${recv}.${rsLib(`opt_out${C}`)}(|p| ${bodyM(body, C)}))`;
-    },
-    sep: (elem, delim, g, mk) => {
-      const C = mk === 'none' ? `_c${R}` : mk === 'leaves' && !r ? '_l' : R;
-      return g === null || !guards ? `${recv}.${rsLib(`sep_by${C}`)}(|p| ${bodyM(elem, C)}, ${sepDelimLid(ids, delim)})` : `(!${recv}.${rsLib('ahead')}(${g}, true) || ${recv}.${rsLib(`sep_by_out${C}`)}(|p| ${bodyM(elem, C)}, ${sepDelimLid(ids, delim)}))`;
-    },
-    altlit: (values) => `${recv}.${rsLib(`alt_lit${R}`)}(&[${values.map((v) => lidOf(ids, v)).join(', ')}])`,
-    look: (id, is) => `${is ? '' : '!'}${recv}.look_${id}()`,
+    // (MarkForm 'leaves') takes the `_l` forms: the position and the scratch list, no builder checkpoint.
+    star: (body, g, mk) => { const C = formRs(mk); return `${recv}.${rsLib(`star${g === null ? '' : '_in'}${C}`)}(${g === null ? '' : `${g}, `}|p| ${bodyM(body, C)})`; },
+    opt: (body, mk, guarded) => { const C = formRs(mk); return `${recv}.${rsLib(`opt${guarded ? '_out' : ''}${C}`)}(|p| ${bodyM(body, C)})`; },
+    sep: (elem, delim, mk, guarded) => { const C = mk === 'none' ? `_c${R}` : formRs(mk); return `${recv}.${rsLib(`sep_by${guarded ? '_out' : ''}${C}`)}(|p| ${bodyM(elem, C)}, ${delim})`; },
+    altlit: (lids) => `${recv}.${rsLib(`alt_lit${R}`)}(&[${lids.join(', ')}])`,
+    look: (id) => `${recv}.look_${id}()`,
     ahead: (set, is) => `${recv}.${rsLib('ahead')}(${set}, ${is})`,
-    aheadCtx: (set, is) => (rsLib('ahead'), rsLib('ctx_word'), is ? `(${recv}.ahead(${set}, true) || ${recv}.ctx_word())` : `(${recv}.ahead(${set}, false) && !${recv}.ctx_word())`),
+    ctxWord: () => `${recv}.${rsLib('ctx_word')}()`,
     sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
     adjacent: () => `${recv}.${rsLib('adjacent')}()`,
-    follow: (x) => `${recv}.${rsLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
+    follow: (open, close, set) => `${recv}.${rsLib('follow')}(${open}, ${close}, ${set})`,
     // (the lookahead's value first: the call borrows the parser too)
     cutAt: (x) => `{ let c = ${x}; ${recv}.${rsLib('cut_at')}(c) }`,
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
@@ -2129,10 +2111,12 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
         : `{ let m = p.${rsLib('mark')}();${rec ? ' let tm = p.st.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${rows}${win} } else { p.reset(m);${rec ? ' p.st.tn = tm;' : ''} } p.back(p0); }`));
       return `let p0 = p.pos;${r ? '' : ` let c = p.scratch.len();${rec ? ' let ct = p.st.tn;' : ''}`} let mut won = false; let mut e = p0; ${tries.join(' ')} if won { p.pos = e; } won`;
     },
-    guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
-    choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? `let _ft = ${recv}.peek(); ` : ''}${t}`).join(' ')}${total ? '' : ' false'}`,
+    tokenIs: (by, id) => `t.${by} == ${id}`,
+    peekChoice: `let _ft = ${recv}.peek(); `,
+    guarded: (test, branch) => `if let Some(t) = _ft { if ${test} ${branch} }`,
+    choice: (tries, total) => `${tries.join(' ')}${total ? '' : ' false'}`,
     // FIRST dispatch; restore pos/scratch/builder on arm half-failure (like a choice).
-    predictive: (arms) => `let t = match ${recv}.peek() { Some(t) => t, None => return false };\n${arms.map((a, i) => `        ${i === 0 ? 'if' : 'else if'} ${firstCond(a.first, 't', ids)} ${a.branch}`).join('\n')}\n        false`,
+    predictive: (arms) => `let t = match ${recv}.peek() { Some(t) => t, None => return false };\n${arms.map((a, i) => `        ${i === 0 ? 'if' : 'else if'} ${a.test} ${a.branch}`).join('\n')}\n        false`,
     // A shape's step (building form): its slot tagged; a marked body's slots preceded by the
     // iteration marker (inserted when the body matched). Inherited context is refused before here.
     ...(SHAPE_RS && !r ? { shaped: (s: Step, body: string) => {
@@ -2206,11 +2190,10 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
 
 // The Rust spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its two forms;
 // a guard reads the token bound by `if let Some(t)` (the buffered token is an Option).
-const rsRuleBase = (ids: LexIdPlan, recv: string) => ({
+const rsRuleBase = (recv: string) => ({
   ind: '        ',
   noTokens: 'self.toks.is_empty()',
   ifThen: (test: string, then: string) => `if ${test} ${then}`,
-  first: (f: FirstSig) => firstCond(f, 't', ids),
   armJoin: '\n',
   peekOpt: `        let _ft = ${recv}.peek();`,
   guard: (g: Guard, keyed: boolean, stmt: string) => {
@@ -2244,7 +2227,7 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
     }
 `;
   return kept + ruleShell(r, ids, {
-    ...rsRuleBase(ids, 'p'),
+    ...rsRuleBase('p'),
     steps: rsSteps(ids, 'p', true),
     pick: null,
     fn: (lines) => `    fn rec_${r.name}${k < 0 ? '' : '_run'}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
@@ -2322,7 +2305,7 @@ const pickRs = (r: RdRule): PickLowering => ({
 // A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
 // the winner of its candidates (-1: none), the live frame entered (the caller leaves it: pk_depth).
 function pickFnRs(r: RdRule, ids: LexIdPlan): string {
-  return pickShell(r, ids, { ...rsRuleBase(ids, 'self'), steps: rsSteps(ids, 'self', true) }, {
+  return pickShell(r, ids, { ...rsRuleBase('self'), steps: rsSteps(ids, 'self', true) }, {
     fn: (lines) => `    fn pick_${r.name}(&mut self) -> i32 {\n${lines.join('\n')}\n    }`,
     open: '        let save = self.pos;\n        let mut best_pos = save; let mut pi: i32 = -1;\n        let _ft = self.peek();',
     live: (alts) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if !live { return -2; }\n        self.pick_in();`,
@@ -2340,7 +2323,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
   const F = rdFormRs(r);
   const sig = `    fn ${rec ? 's' : ''}parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
   return ruleShell(r, ids, {
-    ...rsRuleBase(ids, 'self'),
+    ...rsRuleBase('self'),
     steps: entry ? entryStepsRs(rsSteps(ids, 'self', false, true, !FLAT_RS)) : rsSteps(ids, 'self', false, true, rec),
     fn: (lines) => `${sig}\n${lines.join('\n')}\n    }`,
     accept: (i) => `{ ${rsAcceptRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', F.set(i))} }`,
