@@ -323,9 +323,13 @@ section. monogram ÷ oxc (below 1: monogram takes less time); a cell is the lowe
 - Machines: once: EPYC 9V45, EPYC 9V74, Intel Xeon 6973P-C, Intel Xeon Platinum 8573C; fresh: EPYC 7763 x2, Intel Xeon 6973P-C,
   Intel Xeon 6975P-C; reuse: EPYC 9V74 x2, Intel Xeon Platinum 8573C x2.
 - Against `0cad5f31` in the same jobs the CST build takes 0.92 to 1.04 of the time, the typed build 0.92 to 1.04 except on `checker.ts` in
-  fresh mode: 0.67 to 0.74, at 11% fewer instructions. The rest of that step is not explained by the counts. Until it is, do not
-  read it as a property of the parser: a list that no longer crosses a size at which the allocator behaves differently would look the same,
-  and another file could lose it.
+  fresh mode: 0.67 to 0.74, at 11% fewer instructions. The rest of that step is
+  the allocator's, not the parser's (lane job 51072035590, page faults and `brk` calls): after a parse glibc gives the free top of the heap
+  back to the system when it is larger than twice the largest mapped block freed so far. On `checker.ts` that block is the token buffer, 4,892 KB, so the limit is
+  9,784 KB. `0cad5f31` gave back 9,896 KB after every parse and touched them again (2,828 page faults a parse); one list less at the end of
+  the heap brings today's parser just under the limit (149 faults). It is luck of this length: with the same text cut to 40 lengths, both parsers
+  give the memory back at 39. The two states are 4.2 to 4.8 and 6.3 to 8.4 ns per byte. Every figure in a `fresh` column of this file, monogram's and
+  oxc's, can stand on either side of such a limit; `reuse` figures cannot.
 
 Instructions per parse (`measure-profile` full scope, run 51070651473), monogram ÷ oxc:
 

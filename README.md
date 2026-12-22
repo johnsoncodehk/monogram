@@ -336,6 +336,10 @@ of 3 or more cloud machines.
   timed file. Building the typed AST it is level or slightly ahead on three files and 17% to 24% behind on `gen-textmate.ts`,
   which is mostly strings and object literals. Monogram stands less well in this column than in the last one because it
   touches more new memory than oxc does. The start of the process itself is not in the figure.
+- **The middle column depends on the exact size of the file.** With new buffers for each parse, the system's allocator either keeps the freed
+  memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls just on the
+  good side: cut to 40 other lengths, it was on the bad side at 39 of them. So do not expect 0.58 to 0.71 from another file.
+  With kept buffers the effect is gone.
 - The typed AST does not cover the whole language yet; the percentage is the part of the file it was measured on. In up to 3%
   of a file's statements it builds a node that differs from the TypeScript compiler's: a qualified or generic type name, a modifier, an `extends` list
   ([what is missing](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast)).
