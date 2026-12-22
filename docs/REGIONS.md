@@ -268,6 +268,7 @@ two behaviours on a toy where they differ (an element right after a value).
   parameter with a type (`certain`), or no closer at all and a first parameter (`unclosed`), is
   taken for a signature, and the text is lexed as code; a close tag before the `)`, or anything else after it,
   is text. The three tokens `<`, `Name`, `>` are the same in both readings, so nothing is lexed twice.
+  In a hole of a tag's type arguments (`` <a<`${<T>() => T}`>> ``) no element opens: types hold none.
   A wrong guess is repaired by the parser as a wrongly guessed slash is (`src/ir/trail.algo.ts`): after a
   type-parameter list it demands code where text follows (step `recode`), after an element's start tag it
   demands text where a `(` follows (step `retag`). Such a demand lexes the text again from there, and a
@@ -275,8 +276,8 @@ two behaviours on a toy where they differ (an element right after a value).
   parameter and goes on with a comma or a `;` (`<li>(a: b), c</li>`), a signature with neither types nor a
   result (`interface I { <T>(x); }`), or a list that neither the pattern nor the guess knows (`<const T>(x: T) => T`
   in a type, a comment before the `,` or the `extends`).
-  In an expression `<T>(x: T) => x` stays an error and `<T extends U>…` is never an element, as in tsc: those
-  are rules of the grammar (`loneName`, `listHead` in `jsx.ts`), which hold whatever the lexer guessed.
+  In an expression `<T>(x: T) => x` stays an error, as in tsc: that is a rule of the grammar (`noLoneName` in
+  `jsx.ts`), and an arrow function's arms stand before the element's, as tsc tries them.
 
 ## Directives
 

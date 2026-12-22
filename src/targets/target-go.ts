@@ -1083,7 +1083,7 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
     : `\t\tif ${opensTag} && operandStarts() {
 \t\t\top, re := ${shared.elementFn('opens')}(src, pos)
 \t\t\tif re > es[esLook] { es[esLook] = re }
-\t\t\tif op == 1${sig ? ' && rxLc(lg, pos, true)' : ''} {
+\t\t\tif op == 1${sig ? ' && es[esAngle] == 0 && rxLc(lg, pos, true)' : ''} {
 ${enter}\t\t\t}
 \t\t}
 `;

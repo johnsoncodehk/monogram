@@ -108,6 +108,8 @@ const validTsx: string[] = [
   `<p>{x << <a>b</a>}</p>;`,
   `x << / /> y;`,
   `f<<T>(x: T) => T>(y);`,
+  // a list in a tag's own type arguments, in a hole of a template literal type
+  'x = <C<`a${<T>(x: T) => T}`> b="c" />;',
   // comments in a type-parameter list and after it
   `const f = <T /* c */,>(x: T) => x;`,
   `type F = <T /* c */>/* d */(x: T) => T;`,

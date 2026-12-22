@@ -1119,8 +1119,9 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (el) {
     // an element entered from code, outside a tag: every tagOpen (the grammar uses it only to
     // open tags), or else one where an operand may start (the regex-literal position) unless it
-    // begins a type-parameter list
-    emit(`    if (${startsWithExpr('source', 'pos', el.tagOpen, 'cc')}${el.tagStart !== undefined ? ` && lxTagStart(source, pos + ${el.tagOpen.length})` : ''} && (templateStack.length === 0 || (templateStack[templateStack.length - 1] & 3) !== 2)${enterAlways ? '' : ' && lxOperandStarts() && lxOpensElement(pos)'}) {`);
+    // begins a type-parameter list. None opens in a hole of a tag's type arguments (`<a<`${<T>() => T}`>>`): types
+    // hold no element, and one would lose the arguments' depth
+    emit(`    if (${startsWithExpr('source', 'pos', el.tagOpen, 'cc')}${el.tagStart !== undefined ? ` && lxTagStart(source, pos + ${el.tagOpen.length})` : ''} && (templateStack.length === 0 || (templateStack[templateStack.length - 1] & 3) !== 2)${enterAlways ? '' : ` && ${el.typeParameters?.signature ? 'tagAngle === 0 && ' : ''}lxOperandStarts() && lxOpensElement(pos)`}) {`);
     emit(`      templateStack.push(6);`);
     if (el.rawText?.length) emit(`      lxTagAt[templateStack.length - 1] = tokN;`);
     emit(`      tkPush(K_PUNCT, ${puT(el.tagOpen)}, pos, pos + ${el.tagOpen.length});`);

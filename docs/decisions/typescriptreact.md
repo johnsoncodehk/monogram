@@ -193,34 +193,34 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 ### Expr
 
 - Expr NUD (36 NUD arms):
-  - `!`, `+`, `++`, `-`, `--`, `delete`, `typeof`, `void` and 1 more: one token: committed to prefixOp (#11) (takes a mark: its operand can fail after the operator)
-  - `(`: two tokens: committed to paren (#23), unless arrow (#19) admits the token (then the frame) (takes a mark: it can fail after `'('`)
-  - `<`: two tokens: committed to jSXElement (#0), unless arrow (#19) admits the token (then the frame)
-  - `[`: one token: committed to array (#16) (takes a mark: it can fail after `'['`)
-  - `await`: two tokens: committed to prefixOp (#11), unless ident (#6), arrowIdentifier (#21) admit the token (then the frame) (takes a mark: its operand can fail after the operator)
+  - `!`, `+`, `++`, `-`, `--`, `delete`, `typeof`, `void` and 1 more: one token: committed to prefixOp (#10) (takes a mark: its operand can fail after the operator)
+  - `(`: two tokens: committed to paren (#22), unless arrow (#18) admits the token (then the frame) (takes a mark: it can fail after `'('`)
+  - `<`: two tokens: committed to jSXElement (#35), unless arrow (#18) admits the token (then the frame)
+  - `[`: one token: committed to array (#15) (takes a mark: it can fail after `'['`)
+  - `await`: two tokens: committed to prefixOp (#10), unless ident (#5), arrowIdentifier (#20) admit the token (then the frame) (takes a mark: its operand can fail after the operator)
   - `break`, `case`, `catch`, `const`, `continue`, `debugger`, `default`, `do` and 16 more: no candidate, the list fails
-  - `false`: one token: committed to false_ (#2)
-  - `import`: one token: committed to import_ (#24) (takes a mark: it can fail after `'import'`)
-  - `null`: one token: committed to null_ (#3)
-  - `super`: one token: committed to super_ (#5) (takes a mark: it can fail after `'super'`)
-  - `this`: one token: committed to this_ (#4)
-  - `true`: one token: committed to true_ (#1)
-  - `yield`: two tokens: committed to ident (#6), unless arrowIdentifier (#21), yield_ (#22) admit the token (then the frame)
-  - `{`: one token: committed to object (#17) (takes a mark: it can fail after `'{'`)
-  - <Ident>: two tokens: committed to ident (#6), unless arrowIdentifier (#21) admits the token (then the frame)
-  - <HexNumber>: one token: committed to hexNumber (#26)
-  - <OctalNumber>: one token: committed to octalNumber (#27)
-  - <BinaryNumber>: one token: committed to binaryNumber (#28)
-  - <BigInt>: one token: committed to bigInt (#29)
-  - <Number>: one token: committed to number (#7)
-  - <String>: one token: committed to string (#8)
-  - <Template>: one token: committed to template (#9)
+  - `false`: one token: committed to false_ (#1)
+  - `import`: one token: committed to import_ (#23) (takes a mark: it can fail after `'import'`)
+  - `null`: one token: committed to null_ (#2)
+  - `super`: one token: committed to super_ (#4) (takes a mark: it can fail after `'super'`)
+  - `this`: one token: committed to this_ (#3)
+  - `true`: one token: committed to true_ (#0)
+  - `yield`: two tokens: committed to ident (#5), unless arrowIdentifier (#20), yield_ (#21) admit the token (then the frame)
+  - `{`: one token: committed to object (#16) (takes a mark: it can fail after `'{'`)
+  - <Ident>: two tokens: committed to ident (#5), unless arrowIdentifier (#20) admits the token (then the frame)
+  - <HexNumber>: one token: committed to hexNumber (#25)
+  - <OctalNumber>: one token: committed to octalNumber (#26)
+  - <BinaryNumber>: one token: committed to binaryNumber (#27)
+  - <BigInt>: one token: committed to bigInt (#28)
+  - <Number>: one token: committed to number (#6)
+  - <String>: one token: committed to string (#7)
+  - <Template>: one token: committed to template (#8)
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - <Regex>: one token: committed to regex (#10)
-  - <PrivateField>: one token: committed to privateField (#25)
-  - up to four tokens (paths): arrow (#19) at `<` only before 'const'|'in'|'out'|'private'|'protected'|'public'|'readonly' / Ident then (','|'='|'extends' / '>' then '(') / '>' then '('
-  - two tokens (SECOND): jSXElement (#0) only before '>'|Ident; asyncArrow (#18) only before '('|'<'; arrow (#19) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#20) only before Ident; arrowIdentifier (#21) only before '=>'
-  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over jSXElement (#0), ident (#6), template (#9), prefixOp (#11), newDotTarget (#12), construct (#13) and 14 more
+  - <Regex>: one token: committed to regex (#9)
+  - <PrivateField>: one token: committed to privateField (#24)
+  - up to four tokens (paths): arrow (#18) at `<` only before 'const'|'in'|'out'|'private'|'protected'|'public'|'readonly' / Ident then (','|'='|'extends' / '>' then '(') / '>' then '('
+  - two tokens (SECOND): asyncArrow (#17) only before '('|'<'; arrow (#18) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#19) only before Ident; arrowIdentifier (#20) only before '=>'; jSXElement (#35) only before '>'|Ident
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), new_ (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
   - `<`: by attempt, in order: led_lt, led_lt2 then the binary operator (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(alt(SpreadElement \| Expr), ',')`)

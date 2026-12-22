@@ -369,7 +369,7 @@ ${nameAt}${rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_m
     : !el.head ? `    if (${opensTag} && operandStarts()) {\n${enter}    }\n`
     : `    if (${opensTag} && operandStarts()) {
       ${tsTake(['op', 're'], shared.elementFn('opens'), 'src, pos')} if (re > laEnd) laEnd = re;
-      if (op === 1${sig ? ' && rxAt(pos, true)' : ''}) {
+      if (op === 1${sig ? ' && tagAngle === 0 && rxAt(pos, true)' : ''}) {
 ${enter}      }
     }
 `;

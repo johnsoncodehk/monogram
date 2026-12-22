@@ -234,7 +234,6 @@ module.exports = grammar({
       prec.right(27, seq(field('operator', choice("!", "~", "+", "-", "typeof", "void", "delete", "await")), $.expr)),
       prec.right(29, seq(field('operator', choice("++", "--")), $.expr)),
       prec.left(32, seq($.expr, $._same_line_3, field('operator', choice("++", "--")))),
-      $.jsxelement,
       "true",
       "false",
       "null",
@@ -281,7 +280,8 @@ module.exports = grammar({
       seq("async", $._same_line_4, "function", optional(field('name', reserved("reserved_1", $.ident))), optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), $.block),
       seq("async", $._same_line_4, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), $.block),
       seq(optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")), optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")))))), "class", field('name', reserved("reserved_1", $.ident)), optional($.type_params), repeat(choice(seq("extends", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))), seq("implements", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))))), "{", repeat($.class_member), "}"),
-      seq(optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")), optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")))))), "class", optional($.type_params), repeat(choice(seq("extends", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))), seq("implements", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))))), "{", repeat($.class_member), "}")
+      seq(optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")), optional(seq(repeat1($.decorator_expr), repeat(choice(choice(choice("static", seq(choice("abstract", "accessor", "async", "declare", "in", "out", "override", "private", "protected", "public", "readonly"), $._same_line_4))), "default", "export")))))), "class", optional($.type_params), repeat(choice(seq("extends", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))), seq("implements", optional(seq(choice($.class_heritage), repeat(seq(",", choice($.class_heritage))), optional(",")))))), "{", repeat($.class_member), "}"),
+      $.jsxelement
     ),
 
     expression: $ => seq($.expr, repeat(seq(",", $.expr))),

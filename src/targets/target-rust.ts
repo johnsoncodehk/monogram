@@ -1278,7 +1278,7 @@ ${methods}}
     : `        if ${opensTag} && st.operand_starts() {
             let (op, re) = ${shared.elementFn('opens')}(src, pos as isize);
             if re > st.la_end { st.la_end = re; }
-            if op == 1${sig ? ' && rx_lc(&tr, pos, true)' : ''} {
+            if op == 1${sig ? ' && st.tag_angle == 0 && rx_lc(&tr, pos, true)' : ''} {
 ${enter}            }
         }
 `;

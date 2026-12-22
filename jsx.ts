@@ -14,7 +14,7 @@
 // they are merged into.
 //
 // The dialect is exactly the JSX delta JavaScript/TypeScript-to-JSX needs:
-//   1. Prepend a `JSXElement` alternative to `Expr` (a NUD: a leading `<` at
+//   1. Append a `JSXElement` alternative to `Expr` (a NUD: a leading `<` at
 //      expression-start is JSX — comparison `<` and generic-call `f<T>` are LEDs that
 //      need a left operand, so they never fire at expression-start).
 //   2. Drop the `<T>expr` prefix cast from `Expr` (forbidden in .tsx/.jsx — the leading
@@ -179,13 +179,6 @@ const isLiteral = (e: RuleExpr, v: string): boolean => e.type === 'literal' && e
 const loneName: RuleExpr = { type: 'not', body: { type: 'seq', items: [
   { type: 'literal', value: '<' }, { type: 'quantifier', kind: '?', body: { type: 'literal', value: 'const' } }, { type: 'ref', name: 'Ident' }, { type: 'literal', value: '>' },
 ] } };
-// `not('<' const? Name extends)` before the element an expression begins with, where no `=`, `>` or `/>` follows the
-// `extends`: the other half of isArrowFunctionInJsx. (With `,` or `=` after the name no element matches. In an
-// element's children and as an attribute's value tsc asks nothing: `<p><a extends b /></p>` is one.)
-const listHead: RuleExpr = { type: 'not', body: { type: 'seq', items: [
-  { type: 'literal', value: '<' }, { type: 'quantifier', kind: '?', body: { type: 'literal', value: 'const' } }, { type: 'ref', name: 'Ident' }, { type: 'literal', value: 'extends' },
-  { type: 'not', body: { type: 'alt', items: [{ type: 'literal', value: '=' }, { type: 'literal', value: '>' }, { type: 'ref', name: 'JSXSelfClose' }] } },
-] } };
 function noLoneName(e: RuleExpr): RuleExpr {
   if (e.type === 'group') return { ...e, body: noLoneName(e.body), ...(e.cut ? { cut: noLoneName(e.cut) } : {}) };   // (cut: the arm up to its commit point)
   if (e.type !== 'seq' || !e.items.some(it => isLiteral(it, '=>'))) return e;
@@ -203,7 +196,8 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
   const hasTypes = base.rules.some(r => r.name === 'Type');
   const jsx = buildJsxDecls(hasTypes, opts.spreadOperand);
 
-  // Patch Expr: prepend JSXElement, drop the literal-`<`-first cast alternative; under JSX an arrow's
+  // Patch Expr: drop the literal-`<`-first cast alternative, append JSXElement (after the arrow functions, as tsc
+  // tries them: where the lexer took `</* c */T extends U>` for a tag, the list's reader has demanded code by then); under JSX an arrow's
   // `<T>` alone is no type-parameter list (tsc's isArrowFunctionInJsx: a `,`, `=` or `extends` follows
   // the first name), so `<T>(x) => x` is an element.
   const patched: RuleDecl[] = base.rules.map(r => {
@@ -211,7 +205,7 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
     const alts = r.body.type === 'alt' ? r.body.items : [r.body];
     const kept = alts.filter(a => !(a.type === 'seq' && isLiteral(a.items[0], '<'))).map(a => (hasTypes ? noLoneName(a) : a));
     const jsxRef: RuleExpr = { type: 'ref', name: 'JSXElement' };
-    return { ...r, body: { type: 'alt', items: [hasTypes ? { type: 'seq', items: [listHead, jsxRef] } : jsxRef, ...kept] } };
+    return { ...r, body: { type: 'alt', items: [...kept, jsxRef] } };
   });
   // The parser uses the LAST rule as the entry point, so splice the JSX rules in
   // BEFORE the base's entry rule rather than after it.
