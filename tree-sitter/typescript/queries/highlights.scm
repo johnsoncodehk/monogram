@@ -16,7 +16,7 @@
 ((ident) @variable.builtin
   (#any-of? @variable.builtin "module" "console" "window" "document" "process" "exports" "global" "globalThis"))
 ((ident) @constant.builtin
-  (#any-of? @constant.builtin "undefined"))
+  (#any-of? @constant.builtin "undefined" "NaN" "Infinity"))
 ((ident) @function.builtin
   (#any-of? @function.builtin "require"))
 

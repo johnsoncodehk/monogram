@@ -14,7 +14,7 @@
 
 ;; Builtin / global / constant identifier names (a position rule below wins).
 ((ident) @constant.builtin
-  (#any-of? @constant.builtin "undefined"))
+  (#any-of? @constant.builtin "undefined" "NaN" "Infinity"))
 ((ident) @variable.builtin
   (#any-of? @variable.builtin "console" "window" "document" "process" "module" "exports" "global" "globalThis"))
 

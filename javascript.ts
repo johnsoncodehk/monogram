@@ -1197,8 +1197,10 @@ export const jsScopes = {
   'constant.language.boolean.true': ['true'],
   'constant.language.boolean.false': ['false'],
   'constant.language.null': ['null', 'undefined'],
+  'constant.language.numeric': ['NaN', 'Infinity'],
   'variable.language.this': ['this'],
   'variable.language.super': ['super'],
+  'variable.language.arguments': ['arguments'],
   'support.class': ['Promise', 'Array', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp', 'Date', 'Object', 'Function', 'Symbol'],
   'support.variable': ['console', 'window', 'document', 'process', 'module', 'exports', 'global', 'globalThis'],
   'support.variable.property': ['.length', '.prototype', '.constructor'],
@@ -1227,7 +1229,8 @@ export const jsScopes = {
 // ALREADY name a real Monogram key (`expression`, `template`) are omitted (gen-textmate never clobbers an
 // existing key). Deliberately NOT mapped: `null-literal`/`undefined-literal` (Monogram folds
 // `null`+`undefined` into ONE `constant.language.null` key — official splits them, so neither is a
-// clean 1:1) and `numericConstant-literal` (NaN/Infinity — Monogram has no such key).
+// clean 1:1) and `numericConstant-literal` (NaN/Infinity: one scope
+// here, two there).
 export const jsBaseCanonical: Record<string, string | string[]> = {
   // 1:1 — RENAME the structural key (and every reference) to the official name.
   type: 'type-inner',
