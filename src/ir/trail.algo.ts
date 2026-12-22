@@ -145,12 +145,13 @@ export function recodeAt(open: lid, close: lid): void {
   if (lgSig(toks[pos].off) === 0) return;
   let k: idx = pos - 1;
   let n: int = 1;
-  while (n > 0) {
+  // (a list that recovery repaired may hold a tagClose too many: then no tagOpen may be left to find)
+  while (n > 0 && k > 0) {
     k = k - 1;
     if (toks[k].lid === close) n = n + 1;
     if (toks[k].lid === open) n = n - 1;
   }
-  demandAt(toks[k].off, 0);
+  if (n === 0) demandAt(toks[k].off, 0);
 }
 // @rare @method
 export function demandAt(o: int, form: int): void {

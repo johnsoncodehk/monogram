@@ -409,7 +409,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   litTable(`LX_PFXV`, regexCtx?.postfixAfterValueTexts ?? []);
   litTable(`LX_EXPRKW`, regexCtx?.regexAfterTexts ?? []);
   litTable(`LX_DIVT`, regexCtx?.divisionAfterTexts ?? []);
-  typeTable(`LX_DIVK`, [...(regexCtx?.divisionAfterTypes ?? []), '$templateTail']);
+  typeTable(`LX_DIVK`, [...(regexCtx?.divisionAfterTypes ?? []), ...spec.tokens.filter(t => t.flags.includes('regex')).map(t => t.name), '$templateTail']);
   litTable(`LX_PARENKW`, regexCtx?.regexAfterParenKeywords ?? []);
   litTable(`LX_MEMBER`, regexCtx?.memberAccessTexts ?? []);
   if (indent) typeTable(`LX_STRUCT`, structTokenNames);

@@ -2085,8 +2085,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     regexCtx = {
       regexToken: rxTok.name,
       identToken: grammar.tokens.find((t) => t.identifier)?.name ?? '',
-      // A template's tail ends a value as its NoSubstitution form does (the interpreter's LX_DIVK).
-      divisionTypes: [...(rxCfg.divisionAfterTypes ?? []), ...(grammar.tokens.some((t) => t.template) ? ['$templateTail'] : [])],
+      // A template's tail ends a value as its NoSubstitution form does, and a regex literal is one (the
+      // interpreter's LX_DIVK): in TSX the `<` of `/b/<c && d>e` opens no element.
+      divisionTypes: [...(rxCfg.divisionAfterTypes ?? []), rxTok.name, ...(grammar.tokens.some((t) => t.template) ? ['$templateTail'] : [])],
       divisionTexts: [...(rxCfg.divisionAfterTexts ?? [])],
       regexTexts: [...(rxCfg.regexAfterTexts ?? [])],
       parenHeadKw: [...(rxCfg.regexAfterParenKeywords ?? [])],

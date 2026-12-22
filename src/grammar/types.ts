@@ -125,7 +125,7 @@ export interface TemplateDelimiters {
 
 /** When the regex token's `/` is a division operator instead of a regex literal. */
 export interface RegexContext {
-  divisionAfterTypes: string[]; // token TYPE names after which `/` is division (value-producing tokens)
+  divisionAfterTypes: string[]; // token TYPE names after which `/` is division (value-producing tokens; the parsers count the regex token itself without being told)
   divisionAfterTexts: string[]; // token TEXTs after which `/` is division (e.g. ')', 'this', 'true')
   regexAfterTexts: string[];    // keyword TEXTs that (re)enter expression position → `/` is a regex
   // keyword TEXTs that, when they head a parenthesized group `kw ( … )`, make the

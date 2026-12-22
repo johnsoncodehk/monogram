@@ -108,6 +108,8 @@ const validTsx: string[] = [
   `<p>{x << <a>b</a>}</p>;`,
   `x << / /> y;`,
   `f<<T>(x: T) => T>(y);`,
+  // a regex literal is a value: the `<` behind it compares
+  'x = /b/<c && d>e;',
   // a list in a tag's own type arguments, in a hole of a template literal type
   'x = <C<`a${<T>(x: T) => T}`> b="c" />;',
   // comments in a type-parameter list and after it

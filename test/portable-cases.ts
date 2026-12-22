@@ -1635,7 +1635,7 @@ export const CASES: Case[] = [
       // `<<` is two `<`: the second opens no element, the operand after it may
       'x << <a/>;', 'x << / /> y;', '<p>{x << <a>b</a>}</p>;',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top
-      'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;', 'x = <C<`a${<T>(x: T) => T}`> b />;', 'x = <C<`${new <T>(x: T) => T}b`> >t</C>;',
+      'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;', 'x = /b/<c && d>e;', 'type F = A<<T>(x = /b/<c) => d>;', 'x = <C<`a${<T>(x: T) => T}`> b />;', 'x = <C<`${new <T>(x: T) => T}b`> >t</C>;',
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
       'f = <T,>(x: T) => x;', 'f = <T extends U>(x: T) => x;',
       "x = <b>(it's)</b>;", 'x = <b>(x) y</b>;', 'type F = <T>(x: T) => T;', 'x = <List<string>>t</List>;',
@@ -1663,6 +1663,8 @@ export const CASES: Case[] = [
     reject: [
       // a type-parameter list of one bare name begins no arrow function in a .tsx file (write `<T,>`), as in tsc
       'f = <T>(x: T) => x;', 'f = <T>(x): T => x;', 'x = <T>(x: <U>() => U) => x;',
+      // recovery takes the list `<in>b>` with one `>` more than `<`: the search for its `<` ends at the start of the text
+      'interface I{<:<>a=<></>):<in>b>(o',
       ...JSX_NAMES.reject,
       // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
       '(a)\n{}', 'x = (a, b)\n{ a; }', '<T,>(a)\n{}', 'async (a)\n{}', 'x = async <T,>(a)\n{}',
@@ -1676,6 +1678,8 @@ export const CASES: Case[] = [
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: JS_GOALS,
     accept: [
+      // a regex literal is a value: the `<` behind it compares
+      'x = /b/<c && d>e;',
       ...JSX_NAMES.accept,
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
       "x = <b>(it's)</b>;", 'x = <a>{ {} }</a>;', 'if (a) <a/>; else <b></b>', 'x = (<a/>) / 2;', 'x = <a/> / 2 / 3;',
