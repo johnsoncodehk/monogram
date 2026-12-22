@@ -54,6 +54,13 @@ const params = (scope: string, lines: string[], names: string[]): Case[] => [{ l
   checks: names.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: 'variable.parameter', absent: not === '!' }; }) }];
 
 const cases: Case[] = [
+  // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
+  ...['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'].flatMap((scope): Case[] => [
+    { label: `${scope}: \`functionName\` is one name`, scope, lines: ['const x = [functionName, functions.length];'],
+      checks: [{ line: 0, text: 'functionName', scope: 'variable.' }, { line: 0, text: 'functions', scope: 'variable.' }, { line: 0, text: 'length', scope: 'meta.function.', absent: true }] },
+    { label: `${scope}: \`function*g\` declares g`, scope, lines: ['function*g() {}'],
+      checks: [{ line: 0, text: 'function', scope: 'storage.type.function' }, { line: 0, text: 'g', scope: 'entity.name.function' }] },
+  ]),
   // ── #2: a regex after a PREFIX `!` (`= !/re/`, `return !/re/`, `&& !/re/`, `! /re/`).
   // PR #13 emitted `s*` instead of `\s*` (a lone `\s` in a JS template literal collapses to
   // `s`), so the `(` of these forms lost regex highlighting whenever whitespace preceded `!`.

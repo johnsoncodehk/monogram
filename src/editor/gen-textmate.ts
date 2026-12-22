@@ -5279,13 +5279,14 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       }
 
       // Build begin regex: keyword [midLiterals?] name
-      // e.g., function* → \\b(function)\\s*(\\*)?\\s*(identPattern)
+      // e.g., function* → \\b(function)(?:\\s*(\\*)\\s*|\\s+)(identPattern)
       let beginRegex: string;
       const captures: Record<string, { name: string }> = {};
       let nameCapIdx: number;
       if (decl.midLiterals.length > 0) {
         const midAlt = decl.midLiterals.map(escapeRegex).join('|');
-        beginRegex = `\\b(${escapeRegex(decl.keyword)})\\s*(${midAlt})?\\s*(${identPattern})`;
+        // a literal or white space parts the keyword from the name: `functionName` is one name
+        beginRegex = `\\b(${escapeRegex(decl.keyword)})(?:\\s*(${midAlt})\\s*|\\s+)(${identPattern})`;
         captures['1'] = { name: `${decl.keywordScope}.${langName}` };
         // capture 2 = mid literal (e.g., * for generator functions)
         if (decl.midLiterals.length === 1) {
