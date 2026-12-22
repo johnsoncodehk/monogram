@@ -2103,15 +2103,94 @@
         }
       ]
     },
+    "branch-brackets": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.round.js"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.round.js"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.square.js"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.square.js"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.curly.js"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.curly.js"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
     "ternary-expression": {
       "name": "meta.ternary-expression.js",
-      "begin": "(\\?)(?![:.?])",
+      "begin": "(\\?)(?![:.?]|\\s*[,;)\\]}])",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.ternary.js"
         }
       },
-      "end": "(:)",
+      "end": "(:)|(?=[,;)\\]}])",
       "endCaptures": {
         "1": {
           "name": "keyword.operator.ternary.js"
@@ -2120,6 +2199,12 @@
       "patterns": [
         {
           "include": "#ternary-expression"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#branch-brackets"
         },
         {
           "include": "$self"

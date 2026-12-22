@@ -343,6 +343,24 @@ const cases: Case[] = [
   ] as [string, string[]][]).map(([label, lines]) => ({
     label: `${scope}: ${label} is a type to its end`, scope, lines, checks: [{ line: lines.map(l => /\bT\b/.test(l)).lastIndexOf(true), text: 'T', scope: 'entity.name.type' }],
   }))),
+
+  // ── The branch of a conditional before its `:` ends, unfinished, at what it cannot hold at its own level (`,` `;` or a
+  // closing bracket), and every bracket in it is a region: the `:` of an object is not the conditional's.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => ([
+    ['a `?` with no branch', ['f((a)?, b);', 'g({ a: 1 });'], 1, 'a', 'meta.ternary-expression', true],
+    ['a branch with no `:`', ['f(a ? b, c);', 'g({ a: 1 });'], 1, 'a', 'meta.ternary-expression', true],
+    ['an object in the branch', ['a = b ? { c: 1 } : d;'], 0, 'd', 'meta.ternary-expression', true],
+    ['an object in the branch', ['a = b ? { c: 1 } : d;'], 0, 'c', 'meta.ternary-expression', false],
+    ['a call in the branch', ['a = b ?', '  c(1, 2) :', '  d;'], 1, ':', 'keyword.operator.ternary', false],
+    ['arrow parameters in the branch', ['a = b ? (c, d) => 1 : e;'], 0, 'c', 'variable.parameter', false],
+  ] as [string, string[], number, string, string, boolean][]).map(([label, lines, line, text, what, absent]) => ({
+    label: `${scope}: ${label}`, scope, lines, checks: [{ line, text, scope: what, absent }],
+  }))),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    { label: `${scope}: a cast in the branch of a conditional ends at its \`:\``, scope, lines: ['a = b ? c as D : e;'],
+      checks: [{ line: 0, text: ':', scope: 'keyword.operator.ternary' }, { line: 0, text: 'e', scope: 'variable.other' }] },
+    { label: `${scope}: a cast ends at an operator that is no type's`, scope, lines: ['a = b as C ?? d;'], checks: [{ line: 0, text: 'd', scope: 'variable.other' }] },
+  ]),
 ];
 
 let passed = 0;

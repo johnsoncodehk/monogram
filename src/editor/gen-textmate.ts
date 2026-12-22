@@ -6118,19 +6118,37 @@ function finishedRules(of: Grammar): TmGrammar {
       }
     }
     const ternaryExcludeStr = [...ternaryExclude].map(escapeForCharClass).join('');
+    // At its own level the branch before the `:` holds no `,` `;` or closing bracket, so the region
+    // ends at one, and a `?` right before one is no conditional's (`[(A | B)?, C]`). Its own level is
+    // seen only if every bracket in it is a region: the `,` of `f(a, b)` and the `:` of `{ a: b }`
+    // are inside theirs. (Arrow parameters keep their own region, which begins at the same `(`.)
+    const brackets = ([['(', ')'], ['[', ']'], ['{', '}']] as const).filter(([o, c]) => allLiterals.has(o) && allLiterals.has(c));
+    const foreign = [',', ';', ...brackets.map(([, c]) => c)].filter(l => allLiterals.has(l)).map(escapeForCharClass).join('');
+    const branchPatterns = [
+      ...(repository['arrow-function-params'] ? [{ include: '#arrow-function-params' }] : []),
+      ...brackets.length ? [{ include: '#branch-brackets' }] : [],
+      { include: '$self' },
+    ];
+    if (brackets.length) repository['branch-brackets'] = {
+      patterns: brackets.map(([open, close]) => ({
+        begin: escapeRegex(open), end: escapeRegex(close),
+        ...(getScope(scopeOverrides, open) ? { beginCaptures: { '0': { name: `${getScope(scopeOverrides, open)}.${langName}` } }, endCaptures: { '0': { name: `${getScope(scopeOverrides, close) ?? getScope(scopeOverrides, open)}.${langName}` } } } : {}),
+        patterns: branchPatterns,
+      })),
+    };
     repository['ternary-expression'] = {
       name: `meta.ternary-expression.${langName}`,
-      begin: `(\\?)(?![${ternaryExcludeStr}])`,
+      begin: `(\\?)(?![${ternaryExcludeStr}]${foreign ? `|\\s*[${foreign}]` : ''})`,
       beginCaptures: {
         '1': { name: `keyword.operator.ternary.${langName}` },
       },
-      end: '(:)',
+      end: `(:)${foreign ? `|(?=[${foreign}])` : ''}`,
       endCaptures: {
         '1': { name: `keyword.operator.ternary.${langName}` },
       },
       patterns: [
         { include: '#ternary-expression' },
-        { include: '$self' },
+        ...branchPatterns,
       ],
     };
     topPatterns.push({ include: '#ternary-expression' });
@@ -6176,6 +6194,12 @@ function finishedRules(of: Grammar): TmGrammar {
       const eq = chars.includes('=') && typeLiterals.has('=>') && !closes('=>');
       const parts = [`[${chars.filter(ch => !eq || ch !== '=').map(escapeForCharClass).join('')}]`, ...eq ? ['=(?!>)'] : []];
       if (terminatorAlt) parts.push(`\\b(?:${terminatorAlt})\\b`);
+      // The operators that may follow the type there and are none of its own (`x as T ?? y`, the `:` of
+      // `a ? b as T : c`). One a type may begin with (`-1`) stays in the region: only its place tells.
+      const { starts } = facts.typeBody!, conflicts = new Map(sites.flatMap(c => c.conflicts.map(x => [x.literal, x.reads] as const)));
+      const operators = [...new Set(sites.flatMap(c => c.closers))].filter(l => !isKeywordLiteral(l) && !typeKwEndChars.has(l[0])
+        && (conflicts.has(l) ? conflicts.get(l) === 'closer' : !starts.includes(l)) && !facts.commentOpeners.some(o => o.startsWith(l)));
+      parts.push(...operators.filter(l => !operators.some(m => m !== l && l.startsWith(m))).map(escapeRegex));
       return `(?=${parts.join('|')})`;
     };
 

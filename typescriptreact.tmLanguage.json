@@ -2887,15 +2887,94 @@
       ],
       "begin": "(\\()"
     },
+    "branch-brackets": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.round.tsx"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.round.tsx"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.square.tsx"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.square.tsx"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.bracket.curly.tsx"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.bracket.curly.tsx"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#branch-brackets"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
     "ternary-expression": {
       "name": "meta.ternary-expression.tsx",
-      "begin": "(\\?)(?![:.?])",
+      "begin": "(\\?)(?![:.?]|\\s*[,;)\\]}])",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.ternary.tsx"
         }
       },
-      "end": "(:)",
+      "end": "(:)|(?=[,;)\\]}])",
       "endCaptures": {
         "1": {
           "name": "keyword.operator.ternary.tsx"
@@ -2904,6 +2983,12 @@
       "patterns": [
         {
           "include": "#ternary-expression"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#branch-brackets"
         },
         {
           "include": "$self"
@@ -2963,7 +3048,7 @@
           "name": "keyword.operator.expression.as.tsx"
         }
       },
-      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2993,7 +3078,7 @@
           "name": "keyword.operator.expression.satisfies.tsx"
         }
       },
-      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
