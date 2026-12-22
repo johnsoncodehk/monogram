@@ -5,13 +5,15 @@ name: measure bench
 # medians and per-round ratios in the job summary. Wall-clock ratios between jobs are not
 # comparable (runner hardware moved one commit's ratio to oxc by 25-40% between two runs); within
 # a job, moves up to 5% without instruction-count support have been code-layout noise. So this
-# never runs on every push: the deterministic measure-profile workflow does. Modes: reuse (one
-# CstBuilder kept / one oxc Allocator reset() before each parse: the like-for-like comparison) and
-# fresh (a new one per parse), each in its own job.
+# never runs on every push: the deterministic measure-profile workflow does. Modes, each in its own
+# job: reuse (one CstBuilder kept / one oxc Allocator reset() before each parse), fresh (a new one per
+# parse, repeated in one process) and once (one parse per process, the first, no warm-up: a command
+# that parses a file and exits). With the typescript grammar the typed AST builds of D and E (Dt, Et)
+# run too, on the part of four inputs their shape covers.
 #
 # - workflow_dispatch: commit, baseline, grammar, mode, rounds.
 # - a pull request labelled `measure-bench`: E = its head, D = its merge base, typescript grammar,
-#   both modes, 9 rounds (remove and re-add the label to measure again).
+#   all modes, 9 rounds (remove and re-add the label to measure again).
 on:
   workflow_dispatch:
     inputs:
@@ -30,8 +32,8 @@ on:
       mode:
         description: 'builder / allocator mode'
         type: choice
-        options: [both, reuse, fresh]
-        default: both
+        options: [all, reuse, fresh, once]
+        default: all
       rounds:
         description: 'alternating rounds'
         default: '9'
@@ -52,14 +54,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [reuse, fresh]
+        mode: [reuse, fresh, once]
     steps:
       - name: Is this mode asked for?
         id: want
         env:
           IN_MODE: ${{ inputs.mode }}
         run: |
-          if [ -z "$IN_MODE" ] || [ "$IN_MODE" = both ] || [ "$IN_MODE" = '${{ matrix.mode }}' ]; then echo "value=true" >> "$GITHUB_OUTPUT"; else echo "value=false" >> "$GITHUB_OUTPUT"; echo "mode ${{ matrix.mode }} not asked for"; fi
+          if [ -z "$IN_MODE" ] || [ "$IN_MODE" = all ] || [ "$IN_MODE" = '${{ matrix.mode }}' ]; then echo "value=true" >> "$GITHUB_OUTPUT"; else echo "value=false" >> "$GITHUB_OUTPUT"; echo "mode ${{ matrix.mode }} not asked for"; fi
 
       - uses: actions/checkout@v5
         if: steps.want.outputs.value == 'true'
@@ -139,6 +141,7 @@ jobs:
             echo
             echo "- D = $(git log -1 --format='`%h` %s' "$D")"
             echo "- E = $(git log -1 --format='`%h` %s' "$E")"
+            echo "- Dt, Et = the typed AST build of D and E, on the covered inputs (*.cov.ts)"
             echo "- C = oxc_parser $(grep -m1 -A1 'name = "oxc_parser"' test/oxc-parse-bench/Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
             echo "- runner: $(lscpu | sed -n 's/^Model name: *//p')"
             echo

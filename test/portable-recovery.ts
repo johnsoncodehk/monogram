@@ -584,6 +584,21 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // whole statement was one `$error` (recovery-family.ts riListOf).
     ['[(x:T, a/b]; b', [[3, 3, "expected ')'"], [3, 3, "expected ']'"], [3, 3, "expected ';'"], [3, 11, "unexpected ':'"]]],
   ],
+  // An end tag of a region entered from code (recovery-family.ts riEndName): a name that is not the start tag's is one
+  // `$error` over the name, and the end tag stays its element's.
+  javascriptreact: [
+    ['x = <a>t</b>;', [[10, 11, "expected '</a>'"]]],
+    ['x = <a.b></a.c>;', [[11, 14, "expected '</a.b>'"]]],
+    ['x = <a><b></c></a>;', [[12, 13, "expected '</b>'"]]],
+    // no name, or no end tag at all: one `$missing`, the text after it kept
+    // (a damaged name is a wrong one)
+    ['x = <a.b></a.>;', [[11, 13, "expected '</a.b>'"]]],
+    // (half typed: one repair, no tie with `<a/> > b`)
+    ['<a></b', [[5, 6, "expected '</a>'"]]],
+    ['x = <a></>;', [[9, 9, "expected '</a>'"]]],
+    ['x = <a></;\nfunction g() {}', [[9, 9, "expected '</a>'"]]],
+    ['x = <a><b></b>', [[14, 14, "expected '</a>'"]]],
+  ],
   // The tag repairs (recovery-family.ts "Repairs scoped by a tag"): each was the whole text one `$error` before them.
   html: [
     // (a) a tag that does not parse is one `$error` in its element's place (its end tag is then stray: (c))
@@ -857,8 +872,9 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
-// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc']);
+// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), and javascriptreact / tagtokdialect
+// (a container whose end tag names no literal of its own: riEndName, with and without slash forms), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'tagtokdialect']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

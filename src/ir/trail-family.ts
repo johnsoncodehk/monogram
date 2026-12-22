@@ -7,19 +7,21 @@
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as TR from './trail.algo.gen.ts';
 
-const trailFns = (empty: boolean, verify: boolean, recode: boolean): Fn[] => [
+const trailFns = (empty: boolean, verify: boolean, total: boolean, recode: boolean): Fn[] => [
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(),
-  TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify ? [TR.lgBefore(), TR.lgMoved()] : []), TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
+  TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
+  ...(total ? [TR.kpCount(), TR.kpSum(), TR.kpOff(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
+  TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
 ];
 export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;
 
 // (the @rare functions that only @rare ones call: Rust needs no attribute on them)
-const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle']);
+const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle', 'lgBefore', 'kpDiff']);
 
 // `only`: the methods it admits (Rust prints rxAt on the lexer's half of the trail, the rest on the parser). `empty`:
 // a candidate's fast test compares the log's length with 0, not with its mark (Rust: the compare then loads no
-// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `recode`: the grammar's
+// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `total`: the parser that recovers, whose re-lexes keep the lists they leave (relexKept). `recode`: the grammar's
 // elements have a type-parameter signature (ElementPlan.signature).
-export function emitTrailFamily(L: Lowering, only?: (name: string) => boolean, empty = false, verify = false, recode = false): string {
-  return printFns(L, trailFns(empty, verify, recode).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);
+export function emitTrailFamily(L: Lowering, only?: (name: string) => boolean, empty = false, verify = false, total = false, recode = false): string {
+  return printFns(L, trailFns(empty, verify, total, recode).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);
 }

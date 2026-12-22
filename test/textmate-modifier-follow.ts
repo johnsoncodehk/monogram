@@ -21,6 +21,9 @@
 // Run with: node test/textmate-modifier-follow.ts
 import { token, rule, defineGrammar, alt, many, opt, not, seq, plus, star, oneOf, range } from '../src/api.ts';
 import { generateTmRules } from '../src/editor/gen-textmate.ts';
+import { highlightFacts } from '../src/editor/highlight-facts.ts';
+import typescript from '../typescript.ts';
+import javascript from '../javascript.ts';
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean) => { if (cond) ok++; else { fail++; console.log('  ✗', label); } };
@@ -58,6 +61,12 @@ for (const w of ['async', 'lazy']) {
   check(`'${w}' (followed by '<' or '(') is a flat modifier match, not one that requires a name after it`, flat(w) && !contextual(w));
 }
 check(`'public' (followed by a member start, past a lookahead and an optional '*') is a contextual modifier`, contextual('public'));
+
+// The shipped grammars that declare such words have contextual ones. Between June and December 2026 TypeScript's had none:
+// a rule change let one more thing follow every modifier, the set went empty and nothing said so.
+for (const [name, grammar] of [['typescript', typescript], ['javascript', javascript]] as const) {
+  check(`${name}: some 'storage.modifier' word is a contextual modifier`, highlightFacts(grammar).contextualAccessibilityModifiers.size > 0);
+}
 
 console.log(fail === 0 ? `\n${ok}/${ok} modifier-follow checks pass` : `\n${fail} FAILED`);
 process.exit(fail === 0 ? 0 : 1);

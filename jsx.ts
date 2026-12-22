@@ -86,6 +86,7 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
   text: 'JSXText', closeTag: 'JSXClose', selfClose: 'JSXSelfClose',
   hole: { open: '{', close: '}' },
   tagTokens: ['JSXString'],
+  tagName: 'JSXTagName',   // an end tag spells its start tag's name (`<a.b></a . b>`)
   name: 'jsx',
   highlight: JSX_HIGHLIGHT,
   ...hasTypes ? { typeParameters: { head: typeParameterHead, signature: { open: '(', close: ')', then: ['=>', ':'], begin: parameterStart, certain: typedParameter, unclosed: altPattern(typedParameter, seq(idStart, star(idCont), ws, ',')) } } } : {},
@@ -129,7 +130,7 @@ function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { ru
   ]);
   const JSXElement = rule(() => [
     ['<', JSXTagName, ...typeArgs, many(JSXAttr), JSXSelfClose],
-    ['<', JSXTagName, ...typeArgs, many(JSXAttr), '>', many(JSXChild), JSXClose, opt(JSXTagName), '>'],
+    ['<', JSXTagName, ...typeArgs, many(JSXAttr), '>', many(JSXChild), JSXClose, JSXTagName, '>'],
     ['<', '>', many(JSXChild), JSXClose, '>'],      // fragment
   ]);
 

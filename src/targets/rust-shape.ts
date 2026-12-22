@@ -18,6 +18,7 @@
 // context attributes and threads; a cooking function without a Rust definition.
 import type { Cx, Fn, R, ShapeLowering } from '../ir/algo-ir.ts';
 import { RS_INLINE, rsIdent } from './target-rust.ts';
+import { DIRECT_EXTERNS } from '../shape/direct-plan.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 import { recordKey, shapeTypes, type FieldType, type KindDecl, type ShapeTypes, type TypeRef } from '../shape/shape-types.ts';
@@ -262,6 +263,11 @@ export const RS_SLOT: Record<string, (a: string[]) => string> = {
   slot_val: ([i]) => `s[${i}].w`, slot_top: () => 's.len()', slot_rec: ([k]) => `self.q[${k} as usize]`, slot_syn: ([k, i]) => `s[${i}].sy[${k} as usize]`,
   slot_arm_name: ([i]) => `(T_STRI | SH_ARM_NAME[s[${i}].arm as usize] as u64)`,
   slot_find: (a) => `slot_find(s, ${a.join(', ')})`, slot_find_last: (a) => `slot_find_last(s, ${a.join(', ')})`,
+  // The list stack's words (direct-plan.ts).
+  ls_val: ([i]) => `self.ls[${i}]`, ls_pos: ([i]) => `(self.ls[${i}] as u32)`, ls_tag: ([i]) => `(self.ls[${i}] as isize)`,
+  ls_list: ([a, b, by]) => (by === '1' ? `self.w_list_in(${a}, ${b})` : `self.w_list_by(${a}, ${b}, ${by})`),
+  ls_copy: ([a, b, by]) => (by === '1' ? `self.ls.extend_from_within(${a}..${b})` : `for i in (${a}..${b}).step_by(${by}) { let w = self.ls[i]; self.ls.push(w); }`),
+  pick_val: ([t, a, b]) => `(if ${t} >= 0 { ${a} } else { ${b} })`, pick_pos: ([t, a, b]) => `(if ${t} >= 0 { ${a} } else { ${b} })`,
   slot_at: (a) => `slot_at(s, ${a.join(', ')})`, named_end: (a) => `named_end(s, ${a.join(', ')})`,
 };
 /** Whether a function the Rust lowering prints is a construct plan (it takes the slots `s`). */
@@ -546,7 +552,17 @@ impl<'s> Ast<'s> {
         self.slab.extend_from_slice(&self.ls[start..]);
         self.ls.truncate(start);
         T_LIST | (s as u64) << 24 | n as u64
-    }
+    }${fns.includes('w_list_in(') ? `
+    /// The list of ls[lo, hi), left on ls.
+    fn w_list_in(&mut self, lo: usize, hi: usize) -> W {
+        let s = self.slab.len();
+        let n = hi - lo;
+        assert!(s + n < 0x100_0000 && n < 0x100_0000, "shape: the list slab exceeds 2^24 words");
+        self.slab.extend_from_slice(&self.ls[lo..hi]);
+        T_LIST | (s as u64) << 24 | n as u64
+    }` : ''}${fns.includes('w_list_by(') ? `
+    /// The list of every by-th word of ls[lo, hi), left on ls.
+    fn w_list_by(&mut self, lo: usize, hi: usize, by: usize) -> W { let s = self.ls.len(); for i in (lo..hi).step_by(by) { let w = self.ls[i]; self.ls.push(w); } self.w_list(s) }` : ''}
     // The plans' engine methods (src/shape/shape-plan.ts EXTERNS) other than the slot reads (RS_SLOT).
     ${RS_INLINE} fn src_text(&self, a: u32, b: u32) -> SrcStr<'s> { SrcStr(&self.src[a as usize..b as usize]) }
     /// The word of the source text s[a, b): its span (w_text without the string in between).
@@ -690,7 +706,7 @@ impl<'s> Ast<'s> {
 export function rsPlanFns(fns: Fn[], ident: (n: string) => string): Fn[] {
   const st = cur(), slotted = fns.filter((f) => { const m = /^(?:construct|syn\d+_)(\d+)$/.exec(f.name); return m === null || st.slotArms.has(Number(m[1])); });
   for (const f of slotted) if (!f.extern) st.planFns.add(ident(f.name));
-  return [...slotted, ...directFns(st)].map((f) => (f.extern ? f : { ...f, reads: false }));
+  return [...slotted, ...DIRECT_EXTERNS, ...directFns(st)].map((f) => (f.extern ? f : { ...f, reads: false }));
 }
-const directFns = (st: RsShape): Fn[] => [...st.directArms].sort((a, b) => a - b).flatMap((id) => { const d = st.plan.direct.get(id)!; return [d.fn, ...(d.elem ? [d.elem.fn] : [])]; });
+const directFns = (st: RsShape): Fn[] => [...st.directArms].sort((a, b) => a - b).flatMap((id) => { const d = st.plan.direct.get(id)!; return [...[...d.ends.values()].flatMap((e) => [e.fn, ...e.syn.flatMap((a) => ('fn' in a ? [a.fn] : []))]), ...[...d.lists.values()].flatMap((l) => (l.elem ? [l.elem.fn] : []))]; });
 export type { Cx, R };

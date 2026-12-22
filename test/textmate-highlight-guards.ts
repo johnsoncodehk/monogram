@@ -49,9 +49,12 @@ for (const scope of Object.keys(grammarFiles)) {
 interface Check { line: number; text: string; scope: string; absent?: boolean; }
 interface Case { label: string; scope: string; lines: string[]; checks: Check[]; }
 
-/** Rows that a name is a parameter (`<line> <text>`) or is none (`!<line> <text>`). */
-const params = (scope: string, lines: string[], names: string[]): Case[] => [{ label: `${scope}: parameters of ${JSON.stringify(lines[0])}`, scope, lines,
-  checks: names.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: 'variable.parameter', absent: not === '!' }; }) }];
+/** Rows that a text has a scope (`<line> <text>`) or has it not (`!<line> <text>`). */
+const drawn = (what: string, wanted: string) => (scope: string, lines: string[], texts: string[]): Case[] => [{ label: `${scope}: ${what} of ${JSON.stringify(lines[0])}`, scope, lines,
+  checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
+const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
+const names = drawn('names', 'variable.other.readwrite');
+const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
   // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
@@ -266,6 +269,40 @@ const cases: Case[] = [
   ...params('source.tsx', ['x = React.memo(', '  ({', '    enabled,', '  }: P) => enabled);'], ['2 enabled']),
   ...params('source.tsx', ['x = (', '  <a b={c}>', '    text, more', '  </a>', ');'], ['!1 c', '!2     text, more']),
 
+  // ── Type arguments of a call: whatever the type rule can hold between `<` and the `>` a `(` or a template follows.
+  // Where the list goes on over lines, the first line decides when it ends at a `<` or in a bracket opened there.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => Object.entries({
+    'const a = z.brand<"s">();': ['brand'], 'const p = new Promise<T | D>((r) => r);': ['Promise', 'T', 'D'], 'x = useState<{ a: string; b: T[] }>(null);': ['useState', 'T'],
+    'x = f<A.B, C[]>(1);': ['f', 'A', 'B', 'C'], 'x = f<typeof a, Map<K, [A, B]>>`x`;': ['', 'K', 'A', 'B'], 'x = g.h<(a: A) => B, C & D>(1);': ['h', 'A', 'B', 'C', 'D'], "x = f<T['a']['b']>({});": ['f', 'T'],
+  }).flatMap(([line, [callee, ...names]]) => [...callee ? callees(scope, [line], [`0 ${callee}`]) : [], ...typeBrackets(scope, [line], ['0 <']), ...names.length ? types(scope, [line], names.map(n => `0 ${n}`)) : []])),
+  ...callees('source.ts', ['y = useState<{', '  a: B;', '}>(null);'], ['0 useState']), ...types('source.ts', ['y = useState<{', '  a: B;', '}>(null);', 'c = d;'], ['1 B', '!3 c', '!3 d']),
+  // ── A keyword word is a name where what follows it can follow a name and not the keyword.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...names(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
+    ...names(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
+    ...names(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
+    ...drawn('the class element keyword', 'storage.modifier')(scope, ['class A { accessor b = 1; accessor [c] = 2; static d; }'], ['0 accessor', '0 static']),
+    ...drawn('the word before an operator', 'keyword.')(scope, ['switch (a) { case -1: return !b; case +c: throw -d; case ~e: f = typeof !g; h = [void -1]; }'], ['0 case', '0 return', '0 throw', '0 typeof', '0 void']),
+    ...drawn('the word before a comment', 'keyword.')(scope, ['export /* a */ class A {}', 'if /* b */ (c) d; else // e', '  f();'], ['0 export', '1 if', '1 else']),
+    ...drawn('the export keyword', 'keyword.control')(scope, ["export { default, a as b, c as default } from 'd';", 'export default a;', 'switch (a) { default: b; }'], ['0 default', '1 default', '2 default']),
+  ]),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => names(scope, ['if (a) out.add(b); c(out, 1);'], ['0 out'])),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...names(scope, ['a = accessor', 'b = public', 'c()'], ['0 accessor', '1 public']),
+    ...drawn('the modifiers', 'storage.modifier')(scope, ['class A {', '  public static b = 1;', '  protected @c() d;', '  private abstract override [e]: F;', '}'], ['1 public', '1 static', '2 protected', '3 private', '3 abstract', '3 override'])]),
+  // ── A member access at the start of a line, after a string or a `}` is one as after a name.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...callees(scope, ['x = z', '  .object({ a: 1 })', '  .catch(b)', '  ?.finally(c); d = "e".in(f); g = {}.new(h);'], ['1 object', '2 catch', '3 finally', '3 in', '3 new']),
+    ...drawn('members', 'variable.other.property')(scope, ['x = z', '  .default', '  .b; c = [.5, ...d, ...in_];'], ['1 default', '2 b', '!2 d', '!2 in_']),
+  ]),
+  // The tag of a template is a called name too, with type arguments as without.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...callees(scope, ['x = gql<Query>`q`; y = styled.div<{ a: B }>`a ${b}`; z = o?.t<A | B>`c`;'], ['0 gql', '0 div', '0 t', '!0 styled', '!0 o']), ...callees(scope, ['y = styled.a<{', '  b: C;', '}>`d`;'], ['0 a'])]),
+  ...types('source.ts', ['x = f<A.default, B>(1);'], ['0 A', '0 B']), ...types('source.ts', ['w = foo<', '  A,', 'if (b) c = d;'], ['1 A', '!2 b', '!2 c', '!2 d']),
+  ...callees('source.ts', ['o?.m<A>(1);'], ['0 m']), ...callees('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['0 foo']), ...types('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['1 A', '2 B', '2 C', '!3 x']),
+  ...callees('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 foo']), ...types('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 Record', '0 K', '1 B', '!2 x']),
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => [...callees(scope, ['o.next?.(v); f?.(1); exec`a ${b}`; o.raw`c`; o.p?.q; z ? .5 : (1); o?.m?.(v); o?.t`d`;'], ['0 m', '0 t', '0 next', '0 f', '0 exec', '0 raw', '!0 p', '!0 z']), ...callees(scope, ['return `a`;'], ['!0 return'])]),
+  // ... and a comparison stays one: with a space before the `<`, or when no type can stand between the two.
+  ...['if (a < b && c > (d)) {}', 'f(a < b, c > d);', 'x = a<b*c>(d);', 'if (a<b && c>(d)) {}', 'x = a<b || c>(d);', 'if (a<b) { x = (c>(d)); }', 'x = a<f(b) && c>(d);', 'for (i = 0; i<n; i++) { g(i>(n)); }', 'x = i<g(n), j>(k);']
+    .flatMap(line => comparisons('source.ts', [line], ['0 <'])),
   // ── A region that opens never swallows the code after it. A regular expression literal contains no line break (its
   // token says so), so its region opens only where the whole literal stands on the line: `const a = /ab` being typed, or
   // a `</Name>` where elements are no syntax, leaves the next line alone. A `(` the literal leaves open ends with it.
@@ -308,6 +345,19 @@ const cases: Case[] = [
     ['a type parameter list being typed', ['type A<B']],
     ['a tuple type being typed', ['let a: [B']],
     ['a mapped type being typed', ['type A = {[K in']],
+    ['`typeof a` without a `;`', ['type A = typeof a']],
+    ['the operand of `typeof` being typed', ['type A = typeof a.']],
+    ['`typeof` being typed', ['let a: typeof']],
+    ['`as const` without a `;`', ['let a = [b] as const']],
+    ['an import type being typed', ["let a: import('a'"]],
+    ['a labelled tuple being typed', ['type A = [a: B, c?:']],
+    ['a computed key being typed', ['type A = { [a.b']],
+    ['an index signature being typed', ['type A = { [a:']],
+    ['a function type that is returned, without a `;`', ['declare function f(): (a: B) => C']],
+    ['a function type that is returned, being typed', ['declare function f(): (a: B']],
+    ['the arrow of a returned function type being typed', ['declare function f(): () =>']],
+    ['a type in brackets that is returned', ['declare function f(): (B | C)[]']],
+    ['`let a!: ` being typed', ['let a!:']],
   ] as [string, string[]][]).map(([label, lines]) => ({
     label: `${scope}: ${label} leaves the next statement alone`, scope, lines: [...lines, 'export function next() {}'],
     checks: [{ line: lines.length, text: 'next', scope: 'entity.name.function' }, { line: lines.length, text: 'export', scope: 'keyword.control' },
@@ -318,6 +368,58 @@ const cases: Case[] = [
   ] as const).map(([open, close]) => ({
     label: `${scope}: a member without a \`;\` ends with its type (\`${open}\`)`, scope, lines: [open, '  a: B', '  b: C', '  c(): D', '  d: (x: E) => F', '  e?: G', close],
     checks: [2, 4, 5].map(line => ({ line, text: 'bde'[line === 2 ? 0 : line - 3]!, scope: 'variable.object.property' })).concat({ line: 3, text: 'c', scope: 'entity.name.function' }),
+  }))),
+  // ── A word in a type is what the grammar reads there: a reserved word a keyword, the operand of `typeof` a
+  // value, `new` and `this` in the place of a name themselves, a tuple's label and a member's key no type.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['class A { new() {} }', 'new entity.name.function'],
+    ['class A { new<B>(a: B): C<B> { return a; } }', 'new entity.name.function', 'C entity.name.type'],
+    ['interface A { new (a: B): { c: D } }', 'new keyword.operator.expression', 'D entity.name.type'],
+    ['interface A { new <B>(a: B): () => { c: D } }', 'new keyword.operator.expression', 'D entity.name.type'],
+    ["type A = import('b').T<import('c').U>;", 'import keyword.control.import', 'T entity.name.type', 'U entity.name.type'],
+    ['let a = b as const;', 'const storage.type'],
+    ['f([b] as const, c);', 'const storage.type', 'c variable.other'],
+    ['type A = B.default | C;', 'default entity.name.type', 'C entity.name.type'],
+    ['type A = { import: T; const?: U; default(): V };', 'import variable.object.property', 'const variable.object.property', 'default entity.name.function'],
+    ['type A = [in: B, new: C, const?: D, ...import: E[]];', 'in entity.name.label', 'new entity.name.label', 'const entity.name.label', 'import entity.name.label', 'E entity.name.type'],
+    ['type A = typeof b;', 'typeof keyword.operator.expression', 'b variable.other.readwrite'],
+    ['type A = B<typeof c.d.e, F>;', 'c variable.other.readwrite', 'd variable.other.property', 'e variable.other.property', 'F entity.name.type'],
+    ['type A = (typeof b)[C] & typeof d | E;', 'b variable.other.readwrite', 'C entity.name.type', 'd variable.other.readwrite', 'E entity.name.type'],
+    ["type A = typeof import('b') | C;", 'import keyword.control.import', 'C entity.name.type'],
+    ['type A = B extends C ? typeof d : E;', 'd variable.other.readwrite', 'E entity.name.type'],
+    ['let a: typeof this.b = c;', 'this variable.language.this', 'b variable.other.property', 'c variable.other'],
+    ['interface A { new (b: C): D; new?: E; f(): G }', 'new keyword.operator', 'f entity.name.function', 'D entity.name.type'],
+    ['type A = { new <B>(c: B): D };', 'new keyword.operator', 'D entity.name.type'],
+    ['function f(this: B, c: D) {}', 'this variable.language.this', 'B entity.name.type', 'c variable.parameter'],
+    ['type A = (this: B, c: D) => E;', 'this variable.language.this', 'B entity.name.type', 'c variable.parameter'],
+    ['class A { m(this) {} n(thisArg: B) {} }', 'this variable.language.this', 'thisArg variable.parameter'],
+    ['declare const a: unique symbol;', 'unique keyword.operator.expression', 'symbol support.type.primitive'],
+    ['unique.map(b);', 'unique variable.other', 'b variable.other'],
+    ['type A = [b: C, d?: E, ...f: G[]];', 'b entity.name.label', 'd entity.name.label', 'f entity.name.label', 'C entity.name.type', 'E entity.name.type', 'G entity.name.type'],
+    ['type A = [B, C];', 'B entity.name.type', 'C entity.name.type'],
+    ['type A = { [b: string]: C; [D in E]: F[G] };', 'b variable.parameter', 'D entity.name.type', 'in keyword.control', 'G entity.name.type'],
+    ['type A = { readonly [b.c]: D; [Symbol.iterator](): E };', 'b variable.other', 'c variable.other.property', 'D entity.name.type', 'iterator variable.other.property', 'E entity.name.type'],
+    ['export { a as enum, b as default };', 'enum entity.name.type', 'default keyword.control'],
+    // `[]` behind a type makes an array of it, elsewhere it is the empty tuple
+    ['type A = [];', '[ punctuation.definition.block'],
+    ['type A = readonly [] | B;', '[ punctuation.definition.block', 'B entity.name.type'],
+    ['type A = B[];', '[] keyword.operator.type.array'],
+    ['type A = (B | C)[];', '[] keyword.operator.type.array'],
+    ['function f<A extends B[] = []>() {}', '[] keyword.operator.type.array'],
+    // a function type that is returned keeps its own arrow
+    ['function f(): () => B { return c; }', 'B entity.name.type', 'c variable.other'],
+    ['function f(): () => { a: B } { return c; }', 'a variable.object.property', 'B entity.name.type', 'c variable.other'],
+    ['class A { m(): (a: B) => C { return d; } }', 'a variable.parameter', 'C entity.name.type', 'd variable.other'],
+    ['let f = (): (a: B) => () => C => d;', 'a variable.parameter', 'C entity.name.type', 'd variable.other'],
+    ['let f = (): new <A>() => B => c;', 'new keyword.operator', 'B entity.name.type', 'c variable.other'],
+    ['let f = (): (A | B) => c;', 'B entity.name.type', 'c variable.other'],
+    ['let f = (): (() => A) => b;', 'A entity.name.type', 'b variable.other'],
+    ['a = b ? f(c) : (d) => e;', 'd variable.parameter', 'e variable.other'],
+    ['a = b as void;', 'void support.type.primitive'],
+    ['let a!: () => B;', 'B entity.name.type'],
+  ] as string[][]).map(([line, ...wants]) => ({
+    label: `${scope}: words of ${JSON.stringify(line)}`, scope, lines: [line!],
+    checks: wants.map(w => ({ line: 0, text: w.slice(0, w.indexOf(' ')), scope: w.slice(w.indexOf(' ') + 1) })),
   }))),
   // … and these lines go on with the type: `T` is one.
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
@@ -342,6 +444,45 @@ const cases: Case[] = [
     ['a parameter\'s type over several lines', ['function f(', '  a:', '    | B', '    | T,', ') {}']],
   ] as [string, string[]][]).map(([label, lines]) => ({
     label: `${scope}: ${label} is a type to its end`, scope, lines, checks: [{ line: lines.map(l => /\bT\b/.test(l)).lastIndexOf(true), text: 'T', scope: 'entity.name.type' }],
+  }))),
+
+  // ── The last character of a line comment after a type is no operator.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['a cast', ['const a = b as B', '', '// so.', '// it is:']], ['an annotation', ['let a: B | C', '// as']], ['an alias', ['type A = B // =', '// = |']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: comments after ${label} leave the next statement alone`, scope, lines: ['{', ...[...lines, 'const next = 1'].map(l => `  ${l}`)],
+    checks: [{ line: lines.length + 1, text: 'const', scope: 'storage.type' }, { line: lines.length + 1, text: 'next', scope: 'variable.other.constant' },
+      { line: lines.length, text: lines[lines.length - 1]!.slice(lines[lines.length - 1]!.indexOf('//')), scope: 'comment.line' }],
+  }))),
+  ...(['source.ts', 'source.tsx'] as const).map(scope => ({
+    label: `${scope}: an operator before a comment still waits for its type`, scope, lines: ['type A = B | // so.', '  // it', '  T', 'const next = 1'],
+    checks: [{ line: 2, text: 'T', scope: 'entity.name.type' }, { line: 3, text: 'next', scope: 'variable.other.constant' }],
+  })),
+
+  // ── A `<` after a name that no `>` closes ends at the next statement.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [['a<'], ['a<B'], ['a<B,'], ['new A<', '  B,']].map(lines => ({
+    label: `${scope}: \`${lines.join('⏎')}\` leaves the next statement alone`, scope, lines: [...lines, 'const next = b'],
+    checks: [{ line: lines.length, text: 'const', scope: 'storage.type' }, { line: lines.length, text: 'next', scope: 'variable.other.constant' }],
+  }))),
+
+  // ── A tag being typed ends at what a tag cannot hold: the statement `const next = 1;` two lines on is one.
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => ([
+    ['a tag with no end', ['return <a', 'foo(b);']],
+    ['an attribute with no value', ['return <a b=', 'foo(c);']],
+    ['an attribute string with no end', ['return <a b="c', 'const d = "e";']],
+    ['a member name with no end', ['return <a.', 'foo(b);']],
+    ['a close tag with no name', ['return <a>b</', 'const c = 1;']],
+    ['a close tag with no end', ['return <a>b</a', 'const c = 1;']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: ${label} leaves the next statement alone`, scope, lines: [...lines, 'const next = 1;'],
+    checks: [{ line: lines.length, text: 'const', scope: 'storage.type' }, { line: lines.length, text: 'next', scope: 'variable.other.constant' }, { line: lines.length, text: 'const', scope: 'meta.tag', absent: true }],
+  }))),
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => ([
+    ['spread over lines', ['return <a.b', '  // c', '  d-e="f"', '  g:h=\'i', '  j\'', '  {...k}', '  /* l */ z={m}', '/>;']],
+    ['with a string that holds code', ['return <a b="const c = (1);', '  if (d) { }" z />;']],
+    ['closed over lines', ['return <a>b</a', '  // c', '>', 'z;']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: a tag ${label} is one`, scope, lines, checks: [{ line: lines.map(l => /\bz\b/.test(l)).indexOf(true), text: 'z', scope: label.startsWith('closed') ? 'variable.other.readwrite' : 'entity.other.attribute-name' }],
   }))),
 
   // ── The branch of a conditional before its `:` ends, unfinished, at what it cannot hold at its own level (`,` `;` or a

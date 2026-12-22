@@ -73,7 +73,7 @@
     },
     "scope-punctuation-bracket-square": {
       "match": "\\[|\\]",
-      "name": "punctuation.bracket.square.gitconfig"
+      "name": "meta.brace.square.gitconfig punctuation.bracket.square.gitconfig"
     },
     "character-escape-rouh": {
       "match": "(\\\\(?:[\"\\\\ntb]|\\n|\\r\\n))|(\\\\.)",

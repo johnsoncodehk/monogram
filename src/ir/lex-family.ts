@@ -1699,7 +1699,8 @@ function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
   const same = { name: MK_SAME_FN, params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool' as const] };
   const exactly = (a: Ex, bb: Ex, names: string[]): Expr => any(names.map((k) => and(eq(sub(bb, a), litLen(k)), hasAt(a, k))));
   const named = c.ignoreCase ? isAny : exactly;
-  return [...(!c.ignoreCase ? [{
+  // (a rule's name is compared by the target's own equality of its tokens' texts: cursor.algo.ts mkText)
+  return c.back !== null ? [] : [...(!c.ignoreCase ? [{
     ...same, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b).',
     body: [
       if_(ne(sub('d', 'c'), sub('b', 'a')), [boolRet(F)]),

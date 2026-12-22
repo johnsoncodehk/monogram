@@ -15,7 +15,7 @@
 import ts from 'tsc-oracle';
 import { parse as parseHtml } from 'parse5';
 import { parseAllDocuments } from 'yaml';
-import { kindName, oracle } from './oracle.ts';
+import { oracle } from './oracle.ts';
 import { yamlOracle } from './yaml-oracle.ts';
 import type { Lang } from './real-code.ts';
 
@@ -117,6 +117,7 @@ export const REGIONS: Record<string, RegExp> = {
 };
 /** Regions whose inside is another language or a tag, drawn by its own rules: only being there counts. */
 export const EMBEDDED: Record<string, RegExp> = {
+  'comment.code': /^comment/,                                                   // the default value in `@param {T} [name=value]`: an expression
   'html.script': /^(source\.|text\.)/,
   'html.style': /^source\.css/,
   'attribute.script': /^(string|source\.js|punctuation\.definition\.string)/,
@@ -124,7 +125,7 @@ export const EMBEDDED: Record<string, RegExp> = {
 };
 
 // ── TypeScript, JavaScript and their JSX forms (tsc) ─────────────────────────────────────────
-const KIND = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS, jsx: ts.ScriptKind.JSX };
+export const KIND = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS, jsx: ts.ScriptKind.JSX };
 const K = ts.SyntaxKind;
 /** Roles of test/oracle.ts that need no second look. */
 const SAME: Record<string, string> = {
@@ -234,7 +235,9 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
       if (text.startsWith('//', p) || (p === 0 && text.startsWith('#!'))) { end = text.indexOf('\n', p); if (end < 0) end = to; parent = 'line'; }
       else if (text.startsWith('/*', p)) { end = text.indexOf('*/', p + 2) + 2; parent = text.startsWith('/**', p) ? 'doc' : 'block'; }
       if (!parent) { p++; continue; }
-      out.push({ start: p, end: Math.min(end, to), role: 'comment', parent });
+      end = Math.min(end, to);
+      for (const [a, e] of parent === 'doc' ? docDefaults(text, p, end) : []) { out.push({ start: p, end: a, role: 'comment', parent }, { start: a, end: e, role: 'comment.code', parent }); p = e; }
+      out.push({ start: p, end, role: 'comment', parent });
       p = end;
     }
   };
@@ -258,6 +261,21 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
     else add(t.start, t.end, t.cat === 'punct' ? punctuationRole(n, base) : base);
   }
   comments(prev, text.length);
+  return out;
+}
+/** The default values of a doc comment: `value` in `@param {T} [name=value]`, up to the `]` that closes it on its line. */
+function docDefaults(text: string, start: number, end: number): [start: number, end: number][] {
+  const out: [number, number][] = [], comment = text.slice(start, end);
+  for (const m of comment.matchAll(/@\w+[ \t]+(?:\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*)?\[[ \t]*[\w$.[\]]+[ \t]*=[ \t]*(?=[^\s\]])/g)) {
+    const from = m.index + m[0].length;
+    for (let p = from, depth = 0, quote = ''; p < comment.length && comment[p] !== '\n'; p++) {
+      const c = comment[p]!;
+      if (quote) { if (c === quote) quote = ''; }
+      else if (/["'`]/.test(c)) quote = c;
+      else if (/[[({]/.test(c)) depth++;
+      else if (/[\])}]/.test(c) && depth-- === 0) { out.push([start + from, start + p]); break; }
+    }
+  }
   return out;
 }
 function withEntities(text: string, start: number, end: number, role: string, add: (start: number, end: number, role: string) => void): void {
@@ -321,19 +339,13 @@ function yamlRoles(text: string): RoleToken[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
-export interface Parsed { roles: RoleToken[]; /** where each top-level statement that starts its own line stands */ statements: { start: number; end: number; after: string }[] }
+/** `sf`: the official parser's tree, for a language that has statements. */
+export interface Parsed { roles: RoleToken[]; sf?: ts.SourceFile }
 /** The roles of a file's tokens; undefined when the official parser rejects it: then nobody can say who is right. */
 export function parseRoles(lang: Lang, text: string): Parsed | undefined {
-  if (lang === 'html') return { roles: htmlRoles(text), statements: [] };
-  if (lang === 'yaml') {
-    return parseAllDocuments(text).every((d) => d.errors.length === 0) ? { roles: yamlRoles(text), statements: [] } : undefined;
-  }
+  if (lang === 'html') return { roles: htmlRoles(text) };
+  if (lang === 'yaml') return parseAllDocuments(text).every((d) => d.errors.length === 0) ? { roles: yamlRoles(text) } : undefined;
   const sf = ts.createSourceFile(`x.${lang}`, text, ts.ScriptTarget.Latest, true, KIND[lang]);
   if ((sf as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length) return undefined;
-  const starts = sf.getLineStarts(), statements: Parsed['statements'] = [];
-  for (let i = 1; i < sf.statements.length; i++) {
-    const start = sf.statements[i]!.getStart(sf);
-    if (starts[sf.getLineAndCharacterOfPosition(start).line] === start) statements.push({ start, end: sf.statements[i]!.end, after: kindName(sf.statements[i - 1]!.kind) });
-  }
-  return { roles: tsRoles(sf, text, KIND[lang]), statements };
+  return { roles: tsRoles(sf, text, KIND[lang]), sf };
 }

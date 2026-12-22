@@ -250,11 +250,30 @@ export function slashSeek(r: Rename = {}): Fn {
   ], method: true, rare: true });
 }
 
-export function cutAt(r: Rename = {}): Fn {
-  return at(271, 1, { name: r.cutAt ?? "cutAt", doc: "", params: [{ name: "b", ty: "bool" }], ret: ["bool"], body: [
-    at(272, 3, { k: "if", c: { k: "var", name: "b" }, then: [
-      at(272, 10, { k: "setEng", f: "cutHit", e: { k: "bool", v: true } }),
+export function mkText(r: Rename = {}): Fn {
+  return at(270, 1, { name: r.mkText ?? "mkText", doc: "", params: [{ name: "i", ty: "idx" }, { name: "j", ty: "idx" }], ret: ["bool"], body: [], method: true, reads: true, extern: true });
+}
+
+export function mkNames(r: Rename = {}): Fn {
+  return at(275, 1, { name: r.mkNames ?? "mkNames", doc: "", params: [{ name: "i", ty: "idx" }, { name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["bool"], body: [
+    at(276, 3, { k: "let", name: "a", ty: "idx", init: { k: "var", name: "i" } }),
+    at(277, 3, { k: "let", name: "b", ty: "idx", init: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
+    at(278, 3, { k: "while", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "b" } }, f: "kid" }, b: { k: "var", name: "close" } }, body: [
+      at(279, 5, { k: "if", c: { k: "not", e: { k: "call", fn: r.mkText ?? "mkText", args: [{ k: "var", name: "a" }, { k: "var", name: "b" }] } }, then: [
+        at(279, 24, { k: "return", es: [{ k: "bool", v: false }] }),
+      ] }),
+      at(280, 5, { k: "set", name: "a", e: { k: "bin", op: "sub", a: { k: "var", name: "a" }, b: { k: "int", v: 1 } } }),
+      at(281, 5, { k: "set", name: "b", e: { k: "bin", op: "sub", a: { k: "var", name: "b" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(273, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(283, 3, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "a" } }, f: "lid" }, b: { k: "var", name: "open" } }] }),
+  ], method: true, reads: true });
+}
+
+export function cutAt(r: Rename = {}): Fn {
+  return at(289, 1, { name: r.cutAt ?? "cutAt", doc: "", params: [{ name: "b", ty: "bool" }], ret: ["bool"], body: [
+    at(290, 3, { k: "if", c: { k: "var", name: "b" }, then: [
+      at(290, 10, { k: "setEng", f: "cutHit", e: { k: "bool", v: true } }),
+    ] }),
+    at(291, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], inline: true, method: true });
 }

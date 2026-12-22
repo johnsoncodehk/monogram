@@ -53,6 +53,13 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   (`ElementPlan.root`). TRANSITION: the markup-mode generators read the markup view derived from
   the same declaration (`markupOf`, `src/grammar/markup-view.ts`). Exit: landing 7 (the region
   generators render a root region).
+- **An element's name in a code region** (`tagName` in a region entered from code; `jsx.ts`): the RULE of the
+  name (a root region's `tagName` is a token). One arm must have the shape `tagOpen NAME … tagClose content*
+  closeTag NAME tagClose`; its end tag then has to spell the start tag's name, token by token, white space
+  and comments ignored, so `<a.b></a . b>` matches and `<a></b>` is a syntax error. The parser compares
+  (`mkNames`, `src/ir/cursor.algo.ts`; the interpreter's `matchMarkupContainer`), the lexer only counts the
+  open elements. So in `<a><b></a>` the `</a>` ends `<b>` (`expected '</b>'` at the name), and the text after
+  it is lexed as the children of `<a>`. Without `tagName` names are not compared.
 - **A tag's content** (`src/grammar/grammar-analysis.ts`, read by both lexers):
   `tagOpenInTag`: a `tagOpen` in a tag is code (type arguments; an element after `=`) only where
   the grammar can put one there: the literal is reachable from a tag's content (an element arm's

@@ -5,7 +5,8 @@
 //                                                                                   and of code being typed (test/style-typing.ts)
 //   node test/style-grade.ts --places                                               the places known to be drawn right or wrong
 //   node test/style-grade.ts --gate [--write]                                       the gate: --places, and the generated grammars
-//                                                                                   on the small sample against style-record.json
+//                                                                                   on the small sample: no rule may stay open
+//                                                                                   (test/style-leaks.ts), and the counts against style-record.json
 // A theme DRAWS a token by the style (colour and font style) vscode-textmate gives its scope chain. A
 // token is drawn wrong in a theme when that style is none of the styles the theme gives the scopes that
 // state the token's role; plain text counts as right only for a role that may be plain, or in a theme that
@@ -18,6 +19,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import { EMBEDDED, parseRoles, REGIONS, STATES } from './style-roles.ts';
+import { checkCases, Code, draw, ruleNames, type Leak } from './style-leaks.ts';
 import { typing, type Typed } from './style-typing.ts';
 import { corpus, officialPath, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
 
@@ -57,7 +59,7 @@ async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar>
 const THEMES = ['dark-plus', 'light-plus', 'monokai', 'solarized-dark', 'github-dark', 'github-light', 'one-dark-pro', 'dracula', 'night-owl', 'catppuccin-mocha'];
 const DEFAULTS = 0b11, MANY = 4;
 const bits = (x: number): number => { let n = 0; for (; x; x &= x - 1) n++; return n; };
-const seen = (wrongIn: number): boolean => (wrongIn & DEFAULTS) !== 0 || bits(wrongIn) >= MANY;
+export const seen = (wrongIn: number): boolean => (wrongIn & DEFAULTS) !== 0 || bits(wrongIn) >= MANY;
 
 // The style of a scope chain, from vscode-textmate's own theme matcher (the walk its AttributedScopeStack does).
 type Matcher = { getDefaults(): { foregroundId: number }; match(path: object): { fontStyle: number; foregroundId: number } | null };
@@ -65,7 +67,7 @@ const matchers: Matcher[] = [];
 const styles: Map<string, number>[] = THEMES.map(() => new Map());
 /** One spelling per colour: the theme matcher compares the text, and Light+ writes its plain black as both `#000000` and `#000000ff`. */
 const colour = (text: string): string => text.toLowerCase().replace(/^#([\da-f])([\da-f])([\da-f])$/, '#$1$1$2$2$3$3').replace(/^(#[\da-f]{6})ff$/, '$1');
-function loadThemes(): void {
+export function loadThemes(): void {
   for (const name of matchers.length ? [] : THEMES) {
     const path = themePath(name);
     if (!existsSync(path)) throw new Error(`${path} is missing: run \`node test/real-code.ts --fetch=sample\` (test/check.ts does it before the gates start)`);
@@ -96,32 +98,32 @@ function style(theme: number, chain: readonly string[]): number {
 }
 
 /** One grammar on one language: tokenizes, and says in which themes a scope chain draws a role wrong (a bit per theme). */
-class Drawing {
+export class Drawing {
   readonly chains: string[][] = [];
   private ids = new Map<string, number>();
   private memo = new Map<string, number>();
   private accepted = new Map<string, Set<number>[]>();
   private root: string;
   private suffix: string;
-  private grammar: vsctm.IGrammar;
+  readonly grammar: vsctm.IGrammar;
   constructor(lang: Lang, grammar: vsctm.IGrammar) { this.root = LANGS[lang].scope; this.suffix = LANGS[lang].suffix; this.grammar = grammar; }
-  /** The chain id at every position (-1: line end), and whether each line starts inside an open region. */
-  run(text: string): { at: Int32Array; open: boolean[] } {
-    const at = new Int32Array(text.length + 1).fill(-1), open: boolean[] = [];
+  /** The chain id at every position (-1: line end). */
+  run(text: string): Int32Array {
+    const at = new Int32Array(text.length + 1).fill(-1);
     let state = INITIAL, offset = 0;
-    for (const raw of text.split('\n')) {
-      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-      open.push((state as unknown as { depth: number }).depth > 1);
-      const r = this.grammar.tokenizeLine(line, state);
-      for (const t of r.tokens) {
-        const key = t.scopes.join(' ');
-        let id = this.ids.get(key);
-        if (id === undefined) { this.ids.set(key, (id = this.chains.length)); this.chains.push(t.scopes); }
-        at.fill(id, offset + t.startIndex, offset + Math.min(t.endIndex, line.length));
-      }
-      state = r.ruleStack; offset += raw.length + 1;
+    for (const raw of text.split('\n')) { state = this.line(raw.endsWith('\r') ? raw.slice(0, -1) : raw, state, at, offset); offset += raw.length + 1; }
+    return at;
+  }
+  /** Tokenizes one line that starts at `offset`: the chain ids go to `at`. */
+  line(line: string, state: vsctm.StateStack, at: Int32Array, offset: number): vsctm.StateStack {
+    const r = this.grammar.tokenizeLine(line, state);
+    for (const t of r.tokens) {
+      const key = t.scopes.join(' ');
+      let id = this.ids.get(key);
+      if (id === undefined) { this.ids.set(key, (id = this.chains.length)); this.chains.push(t.scopes); }
+      at.fill(id, offset + t.startIndex, offset + Math.min(t.endIndex, line.length));
     }
-    return { at, open };
+    return r.ruleStack;
   }
   /** How code being typed disturbs the lines below it (test/style-typing.ts), in VS Code's default dark theme. */
   typing(lang: Lang, files: CodeFile[], perFile: number): Typed {
@@ -169,8 +171,8 @@ class Drawing {
 }
 
 interface Group { n: number; files: Set<string>; example: string }
-interface Side { drawing: Drawing; wrong: number; open: number; files: number; wrongs: Map<string, Group>; opens: Map<string, Group> }
-export interface Grade { files: number; rejected: number; tokens: number; statements: number; sides: Side[] }
+interface Side { drawing: Drawing; wrong: number; files: number; wrongs: Map<string, Group>; /** rules that stayed open after the code they stand for */ leaks: number; leaked: Map<string, Group> }
+export interface Grade { files: number; rejected: number; tokens: number; /** places the open rules are asked at: statements and members that start a line */ places: number; sides: Side[] }
 
 const short = (chain: string[]): string => chain.slice(1).map((s) => s.replace(/\.(tsx?|js\.jsx|jsx?|html|yaml|basic)$/, '')).pop() ?? 'plain';
 function note(groups: Map<string, Group>, key: string, file: CodeFile, at: number): void {
@@ -185,7 +187,7 @@ function note(groups: Map<string, Group>, key: string, file: CodeFile, at: numbe
 
 export function grade(lang: Lang, files: CodeFile[], drawings: Drawing[]): Grade {
   loadThemes();
-  const out: Grade = { files: 0, rejected: 0, tokens: 0, statements: 0, sides: drawings.map((drawing) => ({ drawing, wrong: 0, open: 0, files: 0, wrongs: new Map(), opens: new Map() })) };
+  const out: Grade = { files: 0, rejected: 0, tokens: 0, places: 0, sides: drawings.map((drawing) => ({ drawing, wrong: 0, files: 0, wrongs: new Map(), leaks: 0, leaked: new Map() })) };
   for (const file of files) {
     const { text } = file;
     // a `.js` file with no element in it belongs to the JavaScript row
@@ -194,10 +196,10 @@ export function grade(lang: Lang, files: CodeFile[], drawings: Drawing[]): Grade
     out.files++;
     const visible = parsed.roles.filter((t) => text.slice(t.start, t.end).trim() !== '');
     out.tokens += visible.length;
-    out.statements += parsed.statements.length;
-    const line = new Map<number, number>(); { let l = 0; line.set(0, 0); for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) line.set(p + 1, ++l); }
+    const code = parsed.sf && new Code(parsed.sf);
+    out.places += code?.places.length ?? 0;
     for (const side of out.sides) {
-      const { drawing } = side, { at, open } = drawing.run(text), before = side.wrong;
+      const { drawing } = side, { at, leaks } = code ? draw(drawing, code, text, false) : { at: drawing.run(text), leaks: [] as Leak[] }, before = side.wrong;
       for (const t of visible) {
         // the worst place of the token decides: a comment that turns into code half-way is wrong
         let worst = 0, where = t.start, last = -2;
@@ -211,26 +213,15 @@ export function grade(lang: Lang, files: CodeFile[], drawings: Drawing[]): Grade
         if (seen(worst)) { side.wrong++; note(side.wrongs, `${t.role} [${t.parent}] drawn ${short(drawing.chain(at[where]!))}`, file, where); }
       }
       if (side.wrong > before) side.files++;
-      // A region some earlier statement left open that changes how this one is drawn.
-      for (const s of parsed.statements) {
-        if (!open[line.get(s.start)!]) continue;
-        const alone = drawing.run(text.slice(s.start, s.end)).at;
-        for (let p = s.start, a = -2, b = -2; p < s.end; p++) {
-          if ((at[p] === a && alone[p - s.start] === b) || text.charCodeAt(p) <= 32) continue;
-          a = at[p]!; b = alone[p - s.start]!;
-          if (a === b) continue;
-          const x = drawing.chain(a), y = drawing.chain(b);
-          let differs = 0;
-          THEMES.forEach((_, k) => { if (style(k, x) !== style(k, y)) differs |= 1 << k; });
-          if (seen(differs)) { side.open++; note(side.opens, `after ${s.after}: drawn ${short(x)}`, file, p); break; }
-        }
-      }
+      if (!leaks.length) continue;
+      const names = ruleNames(drawing.grammar);
+      for (const l of draw(drawing, code!, text, true).leaks) if (l.by) { side.leaks++; note(side.leaked, `${names.get(l.rule)}, still open at the next ${l.kind}; opened at`, file, l.start); }
     }
   }
   return out;
 }
-const generated = async (lang: Lang): Promise<Drawing> => new Drawing(lang, await loadGrammar(LANGS[lang].scope, LANGS[lang].generated));
-const official = async (lang: Lang): Promise<Drawing> => {
+export const generated = async (lang: Lang): Promise<Drawing> => new Drawing(lang, await loadGrammar(LANGS[lang].scope, LANGS[lang].generated));
+export const official = async (lang: Lang): Promise<Drawing> => {
   const path = officialPath(LANGS[lang].official);
   if (!existsSync(path)) throw new Error(`${path} is missing: run \`node test/real-code.ts --fetch\``);
   return new Drawing(lang, await loadGrammar(LANGS[lang].scope, path));
@@ -244,6 +235,9 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'this.pattern = 1;', 'pattern', 'entity.other.property', false],                      // no theme has a colour for it: plain text
   ['ts', '/** A named one. */', 'named', 'comment.block.documentation', true],
   ['ts', '/** A named one. */', 'named', 'comment.block.documentation meta.embedded.block.jsdoc', false],   // reset to plain text
+  ['js', '/** @param {number} [size=1] a size */', '1]', 'comment.block.documentation variable.other source.embedded', true],   // a default value is code
+  ['js', '/** @param {number} [size=1] a size */', 'a size', 'comment.block.documentation variable.other source.embedded', false],   // and the text after it is not
+  ['js', '/** @param {number} [size=1] a size */', '1]', 'string.quoted.double', false],       // and it stands in the comment
   ['ts', '/// <reference path="a.d.ts" />', '=', 'comment.line.triple-slash.directive meta.tag keyword.operator.assignment', true],
   ['ts', 'if (a) out.add(1);', 'out', 'variable.other.object', true],
   ['ts', 'if (a) out.add(1);', 'out', 'storage.modifier', false],                              // a name, not the modifier
@@ -306,23 +300,23 @@ function checkPlaces(): number {
 
 // ── entry points ─────────────────────────────────────────────────────────────────────────────
 const RECORD = 'test/style-record.json';
-type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number; edits: number; editsSpread: number }>;
+type Rec = Record<string, { tokens: number; wrong: number; edits: number; editsSpread: number }>;
 const GATE_EDITS = 12, EDITS = 12;   // per file
 async function gate(write: boolean): Promise<number> {
   // the sample is fetched without the embedded grammars: a full --fetch on this machine must not change its counts
   EMBEDS = {};
-  let failed = checkPlaces();
+  let failed = checkPlaces() + checkCases();
   const old: Rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {}, now: Rec = {}, line: string[] = [];
   for (const lang of Object.keys(LANGS) as Lang[]) {
     const g = grade(lang, sampleFiles(lang), [await generated(lang)]), side = g.sides[0]!, was = old[lang];
     const typed = side.drawing.typing(lang, sampleFiles(lang), GATE_EDITS);
     if (g.rejected) { console.log(`✗ ${lang}: the parser rejects ${g.rejected} files of the sample`); failed++; }
-    now[lang] = { tokens: g.tokens, wrong: side.wrong, statementsOpen: side.open, edits: typed.edits, editsSpread: typed.spread };
+    now[lang] = { tokens: g.tokens, wrong: side.wrong, edits: typed.edits, editsSpread: typed.spread };
     line.push(`${lang} ${side.wrong}/${g.tokens}`);
+    if (side.leaks) { failed++; console.log(`✗ ${lang}: ${side.leaks} rule(s) of the grammar stay open after the code they stand for has ended:`); show(side.leaked, 12); }
     if (write) continue;
     if (was?.tokens !== g.tokens || was.edits !== typed.edits) { console.log(`✗ ${lang}: ${g.tokens} tokens and ${typed.edits} edits, the record has ${was?.tokens} and ${was?.edits}: the sample or the measure changed; re-record with --gate --write`); failed++; continue; }
-    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['statements drawn wrong because a region stayed open', was.statementsOpen, side.open, side.opens],
-      ['edits after which more than three lines below are drawn otherwise', was.editsSpread, typed.spread, typed.groups]] as const) {
+    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['edits after which more than three lines below are drawn otherwise', was.editsSpread, typed.spread, typed.groups]] as const) {
       if (a === b) continue;
       failed++;
       if (b < a) { console.log(`✗ ${lang}: ${what}: ${b}, the record has ${a}. Better: keep it with \`node test/style-grade.ts --gate --write\``); continue; }
@@ -341,23 +335,23 @@ function show(groups: Map<string, Group>, n: number): void {
 if (import.meta.main) {
   const args = process.argv.slice(2), option = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   if (args.includes('--gate')) process.exit((await gate(args.includes('--write'))) ? 1 : 0);
-  if (args.includes('--places')) { const f = checkPlaces(); console.log(`${PLACES.length - f}/${PLACES.length} places graded as they should be`); process.exit(f ? 1 : 0); }
+  if (args.includes('--places')) { const f = checkPlaces() + checkCases(); console.log(f ? `${f} failure(s)` : 'every place is judged as it should be'); process.exit(f ? 1 : 0); }
   const lang = args[0] as Lang;
   if (!LANGS[lang]) { console.error('usage: node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>] | --gate [--write] | --places'); process.exit(1); }
   const g = grade(lang, corpus(lang), [await generated(lang), await official(lang)]);
   const pct = (n: number) => `${((100 * n) / g.tokens).toFixed(2)}%`, shown = Number(option('show') ?? 15);
-  console.log(`${lang}: ${g.files} files (${g.rejected} left out), ${g.tokens} tokens, ${g.statements} top-level statements that start a line`);
+  console.log(`${lang}: ${g.files} files (${g.rejected} left out), ${g.tokens} tokens, ${g.places} statements and members that start a line`);
   ['Monogram', 'official'].forEach((name, i) => {
     const s = g.sides[i]!;
-    console.log(`\n${name}: ${s.wrong} tokens drawn wrong (${pct(s.wrong)}) in ${s.files} files; ${s.open} statements drawn wrong because a region stayed open`);
-    show(s.wrongs, shown); show(s.opens, 5);
+    console.log(`\n${name}: ${s.wrong} tokens drawn wrong (${pct(s.wrong)}) in ${s.files} files; ${s.leaks} rules left open`);
+    show(s.wrongs, shown); show(s.leaked, shown);
     const t = s.drawing.typing(lang, corpus(lang).filter((f) => f.text.length < 60_000), EDITS);
     console.log(`  typed: ${t.edits} edits, ${(t.lines / t.edits).toFixed(2)} lines below drawn otherwise per edit; more than three after ${t.spread}, up to the file's end after ${t.toEnd}`);
     show(t.groups, 8);
   });
   const dump = (m: Map<string, Group>) => [...m].sort((a, b) => b[1].n - a[1].n).map(([key, v]) => ({ key, n: v.n, files: v.files.size, example: v.example }));
   const file = option('json');
-  if (file) writeFileSync(file, JSON.stringify({ lang, files: g.files, rejected: g.rejected, tokens: g.tokens, statements: g.statements, sides: g.sides.map((s) => ({ wrong: s.wrong, open: s.open, files: s.files, wrongs: dump(s.wrongs), opens: dump(s.opens) })) }, null, 1));
+  if (file) writeFileSync(file, JSON.stringify({ lang, files: g.files, rejected: g.rejected, tokens: g.tokens, places: g.places, sides: g.sides.map((s) => ({ wrong: s.wrong, files: s.files, wrongs: dump(s.wrongs), leaks: s.leaks, leaked: dump(s.leaked) })) }, null, 1));
   // read by test/coverage-table.ts
-  console.log(`##STYLE## ${JSON.stringify({ tokens: g.tokens, statements: g.statements, wrong: g.sides.map((s) => s.wrong), open: g.sides.map((s) => s.open) })}`);
+  console.log(`##STYLE## ${JSON.stringify({ tokens: g.tokens, places: g.places, wrong: g.sides.map((s) => s.wrong), leaks: g.sides.map((s) => s.leaks) })}`);
 }

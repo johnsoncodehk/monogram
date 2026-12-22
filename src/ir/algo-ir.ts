@@ -423,6 +423,8 @@ export interface Lowering {
   // The access to engine field `name` (already an identifier) from a method. Absent: a family
   // that reads engine fields cannot be printed for the target. `parse`: the parse's (EngineField.of).
   engine?(name: string, parse: boolean): string;
+  // A field whose write is not an assignment to that spelling: the statement that stores v (null: it is).
+  engineSet?(name: string, parse: boolean, v: string): string[] | null;
   // Shape values (`val_` / `vals_` types and the shape constructs). Absent: a shape-building plan
   // cannot be printed for the target, and the printer says so (it never guesses a spelling).
   shape?: ShapeLowering;
@@ -933,8 +935,8 @@ class Printer implements Cx {
         return this.recL().setField(this.id(s.name), s.f, this.fieldVal(this.expr(s.e), recName(this.env.get(s.name)!.ty as RecTy), s.f, ty));
       }
       case 'setEng': {
-        const g = this.eng(s.f), r = this.expr(s.e);
-        return S.set(g.c, isNum(g.ty) ? this.coerce(r, this.nat(g.ty)) : r.c);
+        const g = this.eng(s.f), r = this.expr(s.e), v = isNum(g.ty) ? this.coerce(r, this.nat(g.ty)) : r.c;
+        return this.L.engineSet?.(this.id(s.f), this.engs.get(s.f)!.of === 'parse', v) ?? S.set(g.c, v);
       }
       case 'run': {
         const fn = this.sigs.get(s.call.fn);

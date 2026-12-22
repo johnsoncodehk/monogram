@@ -89,10 +89,10 @@ export function createParser(grammar: Grammar) {
   }
 
 
-  // ── Markup container arm (an element with children of a root region: its end tag's name) ──
+  // ── Markup container arm (an element with children whose end tag spells its start tag's name) ──
   // Which arm it is, and the optional-end map, are a function of the grammar alone and are
   // derived once for both engines (grammar-analysis.ts markupContainerOf). The control —
-  // matchMarkupContainer below — is this engine's own. No root region or no such arm →
+  // matchMarkupContainer below — is this engine's own. No such arm →
   // `markupContainer` is null and the dedicated path is never taken.
   const markupContainer = markupContainerOf(grammar);
 
@@ -1464,22 +1464,29 @@ export function createParser(grammar: Grammar) {
       const saved = pos;
       const children: CstChild[] = [];
 
-      // Open tag: items[0 .. contentIdx-1]  (tagOpen, Name, many(Attr), …, tagClose).
-      let openName = '';
-      for (let i = 0; i < c.contentIdx; i++) {
-        const item = c.items[i];
-        if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
-        const result = matchExpr(item);
-        if (result === null) { pos = saved; return null; }
-        // The open-tag name leaf (a name token) — drives the optional-end lookup.
-        if (i === c.openNameIdx && result[0] !== undefined && 'tokenType' in result[0]) {
-          openName = source.slice(result[0].offset, result[0].end);
+      // The tokens items[i] matched, as the names are compared: one text per token (blanks and comments
+      // between them do not count), lowercased where the grammar says so (ElementRegion.ignoreNameCase).
+      const name = (from: number) => tokens.slice(from, pos).map((t) => (c.ignoreCase ? t.text.toLowerCase() : t.text));
+      // items[from .. to-1] in order; the name read at items[at].
+      const run = (from: number, to: number, at: number): string[] | null => {
+        let named: string[] = [];
+        for (let i = from; i < to; i++) {
+          const item = c.items[i];
+          if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
+          const start = pos;
+          const result = matchExpr(item);
+          if (result === null) return null;
+          if (i === at) named = name(start);
+          children.push(...result);
         }
-        children.push(...result);
-      }
+        return named;
+      };
 
-      const key = (name: string) => (c.ignoreCase ? name.toLowerCase() : name);
-      const triggers = c.optionalEnd.get(key(openName));
+      // Open tag: items[0 .. contentIdx-1]  (tagOpen, Name, many(Attr), …, tagClose).
+      const openName = run(0, c.contentIdx, c.openNameIdx);
+      if (openName === null) { pos = saved; return null; }
+
+      const triggers = c.optionalEnd.get(openName.join(''));
 
       // Content: a `*` over the content rule. For an optional-end element, stop the
       // repetition when the next start tag is a trigger sibling (it belongs to the
@@ -1497,21 +1504,13 @@ export function createParser(grammar: Grammar) {
       }
 
       // Close tag: items[closeStart .. end]  (tagOpen, closeMarker, Name, tagClose). Match
-      // the whole sequence, but only ACCEPT it when the close-tag name equals the open-tag
-      // name (in any case where the grammar says so, ElementRegion.ignoreNameCase). A mismatched
-      // close belongs to an ANCESTOR, so an optional-end element must not greedily consume it
-      // (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul). Name equality is a
-      // well-formed invariant, so this never rejects valid already-supported input.
-      const beforeClose = pos;
-      const close = matchSeq(c.items.slice(c.closeStart));
-      if (close !== null) {
-        const closeName = close.find((ch, i) => i > 0 && 'tokenType' in ch && c.nameTokens.has(ch.tokenType)) as CstLeaf | undefined;
-        if (!closeName || key(source.slice(closeName.offset, closeName.end)) === key(openName)) {
-          children.push(...close);
-          return children;
-        }
-        pos = beforeClose;   // mismatched close → not ours; fall through
-      }
+      // the whole sequence, but only ACCEPT it when the close-tag name is the open-tag name. A
+      // mismatched close belongs to an ANCESTOR, so an optional-end element must not greedily consume
+      // it (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul).
+      const beforeClose = pos, kept = children.length;
+      const closeName = run(c.closeStart, c.items.length, c.closeNameIdx);
+      if (closeName !== null && closeName.length === openName.length && closeName.every((t, i) => t === openName[i])) return children;
+      children.length = kept;
       // No (matching) close tag here. Allowed only for an optional-end element (it was closed
       // by a trigger sibling or an ancestor end tag); a normal element still REQUIRES its close.
       pos = beforeClose;

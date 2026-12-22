@@ -46,13 +46,13 @@ const LANGS = ['TypeScript', 'JavaScript', 'JSX', 'TSX', 'HTML', 'YAML'];
 let md = '';
 // The columns are explained in docs/HIGHLIGHTER-EVIDENCE.md ("Reading the coverage table"): this region is
 // DATA only, so the prose can be reworded without a regen.
-md += '| Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Statements spoiled by an earlier one: Monogram vs official |\n|---|---|---|---|\n';
+md += '| Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Regions that did not end: Monogram vs official |\n|---|---|---|---|\n';
 for (const lang of LANGS) {
   const c = covBy.get(lang), g = styleBy.get(lang);
   const parser = c ? `${pct(c.agreePct)} · ${pct(c.denoms?.[c.denoms.length - 1]?.completeness)}` : '—';
   const wrong = g ? g.wrong.map((n: number) => ((100 * n) / g.tokens).toFixed(2) + '%').join(' vs ') : '—';
-  const open = g ? (g.statements ? g.open.join(' vs ') + ` of ${g.statements.toLocaleString('en-US')}` : 'not counted') : '—';
-  md += `| ${lang} | ${parser} | ${wrong} | ${open} |\n`;
+  const leaks = g ? (g.places ? g.leaks.join(' vs ') + `, looked for at ${g.places.toLocaleString('en-US')} places` : 'not counted') : '—';
+  md += `| ${lang} | ${parser} | ${wrong} | ${leaks} |\n`;
 }
 
 const block = '<!-- coverage:start -->\n' + md + '<!-- coverage:end -->';

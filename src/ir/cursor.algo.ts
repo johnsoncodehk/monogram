@@ -265,6 +265,24 @@ export function slashSeek(a: idx, b: idx): bool {
   return slHi < b;
 }
 
+/* Whether tokens i and j are the same text (each target's own equality: length, then content). */
+// @method @reads
+export declare function mkText(i: idx, j: idx): bool;
+
+/* Whether the name that ends at the token before the position (an end tag's) is the name whose last token is i (its
+   start tag's), token by token, back to the token before each: `close` before the end tag's, `open` before the other. */
+// @method @reads
+export function mkNames(i: idx, open: lid, close: lid): bool {
+  let a: idx = i;
+  let b: idx = pos - 1;
+  while (toks[b].kid !== close) {
+    if (!mkText(a, b)) return false;
+    a = a - 1;
+    b = b - 1;
+  }
+  return toks[a].lid === open;
+}
+
 /* A commit point (parser-ir.ts Step 'cut'): zero-width and always true; where its test held (b) the
    running arm has reached it with its `ahead` next, so it is the choice (cutHit). */
 // @inline @method

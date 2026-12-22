@@ -457,6 +457,14 @@
         }
       ],
       [
+        "(\\.)(\\s*)(@ident)",
+        [
+          "delimiter",
+          "",
+          "type.identifier"
+        ]
+      ],
+      [
         "@ident",
         {
           "cases": {
@@ -475,9 +483,37 @@
             "undefined": "keyword",
             "void": "keyword",
             "this": "keyword",
-            "unique": "keyword",
+            "unique": "operator",
             "in": "keyword",
             "as": "operator",
+            "break": "keyword",
+            "case": "keyword",
+            "catch": "keyword",
+            "const": "keyword",
+            "continue": "keyword",
+            "debugger": "keyword",
+            "default": "keyword",
+            "delete": "operator",
+            "do": "keyword",
+            "else": "keyword",
+            "export": "keyword",
+            "finally": "keyword",
+            "for": "keyword",
+            "if": "keyword",
+            "import": "keyword",
+            "instanceof": "operator",
+            "return": "keyword",
+            "super": "keyword",
+            "switch": "keyword",
+            "throw": "keyword",
+            "try": "keyword",
+            "var": "keyword",
+            "while": "keyword",
+            "with": "keyword",
+            "await": "keyword",
+            "yield": "keyword",
+            "implements": "keyword",
+            "let": "keyword",
             "string": "keyword",
             "number": "keyword",
             "boolean": "keyword",
@@ -749,79 +785,119 @@
     ],
     "keywordName": [
       [
-        "(?:keyof|is|unique|satisfies)(?![\\w$])(?!\\s*(?:!|&|\\(|\\*|-|<|\\?|\\[|\\{|\\|))(?=\\s*[!%&()*+,\\-/:;<=>?@[\\]\\^{|}~])",
+        "(?:keyof|is|unique|satisfies)(?![\\w$])(?=\\s*(?:[%)+,:;=>@\\]\\^}]|\\.(?![0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:readonly)(?![\\w$])(?!\\s*(?:\\.\\.\\.|!|&|\\(|\\*|-|<|\\?|@|\\[|\\{|\\|))(?=\\s*[!%&()*+,\\-/:;<=>?[\\]\\^{|}~])",
+        "(?:typeof|delete|await|instanceof|throw|of|case)(?![\\w$])(?=\\s*(?:[%&)*,:;=>?\\]\\^|}]|\\.(?![0123456789])))",
         "identifier"
       ],
       [
-        "(?:abstract|public|private|protected|override|accessor|out|static)(?![\\w$])(?!\\s*(?:\\.\\.\\.|\\*|@|\\[|\\{))(?=\\s*[!%&()*+,\\-/:;<=>?[\\]\\^{|}~])",
+        "(?:readonly)(?![\\w$])(?=\\s*(?:[%)+,:;=>\\]\\^}]|\\.(?![.0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:asserts|infer|target|meta|source|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:abstract|public|private|protected|override|accessor|out|static)(?![\\w$])(?=\\s*(?:[!%&()+,\\-:;<=>?\\]\\^|}]|\\.(?![.0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:extends|implements)(?![\\w$])(?!\\s*(?:!|&|\\(|\\*|-|<|\\?|\\[|\\{|\\|))(?=\\s*[!%&()*+,\\-:;<=>?@[\\]\\^{|}~])",
+        "(?:new)(?![\\w$])(?=\\s*[!%&)*+,\\-;=>?@\\]\\^|}])",
         "identifier"
       ],
       [
-        "(?:get|set)(?![\\w$])(?!\\s*(?:\\[))(?=\\s*[!%&()*+,\\-/:;<=>?@[\\]\\^{|}~])",
+        "(?:asserts|infer|target|meta|source|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:declare)(?![\\w$])(?!\\s*(?:\\.\\.\\.|\\(|\\*|;|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:extends|implements)(?![\\w$])(?=\\s*(?:[%)+,:;=>@\\]\\^}]|\\.(?![0123456789])))",
         "identifier"
       ],
       [
-        "(?:async)(?![\\w$])(?!\\s*(?:\\.\\.\\.|\\(|\\*|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-/:;<=>?[\\]\\^{|}~])",
+        "(?:import)(?![\\w$])(?=\\s*(?:[!%&)+,\\-:;=>?@\\[\\]\\^|}]|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:super)(?![\\w$])(?!\\s*(?:\\(|\\.|\\[))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:function)(?![\\w$])(?=\\s*(?:[!%&)+,\\-.:;=>?@\\[\\]\\^{|}]|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:instanceof|throw|of|case)(?![\\w$])(?!\\s*(?:\\(|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:in)(?![\\w$])(?=\\s*(?:[%),:;=>\\]\\^}]|\\.(?![.0123456789])))",
         "identifier"
       ],
       [
-        "(?:class)(?![\\w$])(?!\\s*(?:<|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:as)(?![\\w$])(?=\\s*(?:[%)+:;=>@\\]\\^]|\\.(?![0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:defer)(?![\\w$])(?!\\s*(?:\\*))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:get|set)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:let|var|using)(?![\\w$])(?!\\s*(?:\\[|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:export)(?![\\w$])(?=\\s*(?:[!%&()+,\\-:;<>?\\]\\^|}]|\\.(?![.0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:if|for|while|switch|require)(?![\\w$])(?!\\s*(?:\\())(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:const)(?![\\w$])(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:else|do)(?![\\w$])(?!\\s*(?:\\(|;|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:default)(?![\\w$])(?=\\s*(?:[%&;=?\\^|]|\\.(?![.0123456789])))",
         "identifier"
       ],
       [
-        "(?:try|finally|global)(?![\\w$])(?!\\s*(?:\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:declare)(?![\\w$])(?=\\s*(?:[%&),:=>?\\]\\^|}]|\\.(?![.0123456789])))",
         "identifier"
       ],
       [
-        "(?:catch|with)(?![\\w$])(?!\\s*(?:\\(|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:async)(?![\\w$])(?=\\s*(?:[!%&)+,\\-:;=>?\\]\\^|}]|\\.(?![.0123456789])|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:type)(?![\\w$])(?!\\s*(?:\\*|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:super)(?![\\w$])(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^{|}]|/(?![*/])))",
         "identifier"
       ],
       [
-        "(?:constructor)(?![\\w$])(?!\\s*(?:\\(|<))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:class)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-.:;=>?@\\[\\]\\^|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:defer)(?![\\w$])(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:let|var|using)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\]\\^|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:if|for|while|switch|require)(?![\\w$])(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:else|do)(?![\\w$])(?=\\s*(?:[%&)*,:=>?\\]\\^|}]|\\.(?![0123456789])))",
+        "identifier"
+      ],
+      [
+        "(?:return)(?![\\w$])(?=\\s*(?:[%&)*,:=>?\\]\\^|]|\\.(?![0123456789])))",
+        "identifier"
+      ],
+      [
+        "(?:break|continue|debugger)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-.:<=>?@\\[\\]\\^{|]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:try|finally|global)(?![\\w$])(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:catch|with)(?![\\w$])(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:type)(?![\\w$])(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/])))",
+        "identifier"
+      ],
+      [
+        "(?:constructor)(?![\\w$])(?=\\s*(?:[!%&)*+,\\-.:;=>?@\\[\\]\\^{|}]|/(?![*/])))",
         "identifier"
       ]
     ],
@@ -1043,14 +1119,7 @@
         "include": "@typeEntry"
       },
       [
-        "(?:keyof|is|unique|satisfies|readonly|abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|async|super|class|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type|constructor)(?![\\w$])(?=\\s*/)",
-        {
-          "token": "identifier",
-          "switchTo": "@value"
-        }
-      ],
-      [
-        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
+        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|export|const|super|defer|let|var|using|if|for|while|switch|require|break|continue|debugger|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
           "switchTo": "@value"
@@ -1124,7 +1193,7 @@
               "switchTo": "@value"
             },
             "unique": {
-              "token": "keyword",
+              "token": "operator",
               "switchTo": "@root"
             },
             "import": {
@@ -1600,7 +1669,7 @@
             "undefined": "keyword",
             "void": "operator",
             "this": "keyword",
-            "unique": "keyword",
+            "unique": "operator",
             "import": "keyword",
             "function": "keyword",
             "in": "keyword",

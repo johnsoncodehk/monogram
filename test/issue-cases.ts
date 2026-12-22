@@ -809,7 +809,7 @@ export const multiLineTests: MultiLineTest[] = [
       '>()',
     ],
     checks: [
-      { line: 0, text: 'abc', scope: 'variable.other' },
+      { line: 0, text: 'abc', scope: 'entity.name.function' },
       { line: 0, text: '<', scope: 'punctuation' },
       { line: 1, text: 'X', scope: 'entity.name.type' },
       { line: 2, text: 'Y', scope: 'entity.name.type' },
@@ -953,7 +953,7 @@ export const multiLineTests: MultiLineTest[] = [
       '}',
     ],
     checks: [
-      { line: 1, text: 'test', scope: 'variable.other' },
+      { line: 1, text: 'test', scope: 'entity.name.function' },
       { line: 2, text: 'Record', scope: 'entity.name.type' },
       { line: 2, text: 'string', scope: 'support.type.primitive' },
       { line: 4, text: '>', scope: 'typeparameters.end' },
@@ -961,7 +961,6 @@ export const multiLineTests: MultiLineTest[] = [
   },
 
   // ── Angle bracket: object shorthand with multiline generics ──
-  // (angle-bracket fallback: string gets entity.name.type inside brackets)
   {
     label: '#894: fn<K extends string>(_: K) in object shorthand',
     lines: [
@@ -972,8 +971,8 @@ export const multiLineTests: MultiLineTest[] = [
       '}',
     ],
     checks: [
-      { line: 1, text: 'fn', scope: 'variable.other' },
-      { line: 2, text: 'string', scope: 'entity.name.type' },
+      { line: 1, text: 'fn', scope: 'entity.name.function' },
+      { line: 2, text: 'string', scope: 'support.type.primitive' },
       { line: 3, text: '>', scope: 'typeparameters.end' },
     ],
   },
@@ -1190,7 +1189,7 @@ export const multiLineTests: MultiLineTest[] = [
       '>(() => {});',
     ],
     checks: [
-      { line: 0, text: 'AFunction', scope: 'variable.other' },
+      { line: 0, text: 'AFunction', scope: 'entity.name.function' },
       { line: 1, text: 'unknown', scope: 'support.type.primitive' },
       { line: 2, text: '=>', scope: 'storage.type.function.arrow' },
     ],
@@ -1464,7 +1463,7 @@ export const multiLineTests: MultiLineTest[] = [
       '>();',
     ],
     checks: [
-      { line: 1, text: 'number', scope: 'entity.name.type' },       // official: variable.other.readwrite
+      { line: 1, text: 'number', scope: 'support.type.primitive' },  // official: variable.other.readwrite
       { line: 2, text: 'Array', scope: 'entity.name.type' },
       { line: 3, text: '>', scope: 'punctuation.definition.typeparameters.end' },
     ],

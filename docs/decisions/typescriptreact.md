@@ -13,7 +13,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 516 | 224 | 0 | 292 | 0 | 277 |
 | star | 149 | 147 | 0 | 2 | 0 | 49 |
-| opt | 316 | 282 | 0 | 34 | 0 | 135 |
+| opt | 315 | 281 | 0 | 34 | 0 | 135 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
@@ -1309,7 +1309,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `<`: two tokens: committed to lt (#0) and lt2 (#1) (one prefix), or to lt3 (#2), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
   - two tokens (SECOND): lt (#0) only before Ident; lt2 (#1) only before Ident; lt3 (#2) only before '>'
-- one token, no mark: 4 star, 1 opt
+- one token, no mark: 4 star
 - JSXElement / lt: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
 - JSXElement / lt: `sep(Type, ',')`: by attempt
 - JSXElement / lt2: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`

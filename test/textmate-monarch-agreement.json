@@ -2,16 +2,14 @@
  "typescript": {
   "files": 42,
   "chars": 1595141,
-  "agree": 98.75,
+  "agree": 98.77,
   "classes": {
-   "type -> name": 2812,
-   "text -> punct": 12,
+   "type -> name": 2783,
    "keyword -> punct": 79,
-   "name -> keyword": 24,
-   "type -> keyword": 1,
-   "name -> type  (the parser: a type)": 3,
-   "name -> punct": 12,
-   "regexp -> punct": 2
+   "name -> keyword": 17,
+   "text -> punct": 1,
+   "regexp -> punct": 2,
+   "name -> punct": 9
   },
   "refusals": {
    "textmate": [],
@@ -51,7 +49,7 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 64,
+   "name -> keyword": 48,
    "type -> keyword": 7,
    "text -> punct": 9,
    "text -> invalid": 5,

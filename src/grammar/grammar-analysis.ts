@@ -344,7 +344,9 @@ export function markupAttributeNameToken(grammar: Grammar, who: string, drawsTex
 }
 
 /** The markup CONTAINER arm — `tagOpen Name … tagClose content* tagOpen closeMarker Name tagClose`
- *  (an element with children) of a ROOT region — and the data its two rules read:
+ *  (an element with children) of a ROOT region, or `tagOpen Name … tagClose content* closeTag Name
+ *  tagClose` of a region entered from code that declares its name rule (ElementRegion.tagName) — and
+ *  the data its two rules read:
  *    • the end tag's name is the start tag's (exactly, or in any case: ElementRegion.ignoreNameCase), in
  *      every markup grammar (a root region with a close marker), whatever else it declares;
  *    • an element named in `optionalEnd` stops its content at a start tag whose name is one of
@@ -360,7 +362,8 @@ export interface MarkupContainer {
   contentIdx: number;       // index of the `content*` quantifier
   closeStart: number;       // index where the end tag begins (its tagOpen)
   closeNameIdx: number;     // index of the end tag's name (a token ref)
-  nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name)
+  nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name); empty where a rule does
+  closeTag: string | null;  // a region entered from code: the token that opens an end tag, the name being a RULE's tokens; null: a root region's
   tagOpen: string; closeMarker: string;   // the root region's delimiters the container's tests read
   ignoreCase: boolean;                    // names are compared lowercased (ElementRegion.ignoreNameCase)
   optionalEnd: Map<string, Set<string>>;  // name → trigger start-tag names (lowercased under ignoreCase)
@@ -368,8 +371,9 @@ export interface MarkupContainer {
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
   // the parser facts of a markup file: its root region's delimiters and its optional end tags
   const el = grammar.elements;
-  if (el?.ignoreNameCase && el.entry !== 'root') throw new Error('elements.ignoreNameCase: only a root region\'s parser compares the names of a start and an end tag');
-  if (el?.entry !== 'root' || el.closeMarker === undefined) return null;
+  if (el?.ignoreNameCase && el.entry !== 'root') throw new Error('elements.ignoreNameCase: only a root region\'s names are compared in any case so far');
+  if (el && el.entry !== 'root') return el.tagName === undefined ? null : ruleNamedContainer(grammar, el, el.tagName);
+  if (el?.closeMarker === undefined) return null;
   const ignoreCase = !!el.ignoreNameCase, key = (name: string): string => (ignoreCase ? name.toLowerCase() : name);
   const optionalEnd = new Map<string, Set<string>>();
   for (const [name, triggers] of Object.entries(grammar.markup?.optionalEndTags ?? {})) {
@@ -395,12 +399,43 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
       if (!isLit(items[contentIdx - 1], close)) continue;   // the start tag's `>` precedes content
       return {
         arm: alt, items, openNameIdx: 1, contentIdx, closeStart: n - 4, closeNameIdx: n - 2,
-        nameTokens: new Set([openName.name, closeName.name]), ignoreCase, optionalEnd, tagOpen: open, closeMarker: cm,
+        nameTokens: new Set([openName.name, closeName.name]), closeTag: null, ignoreCase, optionalEnd, tagOpen: open, closeMarker: cm,
       };
     }
   }
   return null;
 }
+
+/** The container arm of a region entered from code (markupContainerOf), whose element name is rule `name`. The parser
+ *  compares the two names from their last tokens back to the token before each (parser-ir.ts MkOp `same`), so a name
+ *  holds neither the tagOpen nor the closeTag. A declaration no arm answers, or two do, is refused: names would go
+ *  uncompared in silence. */
+function ruleNamedContainer(grammar: Grammar, el: ElementRegion, name: string): MarkupContainer {
+  const no = (m: string): never => { throw new Error(`elements.tagName: ${m}`); };
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body]));
+  if (!rules.has(name)) no(`no rule named '${name}' (in a region entered from code it is the rule of an element's name)`);
+  const seen = new Set([name]);
+  for (const n of seen) {
+    const body = rules.get(n);
+    if (body === undefined ? n === el.closeTag : collectLiterals(body).includes(el.tagOpen)) no(`'${name}' may hold the token that opens a tag (in '${n}'): no element's name`);
+    if (body !== undefined) for (const r of refNames(body)) seen.add(r);
+  }
+  const isLit = (e: RuleExpr | undefined, v: string) => e?.type === 'literal' && e.value === v;
+  const isRef = (e: RuleExpr | undefined, v: string) => e?.type === 'ref' && e.name === v;
+  const found: MarkupContainer[] = [];
+  for (const rule of grammar.rules) for (const arm of rule.body.type === 'alt' ? rule.body.items : [rule.body]) {
+    if (arm.type !== 'seq') continue;
+    const items = arm.items, n = items.length, contentIdx = n - 4, content = items[contentIdx];
+    if (n < 7 || !isLit(items[0], el.tagOpen) || !isRef(items[1], name) || !isLit(items[contentIdx - 1], el.tagClose)) continue;
+    if (content?.type !== 'quantifier' || content.kind !== '*' || !isRef(items[n - 3], el.closeTag!) || !isRef(items[n - 2], name) || !isLit(items[n - 1], el.tagClose)) continue;
+    found.push({ arm, items, openNameIdx: 1, contentIdx, closeStart: n - 3, closeNameIdx: n - 2, nameTokens: new Set(), closeTag: el.closeTag!, ignoreCase: false, optionalEnd: new Map(), tagOpen: el.tagOpen, closeMarker: el.closeMarker });
+  }
+  if (found.length !== 1) no(`${found.length === 0 ? 'no arm is' : `${found.length} arms are`} \`${el.tagOpen} ${name} … ${el.tagClose} content* ${el.closeTag} ${name} ${el.tagClose}\`: exactly one compares its names`);
+  return found[0]!;
+}
+/** The rules and tokens an expression names. */
+const refNames = (e: unknown): string[] => (e === null || typeof e !== 'object' ? []
+  : [...((e as RuleExpr).type === 'ref' ? [(e as { name: string }).name] : []), ...Object.values(e).flatMap(refNames)]);
 
 /** A precedence ladder resolved to binding powers: what the Pratt core of a rule reads. Levels are
  *  spaced 2 apart (level i has bp 2*(i+1)), so `below` (lbp-1) sits between two levels. */
@@ -1242,8 +1277,8 @@ export const ENGINE_WHITESPACE: [number, number][] = [[9, 13], [32, 32], [0xa0, 
  * states know tab, LF, FF, CR and space only). Null when it is the engine's whitespace (no tag
  * token can begin with one: JSX), and every lexer then skips the engine's in a tag as in code.
  */
-export function tagBlankOf(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'tagTokens' | 'tagName'>): [number, number][] | null {
-  const names = [...(region.tagTokens ?? []).map((t) => (typeof t === 'string' ? t : t.token)), ...(region.tagName !== undefined ? [region.tagName] : [])];
+export function tagBlankOf(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'entry' | 'tagTokens' | 'tagName'>): [number, number][] | null {
+  const names = [...(region.tagTokens ?? []).map((t) => (typeof t === 'string' ? t : t.token)), ...(region.entry === 'root' && region.tagName !== undefined ? [region.tagName] : [])];
   let starts: [number, number][] = [];
   for (const n of names) {
     const t = grammar.tokens.find((x) => x.name === n);

@@ -34,6 +34,8 @@ const ROWS: Record<string, Rows> = {
     "a single-quoted value with '' escapes": n => `d: '${fill("it''s the word; ", n)}'`,
     'a flow mapping of JSON': n => `d: ${json(n)}`,
     'a comment': n => `# ${prose(n)}${url}`,
+    // half of the line is its indentation: a rule that gives the indentation back a space at a time reads the rest each time
+    'a deeply indented command with pipes': n => `${' '.repeat(n / 2)}run: ${fill('cat a | ', n / 2)}`,
     'a workflow condition': n => `if: ${fill("github.event_name == 'push' || startsWith(github.ref, 'refs/tags/') && ", n)}`,
   },
   // TSX has every rule of the other three script grammars that a long line meets
@@ -43,6 +45,7 @@ const ROWS: Record<string, Rows> = {
     'a data: URL': n => `const a = "data:image/png;base64,${base64(n)}==";`,
     'an array of numbers': n => `const a = [${items(i => `${i * 37}, `, n)}];`,
     'an object': n => `const a = ${json(n)};`,
+    'a parameter aligned far from its comma': n => `function f(a,${' '.repeat(n / 2)}${fill('b: B, ', n / 2)}) {}`,
     'a union type': n => `type A = ${items(i => `"name-${i}" | `, n)}"z";`,
     'JSX text': n => `const a = <p>${prose(n)}</p>;`,
     'a class attribute': n => `const a = <p className="${fill('px-4 py-2 hover:bg-gray-100 ', n)}">x</p>;`,

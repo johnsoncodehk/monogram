@@ -275,7 +275,7 @@ module.exports = grammar({
 
     jsxchild: $ => choice($.jsxelement, $.jsxcontainer, $.jsxtext),
 
-    jsxelement: $ => choice(seq("<", $.jsxtag_name, repeat($.jsxattr), $.jsxself_close), seq("<", $.jsxtag_name, repeat($.jsxattr), ">", repeat($.jsxchild), $.jsxclose, optional($.jsxtag_name), ">"), seq("<", ">", repeat($.jsxchild), $.jsxclose, ">")),
+    jsxelement: $ => choice(seq("<", $.jsxtag_name, repeat($.jsxattr), $.jsxself_close), seq("<", $.jsxtag_name, repeat($.jsxattr), ">", repeat($.jsxchild), $.jsxclose, $.jsxtag_name, ">"), seq("<", ">", repeat($.jsxchild), $.jsxclose, ">")),
 
     shebang: $ => token(/#![^\n\r\u2028\u2029]*/),
 

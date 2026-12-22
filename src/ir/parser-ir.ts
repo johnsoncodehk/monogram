@@ -154,7 +154,7 @@ type StepOp =
   | { t: 'retag'; open: string; sig: string }                   // zero-width, always true, after an element's start tag: where the signature's bracket `sig` follows the tag `<Name>`, the lexer read a type-parameter list there: an element is demanded at its tagOpen (trail.algo.ts retag)
   | { t: 'cut'; test: Step; ahead: Step[] };                   // zero-width, always true: a COMMIT POINT (RuleExpr.cutAhead) of the arm it stands in; where `test` (the positive `ahead` / `look` step of `ahead`, the point's items: not run) holds, it marks the arm committed (the engine's cut flag, which the arm's cut candidate reads: prattShell)
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
-// open: the token just matched is the element's name (the register is its index); always true.
+// open: the token just matched is the element's name, or its last token (the register is its index); always true.
 // more: the next two tokens are not a start tag that ends the element (a trigger of its optional end).
 // same: the token just matched spells the element's name (in any case under ContainerPlan.ignoreCase).
 // optional: the element's end tag may be absent (its name has an optional end).
@@ -895,9 +895,9 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     }
     return false;
   };
-  // (a grammar without a `mkTest` step has no register to read; with one, a Pratt rule is taken to read it)
-  const hasMk = (st: Step): boolean => st.t === 'mkTest' || stepKids(st).some(hasMk);
-  const mk = rules.some((r) => ruleBodies(r).some((body) => body.some(hasMk))) ? fix((r, has) => r.alts.some((a) => mkIn(a, has, false, false))) : new Set<string>();
+  // (where no body reads the register from outside itself there is nothing to inherit: a grammar without a container, or
+  // one whose containers all open their name first, as a rule-named one does; else a Pratt rule is taken to read it)
+  const mk = rules.some((r) => ruleBodies(r).some((body) => mkIn(body, () => false, false, false))) ? fix((r, has) => r.alts.some((a) => mkIn(a, has, false, false))) : new Set<string>();
   const why = (name: string): string | null => {
     const r = byName.get(name);
     if (!r || r.kind !== 'rd') return 'a Pratt rule';
@@ -1672,7 +1672,10 @@ export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.te
 // its steps are markupArmSteps; its tests read the element-name register (lex-family.ts
 // containerFns). Parser facts of a root region, apart from its lexer facts (ElementPlan).
 export type ContainerPlan = {
-  nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens)
+  nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens); none where a rule carries the name
+  // A name that is a rule's tokens (MarkupContainer.closeTag): the literal before the start tag's name and the token kind
+  // before the end tag's, where `same` walking back over the two names stops (cursor.algo.ts mkNames). null: one token each.
+  back: { open: string; close: string } | null;
   ignoreCase: boolean;                  // names are compared lowercased (ElementRegion.ignoreNameCase)
   optionalEnd: [string, string[]][];    // element name -> the start-tag names that end it (lowercased under ignoreCase)
 };
@@ -2114,7 +2117,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
   const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
   if (markupArm && markupArm.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup container: an operator in the container arm');
-  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], ignoreCase: markupArm.ignoreCase, optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
+  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], back: markupArm.closeTag === null ? null : { open: markupArm.tagOpen, close: markupArm.closeTag }, ignoreCase: markupArm.ignoreCase, optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),
@@ -3136,6 +3139,7 @@ export type RuleLowering = {
   ind: string;                                   // a statement's indentation
   ifThen(test: string, then: string): string;    // `if test then` (no indentation)
   accept(i: number, form: string | null): string;   // the statement returning alternative i's match; form: the form it sets (RdRule.altForm; null: none, or a unit arm's, set by its call)
+  arm?(i: number, form: string | null): string | null;   // PREDICTIVE / SINGLE: alternative i whole, its steps and its match returned (null or absent: ifThen its condition, accept)
   open(clean: boolean): string;                  // PREDICTIVE / SINGLE: the checkpoint at entry (clean: RdRule.clean, only what accept reads)
   peekOrFail: string;                            // PREDICTIVE: buffer the next token; none: no match
   armJoin: string;                               // between PREDICTIVE arms
@@ -3352,11 +3356,12 @@ function shareCond(g: AltShare, S: StepLowering): string {
 function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
+  const whole = (i: number, steps: Step[]): string => L.arm?.(i, setForm(r, L, i)) ?? L.ifThen(condAt(i, steps), L.accept(i, setForm(r, L, i)));
   if (r.predictive) {
-    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${L.ifThen(condAt(i, steps), L.accept(i, setForm(r, L, i)))} }`)}`;
+    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${whole(i, steps)} }`)}`;
     return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
-  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0, setForm(r, L, 0)))}`, L.fail(r.clean)];
+  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${whole(0, r.alts[0]!)}`, L.fail(r.clean)];
   // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
   // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
   const shares = L.steps.shaped ? [] : altShares(r);
@@ -5338,7 +5343,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   };
   // A TAG RULE (the tag repairs, recovery-family.ts): an rd rule whose every alternative begins with the root region's tagOpen literal (an
   // element rule), in a grammar with a markup container. Its calls carry the flag (REC_S_RULE cell 2).
-  const tagOpenLit = ir.container !== null && ir.elements ? ir.elements.tagOpen : null;
+  const tagOpenLit = ir.container !== null && ir.container.back === null && ir.elements ? ir.elements.tagOpen : null;
   const tagRule = (name: string): boolean => {
     const r = ir.rules.find((x) => x.name === name);
     return tagOpenLit !== null && r !== undefined && r.kind === 'rd' && r.altFirst.length > 0 && r.altFirst.every((f) => f !== null && f.toks.length === 0 && f.lits.length === 1 && f.lits[0] === tagOpenLit);

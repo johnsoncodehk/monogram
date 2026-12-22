@@ -581,6 +581,35 @@
   "}\n(x)",
   "} x = import(\"m\");"
  ],
+ "javascriptreact": [
+  " = <a>function</a>;",
+  " = a < b > c;",
+  "case x = <this.x></this.x>;",
+  "default x = <a/> / 2 / 3;",
+  "defer x = <a>function</a>;",
+  "let a = <><p>It's</>{`${<b/>}`}</>;\nx</*c*/y;",
+  "meta x = <a.b c:d=\"e\" {...f}/>;",
+  "x , = <a>return</a>;",
+  "x . = <a x=<></> y=\"1\"/>;",
+  "x = (<a/> / 2;",
+  "x = (<a/>) / export 2;",
+  "x = <></;",
+  "x = <></enum >;",
+  "x = <a . b>t</a/*c*/.b>for ;",
+  "x = <a b=\"c\" : d={e}>t {f} <g/> h</a>;",
+  "x = <a x=<></> y=\"1\"/>await ;",
+  "x = <a x=<b/> ;",
+  "x = <a x=<null b y=<c/>>t</b>>u</a>;",
+  "x = <a>;</a;",
+  "x = <a>return</a;",
+  "x = <a>{...b}{}</>;",
+  "x = <b>(it's)</>;",
+  "x = <b>(it's)</b>else ;",
+  "x = <new if></if>;",
+  "x = <using a>,</a>, 1;",
+  "x let = <a b=\"c\" d={e}>t {f} <g/> h</a>;",
+  "yield x = <a>{b, c}</a>;"
+ ],
  "nestedentry": [
   "",
   ": []",
@@ -600,6 +629,9 @@
   "*2+3",
   "1)",
   "1+"
+ ],
+ "tagtokdialect": [
+  "<a k=n'>{x}</>"
  ],
  "typescript": [
   " (var a = 1 in b);",
