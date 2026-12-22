@@ -4,42 +4,20 @@
 // a rejected text is rejected; a missing value is missing). What it catches that no other check
 // does: a typed Rust build that differs from the reference (a construct, a type, a writer).
 // Needs rustc (on this box through the rustlink wrapper: PATH=$SHARED/rustlink/bin:$PATH).
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
-import { rustTarget } from '../src/targets/target-rust.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
 import { c, child, cook, node, syn, text } from '../src/shape/shape2-schema.ts';
 import { token, rule, defineGrammar, many, plus, oneOf, range, arm, field } from '../src/api.ts';
-import { cachedRustc } from './build-cache.ts';
+import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
 
 type AnyShape = Parameters<typeof evaluateShape>[0];
-const TMP = join(tmpdir(), 'monogram-shape-typed-rust');
-mkdirSync(TMP, { recursive: true });
-const MAIN = `
-fn main() {
-    use std::io::Read;
-    let mut all = String::new();
-    std::io::stdin().read_to_string(&mut all).unwrap();
-    std::panic::set_hook(Box::new(|_| {}));
-    std::thread::Builder::new().stack_size(512 << 20).spawn(move || {
-        for src in all.split('\\u{0}') {
-            let line = match std::panic::catch_unwind(|| match parse_shape(src) {
-                Ok(a) => format!("A\\t{}", a.to_json()),
-                Err(e) if e == "syntax error" => "R\\t".to_string(),
-                Err(e) => format!("M\\t{}", e),
-            }) { Ok(l) => l, Err(e) => format!("P\\t{}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()) };
-            println!("{}", line);
-        }
-    }).unwrap().join().unwrap();
-}
-`;
+const TMP = TYPED_TMP;
 /** Keys sorted (a kind's fields are the union over its terms, so a writer's key order is the union's). */
 const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v !== null && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v);
 /** The first path at which two JSON values differ. */
@@ -54,31 +32,10 @@ const want = (shape: AnyShape, src: string): string => {
   try { return `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(evaluateShape(shape, createParser(shape.source).parse(src), src) ?? null))))}`; }
   catch (e) { return /Parse error|Unexpected character/.test(String(e)) ? 'R' : 'M'; }
 };
-/** The Rust parser's offsets are BYTES, the evaluator's UTF-16 units: a source with a non-ASCII character (a BOM) is compared
- * after mapping the typed AST's `start` / `end` (the node keys of these shapes) to units. */
-function utf16Offsets(v: unknown, src: string): unknown {
-  if (!/[^\x00-\x7f]/.test(src)) return v;
-  const at = new Map<number, number>();
-  let b = 0;
-  for (let i = 0; i < src.length;) { const cp = src.codePointAt(i)!; at.set(b, i); b += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; i += cp > 0xffff ? 2 : 1; }
-  at.set(b, src.length);
-  const walk = (x: unknown): unknown => Array.isArray(x) ? x.map(walk) : x !== null && typeof x === 'object'
-    ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, (k === 'start' || k === 'end') && typeof y === 'number' ? (at.get(y) ?? y) : walk(y)])) : x;
-  return walk(v);
-}
 let failures = 0, rows = 0;
 const kinds = new Map<string, number>();
 function check(name: string, shape: AnyShape, srcs: string[], quiet = false): void {
-  const file = join(TMP, `${name}.rs`), bin = join(TMP, name);
-  writeFileSync(file, emitParser(shape.source, rustTarget, { shape }) + MAIN);
-  // OWED: compiled without RUSTC_LINTS for now. The shape-building module (emit option `shape`)
-  // still holds unused code: 26 findings on namedcalc, 1399 on tsc-synthesized (2026-11-24), nearly
-  // all from the shape family's arm constructors (unread lo / hi / off / end, per-arm temporaries
-  // assigned and never read), plus Parser methods (look_end, look_reset, sh_tag, finish), EntryMeta's
-  // fields and Ast helpers the shape plan does not call. This line takes RUSTC_LINTS when they are 0.
-  cachedRustc(['-A', 'warnings', '-C', 'opt-level=1', file, '-o', bin], { timeout: 600_000 });
-  // maxBuffer: the whole-file JSON of the tsc rows is several MB now that types are mapped (the default is 1 MB)
-  const out = execFileSync(bin, { input: srcs.join('\0'), maxBuffer: 1 << 30 }).toString().trimEnd().split('\n');
+  const out = typedRustLines(name, shape, srcs);
   srcs.forEach((src, i) => {
     const line = out[i] ?? '';
     // A lex error panics in parse_with (the interpreter throws it too): a rejection.

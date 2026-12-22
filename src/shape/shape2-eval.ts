@@ -15,7 +15,7 @@ import type { Grammar, RuleDecl, RuleExpr, TemplateDelimiters } from '../grammar
 import { isKeywordLiteral, ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import { nameRule, OP_FORM_CHILDREN, type RuleNames } from '../grammar/grammar-names.ts';
 import { COOK } from './shape-cook.ts';
-import { COOK_FNS, OPERATORS, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
+import { COOK_FNS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
 
 // ── Values ──
 
@@ -63,9 +63,23 @@ function editDistance(a: string, b: string): number {
 export type SlotKind = 'node' | 'leaf' | 'branch';
 export type Card = 'one' | 'opt' | 'many';
 /** A named child. `quants`: the repetitions / optionals around it inside its scope, outer first.
- * `delims`: a template part's opening and closing delimiters (the `{ inside }` span). */
+ * `delims`: the opening and closing delimiters of a template part, or of a token that always starts with
+ * the same text (the `{ inside }` span). */
 export type Slot = { name: string; kind: SlotKind; rule?: string; node: RuleExpr; quants: RuleExpr[]; branches?: Map<string, ScopeInfo>; delims?: [string, string] };
-export type ScopeInfo = { where: string; slots: Map<string, Slot> };
+export type ScopeInfo = { where: string; slots: Map<string, Slot>; literals?: Slot[] };
+/** The child a term's name stands for in a scope: a named one, or a literal the grammar gives no name (schema `literal`). */
+export function slotIn(info: ScopeInfo, name: string): Slot | undefined {
+  const own = info.slots.get(name);
+  if (own || name[0] !== "'") return own;
+  const [, value, i, n] = /^'(.*)'(?: (\d+) of (\d+))?$/s.exec(name) ?? [], same = (info.literals ?? []).filter((s) => s.name === value);
+  const slot = same.length === Number(n ?? 1) ? same[Number(i ?? 1) - 1] : undefined;
+  return slot && { ...slot, name };
+}
+/** The names of a scope's unnamed literals. */
+const literalNames = (info: ScopeInfo): string[] => (info.literals ?? []).map((s, k, all) => {
+  const n = all.filter((x) => x.name === s.name).length;
+  return `'${s.name}'${n === 1 ? '' : ` ${all.slice(0, k + 1).filter((x) => x.name === s.name).length} of ${n}`}`;
+});
 export type ArmInfo = ScopeInfo & { rule: string; arm: string; form?: 'binary' | 'prefix' | 'postfix'; items?: RuleExpr[] };
 
 const ZERO_WIDTH = ZERO_WIDTH_MARKERS;
@@ -73,6 +87,8 @@ const isList = (q: RuleExpr): boolean => q.type === 'sep' || (q.type === 'quanti
 export const cardOf = (quants: RuleExpr[]): Card => (quants.some(isList) ? 'many' : quants.length ? 'opt' : 'one');
 
 export type GrammarView = {
+  /** The text every token of a kind starts with, for those whose pattern says so. */
+  prefixes: Map<string, string>;
   rules: Map<string, RuleDecl>; tokens: Set<string>; templates: Map<string, TemplateDelimiters>; arms: Map<string, ArmInfo[]>;
   names: Map<string, RuleNames>;
   /** Each structural alternation's branch scopes, in branch order. */
@@ -90,7 +106,7 @@ export type GrammarView = {
  * The nodes below are this view's own (no grammar node holds them); every part leaf carries its
  * delimiters from the token's template config, for the `{ inside }` span. A hole is a fresh
  * expression context: its node takes every inherited attribute's DEFAULT. */
-type TemplateView = {
+export type TemplateView = {
   noSub: ScopeInfo; sub: ScopeInfo; middle: ScopeInfo; tail: ScopeInfo;
   quasi: RuleExpr; head: RuleExpr; iter: RuleExpr; expr: RuleExpr; part: RuleExpr; middleLit: RuleExpr; tailLit: RuleExpr;
 };
@@ -119,6 +135,7 @@ function viewOf(grammar: Grammar): GrammarView {
     rules: new Map(grammar.rules.map((r) => [r.name, r])),
     tokens: new Set(grammar.tokens.map((t) => t.name)),
     templates: new Map(grammar.tokens.filter((t) => t.template).map((t) => [t.name, t.template!])),
+    prefixes: new Map(grammar.tokens.flatMap((t) => { const p = t.pattern, x = typeof p === 'object' && p.type === 'seq' ? p.items[0] : null; return typeof x === 'string' && x !== '' ? [[t.name, x] as [string, string]] : []; })),
     arms: new Map(),
     names: new Map(),
     branchScopes: new Map(),
@@ -174,11 +191,14 @@ function walk(g: GrammarView, names: RuleNames, it: RuleExpr, quants: RuleExpr[]
         const v = templateView(`${scope.where} ${names.childOf.get(it)?.name ?? it.name}`, delims, holeRule);
         g.templateViews.set(it, v);
         add('branch', undefined, new Map([['noSubstitution', v.noSub], ['substitution', v.sub]]));
-      } else if (g.tokens.has(it.name)) add('leaf');
+      } else if (g.tokens.has(it.name)) { add('leaf'); if (g.prefixes.has(it.name) && names.childOf.has(it)) scope.slots.get(names.childOf.get(it)!.name)!.delims = [g.prefixes.get(it.name)!, '']; }
       else add('node', it.name);
       return;
     }
-    case 'literal': add('leaf'); return;
+    case 'literal':
+      if (names.childOf.has(it)) add('leaf');
+      else (scope.literals ??= []).push({ name: it.value, kind: 'leaf', node: it, quants });
+      return;
     case 'group': walk(g, names, it.body, quants, scope); return;
     case 'seq': for (const s of it.items) walk(g, names, s, quants, scope); return;
     case 'quantifier': walk(g, names, it.body, [...quants, it], scope); return;
@@ -286,7 +306,7 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
   }
   function greedy(e: RuleExpr, i: number, f: Frame): number {
     const c = kids[i];
-    const take = (item: Item): number => { if (names.childOf.has(e)) f.caps.set(e, item); return i + 1; };
+    const take = (item: Item): number => { if (names.childOf.has(e) || e.type === 'literal') f.caps.set(e, item); return i + 1; };
     const isLit = (value: string, x: CstChild | undefined): x is CstLeaf =>
       isLeaf(x) && x.tokenType === (isKeywordLiteral(value) ? '$keyword' : '$punct') && src.slice(x.offset, x.end) === value;
     switch (e.type) {
@@ -358,7 +378,7 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
     return m(items[k], i, f, (j) => seqM(items, k + 1, j, f, done));
   }
   function cap(e: RuleExpr, f: Frame, item: Item, i: number, done: (i: number) => boolean): boolean {
-    const named = names.childOf.has(e);
+    const named = names.childOf.has(e) || e.type === 'literal';
     if (named) f.caps.set(e, item);
     if (done(i)) return true;
     if (named) f.caps.delete(e);
@@ -485,7 +505,7 @@ type SScope = { info: ScopeInfo; base: RuleExpr[]; outer?: SScope; vars: Set<str
 const startsWith = (a: RuleExpr[], p: RuleExpr[]): boolean => p.every((q, i) => a[i] === q);
 
 function resolveStatic(s: SScope, name: string): { slot: Slot; card: Card; scope: SScope } | undefined {
-  const slot = s.info.slots.get(name);
+  const slot = slotIn(s.info, name);
   if (slot && startsWith(slot.quants, s.base)) return { slot, card: cardOf(slot.quants.slice(s.base.length)), scope: s };
   return s.outer ? resolveStatic(s.outer, name) : undefined;
 }
@@ -493,6 +513,7 @@ function resolveStatic(s: SScope, name: string): { slot: Slot; card: Card; scope
 function visibleNames(s: SScope): string[] {
   const out: string[] = [];
   for (let x: SScope | undefined = s; x; x = x.outer) for (const [n, sl] of x.info.slots) if (startsWith(sl.quants, x.base) && !out.includes(n)) out.push(n);
+  for (let x: SScope | undefined = s; x; x = x.outer) out.push(...literalNames(x.info).filter((n) => !out.includes(n)));
   return out;
 }
 const hasVar = (s: SScope, name: string): boolean => s.vars.has(name) || (s.outer ? hasVar(s.outer, name) : false);
@@ -528,6 +549,9 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
   const rightDependent: RightDependent[] = [];
   // The RECORD-VALUED rules (see `get` in shape2-schema.ts): rule -> its field names.
   const recordRules = new Map<string, Set<string>>();
+  const nodeFields = kindFields(spec);
+  /** Whether a term reads the whole value of the child `name`. */
+  const uses = (x: unknown, name: string): boolean => x !== null && typeof x === 'object' && ((((x as Term).t === 'child' || (x as Term).t === 'with') && (x as { name: string }).name === name) || Object.values(x).some((y) => uses(y, name)));
   for (const [rule, arms] of Object.entries(spec.rules ?? {})) {
     if (arms === null || typeof arms !== 'object') continue;
     const terms = Object.entries(arms as Record<string, Term>);
@@ -666,7 +690,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
   }
 
   function findSlotAnywhere(s: ScopeInfo, name: string): Slot | undefined {
-    const own = s.slots.get(name);
+    const own = slotIn(s, name);
     if (own) return own;
     for (const sl of s.slots.values()) for (const b of sl.branches?.values() ?? []) {
       const r = findSlotAnywhere(b, name);
@@ -738,6 +762,26 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         if (!fields) err(w, `get(${e.name}, ${e.field}): ${r.slot.rule} is not record-valued; a node's fields are not projectable`);
         else if (!fields.has(e.field)) err(w, `get(${e.name}, ${e.field}): ${r.slot.rule} has no field ${e.field} (its fields: ${[...fields].join(', ')})`);
         return 'any';
+      }
+      case 'onKind': case 'field': case 'with': {
+        const r = slotOf(e.name, e.t);
+        if (r && (r.slot.kind !== 'node' || recordRules.has(r.slot.rule!))) err(w, `${e.t}(${e.name}): ${e.name} is ${r.slot.kind === 'node' ? 'record-valued' : `a ${r.slot.kind}`}; only a child built as a node has a kind and fields`);
+        if (r && r.card === 'many') err(w, `${e.t}(${e.name}): ${e.name} is a list`);
+        if (e.t === 'field') {
+          if (![...nodeFields.values()].some((fs) => fs.includes(e.field))) err(w, `field(${e.name}, ${e.field}): no node term has a field ${e.field}`);
+          return 'any';
+        }
+        if (e.t === 'with') {
+          const names = Object.keys(e.fields ?? {});
+          if (![...nodeFields.values()].some((fs) => names.every((f) => fs.includes(f)))) err(w, `with(${e.name}): no kind has the fields ${names.join(', ')}`);
+          if (uses(e.fields, e.name)) err(w, `with(${e.name}): its fields read the value of ${e.name}, which it takes over (read a field of it with field(${e.name}, ...))`);
+          for (const f of names) sub(e.fields[f], `.${f}`);
+          if (e.span !== undefined) { if (!('from' in e.span)) err(w, 'with: span is { from, to }'); span(e.span, s, w, slotReads); }
+          return 'node';
+        }
+        const tys = Object.entries(e.cases ?? {}).map(([k, x]) => { if (!nodeFields.has(k)) err(w, `onKind(${e.name}): no node term builds a ${k} (${nearest(nodeFields.keys(), k)})`); return sub(x, `case ${k}`); });
+        if (e.else !== undefined) tys.push(sub(e.else, 'else'));
+        return join(tys);
       }
       case 'text': {
         if (e.name === undefined) return 'string';
@@ -868,7 +912,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
       const r = resolveStatic(s, nm);
       if (r) slotReads?.add(r.slot);
       if (!r) err(w, `span.inside: ${s.info.where} has no child ${nm} (its children: ${nearest(visibleNames(s), nm)})`);
-      else if (!r.slot.delims) err(w, `span.inside: ${nm} is not a delimited template part (a template's quasi / head / literal)`);
+      else if (!r.slot.delims) err(w, `span.inside: ${nm} is neither a template part (a template's quasi / head / literal) nor a token that always starts with the same text`);
       else if (r.card !== 'one') err(w, `span.inside: ${nm} is ${r.card === 'opt' ? 'optional' : 'a list'}`);
       return;
     }
@@ -977,6 +1021,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
   const synMemo = new WeakMap<CstNode, Map<string, Scalar>>();
   const threadMemo = new WeakMap<CstNode, Map<string, Map<CstNode, Scalar>>>();
   const inhMemo = new WeakMap<CstNode, Inh>();
+  const nodeFields = kindFields(spec);
   const nodesAttrs = Object.entries(spec.inherited ?? {}).filter(([, d]) => d.type === 'nodes').map(([k]) => k);
   /** The nodes attributes each node's arm has read (placed, or handed on). */
   const placed = new WeakMap<CstNode, Set<string>>();
@@ -1118,7 +1163,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     return out;
   }
   function resolve(s: RScope, name: string): { items: (Item | undefined)[]; card: Card; scope: RScope } {
-    const slot = s.info.slots.get(name);
+    const slot = slotIn(s.info, name);
     if (slot && startsWith(slot.quants, s.base)) {
       const rest = slot.quants.slice(s.base.length);
       return { items: collect(s.frame, rest, slot.node), card: cardOf(rest), scope: s };
@@ -1185,6 +1230,25 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
         const rec = itemValue(r.items[0], r.scope, t.name) as { record: Record<string, ShapeValue> } | undefined;
         return rec === undefined ? undefined : rec.record[t.field];
       }
+      case 'onKind': case 'field': case 'with': {
+        const r = resolve(s, t.name);
+        const n = itemValue(r.items[0], r.scope, t.name) as ShapeNode | undefined;
+        if (n === undefined) return undefined;
+        const kind = n[keys.kind] as string;
+        if (t.t === 'onKind') {
+          const c = Object.hasOwn(t.cases, kind) ? t.cases[kind] : t.else;
+          if (c === undefined) throw new ShapeUnmapped(s.info.where, `onKind(${t.name}).${kind}`);
+          return ev(c, s);
+        }
+        const names = nodeFields.get(kind) ?? [], asked = t.t === 'field' ? [t.field] : Object.keys(t.fields);
+        for (const f of asked) if (!names.includes(f)) throw new ShapeUnmapped(s.info.where, `${t.t}(${t.name}, ${f}) of a ${kind}`);
+        if (t.t === 'field') return n[t.field] as ShapeValue | undefined;
+        const out: Record<string, ShapeValue> = {
+          [keys.kind]: kind, [keys.start]: t.span && 'from' in t.span ? spanEdge(s, t.span.from, 'start') : s.node.offset, [keys.end]: t.span && 'to' in t.span ? spanEdge(s, t.span.to, 'end') : s.node.end,
+        };
+        for (const f of names) { const val = f in t.fields ? ev(t.fields[f]!, s) : n[f] as ShapeValue | undefined; if (val !== undefined) out[f] = val; }
+        return out as ShapeNode;
+      }
       case 'node': {
         const fields: Record<string, ShapeValue> = {};
         for (const [k, x] of Object.entries(t.fields)) {
@@ -1225,7 +1289,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
         const on = ev(t.on, s) as string;
         if (Object.hasOwn(t.cases, on)) return ev(t.cases[on], s);
         if (t.else !== undefined) return ev(t.else, s);
-        throw new Error(`shape2: ${s.info.where}: match has no case ${JSON.stringify(on)}`);
+        throw new ShapeUnmapped(s.info.where, `match(${JSON.stringify(on)})`);
       }
       case 'if': return ev(ev(t.cond, s) ? t.then : t.else, s);
       case 'and': return t.args.every((x) => ev(x, s) === true);

@@ -2045,6 +2045,8 @@ const aid = (rule: string, key: string, rid: number): number => (SHAPE_RS ? SHAP
 // dispatch on the arm at run time; rust-shape.ts).
 const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_RS ? `${p}.fin::<{ ${slotArmRs(id)} }>(${rest})` : `${p}.finish(${id}, ${rest})`);
 // An arm some site finishes from its slots (its construct plan is printed: rust-shape.ts rsPlanFns).
+/** The typed build's argument of match_template: the arm that builds the template with holes (0xFFFF: none reads it). */
+const tplArgRs = (tpl: number | undefined): string => (SHAPE_RS ? `, ${tpl === undefined ? 0xFFFF : slotArmRs(tpl)}` : '');
 const slotArmRs = (id: number | string): number | string => { SHAPE_RS!.slotArms.add(Number(id)); return id; };
 // How a rule function hands over its node. The typed build (SHAPE_RS): the function pushes its own
 // finished node onto the scratch stack, where its reader's construct plan reads it, and returns only
@@ -2106,7 +2108,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     comp: (lid) => `${recv}.${rsLib('match_comp')}(${lid})`,
     tok: (kid) => `${recv}.${rsLib(`match_tok${R}`)}(${kid})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (hole) => (r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`),
+    template: (hole, tpl) => (r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole}${tplArgRs(tpl)})`, `${recv}.match_template(Parser::parse_${hole}${tplArgRs(tpl)})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}${tplArgRs(tpl)}))`),
     level: (call) => levelRs(recv, call),
     rule: (name, s) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${s ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
@@ -2852,7 +2854,7 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
   const opLeaf = (end: string, at = 'self.pos'): string => `self.push_leaf(${ttIdOf(ar, '$operator')}, ${at} as u32, t.off, ${end});`;
   return {
     nudTpl: (c, hole, ck, w) => {
-      const call = lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`);
+      const call = lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}${tplArgRs(SHAPE_RS!.plan.nudTemplates.get(id(`nud${c.i}`)))})`);
       return `        if t.kid == ${kidOf(ids, '$templateHead')} {
             ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${call}; self.ctx = _c;
             `}if ${w === null ? call : '_m'} && ${beatsRs(c)} { best = Some(${finRs(id(`nud${c.i}`), 'sb, self.off_at(save), save')}); ${won(c)} } else { ${lostRs} ${endSlRs(c.slash)}}
@@ -2915,7 +2917,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { let lsb = self.scratch.len(); ${put('self.pos')} if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { ${take(F.tpl.key)} form = ${F.tpl.form}; continue; } self.scratch.truncate(lsb); }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { let lsb = self.scratch.len(); ${put('self.pos')} if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole}${tplArgRs(SHAPE_RS!.plan.nudTemplates.get(id(F.tpl.key)))})`)} { ${take(F.tpl.key)} form = ${F.tpl.form}; continue; } self.scratch.truncate(lsb); }`,
     get postfixOp() { return `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { return (0, 0); } self.pos += 1; ${operator('postop', '(self.pos - 1)', 't.end', new Map([[1, { o: 't.off', e: 't.end' }]]), opLeaf('t.end', '(self.pos - 1)'))} tail_closed = true; form = ${F.post}; continue; }`; },
     get binary() { return `            let (${F.lid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${F.lid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${F.lid ? 't.lid, ' : ''}1, t.end, row) };
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
@@ -3624,7 +3626,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // ck: the `cooked` references' matcher (tplCookedUsed): each piece must have a cooked value.
   const matchTemplateOf = (ck: boolean): string => `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
     // (the grammar's expression rule, or the rule a withHoles reference names).${ck ? ' Each piece must\n    // have a cooked value (a `cooked` reference).' : ''}
-    fn match_template${ck ? '_ck' : ''}(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}) -> ${rsRuleTy()} {
+    fn match_template${ck ? '_ck' : ''}(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}${SHAPE_RS ? ', arm: u16' : ''}) -> ${rsRuleTy()} {
         ${rsPeekOrFail()}
         if t.kid != ${kidOf(ids, "$templateHead")}${ck ? ` || !self.tpl_cooked(t.off, ${tlen(ir.tpl!.open)})` : ''} { return ${rsNo()}; }
         let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
@@ -3637,7 +3639,7 @@ ${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid
             if next.kid == ${kidOf(ids, "$templateTail")} { self.push_leaf(${ttIdOf(ar, '$templateTail')}, self.pos as u32, next.off, next.end); self.pos += 1; break; }
             self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()};
         }
-        ${SHAPE_RS ? `let n = self.finish(${0xFFFF}, sb, self.off_at(save), save); if n.present { self.scratch.push(n.h); }
+        ${SHAPE_RS ? `let n = self.finish(arm, sb, self.off_at(save), save); if n.present { self.scratch.push(n.h); }
         true` : `Some(self.finish(${ruleIdOf(ar, '$template')}, sb, self.off_at(save), save))`}
     }
 `;

@@ -199,6 +199,30 @@ export function conformanceFiles(root = '/tmp/ts-repo/tests/cases/conformance'):
   return out;
 }
 
+/** The inputs of one conformance test: itself, or its `// @filename` parts (each a file of its own). */
+export function testParts(path: string): { name: string; src: string }[] {
+  const text = readFileSync(path, 'utf-8'), re = /^\s*\/\/\s*@filename\s*:\s*(\S+).*$/gim, out: { name: string; src: string }[] = [];
+  let last = 0, name: string | null = null;
+  for (let m; (m = re.exec(text)) !== null;) { if (name !== null) out.push({ name, src: text.slice(last, m.index) }); name = m[1]!; last = m.index + m[0].length; }
+  return name === null ? [{ name: path, src: text }] : [...out, { name, src: text.slice(last) }];
+}
+
+/** The nodes of two trees whose children are held in another order: for each node on both sides, its fields that hold
+ * nodes or lists, in the oracle's order (tsc: `forEachChild`, the source order) against the candidate's. */
+export function orderDivergences(expected: NTree, got: NTree): string[] {
+  const out: string[] = [];
+  const walk = (e: NValue | undefined, g: NValue | undefined): void => {
+    if (Array.isArray(e) && Array.isArray(g)) { e.forEach((x, i) => walk(x, g[i])); return; }
+    if (e === undefined || g === undefined || !isTree(e) || !isTree(g) || e.kind !== g.kind) return;
+    const held = Object.keys(e.fields).filter((k) => k in g.fields && (isTree(e.fields[k]!) || Array.isArray(e.fields[k])));
+    const theirs = Object.keys(g.fields).filter((k) => held.includes(k));
+    if (held.join() !== theirs.join()) out.push(`${e.kind}: ${theirs.join(' ')} (tsc: ${held.join(' ')})`);
+    for (const k of held) walk(e.fields[k], g.fields[k]);
+  };
+  walk(expected, got);
+  return out;
+}
+
 // ── Self-test (gate `shape-oracle`): each mutation of an oracle tree is reported once, with
 // the right class, at the right path; the oracles' normalisation keeps what it declares. ──
 if (import.meta.main) {

@@ -9,7 +9,7 @@
 export { defineShape, evaluateShape, ShapeSpecError, ShapeUnmapped, type Shape, type ShapeNode, type ShapeValue } from './shape/shape2-eval.ts';
 export { shapeCoverage, type ArmCoverage, type ShapeCoverage } from './shape/shape-coverage.ts';
 export {
-  absent, and, armOf, branch, c, child, cook, dropLastIf, fold, get, iff, inh, let_, list, map, match, node, not, or, orElse,
-  present, record, spread, syn, text, thread, typeByText, v, wrapIf,
+  absent, and, armOf, branch, c, child, cook, dropLastIf, field, fold, get, iff, inh, let_, list, literal, map, match, node, not, onKind, or, orElse,
+  present, record, spread, syn, text, thread, typeByText, v, with_, wrapIf,
   type CookFn, type InhAttr, type Scalar, type ShapeSpec, type Span, type SynAttr, type Term,
 } from './shape/shape2-schema.ts';

@@ -50,7 +50,8 @@ export type ScalarType = 'string' | 'number' | 'bool';
  * an optional or repeated one is a load error, since it can be absent and the previous token is
  * not then X) or a bound variable.
  *
- * `{ inside: X }` is X without its DELIMITERS, where X is a part of a template literal (the
+ * `{ inside: X }` is X without its DELIMITERS, where X is a token that always starts with the same text (`@name`: its
+ * name) or a part of a template literal (the
  * `quasi` / `head` / `literal` leaves of a template reference: see TemplateView in
  * src/shape/shape2-eval.ts): ESTree's TemplateElement spans the text between `` ` `` / `}` and `${` /
  * `` ` ``. The delimiters are the template token's own (its `template` config), known when the
@@ -93,6 +94,21 @@ export type Term =
    * grammar factors out of one production (ForHead: the `( … )` of a `for` statement, whose node
    * also holds the body) is mapped this way. */
   | { t: 'get'; name: string; field: string }
+  /** A case on the KIND of the node a named single child was built as (`cases`: kind -> term; `else`: any other; without it, no
+   * case is an error). With `field` and `with`, the one place a parent looks into a child's NODE: where the oracle's
+   * tree gives a construct another shape under some parent, the parent restates the child it has instead of handing
+   * it context: a type's name `A` (a TypeReference) left of `<` or `.` is the bare Identifier in it; the union left of
+   * `|` gives its members; an `export` joins the declaration's modifiers. An absent optional child has no value here
+   * either (the term is absent). */
+  | { t: 'onKind'; name: string; cases: Record<string, Term>; else?: Term }
+  /** A field of the node a named single child was built as (absent when the node leaves it out): under a case of `onKind` of
+   * that child, or in the fields of a `with` of it. A kind no node term gives that field is an error. */
+  | { t: 'field'; name: string; field: string }
+  /** The node a named single child was built as, with `fields` put in place of its own (their kind and their order stay); it
+   * spans the arm, or `span`. The child's node is taken over, not copied from: an arm that says `with(x)` uses the value of
+   * x nowhere else. A kind no node term gives all of `fields` is an error, so every node term of a kind that may
+   * be restated writes them (`absent` where it has none). */
+  | { t: 'with'; name: string; fields: Record<string, Term>; span?: Span }
   /** A list; a `spread` item splices a list-valued term in. */
   | { t: 'list'; items: (Term | { spread: Term })[] }
   /** `list` without its final element when `cond` (a bool) holds; an empty list stays empty. The
@@ -141,6 +157,9 @@ export const OPERATORS: Record<TermTag, { dep: 'synthesized' | 'inherited'; synA
   node: { dep: 'synthesized', synAttr: false },
   record: { dep: 'synthesized', synAttr: false },
   get: { dep: 'synthesized', synAttr: false },
+  onKind: { dep: 'synthesized', synAttr: false },
+  field: { dep: 'synthesized', synAttr: false },
+  with: { dep: 'synthesized', synAttr: false },
   list: { dep: 'synthesized', synAttr: false },
   dropLastIf: { dep: 'synthesized', synAttr: false },
   match: { dep: 'synthesized', synAttr: true },
@@ -266,6 +285,10 @@ export type ShapeSpec<R extends string = string> = {
 export const c = (value: Scalar): Term => ({ t: 'const', value });
 export const absent: Term = { t: 'absent' };
 export const child = (name: string): Term => ({ t: 'child', name });
+/** The name of a literal the grammar gives none: its text (`present(literal('?'))`, `node(K, {}, { from: literal('declare'), … })`).
+ * Where the scope (the arm, or the branch) has it more than once: which of how many, so a grammar that adds or drops one is an
+ * error where the shape is defined, never another literal read. */
+export const literal = (value: string, i = 1, of = 1): string => `'${value}'${of === 1 ? '' : ` ${i} of ${of}`}`;
 export const text = (name?: string): Term => (name === undefined ? { t: 'text' } : { t: 'text', name });
 export const cook = (fn: CookFn, name: string): Term => ({ t: 'cook', fn, name });
 export const present = (name: string): Term => ({ t: 'present', name });
@@ -276,6 +299,9 @@ export const node = (type: string | Term, fields: Record<string, Term> = {}, spa
   ({ t: 'node', type: typeof type === 'string' ? c(type) : type, fields, ...(span ? { span } : {}) });
 export const record = (fields: Record<string, Term>): Term => ({ t: 'record', fields });
 export const get = (name: string, field: string): Term => ({ t: 'get', name, field });
+export const onKind = (name: string, cases: Record<string, Term>, orElse?: Term): Term => ({ t: 'onKind', name, cases, ...(orElse ? { else: orElse } : {}) });
+export const field = (name: string, of: string): Term => ({ t: 'field', name, field: of });
+export const with_ = (name: string, fields: Record<string, Term>, span?: Span): Term => ({ t: 'with', name, fields, ...(span ? { span } : {}) });
 export const list = (...items: (Term | { spread: Term })[]): Term => ({ t: 'list', items });
 export const spread = (of: Term): { spread: Term } => ({ spread: of });
 export const dropLastIf = (cond: Term, of: Term): Term => ({ t: 'dropLastIf', cond, list: of });
@@ -299,3 +325,44 @@ export const typeByText = (name: string, table: Record<string, string>): Term =>
 /** P5: wrap `inner` in a node of `type` holding it as `field` when `cond` holds. */
 export const wrapIf = (cond: Term, type: string, field: string, inner: Term): Term =>
   let_('$wrapped', inner, iff(cond, node(type, { [field]: v('$wrapped') }), v('$wrapped')));
+
+/** The constant kinds a node term's `type` can give, or null when it is not a closed set. */
+export function kindsOf(t: Term): string[] | null {
+  if (t.t === 'const') return typeof t.value === 'string' ? [t.value] : null;
+  if (t.t === 'match') {
+    const out: string[] = [];
+    for (const x of [...Object.values(t.cases), ...(t.else ? [t.else] : [])]) {
+      const k = kindsOf(x);
+      if (k === null) return null;
+      for (const y of k) if (!out.includes(y)) out.push(y);
+    }
+    return out;
+  }
+  return null;
+}
+
+/** One order of a kind's fields that keeps each term's own (the evaluator writes a node's fields as its term lists them): of
+ * the fields no remaining one comes before in some term, the first seen; where terms disagree, the first seen. */
+export function fieldOrder(orders: string[][]): string[] {
+  const before = new Map<string, Set<string>>();
+  for (const o of orders) o.forEach((f, i) => { const b = before.get(f) ?? new Set(); o.slice(0, i).forEach((x) => b.add(x)); before.set(f, b); });
+  const out: string[] = [], left = [...before.keys()];
+  while (left.length) {
+    const i = left.findIndex((f) => left.every((x) => x === f || !before.get(f)!.has(x)));
+    out.push(...left.splice(Math.max(i, 0), 1));
+  }
+  return out;
+}
+
+/** Each node kind of a spec's value terms with its fields, in their order. */
+export function kindFields(spec: ShapeSpec): Map<string, string[]> {
+  const orders = new Map<string, Map<string, string[]>>();
+  const walk = (x: unknown): void => {
+    if (x === null || typeof x !== 'object') return;
+    const n = x as Term;
+    if (n.t === 'node') for (const k of kindsOf(n.type) ?? []) { const names = Object.keys(n.fields), o = orders.get(k) ?? new Map<string, string[]>(); o.set(names.join(), names); orders.set(k, o); }
+    for (const y of Object.values(x)) walk(y);
+  };
+  walk(spec.rules);
+  return new Map([...orders].map(([k, o]) => [k, fieldOrder([...o.values()])]));
+}

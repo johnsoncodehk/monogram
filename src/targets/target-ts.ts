@@ -924,6 +924,8 @@ const rsCheck = (rule: string, val: string, stop: string): string => {
 // step that takes it is an expression of the same function, and a `var` is the one declaration an
 // expression's function can get from a statement after it).
 const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!: number; _Q${k} = _q${k}; `).join('');
+/** A shape-building parser's argument of matchTemplateW: the arm that builds the template with holes (-1: none reads it). */
+const tplArgTs = (tpl: number | undefined): string => (SHAPE ? `, ${tpl ?? -1}` : '');
 const finRTs = (rule: string, key: string, b: string, save: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
 const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b})`);
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
@@ -951,7 +953,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     comp: (lid) => `_matchComp(${lid})`,
     tok: (kid) => `matchTok${S}(${kid})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (hole) => (m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W))` : `matchTemplateW(parse${hole}W)`),
+    template: (hole, tpl) => (m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W${tplArgTs(tpl)}))` : `matchTemplateW(parse${hole}W${tplArgTs(tpl)})`),
     level: levelTs,
     rule: (name, r) => `parse${name}${r ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
@@ -1203,7 +1205,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (c) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(c, leafFin(c))} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (c, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${backTs(c)}(save); }`,
+    nudTpl: (c, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${backTs(c)}(save); }`,
     nudSeq: (c) => candTs(c, 'w', won(c, seqFin(c))),
     // (first at its key: its slot c is the list's b, as a committed arm's; parser-ir.ts cutsFirst)
     // (with the trail: the committed arm that matched is settled and kept, its mark popped: won(true, ..))
@@ -1263,7 +1265,7 @@ ${kids.map((k) => `      case ${k}:
         break;`).join('\n')}
     }`,
     postfixTpl: (hole) => `
-    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(parse${hole}W)`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
+    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.nl' : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
@@ -1475,7 +1477,7 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string 
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
 // ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
 // Matched, the template node is one slot at the height it found; else the stack is back there.
-function matchTemplateW(interp: () => boolean${ck ? ', ck = false' : ''}): boolean {
+function matchTemplateW(interp: () => boolean${SHAPE ? ', tpl: number' : ''}${ck ? ', ck = false' : ''}): boolean {
   const t = peek();
   if (t === null || t.kid !== ${kidOf(ids, '$templateHead')}${ck ? ` || ck && !tplCooked(t, ${tlen(ir.tpl!.open)})` : ''}) return false;
   const save = pos, c = _n;
@@ -1490,7 +1492,7 @@ ${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid
     if (next.kid === ${kidOf(ids, '$templateTail')}) { leafSlotW('$templateTail', next); pos++; break; }
     back(save); _n = c; return false;
   }
-  finR('$template', c, save);
+  ${SHAPE ? "if (tpl < 0) finR('$template', c, save); else finS(tpl, c, save);" : "finR('$template', c, save);"}
   return true;
 }
 ` : '';
@@ -2315,7 +2317,7 @@ const SITE_CELL_TS: Record<string, (a: string[]) => string> = {
   siteIvLen: () => '(_sIvN >> 1)', siteIv: ([i]) => `_sIv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_ivIns(${i}, ${lo}, ${hi})`,
 };
 const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
-  slotVal: ([i]) => `_hs[${i}]`, slotTag: ([i]) => `_tg[${i}]!`, slotTop: () => '_n', slotRec: ([k]) => `_Q${k}`,
+  slotVal: ([i]) => `_hs[${i}]`, slotIsNode: ([i]) => `(_sp[${i} * _SW + 4]! !== _sp[${i} * _SW + 1]!)`, slotTag: ([i]) => `_tg[${i}]!`, slotTop: () => '_n', slotRec: ([k]) => `_Q${k}`,
   slotOff: ([i]) => `_sp[(${i}) * _SW]!`, slotEnd: ([i]) => `_sp[(${i}) * _SW + 1]!`, srcText: ([a, b]) => `_src.slice(${a}, ${b})`,
   textSpan: ([a, b]) => `_src.slice(${a}, ${b})`,
   // An IdentifierName with no escape is its text (the cook's own check is the slow path's).
@@ -2352,6 +2354,9 @@ const tsLowering: Lowering = {
     // leaves an undefined field out, as the evaluator does).
     mkNode: (cx, kind, fields, start, end) => { const k = SHAPE!.nodeKeys; return cx.atom(`{ ${J(k.kind)}: ${kind.c}, ${J(k.start)}: ${start.c}, ${J(k.end)}: ${end.c}${fields.map(([n, r]) => `, ${J(n)}: ${r.c}`).join('')} }`, 'val_any', 'val_any'); },
     mkRecord: (cx, fields) => cx.atom(`{ record: { ${fields.map(([n, r]) => `${J(n)}: ${r.c}`).join(', ')} } }`, 'val_any', 'val_any'),
+    vIsKind: (_cx, e, kind) => ({ c: `${e.c}?.[${J(SHAPE!.nodeKeys.kind)}] === ${J(kind)}`, prec: 3 }),
+    vField: (cx, e, f, kinds, where) => cx.atom(kinds.length === 1 ? `${e.c}[${J(f)}]` : `_ofKind(${e.c}, ${J(kinds)}, ${J(where)})[${J(f)}]`, 'val_any', 'val_any'),
+    vWith: (cx, e, fields, start, end, kinds, where) => { const k = SHAPE!.nodeKeys; return cx.atom(`{ ...${kinds.length === 1 ? e.c : `_ofKind(${e.c}, ${J(kinds)}, ${J(where)})`}, ${J(k.start)}: ${start.c}, ${J(k.end)}: ${end.c}${fields.map(([n, r]) => `, ${J(n)}: ${r.c}`).join('')} }`, 'val_any', 'val_any'); },
     vList: (cx, l) => cx.atom(l.c, 'val_any', 'val_any'),
     // The array is the value itself (the node's field): built in place.
     vNewList: (cx) => cx.atom('[]', 'vals_any', 'vals_any', { owned: true }),
@@ -3310,7 +3315,9 @@ export class ShapeMissing extends Error {
 }
 class _Missing { where: string; why: string; constructor(where: string, why: string) { this.where = where; this.why = why; } }
 function _missing(where: string, why: string): any { return new _Missing(where, why); }
-// A child read that is missing makes the reading arm's value missing too (finS catches it): only the
+${/"k":"(vField|vWith)"/.test(JSON.stringify(plan.fns)) ? `/** The node v, of one of \`kinds\`; any other makes the value missing. */
+function _ofKind(v: any, kinds: string[], where: string): any { if (!kinds.includes(v[${J(plan.nodeKeys.kind)}])) _throwM(_missing(where, 'unsupported')); return v; }
+` : ''}// A child read that is missing makes the reading arm's value missing too (finS catches it): only the
 // root's read, parse(), throws, as the evaluator throws when a unit's evaluation reads one.
 function _need(v: any): any { if (v instanceof _Missing) throw v; return v; }
 let _nv: any;
@@ -3433,11 +3440,13 @@ ${construct}  _n = b;
 function slotTag(i: number): number { return _tg[i]!; }
 function slotOff(i: number): number { return _sp[i * _SW]!; }
 function slotEnd(i: number): number { return _sp[i * _SW + 1]!; }
+function slotIsNode(i: number): boolean { return _sp[i * _SW + 4]! !== _sp[i * _SW + 1]!; }
 function slotVal(i: number): any { return _hs[i]; }
 function slotArmName(i: number): any { return _AN[_ar[i]!]; }
 function slotTop(): number { return _n; }
 function slotFind(lo: number, hi: number, t0: number, t1: number): number { for (let i = lo; i < hi; i++) { const t = _tg[i]!; if (t >= t0 && t <= t1) return i; } return -1; }
 function slotFindLast(lo: number, hi: number, t0: number, t1: number): number { for (let i = hi - 1; i >= lo; i--) { const t = _tg[i]!; if (t >= t0 && t <= t1) return i; } return -1; }
+function slotSep(i: number, hi: number, t0: number, t1: number, d: string): number { return i >= 0 && i + 1 < hi && _tg[i]! >= t0 && _tg[i]! <= t1 && _sp[(i + 1) * _SW + 1]! - _sp[(i + 1) * _SW]! === d.length && _src.startsWith(d, _sp[(i + 1) * _SW]!) ? i + 1 : i; }
 function slotAt(i: number, lo: number, hi: number, t0: number, t1: number): number { if (i < lo || i >= hi) return -1; const t = _tg[i]!; return t >= t0 && t <= t1 ? i : -1; }
 function namedEnd(lo: number, hi: number): number { for (let i = hi - 1; i >= lo; i--) { const t = _tg[i]!; if (t >= 0 && (t & 1) === 0) return _sp[i * _SW + 1]!; } return -1; }
 function srcText(a: number, b: number): string { return _src.slice(a, b); }

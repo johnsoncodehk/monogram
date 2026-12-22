@@ -64,7 +64,7 @@ export function shapeCoverage(shape: Shape): ShapeCoverage {
 function readsOf(x: unknown, out: Set<string>): void {
   if (x === null || typeof x !== 'object') return;
   const t = x as { t?: string; name?: unknown };
-  if ((t.t === 'child' || t.t === 'get') && typeof t.name === 'string') out.add(t.name);
+  if ((t.t === 'child' || t.t === 'get' || t.t === 'onKind' || t.t === 'field' || t.t === 'with') && typeof t.name === 'string') out.add(t.name);
   for (const v of Object.values(x)) readsOf(v, out);
 }
 /** The rules of every rule-node child named `name` in an arm's scopes (its branches included). */

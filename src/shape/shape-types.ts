@@ -16,9 +16,9 @@
 // A value that unions two of those (a node with a string, a list with a scalar) has no typed form:
 // shapeTypes lists EVERY such site (ShapeTypeError), `<rule>.<arm>: field <f> unions <...>`.
 import type { Card, Shape, ScopeInfo, Slot } from './shape2-eval.ts';
-import { cardOf } from './shape2-eval.ts';
+import { cardOf, slotIn } from './shape2-eval.ts';
 import type { RuleExpr } from '../grammar/types.ts';
-import type { Term } from './shape2-schema.ts';
+import { fieldOrder, kindsOf, type Term } from './shape2-schema.ts';
 
 /** A value's type as derived: what it can be (several only at an untypeable site). */
 export type VType = {
@@ -67,21 +67,6 @@ const join = (...ts: VType[]): VType => {
 const key = (t: VType): string => JSON.stringify(t, (_k, v) => (v instanceof Set ? [...v].sort() : v));
 const of = (f: Partial<VType>): VType => ({ ...empty(), ...f });
 
-/** The constant kinds a node term's `type` can give, or null when it is not a closed set. */
-export function kindsOf(t: Term): string[] | null {
-  if (t.t === 'const') return typeof t.value === 'string' ? [t.value] : null;
-  if (t.t === 'match') {
-    const out: string[] = [];
-    for (const x of [...Object.values(t.cases), ...(t.else ? [t.else] : [])]) {
-      const k = kindsOf(x);
-      if (k === null) return null;
-      for (const y of k) if (!out.includes(y)) out.push(y);
-    }
-    return out;
-  }
-  return null;
-}
-
 /** The categories a type holds (more than one: no typed form). */
 function categories(t: VType): string[] {
   const c: string[] = [];
@@ -94,14 +79,16 @@ function categories(t: VType): string[] {
   return c;
 }
 
-type SScope = { info: ScopeInfo; base: RuleExpr[]; outer?: SScope; vars: Map<string, VType> };
+// `kinds`: under a case of `onKind`, what the child of this name is.
+type SScope = { info: ScopeInfo; base: RuleExpr[]; outer?: SScope; vars: Map<string, VType>; kinds?: Map<string, VType> };
 const startsWith = (a: RuleExpr[], p: RuleExpr[]): boolean => p.every((q, i) => a[i] === q);
 const isList = (q: RuleExpr): boolean => q.type === 'sep' || (q.type === 'quantifier' && q.kind !== '?');
 function resolve(s: SScope, name: string): { slot: Slot; card: Card; scope: SScope } | undefined {
-  const slot = s.info.slots.get(name);
+  const slot = slotIn(s.info, name);
   if (slot && startsWith(slot.quants, s.base)) return { slot, card: cardOf(slot.quants.slice(s.base.length)), scope: s };
   return s.outer ? resolve(s.outer, name) : undefined;
 }
+const lookupKinds = (s: SScope, n: string): VType | undefined => s.kinds?.get(n) ?? (s.outer ? lookupKinds(s.outer, n) : undefined);
 const lookupVar = (s: SScope, n: string): VType | undefined => s.vars.get(n) ?? (s.outer ? lookupVar(s.outer, n) : undefined);
 
 const COOK_TY: Record<string, Partial<VType>> = {
@@ -115,10 +102,12 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
   const spec = shape.spec;
   const g = shape.grammar;
   const ruleTy = new Map<string, VType>();
-  type KindAcc = { record: boolean; terms: number; fields: Map<string, { ty: VType; n: number }>; order: string[]; sites: Set<string> };
+  type KindAcc = { record: boolean; terms: number; fields: Map<string, { ty: VType; n: number }>; orders: Map<string, string[]>; sites: Set<string> };
   let kinds = new Map<string, KindAcc>();
   let prevKinds = new Map<string, KindAcc>();
   let problems: string[] = [];
+  /** What `with` puts into a kind's field, by `<kind>\0<field>`. */
+  let restated = new Map<string, VType>();
   const recHint = new Map<string, string>();
   const synTy = (attr: string): VType => {
     const d = spec.synthesized?.[attr];
@@ -135,22 +124,56 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
   };
   const kindAcc = (name: string, record: boolean): KindAcc => {
     let k = kinds.get(name);
-    if (!k) kinds.set(name, (k = { record, terms: 0, fields: new Map(), order: [], sites: new Set() }));
+    if (!k) kinds.set(name, (k = { record, terms: 0, fields: new Map(), orders: new Map(), sites: new Set() }));
     return k;
   };
   const addTerm = (k: KindAcc, fields: [string, VType][], w: string): void => {
     k.terms++; k.sites.add(w);
+    const names = fields.map(([f]) => f);
+    k.orders.set(names.join(), names);
     for (const [f, t] of fields) {
       let e = k.fields.get(f);
-      if (!e) { k.fields.set(f, (e = { ty: empty(), n: 0 })); k.order.push(f); }
+      if (!e) k.fields.set(f, (e = { ty: empty(), n: 0 }));
       e.ty = join(e.ty, t); e.n++;
     }
+  };
+  const childOf = (name: string, s: SScope): VType => {
+    const narrowed = lookupKinds(s, name), r = narrowed ? undefined : resolve(s, name);
+    return narrowed ?? (r ? childTy(r.slot.rule, r.card) : of({ missing: true }));
   };
   function ty(t: Term, s: SScope, w: string, hint: string): VType {
     switch (t.t) {
       case 'const': return t.value === null ? of({ nul: true }) : typeof t.value === 'string' ? of({ strs: new Set([t.value]) }) : typeof t.value === 'number' ? of({ num: true }) : of({ bool: true });
       case 'absent': return of({ absent: true });
-      case 'child': { const r = resolve(s, t.name); return r ? childTy(r.slot.rule, r.card) : of({ missing: true }); }
+      case 'child': return childOf(t.name, s);
+      case 'onKind': {
+        const c = childOf(t.name, s);
+        const under = (nodes: Iterable<string>, x: Term, at: string): VType => ty(x, { ...s, kinds: new Map([...(s.kinds ?? []), [t.name, of({ nodes: new Set(nodes) })]]) }, `${w} ${at}`, hint);
+        const cs = Object.entries(t.cases).filter(([k]) => c.nodes.has(k)).map(([k, x]) => under([k], x, `case ${k}`));
+        const rest = [...c.nodes].filter((k) => !(k in t.cases));
+        if (t.else !== undefined) { if (rest.length) cs.push(under(rest, t.else, 'else')); } else if (rest.length) cs.push(of({ missing: true }));
+        return join(...cs, of({ absent: c.absent, missing: c.missing }));
+      }
+      case 'field': {
+        const c = childOf(t.name, s), out = of({ absent: c.absent, missing: c.missing });
+        // (as the previous round derived it: `get`)
+        let has = false;
+        for (const n of c.nodes) {
+          const k = prevKinds.get(n), f = k?.fields.get(t.field);
+          if (!f) { out.missing = true; continue; }
+          has = true;
+          Object.assign(out, join(out, f.ty));
+          if (f.n < k!.terms) out.absent = true;
+        }
+        if (!has && !out.nodes.size) out.missing = true;
+        return out;
+      }
+      case 'with': {
+        const c = childOf(t.name, s), fields = Object.entries(t.fields).map(([f, x]) => [f, ty(x, s, `${w}.${f}`, f)] as [string, VType]);
+        const has = [...c.nodes].filter((n) => fields.every(([f]) => prevKinds.get(n)?.fields.has(f)));
+        for (const n of has) for (const [f, x] of fields) { const k = `${n}\0${f}`; restated.set(k, join(restated.get(k) ?? empty(), x)); }
+        return of({ nodes: new Set(has), absent: c.absent, missing: c.missing || has.length < c.nodes.size });
+      }
       case 'text': return of({ str: true });
       case 'cook': return of(COOK_TY[t.fn] ?? { str: true });
       case 'present': return of({ bool: true });
@@ -236,9 +259,9 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
     }
   }
   // The rule types to a fixpoint (recursive rules read their own type).
-  const ruleNames = Object.keys(spec.rules);
+  const ruleNames = Object.keys(spec.rules), readsNodes = /"t":"(field|with)"/.test(JSON.stringify(spec.rules));
   for (let round = 0; ; round++) {
-    prevKinds = kinds; kinds = new Map(); problems = [];
+    prevKinds = kinds; kinds = new Map(); problems = []; restated = new Map();
     let changed = false;
     for (const rule of ruleNames) {
       const arms = g.arms.get(rule) ?? [];
@@ -252,7 +275,9 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
       const next = join(...tys);
       if (key(next) !== key(ruleTy.get(rule) ?? empty())) { ruleTy.set(rule, next); changed = true; }
     }
-    const recKey = (m: Map<string, KindAcc>): string => JSON.stringify([...m].filter(([, k]) => k.record).map(([n, k]) => [n, k.terms, [...k.fields].map(([f, e]) => [f, e.n, key(e.ty)])]));
+    for (const [k, x] of restated) { const [n, f] = k.split('\0') as [string, string], e = kinds.get(n)?.fields.get(f); if (e) e.ty = join(e.ty, x); }
+    // (a kind's fields only where some term reads them: `get`, `field`)
+    const recKey = (m: Map<string, KindAcc>): string => JSON.stringify([...m].filter(([, k]) => k.record || readsNodes).map(([n, k]) => [n, k.terms, [...k.fields].map(([f, e]) => [f, e.n, key(e.ty)])]));
     if (recKey(kinds) !== recKey(prevKinds)) changed = true;
     if (!changed) break;
     if (round > 40) throw new ShapeTypeError([`the rule types do not reach a fixpoint (a rule whose value nests itself in a list without end)`]);
@@ -314,7 +339,7 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
   for (const [name, k] of kinds) {
     kindDecls.push({
       name: k.record ? recName(name) : name, record: k.record, key: name,
-      fields: k.order.map((f) => {
+      fields: fieldOrder([...k.orders.values()]).map((f) => {
         const e = k.fields.get(f)!;
         const t = e.n < k.terms ? join(e.ty, of({ absent: true })) : e.ty;
         const w = `${[...k.sites].join(', ')}: ${name} field ${f}`;

@@ -105,6 +105,8 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'lex-family', args: ['test/lex-family.ts'], tier: 'ci' },
   // the typed Rust shape-building parser ≡ the evaluator (needs rustc: on the dev box through rustlink)
   { group: 'emit-parity', name: 'shape-typed-rust', args: ['test/shape-typed-rust.ts'], tier: 'ci' },
+  // the typed AST of TypeScript ≡ tsc's tree, and the list of what has no typed AST (needs rustc too)
+  { group: 'conformance', name: 'shape-typed-tsc', args: ['--stack-size=7000', 'test/shape-typed-tsc.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'toy-cst', args: ['test/toy-cst.ts'] },
   { group: 'core', name: 'multi-doc', args: ['test/multi-doc.ts'] },
   { group: 'core', name: 'recovery', args: ['test/recovery.ts'] },
@@ -183,7 +185,7 @@ const CI_JOBS: Record<string, string[]> = {
   // the small grammars, whose Go / Rust builds corpus-2 and lists share
   'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
   // gates that build their own Go / Rust programs
-  'native-a': ['emit-parity/shape-typed-rust', 'emit-parity/builder-reuse', 'emit-parity/alloc-work', 'emit-parity/parser-ir-library', 'emit-parity/look-extent'],
+  'native-a': ['emit-parity/shape-typed-rust', 'conformance/shape-typed-tsc', 'emit-parity/builder-reuse', 'emit-parity/alloc-work', 'emit-parity/parser-ir-library', 'emit-parity/look-extent'],
   'native-b': ['emit-parity/portable-targets/edits-small', 'core/cst-text-invariant', 'core/incremental-grammars', 'conformance/shape2-oracle', 'emit-parity/portable-work',
     'emit-parity/emit-standalone', 'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/lexer-work', 'emit-parity/lex-family'],
 };
