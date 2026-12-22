@@ -1,0 +1,31 @@
+{
+  "contributes": {
+    "languages": [
+      {
+        "id": "typescriptreact",
+        "extensions": [
+          ".tsx"
+        ],
+        "configuration": "./typescriptreact.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "typescriptreact",
+        "scopeName": "source.tsx",
+        "path": "./typescriptreact.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.tag.tsx": "jsx-tags",
+          "meta.embedded.expression.tsx": "typescriptreact"
+        },
+        "unbalancedBracketScopes": [
+          "keyword.operator.relational",
+          "storage.type.function.arrow",
+          "keyword.operator.bitwise.shift",
+          "keyword.operator.assignment",
+          "punctuation.definition.tag"
+        ]
+      }
+    ]
+  }
+}

@@ -4,7 +4,10 @@
 // scope-gap corpus does not contain `<operator> !/re/` or multi-line generic calls, so neither
 // the accuracy bench nor the Onigmo guard catches a re-break. Asserts SEMANTICS by tokenizing
 // with vscode-oniguruma — the engine VS Code actually uses. See memory: redcmd-onigmo-guard.
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
@@ -224,6 +227,34 @@ for (const c of cases) {
       failed++;
       console.log(`FAIL [${c.label}] L${check.line} token '${check.text}' not found`);
     }
+  }
+}
+
+// The VS Code extension folder (`node src/cli.ts … --vscode <dir>`): every file its package.json
+// names is there and is the file the repository ships, so it tokenizes as that file does; and every
+// scope the manifest speaks of is one the grammar writes (VS Code ignores any other silently).
+{
+  const dir = mkdtempSync(join(tmpdir(), 'monogram-vscode-'));
+  const fail = (m: string) => { failed++; console.log(`FAIL [vscode extension] ${m}`); };
+  try {
+    execFileSync(process.execPath, ['src/cli.ts', 'typescript.ts', 'typescriptreact.ts', 'javascript.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', '--vscode', dir], { stdio: 'pipe' });
+    const { contributes } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
+    const named: string[] = [...contributes.grammars.map((g: { path: string }) => g.path), ...contributes.languages.map((l: { configuration: string }) => l.configuration)];
+    for (const path of named) {
+      if (!existsSync(join(dir, path))) fail(`package.json names ${path}, which is not written`);
+      else if (readFileSync(join(dir, path), 'utf-8') !== readFileSync(path, 'utf-8')) fail(`${path} differs from the repository's (run npm run gen)`);
+      else passed++;
+    }
+    for (const g of contributes.grammars) {
+      if (!existsSync(join(dir, g.path))) continue;
+      const text = readFileSync(join(dir, g.path), 'utf-8');
+      // an alias is an include of the grammar that has the scopes
+      const base = JSON.parse(text).repository ? text : readFileSync('html.tmLanguage.json', 'utf-8');
+      const scopes = [...Object.keys(g.embeddedLanguages ?? {}), ...(g.unbalancedBracketScopes ?? []), ...Object.keys(g.tokenTypes ?? {}).flatMap(k => k.split(' '))];
+      for (const scope of scopes) if (!new RegExp(`[" ]${scope.replace(/\./g, '\\.')}[." ]`).test(base)) fail(`${g.scopeName}: the manifest names ${scope}, which the grammar never writes`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

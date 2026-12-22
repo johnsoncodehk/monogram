@@ -1,7 +1,7 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
-import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern, ContributesManifest } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
@@ -2675,32 +2675,38 @@ function nameOf(grammar: Grammar): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  VS Code `contributes` snippet — the packaging that wires the generated grammars into an
-//  editor (and makes Monogram's Vue a drop-in for vuejs/language-tools' files). Assembled from
-//  the grammar's declared `manifest` DATA + what the emitter already knows: the main scopeName,
-//  the injections (manifest.injections), and the standard generated filenames
-//  (matching cli's naming). Returns null when no manifest is declared.
+//  VS Code `contributes` — the packaging that wires the generated grammars into an editor. Assembled
+//  from the grammar's declared `manifest` DATA + what the emitter already knows: the main scopeName,
+//  the injections (manifest.injections), and the standard generated filenames (matching cli's
+//  naming). It is written as `<name>.contributes.json` for a grammar that declares a manifest, and
+//  into the `package.json` of an extension folder (vscode-extension.ts) for every grammar.
 // ─────────────────────────────────────────────────────────────────────────────
-interface ContributesSnippet {
-  languages: { id: string; extensions: string[]; configuration: string }[];
-  grammars: { language?: string; scopeName: string; path: string; injectTo?: string[]; embeddedLanguages?: Record<string, string> }[];
+type ScopePackaging = Pick<ContributesManifest, 'embeddedLanguages' | 'tokenTypes' | 'unbalancedBracketScopes'>;
+export interface ContributesSnippet {
+  languages: { id: string; aliases?: string[]; extensions?: string[]; configuration: string }[];
+  grammars: ({ language?: string; scopeName: string; path: string; injectTo?: string[] } & ScopePackaging)[];
 }
-export function generateContributes(grammar: Grammar): ContributesSnippet | null {
+export function generateContributes(grammar: Grammar): ContributesSnippet {
   const man = grammar.manifest;
-  if (!man) return null;
   const grammarName = nameOf(grammar);
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
+  // What VS Code reads off the entry of the grammar it loads, so every name the grammar answers to
+  // (its own and its aliases) carries it.
+  const packaging: ScopePackaging = {
+    ...(man?.embeddedLanguages ? { embeddedLanguages: man.embeddedLanguages } : {}),
+    ...(man?.tokenTypes ? { tokenTypes: man.tokenTypes } : {}),
+    ...(man?.unbalancedBracketScopes ? { unbalancedBracketScopes: man.unbalancedBracketScopes } : {}),
+  };
   const grammars: ContributesSnippet['grammars'] = [
-    // The main grammar — carries the embeddedLanguages map (template/script/style regions).
-    { language: grammarName, scopeName, path: `./${grammarName}.tmLanguage.json`,
-      ...(man.embeddedLanguages ? { embeddedLanguages: man.embeddedLanguages } : {}) },
+    { language: grammarName, scopeName, path: `./${grammarName}.tmLanguage.json`, ...packaging },
     // Each injection (thin stub) loads into its declared host grammars (injectTo).
-    ...(man.injections ?? []).map(inj => ({ scopeName: inj.scopeName, path: `./${inj.scopeName}.tmLanguage.json`, injectTo: inj.injectTo })),
+    ...(man?.injections ?? []).map(inj => ({ scopeName: inj.scopeName, path: `./${inj.scopeName}.tmLanguage.json`, injectTo: inj.injectTo })),
     // Alias grammars (e.g. text.html.derivative) — re-exports, no language/injectTo.
-    ...(grammar.aliasScopes ?? []).map(a => ({ scopeName: a.scope, path: `./${a.file}.tmLanguage.json` })),
+    ...(grammar.aliasScopes ?? []).map(a => ({ scopeName: a.scope, path: `./${a.file}.tmLanguage.json`, ...packaging })),
   ];
   return {
-    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), extensions: man.extensions ?? [`.${grammarName}`], configuration: `./${grammarName}.language-configuration.json` }],
+    // File extensions are declared, never guessed for a grammar with no manifest.
+    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), ...(man ? { extensions: man.extensions ?? [`.${grammarName}`] } : {}), configuration: `./${grammarName}.language-configuration.json` }],
     grammars,
   };
 }

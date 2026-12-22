@@ -1,4 +1,4 @@
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { generateLanguageConfig } from './editor/gen-vscode-config.ts';
 import { registeredHighlighters, highlighterInput } from './editor/define-highlighter.ts';
@@ -18,14 +18,41 @@ import { decisionReport } from './ir/decision-report.ts';
 // reached from the entry rule (with a term to start from), or left out and not reached.
 // `--shape-skeleton` prints a complete shape module mapping every arm to a node of its named
 // children: the file to start a shape from. Both write no artifact.
+//
+// `--vscode <dir> [--publisher <id>]` writes a VS Code extension folder for one or more grammars
+// (src/editor/vscode-extension.ts), and nothing else. The folder's name is the extension's name.
 const args = process.argv.slice(2);
 const decisions = args.includes('--decisions');
 const shapeAt = args.indexOf('--shape');
 const shapeFile = shapeAt >= 0 ? args[shapeAt + 1] : undefined;
-const file = args.find((a, i) => !a.startsWith('--') && (shapeAt < 0 || i !== shapeAt + 1));
-if (!file || (shapeAt >= 0 && (!shapeFile || shapeFile.startsWith('--')))) {
-  console.error('Usage: node src/cli.ts <grammar.ts> [--decisions] | <grammar.ts> --shape <shape.ts> | <grammar.ts> --shape-skeleton');
+// The flags that take the next argument as their value; every other argument is a grammar file.
+const valued = ['--shape', '--vscode', '--publisher'];
+const valueOf = (flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+const files = args.filter((a, i) => !a.startsWith('--') && !valued.includes(args[i - 1]));
+const file = files[0];
+const vscodeDir = valueOf('--vscode');
+const publisher = valueOf('--publisher');
+if (!file || valued.some(f => args.includes(f) && (valueOf(f) ?? '--').startsWith('--')) || (files.length > 1 && !vscodeDir) || (publisher !== undefined && !vscodeDir)) {
+  console.error('Usage: node src/cli.ts <grammar.ts> [--decisions] | <grammar.ts> --shape <shape.ts> | <grammar.ts> --shape-skeleton\n       node src/cli.ts <grammar.ts>... --vscode <dir> [--publisher <id>]');
   process.exit(1);
+}
+
+if (vscodeDir) {
+  const { vscodeExtension } = await import('./editor/vscode-extension.ts');
+  const dir = resolve(vscodeDir);
+  const manifest = join(dir, 'package.json');
+  if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).generatedBy !== 'monogram') {
+    console.error(`${manifest} is not a generated extension manifest: give --vscode a folder of its own`);
+    process.exit(1);
+  }
+  const grammars: Grammar[] = [];
+  for (const f of files) grammars.push((await import(resolve(f))).default as Grammar);
+  const name = basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  const written = vscodeExtension(grammars, { name, publisher: publisher ?? 'local' });
+  mkdirSync(dir, { recursive: true });
+  for (const f of written) writeFileSync(join(dir, f.path), f.content);
+  console.log(`→ Generated VS Code extension ${publisher ?? 'local'}.${name} in ${dir} (${written.length} files)`);
+  process.exit(0);
 }
 
 const mod = await import(resolve(file));

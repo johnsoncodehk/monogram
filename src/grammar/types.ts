@@ -1090,4 +1090,8 @@ export interface ContributesManifest {
   // scope → VS Code language id for the main grammar's embedded regions (template/script/style),
   // so the editor knows each embed's language for IntelliSense / indentation / comments.
   embeddedLanguages?: Record<string, string>;
+  // Scopes whose `<`, `>` … are operators, not brackets (VS Code bracket colouring and matching).
+  unbalancedBracketScopes?: string[];
+  // scope selector → the token type VS Code treats it as ('other': code, so suggestions work there).
+  tokenTypes?: Record<string, 'other' | 'comment' | 'string'>;
 }

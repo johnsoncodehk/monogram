@@ -1493,4 +1493,9 @@ export default defineGrammar({
   // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
   // like Vue's `{{ }}`, where statements are invalid).
   expression: Expression,
+  // VS Code packaging (`--vscode`): `<` `>` in these scopes are operators, not brackets.
+  manifest: {
+    extensions: ['.ts', '.cts', '.mts'],
+    unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment'],
+  },
 });

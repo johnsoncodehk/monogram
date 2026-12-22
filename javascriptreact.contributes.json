@@ -1,0 +1,31 @@
+{
+  "contributes": {
+    "languages": [
+      {
+        "id": "javascriptreact",
+        "extensions": [
+          ".jsx"
+        ],
+        "configuration": "./javascriptreact.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "javascriptreact",
+        "scopeName": "source.js.jsx",
+        "path": "./javascriptreact.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.tag.js.jsx": "jsx-tags",
+          "meta.embedded.expression.js.jsx": "javascriptreact"
+        },
+        "unbalancedBracketScopes": [
+          "keyword.operator.relational",
+          "storage.type.function.arrow",
+          "keyword.operator.bitwise.shift",
+          "keyword.operator.assignment",
+          "punctuation.definition.tag"
+        ]
+      }
+    ]
+  }
+}

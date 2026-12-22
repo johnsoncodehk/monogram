@@ -178,7 +178,7 @@ export type JsxSpreadOperand = 'Expression' | 'Expr';
 
 /** Turn an ECMAScript-family base grammar into its React/JSX dialect. Imported by
  *  typescriptreact.ts. See the file header for why this post-processes the built grammar. */
-export function withJsx(base: Grammar, opts: { name: string; scopeName: string; spreadOperand: JsxSpreadOperand }): Grammar {
+export function withJsx(base: Grammar, opts: { name: string; scopeName: string; spreadOperand: JsxSpreadOperand; manifest: Grammar['manifest'] }): Grammar {
   const hasTypes = base.rules.some(r => r.name === 'Type');
   const jsx = buildJsxDecls(hasTypes, opts.spreadOperand);
 
@@ -215,7 +215,7 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
   // for the TS base) and add the JSX delta, so both the `.jsx` and `.tsx` dialects emit the official
   // names natively. Pure DATA merge — gen-textmate only looks them up, so the engine stays agnostic.
   return {
-    ...base, name: opts.name, scopeName: opts.scopeName, rules, tokens,
+    ...base, name: opts.name, scopeName: opts.scopeName, manifest: opts.manifest, rules, tokens,
     // `>` closes a JSX tag (`<a>>b</a>`), so `>`-led operators are composed from single `>` tokens.
     composeGt: true,
     elements: ELEMENTS(hasTypes),
@@ -231,4 +231,8 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
 }
 
 // The `.jsx` grammar: the JavaScript base + the JSX layer above.
-export default withJsx(javascript, { name: 'javascriptreact', scopeName: 'source.js.jsx', spreadOperand: 'Expr' });
+export default withJsx(javascript, { name: 'javascriptreact', scopeName: 'source.js.jsx', spreadOperand: 'Expr', manifest: {
+  extensions: ['.jsx'],
+  embeddedLanguages: { 'meta.tag.js.jsx': 'jsx-tags', 'meta.embedded.expression.js.jsx': 'javascriptreact' },
+  unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
+} });

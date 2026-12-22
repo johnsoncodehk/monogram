@@ -260,4 +260,10 @@ export default defineGrammar({
   // re-exposed under the scopeName that Vue/markdown/pug injections target (Vue's <template>
   // embeds this, not basic). Mirrors VS Code's separate html-derivative grammar.
   aliasScopes: [{ scope: 'text.html.derivative', file: 'html-derivative' }],
+  // VS Code packaging (`--vscode`): the language of each embedded body, and attribute values as code.
+  manifest: {
+    extensions: ['.html', '.htm'],
+    embeddedLanguages: { 'source.js': 'javascript', 'source.css': 'css' },
+    tokenTypes: { 'meta.tag string.quoted': 'other' },
+  },
 });

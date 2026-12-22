@@ -28,7 +28,7 @@ export const textmate = defineHighlighter({
       content: json(generateAliasGrammar(grammar.scopeName ?? `source.${name}`, alias.scope)),
     })),
     // The VS Code `contributes` snippet wiring the grammars above, when the grammar declares a manifest.
-    ...((c) => c ? [{ path: `${name}.contributes.json`, content: json({ contributes: c }) }] : [])(generateContributes(grammar)),
+    ...grammar.manifest ? [{ path: `${name}.contributes.json`, content: json({ contributes: generateContributes(grammar) }) }] : [],
   ],
   refusals: ({ grammar }) => textmateRefusals(grammar),
 });

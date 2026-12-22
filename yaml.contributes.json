@@ -1,0 +1,24 @@
+{
+  "contributes": {
+    "languages": [
+      {
+        "id": "yaml",
+        "extensions": [
+          ".yaml",
+          ".yml"
+        ],
+        "configuration": "./yaml.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "yaml",
+        "scopeName": "source.yaml",
+        "path": "./yaml.tmLanguage.json",
+        "unbalancedBracketScopes": [
+          "keyword.control.flow"
+        ]
+      }
+    ]
+  }
+}

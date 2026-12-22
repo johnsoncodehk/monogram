@@ -701,4 +701,9 @@ export default defineGrammar({
   },
   entry: Stream,
   indent,
+  // VS Code packaging (`--vscode`): the `>` of a block scalar is not a bracket.
+  manifest: {
+    extensions: ['.yaml', '.yml'],
+    unbalancedBracketScopes: ['keyword.control.flow'],
+  },
 });

@@ -10,4 +10,8 @@
 import typescript from './typescript.ts';
 import { withJsx } from './javascriptreact.ts';
 
-export default withJsx(typescript, { name: 'typescriptreact', scopeName: 'source.tsx', spreadOperand: 'Expression' });
+export default withJsx(typescript, { name: 'typescriptreact', scopeName: 'source.tsx', spreadOperand: 'Expression', manifest: {
+  extensions: ['.tsx'],
+  embeddedLanguages: { 'meta.tag.tsx': 'jsx-tags', 'meta.embedded.expression.tsx': 'typescriptreact' },
+  unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
+} });

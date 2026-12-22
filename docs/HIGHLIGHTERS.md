@@ -10,6 +10,8 @@ A highlighter back end turns one grammar into the files an editor's highlighting
 
 Each one registers with `defineHighlighter` (src/editor/define-highlighter.ts; the three are in
 src/editor/highlighters.ts), and `src/cli.ts` writes what every registered back end renders.
+`src/cli.ts <grammar.ts>… --vscode <dir>` writes the TextMate files and the language configurations
+as a VS Code extension folder instead (src/editor/vscode-extension.ts).
 
 ## How it differs from a parser target
 
