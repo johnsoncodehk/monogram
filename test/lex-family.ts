@@ -450,7 +450,6 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     if (!opens.length) continue;
     const tp = g.elements!.typeParameters!;
     const head = tp.head ? new RegExp(`(?:${tokenPatternToRegex(tp.head)})`, 'y') : null;
-    const ident = g.tokens.find((t) => t.identifier)!;
     const want = (s: string): number => {
       if (head) { head.lastIndex = 1; if (head.test(s)) return EL_NOT; }
       return EL_OPEN;

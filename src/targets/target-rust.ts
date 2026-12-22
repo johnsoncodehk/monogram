@@ -12,6 +12,7 @@
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { EL_GUESS_FN } from '../ir/lex-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { candMemoSites, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
@@ -939,8 +940,7 @@ const rsPush = (list: string, total: string): string => `    /// Records a token
 // A lexer error (relex-family.ts LexErr): recorded in the lexer's error (`at`: a local `err`, or
 // the element scan's field, which its loop head reads: a local there would be carried around every
 // iteration, +1.2% lex instructions on the TSX inputs, profile run 45113125143), and the step ends
-// the lex: pos is the end of input, so the loop exits (with a type-parameter signature undecided,
-// its head rewinds it).
+// the lex: pos is the end of input, so the loop exits.
 const rsFail = (at: string, kind: string, off: string, end: string): string => `${at} = Some(LexErr { kind: ${kind}, off: ${off}, end: ${end} }); pos = n; continue;`;
 const RS_LEX_ERR = `/// A lexer error (relex-family.ts LexErr): its kind, offset and end; lex_error spells its message.
 #[derive(Clone, Copy)]
@@ -1036,7 +1036,10 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 // The record of a slash token (cursor.algo.ts sl_at): its index, where the grammar's bracket checks ask
 // them (hasSlashSkips) and the token is the regex token or a slash literal (ParserIR.slash). lex_from
 // pushes it onto tr.sl (rsSlashParam); a grammar with slash forms lexes statefully (its regex context).
-const slashRecRs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `if let Some(x) = tr.as_mut() { ${ir.elements?.signature ? 'if !st.spec_on { x.sl.push(st.acc.len() as u32); }' : 'x.sl.push(st.acc.len() as u32);'} } ` : '');
+const slashRecRs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } ` : '');
+// The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
+const sigRecRs = (ir: ParserIR, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
+  ? `if let ([.., o, n, c], Some(x)) = (&st.acc[..], tr.as_mut()) { if c.lid == _LID_EL_CLOSE && n.kid == _KID_IDENT && o.lid == _LID_EL_OPEN { x.sl.push(st.acc.len() as u32); } } ` : '');
 // A grammar with slash forms: lex_from takes the parse's trail, tr (before acc): its log decides a slash's form
 // (rx_lc), and it takes the slash tokens' indices. One pointer: a relex step passes None (an empty list made there
 // cost every token of a document's open, measured +0.9% Rust instructions; a second argument would be stored at every
@@ -1071,7 +1074,7 @@ impl Trail {
     fn lg_at(&self, k: isize) -> isize { self.lg[k as usize] }
 ${emitTrailFamily(rustLowering, (f) => f === 'rxAt').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
-${ir.elements?.signature ? '/// The slash at offset o in the log\'s form, else d; d while a signature is speculated (spec).\n' : ''}${RS_INLINE} fn rx_lc(x: &Option<&mut Trail>, o: usize, d: bool${ir.elements?.signature ? ', spec: bool' : ''}) -> bool { match x { Some(x) if !x.lg.is_empty()${ir.elements?.signature ? ' && !spec' : ''} => x.rx_at(o as isize, d), _ => d } }`;
+${RS_INLINE} fn rx_lc(x: &Option<&mut Trail>, o: usize, d: bool) -> bool { match x { Some(x) if !x.lg.is_empty() => x.rx_at(o as isize, d), _ => d } }`;
 }
 // The recovery module's lex_from takes `total`; every call passes it (lex_into and the relex step:
 // false, as the default module lexes; RS_TOTAL). Total parsing's lex_into_t, lex_into passing true,
@@ -1117,7 +1120,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escTotal = recovery ? `if total { let e = (-2 - e) as usize; ${errAt} = Some(LexErr { kind: 1, off: pos as isize, end: e as isize }); ${ext}${push}pos = e; continue; } ` : '';
   const escErr = identLike.has(name) ? ` if e < -1 { ${escTotal}${rsFail(errAt, '1', 'pos as isize', '-2 - e')} }` : '';
   const scan = `{ let e = ${shared.scanner(name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${ext}${slashRecRs(ir, name)}${push}pos = e; continue; }${escErr} }`;
-  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? `rx_lc(&tr, pos, !st.prev_is_value()${ir.elements?.signature ? ', st.spec_on' : ''})` : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
+  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? `rx_lc(&tr, pos, !st.prev_is_value())` : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
 }
 
 /** A Rust byte-string literal of text's UTF-8 bytes (printable ASCII as is, the rest escaped). */
@@ -1202,9 +1205,7 @@ ${indent}        }`;
 
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
-// is their placement in the dispatch loop, the token push, and the type-parameter signature's
-// speculation (lexed as code to its verdict, then rewound: docs/REGIONS.md). A lexer error while a
-// signature is undecided is its verdict (the head was an element): the loop head rewinds.
+// is their placement in the dispatch loop and the token push.
 function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
   head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; nonAscii: string;
   tplCloseTest: string; tplOpenPreCheck: string; closeByte: number | null; uniIdentOrPanic: string; pavHot: string; lexStacks: string; takeStk: (f: string) => string; tplEof: string;
@@ -1218,14 +1219,8 @@ function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms
 const _LID_EL_CLOSE: u16 = ${lidOf(ids, el.tagClose)};
 ${root ? `const _LID_EL_MARK: u16 = ${lidOf(ids, el.closeMarker)};` : `const _LID_HOLE_OPEN: u16 = ${lidOf(ids, el.holeOpen)};
 const _LID_HOLE_CLOSE: u16 = ${lidOf(ids, el.holeClose)};`}${elementReadsEq(el) ? `\nconst _LID_EQ: u16 = ${lidOf(ids, '=')};` : ''}
-${sig ? `${rsBoolArr('_EL_THEN', lidFlagTable(ids, sig.then))}
-` : ''}`;
+`;
   const rxFields = rx ? 'base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), paren_head: Vec<bool>, last_close: bool, last_bang: bool, ' : '';
-  // Whether a signature is undecided is the scan's (the entry and the loop head read it); the rest
-  // is its own Spec, so the cold calls take that and never the scan itself: a scan passed by
-  // reference to a call that is not inlined keeps every field of it in memory (Callgrind: about 20
-  // instructions per token of loads and stores, attributed to no line).
-  const specFields = sig ? 'spec_on: bool, ' : '';
   const inl = `    ${RS_INLINE}\n`;
   const methods = `${rx ? `${inl}    fn prev(&self) -> (bool, u16, u16) {
         let n = self.acc.len();
@@ -1262,72 +1257,17 @@ ${root.voids ? `            if kid == ${kidOf(ids, root.tagName)} && (rf >> 2) &
 ` : ''}        self.push(off, end, kid, lid);
     }
     /// The frame stack's top changed: whether the loop head has work (an element or raw frame on
-    /// top${sig ? ', or a signature undecided' : ''}), and to which token count the previous token is a
+    /// top), and to which token count the previous token is a
     /// value (in a tag: every; else the token that ended an element, if it is the last).
 ${inl}    fn refresh(&mut self) {
         let top = self.template_stack.last().copied().unwrap_or(0);
-        self.hot = ${sig ? 'self.spec_on || ' : ''}top & 2 != 0;
+        self.hot = top & 2 != 0;
 ${rx ? `        self.value_to = if top & 3 == 2 && top & 12 != 0${dirs ? ' && top & 12 != 12' : ''} { isize::MAX } else { self.el_end_at };\n` : ''}    }
-${sig ? `${inl}    fn spec_begin(&mut self, sp: &mut Spec, pos: usize) {
-        sp.save((pos, self.pending_nl, self.el_end_at, self.tag_angle, self.last_close, self.last_bang), &self.paren_head[..], &self.template_stack[..]);
-        sp.sv_err = self.err.take(); sp.tok = self.acc.len(); sp.seen = sp.tok; sp.base = self.paren_head.len(); self.spec_on = true; self.hot = true;
-    }
-    // Each token the speculation lexes, read at the next loop head (a round lexes one token at
-    // most): whether the signature is decided.
-${inl}    fn spec_step(&mut self, sp: &mut Spec) -> bool {
-        let n = self.acc.len();
-        if n > sp.seen { sp.seen = n; sp.next(self.acc[n - 1], n - 1, self.paren_head.len()); }
-        sp.done
-    }
-    // The rewind to the signature's tagOpen: its position. A lexer error recorded while it was
-    // lexed decides it (the head was an element); the error recorded before it (a total lex goes
-    // on past one) is the lex's again.
-${inl}    fn spec_rewind(&mut self, sp: &mut Spec, src: &str, n: usize) -> usize {
-        let failed = self.err.is_some(); self.err = sp.sv_err.take();
-        let (la, until) = sp.verdict(src, &self.acc[..], n, failed, self.la_end, self.spec_until); self.la_end = la; self.spec_until = until;
-        self.acc.truncate(sp.tok);
-        let (pos, nl, ended, angle, close, bang) = sp.sv;
-        self.pending_nl = nl; self.el_end_at = ended; self.tag_angle = angle; self.last_close = close; self.last_bang = bang;
-        self.paren_head.clear(); self.paren_head.extend_from_slice(&sp.sv_paren);
-        self.template_stack.clear(); self.template_stack.extend_from_slice(&sp.sv_stack);
-        self.spec_on = false;
-        self.refresh();
-        pos
-    }
-` : ''}`;
-  // The signature's saved state (the scan's before its tagOpen), its decision, and the decision
-  // kept for the tagOpen it rewinds to.
-  const spec = sig ? `struct Spec { tok: usize, seen: usize, base: usize, closed: bool, closed_at: usize, done: bool, then: bool, off: usize, end: usize, at: usize, has_at: bool, keep: bool, sv: (usize, bool, isize, isize, bool, bool), sv_paren: Vec<bool>, sv_stack: Vec<i64>, sv_err: Option<LexErr> }
-impl Spec {
-    #[cold] #[inline(never)]
-    fn save(&mut self, sv: (usize, bool, isize, isize, bool, bool), paren: &[bool], stack: &[i64]) {
-        self.sv = sv; self.done = false; self.closed = false;
-        self.sv_paren.clear(); self.sv_paren.extend_from_slice(paren);
-        self.sv_stack.clear(); self.sv_stack.extend_from_slice(stack);
-    }
-    // The token t at index i, the bracket stack depth after it: a closer that leaves the stack at
-    // the signature's base (even by popping an empty one) closes the group, again if it was closed;
-    // the token after the closer decides.
-    #[cold] #[inline(never)]
-    fn next(&mut self, t: Tok, i: usize, depth: usize) {
-        if t.lid == _LID_RPAREN && i > self.tok + 3 && depth == self.base { self.closed = true; self.closed_at = i; }
-        else if self.closed && i > self.closed_at { self.closed = false; self.done = true; self.then = t.kid == 0 && ${rsFlag('_EL_THEN', 't.lid')}; self.off = t.off as usize; self.end = t.end as usize; }
-    }
-    // What the verdict leaves: the look end (the signature's read past its deciding token) and the
-    // position below which no tagOpen is tried again; the decision is kept for the tagOpen.
-    #[cold] #[inline(never)]
-    fn verdict(&mut self, src: &str, acc: &[Tok], n: usize, failed: bool, la_end: isize, spec_until: isize) -> (isize, isize) {
-        let keep = self.done && !failed && self.then;
-        let re = if self.done && !failed { ${shared.elementFn('reach')}(src, acc, self.tok as isize, self.end as isize) } else { n as isize + 1 };
-        self.at = self.sv.0; self.has_at = true; self.keep = keep; self.done = false;
-        (if re > la_end { re } else { la_end }, if keep { self.off as isize } else { spec_until })
-    }
-}
-` : '';
-  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${specFields}}
+`;
+  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}}
 impl<'a> ElScan<'a> {
 ${methods}}
-${spec}`;
+`;
   const enter = `            st.template_stack.push(6); st.refresh(); bound = 0; st.emit(pos, pos + ${L}, 0, _LID_EL_OPEN);${raw ? ' st.tag_at.push(st.acc.len() as i64 - 1);' : ''} st.tag_angle = 0; pos += ${L}; continue;\n`;
   const at = (lit: string) => startByteEq('pos', lit);
   // a tagOpen that opens no tag (tagStart) is the ordinary scan's
@@ -1335,13 +1275,13 @@ ${spec}`;
   // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
   const opensTag = `${at(el.tagOpen)}${el.tagStart ? ` && ${shared.elementFn('tagStart')}(src, (pos + ${L}) as isize)` : ''}${dirs || !el.tagOpenInTag ? ' && st.template_stack.last().map_or(true, |&t| t & 3 != 2)' : ''}`;
   const entry = !operand ? `        if ${opensTag} {\n${enter}        }\n`
-    : !(el.head || sig) ? `        if ${opensTag} && st.operand_starts() {\n${enter}        }\n`
-    : `        if ${opensTag}${sig ? ' && !st.spec_on && pos as isize >= st.spec_until' : ''} && st.operand_starts() {
-            let op;
-            ${sig ? 'if sp.has_at && pos == sp.at { op = if sp.keep { 0 } else { 1 }; sp.has_at = false; } else ' : ''}{ let (o, re) = ${shared.elementFn('opens')}(src, pos as isize); op = o; if re > st.la_end { st.la_end = re; } }
-            if op == 1 {
+    : !el.head ? `        if ${opensTag} && st.operand_starts() {\n${enter}        }\n`
+    : `        if ${opensTag} && st.operand_starts() {
+            let (op, re) = ${shared.elementFn('opens')}(src, pos as isize);
+            if re > st.la_end { st.la_end = re; }
+            if op == 1${sig ? ' && rx_lc(&tr, pos, true)' : ''} {
 ${enter}            }
-${sig ? '            if op == 2 { st.spec_begin(&mut sp, pos); bound = 0; }\n' : ''}        }
+        }
 `;
   const holeClose = `        if st.template_stack.last() == Some(&1) && ${at(el.holeClose)} {
             st.emit(pos, pos + ${tlen(el.holeClose)}, 0, _LID_HOLE_CLOSE); st.template_stack.pop(); st.refresh(); if st.hot { bound = 0; } pos += ${tlen(el.holeClose)}; continue;
@@ -1364,6 +1304,15 @@ ${dirs ? `                // a directive opener: its frame (or a code block's ho
                 if fe as usize == pos { st.template_stack.push(fp as i64);${raw ? ' if fp & 3 == 2 { st.tag_at.push(-1); }' : ''} st.refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `                // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
                 if fk < 0 { if _lx_has_line_term(&b[pos..fe as usize]) { st.pending_nl = true; }${root ? ' *st.template_stack.last_mut().unwrap() = ft as i64;' : ''} pos = fe as usize; continue; }
+` : ''}${sig ? `                // text after a tag's end: where a parameter list can begin in it, the parser may read it as code
+                // (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
+                // or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+                if fk == ${kidOf(ids, el.text!)} && st.acc.len() > 2 && st.acc[st.acc.len() - 1].lid == _LID_EL_CLOSE {
+                    let (gv, gr) = ${shared.elementFn('guess')}(src, pos as isize);
+                    if gr > st.la_end { st.la_end = gr; }
+                    let (n3, below) = (st.acc.len() - 3, st.template_stack.len().wrapping_sub(2));
+                    if st.acc[n3 + 1].kid == _KID_IDENT && st.acc[n3].lid == _LID_EL_OPEN && st.template_stack.get(below).map_or(true, |&t| t & 3 != 2) && !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop(); st.refresh(); continue; }
+${hasSlashSkips(ir) ? '                    if gv > 0 { if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } }\n' : ''}                }
 ` : ''}                st.emit(pos, fe as usize, fk as u16, fl as u16);
 ${raw ? `                // each element frame's current tag: the index of its tagOpen token (the name is the next)
                 if fl as u16 == _LID_EL_OPEN { let at = st.acc.len() as i64 - 1; if fp == 6 { st.tag_at.push(at); } else if (fr >> 2) & 3 == 0 { *st.tag_at.last_mut().unwrap() = at; } }
@@ -1413,19 +1362,18 @@ ${el.rawText.length ? `        if st.template_stack.last() == Some(&3) {
   // The plain rounds (code outside element frames) are the inner loop, whose only bound is
   // \`bound\`: the input's end while no element work is pending, so its condition is the plain
   // lexer's; one round (pos + 1) after the frame step lexed nothing; 0 once a round makes work (an
-  // element entered or back on top${sig ? ', a signature begun' : ''}). The work (\`hot\`, kept by every change of the
-  // frame stack's top${sig ? ' and of the speculation' : ''}) is the outer loop's, so no plain round tests it.
-  // ${sig ? 'A speculation lexes past the token limit to its verdict (the limit is tested first); one that\n  // reaches the end of the input (or a lexer error, its verdict) is rewound at the head.' : ''}
-  const more = `pos < n && (limit == 0 || st.acc.len() - base < limit${sig ? ' || st.spec_on' : ''})`;
+  // element entered or back on top). The work (\`hot\`, kept by every change of the
+  // frame stack's top) is the outer loop's, so no plain round tests it.
+  const more = `pos < n && (limit == 0 || st.acc.len() - base < limit)`;
   const loop = `    loop {
         if !(${more}) {
-${sig ? `            if st.spec_on { st.spec_step(&mut sp); pos = st.spec_rewind(&mut sp, src, n); continue; }\n` : ''}            break;
+            break;
         }
         let mut bound = n;
         if st.hot {
-${sig ? `        if st.spec_on && st.spec_step(&mut sp) { pos = st.spec_rewind(&mut sp, src, n); continue; }\n` : ''}${frameStep}        bound = pos + 1;
+${frameStep}        bound = pos + 1;
         }
-    while pos < bound && (limit == 0 || st.acc.len() - base < limit${sig ? ' || st.spec_on' : ''}) {
+    while pos < bound && (limit == 0 || st.acc.len() - base < limit) {
         let c = b[pos] as u32;
 ${pre}${cascade}
 ${p.uniIdentOrPanic}
@@ -1434,28 +1382,27 @@ ${p.uniIdentOrPanic}
   const rxParams = rx ? 'prev_lid: u16, prev_kid: u16, bp_lid: u16, has_prev: bool, has_prev2: bool, paren_head: Vec<bool>, last_close: bool, last_bang: bool, ' : '';
   const rxTy = rx ? 'u16, u16, u16, bool, bool, Vec<bool>, bool, bool, ' : '';
   const rxInit = rx ? 'base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), paren_head, last_close, last_bang, ' : '';
-  const specInit = sig ? 'spec_on: false, ' : '';
   const rxOut = rx ? 'let ((has_prev, prev_kid, prev_lid), (has_prev2, bp_lid)) = (st.prev(), st.prev2());\n    ' : '';
   const rxRet = rx ? 'prev_lid, prev_kid, bp_lid, has_prev, has_prev2, st.paren_head, st.last_close, st.last_bang, ' : '';
-  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize, isize${raw ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
+  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
     let b = src.as_bytes();
     let n = b.len();
     let base = acc.len();
     // el_end_at: the token count after the token that ended an element (-1: none)
-    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${specInit}};
+    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}};
 ${root ? `    // the root frame, at the bottom of the stack: the file is its children
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();
-${sig ? '    let mut sp = Spec { tok: 0, seen: 0, base: 0, closed: false, closed_at: 0, done: false, then: false, off: 0, end: 0, at: 0, has_at: false, keep: false, sv: (0, false, 0, 0, false, false), sv_paren: Vec::new(), sv_stack: Vec::new(), sv_err: None };\n' : ''}${loop}
-${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end, st.spec_until${raw ? ', st.tag_at' : ''}${ia ? ', st.inert_at' : ''}, st.err)
+${loop}
+${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${ia ? ', st.inert_at' : ''}, st.err)
 }
 ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${ia ? '-1, ' : ''}toks, 0);
-    ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};${root && raw ? ` stk.tag_at = r.${rx ? 15 : 7};` : ''}
-    r.${(rx ? 15 : 7) + (raw ? 1 : 0) + (ia ? 1 : 0)}
+    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${ia ? '-1, ' : ''}toks, 0);
+    ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};${root && raw ? ` stk.tag_at = r.${rx ? 14 : 6};` : ''}
+    r.${(rx ? 14 : 6) + (raw ? 1 : 0) + (ia ? 1 : 0)}
 }`;
 }
 
@@ -1661,7 +1608,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `(pos + ${tlen(p)}) as isize`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
+    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${sigRecRs(ir, p)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
@@ -2145,6 +2092,8 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
     adjacent: () => `${recv}.${rsLib('adjacent')}()`,
     follow: (open, close, set) => `${recv}.${rsLib('follow')}(${open}, ${close}, ${set})`,
+    retag: (sig, open) => `${recv}.retag(${sig}, ${open})`,
+    recode: (text, open, close) => `${recv}.recode(${text}, ${open}, ${close})`,
     // (the lookahead's value first: the call borrows the parser too)
     cutAt: (x) => `{ let c = ${x}; ${recv}.${rsLib('cut_at')}(c) }`,
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
@@ -2491,7 +2440,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
     fn lg_set(&mut self, k: isize, v: isize) { self.tr.lg[k as usize] = v;${recovery ? ' self.tr.gid += 1; self.tr.lgi[k as usize] = self.tr.gid;' : ''} }
     fn lg_push(&mut self, v: isize) { self.tr.any = true;${sitesRs() ? ' self.st.adopt = false;' : ''}${recovery ? ' self.tr.gid += 1; self.tr.lgi.truncate(self.tr.lg.len()); self.tr.lgi.push(self.tr.gid);' : ''} self.tr.lg.push(v); }
     fn lg_cut(&mut self, n: isize) { self.tr.lg.truncate(n as usize); }
-    #[cold] #[inline(never)]
+${ir.elements?.signature ? `    fn lg_sig(&self, o: isize) -> isize { ${snake(EL_GUESS_FN)}(self.src, o).0 }\n` : ''}    #[cold] #[inline(never)]
     fn relex_win(&mut self, _o: isize) -> (usize, usize) {
 ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)${tf ? ', self.en_off(self.tf)' : ''}); // (token indices: mapped by offset)
 ` : ''}${rb ? `        let c = self.tr.cc;
@@ -2520,7 +2469,7 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         self.tr.lg.clear();
         self.tr.lx_e.is_none()
     }
-${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true, TRAIL_VERIFY).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true, TRAIL_VERIFY, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
@@ -4327,7 +4276,7 @@ ${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent
     fn sl_len(&mut self) -> isize {
         if !self.tr.sl_ok {
             self.tr.sl.clear(); self.tr.sl_ok = true;
-            for (i, t) in self.toks.iter()${hasRebind(ir) ? '.chain(&self.tr.cf)' : ''}.enumerate() { if ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`)].join(' || ')} { self.tr.sl.push(i as u32); } }
+${ir.elements?.signature ? `            let at = |k: usize| ${hasRebind(ir) ? 'if k < self.toks.len() { &self.toks[k] } else { &self.tr.cf[k - self.toks.len()] }' : '&self.toks[k]'};\n` : ''}            for (i, t) in self.toks.iter()${hasRebind(ir) ? '.chain(&self.tr.cf)' : ''}.enumerate() { if ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${snake(EL_GUESS_FN)}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')} { self.tr.sl.push(i as u32); } }
         }
         self.tr.sl.len() as isize
     }
