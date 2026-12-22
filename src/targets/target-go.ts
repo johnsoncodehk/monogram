@@ -1173,7 +1173,9 @@ ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templa
   // element entered or back on top). The work (hot, kept by every change of the
   // frame stack's top) is the outer loop's, so no plain round tests it.
   // A lexer error jumps to lexFail (goFail).
-  const more = `pos < n && (limit <= 0 || len(*acc)-base < limit)`;
+  // full: the token count the lex stops at; one value where limit and base were two to keep through the loop
+  // (-0.6% of a TSX parse, -4.6% of plain code under the TSX grammar: Go had spilled the source pointer for them).
+  const more = `pos < n && len(*acc) < full`;
   const loop = `\tfor {
 \t\tif !(${more}) {
 \t\t\tbreak
@@ -1182,7 +1184,7 @@ ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templa
 \t\tif hot {
 ${frameStep}\t\tbound = pos + 1
 \t\t}
-\tfor pos < bound && (limit <= 0 || len(*acc)-base < limit) {
+\tfor pos < bound && len(*acc) < full {
 \t\tc := int(src[pos])
 ${p.nlWs}${pre}${cascade}
 ${p.uniIdentFallbackGo}${p.loopPanicGo}
@@ -1194,7 +1196,8 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
-` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tbase := len(*acc)
+` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tfull := 1 << 62
+\tif limit > 0 { full = len(*acc) + limit }
 ${loop}${p.tplEof}lexFail:
 \treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
 }
