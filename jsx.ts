@@ -55,8 +55,8 @@ const typeParameterHead = seq(
   altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf('=', '>', '/')))),
 );
 // What a parameter list can begin with after its `(`, and what only a parameter list does: `(x: T`,
-// `(x?: T`, `(...x`.
-const parameterStart = altPattern(')', '...', '{', '[', '@', '\\', idStart, range('\u0080', '\uffff'));
+// `(x?: T`, `(...x`; and `(x,` too where the list is not closed (`(one, two), three` is text).
+const parameterStart = altPattern('...', noneOf(...' \t\n\r!"#%&\'(*+,-./:;<=>?]^`|}~', range('0', '9')));
 const typedParameter = altPattern('...', seq(idStart, star(idCont), ws, oneOf(':', '?')));
 // React's highlighting vocabulary, as highlighter data on the region (the lexer does not read it;
 // docs/REGIONS.md, "Highlighter data"):
@@ -88,7 +88,7 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
   tagTokens: ['JSXString'],
   name: 'jsx',
   highlight: JSX_HIGHLIGHT,
-  ...hasTypes ? { typeParameters: { head: typeParameterHead, signature: { open: '(', close: ')', then: ['=>', ':'], begin: parameterStart, certain: typedParameter } } } : {},
+  ...hasTypes ? { typeParameters: { head: typeParameterHead, signature: { open: '(', close: ')', then: ['=>', ':'], begin: parameterStart, certain: typedParameter, unclosed: altPattern(typedParameter, seq(idStart, star(idCont), ws, ',')) } } } : {},
 });
 
 // Build the JSX rule + token DECLARATIONS (serialized, name-referenced). The JSX

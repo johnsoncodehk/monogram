@@ -498,7 +498,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     const tp = el.typeParameters;
     if (tp?.signature) {
       const re = (p: TokenPattern) => `new RegExp(${J(`(?:${tokenPatternSource({ pattern: p })})`)}, 'y')`, sg = tp.signature;
-      emit(`const LX_SIG = ${re(signatureStart(spec.tokens, sg))}, LX_TRIVIA = ${re(triviaPattern(spec.tokens))}, LX_SIG_SURE = ${re(sg.certain)};`);
+      emit(`const LX_SIG = ${re(signatureStart(spec.tokens, sg))}, LX_TRIVIA = ${re(triviaPattern(spec.tokens))}, LX_SIG_SURE = ${re(sg.certain)}, LX_SIG_UNCLOSED = ${re(sg.unclosed)};`);
     }
     if (tp?.head) emit(`const LX_TP_HEAD = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tp.head })})`)}, 'y');`);
   }
@@ -777,7 +777,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     idCont: patternInfo(spec.tokens.find(t => t.identifier)?.pattern ?? '').chars,
     skips: matchers.filter(m => m.skip).map(m => ({ re: m.re, first: patternInfo(m.tokenPattern).first })),
   } : null;
-  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, punctIs, textTokens, dirs, dirCtx, inert });
+  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, punctIs, textTokens, dirs, dirCtx, inert, doubled: composed.has(el.tagOpen + el.tagOpen) });
   const CONT = `continue;`;
   emit(`  while (pos < n) {`);
   emit(`    const cc = source.charCodeAt(pos);`);
@@ -1543,6 +1543,7 @@ type ElementCtx = {
   textTokens: TextTokenPlan[];
   textStopInRun?: boolean;   // a text token can start inside a text run (LexSpec.elementTextStopInRun)
   tagOpenInTag?: boolean;
+  doubled?: boolean;   // two adjacent tagOpens are an operator the parser composes (LexSpec.composed)
   tagBlank?: [number, number][] | null;
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
   dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
@@ -1619,6 +1620,9 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`  function lxOpensElement(p) {`);
     // a head that begins type parameters decides the tagOpen by what its match read (a failed one
     // opens an element, whose frame holds every token its attempt read)
+    // one right after another is the second half of an operator the parser composes (`x << y`) or a type argument's
+    // own list (`f<<T>() => T>(y)`)
+    if (c.doubled) emit(`    if (p >= ${L} && source.startsWith(${JSON.stringify(el.tagOpen)}, p - ${L})) return false;`);
     // The parser's demand (interpreter.ts recode): the tagOpen begins a type-parameter list.
     if (tp?.signature) emit(`    if (lexForced !== null && lexForced.get(p) === false) return false;`);
     if (tp?.head) emit(`    LX_TP_HEAD.lastIndex = p + ${L}; if (LX_TP_HEAD.test(source)) { return false; }`);
@@ -1638,7 +1642,9 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`      if (${sg.then.map((t) => `source.startsWith(${J(t)}, to)`).join(' || ')}) return true;`);
     emit(`      if (to < n && !${J(SIGNATURE_ENDS)}.includes(source[to])) return false;`);
     emit(`    }`);
+    emit(`    else if (i >= n) return true;`);
     emit(`    LX_TRIVIA.lastIndex = q + ${sg.open.length}; LX_SIG_SURE.lastIndex = q + ${sg.open.length} + LX_TRIVIA.exec(source)[0].length;`);
+    emit(`    if (to < 0) { LX_SIG_UNCLOSED.lastIndex = LX_SIG_SURE.lastIndex; return LX_SIG_UNCLOSED.test(source); }`);
     emit(`    return LX_SIG_SURE.test(source);`);
     emit(`  }`);
   }

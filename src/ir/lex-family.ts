@@ -1339,6 +1339,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         if_(ge(call(b.exact(pat), 'q'), I(0)), [retN(I(verdict), 're')]),
       );
     };
+    // (the second of two adjacent ones, `x << y` or `f<<T>() => T>(y)`: decided by the unit before it, a token's own)
+    if (e.doubled) { if (e.tagOpen.length !== 1) throw new Error('portable: elements: a composed double tagOpen of more than one unit'); body.push(if_(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(e.tagOpen.charCodeAt(0)))), [retN(I(EL_NOT), 're')])); }
     look('ElHead', e.head, EL_NOT);
     body.push(retN(I(EL_OPEN), 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
@@ -1383,7 +1385,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     const sg = e.signature, L1 = litLen(sg.open), W1 = I(sg.open.charCodeAt(0)), W2 = I(sg.close.charCodeAt(0));
     if (sg.open.length !== 1 || sg.close.length !== 1) throw new Error('portable: elements.typeParameters.signature: brackets of one unit only');
     const rd = b.readEnd({ kind: 'pattern', name: 'ElSure', pattern: sg.certain, skip: false }), rb = b.readEnd({ kind: 'pattern', name: 'ElBegin', pattern: sg.begin, skip: false });
-    fns.push(rd, rb);
+    const ru = b.readEnd({ kind: 'pattern', name: 'ElUnclosed', pattern: sg.unclosed, skip: false });
+    fns.push(rd, rb, ru);
     const triv = (names: [string, string], at: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(at), x(look)] } });
     const more = (r: Ex): Stmt => if_(gt(r, 're'), [set('re', r)]);
     fns.push({ name: EL_GUESS_FN, doc: 'What the text at p after a tag `<Name>` is taken for: 0 text (no parameter list can begin there), 1 text, 2 a\nsignature, 3 one that nothing in the rest of the text closes; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
@@ -1410,8 +1413,15 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         if_(any(sg.then.map((t) => hasAt('to', t))), [retN(I(2), 're')]),
         if_(and(lt('to', len('s')), not(any([...SIGNATURE_ENDS].map((ch) => eq(code('to'), I(ch.charCodeAt(0))))))), [retN(I(1), 're')]),
       ]),
+      // no closer and no close tag in the stretch: unfinished code or unfinished text, told by how it begins
+      if_(lt('to', I(0)), [
+        if_(ge('i', len('s')), [retN(I(3), 're')]),
+        let_('r2', call(ru.name, 'a')), more('r2'),
+        if_(ge(call(b.exact(sg.unclosed), 'a'), I(0)), [retN(I(2), 're')]),
+        retN(I(1), 're'),
+      ]),
       let_('r1', call(rd.name, 'a')), more('r1'),
-      if_(ge(call(b.exact(sg.certain), 'a'), I(0)), [if_(and(lt('to', I(0)), ge('i', len('s'))), [retN(I(3), 're')]), retN(I(2), 're')]),
+      if_(ge(call(b.exact(sg.certain), 'a'), I(0)), [retN(I(2), 're')]),
       retN(I(1), 're'),
     ] });
   }

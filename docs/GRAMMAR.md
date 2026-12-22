@@ -97,7 +97,7 @@ elements: {
   closeTag: 'JSXClose',       // `</`, lexed only in children
   selfClose: 'JSXSelfClose',  // `/>`, lexed only in a tag
   hole: { open: '{', close: '}' },
-  typeParameters: { head: /* `<T,` `<T =` `<T extends U` */, signature: { open: '(', close: ')', then: ['=>', ':'], begin, certain } },
+  typeParameters: { head: /* `<T,` `<T =` `<T extends U` */, signature: { open: '(', close: ')', then: ['=>', ':'], begin, certain, unclosed } },
 }
 ```
 

@@ -1470,9 +1470,10 @@ export type ElementPlan = {
   // target-rust.ts; a new target writes it beside its prevIsValue.
   entry: 'always' | 'operand' | 'root';
   head: TokenPattern | null;  // after tagOpen: a type-parameter list, never an element
+  doubled: boolean;           // two adjacent tagOpens are an operator the parser composes (gtComposites): the second opens no element
   // `tagOpen Name tagClose (`: decided by lexing the group as code; kept when its closer is
   // followed by one of `then`.
-  signature: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern } | null;   // a type-parameter list's signature (ElementRegion.typeParameters), which the lexer guesses at (lex-family.ts EL_GUESS_FN) and the parser demands (Step 'recode')
+  signature: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern; unclosed: TokenPattern } | null;   // a type-parameter list's signature (ElementRegion.typeParameters), which the lexer guesses at (lex-family.ts EL_GUESS_FN) and the parser demands (Step 'recode')
 };
 
 // A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
@@ -1612,7 +1613,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
       return { token: tok(t.token, 'textTokens'), after: t.after === undefined ? null : unitClassOf(t.after, `elements.textTokens '${t.token}'.after`) };
     }),
     entry: isRoot ? 'root' : always ? 'always' : 'operand',
-    head: tp?.head ?? null,
+    head: tp?.head ?? null, doubled: gtComposites(grammar).includes(el.tagOpen + el.tagOpen),
     signature,
   };
 }

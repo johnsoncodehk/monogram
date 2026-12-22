@@ -258,8 +258,8 @@ two behaviours on a toy where they differ (an element right after a value).
 - `signature`: type positions (`type F = <T>(x: T) => T`, `{ <T>(x: T): T }`, `new <T>() => T`).
   tsc knows it is in a type; a lexer cannot, so the lexer guesses and the parser decides. The lexer
   opens an element at `<Name>`. Where the text after its `>` begins with `(`, it reads at most 256
-  units on (`lexElGuess`): the closing `)` followed by one of `then` (`=>`, `:`), or no closer and a
-  first parameter with a type (`certain`), is taken for a signature, and the text is lexed as code; a
+  units on (`lexElGuess`): the closing `)` followed by one of `then` (`=>`, `:`), or a first
+  parameter with a type (`certain`), or no closer at all and a first parameter (`unclosed`), is taken for a signature, and the text is lexed as code; a
   close tag before the `)`, or anything else after it, is text. The three tokens `<`, `Name`, `>` are
   the same in both readings, so nothing is lexed twice.
   A wrong guess is repaired by the parser as a wrongly guessed slash is (`src/ir/trail.algo.ts`): after a
@@ -1012,7 +1012,7 @@ compaction renumbers the same way.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a
-  grammar that declares both elements and `newline` mode.
+  grammar that declares both elements and `newline` mode is refused.
 - A tag's name position: `<p\u00a0a>` (parse5: one tag named `p\u00a0a`; here `p` and an attribute)
   and `</\u00a0p>` (parse5: a comment; here a close tag) come from the Name pattern and the
   tag-name position, not from a tag's whitespace; trigger: landing 3 (the tagName token work).

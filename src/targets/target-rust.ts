@@ -12,7 +12,6 @@
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { EL_GUESS_FN } from '../ir/lex-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { candMemoSites, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
@@ -2429,7 +2428,7 @@ ${emitCandMemoFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : 
 // a candidate's are; false: the text has a lex error in the forms the parse demanded.
 // cap_open / cap_close (rebindRuntimeRs): a cap at token i, and its end (c: the cap around it, found by its offset: a
 // demand under the inner one relexed the list).
-function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
+function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): string {
   const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir);
   return `${recovery ? `    fn en_gen(&self) -> isize { if self.tr.lg.is_empty() { 0 } else { self.tr.lgi[self.tr.lg.len() - 1] } }
     fn en_off(&self, i: isize) -> isize { if i < 0 { return -1; } match self.toks.get(i as usize)${rb ? '.or_else(|| self.tr.cf.get(i as usize - self.toks.len()))' : ''} { Some(t) => t.off as isize, None => 2147483647 } }
@@ -2440,7 +2439,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
     fn lg_set(&mut self, k: isize, v: isize) { self.tr.lg[k as usize] = v;${recovery ? ' self.tr.gid += 1; self.tr.lgi[k as usize] = self.tr.gid;' : ''} }
     fn lg_push(&mut self, v: isize) { self.tr.any = true;${sitesRs() ? ' self.st.adopt = false;' : ''}${recovery ? ' self.tr.gid += 1; self.tr.lgi.truncate(self.tr.lg.len()); self.tr.lgi.push(self.tr.gid);' : ''} self.tr.lg.push(v); }
     fn lg_cut(&mut self, n: isize) { self.tr.lg.truncate(n as usize); }
-${ir.elements?.signature ? `    fn lg_sig(&mut self, o: isize) -> isize { let (v, re) = ${snake(EL_GUESS_FN)}(self.src, o); let k = self.pos + self.toks[self.pos..].iter().take_while(|t| (t.off as isize) < re).count(); if k >= self.max_look { self.max_look = k + 1; } v }\n` : ''}    #[cold] #[inline(never)]
+${ir.elements?.signature ? `    fn lg_sig(&mut self, o: isize) -> isize { let (v, re) = ${guessFn}(self.src, o); let k = self.pos + self.toks[self.pos..].iter().take_while(|t| (t.off as isize) < re).count(); if k >= self.max_look { self.max_look = k + 1; } v }\n` : ''}    #[cold] #[inline(never)]
     fn relex_win(&mut self, _o: isize) -> (usize, usize) {
 ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)${tf ? ', self.en_off(self.tf)' : ''}); // (token indices: mapped by offset)
 ` : ''}${rb ? `        let c = self.tr.cc;
@@ -4276,11 +4275,12 @@ ${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent
     fn sl_len(&mut self) -> isize {
         if !self.tr.sl_ok {
             self.tr.sl.clear(); self.tr.sl_ok = true;
-${ir.elements?.signature ? `            let at = |k: usize| ${hasRebind(ir) ? 'if k < self.toks.len() { &self.toks[k] } else { &self.tr.cf[k - self.toks.len()] }' : '&self.toks[k]'};\n` : ''}            for (i, t) in self.toks.iter()${hasRebind(ir) ? '.chain(&self.tr.cf)' : ''}.enumerate() { if ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${snake(EL_GUESS_FN)}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')} { self.tr.sl.push(i as u32); } }
+${ir.elements?.signature ? `            let toks = &self.toks;${hasRebind(ir) ? ' let cf = &self.tr.cf;' : ''}
+            let at = |k: usize| ${hasRebind(ir) ? 'if k < toks.len() { &toks[k] } else { &cf[k - toks.len()] }' : '&toks[k]'};\n` : ''}            for (i, t) in self.toks.iter()${hasRebind(ir) ? '.chain(&self.tr.cf)' : ''}.enumerate() { if ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${shared.elementFn('guess')}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')} { self.tr.sl.push(i as u32); } }
         }
         self.tr.sl.len() as isize
     }
-` : ''}${ir.slash ? trailRuntimeRs(ir, recovery) : ''}${rsNeed('star_r') ? `    ${RS_INLINE}
+` : ''}${ir.slash ? trailRuntimeRs(ir, recovery, shared.elementFn('guess')) : ''}${rsNeed('star_r') ? `    ${RS_INLINE}
     fn star_r(&mut self, once: fn(&mut Self) -> bool) -> bool {
         loop { let sp = self.pos; if !once(self) { self.back(sp); break; } }
         true

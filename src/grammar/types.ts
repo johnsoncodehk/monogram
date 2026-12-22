@@ -376,10 +376,11 @@ export interface ElementRegion {
   //   signature — a list followed by the bracket group `open … close` (`<T>(x: T) => T`, `<T>(x): T`), where a
   //               type or a member stands: only the parser knows. The lexer opens an element and, where the text after
   //               a tag `<Name>` begins with the bracket, guesses (lex-family.ts EL_GUESS_FN): code when what follows
-  //               the closer is one of `then`, or what follows the opener is `certain`. `begin` is what a parameter
+  //               the closer is one of `then`, or what follows the opener is `certain`, or, where neither
+  //               the closer nor a close tag stands in the stretch the guess reads, `unclosed`. `begin` is what a parameter
   //               list can begin with: a text that begins with none is never a list. The guess costs a wrong text
   //               time, never its reading: the parser demands the form it reads (docs/REGIONS.md).
-  typeParameters?: { head?: TokenPattern; signature?: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern } };
+  typeParameters?: { head?: TokenPattern; signature?: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern; unclosed: TokenPattern } };
   // The region's NAME: the prefix of the editor generators' own names for it (TextMate repository
   // keys `<name>-element`, …). Absent → the grammar's name. The lexer does not read it.
   name?: string;

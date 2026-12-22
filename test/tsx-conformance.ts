@@ -102,6 +102,11 @@ const validTsx: string[] = [
   `interface I { <T>(x: T); <U>(x); }`,
   `type F = <T>() => <U>(x: U) => T;`,
   `let f: (g: <T>(x: T) => T) => void;`,
+  // `<<` is lexed as two `<`: the second opens no element, its operand may
+  `x << <a/>;`,
+  `<p>{x << <a>b</a>}</p>;`,
+  `x << / /> y;`,
+  `f<<T>(x: T) => T>(y);`,
   // comments in a type-parameter list and after it
   `const f = <T /* c */,>(x: T) => x;`,
   `type F = <T /* c */>/* d */(x: T) => T;`,
