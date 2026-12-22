@@ -418,7 +418,7 @@
     },
     "raw-script-close": {
       "name": "meta.script.html",
-      "begin": "^(\\s*(?:(?!<[Ss](?i:cript)\\b).)+?)(</)([Ss](?i:cript))(?=\\s*(?:>|$))",
+      "begin": "^((?:[^<\\n]++|(?!<(?:[Ss](?i:cript)\\b|/[Ss](?i:cript)(?=\\s*(?:>|$)))).)++)(</)([Ss](?i:cript))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
           "name": "meta.embedded.block.html source.js",
@@ -667,7 +667,7 @@
     },
     "raw-style-close": {
       "name": "meta.style.html",
-      "begin": "^(\\s*(?:(?!<[Ss](?i:tyle)\\b).)+?)(</)([Ss](?i:tyle))(?=\\s*(?:>|$))",
+      "begin": "^((?:[^<\\n]++|(?!<(?:[Ss](?i:tyle)\\b|/[Ss](?i:tyle)(?=\\s*(?:>|$)))).)++)(</)([Ss](?i:tyle))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
           "name": "meta.embedded.block.html source.css",
@@ -826,7 +826,7 @@
     },
     "raw-textarea-close": {
       "name": "meta.textarea.html",
-      "begin": "^(\\s*(?:(?!<(?i:textarea)\\b).)+?)(</)((?i:textarea))(?=\\s*(?:>|$))",
+      "begin": "^((?:[^<\\n]++|(?!<(?:(?i:textarea)\\b|/(?i:textarea)(?=\\s*(?:>|$)))).)++)(</)((?i:textarea))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
           "patterns": [
@@ -974,7 +974,7 @@
     },
     "raw-title-close": {
       "name": "meta.title.html",
-      "begin": "^(\\s*(?:(?!<(?i:title)\\b).)+?)(</)((?i:title))(?=\\s*(?:>|$))",
+      "begin": "^((?:[^<\\n]++|(?!<(?:(?i:title)\\b|/(?i:title)(?=\\s*(?:>|$)))).)++)(</)((?i:title))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
           "patterns": [

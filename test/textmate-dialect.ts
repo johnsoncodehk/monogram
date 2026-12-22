@@ -495,7 +495,10 @@ const attrSrc = [
     // A raw body no language reads: a <script> of a type no list names is `source.unknown` (VS Code's HTML grammar's name
     // for it), a <textarea> body has no `source.*` scope.
     scopeRow('the body of <script type="x"> is source.unknown', 'pass', undefined, h, '<script type="x">abc</script>', 'abc', 0, has('source.unknown'));
-    scopeRow('the body of <textarea> has no source scope', 'pass', undefined, h, '<textarea>abc</textarea>', 'abc', 0, x => !x.some(s => s.startsWith('source.'))); }
+    scopeRow('the body of <textarea> has no source scope', 'pass', undefined, h, '<textarea>abc</textarea>', 'abc', 0, x => !x.some(s => s.startsWith('source.')));
+    // The body ends at the element's FIRST close, also where that close starts the line and the line holds a second one.
+    for (const [t, ind] of [['title', ''], ['title', '  '], ['textarea', ''], ['script', '']]) scopeRow(`the text between two </${t}> on the line that ends a <${t}> body is outside the element (close ${ind ? 'indented' : 'at the line start'})`, 'pass', undefined, h,
+      `<${t}>\na\n${ind}</${t}>zz</${t}>`, 'zz', 0, x => !x.some(s => s.startsWith('meta.') || s.startsWith('source.'))); }
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 

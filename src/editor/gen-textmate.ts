@@ -2115,7 +2115,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // script→source.js, style→source.css); else the token's own scope. Nothing HTML-specific
   // is baked in — a grammar that wants script→JS declares it (html.ts does). An embed with `lang`
   // selects by a `lang="…"` start-tag attribute → one region per lang (first), then the default.
-  const ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
+  const ccOpen = escapeForCharClass(m.tagOpen[0]), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   // The ATTRIBUTE RUN of a start tag matched by one regex (a raw block's `<tag …>`): any char but the
   // tag close or a quote, or a whole quoted value — so a `>` INSIDE a quoted value (`generic="T extends
   // Record<K, V>"`, `data-x="a>b"`) does not end the tag (WHATWG: the attribute-value states consume
@@ -2281,15 +2281,18 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     //     `-inline` shape), the line the `while` dropped. BODY is captured up to the close and run through the embed in
     //     ISOLATION, so the embed's greedy line comment / regex / unterminated construct cannot reach across the close.
     //     BODY is taken from the line start, its indentation included, so the embed's line-start constructs (`^`) hold.
-    //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and is a tempered run `(?:(?!<tag\b).)+?`
-    //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
-    //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
-    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself. The
+    //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and stops at the tag's first close and at
+    //     its start tag, so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The
+    //     rule is tried at the start of every line of the document, so it walks the line once and gives nothing back: runs
+    //     without a `<`, and a test at each `<`; where the walk stops, the close is there or the line is not this shape. The
+    //     close-line rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with
+    //     the default embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself. The
     //     close's `>` is on the line or DEFERRED to a later one (tmbundle#97), as in (1).
     if (forceClose && sel === undefined) {
+      const closeFollows = `(?=\\s*(?:${c}|$))`;
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
-        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
+        begin: `^((?:[^${ccOpen}\\n]++|(?!${o}(?:${tagRe}\\b|${slash}${tagRe}${closeFollows})).)++)(${o}${slash})(${tagRe})${closeFollows}`,
         beginCaptures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) } },
         end: `(${c})`, endCaptures: { '1': { name: sClose } },
       };
