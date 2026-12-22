@@ -533,9 +533,12 @@ export function createParser(grammar: Grammar) {
       return tokenizeTotal(source, forced);
     }
     // Make nt the stream, mapping every index the parse keeps outside its frames; false when nothing changes.
-    function adopt(nt: Token[]): boolean {
+    // d: the least offset whose demand changed. The tokens before it are the same in both streams (the
+    // parse holds those it has read as indices): a lexer that breaks this is thrown on (trail.algo.ts).
+    function adopt(nt: Token[], d: number): boolean {
       let p = 0;
       while (p < tokens.length && p < nt.length && same(tokens[p], nt[p])) p++;
+      if ((p < tokens.length && tokens[p].offset < d) || (p < nt.length && nt[p].offset < d)) throw new Error(`a re-lexed slash changed a token before it, at offset ${d}`);
       let a = tokens.length, b = nt.length;
       while (a > p && b > p && same(tokens[a - 1], nt[b - 1])) { a--; b--; }
       if (a === p && b === p) return false;
@@ -559,13 +562,13 @@ export function createParser(grammar: Grammar) {
     // differently (the demand is dropped).
     function reslash(i: number, rx: boolean): boolean {
       log.push([tokens[i].offset, rx]);
-      if (adopt(lexLog())) return true;
+      if (adopt(lexLog(), tokens[i].offset)) return true;
       log.pop();
       return false;
     }
     // Put back the demands of mark m (the log's length then).
     function undoTo(m: number): void {
-      if (log.length > m) { log.length = m; adopt(lexLog()); }
+      if (log.length > m) { const d = Math.min(...log.slice(m).map(([o]) => o)); log.length = m; adopt(lexLog(), d); }
     }
     // Where the token at pos begins (the end of the text past the last token): a candidate's end.
     function endOffset(): number { return pos < tokens.length ? tokens[pos].offset : source.length; }
@@ -582,7 +585,7 @@ export function createParser(grammar: Grammar) {
       const end = endOffset();
       let w = base;
       for (let k = base; k < log.length; k++) if (log[k][0] < end) log[w++] = log[k];
-      if (w < log.length) { log.length = w; adopt(lexLog()); }
+      if (w < log.length) { log.length = w; adopt(lexLog(), end); }
       if (bestPos === start) return;
       for (;;) {
         let d = source.length;
@@ -594,7 +597,7 @@ export function createParser(grammar: Grammar) {
         w = base;
         for (let j = base; j < log.length; j++) if (log[j][0] !== d) log[w++] = log[j];
         log.length = w;
-        if (adopt(lexLog())) throw new Error(`Parse error at offset ${d}: ${SLASH_CONFLICT}`);
+        if (adopt(lexLog(), d)) throw new Error(`Parse error at offset ${d}: ${SLASH_CONFLICT}`);
       }
     }
     // The end of a candidate that is not taken: its demands are undone.

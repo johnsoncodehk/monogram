@@ -1038,12 +1038,14 @@ impl Trail {
     fn lg_at(&self, k: isize) -> isize { self.lg[k as usize] }
 ${emitTrailFamily(rustLowering, (f) => f === 'rxAt').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
-${RS_INLINE} fn rx_lc(x: &Option<&mut Trail>, o: usize, d: bool) -> bool { match x { Some(x) if !x.lg.is_empty() => x.rx_at(o as isize, d), _ => d } }`;
+${ir.elements?.signature ? '/// The slash at offset o in the log\'s form, else d; d while a signature is speculated (spec).\n' : ''}${RS_INLINE} fn rx_lc(x: &Option<&mut Trail>, o: usize, d: bool${ir.elements?.signature ? ', spec: bool' : ''}) -> bool { match x { Some(x) if !x.lg.is_empty()${ir.elements?.signature ? ' && !spec' : ''} => x.rx_at(o as isize, d), _ => d } }`;
 }
 // The recovery module's lex_from takes `total`; every call passes it (lex_into and the relex step:
 // false, as the default module lexes; RS_TOTAL). Total parsing's lex_into_t, lex_into passing true,
 // is printed in the recovery region (rsLexIntoTotal), after the default module's text.
 let RS_TOTAL = false;
+// Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
+let TRAIL_VERIFY = false;
 function rsTotalParam(text: string): string {
   const from = /(fn lex_from<'a>\([^)]*limit: usize)\) -> /;
   const into = /(fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n[\s\S]*?lex_from\([\s\S]*?, toks, 0)\)/;
@@ -1082,7 +1084,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escTotal = recovery ? `if total { let e = (-2 - e) as usize; ${errAt} = Some(LexErr { kind: 1, off: pos as isize, end: e as isize }); ${ext}${push}pos = e; continue; } ` : '';
   const escErr = identLike.has(name) ? ` if e < -1 { ${escTotal}${rsFail(errAt, '1', 'pos as isize', '-2 - e')} }` : '';
   const scan = `{ let e = ${shared.scanner(name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${ext}${slashRecRs(ir, name)}${push}pos = e; continue; }${escErr} }`;
-  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? 'rx_lc(&tr, pos, !st.prev_is_value())' : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
+  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? `rx_lc(&tr, pos, !st.prev_is_value()${ir.elements?.signature ? ', st.spec_on' : ''})` : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
 }
 
 /** A Rust byte-string literal of text's UTF-8 bytes (printable ASCII as is, the rest escaped). */
@@ -2483,7 +2485,7 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         self.tr.lg.clear();
         self.tr.lx_e.is_none()
     }
-${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true, TRAIL_VERIFY).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
@@ -4458,11 +4460,11 @@ export const rustTarget = defineParserTarget({
         return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
-    RS_TOTAL = !!opts.recovery;
+    RS_TOTAL = !!opts.recovery; TRAIL_VERIFY = opts.recovery === 'verify';
     try {
       const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
       return dropUnreferencedRs(dropUncalledBackRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : '')));
-    } finally { RS_TOTAL = false; }
+    } finally { RS_TOTAL = false; TRAIL_VERIFY = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
 });

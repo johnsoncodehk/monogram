@@ -64,6 +64,12 @@ const DEEP: Record<string, { open: string; mid: string; close: string; depth: nu
 // Fails when a target reports what stopped the parse as the nesting limit (each did).
 const CONFLICTS: Record<string, [string, number][]> = { regexjs: [['return /aa/a ;', 7], ['x; return /aa/a ; y;', 10]] };
 
+// Damaged texts where the parser demands the other form of a slash inside the group the lexer lexes ahead to decide
+// a `<Name>(` (a type-parameter signature or an element). Fails when that decision reads the demanded form: the
+// tokens before the slash, which the parse holds as indices, then change (Go and Rust panicked in the builder's
+// finish; the gates' emission, recovery 'verify', stops at the re-lex in every target). Every runner gives one tree.
+const SIGNATURE_SLASHES: Record<string, string[]> = { typescriptreact: ['<T>(()(p={/ /))=>/', '<T>( x = {} / (1 / 2) => 3', 'let f: { <T>(x: { [{} / (1 / 2]: any }): T }'] };
+
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8Batches(init: string, batches: EditBatch[]): EditBatch[] {
   const u8 = (s: string, jsIdx: number) => Buffer.byteLength(s.slice(0, jsIdx), 'utf8');
@@ -401,6 +407,13 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
       if (got === want && it === `Parse error at offset ${off}: ${SLASH_CONFLICT}`) return;
       gate.failures++; console.log(`  ${c.grammar}/${r.label}: conflict ${JSON.stringify(src)}: strict error ${got}, expected ${want}; the interpreter: ${it}`);
     });
+
+    for (const src of SIGNATURE_SLASHES[c.grammar] ?? []) {
+      const total = (x: Runner): string => { try { const t = x.total([src])[0]!; return JSON.stringify([t.cst, t.errors, t.strict]); } catch (e) { return `crash: ${(e as Error).message}`; } };
+      const got = total(r), want = total(runners[0]!);
+      if (got === want && !got.startsWith('crash')) continue;
+      gate.failures++; console.log(`  ${c.grammar}/${r.label}: total parse of ${JSON.stringify(src)} ${got.startsWith('crash') ? got.slice(0, 400) : "differs from the TypeScript target's"}`);
+    }
 
     for (const d of r.runOnStack ? DEEP[c.grammar] ?? [] : []) {
       const src = d.open.repeat(d.depth) + d.mid + d.close.repeat(d.depth), got = r.runOnStack!(src, STACK_KB);

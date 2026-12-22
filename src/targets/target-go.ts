@@ -879,8 +879,9 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escTotal = recovery ? `if total { e = -2 - e; err = &lexErr{Kind: 1, Off: pos, End: e}; ${ext}${push}pos = e; continue }; ` : '';
   const escErr = identLike.has(name) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
   const scan = ['{', ...goBlock([...body, `if e >= 0 { ${ext}${slashRecGo(ir, name)}${push}pos = e; continue }`, ...escErr]), '}'];
-  // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt).
-  const lines = rxTok !== undefined && name === rxTok ? [`if ${ir.slash ? 'rxLc(lg, pos, !prevIsValue())' : '!prevIsValue()'} {`, ...goBlock(scan), '}'] : scan;
+  // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt),
+  // except while a type-parameter signature is speculated (trail.algo.ts, "The stream").
+  const lines = rxTok !== undefined && name === rxTok ? [`if ${ir.slash ? `rxLc(lg, pos, !prevIsValue()${ir.elements?.signature ? ', specTok >= 0' : ''})` : '!prevIsValue()'} {`, ...goBlock(scan), '}'] : scan;
   return lines.map((l) => `\t\t${l}`).join('\n');
 }
 
@@ -910,8 +911,8 @@ function goSlashParam(ir: ParserIR, text: string): string {
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([\s\S]*?= lexFrom\([^\n]*)&out, limit\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('go: a lexer with slash forms needs lexFrom and a lexInto that calls it (goSlashParam)');
   return `${text.replace(from, `$1lg *[]int, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lg, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
-// rxLc: the slash at offset o in the log's form, else d (trail.algo.ts rxAt).
-func rxLc(lg *[]int, o int, d bool) bool { if lg == nil || len(*lg) == 0 { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
+// rxLc: the slash at offset o in the log's form, else d (trail.algo.ts rxAt)${ir.elements?.signature ? '; d while a signature is speculated (spec)' : ''}.
+func rxLc(lg *[]int, o int, d bool${ir.elements?.signature ? ', spec bool' : ''}) bool { if lg == nil || len(*lg) == 0${ir.elements?.signature ? ' || spec' : ''} { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
 }
 // scanMetaToks's last result (relex-family.ts RelexMode.slash: the slash tokens' list) where it is called: into `to`, or dropped.
 const slResGo = (ir: ParserIR, to = '_'): string => (hasSlashSkips(ir) ? `, ${to}` : '');
@@ -1762,6 +1763,8 @@ ${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''
 // lgOpen / lexEnd: a parse's start (its text) and end (lxE: the text's lex error in the forms it demanded,
 // nil where those lex; the demands at or past where it ended read no token it took and are undone first, as a
 // candidate's are; the log emptied: the lexer reads it only in a parse).
+// Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
+let TRAIL_VERIFY = false;
 function trailRuntimeGo(ir: ParserIR, recovery: boolean): string {
   const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir);
   return `${recovery ? `func (p *cursor) enGen() int { if len(p.lg) == 0 { return 0 }; return p.lgi[len(p.lg)-1] }
@@ -1808,7 +1811,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'))}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), undefined, false, TRAIL_VERIFY)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -4844,6 +4847,7 @@ export const goTarget = defineParserTarget({
     SITES = hasSites(ir) || ENTRY_SITES;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = ir.sites !== null && ir.sites.word;
+    TRAIL_VERIFY = opts.recovery === 'verify';
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI;
     ENTRY_ITER_GO = '';

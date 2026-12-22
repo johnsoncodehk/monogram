@@ -258,6 +258,8 @@ two behaviours on a toy where they differ (an element right after a value).
   tsc knows it is in a type; a lexer cannot. For a head `<Name>(`, the lexer lexes the `( … )`
   group as code; if the token after `)` is one of `then` (`=>`, `:`) it keeps those tokens,
   otherwise, or on a lex error inside the group (in every lexing mode), it rewinds to an element.
+  While it reads ahead, a slash is read by the lexer's context rule, never in a form the parser has
+  demanded: a demand at a slash cannot change a token before it, which the parse holds as an index.
   The rewind is bounded by one bracket group and is deterministic.
 
 ## Directives
