@@ -141,10 +141,14 @@ function escapeForCharClass(s: string): string {
 // first; the plain folds list blank first) — kept as a knob so the emitted regex stays byte-identical
 // to the prior hand-written regions. (The document-root block scalar uses a doc-marker bound, not a
 // `\1`-indent bound, so it is NOT built through this helper.)
+// The indent is POSSESSIVE: given back one space at a time, each shorter capture runs the lookahead again over the
+// rest of the line, so a line that fails it costs indent x length. That changes no match as long as `lookahead`
+// cannot succeed from inside the indentation and fail after it: every one begins with a non-space, or with a scan
+// (`[^\n]*?:`) that reaches from the whole indent everything it reaches from a part of it.
 function emitIndentRegion(o: { lookahead: string; cont: string; blankFirst?: boolean; beginCaptures?: Record<string, TmCapture>; patterns: (TmPattern | { include: string })[] }): TmPattern {
   const blank = '[ \\t]*$';
   return {
-    begin: `^([ \\t]*)${o.lookahead}`,
+    begin: `^([ \\t]*+)${o.lookahead}`,
     ...(o.beginCaptures ? { beginCaptures: o.beginCaptures } : {}),
     while: `\\G(?=${o.blankFirst ? `${blank}|${o.cont}` : `${o.cont}|${blank}`})`,
     patterns: o.patterns,
@@ -2363,11 +2367,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // its BACKREFERENCE (`</\2>`), so a rule is tag-agnostic. Like the lexer, a void name and a self-closed start tag
   // open no block. The start-tag attrs re-tokenize via #attribute; the body is the language's grammar.
   const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldOnigSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
+  // A tag name (with `after` what must follow it at once) where a lookahead reads the rest of the line next: given back a
+  // character at a time, it would read the line once per character (`<a<a<a` is ONE name). Taken whole first; only a name
+  // that holds a quote or a non-ASCII space, which the rest of a start tag reads otherwise, is then tried shorter.
+  const tagNameOnce = (after = '') => `(?>${namePat}${after})|(?=${namePat})(?=[^\\s${ccSlash}${ccClose}"']*+(?![\\t\\n\\f\\r ${ccSlash}${ccClose}]|$))${namePat}${after}`;
   const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }) => {
     const key = lookKey(k, e), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
       name: `meta.block.${L}`,
-      begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
+      begin: `(${o})${ahead}${voids}(${tagNameOnce('\\b')})${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       // the close tag, with the content before it on its line (capture 1, the embed); one whose `>` is not on its line
       // ends the block before it, and the host's tag rule draws it. The end is tried only where the block is the innermost
@@ -2595,7 +2603,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // which ends it when it is its own (`\2`) and also when it is another's (an element left open ends where its parent does)
     const voidEl = (ahead: string): TmPattern => ({ begin: `(${o})(${voidAlt})${nameStop}${ahead}`, beginCaptures: opens, end: `(${slash}?)(${c})`, endCaptures: { '1': two(S.sClose), '2': two(S.sClose) }, patterns: [startTag] });
     const element = (ahead: string): TmPattern => ({
-      begin: `(${o})(${notVoid}${notRaw}${namePat})${ahead}`, beginCaptures: opens,
+      begin: `(${o})(${notVoid}${notRaw}${ahead ? `(?:${tagNameOnce()})` : namePat})${ahead}`, beginCaptures: opens,
       end: `(${slash})(${c})|(${o})(${slash})(\\2)(\\s*)(${c})|${closeAhead}`,
       endCaptures: { '1': two(S.sClose), '2': two(S.sClose), '3': two(S.sOpen), '4': two(S.sOpen), '5': two(S.sName(5)), '6': { name: T }, '7': two(S.sClose) },
       patterns: [startTag, { role: 'inert element content', begin: `(${c})`, beginCaptures: { '1': two(S.sClose) }, end: closeAhead, patterns: [{ include: '#inert-children' }] }],
@@ -3802,7 +3810,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // END in a pipe) from opening a region: after `a: ` the next token is `foo`, not a separator/
     // key-colon/property, so the lookahead fails. The key arm matches up to the FIRST `: ` separator.
     const bsProp = '(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*';
-    const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*(?:[^\\n]*?${kvSep}[\\t ]+)?${bsProp}`;
+    const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*+(?:[^\\n]*?${kvSep}[\\t ]+)?${bsProp}`;
     // ── 2a⁗. COMPACT-NESTED block scalar — a column-CARRYING nested region (monogram#12 #14) ──
     // A `|N`/`>N` (or auto-detect `|`) block scalar whose mapping sits inside a COMPACT block sequence
     // (`-  -  abc: |2`) has a content floor of `dashPrefixWidth + N`, where `dashPrefixWidth` is the full
@@ -3840,7 +3848,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // separator + optional node properties + the block-scalar introducer (auto-detect `intro`, or the
     // explicit `introClass${bsDigitAlt(n)}`), then a blank/comment rest-of-line.
     const seqHeader = (header: string) =>
-      `(?:${seqLeadCls}[\\t ]+)*[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$)`;
+      `(?:${seqLeadCls}[\\t ]+)*+[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$)`;
     // The innermost latch — IDENTICAL in shape to `bsIntroRule`: a whitespace-only `[\t ]*` lead-in (NOT
     // `\G`-anchored) so it matches the `|`/`>` introducer AFTER `bsHeaderIncs` have scoped the inline
     // header (`key:`/anchor/tag). Two flaws of a `\G`-anchored skip the no-`\G` form avoids: a `\G[^…]*`
@@ -3882,7 +3890,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // a header too; any other (`- a: |` … `  b: c`) ends the region and is read as the key it is, since
     // the region has no rules for a value.
     const emitSeqBlockScalar = (selfKey: string, header: string, latches: TmPattern[]): TmPattern => ({
-      begin: `\\G( *+)(${seqDashRe})([\\t ]+)(?=${seqHeader(header)})`,
+      begin: `\\G( *+)(${seqDashRe})([\\t ]++)(?=${seqHeader(header)})`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
       while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${seqHeader(header)})|[\\t ]*$)`,
       patterns: [{ include: `#${selfKey}` }, ...latches, ...bsHeaderIncs, ...commentIncs],
@@ -4079,7 +4087,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // a dispatch site), so `(?!key)` fails and the fold does not open — the indented value-block then
       // routes to the shared dispatch (the `-`/`?` indicator scoped structurally). The bare `key:` arm
       // needs `:[\t ]+` (an inline value), so a value-position `key:`-EOL never matches it either.
-      const plainVp = `(?:(?:${docAlt})[\\t ]+)?(?:(?:${compactCls}[\\t ]+)+(?:${keyToSep}${kvSep}[\\t ]+(?=${plainSrc})|(?=${plainSrc})${keyColonGuard})|${keyToSep}${kvSep}[\\t ]+(?=${plainSrc}))`;
+      const plainVp = `(?:(?:${docAlt})[\\t ]+)?(?:(?:${compactCls}[\\t ]+)++(?:${keyToSep}${kvSep}[\\t ]+(?=${plainSrc})|(?=${plainSrc})${keyColonGuard})|${keyToSep}${kvSep}[\\t ]+(?=${plainSrc}))`;
       // Header-line token includes: the same shape any plain `key: value` line gets, so the header is
       // scoped identically to the top level (only the CONTINUATION changes). Includes the typed-value
       // tokens (`#num`/`#boolnull`) so a SINGLE-line `a: 1` keeps `constant.numeric`, and the full
@@ -4302,7 +4310,9 @@ function finishedRules(of: Grammar): TmGrammar {
         // #block-sequence instead of folding. (monogram#24 deeper residual.)
         const foldExclude = `(?:${cmtLit}|${flowEx}*?${kvSep}(?:[\\t ]|$))`;
         repository['block-fold'] = {
-          match: `\\G([\\t ]+)(?=[^\\t\\r\\n${cmtCc}])(?!${foldExclude})((?:[^${cmtCc}\\n]|${cmtLit}(?<=[^\\t\\n\\f\\r ]${cmtLit}))*)`,
+          // group 1 is all of the indentation, or, before a comment or the line's end, all but what follows its last space.
+          // Written as these two so that a line the exclusion refuses is read once, not once per space.
+          match: `\\G([\\t ]++|[\\t ]+(?= \\t*+(?:[${cmtCc}\\r\\n]|$)))(?=[^\\t\\r\\n${cmtCc}])(?!${foldExclude})((?:[^${cmtCc}\\n]|${cmtLit}(?<=[^\\t\\n\\f\\r ]${cmtLit}))*)`,
           captures: { '2': { name: plainContent } },
         };
         topPatterns.push({ include: '#block-sequence' });
@@ -5097,7 +5107,7 @@ function finishedRules(of: Grammar): TmGrammar {
       ...facts.parameterModifiers.map(w => `\\b${w}\\s`)];
     const optMark = hasTypeAnnotations ? '(\\??)' : '()';
     repository['declaration-param-name'] = {
-      match: `(?:^|(?<=${before.join('|')}))\\s*(\\.\\.\\.)?\\s*(${identPattern})${optMark}(?=\\s*(?:${['[,)=]', '$', ...commentOpen.map(escapeRegex)].join('|')}))`,
+      match: `(?:^|(?<=${before.join('|')}))\\s*+(\\.\\.\\.)?\\s*+(${identPattern})${optMark}(?=\\s*(?:${['[,)=]', '$', ...commentOpen.map(escapeRegex)].join('|')}))`,
       captures: {
         '1': { name: `keyword.operator.spread.${langName}` },
         '2': { name: `variable.parameter.${langName}` },
