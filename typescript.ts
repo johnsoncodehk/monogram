@@ -853,6 +853,14 @@ const Stmt = rule($ => [
   // before it tries an expression. The TypeScript declaration words (`type`, `namespace`,
   // `declare`, `abstract`, …) are contextual: `type = 1;` is an expression statement.
   expressionStatement(Expr),
+  // `declare` before what is no declaration is the identifier, a statement of its own, and tsc does not report the missing
+  // `;` (parseErrorForMissingSemicolonAfter): `declare x` is the statements `declare` and `x`.
+  // (`declare type` on one line is always a type alias: isDeclaration.)
+  // treeSitterRelax: tree-sitter reads `declare` before any statement as that statement's prefix (Decl's `declared`), and this
+  // arm would be a second reading of the same text, a conflict it refuses. It gets the empty statement again, which adds
+  // nothing. Read differently there: `declare x` is one statement with the prefix `declare`, not the statements `declare` and `x`.
+  // (The test for the word stands outside it: inside, the statement dispatch does not see that the arm starts with `declare`.)
+  arm('declareAlone', not(not('declare')), treeSitterRelax([field('word', Ident), not([sameLine, 'type'])], [';'])),
 ]);
 
 // ── Type Parameters ──
@@ -1166,7 +1174,7 @@ const declMods = modifierRun(['abstract', 'public', 'private', 'protected', 'rea
 // statement does, at `asi()` (tsc's parseSemicolon). An arm that wraps another declaration or
 // statement (`export …`, `declare …`, a modifier or decorator prefix) takes the wrapped one's end.
 // A declaration keyword that tsc takes only when the next token is on its line (isDeclaration:
-// `interface`, `type`, `declare`): after a line break it is an identifier and ends its statement
+// `interface`, `type`, `declare`, `module`, `namespace`, `abstract`): after a line break it is an identifier and ends its statement
 // (`interface⏎I {}` is the identifiers `interface` and `I`, then a block).
 // tree-sitter renders none of these line-break tests (its scanner token would only be one more state): it keeps the
 // declaration whatever follows the keyword, as before.
@@ -1192,9 +1200,9 @@ const Decl = rule($ => [
   // ambient module shorthand `declare module "foo";` (no body — the module arm below
   // requires `{…}`) and `declare global { … }` (global-scope augmentation; `global`
   // is a contextual-keyword block, not a namespace name). tsc accepts both.
-  ['declare', declSameLine, 'module', String_, asi()],
+  ['declare', declSameLine, 'module', declSameLine, String_, asi()],
   ['declare', declSameLine, 'global', '{', many(Stmt), '}'],
-  arm('declared', field('declareKeyword', 'declare'), declSameLine, field('declaration', alt(arm('decl', field('decl', $)), arm('statement', field('stmt', Stmt))))),
+  arm('declared', field('declareKeyword', 'declare'), declSameLine, field('declaration', alt(arm('decl', field('decl', $)), arm('statement', not(not(alt('var', 'let', 'const', [opt('await', sameLine), 'using', sameLine, not(alt('[', '{')), Ident]))), field('stmt', Stmt))))),   // (`declare` before anything else is the identifier: a tagged template ``declare `x` ``)
   // A declaration's prefix: decorators, then modifier words, parsed ONCE; the declaration it
   // prefixes is chosen after it (tsc's parseDeclaration: decorators, modifiers, then the keyword).
   // A second decorator run follows `export` (the export arms read it, `@dec export @e class C
@@ -1224,8 +1232,16 @@ const Decl = rule($ => [
   // Owed: a variable statement after `async` (`async var x;`, tsc's parser takes it as it does
   // after `export`); with the owed `override` above, `override async var x;` would parse.
   [modifierWord(['async']), not('function'), $],
-  ['namespace', ...bindingIdentifier, many('.', Ident), '{', many(Stmt), '}'],   // dotted name: `namespace A.B.C { … }`
-  ['module', alt([...bindingIdentifier, many('.', Ident)], String_), '{', many(Stmt), '}'],   // `module A.B.C { … }` | `module "x" { … }`
+  ['namespace', declSameLine, ...bindingIdentifier, many('.', Ident), '{', many(Stmt), '}'],   // dotted name: `namespace A.B.C { … }`
+  ['module', declSameLine, alt([...bindingIdentifier, many('.', Ident)], String_), '{', many(Stmt), '}'],   // `module A.B.C { … }` | `module "x" { … }`
+  // Without `declare` too: that they stand in an ambient context is the checker's (parseAmbientExternalModuleDeclaration;
+  // `global` takes its block on the next line as well).
+  // (The look at the string keeps a repair from inventing one: `module a = 1` lacks no module name.)
+  ['module', declSameLine, not(not(String_)), String_, asi()],
+  // treeSitterRelax: a statement that can start with the word `global` makes it a keyword at a statement's start in tree-sitter,
+  // which then refuses `global;` and `global.x = 1`. It gets the `declare global` arm again, which adds nothing. Read
+  // differently there: `global { }` without `declare` is the name `global` and a block.
+  arm('global', not(not('global')), treeSitterRelax(['global', '{', many(Stmt), '}'], ['declare', 'global', '{', many(Stmt), '}'])),
   arm('exportAsNamespace', field('exportKeyword', 'export'), 'as', 'namespace', ...bindingName, asi()),   // UMD NamespaceExportDeclaration — BEFORE `exportDeclaration`
   exportDeclaration($, [arm('variable', ...variableDeclaration(['let', 'const', 'var'], Binding)), arm('using', ...usingDeclaration())]),
   // decorators may also sit BETWEEN `export` and `default` (`export @dec default
@@ -1235,8 +1251,8 @@ const Decl = rule($ => [
   // @e class C {}` has no parse; `export default @e class C {}` is one run).
   arm('exportDefault', field('exportKeyword', 'export'), field('defaultWord', alt(arm('decorated', many1(field('decorator', DecoratorExpr)), field('defaultKeyword', modifierWord(['default'], { secondRun: true })), not(alt('@', Decorator))), arm('plain', field('defaultKeyword', 'default')))), field('declaration', alt(
     ...tsFnArms([opt(...bindingName)], fnBodyOrAsi()),  // function
-    arm('namedClass', many(field('decorator', DecoratorExpr)), opt(field('abstractKeyword', 'abstract')), 'class', ...bindingName, opt(field('typeParameters', TypeParams)), heritageClauses, '{', many(field('member', ClassMember)), '}'),  // named class
-    arm('anonymousClass', many(field('decorator', DecoratorExpr)), opt(field('abstractKeyword', 'abstract')), 'class', opt(field('typeParameters', TypeParams)), heritageClauses, '{', many(field('member', ClassMember)), '}'),          // anonymous class
+    arm('namedClass', many(field('decorator', DecoratorExpr)), opt(field('abstractKeyword', 'abstract'), declSameLine), 'class', ...bindingName, opt(field('typeParameters', TypeParams)), heritageClauses, '{', many(field('member', ClassMember)), '}'),  // named class
+    arm('anonymousClass', many(field('decorator', DecoratorExpr)), opt(field('abstractKeyword', 'abstract'), declSameLine), 'class', opt(field('typeParameters', TypeParams)), heritageClauses, '{', many(field('member', ClassMember)), '}'),          // anonymous class
     ['interface', ...bindingIdentifier, opt(TypeParams), heritageClauses, '{', many(TypeMember), '}'],   // export default interface (interface is not an Expr)
     // decorators after `default` prefix any declaration, as at a statement's start (tsc reads
     // `export default @d function f() {}` as one modifier list, then the keyword)

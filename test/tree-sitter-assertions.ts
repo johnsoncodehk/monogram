@@ -104,11 +104,18 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // reserved-word guard (reserved-set -1) and its `super` / `import` guard (lookahead -1) go; the head's one-token
 // test that no unary operator or `<` begins it comes (lookahead1 +1 ts / tsx). Its `await` name head (`@await!.x`
 // outside [Await]) is `@`, the word as a lookahead (lowered +1) and the context-word guard (reserved-set +1).
+// TypeScript's declaration words (land/tsc-declaration-words): `declare` prefixes a statement only when `var`, `let`,
+// `const` or a using declaration follows, one dropped lookahead (lookahead 65 -> 66 ts / tsx): tree-sitter's grammars keep
+// reading `declare` before any statement as a prefix, and a lone `declare` is not theirs (treeSitterRelax). Exact ones: the
+// `asi()` of `module "x"` (lowered +2) and the string it starts with (vacuous +1).
+// The arms of the lone `declare` and of `global { }` without `declare` stand in a treeSitterRelax each, behind a look at their
+// first word that the parsers' statement dispatch reads (`not(not('declare'))`, `not(not('global'))`): two dropped one-token
+// lookaheads (lookahead1 81 -> 83 ts / tsx), whose arms repeat what grammar.js has already.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescript:      { lowered: 163, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
+  typescript:      { lowered: 165, vacuous: 64, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
   javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescriptreact: { lowered: 165, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
+  typescriptreact: { lowered: 167, vacuous: 64, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

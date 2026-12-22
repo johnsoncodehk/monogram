@@ -37,11 +37,6 @@ const DIFFERENT: Record<string, string> = {
   'es6/unicodeExtendedEscapes/unicodeExtendedEscapesInStrings11.ts': 'the same for `"\\u{DC00}"`',
   'es6/unicodeExtendedEscapes/unicodeExtendedEscapesInTemplates10.ts': 'the same for the text of a template, `\\u{D800}`',
   'es6/unicodeExtendedEscapes/unicodeExtendedEscapesInTemplates11.ts': 'the same for `\\u{DC00}`',
-  'internalModules/moduleDeclarations/asiPreventsParsingAsNamespace01.ts': '`namespace` and a name on the next line: tsc reads two statements (the name stands on the same line as the word), the grammar a namespace',
-  'internalModules/moduleDeclarations/asiPreventsParsingAsNamespace02.ts': 'the same with the word `module`',
-  'internalModules/moduleDeclarations/asiPreventsParsingAsNamespace03.ts': 'the same inside a namespace',
-  'externalModules/asiPreventsParsingAsAmbientExternalModule01.ts': '`module` and a string on the next line: tsc reads two statements (the name stands on the same line as the word), the grammar an ambient module',
-  'externalModules/asiPreventsParsingAsAmbientExternalModule02.ts': 'the same inside a namespace',
 };
 
 type Row = { share: string; notCompared: Record<string, number>; differences: Record<string, number>; gaps: Record<string, number> };

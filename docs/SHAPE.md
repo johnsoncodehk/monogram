@@ -231,7 +231,7 @@ the one attribute type that is not a scalar: an immutable list of nodes, default
   inherited node when there is one" itself: `let_('m', inh('modifiers'), iff(present('m'),
   node(T, { modifiers: list(spread(v('m')), …) }, { from: 'm', to: … }), node(T, …)))`.
 - **Placed or loud.** A node handed a non-empty list whose arm does not read it is outside the
-  subset (`Stmt.expr (handed modifiers)`: tsc's `declare x;`), never a node without them.
+  subset (`with(stmt, modifiers) of a …`), never a node without them.
 - **Reuse.** A receiver's node depends on the nodes its wrappers built to its left: `dependencies`
   marks every receiver (and every arm that hands the list on) context-dependent, so it is reused
   only where its inherited list is unchanged.
@@ -310,7 +310,7 @@ treatments from the spec; neither is a term the author writes:
 - **Not in the subset (tsc).** A text that holds one of these has no AST, and the parser says which it is; never a wrong node:
   - a dotted namespace name, `namespace A.B {}`: tsc nests the modules to the right, `fold` nests to the left;
   - an optional chain in a decorator (`@a?.b`), a decorator on an object's member, a JSDoc function type (`function(x): T`),
-    `implements` of a class expression after `new` or `extends`.
+    `implements` of a class expression after `new` or `extends`, a template after an optional chain, `declare let` with no name.
 
   [`test/shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) lists each with the number of places, and how much of
   each input is built and equal to tsc.
