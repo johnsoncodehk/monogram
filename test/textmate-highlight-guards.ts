@@ -371,6 +371,9 @@ const cases: Case[] = [
     ...params(scope, ['export default ({', '  a,', '  b = 1,', '}) => c;', 'd.then(document => document.e);'], ['1 a', '2 b', '4 document']),
     // (a declared constant is no member)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '1 c']) : []),
+    // A name in capitals is a constant where it is used, not where it is listed, declared or a key.
+    ...drawn('names in capitals', 'variable.other.constant')(scope, ['a = MAX_A + B.MIN_B?.C;', 'f(D, E, [F], G ? H : I);', "import { J, K, L } from 'm';", 'n = { O, P, Q: R };', 'class S {', '  static T = `${U}`;', '}', 'let V = aB, Bc = W1;', 'switch (X) { case Y.Z: }'],
+      ['0 MAX_A', '0 B', '0 MIN_B', '0 C', '1 D', '1 E', '1 F', '1 G', '1 H', '1 I', '!2 J', '!2 K', '!2 L', '!3 O', '!3 Q', '3 R', '!5 T', '5 U', '!7 V', '!7 aB', '!7 Bc', '7 W1', '8 X', '8 Y', '8 Z']),
     // (a clause, a label, a pattern of a declaration)
     ...keys(scope, ['switch (a) {', '  case b:', "  case 'c': d();", '  default:', '  case B.e: f();', '}', 'outer: for (;;) {}', 'const { a: b } = c;', 'function f({ a: b }) {}'], ['!1 :', '!2 :', '!3 :', '!4 :', '!6 :', '!7 :', '!8 :']),
   ]),

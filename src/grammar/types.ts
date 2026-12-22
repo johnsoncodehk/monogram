@@ -59,6 +59,10 @@ export interface TokenDecl {
                                  // ID fallback also matches `<prefix>`+non-ASCII-identifier under this name.
   identifierClasses?: IdentifierClasses; // on the identifier token: the language's Unicode identifier
                                  // characters (uni-ident.ts); absent: ECMAScript's.
+  // Highlight-only, on the identifier token: the names this pattern matches whole carry `scope` where they are
+  // read as a value, and `scope.property` as a member (`MAX_SIZE`: a constant by convention, whatever declares it).
+  // gen-textmate draws it; the other generators keep the identifier's own scope.
+  spelled?: { pattern: TokenPattern; scope: string };
   template?: TemplateDelimiters; // a template-literal token: engine tokenizes interpolation holes.
   regexContext?: RegexContext;   // a `regex`-flagged token: when `/` is a regex vs division.
   string?: boolean;              // a string-literal token: its delimiters drive editor auto-close/surround.

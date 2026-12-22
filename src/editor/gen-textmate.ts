@@ -3168,6 +3168,14 @@ function finishedRules(of: Grammar): TmGrammar {
     const noField = `(?:(?<=\\S|\\S\\s)(?<!${list}|${list}\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))`;
     return `\\b(?=(?:${words.join('|')})\\b)${noField}(?:${words.map(w => `(${w})`).join('|')})(?!\\s*\\()`;
   };
+  // A name whose spelling says what it is (`MAX_SIZE`: TokenDecl.spelled), as the member after a `.` and as a value.
+  // As a value it is told from a name that is only listed or declared: a list of names in braces (an import's, an
+  // object's shorthand: `{ A }`, `{ A, b }`, and one on a line of its own) and a field (`static A = 1`).
+  const spelled = identToken?.spelled, spelling = spelled && tokenPatternSource({ pattern: spelled.pattern }), spelledName = spelling && `${spelling}(?![${nameChars}])`;
+  const memberOf = (group: string, n: number): { match: string; captures: Record<string, { name: string }> } => ({
+    match: spelledName ? `(?:(${spelledName})|(${group}))` : `(${group})`,
+    captures: { ...spelledName ? { [n]: { name: `${spelled!.scope}.property.${langName}` } } : {}, [spelledName ? n + 1 : n]: { name: `variable.other.property.${langName}` } },
+  });
   // the name of a class's member, private ones included (`#a`)
   const memberName = `${facts.privateFields ? '#?' : ''}${identPattern}`;
   // Keyword iff followed by whitespace + an operand, OR at end of line (the
@@ -6164,7 +6172,7 @@ function finishedRules(of: Grammar): TmGrammar {
   const hasCallExpr = facts.callExpression;
   if (hasCallExpr) {
     repository['function-call'] = {
-      match: `(${identPattern})${callAhead}`,
+      match: `(?<![${nameChars}])((?![0-9])${wholeName})${callAhead}`,
       captures: {
         '1': { name: `entity.name.function.${langName}` },
       },
@@ -6356,10 +6364,10 @@ function finishedRules(of: Grammar): TmGrammar {
 
       // Property access: obj.prop → variable.other.property, the scope themes colour properties by
       repository['property-access'] = {
-        match: `${propLookbehind}(\\.)\\s*(${identPattern})`,
+        match: `${propLookbehind}(\\.)\\s*${memberOf(identPattern, 2).match}`,
         captures: {
           '1': { name: dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}` },
-          '2': { name: `variable.other.property.${langName}` },
+          ...memberOf(identPattern, 2).captures,
         },
       };
       topPatterns.push({ include: '#property-access' });
@@ -6372,12 +6380,27 @@ function finishedRules(of: Grammar): TmGrammar {
     if (otherMembers.length) {
       const accScope = (t: string) => { const sc = getScope(scopeOverrides, t) ?? `punctuation.accessor.${langName}`; return sc.includes(langName) ? sc : `${sc}.${langName}`; };
       repository['optional-property-access'] = {
-        patterns: otherMembers.flatMap(t => [
+        patterns: otherMembers.flatMap((t): TmPattern[] => [
           { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})${callAhead}`, captures: { '1': { name: accScope(t) }, '2': { name: `entity.name.function.${langName}` } } },
-          { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})`, captures: { '1': { name: accScope(t) }, '2': { name: `variable.other.property.${langName}` } } },
+          { match: `${propLookbehind}(${escapeRegex(t)})\\s*${memberOf(identPattern, 2).match}`, captures: { '1': { name: accScope(t) }, ...memberOf(identPattern, 2).captures } },
         ]),
       };
       topPatterns.push({ include: '#optional-property-access' });
+    }
+
+    if (spelledName) {
+      // (what stands before a name that is listed or declared, with what follows it then)
+      const elsewhere = [
+        [`^|^[ \\t]|[ \\t][ \\t]|[^$]\\{|[^$]\\{[ \\t]`, `[,}]|$`],
+        [`,|,[ \\t]`, `(?:,[${nameChars}, \\t]*+)?\\}`],
+        [`[${nameChars}][ \\t]`, `=(?![=>])`],
+      ].map(([before, after]) => `(?!(?<=${before})${spelling}\\s*(?:${after}))`).join('');
+      // (in the identifier's own rule, the spelling asked first: a rule more would be looked for at every place)
+      const name = repository[identToken!.name.toLowerCase()];
+      repository[identToken!.name.toLowerCase()] = {
+        match: `((?=${spelledName})${elsewhere}${spelling})|(${identPattern})`,
+        captures: { '1': { name: `${spelled!.scope}.${langName}` }, '2': { name: name.name! } },
+      };
     }
 
     // A keyword word where the keyword cannot stand is a name (highlight-facts' keywordNameGroups,
