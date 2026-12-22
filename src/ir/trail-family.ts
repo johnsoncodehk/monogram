@@ -10,7 +10,7 @@ import * as TR from './trail.algo.gen.ts';
 const trailFns = (empty: boolean, verify: boolean, total: boolean): Fn[] => [
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(),
   TR.rxAt(), TR.demand(), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
-  ...(total ? [TR.kpCount(), TR.kpOff(), TR.kpSize(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
+  ...(total ? [TR.kpCount(), TR.kpSum(), TR.kpOff(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
   TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
 ];
 export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;

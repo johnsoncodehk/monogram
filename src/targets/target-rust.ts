@@ -2547,14 +2547,14 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
 ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
     fn kp_count(&self) -> isize { self.tr.kp.len() as isize }
     fn kp_off(&self, e: isize) -> isize { self.tr.kp[e as usize].0 }
-    fn kp_size(&self, e: isize) -> isize { self.tr.kp[e as usize].2.len() as isize }
+    fn kp_sum(&self) -> isize { self.tr.kp.iter().map(|x| x.2.len() as isize).sum() }
     fn kp_len(&self, e: isize) -> isize { if e < 0 { self.tr.kl.len() as isize } else { self.tr.kp[e as usize].1.len() as isize } }
     fn kp_at(&self, e: isize, k: isize) -> isize { if e < 0 { self.tr.kl[k as usize] } else { self.tr.kp[e as usize].1[k as usize] } }
     fn kp_keep(&mut self, o: isize, i: usize) { self.tr.kp.push((o, std::mem::take(&mut self.tr.kl), self.toks[i..].to_vec())); }
     fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
     fn kp_same(&self, i: usize) -> usize { i + self.tr.kp[self.tr.kp.len() - 1].2.iter().zip(&self.toks[i..]).take_while(|(a, b)| a == b).count() }
     fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); }
-    fn kp_cut(&mut self, e: isize) { self.tr.kp.drain(..=e as usize); }
+    fn kp_cut(&mut self) { self.tr.kp.remove(0); }
     fn kp_end(&mut self) { self.tr.kp = Vec::new(); self.tr.kl.clear(); }
 ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };

@@ -2747,7 +2747,7 @@ let _kp: { o: number; l: number[]; t: Tok[] }[] = [], _kl: number[] = [];
 function kpEnd(): void { _kp = []; _kl = []; }
 function kpCount(): number { return _kp.length; }
 function kpOff(e: number): number { return _kp[e]!.o; }
-function kpSize(e: number): number { return _kp[e]!.t.length; }
+function kpSum(): number { let n = 0; for (const x of _kp) n += x.t.length; return n; }
 function kpLen(e: number): number { return e < 0 ? _kl.length : _kp[e]!.l.length; }
 function kpAt(e: number, k: number): number { return e < 0 ? _kl[k]! : _kp[e]!.l[k]!; }
 function kpKeep(o: number, i: number): void { _kp.push({ o, l: _kl, t: toks.slice(i) }); }
@@ -2755,7 +2755,7 @@ function kpTake(e: number, c: number): void { toks = toks.slice(0, c).concat(_kp
 function kpLex(): number { const u = toks; toks = lexAll(_src, true)[0]; let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++; return q; }
 function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i; while (q < toks.length && q - i < t.length && tok_eq(toks[q]!, t[q - i]!)) q++; return q; }
 function kpNow(): void { _kl = _lg.slice(); }
-function kpCut(e: number): void { _kp.splice(0, e + 1); }
+function kpCut(): void { _kp.shift(); }
 ${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
 let _lxBad = false, _lxE: LexErr | null = null;
 function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }

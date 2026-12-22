@@ -55,13 +55,13 @@ export declare function lgCut(n: int): void;
 export declare function relexWin(o: int): [idx, idx];
 /* THE KEPT LISTS of a total parse (relexKept): token lists the parse left, oldest first, each with the
    log it was lexed in and only its tokens from an offset on; entry -1 is the live list, whole. How many
-   there are, entry e's offset, its count of tokens, its log's length and its log's entry k. */
+   there are, how many tokens they hold together, entry e's offset, its log's length and its log's entry k. */
 // @method @reads
 export declare function kpCount(): int;
 // @method @reads
-export declare function kpOff(e: int): int;
+export declare function kpSum(): int;
 // @method @reads
-export declare function kpSize(e: int): int;
+export declare function kpOff(e: int): int;
 // @method @reads
 export declare function kpLen(e: int): int;
 // @method @reads
@@ -82,9 +82,9 @@ export declare function kpSame(i: idx): idx;
 /* The log is the live list's. */
 // @method
 export declare function kpNow(): void;
-/* Entries 0 to e dropped. */
+/* The oldest entry dropped. */
 // @method
-export declare function kpCut(e: int): void;
+export declare function kpCut(): void;
 /* `verify`: the live list is what the text lexes to in the log's forms, or the run stops there. */
 // @method
 export declare function kpCheck(): void;
@@ -168,17 +168,7 @@ export function relexKept(): idx {
     if ($.verify) kpCheck();
   }
   kpNow();
-  let n: int = kpCount();
-  let sum: int = 0;
-  let k: int = n - 1;
-  while (k >= 0) {
-    sum = sum + kpSize(k);
-    if (n - k > 64 || sum > toks.length + toks.length + 65536) {
-      kpCut(k);
-      k = 0;
-    }
-    k = k - 1;
-  }
+  while (kpCount() > 64 || kpSum() > toks.length + toks.length + 65536) kpCut();
   return q;
 }
 
@@ -191,15 +181,10 @@ export function kpDiff(e: int): int {
   let k: int = 0;
   while (k < n && k < m && lgAt(k) === kpAt(e, k)) k = k + 1;
   let r: int = 2147483647;
-  let j: int = k;
-  while (j < n) {
-    if (lgAt(j) >> 1 < r) r = lgAt(j) >> 1;
-    j = j + 1;
-  }
-  j = k;
-  while (j < m) {
-    if (kpAt(e, j) >> 1 < r) r = kpAt(e, j) >> 1;
-    j = j + 1;
+  while (k < n || k < m) {
+    if (k < n && lgAt(k) >> 1 < r) r = lgAt(k) >> 1;
+    if (k < m && kpAt(e, k) >> 1 < r) r = kpAt(e, k) >> 1;
+    k = k + 1;
   }
   return r;
 }

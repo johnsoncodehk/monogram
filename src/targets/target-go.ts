@@ -1797,18 +1797,18 @@ type keptToks struct { o int; l []int; t []Tok }
 func (p *cursor) kpEnd() { p.kp, p.kl = nil, nil }
 func (p *cursor) kpCount() int { return len(p.kp) }
 func (p *cursor) kpOff(e int) int { return p.kp[e].o }
-func (p *cursor) kpSize(e int) int { return len(p.kp[e].t) }
+func (p *cursor) kpSum() int { n := 0; for _, x := range p.kp { n += len(x.t) }; return n }
 func (p *cursor) kpLen(e int) int { if e < 0 { return len(p.kl) }; return len(p.kp[e].l) }
 func (p *cursor) kpAt(e, k int) int { if e < 0 { return p.kl[k] }; return p.kp[e].l[k] }
 func (p *cursor) kpKeep(o, i int) { p.kp = append(p.kp, keptToks{o, p.kl, append([]Tok(nil), p.toks[i:]...)}) }
 func (p *cursor) kpTake(e, c int) {
 	t := make([]Tok, 0, c+len(p.kp[e].t)); t = append(t, p.toks[:c]...); p.toks = append(t, p.kp[e].t...)
-	copy(p.kp[e:], p.kp[e+1:]); p.kp[len(p.kp)-1] = keptToks{}; p.kp = p.kp[:len(p.kp)-1]
+	p.kp = append(append([]keptToks(nil), p.kp[:e]...), p.kp[e+1:]...)
 }
 func (p *cursor) kpLex() int { u, q := p.toks, 0; p.toks, _ = lexInto(p.tx, nil, &lexStacks{lg: p.lg}, true); for q < len(u) && q < len(p.toks) && u[q] == p.toks[q] { q++ }; return q }
 func (p *cursor) kpSame(i int) int { t, q := p.kp[len(p.kp)-1].t, i; for q < len(p.toks) && q-i < len(t) && p.toks[q] == t[q-i] { q++ }; return q }
 func (p *cursor) kpNow() { p.kl = append([]int(nil), p.lg...) }
-func (p *cursor) kpCut(e int) { p.kp = append([]keptToks(nil), p.kp[e+1:]...) }
+func (p *cursor) kpCut() { p.kp = append([]keptToks(nil), p.kp[1:]...) }
 ${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := lexInto(p.tx, nil, &lexStacks{lg: p.lg}, true); if len(t) != len(p.toks) { panic("a kept token list is not what the text lexes to") }; for i := range t { if t[i] != p.toks[i] { panic("a kept token list is not what the text lexes to") } } }\n` : ''}` : ''}func (p *cursor) toksNew() {${rb ? ' p.rbmNew();' : ''}${hasBracketCells(ir) ? ` p.${goLib('bmOpen')}();` : ''}${cfmOnGo(ir) ? ' p.cfmOpen();' : ''}${sk ? ' p.slLo, p.slHi, p.slOk = 0, 0, false' : ''} }
 ${rb ? `func (p *cursor) capCut() []Tok { p.toks = p.cf; return p.toks[:p.rbAt(p.cc)] }
 func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.cc, p.rlx; if c < 0 { p.cf = full }; p.cc = p.rbOff(i); p.toks = full[:i]; return }
