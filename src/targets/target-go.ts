@@ -769,23 +769,6 @@ const lidCallGo = (lits: string[], text: string): string => (lits.length === 0 ?
 // no decode.
 // The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
 // the input needs (room.algo.ts).
-// The run of white space after a line break: breaks and tabs by their own test first (a file indented
-// with tabs asks for no word), then the spaces of the indentation.
-const GO_WS_RUN = `// wsRun is the end of the white space at i, line breaks included: spaces are read eight at a time.
-func wsRun(src string, i int) int {
-	for {
-		for i < len(src) && src[i]-9 <= 4 { i++ }
-		if i >= len(src) || src[i] != 32 { return i }
-		for i <= len(src)-8 {
-			w := src[i:i+8]
-			x := (uint64(w[0]) | uint64(w[1])<<8 | uint64(w[2])<<16 | uint64(w[3])<<24 | uint64(w[4])<<32 | uint64(w[5])<<40 | uint64(w[6])<<48 | uint64(w[7])<<56) ^ 0x2020202020202020
-			if x != 0 { i += bits.TrailingZeros64(x) >> 3; break }
-			i += 8
-		}
-		for i < len(src) && src[i] == 32 { i++ }
-	}
-}
-`;
 const goRoom = (): string => `${emitRoomFamily(goLoweringFor('', ''))}
 // grown is s, full, with room for at least need more elements: \`done\` of the input's \`total\` units are read (most: roomFor).
 //go:noinline
@@ -1466,7 +1449,7 @@ ${tplSpanGo('pos + ' + tlen(tpl.open), tpl.token)}\t\t\tif interp { emit(pos, e,
   const cascade = renderLexByteDispatchGo(lexCodes, lexFirsts, '\t', tplHeads);
   const identNameGo = ir.identToken;
   const identKidGo = identNameGo ? kidOf(ids, identNameGo) : 0;
-  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : GO_WS_RUN) + (shared.readsSkippedLineTerms(ir) ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
+  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
 	if r == 0xA0 || r == 0x1680 || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF {
 		return true
 	}
@@ -1515,7 +1498,8 @@ func lxExt(src string, e int) int {
 \t\t}
 \t\tif c == 10 || c == 13 {
 \t\t\tpendingNl = true
-\t\t\tpos = wsRun(src, pos+1)
+\t\t\tpos++
+\t\t\tfor pos < n { if d := src[pos]; d != 32 && (d < 9 || d > 13) { break }; pos++ }
 \t\t\tcontinue
 \t\t}
 \t\tif c >= 0x80 {
