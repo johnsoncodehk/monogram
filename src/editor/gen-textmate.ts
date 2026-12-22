@@ -597,20 +597,20 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     head.sigils.map(x => `(?:(${escapeRegex(x.text)})\\s*)?`).join('') +
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
-  // Re-tokenize the dotted-member capture (#627): each qualifier segment before a
-  // `.` is an object reference, each `.` an accessor, the trailing segment the
-  // referenced name (scoped as the last name alternative: a component in JSX).
+  // The dotted-member capture is one name, scoped as the last name alternative (a component in JSX);
+  // inside it a name before a `.` is an object reference too and the `.` an accessor (#627). The
+  // object repeats the name's scope: it is drawn as the part of the name it is.
+  const memberName = nameAlts[nameAlts.length - 1].scope;
   const memberPatterns: TmPattern[] = [
-    { match: `${identRegex}(?=\\s*${memberRe})`, name: tagObject },
+    { match: `${identRegex}(?=\\s*${memberRe})`, name: `${tagObject} ${memberName}` },
     { match: memberRe, name: tagAccessor },
-    { match: identRegex, name: nameAlts[nameAlts.length - 1].scope },
   ];
   const nameCaptures = (base: number): Record<string, TmCapture> => {
     const caps: Record<string, TmCapture> = {};
     let i = base;
     for (const x of head.sigils) caps[String(i++)] = { name: `${x.scope ?? ctxTagScope ?? 'entity.name.tag'}.${langName}` };
     if (tagPrefix) { caps[String(i++)] = { name: `${ctxTagScope ?? 'entity.name.tag'}.${tagPrefix.prefix}.${langName}` }; caps[String(i++)] = { name: `${tagPrefix.scope}.${langName}` }; }
-    if (hasMember) caps[String(i++)] = { patterns: memberPatterns };
+    if (hasMember) caps[String(i++)] = { name: memberName, patterns: memberPatterns };
     for (const a of nameAlts) caps[String(i++)] = { name: a.scope };
     return caps;
   };

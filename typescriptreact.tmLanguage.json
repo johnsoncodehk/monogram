@@ -561,9 +561,14 @@
               "name": "punctuation.separator.namespace.tsx"
             },
             "3": {
+              "name": "support.class.component.tsx",
               "patterns": [
                 {
-                  "include": "#variable-object-list-mugs"
+                  "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
+                  "name": "variable.other.object.tsx support.class.component.tsx"
+                },
+                {
+                  "include": "#punctuation-accessor"
                 }
               ]
             },
@@ -611,9 +616,14 @@
                   "name": "punctuation.separator.namespace.tsx"
                 },
                 "3": {
+                  "name": "support.class.component.tsx",
                   "patterns": [
                     {
-                      "include": "#variable-object-list-mugs"
+                      "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
+                      "name": "variable.other.object.tsx support.class.component.tsx"
+                    },
+                    {
+                      "include": "#punctuation-accessor"
                     }
                   ]
                 },
@@ -4167,21 +4177,6 @@
         },
         {
           "include": "$self"
-        }
-      ]
-    },
-    "variable-object-list-mugs": {
-      "patterns": [
-        {
-          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
-          "name": "variable.other.object.tsx"
-        },
-        {
-          "include": "#punctuation-accessor"
-        },
-        {
-          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
-          "name": "support.class.component.tsx"
         }
       ]
     },

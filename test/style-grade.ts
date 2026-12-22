@@ -264,6 +264,7 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'x = `a${b.c}`;', '${', 'string.template punctuation.definition.template-expression.begin', true],
   ['ts', 'x = `a${b.c}`;', '.', 'string.template', false],                                     // code, drawn as text
   ['tsx', 'x = <Foo.Bar a="1">b</Foo.Bar>;', 'Foo', 'support.class.component', true],
+  ['tsx', 'x = <Foo.Bar a="1">b</Foo.Bar>;', 'Foo', 'variable.other.object', false],           // a part of the tag's name
   ['tsx', 'x = <div a="1">b</div>;', 'a=', 'entity.other.attribute-name', true],
   ['tsx', 'x = <div>if</div>;', 'if', 'keyword.control', false],
   ['js', 'x = <div>b</div>;', 'div', 'entity.name.tag', true],

@@ -90,7 +90,7 @@ export const STATES: Record<string, string[]> = {
   'jsx.text': [''],
   'punctuation.tag-name': ['', 'support.class.component', 'entity.name.tag'],   // the `.` of `<A.B>`: part of the name
   'jsx.component': ['support.class.component', 'entity.name.tag'],              // a component, in the place of a tag
-  'jsx.member': ['support.class.component', 'entity.name.tag', ...VARIABLE, ...PROPERTY],   // `<a.B>`: also the variable `a` and its property `B`
+  'jsx.member': ['support.class.component', 'entity.name.tag'],                 // `<a.B>`: each part of a component's name
   'tag.name': ['entity.name.tag'],
   'attribute.name': ['entity.other.attribute-name'],
   'html.tag': ['entity.name.tag', 'invalid.deprecated'],                        // `<font>` is deprecated
