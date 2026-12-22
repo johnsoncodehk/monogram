@@ -1017,7 +1017,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // token's scanner may be spliced into the dispatch, unprinted); a failed attempt that reads past
   // the end + 1 of the token decided after it, and a match that reads past its own end + 1, are
   // recorded in the look end (an unterminated block comment in text reads to the end of the file).
-  const copies = new Map<string, { name: string; rd: string | null; begin: (at: Ex) => Expr }>();
+  const copies = new Map<string, { name: string; rd: string | null; bytes: readonly number[]; begin: (at: Ex) => Expr }>();
   const scanCopy = (token: string, role: string) => {
     let c = copies.get(token);
     if (c) return c;
@@ -1030,7 +1030,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ ...b.scanner(t, null), name, inline: false });
     const rd = l.failRead > FREE_FAIL ? readEndName(token) : null;
     if (rd && !fns.some((f) => f.name === rd)) fns.push(b.readEnd(t));
-    c = { name, rd, begin: (at: Ex) => and(lt(at, len('s')), any(fb.bytes.map((u) => eq(code(at), I(u))))) };
+    c = { name, rd, bytes: fb.bytes, begin: (at: Ex) => and(lt(at, len('s')), any(fb.bytes.map((u) => eq(code(at), I(u))))) };
     copies.set(token, c);
     return c;
   };
@@ -1045,9 +1045,12 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // Code trivia after a directive literal, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read recorded, as the scan matcher's).
     const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'code trivia'));
+    const blanks = intersect(info(JS_WS).first, [[0, 127]]), begins = [...new Set(skips.flatMap((k) => k.bytes))];
     const body: Stmt[] = [let_('look', 'look0'), let_('p', 'p0'), let_('more', I(1)), while_(ne('more', I(0)), [
-      set('more', I(0)), set('p', call(ws, 'p')),
-      if_(lt('p', len('s')), [
+      set('more', I(0)),
+      // (the indentation of an element's children, at every tag: ASCII blanks in place, the others the class's)
+      while_(lt('p', len('s')), [let_('c', code('p')), if_(not(inRanges('c', blanks)), [if_(ge('c', I(128)), [set('p', call(ws, 'p'))]), BREAK]), set('p', add('p', I(1)))]),
+      if_(and(lt('p', len('s')), any(begins.map((u) => eq(code('p'), I(u))))), [
         let_('moved', I(0)),
         ...skips.map((k, i) => if_(and(eq('moved', I(0)), k.begin('p')), [
           let_(`m${i}`, call(k.name, 'p')),
