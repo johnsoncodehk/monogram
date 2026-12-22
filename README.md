@@ -280,10 +280,10 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Statements spoiled by an earlier one: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 1.56% vs 0.27% | 209 vs 4 of 32,199 |
-| JavaScript | 93.6% · 64.2% | 2.77% vs 0.88% | 3 vs 0 of 12,596 |
+| TypeScript | 99.1% · 76.4% | 1.55% vs 0.27% | 208 vs 4 of 32,199 |
+| JavaScript | 93.6% · 64.2% | 2.75% vs 0.88% | 0 vs 0 of 12,596 |
 | JSX | 100.0% · 52.5% | 8.05% vs 6.08% | 0 vs 0 of 3,126 |
-| TSX | 97.5% · 65.7% | 5.49% vs 4.35% | 41 vs 0 of 16,595 |
+| TSX | 97.5% · 65.7% | 5.48% vs 4.35% | 41 vs 0 of 16,595 |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
 <!-- coverage:end -->
