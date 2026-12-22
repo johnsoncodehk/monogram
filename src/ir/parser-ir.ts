@@ -941,6 +941,46 @@ export const SITE_W = 10;
 export const hasSites = (ir: ParserIR): boolean => ir.sites !== null && ir.sites.rules.length > 0;
 /** Whether the grammar has an entry group (SitePlan.entry): its reuse sites are the iterations of the entry repetition. */
 export const hasEntrySites = (ir: ParserIR): boolean => ir.sites !== null && ir.sites.entry !== null;
+/** What the library being printed keeps of the reuse sites (a shape build: nothing). `any`: the rules that can make a
+ *  row (forms) are printed a second time in RECORDING form, which a document's parse runs. `entry`: an entry group, whose
+ *  iteration (`multi`) can leave other than one child (plan B: head rows and slot rows) and whose rows (`flat`) are the
+ *  table's only ones: the flat front end (a search on token end, rows adopted in runs); else rows are nested, kept in
+ *  pre-order (reuse-family.ts). `word`: rows are keyed by the context word, key = row id | ctx << SITE_WORD_SHIFT.
+ *  `tf`: a total parser of a grammar with a `cooked` template and nested sites keeps the refused-piece register: a node
+ *  makes no row while it is past its first token. `recRows`: the recovering parse of a total document records and adopts
+ *  too (docs/REGIONS.md "Reuse in a broken text"); owed for a multi-slot entry group and for a flat table. */
+export type SiteModes = { any: boolean; entry: boolean; multi: boolean; flat: boolean; word: boolean; tf: boolean; recRows: boolean; forms: { rules: Set<string>; shared: boolean[] } };
+export const siteModes = (ir: ParserIR, recovery: boolean, shaped = false): SiteModes => {
+  const nested = !shaped && hasSites(ir), entry = !shaped && hasEntrySites(ir), multi = entry && ir.sites!.entry!.multi;
+  return { any: nested || entry, entry, multi, flat: entry && !nested, word: !shaped && ir.sites !== null && ir.sites.word,
+    tf: recovery && nested && tplCookedUsed(ir), recRows: recovery && nested && !multi, forms: { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared } };
+};
+/** Every rule of one engine in the forms it is printed in (ParserIR.forms), in order: building, recording (nested: this
+ *  engine records nested sites' rows; else the entry rule's alone), recognizing (null: printed elsewhere), pick functions. */
+export function ruleForms(ir: ParserIR, S: SiteModes, P: { build(r: RuleIR): string; nested: boolean; record(r: RdRule): string; recognize(r: RuleIR): string | null; pick?(r: RdRule): string }): string {
+  const built = ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)), rd = (r: RuleIR): r is RdRule => r.kind === 'rd';
+  return [...built.map(P.build), ...ir.rules.filter(rd).filter((r) => (P.nested && !S.flat ? S.any && S.forms.rules.has(r.name) : S.entry && r.name === ir.entry)).map(P.record),
+    ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map(P.recognize).filter((x) => x !== null), ...(P.pick ? built.filter(rd).filter((r) => r.pick !== undefined).map(P.pick) : [])].join('\n\n');
+}
+/** A rule in recognize form: whether it matches here, advancing past it. An rd rule has its building form's control flow
+ *  building nothing: its longest match compares end positions only (a tie only chooses which node). A Pratt rule runs its
+ *  building form and drops the node (`drop`). A kept rule's (ParserIR.memo, number k) recognizer reads and keeps its end
+ *  through the memo (`kept`), around the rule's run (L with `run`). */
+export function recognizeShell(r: RuleIR, ir: ParserIR, ids: LexIdPlan, R: { drop(): string; kept(k: number): string; L(r: RdRule, run: boolean): RuleLowering }): string {
+  if (r.kind === 'pratt') return R.drop();
+  const k = ir.memo?.indexOf(r.name) ?? -1;
+  return `${k < 0 ? '' : R.kept(k)}${ruleShell(r, ir, ids, R.L(r, k >= 0))}`;
+}
+/** ParserIR.shared in the forms `forms`, printed by need: a body a printed call wants (need), and those the bodies printed
+ *  call in turn, until none is added. By form, then by shared step ('' where none calls it). */
+export function sharedByNeed(ir: ParserIR, forms: { has: boolean[]; need(id: number): boolean; print(s: Step, id: number): string }[]): string[][] {
+  const out = forms.map(() => ir.shared.map(() => ''));
+  for (let added = true; added;) {
+    added = false;
+    ir.shared.forEach((s, id) => forms.forEach((f, k) => { if (f.has[id] && out[k]![id] === '' && f.need(id)) { out[k]![id] = f.print(s, id); added = true; } }));
+  }
+  return out;
+}
 
 export type ParserIR = {
   grammarName: string;

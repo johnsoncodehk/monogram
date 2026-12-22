@@ -14,8 +14,8 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { candMemoSites, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { candMemoSites, siteModes, type SiteModes, ruleForms, recognizeShell, sharedByNeed, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -574,19 +574,14 @@ const preSiteFnsRs = (): string => `
 // The checkpoint (position, scratch length, builder checkpoint) taken over the parser `p`, and the
 // undo back to it.
 const ckptRs = (p: string) => `let m = ${p}.${rsLib('mark')}();`;
-// Whether the library being printed has reuse sites (parser-ir.ts SitePlan; a shape emission prints
-// none). The rules that can make a row (Forms.siteRules, SITE_FORMS_RS) are then printed a second
-// time in RECORDING form (`sparse_<Rule>`, `sub_<id>_s`), which a document's parse runs. Only there
+// What the library being printed keeps of the reuse sites (parser-ir.ts SiteModes; a shape emission prints
+// none: sitesRs). The recording forms are `sparse_<Rule>`, `sub_<id>_s`. Only there
 // the table's length `st.tn` exists for the frames: each recording-form frame that undoes keeps it
 // in a local and puts it back where it undoes (an rd rule's frame `tn`; a mark's frame `tm`: a
 // branch, a commit, a full-mark body, a longest suffix). Mark, mark / reset and every plain-form
 // function are those of a grammar without sites: a parse without a document pays nothing for them.
 // (No site grammar has a Pratt rule: planSites; a Pratt rule has no recording form.)
-let SITES_RS = false;
-// An entry group (SitePlan.entry): the sites are the iterations of the entry repetition and the
-// entry rule alone has a recording form (`sparse_<Entry>`, its repetition's body a site: site_iter);
-// its callees are called in their plain form. Nested sites or an entry group, never both.
-let ENTRY_SITES_RS = false;
+let SM_RS: SiteModes, SITES_RS = false, ENTRY_SITES_RS = false, ENTRY_MULTI_RS = false, FLAT_RS = false, SITE_WORD_RS = false, SITE_TF_RS = false, REC_ROWS_RS = false, SITE_FORMS_RS: SiteModes['forms'];
 // The grammar's goals (ParserIR.goals; docs/GRAMMAR.md "Goals"): the Goal enum and the entries that take one
 // (parse_with_goal, Doc::new_with_goal, parse_total_goal, TotalDoc::new_goal) are printed only for a grammar that
 // declares goals; G(s) is s for such a grammar and '' (or f) for every other, whose emission is unchanged.
@@ -602,23 +597,10 @@ const GOAL_WORDS: [u8; ${gs.length + 1}] = [0, ${gs.map((g) => g.word).join(', '
 fn goal_word(g: Option<Goal>) -> u8 { g.map_or(0, |g| GOAL_WORDS[g as usize]) }
 `;
 }
-// An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
-let ENTRY_MULTI_RS = false;
-// An entry group without nested sites (plan B, or no rule qualifies): its flat table (entrySitesRuntimeRs).
-let FLAT_RS = false;
-// Rows are keyed by the context word (SitePlan.word): key = row id | ctx << SITE_WORD_SHIFT.
-let SITE_WORD_RS = false;
-// A total parser of a grammar with a `cooked` template and nested sites: no row while the refused-piece register is past the row's first token.
-let SITE_TF_RS = false;
-let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
-// The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a
-// recovery build of a grammar with nested sites (not a multi-slot entry group: its flat table records nothing
-// while recovering, owed there as in the TypeScript target).
-let REC_ROWS_RS = false;
 // The entry repetition's iteration body (entryStepsRs), which the recovering parse's en_iter runs through site.
 let ENTRY_ITER_RS = '';
-const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
-const entrySitesRs = (): boolean => ENTRY_SITES_RS && sitesRs();
+const sitesRs = (): boolean => SITES_RS;
+const entrySitesRs = (): boolean => ENTRY_SITES_RS;
 const undoRs = (p: string) => `${p}.reset(m);`;
 // BRANCH frame: one branch of an ordered choice (`alt`), over `p`: it returns true from the
 // choice when the branch matched, and undoes it when it did not (recognized, `r`: the position only).
@@ -2157,21 +2139,11 @@ function lookFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
 // which LLVM always inlines; a shared step has several callers, and the hint lets LLVM inline the
 // small ones there (fewer instructions per parse than no hint, measured; `#[inline(always)]` is no
 // better and inlines the large ones too).
-// Printed by need: a shared body a rule calls (its call recorded by the `shared` lowering), and
-// those the bodies printed call in turn, until none is added; a form whose every occurrence the
-// printer spelled in place is not printed. The recovery engine dispatches to every building one.
+// Printed by need (rsLib). The recovery engine dispatches to every building one.
 function sharedFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
-  // (the third: the recording form, Forms.siteShared)
-  const fns = ir.shared.map(() => ['', '', '']);
-  for (let added = true; added;) {
-    added = false;
-    ir.shared.forEach((s, id) => {
-      if (ir.forms.buildShared[id] && !fns[id]![0] && rsNeed(`sub_${id}`)) { fns[id]![0] = `    #[inline]\n    fn sub_${id}(&mut self) -> bool { let p = self; ${stepStmtsP(s, ids, ar)} }\n`; added = true; }
-      if (ir.forms.siteShared[id] && !fns[id]![2] && rsNeed(`sub_${id}_s`)) { fns[id]![2] = `    #[inline]\n    fn sub_${id}_s(&mut self) -> bool { let p = self; ${walkStmts(s, rsSteps(ids, 'p', false, true, true))} }\n`; added = true; }
-      if (ir.forms.recognizeShared[id] && !fns[id]![1] && rsNeed(`sub_${id}_r`)) { fns[id]![1] = `    #[inline]\n    fn sub_${id}_r(&mut self) -> bool { let p = self; ${stepStmtsP(s, ids, ar, true)} }\n`; added = true; }
-    });
-  }
-  return fns.map(([b, r, s]) => b! + r! + s!).join('');
+  const form = (has: boolean[], f: string, body: (s: Step) => string) => ({ has, need: (id: number) => rsNeed(`sub_${id}${f}`), print: (s: Step, id: number) => `    #[inline]\n    fn sub_${id}${f}(&mut self) -> bool { let p = self; ${body(s)} }\n` });
+  const [b, r, s] = sharedByNeed(ir, [form(ir.forms.buildShared, '', (x) => stepStmtsP(x, ids, ar)), form(ir.forms.recognizeShared, '_r', (x) => stepStmtsP(x, ids, ar, true)), form(ir.forms.siteShared, '_s', (x) => walkStmts(x, rsSteps(ids, 'p', false, true, true)))]);
+  return b!.map((x, id) => x + r![id] + s![id]).join('');
 }
 
 // The Rust spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its two forms;
@@ -2193,15 +2165,10 @@ const rsRuleBase = (recv: string) => ({
   commitSw: commitSwRs,
 });
 
-// A rule in recognize form (ParserIR.forms): whether it matches here, advancing past it. An rd
-// rule has rdRule's control flow building nothing: its longest match compares end positions only
-// (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
-// drops the node (the lookahead around it undoes the builder: Forms.lookBuilds).
-function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
-  if (r.kind === 'pratt') return `    fn rec_${r.name}(&mut self) -> bool { ${rsDropRs('self', `p.parse_${r.name}()`, `self.parse_${r.name}()`)} }`;
-  const k = ir.memo?.indexOf(r.name) ?? -1;
-  // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memo_at).
-  const kept = k < 0 ? '' : `    fn rec_${r.name}(&mut self) -> bool {
+// A rule in recognize form (parser-ir.ts recognizeShell; the lookahead around a dropped node undoes the builder: Forms.lookBuilds).
+const ruleR = (r: RuleIR, ids: LexIdPlan, ir: ParserIR): string => recognizeShell(r, ir, ids, {
+  drop: () => `    fn rec_${r.name}(&mut self) -> bool { ${rsDropRs('self', `p.parse_${r.name}()`, `self.parse_${r.name}()`)} }`,
+  kept: (k) => `    fn rec_${r.name}(&mut self) -> bool {
         let at = self.memo_at(${k});
         if at == usize::MAX { return self.rec_${r.name}_run(); }
         if self.mm[at] == self.pk_epoch${hasCtxSteps(ir) ? ' && self.mm[at + 4] == self.ctx as i32' : ''} { return self.memo_hit(at); }
@@ -2211,12 +2178,12 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
         self.memo_put(at, ok, ml);
         ok
     }
-`;
-  return kept + ruleShell(r, ir, ids, {
+`,
+  L: (_r, run) => ({
     ...rsRuleBase('p'),
     steps: rsSteps(ids, 'p', true),
     pick: null,
-    fn: (lines) => `    fn rec_${r.name}${k < 0 ? '' : '_run'}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
+    fn: (lines) => `    fn rec_${r.name}${run ? '_run' : ''}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
     accept: () => '{ return true; }',
     open: () => '        let p = self; let save = p.pos;',
     peekOrFail: '        let t = match p.peek() { Some(t) => t, None => return false };',
@@ -2228,8 +2195,8 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
     committed: (conds, body) => commitRs(conds, body, 'return false;'),
     commit: ({ cond, undo, nullable }) => `{ ${undo ? 'let save = self.pos; ' : ''}if ${cond}${nullable ? ' && self.pos > save' : ''} { return true; }${undo ? ' self.back(save);' : ''} }`,
     commitFail: '{ return false; }',
-  });
-}
+  }),
+});
 
 // Longest match: the best node so far stays built: `ck` moves past it, so a later alternative
 // that does not beat it is restored away and one that does leaves it unreferenced.
@@ -3146,12 +3113,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
-    if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-    return rdRule(r, ir, ids, ar);
-  }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (FLAT_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ir, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry)),
-    ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
-    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
+  const ruleFns = ruleForms(ir, SM_RS, { build: (r) => (r.kind === 'pratt' ? prattRule(r, ir, ids, ar) : rdRule(r, ir, ids, ar)), nested: true, record: (r) => rdRule(r, ir, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry), recognize: (r) => ruleR(r, ids, ir), pick: (r) => pickFnRs(r, ids) });
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
@@ -4388,15 +4350,8 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    ENTRY_SITES_RS = hasEntrySites(ir);
+    ({ any: SITES_RS, entry: ENTRY_SITES_RS, multi: ENTRY_MULTI_RS, flat: FLAT_RS, word: SITE_WORD_RS, tf: SITE_TF_RS, recRows: REC_ROWS_RS, forms: SITE_FORMS_RS } = SM_RS = siteModes(ir, !!opts.recovery, !!opts.shape));
     GOALS_RS = ir.goals !== undefined; GOAL_CTX_RS = ir.goalCtx ?? 0;
-    ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
-    SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
-    FLAT_RS = ENTRY_SITES_RS && !hasSites(ir);
-    SITE_WORD_RS = ir.sites !== null && ir.sites.word;
-    SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
-    SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
-    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS;
     ENTRY_ITER_RS = '';
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');

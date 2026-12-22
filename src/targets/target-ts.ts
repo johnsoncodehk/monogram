@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
-import { candMemoSites, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, siteModes, type SiteModes, ruleForms, recognizeShell, type RuleIR, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -864,33 +864,17 @@ const SUFFIX: Record<Mode, string> = { w: 'W', r: 'R', s: 'S' };
 // The shape being emitted (emit option `shape`, src/shape/shape-plan.ts), for the length of one
 // emitParser call; null: the CST builder, and every printed byte as without the option.
 let SHAPE: ShapePlan | null = null;
-// Whether the library being printed has reuse sites (parser-ir.ts SitePlan). A shape build prints
+// What the library being printed keeps of the reuse sites (parser-ir.ts SiteModes). A shape build keeps
 // none: a row holds a slot's span and handle, not its tag, arity and synthesized attributes, and
 // _iter inserts a slot under the ones above it.
-let SITES = false;
-// An entry group (SitePlan.entry): the sites are the iterations of the entry repetition, and the
-// entry rule alone has a recording form. Nested sites or an entry group, never both.
-let ENTRY_SITES = false;
-// An entry group whose iteration can leave other than one slot (EntryGroup.multi: plan B): head rows and slot rows.
-let ENTRY_MULTI = false;
-// The entry group's rows are the table's only rows (no nested site): the flat front end (a search on token end, rows adopted in runs).
-let FLAT_SITES = false;
-// Rows are keyed by the context word (SitePlan.word).
-let SITE_WORD = false;
+let SM: SiteModes, SITES = false, ENTRY_SITES = false, ENTRY_MULTI = false, FLAT_SITES = false, SITE_WORD = false, SITE_TF = false, REC_ROWS = false, SITE_FORMS: SiteModes['forms'];
 // The grammar declares goals (ParserIR.goals): a parse begins in its goal's word, so the entry group's rows are keyed
 // by that word, and a test for the entry group reads a key's row id alone (entryRid).
 let GOALS = false;
 const entryRid = (key: string): string => (GOALS ? `(${key}! & ${(1 << SITE_WORD_SHIFT) - 1})` : key);
-// The engine keeps the refused-template-piece register (a total parser of a grammar with a `cooked` template) and rows nest.
-let SITE_TF = false;
-// The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a recovery
-// build of a grammar with nested sites. (A grammar with an entry group alone keeps a flat table: its recovering parse
-// records nothing, as before: owed there.)
-let REC_ROWS = false;
 // The function of the entry repetition's body in its recording form (the entry group's site calls it; so does enIter).
 let ENTRY_ITER = '';
 let ENTRY_RULE = '';
-let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
 // Re-parse on demand (shape-plan.ts Restart): a Pratt rule's spine attribute set around its
@@ -1025,17 +1009,12 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, m: Mode): string {
   return ir.shared.map((s, id) => (has[id] && (m !== 's' || SITE_FORMS.shared[id]) ? `function sub${id}${SUFFIX[m]}(): boolean { ${stepStmts(s, tsSteps(ids, m))} }\n` : '')).join('');
 }
 
-// A rule in recognize form (ParserIR.forms): whether it matches here, advancing past it. An rd
-// rule has rdRuleW's control flow building nothing: its longest match compares end positions only
-// (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
-// drops the node.
-function ruleR(r: RdRule | PrattRule, ir: ParserIR, ids: LexIdPlan): string {
-  if (r.kind === 'pratt') return `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`;
-  const k = ir.memo?.indexOf(r.name) ?? -1;
-  if (k < 0) return ruleShell(r, ir, ids, tsRules(r, ids, 'r'));
-  // A kept rule (ParserIR.memo): its recognizer runs through _memo.
-  return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ir, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
-}
+// A rule in recognize form (parser-ir.ts recognizeShell).
+const ruleR = (r: RuleIR, ir: ParserIR, ids: LexIdPlan): string => recognizeShell(r, ir, ids, {
+  drop: () => `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`,
+  kept: (k) => `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n`,
+  L: (rd, run) => tsRules(rd, ids, 'r', run ? `parse${r.name}Run` : undefined),
+});
 // A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
 // the winner of its candidates (-1: none), the live frame entered (the caller leaves it: _pkDepth).
 function pickTs(r: RdRule, ids: LexIdPlan): string {
@@ -1454,9 +1433,7 @@ const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call)
 // A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
 const lvBinTs = (on: true | undefined, info: string, call: string): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call)})` : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ir, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ir, ids, 's')),
-    ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ir, ids)),
-    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
+  const ruleFns = ruleForms(ir, SM, { build: (r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ir, ids)), nested: true, record: (r) => rdRuleW(r, ir, ids, 's'), recognize: (r) => ruleR(r, ir, ids), pick: (r) => pickTs(r, ids) });
   const ck = tplCookedUsed(ir);
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
 // ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
@@ -2725,17 +2702,10 @@ function _btr(best: number, r: boolean): boolean { return lgTaken = won(pos > be
 function _bk(sp: number): void { const t = _mks.pop()!; if (lgTaken) lgTaken = false; else ended(t); back(sp); }`;
 }
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
-    ENTRY_SITES = hasEntrySites(ir) && SHAPE === null;
-    ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
-    FLAT_SITES = ENTRY_SITES && !hasSites(ir);
-    SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
+    ({ any: SITES, entry: ENTRY_SITES, multi: ENTRY_MULTI, flat: FLAT_SITES, word: SITE_WORD, tf: SITE_TF, recRows: REC_ROWS, forms: SITE_FORMS } = SM = siteModes(ir, recovery, SHAPE !== null));
     GOALS = ir.goals !== undefined;
-    SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
-    REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI;
     ENTRY_ITER = '';
     ENTRY_RULE = ir.entry;
-    SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
-    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // This target has no CLI runner: the library is imported and called in process.
 
