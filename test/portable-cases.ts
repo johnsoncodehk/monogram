@@ -1853,6 +1853,13 @@ export const CASES: Case[] = [
     reject: HTML_MALFORMED,
   },
   {
+    // html with exact element names: an end tag in another case is another element's, and a name in another case has no
+    // optional end tag and ends no element that has one.
+    grammar: 'exactnames', path: './fixtures/exactnames.ts',
+    accept: ['<a></a>', '<Foo></Foo>', '<ul><li>a<li>b</ul>', '<ul><li>a<LI>b</LI></ul>', '<LI>a</LI>', '<p>a<div></div>'],
+    reject: ['<a></A>', '<Foo></foo>', '<a><b></B></a>', '<UL><LI>a<LI>b</UL>', '<ul><li>a</UL>', '<li>a<LI>b'],
+  },
+  {
     // A root region without void or raw-text elements, whose DOCTYPE is one long token (test/xml-conformance.ts asks expat).
     grammar: 'xml', path: '../xml.ts',
     accept: [...XML_WELL_FORMED, ...XML_NAMES].map(([text]) => text),

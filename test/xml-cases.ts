@@ -16,7 +16,7 @@ export const XML_WELL_FORMED: [text: string, why: string][] = [
 ];
 // (an unclosed or mismatched tag of a file is the everyday error; the rest are one production each)
 export const XML_NOT_WELL_FORMED: [text: string, why: string][] = [
-  ['', '[1] an element'], ['x', '[1]'], ['<!-- c -->', '[1]'], ['<a>', '[39] no end tag'], ['<a><b></a>', '[39] no end tag'], ['<a></b>', 'WFC Element Type Match'],
+  ['', '[1] an element'], ['x', '[1]'], ['<!-- c -->', '[1]'], ['<a>', '[39] no end tag'], ['<a><b></a>', '[39] no end tag'], ['<a></b>', 'WFC Element Type Match'], ['<a></A>', 'WFC Element Type Match: names are compared exactly'], ['<Foo></foo>', 'WFC Element Type Match'], ['<a.B></a.b>', 'WFC Element Type Match'], ['<a-b></A-b>', 'WFC Element Type Match'],
   ['</a>', '[39]'], ['<a/><b/>', '[1] one root'], ['<a\u00a0/>', '[3] no-break space'], ['<a b\u00a0="1"/>', '[3]'], ['<a></a\u3000>', '[3]'], ['<\u2003a/>', '[3]'], ['<a\f/>', '[3] form feed'], ['<a/>x', '[27]'], ['x<a/>', '[22]'], ['<a/>&amp;', '[27]'], ['<![CDATA[x]]><a/>', '[22]'],
   ['\n<?xml version="1.0"?><a/>', '[22] the declaration is first'], ['<?xml?><a/>', '[23]'], ['<?xml encoding="a"?><a/>', '[23]'], ['<?xml version="1.0" standalone="maybe"?><a/>', '[32]'],
   ['<a><?XML x?></a>', '[17]'], ['<a><? p?></a>', '[16]'], ['<a><?p</a>', '[16]'],

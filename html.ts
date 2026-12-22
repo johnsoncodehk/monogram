@@ -136,6 +136,7 @@ export const elements: ElementRegion = {
   tagStart: oneOf(range('a', 'z'), range('A', 'Z'), '/', '!', '?'),
   textTokens: [{ token: 'Comment' }, { token: 'Doctype' }],
   tagName: 'Name',
+  ignoreNameCase: true,   // `<div></DIV>`
   // In a tag: an unquoted value right after `=` (so `/` in a URL/path stays in the value, not a
   // self-close), and an attribute name anywhere but the tag-name position.
   tagTokens: [{ token: 'UnquotedValue', after: '=' }, 'AttrName'],

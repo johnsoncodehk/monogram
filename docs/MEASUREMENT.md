@@ -325,6 +325,35 @@ What it does not speak for: the rest of each file (union types, `switch`, templa
 the shape has no term for them yet, or the typed target cannot build it), type declarations (`typescript.d.ts` is covered at 15%
 and is not measured), elements. Time was not measured.
 
+### monogram `73afbea1` (2026-12-22)
+
+The CST build, on the tree that keeps every token. Time: `measure-bench` runs 51014108415, 51017875493 and 51017884116,
+9 rounds each; a cell is the lowest and the highest of the three medians. Instructions: `measure-profile` full scope, run
+51014120203. monogram ÷ oxc (below 1: monogram takes less):
+
+| input | time, reuse | time, fresh | instructions, reuse | instructions, fresh |
+|:--|--:|--:|--:|--:|
+| `checker.ts` | 0.794 to 0.855 | 0.945 to 0.982 | 0.904 | 0.908 |
+| `typescript.js` | 0.806 to 0.867 | 0.978 to 1.021 | 0.917 | 0.917 |
+| `parser.ts` | 0.774 to 0.845 | 0.916 to 0.965 | 0.904 | 0.921 |
+| `typescript.d.ts` | 0.861 to 0.936 | 0.500 to 0.681 | 1.026 | 1.045 |
+| 2 MB synthetic file | 0.839 to 1.046 | 0.987 to 1.044 | 0.946 | 0.947 |
+| non-ASCII-heavy file | 0.748 to 0.802 | 0.901 to 0.970 | 0.898 | 0.921 |
+| `gen-textmate.ts` | 0.783 to 0.830 | 0.931 to 0.965 | 0.907 | 0.922 |
+| `typescript.ts` | 0.630 to 0.671 | 0.477 to 0.576 | 0.696 | 0.725 |
+| dense `;` | not timed | not timed | 1.005 | 1.008 |
+| dense `a+a+…` | not timed | not timed | 0.789 | 0.790 |
+| `jsx-corpus.tsx` | not timed | not timed | 1.205 | 1.229 |
+| `jsx-corpus.jsx` | not timed | not timed | 1.127 | 1.214 |
+
+- CPUs: reuse on an Intel Xeon 6973P-C, an AMD EPYC 9V74 and an EPYC 7763; fresh on an EPYC 9V45, an EPYC 9V74 and a Xeon
+  6973P-C. One machine's medians are not the result: `typescript.js` in fresh mode is ahead of oxc on one CPU and behind on
+  the other two.
+- The 1.046 of the synthetic file in reuse mode is the Xeon's; the two EPYCs give 0.839 and 0.872. The same parser source
+  built with its code placed differently runs that file 5% to 26% faster or slower on Intel, at equal instruction counts.
+- Reuse is slower against oxc than in the table of 2026-11-23 below (`checker.ts` was 0.776): since then the tree keeps
+  every token (next section).
+
 ### The default tree keeps every token (2026-11-29, `land/lossless-cst`)
 
 Since this landing the default CST of the Rust, Go and TS targets holds every token as a leaf,
@@ -402,7 +431,8 @@ parsers accept every part and each joined input.
 | `jsx-corpus.tsx` (typescriptreact) | 168,466 | 319 | 10,380,015 | 13,982,077 | 1.347 | 10,366,486 | 14,436,673 | 1.393 |
 | `jsx-corpus.jsx` (javascriptreact) | 9,335 | 67 | 503,319 | 613,844 | 1.220 | 503,660 | 643,825 | 1.278 |
 
-On element code monogram executes 22% to 39% more instructions than oxc, where on plain TypeScript
+(These are the counts of 2026-11-23; the current ones are in the table of `73afbea1` above.) On element code monogram executed
+22% to 39% more instructions than oxc, where on plain TypeScript
 it executes fewer (the table above). Per token of `jsx-corpus.tsx` (33,089 tokens) monogram runs
 422.6 instructions (reuse) against 297.1 on `checker.ts` in the same run, oxc 313.7 against 334.5:
 monogram's cost per token rises by 42% on element code and oxc's falls by 6%. Of monogram's

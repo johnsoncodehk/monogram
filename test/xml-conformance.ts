@@ -35,7 +35,6 @@ const REASON: Record<string, string> = {
   'unclosed token': 'an entity\'s replacement text is not well-formed',
   'reference to invalid character number': 'WFC Legal Character: the value of a character number',
   'duplicate attribute': 'WFC Unique Att Spec: two attributes of one name',
-  'mismatched tag': 'WFC Element Type Match in another case: the engine compares the names of a container case-folded',
   'syntax error': '[46]–[51] the nesting of an element content model',
 };
 const EXTERNAL = 'the error is in an external entity, which a file does not hold (expat accepts too)';

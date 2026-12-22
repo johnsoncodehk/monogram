@@ -24,9 +24,6 @@
   "eduni/namespaces/errata-1e/NE13b.xml",
   "eduni/namespaces/errata-1e/NE13c.xml"
  ],
- "WFC Element Type Match in another case: the engine compares the names of a container case-folded": [
-  "xmltest/not-wf/sa/053.xml"
- ],
  "WFC Entity Declared: what the document declares": [
   "ibm/not-wf/P32/ibm32n09.xml",
   "ibm/not-wf/P68/ibm68n04.xml",
