@@ -2,9 +2,9 @@
  "typescript": {
   "files": 42,
   "chars": 1595141,
-  "agree": 98.79,
+  "agree": 98.78,
   "classes": {
-   "name -> keyword": 38,
+   "name -> keyword": 49,
    "type -> name": 2781,
    "text -> punct": 1,
    "regexp -> punct": 2

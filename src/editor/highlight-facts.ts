@@ -701,6 +701,9 @@ export interface AngleBracketAmbiguity {
   innerRuleName: string;     // e.g., 'Type'
   confirmTokens: string[];   // e.g., ['(', '`']  — chars that confirm > is generic-close
   separator: string;         // the `sep` delimiter inside `<…>` (e.g. ',' from `sep(Type, ',')`)
+  // Where the grammar also takes the list with nothing behind it (`f<T>`): the characters that end an
+  // expression, begin none and are no operator (`,`, `)`, `;`), so that a `>` before one compares nothing.
+  bareEnds: string[];
 }
 
 /**
@@ -733,7 +736,18 @@ export function detectAngleBracketAmbiguity(grammar: Grammar): AngleBracketAmbig
     separator = sep.delimiter;
     confirmTokens.push(ch);
   }
-  return innerRuleName && confirmTokens.length > 0 ? { innerRuleName, confirmTokens, separator: separator ?? ',' } : null;
+  if (!innerRuleName || !confirmTokens.length) return null;
+  // (an operator rule, which begins with itself: `Expr '<' types '>'` and no more)
+  const { typeRuleNames, allLiterals } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const nameOf = (r: number) => (g.rootKind[r] === 'rule' ? grammar.rules[g.ruleIndex[r]].name : '');
+  const self = (p: number) => { const e = g.node[p]; return e.type === 'ref' && e.name === nameOf(g.root[p]) && g.first[g.root[p]].includes(p) && prattRules.has(e.name) && !typeRuleNames.has(e.name); };
+  const bare = findWindows(g, [(e) => e.type === 'ref', isLit('<'), sepOfRef, isLit('>')], ruleRoots(g)).filter(w => self(w[0]) && g.isLast[w[3]]);
+  const goesOn = new Set(bare.flatMap(([p]) => [
+    ...firstLiterals(g.node[p], byName), ...grammar.precs.flatMap(l => l.operators.map(o => o.value)),
+    ...g.node.flatMap((_, q) => (self(q) && nameOf(g.root[q]) === nameOf(g.root[p]) ? g.follow[q].flatMap(n => [...firstLiterals(g.node[n], byName)]) : [])),
+  ]));
+  const bareEnds = bare.length ? [...allLiterals].filter(l => l.length === 1 && !isKeywordLiteral(l) && ![...goesOn].some(b => b.startsWith(l))) : [];
+  return { innerRuleName, confirmTokens, separator: separator ?? ',', bareEnds };
 }
 
 
@@ -2072,6 +2086,22 @@ export function annotatedNameMarks(grammar: Grammar): string[] {
     .map(([, m]) => (g.node[m] as { value: string }).value))].filter(l => !isKeywordLiteral(l));
 }
 
+/** The marks that may stand between a member's name and the `:` of its type (`a?: T`, `b!: T`): a member
+ *  is named by a rule, not by a token alone. */
+export function memberNameMarks(grammar: Grammar): string[] {
+  const { typeContexts: { sites }, tokenNames } = highlightFacts(grammar);
+  return [...new Set(sites.filter(s => s.opener === ':').flatMap(s => s.left)
+    .filter(([mark, name]) => name?.startsWith('<') && name !== '<sep>' && !tokenNames.has(name.slice(1, -1)) && !/^[<()\[\]{}]/.test(mark) && !isKeywordLiteral(mark))
+    .map(([mark]) => mark))];
+}
+
+/** The signs that may stand before the `?` of a type's member (a mapped type's `[K in T]-?: U`). */
+export function optionalMarkSigns(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { typeRuleNames } = highlightFacts(grammar);
+  return [...new Set(findWindows(g, [isAnyLit, isLit('?')], (r) => typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name))
+    .map(([p]) => (g.node[p] as { value: string }).value))].filter(l => /^[^\w\s()\[\]{}<>]$/.test(l));
+}
+
 /** Of the keywords a parameter list follows (directParamKeywords), those an expression can begin with:
  *  `function`, not `constructor`. */
 export function functionValueKeywords(grammar: Grammar): string[] {
@@ -2202,6 +2232,14 @@ const rootOfRule = (g: ArmGraph, grammar: Grammar, name: string): number => {
   const i = grammar.rules.findIndex(r => r.name === name);
   return i < 0 ? -1 : g.rootKind.findIndex((k, r) => k === 'rule' && g.ruleIndex[r] === i);
 };
+
+/** The keywords of a type rule that a type follows (`is`, `keyof`, `extends`): what begins after one, a `{` too, is
+ *  a type still. */
+export function typeOperandWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { typeRuleNames } = highlightFacts(grammar);
+  const inTypeRule = (r: number) => g.rootKind[r] === 'rule' && typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name);
+  return [...new Set(findWindows(g, [isKeywordItem, (e) => e.type === 'ref' && typeRuleNames.has(e.name)], inTypeRule).map(([w]) => wordAt(g, w)))];
+}
 
 /** The keywords directly followed by `(` whose scope is storage.type.function (`function (…)`), in
  *  the order the arms meet them. */
@@ -2517,6 +2555,25 @@ export interface TypeContext {
    *  reading); `closer`: the type goes on only inside a construct (a conditional type's `?` /
    *  `:`) or behind a lookahead, so a reader of the text that does not track it ends the type. */
   conflicts: { literal: string; reads: 'type' | 'closer' }[];
+}
+
+/** After which text on its line a built-in type's word (`string`, which no rule holds) is any name and
+ *  no type, as a pattern: what may follow a name, and neither closes a type position nor goes on a
+ *  type. A type that an operator of expressions opens (`x as string`) may be followed by all an
+ *  expression may: its own rule reads it. Three literals go on a type and no built-in one: `.` and
+ *  `<` make a longer type name of it, and a `:` follows a type in a conditional type only. */
+export function notTypeAhead(grammar: Grammar): string {
+  const { typeContexts: { sites }, typeBody: body, keywordFollowers: { names } } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar);
+  const longer = ['.', '<', ':'];
+  const operand = (s: TypeContext) => prattRules.has(s.rule) && s.opener !== null && isKeywordLiteral(s.opener);
+  const type = new Set([...sites.filter(s => !operand(s)).flatMap(s => s.closers), ...body?.continuers ?? []].filter(l => !longer.includes(l)));
+  // (`>>` and `>=` may be the closer `>` and more; a decorator and a rest begin the next thing)
+  const after = [...names.literals].filter(l => !isKeywordLiteral(l) && !type.has(l) && !/^(?:>|@|\.\.)/.test(l));
+  const comments = commentOpeners(grammar);
+  return after.filter(l => !after.some(o => o !== l && l.startsWith(o))).map(l => {
+    const then = [...new Set(comments.filter(o => o !== l && o.startsWith(l)).map(o => o[l.length]))];
+    return escapeRegex(l) + (then.length ? `(?![${then.join('')}])` : '');
+  }).join('|');
 }
 
 /** What is known of a type's own text: the literals that may follow a COMPLETE type at bracket
@@ -3106,6 +3163,8 @@ const FACTS = {
   arrowParamPrefixWords: (g: Grammar) => arrowParamPrefixWords(g),
   functionTypeWords: (g: Grammar) => functionTypeWords(g),
   annotatedNameMarks: (g: Grammar) => annotatedNameMarks(g),
+  memberNameMarks: (g: Grammar) => memberNameMarks(g),
+  optionalMarkSigns: (g: Grammar) => optionalMarkSigns(g),
   functionValueKeywords: (g: Grammar) => functionValueKeywords(g),
   bindingFollowWords: (g: Grammar) => (introducer: string) => bindingFollowWords(g, introducer),
   typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
@@ -3132,6 +3191,7 @@ const FACTS = {
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
   objectKeys: (g: Grammar) => objectKeys(g),
+  notTypeAhead: (g: Grammar) => notTypeAhead(g),
   clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */
@@ -3141,6 +3201,7 @@ const FACTS = {
   },
   typeBody: (g: Grammar) => typeBody(g),
   typeValueOperands: (g: Grammar) => typeValueOperands(g),
+  typeOperandWords: (g: Grammar) => typeOperandWords(g),
   parameterWords: (g: Grammar) => parameterWords(g),
   signatureWords: (g: Grammar) => signatureWords(g),
   typeContexts: (g: Grammar) => typeContexts(g),

@@ -43,13 +43,16 @@
       "include": "#decorator"
     },
     {
+      "include": "#arrow-parameter"
+    },
+    {
       "include": "#keyword-as-name"
     },
     {
       "include": "#new-expr"
     },
     {
-      "include": "#arrow-function-params-below"
+      "include": "#bracket-at-line-end"
     },
     {
       "include": "#arrow-function-params"
@@ -183,7 +186,7 @@
       "include": "#operator-overrides-to-punctuation"
     },
     {
-      "include": "#arrow-parameter-to-ident"
+      "include": "#function-call-to-ident"
     },
     {
       "include": "#privatefield"
@@ -2035,11 +2038,25 @@
       ]
     },
     "const-binding-list": {
-      "begin": "\\b(?=const\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*$))",
+      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))))",
       "end": "(?=[;)\\]}]|$)",
       "patterns": [
         {
           "include": "#const-binding"
+        },
+        {
+          "begin": "(\\bconst)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.js"
+            }
+          },
+          "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-ayuq"
+            }
+          ]
         },
         {
           "match": "(?:^|(,))\\s*(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*=\\s*(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*=(?![=>]))",
@@ -2056,7 +2073,7 @@
           }
         },
         {
-          "begin": "(,)\\s*$",
+          "begin": "(,)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
           "beginCaptures": {
             "1": {
               "name": "punctuation.separator.comma.js"
@@ -2065,16 +2082,7 @@
           "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
           "patterns": [
             {
-              "include": "#shebang"
-            },
-            {
-              "include": "#jsdoc"
-            },
-            {
-              "include": "#directives-to-linecomment"
-            },
-            {
-              "include": "#blockcomment"
+              "include": "#shebang-list-ayuq"
             }
           ]
         },
@@ -2352,6 +2360,14 @@
         }
       ]
     },
+    "arrow-parameter": {
+      "match": "(?<![\\w$])((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(?==>)(?:(?!)=>)?",
+      "captures": {
+        "1": {
+          "name": "variable.parameter.js"
+        }
+      }
+    },
     "arrow-function-params": {
       "name": "meta.parameters.arrow.js",
       "beginCaptures": {
@@ -2376,13 +2392,13 @@
       "begin": "(\\()(?=(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>)|(\\()(?<=^\\(|^\\s\\(|\\s\\s\\(|[(\\[,=:]\\(|[(\\[,=:]\\s\\(|\\basync\\(|\\bdefault\\(|\\basync\\s\\(|\\bdefault\\s\\()(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)"
     },
     "arrow-function-params-below": {
-      "begin": "(\\()(?<=^\\(|^\\s\\(|\\s\\s\\(|[({\\[,=:]\\(|[({\\[,=:]\\s\\(|\\basync\\(|\\bdefault\\(|\\basync\\s\\(|\\bdefault\\s\\()(?=\\s*$)",
+      "begin": "(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\(|[({\\[,=:]\\(|[({\\[,=:]\\s\\(|\\basync\\(|\\bdefault\\(|\\basync\\s\\(|\\bdefault\\s\\(|\\binstanceof\\s\\(|\\bin\\s\\(|\\bnew\\s\\(|\\bextends\\s\\(|\\byield\\s\\(|\\belse\\s\\(|\\bdo\\s\\(|\\breturn\\s\\(|\\bthrow\\s\\(|\\bof\\s\\(|\\bcase\\s\\()",
       "beginCaptures": {
         "1": {
           "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       },
-      "end": "\\)",
+      "end": "\\)|^(?=\\s*\\S)(?!\\s*(?:(?:/\\*\\*(?!/).*?\\*/|/\\*.*?\\*/)\\s*)*(?:$|#!|//|/\\*(?!.*?\\*/)|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))|\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)|(?=\\S)(?!#!|//|/\\*|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))",
       "endCaptures": {
         "0": {
           "name": "meta.brace.round.js punctuation.bracket.round.js"
@@ -2390,32 +2406,59 @@
       },
       "patterns": [
         {
-          "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))",
+          "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
           "end": "(?=\\))",
-          "name": "meta.parameters.arrow.js",
           "patterns": [
             {
-              "include": "#parameter-list"
+              "include": "#parameters-arrow-qoxc"
+            },
+            {
+              "include": "#arrow-function-params-below"
+            },
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#nested-brackets-round"
+            },
+            {
+              "include": "#nested-brackets-square"
+            },
+            {
+              "include": "#nested-brackets-curly"
+            },
+            {
+              "include": "$self"
             }
           ]
         },
         {
+          "include": "#parameters-arrow-qoxc"
+        },
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        }
+      ]
+    },
+    "bracket-at-line-end": {
+      "begin": "(?=\\(\\s*$)",
+      "end": "(?!\\G)",
+      "patterns": [
+        {
           "include": "#arrow-function-params-below"
         },
         {
-          "include": "#arrow-function-params"
-        },
-        {
-          "include": "#nested-brackets-round"
-        },
-        {
-          "include": "#nested-brackets-square"
-        },
-        {
-          "include": "#nested-brackets-curly"
-        },
-        {
-          "include": "$self"
+          "match": "\\(",
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       ]
     },
@@ -2647,13 +2690,16 @@
           "include": "#decorator"
         },
         {
+          "include": "#arrow-parameter"
+        },
+        {
           "include": "#keyword-as-name"
         },
         {
           "include": "#new-expr"
         },
         {
-          "include": "#arrow-function-params-below"
+          "include": "#bracket-at-line-end"
         },
         {
           "include": "#arrow-function-params"
@@ -2736,7 +2782,7 @@
           "include": "#operator-overrides-to-punctuation"
         },
         {
-          "include": "#arrow-parameter-to-ident"
+          "include": "#function-call-to-ident"
         },
         {
           "include": "#privatefield"
@@ -3039,6 +3085,32 @@
         {
           "match": "\\basync\\b",
           "name": "storage.modifier.js"
+        }
+      ]
+    },
+    "shebang-list-ayuq": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        }
+      ]
+    },
+    "parameters-arrow-qoxc": {
+      "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))|(?=(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>]))))",
+      "end": "(?=\\))",
+      "name": "meta.parameters.arrow.js",
+      "patterns": [
+        {
+          "include": "#parameter-list"
         }
       ]
     },
@@ -3353,19 +3425,16 @@
         }
       }
     },
-    "arrow-parameter-to-ident": {
-      "match": "(?:(?<![\\w$])((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(?==>))|(?:(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}])((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|(?:((?=[A-Z][A-Z0-9_$]*(?![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]))(?!(?<=^|^[ \\t]|[ \\t][ \\t]|[^$]\\{|[^$]\\{[ \\t])[A-Z][A-Z0-9_$]*\\s*(?:[,}]|$))(?!(?<=,|,[ \\t])[A-Z][A-Z0-9_$]*\\s*(?:(?:,[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}, \\t]*+)?\\}))(?!(?<=[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}][ \\t])[A-Z][A-Z0-9_$]*\\s*(?:=(?![=>])))[A-Z][A-Z0-9_$]*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
+    "function-call-to-ident": {
+      "match": "(?:(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}])((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|(?:((?=[A-Z][A-Z0-9_$]*(?![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]))(?!(?<=^|^[ \\t]|[ \\t][ \\t]|[^$]\\{|[^$]\\{[ \\t])[A-Z][A-Z0-9_$]*\\s*(?:[,}]|$))(?!(?<=,|,[ \\t])[A-Z][A-Z0-9_$]*\\s*(?:(?:,[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}, \\t]*+)?\\}))(?!(?<=[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}][ \\t])[A-Z][A-Z0-9_$]*\\s*(?:=(?![=>])))[A-Z][A-Z0-9_$]*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
       "captures": {
         "1": {
-          "name": "variable.parameter.js"
-        },
-        "2": {
           "name": "entity.name.function.js"
         },
-        "3": {
+        "2": {
           "name": "variable.other.constant.js"
         },
-        "4": {
+        "3": {
           "name": "variable.other.readwrite.js"
         }
       }
