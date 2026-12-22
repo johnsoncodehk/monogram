@@ -66,10 +66,10 @@ Share of all tokens, generated grammar, with the official grammar's in brackets 
 
 | | TypeScript | TSX | JavaScript | JSX |
 |---|---:|---:|---:|---:|
-| punctuation inside `${…}`, in the themes that colour a whole template as a string (GitHub, Dracula and others) | 0.1% | 0.2% | 0.1% | 0.2% |
 | code swallowed by a string that never ends | 0.5% | | | |
-| names: `const`s, parameters, enum members, calls with type arguments | 0.4% | 0.4% (0.2%) | 0.3% | 0.2% |
 | types drawn as values and values as types | 0.3% | 0.2% | | |
+| names: parameters, enum members, calls with type arguments | 0.2% | 0.2% (0.2%) | 0.1% | 0.1% |
+| punctuation inside `${…}`, in the themes that colour a whole template as a string (GitHub, Dracula and others) | 0.1% | 0.2% | 0.1% | 0.2% |
 
 Until 2026-12-22 the largest causes were the name after a `.`, drawn as plain text (1.6% to 4.9% of all tokens),
 and JSX in `.js` files, which the JavaScript grammar did not know (with the code its text swallowed, 4% of them).

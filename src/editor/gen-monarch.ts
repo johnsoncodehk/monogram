@@ -385,7 +385,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
 
   function wordProducesValue(scope: string): boolean {
     return scope.startsWith('constant.language') || scope.startsWith('variable.language') ||
-           scope.startsWith('support.class') || scope.startsWith('support.variable') ||
+           scope.startsWith('support.class') || scope.startsWith('support.variable') || scope.startsWith('support.function') ||
            scope.startsWith('support.type');
   }
   const addWord = (word: string, scope: string) => {

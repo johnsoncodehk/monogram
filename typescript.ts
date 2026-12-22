@@ -1446,6 +1446,7 @@ export default defineGrammar({
     'support.type.primitive': ['string', 'number', 'boolean', 'object', 'symbol', 'bigint', 'any', 'unknown', 'never', 'void'],
     'support.class': jsScopes['support.class'],
     'support.variable': jsScopes['support.variable'],
+    'support.function': ['require'],   // a word of this grammar (`import a = require(…)`), and a call elsewhere
     'support.variable.property': jsScopes['support.variable.property'],
   },
 

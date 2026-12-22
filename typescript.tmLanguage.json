@@ -100,6 +100,9 @@
       "include": "#let-destructure"
     },
     {
+      "include": "#const-binding-list"
+    },
+    {
       "include": "#const-binding"
     },
     {
@@ -112,24 +115,7 @@
       "include": "#using-destructure"
     },
     {
-      "match": "(\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)))|(\\b(import)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:from)\\b|,)))",
-      "captures": {
-        "2": {
-          "name": "keyword.control.import.ts"
-        },
-        "3": {
-          "name": "keyword.control.import.phase.ts"
-        },
-        "4": {
-          "name": "constant.language.import-export-all.ts"
-        },
-        "6": {
-          "name": "keyword.control.import.ts"
-        },
-        "7": {
-          "name": "variable.other.readwrite.ts"
-        }
-      }
+      "include": "#import-export-all-to-import-default-binding"
     },
     {
       "include": "#keyof-typekw"
@@ -1199,16 +1185,7 @@
       "end": "(?=(?!#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#shebang"
-        },
-        {
-          "include": "#jsdoc"
-        },
-        {
-          "include": "#directives-to-linecomment"
-        },
-        {
-          "include": "#blockcomment"
+          "include": "#shebang-list-ayuq"
         }
       ]
     },
@@ -2313,13 +2290,68 @@
         }
       ]
     },
+    "const-binding-list": {
+      "begin": "\\b(?=const\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*$))",
+      "end": "(?=[;)\\]}]|$)",
+      "patterns": [
+        {
+          "include": "#const-binding"
+        },
+        {
+          "match": "(?:^|(,))\\s*(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*=\\s*(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*=(?![=>]))",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.comma.ts"
+            },
+            "2": {
+              "name": "entity.name.function.ts"
+            },
+            "3": {
+              "name": "variable.other.constant.ts"
+            }
+          }
+        },
+        {
+          "begin": "(,)\\s*$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.separator.comma.ts"
+            }
+          },
+          "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-ayuq"
+            }
+          ]
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "const-binding": {
-      "match": "\\b(const)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[=:;,]|\\s*$)",
+      "match": "\\b(const)\\s+(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*=\\s*(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*(?:[=:;,]|$|in\\b|of\\b))",
       "captures": {
         "1": {
           "name": "storage.type.ts"
         },
         "2": {
+          "name": "entity.name.function.ts"
+        },
+        "3": {
           "name": "variable.other.constant.ts"
         }
       }
@@ -2376,7 +2408,7 @@
       ]
     },
     "object-method-key": {
-      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*:\\s*(?:\\w+\\s+)?[\\(])",
+      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*:\\s*(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>))",
       "captures": {
         "1": {
           "name": "entity.name.function.ts"
@@ -2811,15 +2843,21 @@
     },
     "type-annotation-var": {
       "name": "meta.type.annotation.ts",
-      "begin": "\\b(const|let|var|using)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*:)",
+      "begin": "\\b(?:(const)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)|(let|var|using)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\s*:)",
       "beginCaptures": {
         "1": {
           "name": "storage.type.ts"
         },
         "2": {
-          "name": "variable.other.ts"
+          "name": "variable.other.constant.ts"
         },
         "3": {
+          "name": "storage.type.ts"
+        },
+        "4": {
+          "name": "variable.other.ts"
+        },
+        "5": {
           "name": "keyword.operator.type.annotation.ts"
         }
       },
@@ -2903,6 +2941,9 @@
           "include": "#decorator"
         },
         {
+          "include": "#type-annotation-var"
+        },
+        {
           "include": "#type-annotation-return"
         },
         {
@@ -2933,30 +2974,13 @@
           "include": "#module-declaration"
         },
         {
-          "match": "(\\b(extends)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))|(\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)))|(\\b(import)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:from)\\b|,)))",
-          "captures": {
-            "2": {
-              "name": "keyword.other.extends.ts"
-            },
-            "3": {
-              "name": "entity.other.inherited-class.ts"
-            },
-            "5": {
-              "name": "keyword.control.import.ts"
-            },
-            "6": {
-              "name": "keyword.control.import.phase.ts"
-            },
-            "7": {
-              "name": "constant.language.import-export-all.ts"
-            },
-            "9": {
-              "name": "keyword.control.import.ts"
-            },
-            "10": {
-              "name": "variable.other.readwrite.ts"
-            }
-          }
+          "include": "#extends-definition"
+        },
+        {
+          "include": "#const-binding-list"
+        },
+        {
+          "include": "#import-export-all-to-import-default-binding"
         },
         {
           "include": "#keyof-typekw"
@@ -3595,6 +3619,22 @@
         }
       }
     },
+    "shebang-list-ayuq": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        }
+      ]
+    },
     "type-object-jhvy": {
       "begin": "(?<=[:|&])(?=\\s*\\{)",
       "end": "(?<=\\})",
@@ -3789,7 +3829,7 @@
       }
     },
     "scope-constant-language-boolean-true-to-scope-support-class": {
-      "match": "(\\b(true)\\b)|(\\b(false)\\b)|(\\b(null|undefined)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|require|console|window|document|process|exports|globalThis)\\b)|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
+      "match": "(\\b(true)\\b)|(\\b(false)\\b)|(\\b(null|undefined)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|console|window|document|process|exports|globalThis)\\b)|(\\b(require)\\b)|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
       "captures": {
         "1": {
           "name": "constant.language.boolean.true.ts"
@@ -3813,6 +3853,9 @@
           "name": "support.variable.ts"
         },
         "15": {
+          "name": "support.function.ts"
+        },
+        "17": {
           "name": "support.class.ts"
         }
       }
@@ -3848,6 +3891,26 @@
         },
         "9": {
           "name": "variable.other.property.ts"
+        }
+      }
+    },
+    "import-export-all-to-import-default-binding": {
+      "match": "(\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)))|(\\b(import)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:from)\\b|,)))",
+      "captures": {
+        "2": {
+          "name": "keyword.control.import.ts"
+        },
+        "3": {
+          "name": "keyword.control.import.phase.ts"
+        },
+        "4": {
+          "name": "constant.language.import-export-all.ts"
+        },
+        "6": {
+          "name": "keyword.control.import.ts"
+        },
+        "7": {
+          "name": "variable.other.readwrite.ts"
         }
       }
     },

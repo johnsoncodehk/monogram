@@ -366,7 +366,7 @@ export const tests: TestCase[] = [
     label: 'destructuring: arrow param destructuring',
     input: 'const fn = ({ x, y }: Point) => x + y;',
     checks: [
-      { text: 'fn', scope: 'variable.other' },
+      { text: 'fn', scope: 'entity.name.function' },
       { text: 'x', scope: 'variable.parameter' },
       { text: 'y', scope: 'variable.parameter' },
     ],

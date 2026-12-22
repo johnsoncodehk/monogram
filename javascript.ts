@@ -1200,7 +1200,7 @@ export const jsScopes = {
   'variable.language.this': ['this'],
   'variable.language.super': ['super'],
   'support.class': ['Promise', 'Array', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp', 'Date', 'Object', 'Function', 'Symbol'],
-  'support.variable': ['console', 'window', 'document', 'process', 'module', 'require', 'exports', 'global', 'globalThis'],
+  'support.variable': ['console', 'window', 'document', 'process', 'module', 'exports', 'global', 'globalThis'],
   'support.variable.property': ['.length', '.prototype', '.constructor'],
 };
 

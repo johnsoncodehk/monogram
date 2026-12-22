@@ -1906,6 +1906,23 @@ export function arrowParamPrefixWords(grammar: Grammar): string[] {
     .map(([k]) => (g.node[k] as { value: string }).value))];
 }
 
+/** Of the keywords a parameter list follows (directParamKeywords), those an expression can begin with:
+ *  `function`, not `constructor`. */
+export function functionValueKeywords(grammar: Grammar): string[] {
+  const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const body = grammar.expressionRule ? byName.get(grammar.expressionRule) : undefined;
+  const first = body ? firstLiterals(body, byName) : new Set<string>();
+  return directParamKeywords(grammar).map(d => d.keyword).filter(w => first.has(w));
+}
+
+/** The keywords that may stand between the name a declaration keyword binds and an expression
+ *  (`for (const x of xs)`: `in`, `of`). Not one before a type: `<const T extends U>` binds a type. */
+export function bindingFollowWords(grammar: Grammar, introducer: string): string[] {
+  const g = armGraph(grammar);
+  const { typeRuleNames } = highlightFacts(grammar);
+  return [...new Set(findWindows(g, [isLit(introducer), isRefItem, isKeywordItem, (e) => e.type === 'ref' && !typeRuleNames.has(e.name)]).map(([, , k]) => (g.node[k] as { value: string }).value))].sort();
+}
+
 /** The type operators between a parameter's name and a type (`x is T`): operator keywords before a type
  *  that some arm holds right after the identifier token. The name before one is a value's, no type's. */
 export function typePredicateKeywords(grammar: Grammar): string[] {
@@ -2634,6 +2651,8 @@ const FACTS = {
   bareArrowParam: (g: Grammar) => hasBareArrowParam(g),
   parenArrowParams: (g: Grammar) => hasParenArrowParams(g),
   arrowParamPrefixWords: (g: Grammar) => arrowParamPrefixWords(g),
+  functionValueKeywords: (g: Grammar) => functionValueKeywords(g),
+  bindingFollowWords: (g: Grammar) => (introducer: string) => bindingFollowWords(g, introducer),
   typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
   parameterModifiers: (g: Grammar) => parameterModifiers(g),
   ternary: (g: Grammar) => hasTernary(g),
