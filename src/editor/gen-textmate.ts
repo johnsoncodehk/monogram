@@ -541,13 +541,12 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const o = escapeRegex(region.tagOpen), c = escapeRegex(region.tagClose);
   const closeTok = escapeRegex(view.closeTagText), selfCloseTok = escapeRegex(view.selfCloseText);
   // An open tag is terminated by EITHER `tagClose` (children follow) or the self-close token.
-  // `tagEndAhead` is the zero-width "open tag ends here" lookahead `(?=/?>)` (the self-close
+  // `tagEndAlt` matches both, `/?>` (the self-close
   // token's prefix before `tagClose` optional). This lets the open-tag body stop just before
   // the terminator, so the element's `end` can claim a self-close (no children) while a bare
   // `tagClose` opens the children region instead.
   const selfClosePrefix = view.selfCloseText.endsWith(region.tagClose) ? view.selfCloseText.slice(0, -region.tagClose.length) : view.selfCloseText;
   const tagEndAlt = view.selfCloseText.endsWith(region.tagClose) ? `${escapeRegex(selfClosePrefix)}?${c}` : `${selfCloseTok}|${c}`;
-  const tagEndAhead = `(?=${tagEndAlt})`;
 
   // A tag name, from the tag-name rule's NAME SHAPE (region-view.ts): its identifier, and the
   // literals joining further identifiers. The declared prefix joiner (`highlight.nameJoiners`, an
@@ -572,11 +571,11 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const nameAlts: { re: string; scope: string }[] = nameEntries.map(e => ({ re: `${e.match ? `(?=${tokenPatternToRegex(e.match)})` : ''}${nameBody}`, scope: `${e.scope}.${langName}` }));
   if (!nameEntries.length || nameEntries[nameEntries.length - 1].match) nameAlts.push({ re: nameBody, scope: `${ctxTagScope ?? 'entity.name.tag'}.${langName}` });
   const memberRe = memberJoiners.length === 1 ? escapeRegex(memberJoiners[0]) : `(?:${memberJoiners.map(escapeRegex).join('|')})`;
-  const memberNameRe = `${identRegex}(?:${memberRe}${identRegex})+`;
+  // (white space may stand around a member access, `<obj. Member>`, as in code)
+  const memberNameRe = `${identRegex}(?:\\s*${memberRe}\\s*${identRegex})+`;
   const nameRe =
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
-  const nameGroups = (tagPrefix ? 2 : 0) + (hasMember ? 1 : 0) + nameAlts.length;
   // Re-tokenize the dotted-member capture (#627): each qualifier segment before a
   // `.` is an object reference, each `.` an accessor, the trailing segment the
   // referenced name (scoped as the last name alternative: a component in JSX).
@@ -766,13 +765,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     patterns: [
       ...textTokenKeys.map(k => ({ include: `#${k}` })),
       ...directiveKeys.map(k => ({ include: `#${k}` })),
-      // A child element: the self-closing `<br/>` and the open `<span>…</span>` alike.
+      // A child element: the self-closing `<br/>`, the open `<span>…</span>`, a fragment and a dynamic tag alike.
       { include: `#${K('element')}` },
-      ...view.fragment ? [{ include: `#${K('fragment')}` }] : [],
-      // A tag whose `<` is alone at end-of-line, its NAME on a following line (#825).
-      // Listed AFTER the single-line elements so a normal `<span …>` on one line keeps its
-      // tokenization; it only fires when the `<` reaches EOL with no name.
-      { include: `#${K('element-multiline')}` },
       // TEXT children (`region.text`): a hole, the scope-only text patterns, and plain text
       // (anything else falls through to the children's contentName). CODE children (no text
       // token: the lexer reads them by the ordinary scan): the code grammar itself, which holds
@@ -839,7 +833,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const attrPatterns: (TmPattern | { include: string })[] = [...commentIncludes];
   // a value told by the literal before it: an element (`icon=<i/>`), or an identifier that is code, not a name (`x=foo`,
   // `...rest`): a region from that literal over the one value, on its line or (after a literal that is no word) a later one
-  const elementIncludes = [...(region.rawText ?? []).flatMap(d => d.tags.map(t => K(`raw-element-${t}`))), ...view.dynamicTag ? [K('dynamic-element')] : [], K('element'), ...view.fragment ? [K('fragment')] : [], K('element-multiline')].map(k => ({ include: `#${k}` }));
+  const elementIncludes = [...(region.rawText ?? []).flatMap(d => d.tags.map(t => K(`raw-element-${t}`))), K('element')].map(k => ({ include: `#${k}` }));
   const identCont = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
   const access = highlightFacts(grammar).memberAccessTexts;
   for (const lit of new Set([...plan.elementAfter, ...plan.codeAfter])) {
@@ -905,145 +899,64 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     tagTypeArgsInclude.push({ include: `#${K('tag-type-arguments')}` });
   }
 
-  // ── <name>-element: `<Tag …/>` (self-closing) OR `<Tag …> children </Tag>` ──
-  // ONE region covers BOTH shapes (like the official `jsx-tag`), so the self-close-vs-
-  // open decision is NOT made by a brittle lookahead at the trigger (which can't see
-  // a `>` buried in an attribute value). Instead:
-  //   • the open-tag BODY ends at the zero-width `(?=/?>)` lookahead;
-  //   • the element's `end` matches the self-close FIRST (closing the whole element,
-  //     no children) and the `</…>` close second;
-  //   • the children region's begin is the literal `tagClose` (consumed, scoped tag-end).
-  const closeEnd = `(${selfCloseTok})|(${closeTok})\\s*(?:${nameRe})?\\s*(${c})`;
-  const closeEndCaptures: Record<string, TmCapture> = {
-    '1': { name: tagEnd },
-    '2': { name: tagBegin },
-    ...nameCaptures(3),
-    [String(3 + nameGroups)]: { name: tagEnd },
-  };
-  // A name that something else touches (`<obj. Member />`, the half-typed `<a: />`) still opens a tag when a self-close
-  // follows on the line before any tag close.
+  // ── <name>-element: `<Tag …/>` (self-closing) OR `<Tag …> children </Tag>`, a fragment `<>…</>`, a dynamic
+  // tag `<{expr} …>…</{expr}>` ──
+  // Whether a tag closes itself is not told by a lookahead at its start (which cannot see a `>` buried in an attribute
+  // value), and a TextMate begin and end are one line each, so a tag is read in three steps:
+  //   • the inner region runs from `tagOpen` to the self-close (left for the element's end) or through the close tag's
+  //     opening `</`: the head (name, attributes) up to the tag's end, then the children from the literal `tagClose`;
+  //   • after it only the close tag's name (and attributes) stands before the element's end, the next tag end.
+  // (Where a close tag is unfinished, the next one ends the element too, and closes the element around it.)
+  // So each part may begin on a line of its own, and its name, a hole or a comment is drawn by the same patterns in both tags.
+  const tagStop = `(?=${tagEndAlt}|${closeTok})`;
+  const elementRegion = (ahead: string, head: TmPattern[], close: (TmPattern | { include: string })[], body: TmPattern[]): TmPattern => ({
+    name: `meta.tag.${langName}`,
+    begin: `(?=${o}${ahead})`,
+    end: `(${tagEndAlt})|(?=${closeTok})`,
+    endCaptures: { '1': { name: tagEnd } },
+    patterns: [
+      ...commentIncludes,
+      ...close,
+      {
+        begin: `(${o})`, beginCaptures: { '1': { name: tagBegin } },
+        end: `(?=${selfCloseTok})|(${closeTok})`, endCaptures: { '1': { name: tagBegin } },
+        patterns: [...commentIncludes, ...head, ...body] as TmPattern[],
+      },
+    ] as TmPattern[],
+  });
+  const tagRest = [...tagTypeArgsInclude, { include: `#${K('attributes')}` }];
+  /** The patterns of a close tag's name `re`, with its attributes when the rules give it any. */
+  const closeNameOf = (re: string, captures: Record<string, TmCapture>): TmPattern =>
+    view.closeAttrs ? { begin: re, beginCaptures: captures, end: `(?=${tagEndAlt})`, patterns: [{ include: `#${K('attributes')}` }] } : { match: re, captures };
+  // What follows a tag's name on its line: white space, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
   const tagFollow = `(?:\\s|${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
-  const childrenRegion = (begin: string, beginCaptures?: Record<string, TmCapture>): TmPattern => ({
-    begin,
-    ...beginCaptures ? { beginCaptures } : {},
+  const childrenRegion = (begin: string): TmPattern => ({
+    begin, beginCaptures: { '1': { name: tagEnd } },
     end: `(?=${closeTok})`,
     ...childrenScope ? { contentName: childrenScope } : {},
     patterns: [{ include: `#${K('children')}` }],
   });
-  result[K('element')] = {
-    name: `meta.tag.${langName}`,
-    begin: `(?=(${o})\\s*${nameRe}${tagFollow})`,
-    // The closing tag's name is optional (our model doesn't enforce name-match). Wrap the whole
-    // name in `(?:…)?` so the optional `?` attaches to the group, not to `nameRe`'s trailing
-    // lookbehind (a quantified zero-width assertion is an invalid Oniguruma regex).
-    end: closeEnd,
-    endCaptures: closeEndCaptures,
-    patterns: [
-      {
-        begin: `(${o})\\s*${nameRe}`,
-        beginCaptures: { '1': { name: tagBegin }, ...nameCaptures(2) },
-        end: tagEndAhead,
-        patterns: [...tagTypeArgsInclude, { include: `#${K('attributes')}` }],
-      },
-      childrenRegion(`(${c})`, { '1': { name: tagEnd } }),
+  const hole = { include: `#${K('expression')}` };
+  const starts = [`${nameRe}${tagFollow}`, ...view.fragment ? [c] : [], ...view.dynamicTag ? [escapeRegex(region.hole.open)] : []].join('|');
+  // Inside the children a lone `tagOpen` at a line's end can only be a tag whose name is on a later line (#825).
+  result[K('element')] = elementRegion(`\\s*(?:${starts}|$)`,
+    [
+      { begin: nameRe, beginCaptures: nameCaptures(1), end: tagStop, patterns: tagRest },
+      ...view.dynamicTag ? [{ begin: `(?=${escapeRegex(region.hole.open)})`, end: tagStop, patterns: [hole, ...tagRest] }] : [],
     ],
-  };
+    [...view.dynamicTag ? [hole] : [], closeNameOf(nameRe, nameCaptures(1))],
+    [childrenRegion(`(${c})`)]);
 
-  // ── <name>-element-multiline: `<` alone at EOL, tag NAME on a later line (#825) ──
-  // A TextMate `begin` regex is matched within ONE line, so the single-line tag-open begins
-  // can't span the `<`/name line break. This region opens on a lone `tagOpen` (only whitespace
-  // after it on its line), then its INNER patterns pick up the name on a following line. It
-  // lives only inside the children (where a lone `tagOpen` reaching EOL can only be a split
-  // tag-open), never at expression-start.
-  result[K('element-multiline')] = {
-    name: `meta.tag.${langName}`,
-    begin: `(${o})(?=\\s*$)`,
-    beginCaptures: { '1': { name: tagBegin } },
-    end: `(?:${closeEnd})`,
-    endCaptures: closeEndCaptures,
-    patterns: [
-      // children region — entered the moment the open tag's `tagClose` has been seen, and
-      // listed FIRST so its zero-width begin wins at that boundary over the open-tag-body's
-      // name match below.
-      childrenRegion(`(?<=${c})`),
-      {
-        begin: `\\s*${nameRe}`,
-        beginCaptures: nameCaptures(1),
-        end: `(${c})|(?=${selfCloseTok})`,
-        endCaptures: { '1': { name: tagEnd } },
-        patterns: [...tagTypeArgsInclude, { include: `#${K('attributes')}` }],
-      },
-    ],
-  };
-
-  // ── <name>-fragment: `<> children </>`, when an element arm is `tagOpen tagClose …` ──
-  if (view.fragment) {
-    result[K('fragment')] = {
-      name: `meta.tag.${langName}`,
-      begin: `(${o})\\s*(${c})`,
-      beginCaptures: { '1': { name: tagBegin }, '2': { name: tagEnd } },
-      end: `(${closeTok})\\s*(${c})`,
-      endCaptures: { '1': { name: tagBegin }, '2': { name: tagEnd } },
-      ...childrenScope ? { contentName: childrenScope } : {},
-      patterns: [{ include: `#${K('children')}` }],
-    };
-  }
-
-  // ── Top-level entries (the disambiguated triggers) ──
-  // Each region's tag-shaped lookahead body (the part after the skip-run, starting at the
-  // tag's `tagOpen`) is shared by the begin (zero-width) and the end (closes when the skip-run
-  // no longer reaches a tag). `commentIncludes` is prepended so a leading block comment skipped
-  // by the lookahead is still scoped before the element takes the tag.
-  const elementBody = `(${o})\\s*${nameRe}${tagFollow}`;
+  // ── Top-level entry (the disambiguated trigger) ──
+  // The tag-shaped lookahead body (the part after the skip-run, starting at the tag's `tagOpen`) is shared by the begin
+  // (zero-width) and the end (closes when the skip-run no longer reaches a tag). `commentIncludes` is prepended so a
+  // leading block comment skipped by the lookahead is still scoped before the element takes the tag.
+  const elementBody = `${o}\\s*(?:${starts})`;
   result[K('element-in-expression')] = {
     begin: exprStartLA(elementBody),
     end: exprEndLA(elementBody),
     patterns: [...commentIncludes, { include: `#${K('element')}` }],
   };
-  if (view.fragment) {
-    const fragmentBody = `(${o})\\s*(${c})`;
-    result[K('fragment-in-expression')] = {
-      begin: exprStartLA(fragmentBody),
-      end: exprEndLA(fragmentBody),
-      patterns: [...commentIncludes, { include: `#${K('fragment')}` }],
-    };
-  }
-
-  // ── <name>-dynamic-element: `<{expr} …>children</{expr}>`, when the tag-name rule has an arm
-  // that is a hole (region-view.ts `dynamicTag`). The open tag's name is the hole (code); the
-  // close tag's hole is matched one brace level deep (a TextMate `end` is one regex) and its
-  // contents re-tokenized as code.
-  if (view.dynamicTag) {
-    const ho = escapeRegex(region.hole.open), hc = escapeRegex(region.hole.close);
-    const hoC = escapeForCharClass(region.hole.open), hcC = escapeForCharClass(region.hole.close);
-    const closeHole = `(${ho})([^${hoC}${hcC}]*)(${hc})`;
-    result[K('dynamic-element')] = {
-      name: `meta.tag.${langName}`,
-      begin: `(?=(${o})\\s*${ho})`,
-      end: `(${selfCloseTok})|(${closeTok})\\s*(?:${closeHole})?\\s*(${c})`,
-      endCaptures: {
-        '1': { name: tagEnd }, '2': { name: tagBegin },
-        '3': { name: embeddedBegin }, '4': { patterns: [{ include: '$self' }] }, '5': { name: embeddedEnd },
-        '6': { name: tagEnd },
-      },
-      patterns: [
-        {
-          begin: `(${o})\\s*(?=${ho})`,
-          beginCaptures: { '1': { name: tagBegin } },
-          end: tagEndAhead,
-          patterns: [{ include: `#${K('expression')}` }, { include: `#${K('attributes')}` }],
-        },
-        childrenRegion(`(${c})`, { '1': { name: tagEnd } }),
-      ],
-    };
-    const dynamicBody = `(${o})\\s*${ho}`;
-    result[K('dynamic-element-in-expression')] = {
-      begin: exprStartLA(dynamicBody),
-      end: exprEndLA(dynamicBody),
-      patterns: [...commentIncludes, { include: `#${K('dynamic-element')}` }],
-    };
-    (result[K('children')].patterns as { include: string }[]).splice(1, 0, { include: `#${K('dynamic-element')}` });
-  }
 
   // ── <name>-raw-element: an element whose tag name a `rawText` declaration lists. Its open tag
   // ends with `tagClose`, then the body up to the close tag `tagOpen closeMarker name` is ONE
@@ -1065,18 +978,11 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
       const nameScope = scopeOfName(tag);
       const key = K(`raw-element-${tag}`);
       const unless = decl.unlessBodyStarts !== undefined ? `(?!${tokenPatternToRegex(decl.unlessBodyStarts)})` : '';
-      result[key] = {
-        name: `meta.tag.${langName}`,
-        begin: `(?=(${o})\\s*(${tagRe})${tagFollow})`,
-        end: `(${selfCloseTok})|(${closeTok})\\s*(${tagRe})\\s*(${c})`,
-        endCaptures: { '1': { name: tagEnd }, '2': { name: tagBegin }, '3': { name: nameScope }, '4': { name: tagEnd } },
-        patterns: [
-          {
-            begin: `(${o})\\s*(${tagRe})`,
-            beginCaptures: { '1': { name: tagBegin }, '2': { name: nameScope } },
-            end: tagEndAhead,
-            patterns: [{ include: `#${K('attributes')}` }],
-          },
+      const rawName = `(${tagRe})`, rawCaptures = { '1': { name: nameScope } };
+      result[key] = elementRegion(`\\s*${tagRe}${tagFollow}`,
+        [{ begin: rawName, beginCaptures: rawCaptures, end: tagStop, patterns: [{ include: `#${K('attributes')}` }] }],
+        [closeNameOf(rawName, rawCaptures)],
+        [
           {
             begin: `(${c})${unless}`,
             beginCaptures: { '1': { name: tagEnd } },
@@ -1084,9 +990,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
             contentName: embedScope ?? (tok?.scope ? `${tok.scope}.${langName}` : undefined),
             patterns: embedScope ? [{ include: embedScope }] : [],
           },
-          ...unless ? [childrenRegion(`(${c})`, { '1': { name: tagEnd } })] : [],
-        ],
-      };
+          ...unless ? [childrenRegion(`(${c})`)] : [],
+        ]);
       rawKeys.push(key);
     }
   }
@@ -3185,13 +3090,9 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     // The disambiguated, expression-position triggers go at the very top (before
     // #generic-call / #comparison): a `<` at expression-start with a tag-shaped
     // lookahead is an element, never a comparison/generic (those follow a value operand).
-    // An element before a dynamic one before a fragment (their ranks in section 7).
-    for (const [k, rank] of [['element-in-expression', -5.5], ['dynamic-element-in-expression', -5.4], ['fragment-in-expression', -5]] as const) {
-      const key = `${view.name}-${k}`;
-      if (!elPatterns[key]) continue;
-      topPatterns.push({ include: `#${key}` });
-      elementTriggerKeys.set(key, rank);
-    }
+    const key = `${view.name}-element-in-expression`;
+    topPatterns.push({ include: `#${key}` });
+    elementTriggerKeys.set(key, -5.5);
   }
 
   // ── 1b. Detect regex literal disambiguation ──

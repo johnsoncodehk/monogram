@@ -521,7 +521,10 @@ Differences from the interpreter, none visible in the token stream:
   Monarch `nextEmbedded` at the open tag's end and `@pop` at the close tag.
 - What a tag holds after its name: the items of the attribute rule in its order (sigils, name tokens,
   assigns, keywords, bracket groups, code and element values), read once by `attributePlan`
-  (`src/editor/region-view.ts`).
+  (`src/editor/region-view.ts`). Known limits, each to be taken up when a real dialect needs it: TextMate follows a
+  value without delimiters as far as a member path (`b=p.q`), not through an operator or a call (`b=f(x)`); an
+  attribute whose name is also a keyword of the rule (`as`) is drawn as the keyword where the keyword may stand;
+  and a block written as holes (`{#if}…{:else}…{/if}`) did not parse in a trial dialect, cause not looked into.
 - Directives in children: keyword patterns inside the children, from the same opener literals
   (keyword + required next literal), and continuation keywords after a body.
 - `textTokens`: the children's patterns include the text tokens before the text pattern, and the

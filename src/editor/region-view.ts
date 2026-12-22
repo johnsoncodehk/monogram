@@ -50,6 +50,8 @@ export interface RegionView {
   fragment: boolean;
   /** The tag-name rule has an arm that is a hole (`<{expr}>…</{expr}>`): a dynamic tag. */
   dynamicTag: boolean;
+  /** An arm has attributes after its close tag's name (`</a b="c">`). */
+  closeAttrs: boolean;
   /** The rule inside a tag's type-argument list `tagOpen Name tagOpen sep(T) tagClose` (TSX), or null. */
   typeArgRule: string | null;
   /** Tokens lexed only in the region (text, close tag, self-close, tag tokens, raw-text bodies). */
@@ -219,6 +221,7 @@ export function regionView(grammar: Grammar): RegionView | null {
     selfCloseText: text(region.selfClose),
     entry: tagOpenOnlyOpensTags(grammar, region) ? 'always' : 'operand',
     arms, tagName, attr, attrRule, attrAssign, fragment, dynamicTag, typeArgRule,
+    closeAttrs: attrRule !== null && arms.some((a) => { const at = a.findIndex((e) => e.type === 'ref' && e.name === region.closeTag); return at >= 0 && a.slice(at).some((e) => e.type === 'ref' && e.name === attrRule); }),
     ownTokens: new Set([region.text, region.closeTag, region.selfClose, ...region.tagTokens ?? [], ...(region.rawText ?? []).map((r) => r.token)].filter((x): x is string => x !== undefined)),
     tagTokens,
     highlight: region.highlight ?? {},
