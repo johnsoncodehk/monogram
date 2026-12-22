@@ -98,6 +98,7 @@ const validTsx: string[] = [
   // `<Name>` before a `(`: an element or a type-parameter list, as the parser reads it, whichever the lexer guessed
   `const a = <li>(1): one</li>;`,
   `const a = [<li>(a: b), c</li>, <li>(a) =&gt; b</li>];`,
+  `const a = <li>/* text */ (a: b), c</li>;`,
   `const a = c ? (d) : <li>(e)</li>;`,
   `interface I { <T>(x: T); <U>(x); }`,
   `type F = <T>() => <U>(x: U) => T;`,

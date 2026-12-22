@@ -166,11 +166,15 @@ export function retag(sig: lid, open: lid): bool {
   if (pos < toks.length && toks[pos].lid === sig) retagAt(open);
   return true;
 }
+/* The tag's tokens are the same in both readings, so the position stays the one after it: the text token
+   there may begin before the bracket did, at a comment that is text in an element. */
 // @rare @method
 export function retagAt(open: lid): void {
   if (pos < 3 || toks[pos - 3].lid !== open) return;
   if (lgSig(toks[pos - 1].end) === 3) return;
+  let at: idx = pos;
   demandAt(toks[pos - 3].off, 1);
+  pos = at;
 }
 
 /* The stream re-lexed around offset o in the log's forms, every index the parse keeps mapped:

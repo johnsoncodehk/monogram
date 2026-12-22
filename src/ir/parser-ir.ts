@@ -2044,6 +2044,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const derivesEmpty = !!entryDecl && entryDerivesEmpty(a.nullableRules, entryDecl.name);
   if (derivesEmpty && (a.prattRules.has(entryDecl!.name) || a.leftRecSet.has(entryDecl!.name))) throw new Error(`portable: an entry rule that matches the empty input and is a Pratt or left-recursive rule (${entryDecl!.name}) is not supported`);
   const entryEmpty = derivesEmpty && entryDecl!.body.type === 'alt' && entryDecl!.body.items.length > 1;
+  let retags = 0;
   const rules: RuleIR[] = grammar.rules.map((r) => {
     // Pratt rules AND left-recursive non-Pratt rules (e.g. NewTarget, TS Type) both parse as
     // atom-then-continuation: buildPratt detects `startsSelf` and splits accordingly, so routing
@@ -2058,10 +2059,15 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const items = r.body.type === 'alt' ? r.body.items : [r.body];
     const altNames = items.map((e) => names!.armOf.get(e)!.name);
     const alts = items.map((e) => (markupArm !== null && e === markupArm.arm ? markupArmSteps(markupArm, stepOf, named) : altSteps(e)));
-    // (an element arm with children: its closeTag after the start tag's tagClose)
+    // (an element arm with children: after the start tag's tagClose, which a markup container's arm holds in its `mk` step)
     if (typeLists.size > 0) for (const [i, alt] of alts.entries()) {
-      const el = grammar.elements!, k = alt.findIndex((x) => x.t === 'lit' && x.value === el.tagClose), first = alt[0]!;
-      if (first.t === 'lit' && first.value === el.tagOpen && k > 1 && alt.slice(k).some((x) => x.t === 'tok' && x.name === el.closeTag)) alts[i] = [...alt.slice(0, k + 1), { t: 'retag', open: el.tagOpen, sig: el.typeParameters!.signature!.open }, ...alt.slice(k + 1)];
+      const el = grammar.elements!, first = alt[0]!, mk = alt.findIndex((x) => x.t === 'mk'), at = mk < 0 ? alt : (alt[mk] as Extract<Step, { t: 'mk' }>).steps;
+      if (first.t !== 'lit' || first.value !== el.tagOpen || !at.some((x) => x.t === 'tok' && x.name === el.closeTag)) continue;
+      const k = at.findIndex((x) => x.t === 'lit' && x.value === el.tagClose);
+      if (k < 0) throw new Error(`elements.typeParameters.signature: the start tag of an element with children (rule ${r.name}) has no ${el.tagClose} to demand its text after`);
+      const steps: Step[] = [...at.slice(0, k + 1), { t: 'retag', open: el.tagOpen, sig: el.typeParameters!.signature!.open }, ...at.slice(k + 1)];
+      retags++;
+      alts[i] = mk < 0 ? steps : alt.map((x, n) => (n === mk ? { ...x, steps } as Step : x));
     }
     if (typeLists.has(r.name)) for (const alt of alts) alt.push({ t: 'recode', text: grammar.elements!.text!, open: grammar.elements!.tagOpen, close: grammar.elements!.tagClose });
     // A single alternative is no candidate (ruleShell SINGLE): it has no guard to take tests over.
@@ -2070,6 +2076,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const emptyAlt = entryEmpty && r === entryDecl ? items.findIndex((e) => a.exprNullable(e)) : -1;
     return { kind: 'rd', name: r.name, alts, altNames, altFirst: [], predictive: false, altGuard: items.length > 1 ? altGuards.map((g, i) => leadOf(g, alts[i]!)) : altGuards, altDispatch: NO_DISPATCH, clean: false, ...(emptyAlt >= 0 ? { emptyAlt } : {}) };
   });
+  if (typeLists.size > 0 && retags === 0) throw new Error('elements.typeParameters.signature: no rule reads an element with children, so none demands its text');
   // Regex-vs-division context (only if the grammar declares a regex token + config).
   let regexCtx: RegexCtx | null = null;
   const rxTok = grammar.tokens.find((t) => t.flags.includes('regex'));

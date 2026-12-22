@@ -43,7 +43,7 @@ Two candidates of one list match the same input to the same end; the one declare
 | list | wins (declared first) | loses | one token | observed | witness | action |
 |:--|:--|:--|:--|--:|:--|:--|
 | Decl | declare (#9) | declared (#12) |  | 11 | tsc-oracle/lib/lib.es5.d.ts:33: `declare function eval(x: string): any;` | reorder, or guard `declare`: the tie of declare and declared is resolved only by declaration order (declare wins) |
-| Type NUD | ident (#0) | this_ (#25) | `this` | 181 | tsc-oracle/lib/typescript.d.ts:9338: `this;` | reorder, or guard `ident`: the tie of ident and this_ on `this` is resolved only by declaration order (ident wins) |
+| Type NUD | ident (#0) | this_ (#25) | `this` | 189 | tsc-oracle/lib/typescript.d.ts:9338: `this;` | reorder, or guard `ident`: the tie of ident and this_ on `this` is resolved only by declaration order (ident wins) |
 
 ### Alternatives no token reaches
 
