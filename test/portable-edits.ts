@@ -897,7 +897,7 @@ const GOAL_EDIT_SESSIONS: { goal: string; name: string; init: string; batches: E
   { goal: 'commonjs', name: 'export typed into a commonjs script', init: 'return;\nb;\n', batches: [[[8, 8, 'export {};']]] },
   { goal: 'module', name: 'a module edited three times', init: 'a;\n', batches: [[[3, 3, 'return;']], [[3, 10, '']], [[3, 3, 'var await;']]] },
 ];
-for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
+for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || c.grammar in FRAME_EDIT_DOCS || c.grammar in EDIT_SCENARIOS))) {
   const slash = slashFormsOf(grammar) !== null;
   // The strict lex accepts the text and the total lex adds nothing to it (the tail of a hole open at the end).
   const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };

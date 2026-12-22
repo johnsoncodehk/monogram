@@ -899,6 +899,10 @@
       [
         "(?:constructor)(?![\\w$])(?=\\s*(?:[!%&)*+,\\-.:;=>?@\\[\\]\\^{|}]|/(?![*/])))",
         "identifier"
+      ],
+      [
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|let|const|var|enum)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "identifier"
       ]
     ],
     "typeEntry": [

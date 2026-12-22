@@ -1249,6 +1249,9 @@
       },
       "patterns": [
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1290,6 +1293,9 @@
       },
       "end": "(?=[,}\\])])",
       "patterns": [
+        {
+          "include": "#arrow-function-params-below"
+        },
         {
           "include": "#arrow-function-params"
         },
@@ -1418,6 +1424,9 @@
           "include": "#param-bind-array"
         },
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1470,6 +1479,9 @@
         }
       },
       "patterns": [
+        {
+          "include": "#member-initializer"
+        },
         {
           "include": "#declaration-body"
         },
@@ -1594,6 +1606,47 @@
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"
+        }
+      ]
+    },
+    "member-initializer": {
+      "begin": "(?<![=!<>+\\-*/%&|^~])(=)(?![=>])",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.assignment.js.jsx"
+        }
+      },
+      "end": "(?=[;,}])|^(?=\\s*(?!>>>=|!==|&&=|\\*\\*=|<<=|===|>>=|>>>(?![=])|\\?\\?=|\\|\\|=|!=(?![=])|%=|&&(?![=])|&=|\\*\\*(?![=])|\\*=|\\+=|-=|/=|<<(?![=])|<=|==(?![=])|>=|>>(?![=>])|\\?\\.|\\?\\?(?![=])|\\^=|\\|=|\\|\\|(?![=])|%(?![=])|&(?![=&])|\\(|\\*(?![=*])|\\+(?![=+])|,|-(?![=\\-])|\\.(?![.])|/(?![=])|:|<(?![<=])|=(?![>=])|>(?![>=])|\\?(?![.?])|\\[|\\^(?![=])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "begin": "(?<=[%&*+,\\-.=?\\^|]|=>)(?<!\\+\\+|--)(?=\\s*(?:$|#!|//|/\\*))",
+          "end": "(?!#!|//|/\\*)(?=\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-ayuq"
+            }
+          ]
+        },
+        {
+          "include": "#code-block"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
@@ -1848,18 +1901,12 @@
           "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
           "patterns": [
             {
-              "include": "#shebang"
-            },
-            {
-              "include": "#jsdoc"
-            },
-            {
-              "include": "#directives-to-linecomment"
-            },
-            {
-              "include": "#blockcomment"
+              "include": "#shebang-list-ayuq"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -1975,7 +2022,7 @@
     "keyword-as-name": {
       "patterns": [
         {
-          "match": "(\\b(true|false|null|this)\\b(?=\\s*[@]))|(\\b(super)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^{|}]|/(?![*/]))))|(\\b(typeof|void|delete|await|instanceof|in|throw|of|case)\\b(?=\\s*(?:[%&)*,:;=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(new)\\b(?=\\s*[!%&)*+,\\-:;<=>?@\\]\\^|}]))|(\\b(target|meta|source|from|as)\\b(?=\\s*\\())|(\\b(target|meta|source|from|as)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(class|try|finally)\\b(?=\\s*\\())|(\\b(class|try|finally)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(extends)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789]))))|(\\b(async)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(import)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(defer)\\b(?=\\s*\\())|(\\b(defer)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(function)\\b(?=\\s*(?:[!%&)+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(get|set|accessor)\\b(?=\\s*\\())|(\\b(get|set|accessor)\\b(?=\\s*(?:[!%&()*+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(var|let|const|using)\\b(?=\\s*\\())|(\\b(var|let|const|using)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\]\\^|}]|/(?![*/]))))|(\\b(if|for|while|switch|constructor)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(else|do)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(return)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(break|continue|debugger)\\b(?=\\s*\\())|(\\b(break|continue|debugger)\\b(?=\\s*(?:[!%&()*+,\\-.:<=>?@\\[\\]\\^{|]|/(?![*/]))))|(\\b(catch|with)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(default)\\b(?=\\s*(?:[%&*;=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(export)\\b(?=\\s*\\())|(\\b(export)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?\\[\\]\\^|}]|/(?![*/]))))|(\\b(static)\\b(?=\\s*\\())|(\\b(static)\\b(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/]))))",
+          "match": "(\\b(true|false|null|this)\\b(?=\\s*[@]))|(\\b(super)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^{|}]|/(?![*/]))))|(\\b(typeof|void|delete|await|instanceof|in|throw|of|case)\\b(?=\\s*(?:[%&)*,:;=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(new)\\b(?=\\s*[!%&)*+,\\-:;<=>?@\\]\\^|}]))|(\\b(target|meta|source|from|as)\\b(?=\\s*\\())|(\\b(target|meta|source|from|as)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(class|try|finally)\\b(?=\\s*\\())|(\\b(class|try|finally)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(extends)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789]))))|(\\b(async)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(import)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(defer)\\b(?=\\s*\\())|(\\b(defer)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(function)\\b(?=\\s*(?:[!%&)+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(get|set|accessor)\\b(?=\\s*\\())|(\\b(get|set|accessor)\\b(?=\\s*(?:[!%&()*+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(var|let|const|using)\\b(?=\\s*\\())|(\\b(var|let|const|using)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\]\\^|}]|/(?![*/]))))|(\\b(if|for|while|switch|constructor)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(else|do)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(return)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(break|continue|debugger)\\b(?=\\s*\\())|(\\b(break|continue|debugger)\\b(?=\\s*(?:[!%&()*+,\\-.:<=>?@\\[\\]\\^{|]|/(?![*/]))))|(\\b(catch|with)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(default)\\b(?=\\s*(?:[%&*;=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(export)\\b(?=\\s*\\())|(\\b(export)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?\\[\\]\\^|}]|/(?![*/]))))|(\\b(static)\\b(?=\\s*\\())|(\\b(static)\\b(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(default)\\b(?=\\s*:)(?:(?<=,default|\\{default|,\\sdefault|\\{\\sdefault)(?<!\\)\\{default|\\) \\{default|\\)\\{\\sdefault|\\) \\{\\sdefault)|(?<!\\Sdefault)(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
           "captures": {
             "1": {
               "name": "variable.other.readwrite.js.jsx"
@@ -2063,6 +2110,9 @@
             },
             "57": {
               "name": "variable.other.readwrite.js.jsx"
+            },
+            "59": {
+              "name": "variable.other.readwrite.js.jsx"
             }
           }
         }
@@ -2114,6 +2164,9 @@
               "include": "#parameter-list"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -2640,6 +2693,22 @@
         },
         {
           "include": "#jsx-element"
+        }
+      ]
+    },
+    "shebang-list-ayuq": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
         }
       ]
     },

@@ -362,8 +362,8 @@ export function blockCommentMatchers(grammar: Grammar): { open: string; pattern:
  * Find keywords that are directly followed by a @type rule ref.
  * E.g., 'extends' Type  →  the identifier after 'extends' is a type name.
  *
- * Excludes storage-modifier keywords (readonly etc.) which have dual
- * usage as modifiers in non-type contexts.
+ * Excludes the words with a second use, where no type follows: storage-modifier keywords (`readonly x`)
+ * and operators of an expression (`k in o`).
  */
 export function findTypeKeywordPatterns(
   grammar: Grammar,
@@ -407,14 +407,10 @@ export function findTypeKeywordPatterns(
     walk(rule.body);
   }
 
-  // Exclude dual-use keywords that shouldn't trigger type scope
-  return keywords.filter(k => {
-    const scope = getScope(grammar.scopeOverrides,k);
-    if (!scope) return true;
-    if (scope.startsWith('storage.modifier')) return false;
-    if (scope.startsWith('keyword.control')) return false;
-    return true;
-  });
+  // A word that elsewhere stands right before an expression (`k in o`, beside `[K in T]`) tells no type.
+  const g = armGraph(grammar), expressions = operatorRules(grammar);
+  const beforeExpression = new Set(findWindows(g, [isKeywordItem, (e) => e.type === 'ref' && expressions.has(e.name)]).map(([k]) => wordAt(g, k)));
+  return keywords.filter(k => !beforeExpression.has(k) && !getScope(grammar.scopeOverrides, k)?.startsWith('storage.modifier'));
 }
 
 // ── Contextual operator keyword detection ──
@@ -473,27 +469,45 @@ export function collectReservedWords(grammar: Grammar): Set<string> {
   return reserved;
 }
 
+/** The expression rule and the operator rules it begins with: the rules whose reference is an operand. */
+function operatorRules(grammar: Grammar): Set<string> {
+  if (!grammar.expressionRule) return new Set();
+  const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  return new Set([grammar.expressionRule, ...leftCornerPrattRules(grammar.expressionRule, byName, analyzeGrammar(grammar).prattRules)]);
+}
+
 /**
- * Find "contextual operator keywords": keyword.operator.expression-class words
- * that are NOT always-reserved (per collectReservedWords) and therefore double
- * as ordinary identifiers (`const as = 1`, `as()`, `as.x`). These are keywords
- * only in operator position — preceded by a value and/or followed by an operand
- * (`x as T`, `keyof T`, `p is T`, `infer U`, `x satisfies T`). The flat global
- * keyword match would otherwise mis-scope every identifier use as a keyword.
+ * Find "contextual operator keywords": operators the grammar does not reserve (collectReservedWords),
+ * which are therefore ordinary identifiers elsewhere (`const is = 1`, `keyof()`, `infer.x`). These are
+ * keywords only in operator position (`keyof T`, `p is T`, `infer U`, `x satisfies T`): the flat
+ * keyword match would mis-scope every identifier use, so the caller scopes them by the operand ahead.
  *
- * Returns the words; the caller scopes them positionally (operand lookahead).
- * Reserved operator words (`typeof`, `new`, `void`, `delete`, `instanceof`) are
- * NOT returned — they can never be identifiers, so the flat match is correct.
+ * Read from the rules: an arm of a type or an expression rule holds the word right before an operand (a
+ * type, an expression, or in a type a name: `infer U`). A word that also stands before a name outside
+ * those rules is a modifier (`readonly x`), no operator. Reserved operator words (`typeof`, `new`) are
+ * not returned: they can never be identifiers, so the flat match is correct.
  */
 export function findContextualOperatorKeywords(grammar: Grammar): Set<string> {
-  const reserved = collectReservedWords(grammar);
-  const result = new Set<string>();
-  for (const [kw, scopes] of grammar.scopeOverrides) {
-    if (!isKeywordLiteral(kw)) continue;
-    if (reserved.has(kw)) continue;
-    if (scopes.some(s => s.startsWith('keyword.operator.expression'))) result.add(kw);
-  }
-  return result;
+  const g = armGraph(grammar), { typeRuleNames, identToken } = highlightFacts(grammar);
+  const reserved = collectReservedWords(grammar), expressions = operatorRules(grammar);
+  const operators = new Set<string>(), modifiers = new Set<string>();
+  const zeroWidth = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'not';
+  g.node.forEach((e, k) => {
+    if (!isKeywordItem(e) || reserved.has(e.value)) return;
+    const rule = grammar.rules[g.ruleIndex[g.root[k]]].name, inType = typeRuleNames.has(rule);
+    const before = (ref: (name: string) => boolean) => reachesThrough(g, k, zeroWidth, (x) => x.type === 'ref' && ref(x.name));
+    const beforeName = before(n => n === identToken?.name);
+    if (!inType && !expressions.has(rule)) { if (beforeName) modifiers.add(e.value); return; }
+    if (before(n => typeRuleNames.has(n) || expressions.has(n)) || (inType && beforeName)) operators.add(e.value);
+  });
+  return new Set([...operators].filter(w => !modifiers.has(w)));
+}
+
+/** The words the grammar does not reserve that stand between what a loop binds and the expression it
+ *  loops over (`for (const x of xs)`: `of`): a keyword only there, a name elsewhere. */
+export function loopConnectorKeywords(grammar: Grammar): Set<string> {
+  const { varDeclarationKeywords, reservedWords, lexedByToken } = highlightFacts(grammar);
+  return new Set([...varDeclarationKeywords].flatMap(w => bindingFollowWords(grammar, w)).filter(w => !reservedWords.has(w) && !lexedByToken(w)));
 }
 
 /**
@@ -1643,8 +1657,8 @@ function leftCornerPrattRules(rule: string, byName: Map<string, RuleExpr>, pratt
  *  literals of the expression rule and of the Pratt rules it begins with (its operator rule: to catch
  *  infix operators like `as`/`in`/`instanceof` that FIRST skips; the expression rule may be a comma
  *  list of that operator rule, whose own literals are only the comma), plus the keywords the grammar
- *  SCOPES as expression-level operators / constants / globals (`typeof`/`void`/`delete` are
- *  precedence-driven, not rule literals — only their scopes show it). */
+ *  SCOPES as expression-level constants / globals and its operators: the words of the precedence table
+ *  (`typeof` / `void` / `delete`: no literals of a rule) and those that double as names. */
 export function expressionKeywords(grammar: Grammar): Set<string> {
   const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
   const kw = new Set<string>();
@@ -1656,10 +1670,13 @@ export function expressionKeywords(grammar: Grammar): Set<string> {
     }
     for (const l of firstLiterals(body, byName)) if (isExprKeyword(l)) kw.add(l);
   }
-  const exprScopePrefixes = ['keyword.operator', 'constant.language', 'variable.language', 'support.', 'storage.type.function', 'storage.type.class'];
+  const exprScopePrefixes = ['constant.language', 'variable.language', 'support.', 'storage.type.function', 'storage.type.class'];
   for (const [lit, scopes] of grammar.scopeOverrides) {
     if (isExprKeyword(lit) && scopes.some(s => exprScopePrefixes.some(p => s.startsWith(p)))) kw.add(lit);
   }
+  // (Owed: `await`, scoped keyword.control, is one too; `{{ await x }}` draws it as a name.)
+  for (const l of grammar.precs) for (const o of l.operators) if (isExprKeyword(o.value) && getScope(grammar.scopeOverrides, o.value)?.startsWith('keyword.operator')) kw.add(o.value);
+  for (const w of highlightFacts(grammar).contextualOperatorKeywords) kw.add(w);
   return kw;
 }
 
@@ -1794,15 +1811,17 @@ export function typeContextKeywords(grammar: Grammar): Set<string> {
   return typeContextKeywords;
 }
 
-/** The scope-mapped keywords (storage.type / keyword.control / storage.modifier) that are not
- *  type-context keywords: the words that may start a statement. */
+/** The scope-mapped keywords (storage.type / keyword.control / storage.modifier) a statement may begin
+ *  with that are not type-context keywords. */
 export function statementStartKeywords(grammar: Grammar): Set<string> {
   const { scopeOverrides } = grammar;
   const typeContextKeywords = highlightFacts(grammar).typeContextKeywords;
   const stmtStartKeywords = new Set<string>();
+  const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const first = firstLiterals(byName.get(findEntryRule(grammar)!)!, byName);
   for (const [kw, scopes] of scopeOverrides) {
     if (!isKeywordLiteral(kw)) continue;
-    if (typeContextKeywords.has(kw)) continue;
+    if (typeContextKeywords.has(kw) || !first.has(kw)) continue;
     if (scopes.some(s =>
       s.startsWith('storage.type') ||
       s.startsWith('keyword.control') ||
@@ -1984,14 +2003,16 @@ export function bindingFollowWords(grammar: Grammar, introducer: string): string
   return [...new Set(findWindows(g, [isLit(introducer), isRefItem, isKeywordItem, (e) => e.type === 'ref' && !typeRuleNames.has(e.name)]).map(([, , k]) => (g.node[k] as { value: string }).value))].sort();
 }
 
-/** The type operators between a parameter's name and a type (`x is T`): operator keywords before a type
- *  that some arm holds right after the identifier token. The name before one is a value's, no type's. */
+/** The type operators between a parameter's name and a type (`x is T`): keywords before a type that some
+ *  arm holds right after the identifier token, and none right after a type (`T extends U`). The name
+ *  before one is a value's, no type's. */
 export function typePredicateKeywords(grammar: Grammar): string[] {
   const g = armGraph(grammar);
   const { identToken, typeKeywords, typeRuleNames } = highlightFacts(grammar);
   const zeroWidth = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'not';
   const names = findWindows(g, [(e) => e.type === 'ref' && e.name === identToken?.name]);
-  return typeKeywords.filter(kw => getScope(grammar.scopeOverrides, kw)?.startsWith('keyword.operator')
+  const afterType = (kw: string) => findWindows(g, [(e) => e.type === 'ref' && typeRuleNames.has(e.name)]).some(([p]) => reachesThrough(g, p, zeroWidth, isLit(kw)));
+  return typeKeywords.filter(kw => !afterType(kw)
     && names.some(([p]) => reachable(g, p, zeroWidth, isLit(kw)).some(k => reachesThrough(g, k, zeroWidth, (e) => e.type === 'ref' && typeRuleNames.has(e.name)))));
 }
 
@@ -2053,6 +2074,7 @@ export function typeValueOperands(grammar: Grammar): { word: string; notBefore: 
   }));
 }
 
+const wordAt = (g: ArmGraph, p: number): string => (g.node[p] as { value: string }).value;
 const isKeywordItem = (e: RuleExpr): e is { type: 'literal'; value: string } => e.type === 'literal' && isKeywordLiteral(e.value);
 const ruleRoots = (g: ArmGraph) => (r: number) => g.rootKind[r] === 'rule';
 const rootOfRule = (g: ArmGraph, grammar: Grammar, name: string): number => {
@@ -2467,6 +2489,72 @@ export function typeBody(grammar: Grammar): TypeBody | null {
   return { continuers: longestFirstOf(cont), unguarded: longestFirstOf([...unguarded].filter(l => cont.has(l))), starts: longestFirstOf(starts), valueAfter: [...valueAfter].sort() };
 }
 
+/** A keyword that a `:` follows both where it is the keyword (`default:` of a switch) and where it is
+ *  a key (`{ default: 1 }`), told apart by what its own line shows:
+ *  - `inList`, what stands before a key: the separator or the opening bracket of a list of keyed
+ *    elements. No clause can stand after either, but for a bracket that opens the body the keyword
+ *    stands in: `inBody` (`) {` of `switch (x) {`).
+ *  - `ahead`, what follows a key that begins its line, where nothing before it tells: its value and the
+ *    separator end the line, or the value begins with a literal, or with an object whose first key is
+ *    there. A statement can be written so and does nothing. An object opened at the end of the line
+ *    (`default: {`) may be a block, so there the word stays the keyword.
+ *  All but `words` are patterns for Oniguruma and for JavaScript, those before the word of a fixed length each. */
+export interface ClauseKeys { words: string[]; colon: string; inList: string[]; inBody: string[]; ahead: string }
+export function clauseKeys(grammar: Grammar): ClauseKeys | null {
+  const { identToken, expressionKeywords, reservedWords } = highlightFacts(grammar);
+  if (!identToken) return null;
+  const g = armGraph(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const preds: number[][] = g.node.map(() => []);
+  g.follow.forEach((ns, q) => { for (const n of ns) preds[n].push(q); });
+  const holds = (e: RuleExpr, name: string): boolean => e.type === 'ref' ? e.name === name : e.type === 'alt' || e.type === 'seq' ? e.items.some(x => holds(x, name)) : (e.type === 'group' || e.type === 'quantifier') && holds(e.body, name);
+  const isName = (e: RuleExpr) => e.type === 'ref' && (e.name === identToken.name || (byName.has(e.name) && holds(byName.get(e.name)!, identToken.name)));
+  const isValue = (e: RuleExpr) => e.type === 'ref' && analyzeGrammar(grammar).prattRules.has(e.name);
+  // the lists in braces whose elements are `name colon expression`, by colon
+  const lists = findWindows(g, [isLit('{'), e => e.type === 'sep']).map(([, s]) => g.node[s] as RuleExpr & { type: 'sep' });
+  const keyed = (colon: string) => lists.filter(l => l.element.type === 'ref' && findWindows(g, [isName, isLit(colon), isValue], r => g.rootKind[r] === 'rule' && grammar.rules[g.ruleIndex[r]].name === (l.element as { name: string }).name, true).length);
+  const words = new Set<string>(), separators = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
+  for (const [w, c] of findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), e => e.type === 'literal' && !isKeywordLiteral(e.value)])) {
+    const colon = (g.node[c] as { value: string }).value, root = g.root[w];
+    if (g.rootKind[root] !== 'rule' || !g.first[root].includes(w)) continue;
+    // the brackets of the bodies the clause stands in
+    const rule = grammar.rules[g.ruleIndex[root]].name;
+    const opened = g.node.flatMap((e, p) => e.type === 'ref' && e.name === rule ? openedBefore(p) : []);
+    const found = opened.length ? keyed(colon) : [];
+    if (!found.length) continue;
+    words.add((g.node[w] as { value: string }).value); colons.add(colon);
+    for (const l of found) separators.add(l.delimiter);
+    for (const o of opened) for (const q of preds[o]) { const x = g.node[q]; if (x.type === 'literal') bodies.add(x.value); }
+  }
+  if (!words.size) return null;
+  const any = (xs: Iterable<string>) => [...xs].map(escapeRegex).join('|'), one = (xs: Set<string>) => xs.size > 1 ? `(?:${any(xs)})` : any(xs);
+  const c = one(colons), sep = one(separators);
+  const quotes = grammar.tokens.filter(t => t.string || t.template).flatMap(t => t.template ? [t.template.open] : tokenPatternStringDelimiters(t));
+  const constants = [...grammar.scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x.startsWith('constant.language'))).map(([k]) => k);
+  const spaced = (before: string[]) => [...before, ...before.map(b => `${b}\\s`)];
+  // the reserved words no value begins with, in the order of `scopes`
+  const statement = [...grammar.scopeOverrides.keys()].filter(k => reservedWords.has(k) && !expressionKeywords.has(k));
+  const wholeWord = (ks: string[]) => ks.length ? [`(?:${ks.join('|')})\\b`] : [];
+  const literal = [...[...new Set(quotes)].map(escapeRegex), '-?[0-9]', ...wholeWord(constants), `\\{\\s*\\w+\\s*${c}`];
+  const noValue = [...wholeWord(statement), ...commentOpeners(grammar).map(escapeRegex)];
+  return {
+    words: [...words],
+    colon: c,
+    inList: spaced([...[...separators].map(escapeRegex), '\\{']),
+    inBody: spaced([...bodies].map(escapeRegex).flatMap(b => [`${b}\\{`, `${b} \\{`])),
+    ahead: `(?=\\s*${c}(?:\\s*(?:${literal.join('|')})|${noValue.length ? `(?!\\s*(?:${noValue.join('|')}))` : ''}.*${sep}\\s*(?:${['$', ...commentOpeners(grammar).map(escapeRegex)].join('|')})))`,
+  };
+  function openedBefore(from: number): number[] {
+    const out: number[] = [], seen = new Set<number>(), stack = [from];
+    while (stack.length) for (const q of preds[stack.pop()!]) {
+      if (seen.has(q)) continue;
+      seen.add(q);
+      const e = g.node[q];
+      if (e.type !== 'literal') stack.push(q); else if (e.value === '{') out.push(q);
+    }
+    return out;
+  }
+}
+
 /** The type positions of a grammar, and the keywords that open one (see TypeContext). */
 export interface TypeContexts {
   sites: TypeContext[];
@@ -2733,11 +2821,46 @@ export function typeLines(grammar: Grammar): TypeLines | null {
     }
   });
   for (const c of sites) if (c.opener && !OPEN_CLOSE[c.opener] && due.get(c.opener) !== false) due.set(c.opener, true);
-  const first = firstLiterals(byName.get(findEntryRule(grammar)!)!, byName);
   return {
     continuers: longestFirstOf(continuers),
     operandDue: longestFirstOf([...due].filter(([, d]) => d).map(([l]) => l)),
-    statementWords: longestFirstOf([...statementStartKeywords].filter(w => first.has(w))),
+    statementWords: longestFirstOf(statementStartKeywords),
+  };
+}
+
+// ── Values and line breaks ──
+
+/** What a line break in an expression means where no `;` need end it (a class field's value). */
+export interface ValueLines {
+  /** The symbols a COMPLETE expression goes on with on the next line (`.`, `(`, `?`, `+`): a line that
+   *  begins with anything else begins something new. A word (`instanceof`) is none: a member may have it
+   *  as its name. */
+  continuers: string[];
+  /** The symbols after which an expression is still due, so that a line break after one says nothing. Left
+   *  out is what may be the end of something as well: `>` (type arguments), `/` (a regex), `!`. */
+  operandDue: string[];
+}
+/** valueLines: see ValueLines. Null for a grammar without operators. */
+export function valueLines(grammar: Grammar): ValueLines | null {
+  const { prattRules } = analyzeGrammar(grammar);
+  if (!prattRules.size) return null;
+  const g = armGraph(grammar), infix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'infix').map(o => o.value));
+  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name), symbol = (e: RuleExpr) => e.type === 'literal' && !isKeywordLiteral(e.value);
+  const text = (p: number) => (g.node[p] as { value: string }).value;
+  const continuers = new Set(infix), brackets = new Set(Object.entries(OPEN_CLOSE).flat());
+  // a left-recursive arm whose connector needs no `sameLine`; the second symbol of an arm that has two (`a ? b : c`)
+  for (const [v, l] of findWindows(g, [isValue, symbol])) {
+    const root = g.root[v];
+    if (g.rootKind[root] === 'rule' && prattRules.has(grammar.rules[g.ruleIndex[root]].name) && (g.first[root].includes(v) || hasWindow(g, [isLit(text(l)), isValue], q => q === root))) continuers.add(text(l));
+  }
+  const due = new Set(continuers);
+  for (const [l] of findWindows(g, [symbol, isValue])) due.add(text(l));
+  const ends = new Set<string>();   // an expression, then the symbol, then nothing
+  g.node.forEach((e, v) => { if (isValue(e)) for (const l of reachable(g, v, zeroWidthItem, symbol)) if (g.isLast[l] && g.rootKind[g.root[l]] === 'rule') ends.add(text(l)); });
+  if (highlightFacts(grammar).regexLiteral) ends.add('/');
+  return {
+    continuers: longestFirstOf([...continuers].filter(l => !isKeywordLiteral(l))),
+    operandDue: longestFirstOf([...due].filter(l => !isKeywordLiteral(l) && !ends.has(l) && ![...l].every(c => brackets.has(c)))),
   };
 }
 
@@ -2762,6 +2885,7 @@ const FACTS = {
   /** The `@regex` token's name, if any. */
   regexTokenName: (g: Grammar) => g.tokens.find(t => t.flags.includes('regex'))?.name,
   contextualOperatorKeywords: (g: Grammar) => findContextualOperatorKeywords(g),
+  loopConnectorKeywords: (g: Grammar) => loopConnectorKeywords(g),
   contextualAccessibilityModifiers: (g: Grammar) => findContextualAccessibilityModifiers(g),
   angleBracket: (g: Grammar) => detectAngleBracketAmbiguity(g),
   angleBracketCast: (g: Grammar) => detectAngleBracketCast(g),
@@ -2819,6 +2943,7 @@ const FACTS = {
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
+  clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */
   varDeclarationKeywords: (g: Grammar) => {
@@ -2831,6 +2956,7 @@ const FACTS = {
   signatureWords: (g: Grammar) => signatureWords(g),
   typeContexts: (g: Grammar) => typeContexts(g),
   typeLines: (g: Grammar) => typeLines(g),
+  valueLines: (g: Grammar) => valueLines(g),
 };
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };

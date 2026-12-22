@@ -245,7 +245,7 @@ per class: `portable-lists.ts` (lists, tok-spans, Unicode, default prefix, empty
 entry), `portable-edits.ts` (one-character edits, edit sessions), `portable-corpus.ts` (the parity
 corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar in `check.ts`),
 `portable-recovery.ts` (total parsing). `--grammars=a,b` (or `PORTABLE_GRAMMARS`) and
-`PORTABLE_TARGETS=go,rust` narrow a run.
+`PORTABLE_TARGETS=go,rust` narrow a run; a grammar the class does not run is an error, not a pass.
 
 ### The edit fuzzer — `test/fuzz-edits.ts` (nightly, not a gate)
 
