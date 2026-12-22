@@ -304,7 +304,7 @@
           "name": "punctuation.bracket.angle.open.ts"
         }
       },
-      "end": "(>)(?=\\s*[\\(`])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])",
+      "end": "(>)(?=\\s*[\\(`])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.end.ts"
@@ -337,7 +337,7 @@
     },
     "angle-bracket-continuation": {
       "begin": "(?=\\s*$)",
-      "end": "(?=>)|(?=[=\\^/%~;])",
+      "end": "(?=>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
       "patterns": [
         {
           "include": "#generic-type"
@@ -3095,6 +3095,20 @@
       "patterns": [
         {
           "include": "#type-operand"
+        },
+        {
+          "match": "((^#![^\\n\\r\\u2028\\u2029]*)\\n?)|((///[ \\t]*<[^\\n\\r\\u2028\\u2029]*)\\n?)|((//[^\\n\\r\\u2028\\u2029]*)\\n?)",
+          "captures": {
+            "2": {
+              "name": "comment.line.shebang.ts"
+            },
+            "4": {
+              "name": "comment.line.triple-slash.ts"
+            },
+            "6": {
+              "name": "comment.line.double-slash.ts"
+            }
+          }
         },
         {
           "include": "#generic-type"

@@ -926,18 +926,31 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   //   • after it only the close tag's name (and attributes) stands before the element's end, the next tag end.
   // (Where a close tag is unfinished, the next one ends the element too, and closes the element around it.)
   // So each part may begin on a line of its own, and its name, a hole or a comment is drawn by the same patterns in both tags.
-  const tagStop = `(?=${tagEndAlt}|${closeTok})`;
+  // An unfinished tag ends where a tag cannot go on: at a text none of its items begins with, and at a name right after a
+  // quote (`<a b="c` being typed: the quote that closed its string is the opening one of a later string).
+  const quotes = view.tagTokens.flatMap(t => tokenPatternStringDelimiters(t));
+  const tagTokenRes = [...plan.tokens, ...plan.nameTokens.map(t => t.token), ...head.tokens.map(t => t.text)].map(n => tokenPatternSource(grammar.tokens.find(t => t.name === n)!));
+  const nameChar = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}\\\\]`;
+  const textsOf = (...texts: string[]) => [...new Set(texts)].filter((t, _, all) => !word(t) && !all.some(x => x !== t && t.startsWith(x))).map(escapeRegex);
+  const joiners = [...tagPrefix ? [tagPrefix.text] : [], ...memberJoiners, ...inName, ...head.sigils.map(x => x.text)];
+  const inTag = ['\\s', '$', tagEndAlt, ...textsOf(region.tagOpen, region.hole.open, ...quotes, ...commentOpeners(grammar), ...joiners, ...aIn, ...aPrefix ? [aPrefix.text] : [], ...plan.assigns, ...plan.sigils.map(x => x.text), ...plan.literals.map(l => l.text), ...plan.groups.map(g => g.open), ...plan.afterName), ...tagTokenRes, nameChar];
+  const inCloseTag = view.closeAttrs ? inTag : ['\\s', '$', tagEndAlt, ...textsOf(region.tagOpen, ...commentOpeners(grammar), ...joiners, ...view.dynamicTag ? [region.hole.open] : []), ...head.tokens.map(t => tokenPatternSource(grammar.tokens.find(x => x.name === t.text)!)), nameChar];
+  const afterQuote = quotes.length ? `|(?<=[${quotes.map(escapeForCharClass).join('')}])(?=${nameChar})` : '';
+  const tagBreak = (held: string[]) => `|(?!${held.join('|')})${afterQuote}`;
+  // (a close tag without attributes has one name)
+  const secondName = view.closeAttrs ? '' : `|(?<=[^\\s${escapeForCharClass(view.closeTagText + head.sigils.map(x => x.text).join(''))}])(?=\\s+${nameChar})`;
+  const tagStop = `(?=${tagEndAlt}|${closeTok})${tagBreak(inTag)}`;
   const elementRegion = (ahead: string, head: TmPattern[], close: (TmPattern | { include: string })[], body: TmPattern[]): TmPattern => ({
     name: `meta.tag.${langName}`,
     begin: `(?=${o}${ahead})`,
-    end: `(${tagEndAlt})|(?=${closeTok})`,
+    end: `(${tagEndAlt})|(?=${closeTok})${tagBreak(inCloseTag)}${secondName}`,
     endCaptures: { '1': { name: tagEnd } },
     patterns: [
       ...commentIncludes,
       ...close,
       {
         begin: `(${o})`, beginCaptures: { '1': { name: tagBegin } },
-        end: `(?=${selfCloseTok})|(${closeTok})`, endCaptures: { '1': { name: tagBegin } },
+        end: `(?=${selfCloseTok})|(${closeTok})${tagBreak(inTag)}`, endCaptures: { '1': { name: tagBegin } },
         patterns: [...commentIncludes, ...head, ...body] as TmPattern[],
       },
     ] as TmPattern[],
@@ -4639,6 +4652,8 @@ function finishedRules(of: Grammar): TmGrammar {
   const callAtLine = typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${identPattern}\\s*\\()` : '';
   const listEnd = (foreign: string): string => (typeLines ? `|(?=[${foreign}])${callAtLine}${statementAtLine()}` : '');
   if (repository['generic-type']?.end) repository['generic-type'].end += listEnd(';)\\]}');
+  // … and a `<` after a name, which may begin a list or be a comparison, at least at a statement.
+  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += statementAtLine();
   if (typeLines && hasTypeAnnotations) {
     const word = (l: string) => (isKeywordLiteral(l) ? `\\b${l}` : escapeRegex(l));
     // Zero-width, from the operator that ends a line to the type on a later one: while it is open the
@@ -4770,6 +4785,8 @@ function finishedRules(of: Grammar): TmGrammar {
   // Type operators are derived from @type rule literals.
   const typeInnerPats: (TmPattern | { include: string })[] = hasTypeAnnotations ? [
     ...(repository['type-operand'] ? [{ include: '#type-operand' }] : []),
+    // a line comment is taken with its line break: at the line's end its last character (`// so.`) would read as an operator
+    ...(repository['type-operand'] ? commentIncludeKeys.map(k => repository[k]).filter(c => c?.match && c.name?.startsWith('comment.line')).map(c => ({ match: `(${c!.match})\\n?`, captures: { '1': { name: c!.name! } } })) : []),
     ...(repository['generic-type'] ? [{ include: '#generic-type' }] : []),
     ...(repository['type-object-type'] ? [{ include: '#type-object-type' }] : []),
     ...(repository['type-paren'] ? [{ include: '#type-paren' }] : []),

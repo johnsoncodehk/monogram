@@ -344,6 +344,45 @@ const cases: Case[] = [
     label: `${scope}: ${label} is a type to its end`, scope, lines, checks: [{ line: lines.map(l => /\bT\b/.test(l)).lastIndexOf(true), text: 'T', scope: 'entity.name.type' }],
   }))),
 
+  // ── The last character of a line comment after a type is no operator.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['a cast', ['const a = b as B', '', '// so.', '// it is:']], ['an annotation', ['let a: B | C', '// as']], ['an alias', ['type A = B // =', '// = |']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: comments after ${label} leave the next statement alone`, scope, lines: ['{', ...[...lines, 'const next = 1'].map(l => `  ${l}`)],
+    checks: [{ line: lines.length + 1, text: 'const', scope: 'storage.type' }, { line: lines.length + 1, text: 'next', scope: 'variable.other.constant' },
+      { line: lines.length, text: lines[lines.length - 1]!.slice(lines[lines.length - 1]!.indexOf('//')), scope: 'comment.line' }],
+  }))),
+  ...(['source.ts', 'source.tsx'] as const).map(scope => ({
+    label: `${scope}: an operator before a comment still waits for its type`, scope, lines: ['type A = B | // so.', '  // it', '  T', 'const next = 1'],
+    checks: [{ line: 2, text: 'T', scope: 'entity.name.type' }, { line: 3, text: 'next', scope: 'variable.other.constant' }],
+  })),
+
+  // ── A `<` after a name that no `>` closes ends at the next statement.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [['a<'], ['a<B'], ['a<B,'], ['new A<', '  B,']].map(lines => ({
+    label: `${scope}: \`${lines.join('⏎')}\` leaves the next statement alone`, scope, lines: [...lines, 'const next = b'],
+    checks: [{ line: lines.length, text: 'const', scope: 'storage.type' }, { line: lines.length, text: 'next', scope: 'variable.other.constant' }],
+  }))),
+
+  // ── A tag being typed ends at what a tag cannot hold: the statement `const next = 1;` two lines on is one.
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => ([
+    ['a tag with no end', ['return <a', 'foo(b);']],
+    ['an attribute with no value', ['return <a b=', 'foo(c);']],
+    ['an attribute string with no end', ['return <a b="c', 'const d = "e";']],
+    ['a member name with no end', ['return <a.', 'foo(b);']],
+    ['a close tag with no name', ['return <a>b</', 'const c = 1;']],
+    ['a close tag with no end', ['return <a>b</a', 'const c = 1;']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: ${label} leaves the next statement alone`, scope, lines: [...lines, 'const next = 1;'],
+    checks: [{ line: lines.length, text: 'const', scope: 'storage.type' }, { line: lines.length, text: 'next', scope: 'variable.other.constant' }, { line: lines.length, text: 'const', scope: 'meta.tag', absent: true }],
+  }))),
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => ([
+    ['spread over lines', ['return <a.b', '  // c', '  d-e="f"', '  g:h=\'i', '  j\'', '  {...k}', '  /* l */ z={m}', '/>;']],
+    ['with a string that holds code', ['return <a b="const c = (1);', '  if (d) { }" z />;']],
+    ['closed over lines', ['return <a>b</a', '  // c', '>', 'z;']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: a tag ${label} is one`, scope, lines, checks: [{ line: lines.map(l => /\bz\b/.test(l)).indexOf(true), text: 'z', scope: label.startsWith('closed') ? 'variable.other.readwrite' : 'entity.other.attribute-name' }],
+  }))),
+
   // ── The branch of a conditional before its `:` ends, unfinished, at what it cannot hold at its own level (`,` `;` or a
   // closing bracket), and every bracket in it is a region: the `:` of an object is not the conditional's.
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => ([

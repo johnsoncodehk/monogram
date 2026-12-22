@@ -304,7 +304,7 @@
           "name": "punctuation.bracket.angle.open.tsx"
         }
       },
-      "end": "(>)(?=\\s*[\\(`>])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])",
+      "end": "(>)(?=\\s*[\\(`>])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.end.tsx"
@@ -337,7 +337,7 @@
     },
     "angle-bracket-continuation": {
       "begin": "(?=\\s*$)",
-      "end": "(?=>)|(?=[=\\^/%~;])",
+      "end": "(?=>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
       "patterns": [
         {
           "include": "#generic-type"
@@ -549,7 +549,7 @@
     "jsx-element": {
       "name": "meta.tag.tsx",
       "begin": "(?=<\\s*(?:(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))(?:\\s|#!|/\\*\\*|///|//|/\\*|/?>|<|[^>]*/>)|>|$))",
-      "end": "(/?>)|(?=</)",
+      "end": "(/?>)|(?=</)|(?!\\s|$|/?>|<|#!|//|/\\*|:|\\.|-|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[^\\s</])(?=\\s+[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.end.tsx"
@@ -599,7 +599,7 @@
               "name": "punctuation.definition.tag.begin.tsx"
             }
           },
-          "end": "(?=/>)|(</)",
+          "end": "(?=/>)|(</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
           "endCaptures": {
             "1": {
               "name": "punctuation.definition.tag.begin.tsx"
@@ -641,7 +641,7 @@
                   "name": "support.class.component.tsx"
                 }
               },
-              "end": "(?=/?>|</)",
+              "end": "(?=/?>|</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
               "patterns": [
                 {
                   "include": "#jsx-tag-type-arguments"
@@ -3371,6 +3371,20 @@
       "patterns": [
         {
           "include": "#type-operand"
+        },
+        {
+          "match": "((^#![^\\n\\r\\u2028\\u2029]*)\\n?)|((///[ \\t]*<[^\\n\\r\\u2028\\u2029]*)\\n?)|((//[^\\n\\r\\u2028\\u2029]*)\\n?)",
+          "captures": {
+            "2": {
+              "name": "comment.line.shebang.tsx"
+            },
+            "4": {
+              "name": "comment.line.triple-slash.tsx"
+            },
+            "6": {
+              "name": "comment.line.double-slash.tsx"
+            }
+          }
         },
         {
           "include": "#generic-type"
