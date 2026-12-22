@@ -42,7 +42,7 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
   srcs.forEach((src, i) => {
     const line = out[i] ?? '';
     // A lex error panics in parse_with (the interpreter throws it too): a rejection.
-    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(utf16Offsets(JSON.parse(line.slice(2)), src)))}` : line.slice(0, 1);
+    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(utf16Offsets(JSON.parse(line.split('\t')[1]!), src)))}` : line.slice(0, 1);
     const w = want(shape, src);
     rows++; kinds.set(`${name} ${got.slice(0, 1)}`, (kinds.get(`${name} ${got.slice(0, 1)}`) ?? 0) + 1);
     if (got !== w) { failures++; if (quiet && failures > 20) return; console.error(`✗ ${name} ${JSON.stringify(src).slice(0, 200)}:\n    ${got[0] === 'A' && w[0] === 'A' ? firstDiff(JSON.parse(got.slice(2)), JSON.parse(w.slice(2))) : `rust ${line.slice(0, 300)}\n    eval ${w.slice(0, 300)}`}`); }

@@ -25,12 +25,19 @@
   "differences": {},
   "gaps": {}
  },
+ "jsx-corpus.tsx": {
+  "share": "133857 of 133927 characters of statements equal to tsc; of 1 files 0 built whole, 0 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {
+   "Decl.namespace: match has no case \"a dotted name (namespace A.B {})\"": 2
+  }
+ },
  "conformance": {
   "share": "2344995 of 2346840 characters of statements equal to tsc; of 6125 files 6095 built whole, 6091 of them equal to tsc",
   "notCompared": {
    "not TypeScript": 1099,
    "tsc reports a parse error": 506,
-   "elements (.tsx, .jsx)": 301,
    "the grammar rejects it": 50,
    "tsc throws": 1
   },
@@ -50,5 +57,25 @@
    "Expr.led_optChain: alt.template": 2,
    "Prop.member: word.seq": 2
   }
+ },
+ "conformance, .tsx and .jsx": {
+  "share": "86127 of 86159 characters of statements equal to tsc; of 241 files 240 built whole, 240 of them equal to tsc",
+  "notCompared": {
+   "tsc reports a parse error": 59,
+   "the grammar rejects it": 1
+  },
+  "differences": {},
+  "gaps": {
+   "Decl.namespace: match has no case \"a dotted name (namespace A.B {})\"": 1
+  }
+ },
+ "elements that begin alike": {
+  "share": "293 of 293 characters of statements equal to tsc; of 9 files 9 built whole, 9 of them equal to tsc",
+  "notCompared": {
+   "tsc reports a parse error": 4,
+   "the grammar rejects it": 1
+  },
+  "differences": {},
+  "gaps": {}
  }
 }

@@ -926,7 +926,8 @@ const rsCheck = (rule: string, val: string, stop: string): string => {
 const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!: number; _Q${k} = _q${k}; `).join('');
 /** A shape-building parser's argument of matchTemplateW: the arm that builds the template with holes (-1: none reads it). */
 const tplArgTs = (tpl: number | undefined): string => (SHAPE ? `, ${tpl ?? -1}` : '');
-const finRTs = (rule: string, key: string, b: string, save: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
+// won: a group's arms (parser-ir.ts AltShare), of which _won names the one that matched.
+const finRTs = (rule: string, key: string, b: string, save: string, won?: number[]): string => (SHAPE && won ? `finS(${SHAPE.armId(rule, 'alt0')} + _won, ${b}, ${save})` : SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
 const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b})`);
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   // The entry rule's recording form of an entry group: the building form, its own repetition's body a site.
@@ -1012,8 +1013,9 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
       if (s.threadInit) core = `_ipop(${s.threadInit.k}, _ipush(${s.threadInit.k}, ${iv(s.threadInit.v)}), ${core})`;
       const tagged = s.tag !== undefined ? `(${core} && _tag(${s.tag}))` : core;
       const rec = (x: string) => (s.rec !== undefined ? `(${x} && (_q${s.rec} = _n, true))` : x);
-      if (s.mark === undefined) return rec(tagged);
-      return rec(s.thread ? `_iterT(${s.mark}, ${fn(tagged)}, ${s.thread.next}, ${s.thread.k})` : `_iter(${s.mark}, ${fn(tagged)})`);
+      const won = (x: string) => (s.won !== undefined ? `(${x} && (_won = ${s.won}, true))` : x);
+      if (s.mark === undefined) return won(rec(tagged));
+      return won(rec(s.thread ? `_iterT(${s.mark}, ${fn(tagged)}, ${s.thread.next}, ${s.thread.k})` : `_iter(${s.mark}, ${fn(tagged)})`));
     } } : {}),
   };
   return L;
@@ -1123,15 +1125,15 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     openBest: (l) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(l)}${l.forms ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
     memo: m === 'w',
-    cand: (c, form) => candTs(c, m, `${finRTs(r.twinOf ?? r.name, `alt${c.i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
+    cand: (c, form) => candTs(c, m, `${finRTs(r.twinOf ?? r.name, `alt${c.i}`, 'c', 'save', c.won)}; _keep(b, c); bestPos = pos;${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
     closeBest: (forms) => w ? `  pos = bestPos;${forms ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
     commitPeek: '  const _ft = peek();',
     guardConds: (g) => guardCond(g, '_ft', false),
     committed: (conds, body) => commitTs(conds, body, 'return false;'),
-    commit: ({ i, cond, undo, nullable, site }, form) => (w
-      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(form)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
+    commit: ({ i, cond, undo, nullable, site, won }, form) => (w
+      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's', won)};${setForm(form)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
@@ -3397,7 +3399,7 @@ function vDropLast(x: any, c: boolean): any { return c && x.length > 0 ? x.slice
 // arm (shapeArms[id]) and span; a missing one as its ShapeMissing.
 let _built: ((id: number, off: number, end: number, v: any) => void) | null = null;
 export function observeBuilt(f: ((id: number, off: number, end: number, v: any) => void) | null): void { _built = f; }
-let _tg: number[] = [];
+let _tg: number[] = [];${plan.ir.rules.some((r) => r.kind === 'rd' && r.shares) ? '\n// Of the arms that share their start, the one whose end matched last (parser-ir.ts AltShare).\nlet _won = 0;' : ''}
 let _ar: number[] = [];
 // The slot the step just left gets tag t.
 function _tag(t: number): boolean { _tg[_n - 1] = t; return true; }

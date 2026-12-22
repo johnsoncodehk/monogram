@@ -354,7 +354,7 @@ module.exports = grammar({
 
     jsxchild: $ => choice($.jsxelement, $.jsxcontainer, $.jsxtext),
 
-    jsxelement: $ => choice(seq("<", $.jsxtag_name, optional(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">")), repeat($.jsxattr), $.jsxself_close), seq("<", $.jsxtag_name, optional(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">")), repeat($.jsxattr), ">", repeat($.jsxchild), $.jsxclose, $.jsxtag_name, ">"), seq("<", ">", repeat($.jsxchild), $.jsxclose, ">")),
+    jsxelement: $ => choice(seq("<", $.jsxtag_name, optional(choice(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">"))), repeat($.jsxattr), $.jsxself_close), seq("<", $.jsxtag_name, optional(choice(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">"))), repeat($.jsxattr), ">", repeat($.jsxchild), $.jsxclose, $.jsxtag_name, ">"), seq("<", ">", repeat($.jsxchild), $.jsxclose, ">")),
 
     _ident_names_1: $ => "await",
 

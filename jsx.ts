@@ -108,7 +108,7 @@ function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { ru
     arm('hyphens', many1(sameLine, '-', field('more', Ident)), opt(field('rest', alt(...rest)))),
     arm('rest', field('rest', alt(...rest))),
   )))];
-  const typeArgs = hasTypes ? [opt('<', sep(field('typeArgument', Type), ','), '>')] : [];
+  const typeArgs = hasTypes ? [opt(field('typeArguments', alt(arm('list', '<', sep(field('type', Type), ','), '>'))))] : [];
 
   const JSXTagName = rule(() => [arm('name', ...nameThen(namespaced, member))]);
   // An attribute name has no '.' (JSXAttributeName: JSXIdentifier or JSXNamespacedName), unlike a tag name.

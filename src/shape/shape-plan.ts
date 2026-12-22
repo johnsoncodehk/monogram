@@ -49,7 +49,7 @@
 // equation at a call site that reads more than a constant or a copy.
 import { ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import type { Expr, Fn, Stmt } from '../ir/algo-ir.ts';
-import type { ParserIR, PrattRule, RdRule, RuleIR, ShapeInhVal, Step } from '../ir/parser-ir.ts';
+import { shapeShares, type ParserIR, type PrattRule, type RdRule, type RuleIR, type ShapeInhVal, type Step } from '../ir/parser-ir.ts';
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, slotIn, type ArmInfo, type ScopeInfo, type Shape, type Slot, type TemplateView } from './shape2-eval.ts';
 import { recordKey } from './shape-types.ts';
@@ -522,7 +522,9 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
       const where = `${r.name}.${arm}`;
       // A record can follow an item the engine runs as exactly one step of the arm's own sequence.
       const top = armTopSteps(r, key);
-      const at = info.form ? null : slotPositions(info.items ?? [], ir.gtComps, (e) => top !== null && top.filter((s) => s.src === e).length === 1);
+      // (an arm of a group takes none: what its common start does must not depend on the arm, shapeShares)
+      const grouped = r.kind === 'rd' && !!r.shares?.some((g) => g.arms.some((i) => key === `alt${i}`));
+      const at = info.form ? null : slotPositions(info.items ?? [], ir.gtComps, (e) => !grouped && top !== null && top.filter((s) => s.src === e).length === 1);
       const usedRecs = new Set<number>();
       const ownSyn = new Set(synDecls.flatMap(([, d], k) => (d.rules[r.name]?.[arm] !== undefined ? [k] : [])));
       const templates = new Map<RuleExpr, number>();
@@ -593,7 +595,13 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
       if (usedRecs.size) { const ks = [...usedRecs].sort((a, b) => a - b); recs[id] = ks; sites.recs = new Map(ks.map((k) => [at!.recs[k]!, k])); }
     }
     for (const e of strided) if (marked.has(e)) throw new Error(`planShape: ${r.name}: a list read by stride is marked by a later plan`);
-    newRules.push(shapeSteps(r, tagsByKey, marked, sitesByKey, cx, tagStats));
+    // The arms of a group write the tags any of them reads: one common start for all.
+    for (const g of (r.kind === 'rd' ? r.shares : undefined) ?? []) {
+      const sites = g.arms.flatMap((i) => sitesByKey.get(`alt${i}`) ?? []), reads = sites.flatMap((s) => s.readsTag ?? []);
+      for (const s of sites) s.readsTag = (t) => reads.some((f) => f(t));
+    }
+    const formed = shapeSteps(r, tagsByKey, marked, sitesByKey, cx, tagStats);
+    newRules.push(r.kind === 'rd' ? shapeShares(r, formed as RdRule) : formed);
   }
   for (const k of cx.synSlotRead) syn[k]!.slotRead = true;
   const dn = dropNeeds(fns, arms, unsupported, cx.needRule);
@@ -668,6 +676,18 @@ function dropNeeds(fns: Fn[], arms: EngineArm[], unsupported: Map<number, string
 }
 
 /** The calls whose value is never missing (a text or a cooked text). */
+/** Whether the first slot of `e` can be an iteration's MARKER (no tag of its items): it can begin with a repetition, and a
+ * repetition is marked when some plan iterates it, which can be decided after the plan that asks here is compiled. */
+function startsMarked(e: RuleExpr): boolean {
+  switch (e.type) {
+    case 'group': return startsMarked(e.body);
+    case 'seq': { const x = e.items.find((y) => !ZERO_WIDTH.has(y.type)); return x !== undefined && startsMarked(x); }
+    case 'quantifier': return e.kind !== '?' || startsMarked(e.body);
+    case 'sep': return true;
+    case 'alt': return e.items.some(startsMarked);
+    default: return false;
+  }
+}
 const NEVER_MISSING_CALLS = /^(textSpan|cookIdentSpan|cook_\w+)$/;
 /** ShapePlan.mayMiss: per plan function, which values may be missing (a fixpoint over its locals,
  * flow-insensitive: a local may be missing when any assignment to it may be; a local bound any
@@ -1185,10 +1205,10 @@ class ArmCompiler {
     if (f && f.sure) { this.reads.fixed++; return { idx: this.bindInt(f.idx, out), sure: true }; }
     const [t0, t1] = this.range(r.slot);
     this.want(r.slot, 'first');
-    if (f) { this.reads.checked++; return { idx: this.bindInt(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1)), out), sure: false }; }
+    if (f && !startsMarked(r.slot.node)) { this.reads.checked++; return { idx: this.bindInt(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1)), out), sure: false }; }
     this.reads.scan++;
     const w = this.bounds(r.scope, r.slot.node);
-    return { idx: this.bindInt(call('slotFind', w.lo, w.hi, int(t0), int(t1)), out), sure: false };
+    return { idx: this.bindInt(call('slotFind', f ? f.idx : w.lo, w.hi, int(t0), int(t1)), out), sure: false };
   }
   /** The index of the single item of `name` (-1: absent), as an int variable; `sure`: never -1. */
   private one(s: CScope, name: string, out: Stmt[]): { idx: string; slot: Slot; scope: CScope; sure: boolean } {
@@ -1440,6 +1460,7 @@ class ArmCompiler {
       }
       case 'text': {
         if (t.name === undefined) return call('textSpan', v('off'), v('end'));
+        if (t.to !== undefined) return call('textSpan', this.spanEdge(s, t.name, 'start', out), this.spanEdge(s, t.to, 'end', out));
         const o = this.one(s, t.name, out);
         return this.ifThere(o, (b) => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => ({ k: 'vAbsent' }), out);
       }
@@ -1658,21 +1679,9 @@ class ArmCompiler {
     let level = out;
     // At a fixed position, the alternation's first slot's tag says the branch (a check of that one
     // slot per branch); else each branch's items are searched for.
-    // A branch that can begin with a repetition may have its iteration MARKER (not one of its tags)
-    // in that first slot (a repetition is marked when some plan iterates it, which can be decided
-    // after this one is compiled): then the branch is searched for (tsc's heritage `elements`).
-    const startsMarked = (e: RuleExpr): boolean => {
-      switch (e.type) {
-        case 'group': return startsMarked(e.body);
-        case 'seq': { const x = e.items.find((y) => !ZERO_WIDTH.has(y.type)); return x !== undefined && startsMarked(x); }
-        case 'quantifier': return e.kind !== '?' || startsMarked(e.body);
-        case 'sep': return true;
-        case 'alt': return e.items.some(startsMarked);
-        default: return false;
-      }
-    };
+    // A branch that can begin with an iteration's marker is searched for (startsMarked; tsc's heritage `elements`).
     const start = this.fixedAt({ slot, rest: slot.quants.slice(scope.base.length), scope });
-    const f = (slot.node as Extract<RuleExpr, { type: 'alt' }>).items.some(startsMarked) ? null : start;
+    const f = startsMarked(slot.node) ? null : start;
     // No fixed first slot: the search starts where the alternation does, when that is known; and
     // with several branches it is ONE search, for the first slot of any of them (in this scope the
     // alternation is entered once, so every slot in its tag range is the taken branch's): that

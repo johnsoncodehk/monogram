@@ -37,6 +37,7 @@ node "$H/html-inputs.ts" "$IN"
 node "$H/yaml-input.ts" "$IN"
 # The edit sessions, resolved against these inputs.
 node "$T/test/bench-targets/edit-sessions.ts" "$IN" "$IN/sessions.tsv" | tee "$IN/sessions.txt"
-# The covered parts <input>.cov.ts of the shape row (run.sh, phase shape).
+# The covered parts <input>.cov.ts / .cov.tsx of the shape row (run.sh, phase shape).
 SHAPE_INPUTS="checker.ts parser.ts gen-tm.ts typescript.ts"
+[ ! -f "$S/test/fixtures/shape-tsc-tsx.ts" ] || SHAPE_INPUTS="$SHAPE_INPUTS jsx-corpus.tsx gen-tm.tsx"   # (a tree older than the shape of TSX)
 (cd "$IN" && NODE_OPTIONS="--max-old-space-size=${PROFILE_NODE_HEAP_MB:-6144} ${NODE_OPTIONS:-}" timeout -k 10 "${PROFILE_CMD_TIMEOUT:-180}" node --stack-size=7000 "$H/shape-inputs.ts" inputs "$S" $SHAPE_INPUTS) | tee "$IN/shapecov.txt" || touch "$IN/FAILED.shapecov"

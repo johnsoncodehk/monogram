@@ -168,7 +168,7 @@ export function termSource(t: Term): string {
   switch (t.t) {
     case 'node': return t.type.t === 'const' ? `node(${s(t.type.value)}, ${rec(t.fields)})` : `node(${termSource(t.type)}, ${rec(t.fields)})`;
     case 'child': return `child(${s(t.name)})`;
-    case 'text': return t.name === undefined ? 'text()' : `text(${s(t.name)})`;
+    case 'text': return t.name === undefined ? 'text()' : `text(${s(t.name)}${t.to === undefined ? '' : `, ${s(t.to)}`})`;
     case 'map': return `map(${s(t.over)}, ${termSource(t.body)})`;
     case 'branch': return `branch(${s(t.name)}, ${rec(t.cases)})`;
     case 'const': return `c(${s(t.value)})`;

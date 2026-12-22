@@ -806,6 +806,38 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   assert.ok(built.includes('S.short@0:1'), `the losing candidate S.short at x is built (${built.join(' ')})`); passed++;
   assert.ok(!JSON.stringify(v).includes('"Short","start":0'), 'and is in no value the parse returns'); passed++;
   console.log(`  emitted shape-building parser: calc ≡ evaluateShape; losing candidate built and dropped (${built.join(' ')})`);
+
+  // ARMS THAT BEGIN ALIKE (parser-ir.ts AltShare, shapeShares): `( head item* )` and `( head item* ]`, where an item is a
+  // group again. Their common start is read once, and the arm whose end matched is built: the first, the second, one in the
+  // other, and neither (an end that fits no arm, a mistake inside an item). Read once per arm, the work would double at
+  // each level, which no comparison of trees shows: every node is built exactly once here.
+  const { map } = await import('../src/shape/shape2-schema.ts');
+  type Part = Parameters<typeof arm>[1];
+  const alike = (end: Part[], second: Term): AnyShape => {
+    const Item: ReturnType<typeof rule> = rule(() => [arm('name', field('name', ID)), arm('group', field('group', Group))]);
+    const Group = rule(() => [arm('round', '(', field('head', Item), many(field('item', Item)), ')'), arm('square', '(', field('head', Item), many(field('item', Item)), ...end)]);
+    const All = rule(() => [arm('all', field('group', Group))]);
+    return defineShape(defineGrammar({ name: 'alike', tokens: { WS, ID }, rules: { Item, Group, All }, entry: All }), { name: 'alike-ast', rules: {
+      Item: { name: node('Name', { name: text('name') }), group: child('group') }, All: { all: child('group') },
+      Group: { round: node('Round', { head: child('head'), items: child('item') }), square: second },
+    } });
+  };
+  const square = node('Square', { head: child('head'), items: child('item') });
+  const two = alike([']'], square), t = await emitted(two, 'alike');
+  for (const src of ['(a b)', '(a b]', '(a (b] c)', '(a (b c) (d]]', '((a) b]', '(a b', '(a b}', '(a (b c] ?)', '(a ()]', '(a (b c d)']) { assert.ok(same(t, two, src), `arms that begin alike: emitted ≡ evaluateShape on ${JSON.stringify(src)}`); passed++; }
+  for (const d of [4, 16]) {
+    let n = 0;
+    t.observeBuilt(() => { n++; });
+    assert.ok(t.parse('(a '.repeat(d) + 'b' + ')]'.repeat(d / 2)) !== null);
+    t.observeBuilt(null);
+    // (a level: its Group, its head and the item it is)
+    assert.equal(n, 3 * d + 1, `arms that begin alike, ${d} levels: each node is built once`); passed++;
+  }
+  // A shape that cannot read the common start once is refused, with the arms' names.
+  for (const [end, second, why] of [[[], square, 'one token begins two of them'], [[']'], node('Square', { head: child('head'), items: map('item', node('Wrap', { of: child('item') })) }), 'reads it differently']] as [Part[], Term, string][]) {
+    const s = alike(end, second);
+    assert.throws(() => emitParser(s.source, tsTarget, { shape: s }), (e) => ['rule Group', 'round, square', why].every((x) => String(e).includes(x)), `refused: ${why}`); passed++;
+  }
 }
 
 console.log(`shape2-eval: ${passed} checks passed`);

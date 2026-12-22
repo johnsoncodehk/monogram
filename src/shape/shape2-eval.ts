@@ -784,6 +784,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         return join(tys);
       }
       case 'text': {
+        if (e.to !== undefined) { span({ from: e.name as string, to: e.to }, s, w, slotReads); return 'string'; }
         if (e.name === undefined) return 'string';
         const r = slotOf(e.name, 'text');
         if (r && r.card === 'many') err(w, `text(${e.name}): ${e.name} is a list; text takes one child`);
@@ -794,7 +795,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         const r = slotOf(e.name, 'cook');
         if (r && r.slot.kind !== 'leaf') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a ${r.slot.kind}; cooking reads one leaf`);
         if (r && r.card === 'many') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a list; cooking reads one leaf`);
-        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
+        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
       }
       case 'present': {
         // `present(v)` of a variable bound to a nodes attribute: whether the list is non-empty.
@@ -1199,6 +1200,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
       }
       case 'text': {
         if (t.name === undefined) return src.slice(s.node.offset, s.node.end);
+        if (t.to !== undefined) return src.slice(spanEdge(s, t.name, 'start'), spanEdge(s, t.to, 'end'));
         const it = one(s, t.name);
         return it === undefined ? undefined : textOf(it);
       }

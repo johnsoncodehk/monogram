@@ -3,7 +3,7 @@
 //
 // - kind: the SyntaxKind NAME, canonical = the first name the enum declares for the number
 //   (`ts.SyntaxKind[n]` returns the LAST alias, e.g. FirstAssignment for EqualsToken).
-// - start = `getStart()` (trivia excluded), end = `node.end`, pos = `node.pos` (full start,
+// - start = `getStart()` (trivia excluded; a JsxText's is its `pos`: normaliseTs says why), end = `node.end`, pos = `node.pos` (full start,
 //   leading trivia included): both starts are recorded; the harness compares pos only when
 //   the candidate carries it.
 // - fields, in `ts.forEachChild` order: every child node or NodeArray, named by the node's own
@@ -60,7 +60,7 @@ const SCALARS: Record<string, 'value' | 'kind'> = {
   text: 'value', rawText: 'value', escapedText: 'value',
   numericLiteralFlags: 'value', templateFlags: 'value', hasExtendedUnicodeEscape: 'value', singleQuote: 'value', isUnterminated: 'value',
   operator: 'kind', token: 'kind', keywordToken: 'kind', phaseModifier: 'kind',
-  isTypeOnly: 'value', isExportEquals: 'value', isTypeOf: 'value',
+  isTypeOnly: 'value', isExportEquals: 'value', isTypeOf: 'value', containsOnlyTriviaWhiteSpaces: 'value',
 };
 
 export function normaliseTs(n: ts.Node, sf: ts.SourceFile): NTree {
@@ -85,11 +85,13 @@ export function normaliseTs(n: ts.Node, sf: ts.SourceFile): NTree {
   }
   const fl = flagNames(n.flags);
   if (fl) fields.flags = fl;
-  return { kind: kindName(n.kind), start: n.getStart(sf), end: n.end, pos: n.pos, fields };
+  // The one exception to getStart(): a JsxText starts at its `pos`. No trivia stands before a text; getStart() would skip the blanks
+  // the text itself begins with (`text` holds them).
+  return { kind: kindName(n.kind), start: n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf), end: n.end, pos: n.pos, fields };
 }
 
 export function parseTs(src: string, path = 'f.ts'): { sf: ts.SourceFile; errors: number } {
-  const kind = /\.d\.ts$/.test(path) ? ts.ScriptKind.TS : /\.[cm]?js$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const kind = /\.d\.ts$/.test(path) ? ts.ScriptKind.TS : /\.[cm]?js$/.test(path) ? ts.ScriptKind.JS : /\.tsx$/.test(path) ? ts.ScriptKind.TSX : /\.jsx$/.test(path) ? ts.ScriptKind.JSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, kind);
   return { sf, errors: (sf as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length };
 }

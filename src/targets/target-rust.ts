@@ -702,7 +702,7 @@ const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', '
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
-const rsParserInit = (src: string, own: string | null = null, gw = '0'): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${SLASH_RS ? ` tr: ${own === 'self' ? 'self.tr.open()' : 'Trail::default()'},` : ''}${rsNeed('ctx') ? G(` ctx: ${gw} & ${GOAL_CTX_RS},`, ' ctx: 0,') : ''}${G(` gw: ${gw},`)}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string, own: string | null = null, gw = '0'): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${SLASH_RS ? ` tr: ${own === 'self' ? 'self.tr.open()' : 'Trail::default()'},` : ''}${rsNeed('ctx') ? G(` ctx: ${gw} & ${GOAL_CTX_RS},`, ' ctx: 0,') : ''}${G(` gw: ${gw},`)}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('won_arm') ? ' won_arm: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // A node-valued call's result (Spanned v) appended to the child list: the one way a Pratt rule makes a node a
@@ -768,6 +768,17 @@ ${valued.join('\n')}
 }
 ` : ''}`;
 };
+// A typed form's group (parser-ir.ts AltShare): the arm Parser.won_arm names, finished by `fin` (an arm is a constant of it).
+const wonRs = (won: number[], id: (i: number) => number, fin: (arm: number | string) => string): string => {
+  rsLibUses.add('won_arm');
+  return `match self.won_arm { ${won.map((i, k) => `${k === won.length - 1 ? '_' : i} => ${fin(slotArmRs(id(i)))}`).join(', ')} }`;
+};
+const candWonRs = (c: Cand, id: (i: number) => number, more: string): string => {
+  const cond = memoCondRs(c.site, c.cond);
+  return `{ if ${c.slash ? `${rsMacro('sl')}!(self, best_pos, ${cond}${c.ties ? `, ${beats(c, 'self.pos', BEST_RS)}` : ''})` : `${cond} && ${beats(c, 'self.pos', BEST_RS)}`} { best = Some(${wonRs(c.won!, id, (a) => `self.fin::<{ ${a} }>(sb, self.off_at(save), save)`)}); best_pos = self.pos; ${more}${c.last ? '' : ' ck = self.b.checkpoint();'} } else { self.scratch.truncate(sb); self.b.restore(ck); } self.back(save); }`;
+};
+const commitWonRs = (c: Omit<CommitArm, 'slash'>, id: (i: number) => number, set: string, val: boolean): string =>
+  `{ let m = self.mark(); if ${memoCondRs(c.site, c.cond)}${c.nullable ? ' && self.pos > m.pos' : ''} { ${val ? `let v = ${wonRs(c.won!, id, (a) => `self.fin_v::<{ ${a} }>(m.sb, m.pos)`)}; ${set}return v;` : `${wonRs(c.won!, id, (a) => `self.fin_push::<{ ${a} }>(m.sb, self.off_at(m.pos), m.pos)`)}; ${set}return true;`} } self.reset(m); }`;
 // A committed candidate's body in the building form: the \`commit!\` macro (as \`cand!\`: expanded in place);
 // \`set\`: the statements after its node is made (\`nud <tail> <capped>\`: a NUD arm's state, spelled by the macro).
 const commitBodyRs = (rid: number, { cond, undo, nullable }: Pick<CommitArm, 'cond' | 'undo' | 'nullable'>, set = '{}', rec = false, sl = false, val = false) => {
@@ -2185,8 +2196,9 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       if (s.inh?.length || s.threadInit) throw new Error('rustTarget: inherited context attributes are not printed yet');
       const tagged = s.tag !== undefined ? `(${body} && ${recv}.sh_tag(${s.tag}))` : body;
       const rec = (x: string) => (s.rec !== undefined ? `(${x} && { q${s.rec} = ${recv}.scratch.len(); true })` : x);
-      if (s.mark === undefined) return rec(tagged);
-      return rec(`{ let c = ${recv}.scratch.len(); if ${tagged} { ${recv}.b.mark(&mut ${recv}.scratch, c, ${s.mark}); true } else { false } }`);
+      const won = (x: string) => (s.won !== undefined ? `(${x} && { ${recv}.won_arm = ${s.won}; true })` : x);
+      if (s.mark === undefined) return won(rec(tagged));
+      return won(rec(`{ let c = ${recv}.scratch.len(); if ${tagged} { ${recv}.b.mark(&mut ${recv}.scratch, c, ${s.mark}); true } else { false } }`));
     },
     // Rust: a record is a local of the condition's own block (a body is a non-capturing closure,
     // so the block is the one frame both the step and the end of the condition are in); the
@@ -2391,10 +2403,10 @@ function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = 
     // rows of the best it beat (whose nodes stay in the builder, dropped from the child stack).
     openBest: (l) => `        let save = self.pos; let sb = self.scratch.len(); let ${mutRs(l)}ck = self.b.checkpoint();${rec ? ` let ${mutRs(l)}tn = self.st.tn; let t0 = tn;` : ''}\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(l)}${l.forms ? ' let mut bfm: u8 = 0;' : ''}`,
     memo: !rec,
-    cand: (c, form) => candRs(c, aid(r.name, `alt${c.i}`, rid), `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`, rec),
+    cand: (c, form) => { const more = `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`; return c.won ? candWonRs(c, (i) => aid(r.name, `alt${i}`, rid), more) : candRs(c, aid(r.name, `alt${c.i}`, rid), more, rec); },
     closeBest: (forms) => `        self.pos = best_pos;${forms ? '\n        self.form = bfm;' : ''}\n        ${rsBestRs()}`,
     committed: (conds, body) => commitRs(conds, body, `return ${rsNo()};`),
-    commit: (c, form) => commitBodyRs(aid(r.name, `alt${c.i}`, rid), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, rec),
+    commit: (c, form) => c.won ? commitWonRs(c, (i) => aid(r.name, `alt${i}`, rid), setFormRs(form), false) : commitBodyRs(aid(r.name, `alt${c.i}`, rid), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, rec),
     commitFail: `{ return ${rsNo()}; }`,
     pick: pickRs(r),
   });
@@ -2418,10 +2430,10 @@ function valuedRuleRs(r: RdRule, ir: ParserIR, ids: LexIdPlan): string {
     fail: (clean) => (clean ? '        (0, 0)' : '        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);\n        (0, 0)'),
     openBest: (l) => `        let save = self.pos; let sb = self.scratch.len(); let ${mutRs(l)}ck = self.b.checkpoint();\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(l)}${l.forms ? ' let mut bfm: u8 = 0;' : ''}`,
     memo: true,
-    cand: (c, form) => candRs(c, id(c.i), `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
+    cand: (c, form) => { const more = `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`; return c.won ? candWonRs(c, id, more) : candRs(c, id(c.i), more); },
     closeBest: (forms) => `        self.pos = best_pos;${forms ? '\n        self.form = bfm;' : ''}\n        match best { Some(n) => self.b.value_of(n.h), None => (0, 0) }`,
     committed: (conds, body) => commitRs(conds, body, 'return (0, 0);'),
-    commit: (c, form) => (c.site === null && !c.nullable ? direct(c.i, { skip: r.altGuard[c.i]?.skip ?? 0, first: 't' }, form, c.undo) : null)
+    commit: (c, form) => c.won ? commitWonRs(c, id, setFormRs(form), true) : (c.site === null && !c.nullable ? direct(c.i, { skip: r.altGuard[c.i]?.skip ?? 0, first: 't' }, form, c.undo) : null)
       ?? commitBodyRs(id(c.i), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, false, false, true),
     commitFail: '{ return (0, 0); }',
     pick: pickRs(r),
@@ -4100,7 +4112,9 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// The goal word (Goal; parser-ir.ts ParserIR.goals).
     gw: u8,`)}${rsNeed('mk_reg') ? `
     /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
-    mk: usize,` : ''}${rsNeed('src') ? `
+    mk: usize,` : ''}${rsNeed('won_arm') ? `
+    /// Of the arms that share their start, the one whose end matched last (parser-ir.ts AltShare).
+    won_arm: u16,` : ''}${rsNeed('src') ? `
     src: &'a str,` : ''}${rsNeed('tpl_far') ? `
     /// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and
     /// the backslash it refused at (reject_diag reads them).

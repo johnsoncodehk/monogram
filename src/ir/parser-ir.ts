@@ -123,9 +123,11 @@ export function groupByPreserveOrder<T>(
 // threaded repetition starts from, and the function giving the next state after each iteration.
 // `rec` (shape plans only, a step of an arm's own sequence): the child stack's length right after
 // the step is record `rec` of the arm (shape-plan.ts: computed positions).
+// `won` (shape plans only, the last step of an arm of an AltShare group): the arm that matched, noted for the
+// accept site, which builds that arm's node (shapeShares).
 export type ShapeInhVal = { c: string | number | boolean | null } | { copy: number };
 export type Step = StepOp & {
-  field?: string; src?: RuleExpr; tag?: number; mark?: number; rec?: number;
+  field?: string; src?: RuleExpr; tag?: number; mark?: number; rec?: number; won?: number;
   inh?: { k: number; v: ShapeInhVal }[]; threadInit?: { k: number; v: ShapeInhVal }; thread?: { k: number; next: string };
 };
 type StepOp =
@@ -243,7 +245,6 @@ export type RdRule = {
   altDispatch: Dispatch;    // how a target reaches the alts a token admits (unused when predictive / one alt)
   altCommit?: Commit;       // the keys at which one alternative is left (see Commit); absent: none
   shares?: AltGroup[];      // the groups of alternatives that share a prefix (AltShare); absent: none
-  altEach?: { dispatch: Dispatch; commit?: Commit };   // the choice for a form that builds each alternative by itself (StepLowering.shaped), present iff altCommit runs a group
   altForm?: ArmForm[];      // parallel to alts: each one's form, present iff the rule is in the target closure (assign-targets.ts)
   twinOf?: string;          // a demand twin (DemandIR.rd): `name` is its function's, twinOf the rule whose node it builds
   clean: boolean;           // every alternative fails clean (Step.clean): the PREDICTIVE / SINGLE form's entry takes no builder checkpoint and its failure undoes nothing
@@ -2466,10 +2467,6 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         }));
         const c = commitOf(cands, { ...P, shares, apart: (x, y) => disjoint(x, y) }), all = r.altDispatch;
         if (c) { r.altCommit = c; r.altDispatch = frameDispatch(all, c, kindsOf, kinds); }
-        if (c && commitsIn(c).some((x) => x.arms !== undefined)) {
-          const each = commitOf(cands, P);
-          r.altEach = each ? { dispatch: frameDispatch(all, each, kindsOf, kinds), commit: each } : { dispatch: all };
-        }
       } else {
         const ops = [...new Set(r.prefix.map((p) => p.op))];
         const cutArms = new Set((r.nudCut ?? []).map((x) => x.arm));
@@ -2989,7 +2986,7 @@ const armConj = (steps: Step[], L: StepLowering): string => {
 /** A step as a boolean expression: a shared step's call, else the step itself (stepBody). */
 export function stepExpr(s: Step, L: StepLowering): string {
   if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return L.shared(s.share, L.records?.shared[s.share] === true);
-  if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined) && L.shaped) return L.shaped(s, stepBody(s, L));
+  if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined || s.won !== undefined) && L.shaped) return L.shaped(s, stepBody(s, L));
   return stepBody(s, L);
 }
 // A separator's accumulator step: nothing in a recognizing form.
@@ -3118,6 +3115,7 @@ export type Cand = {
   i: number; cond: string;                       // the candidate; its steps
   site: number | null;                           // its candidate memo site (candMemoSites; null: none in this form)
   slash: boolean;                                // it may read a slash (slashReaders.arm): not taken, the demands it made are undone
+  won?: number[];                                // a typed form's group (AltShare): the arms of which Step.won names the one to finish; absent: arm i
   ties: boolean; marks: boolean; last: boolean;  // Dispatch.ranked (a tie is won by the one declared earlier: beats), .marked (bestMark), .final
 };
 /** The list around them: whether a tie is compared (the best one's index `bi` is kept), whether one may be tried after a
@@ -3125,7 +3123,7 @@ export type Cand = {
 export type CandList = { ties: boolean; moves: boolean; forms: boolean };
 /** A committed candidate (Commit): undo: its failure is undone to a checkpoint; nullable: it may match no token (then
  *  none is matched). */
-export type CommitArm = Pick<Cand, 'i' | 'cond' | 'site' | 'slash'> & { undo: boolean; nullable: boolean };
+export type CommitArm = Pick<Cand, 'i' | 'cond' | 'site' | 'slash' | 'won'> & { undo: boolean; nullable: boolean };
 /** Whether candidate c, just ended at pos, beats the best so far (B: how the target names the best's end, and equality). */
 export const beats = (c: Cand, pos: string, B: { best: string; eq: string }): string => (c.ties ? `(${pos} > ${B.best} || ${pos} ${B.eq} ${B.best} && ${c.i} < bi)` : `${pos} > ${B.best}`);
 export const bestMark = (c: Cand): string => (c.marks ? ` bi = ${c.i};` : '');
@@ -3192,8 +3190,8 @@ export function demandLids(r: PrattRule, ids: LexIdPlan, D: DemandIR | undefined
   return D ? D.ops.filter((o) => o.rule === r.name).map((o) => lidOf(ids, o.op)) : [];
 }
 // The facts of alternative i's candidate in form L beside the list's own (its Dispatch); the form it returns with, or keeps.
-const altArm = (r: RdRule, ir: ArmFacts, L: RuleLowering, i: number, cond: string) => ({
-  i, cond, site: L.memo ? candMemoSites(ir).of.get(r.name)?.alt[i] ?? null : null, slash: slashReaders(ir)?.arm(r, i) ?? false,
+const altArm = (r: RdRule, ir: ArmFacts, L: RuleLowering, i: number, cond: string, group?: number[]) => ({
+  i, cond, ...(L.steps.shaped && group ? { won: group } : {}), site: L.memo ? candMemoSites(ir).of.get(r.name)?.alt[i] ?? null : null, slash: slashReaders(ir)?.arm(r, i) ?? false,
 });
 const setForm = (r: RdRule, L: RuleLowering, i: number): string | null => { const f = L.steps.builds ? r.altForm?.[i] : undefined; return f === undefined || f.k === 'unit' ? null : armForm(f, L.steps); };
 const keepForm = (r: RdRule, L: RuleLowering, i: number): string | null => (L.steps.builds && r.altForm ? armForm(r.altForm[i]!, L.steps) : null);
@@ -3228,7 +3226,9 @@ export function ruleShell(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLoweri
 //   between a and a winning member j is a member), with equal guards and equal forms (altForm);
 //   every member's node is the rule's node over P's children and its suffix's, so finishing at a's
 //   place builds the same node. A shape's building form (StepLowering.shaped) finishes each arm as
-//   its own construction: it prints the alternatives as before.
+//   its own construction: its suffixes note which one matched (Step.won), and the accept site
+//   finishes that arm over the slots P and the suffix left (shapeShares, which refuses a group
+//   whose arms do not leave the same slots for P).
 // - a markup container's register: a member whose remaining steps are its container (`mk`, which
 //   sets the register to the name just matched and restores it after) shares its container's
 //   steps with members whose remaining steps never read the register (no `mkTest` outside a nested
@@ -3288,6 +3288,26 @@ export function altShares(r: RdRule): AltShare[] {
     }
   }
   return out;
+}
+/** Rule r's shape form `s` with its groups (AltShare) kept: each member's last step notes its arm (Step.won).
+ *  A shape that cannot read a group's common start once is refused. Trying the arms one after the other instead would
+ *  read what that start holds once per arm, and once more per arm at each level where it nests in itself (2^depth).
+ *  What P does in the shape form is part of its steps' keys: the tags and iteration markers it writes, the records it
+ *  takes, the inherited attributes and thread states it sets. So the common prefix is as long as the plain form's
+ *  exactly where nothing done in P depends on the arm. */
+export function shapeShares(r: RdRule, s: RdRule): RdRule {
+  const shares = altShares(r);
+  if (shares.length === 0) return s;
+  const note = (steps: Step[], arm: number): Step[] => { const x = steps[steps.length - 1]; return x === undefined ? steps : [...steps.slice(0, -1), x.t === 'mk' ? { ...x, steps: note(x.steps, arm) } : { ...x, won: arm }]; };
+  const alts = [...s.alts];
+  for (const g of shares) {
+    const refuse = (why: string): never => { throw new Error(`shape: rule ${r.name}: the arms ${g.arms.map((i) => r.altNames[i]).join(', ')} begin alike, and their common start cannot be read once: ${why}`); };
+    if (g.firsts === undefined) refuse('after it one token begins two of them');
+    for (const i of g.arms) alts[i] = note(alts[i]!, i);
+    const f = factorAlts(g.arms.map((i) => guardedSteps(r.altGuard[i]!, alts[i]!)));
+    if (f?.pre.length !== g.pre.length || f.mk?.length !== g.mk?.length) refuse('the shape reads it differently in each (or one of them ends with it)');
+  }
+  return { ...s, alts };
 }
 // ── The candidate failure memo (candmemo.algo.ts): which candidates are its sites ──
 // A SITE is a candidate whose failure the engine keeps for the parse run, keyed by (site, start,
@@ -3363,15 +3383,14 @@ function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): str
   if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${whole(0, r.alts[0]!)}`, L.fail(r.clean)];
   // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
   // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
-  const shares = L.steps.shaped ? [] : altShares(r);
-  const { dispatch, commit } = L.steps.shaped && r.altEach ? r.altEach : { dispatch: r.altDispatch, commit: r.altCommit };
+  const shares = altShares(r), dispatch = r.altDispatch, commit = r.altCommit;
   const shareAt = new Map(shares.map((g) => [g.arms[0]!, g]));
   const gone = new Set(shares.flatMap((g) => g.arms.slice(1)));
   const d = gone.size === 0 ? dispatch : dispatchFrom(dispatch.sections.flatMap((sec): DispatchSection[] => (sec.by === 'rest'
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(frameGuard(r.altGuard[i]!, commit, i), keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
+  const arm = (i: number, keyed: boolean) => L.guard(frameGuard(r.altGuard[i]!, commit, i), keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i), shareAt.get(i)?.arms), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
   const list = candList(d, L.steps.builds && !!r.altForm);
@@ -3381,7 +3400,7 @@ function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): str
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
   const cond = (a: CommitAct): string => (a.arms === undefined ? condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S)
     : accCond(r.altForm?.[a.arm], shareCond(shares.find((g) => g.arms[0] === a.arm)!, S), S));
-  const run = (a: CommitAct) => L.commit({ ...altArm(r, ir, L, a.arm, cond(a)), undo: !a.clean || a.nullable, nullable: a.nullable }, setForm(r, L, a.arm));
+  const run = (a: CommitAct) => L.commit({ ...altArm(r, ir, L, a.arm, cond(a), a.arms), undo: !a.clean || a.nullable, nullable: a.nullable }, setForm(r, L, a.arm));
   const act = (a: CommitAct | null): string => {
     if (a === null) return L.commitFail;
     const units = [a, ...(a.or ?? [])], last = units.pop()!;
