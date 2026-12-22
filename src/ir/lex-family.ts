@@ -861,6 +861,23 @@ export function tokenLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
   return lits.filter(may);
 }
 
+// The literals whose token changes the lexer's state beyond the list it is recorded in: brackets the
+// regex context keeps, operators that keep whether a value was before them, the braces a template
+// hole counts, the flow brackets of newline mode. null: any token may (a root region's tag names).
+// A printer records a token that can be none of them with a plain push.
+export function stateLiterals(ir: Pick<ParserIR, 'regexCtx' | 'tpl' | 'newlineCfg' | 'elements'>): Set<string> | null {
+  if (ir.elements?.root) return null;
+  return new Set([
+    ...(ir.regexCtx ? ['(', ')', ...ir.regexCtx.postfixAfterValue] : []),
+    ...(ir.tpl ? [ir.tpl.braceOpen, ir.tpl.interpClose] : []),
+    ...(ir.newlineCfg ? [...ir.newlineCfg.flowOpen, ...ir.newlineCfg.flowClose] : []),
+  ]);
+}
+export function changesState(ir: Parameters<typeof stateLiterals>[0], lits: readonly string[]): boolean {
+  const st = stateLiterals(ir);
+  return st === null || lits.some((l) => st.has(l));
+}
+
 // THE LITERAL-ID RULE, for every grammar and lexer mode (the interpreter's matchLiteral,
 // interpreter.ts): a punctuation literal matches a punctuation token alone, a keyword literal a
 // named token alone. The parsers match a literal by its id, so a NAMED token carries the id of its

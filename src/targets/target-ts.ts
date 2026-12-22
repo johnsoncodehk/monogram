@@ -184,7 +184,7 @@ const tsTotalParam = (text: string): string => text
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
-    : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
+    : `${pushAtTs(shared, ir, stateful, shared.tokenLiterals(ir, t, ids.lids.slice(1)))}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
   return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${slashRecTs(ir, t.name)}${push}pos = e; continue; } }`;
 }
 // The record of a slash token (cursor.algo.ts slAt): its index, where the grammar's bracket checks ask
@@ -203,16 +203,34 @@ function slashLexTs(ir: ParserIR, text: string): string {
   return `let _sl: number[] = [];\nlet _slOf: Tok[] | null = null;\n${text.replace(from, '$1sl: number[] | null, toks: Tok[], limit?: number)').replace(all, '$1  _sl = []; _slOf = toks;\n$2, _sl, toks).err];')}`;
 }
 
+// The previous tokens are the list's own last two (what the lexer reads of them is their kind and
+// literal), else the ones the lex began after: no token's record keeps a copy of itself.
+const PREV_TS = `  // The i-th token from the end (1: the last, 2: the one before it): present, its lid; the last one's kid.
+  function hasPrevAt(i: number): boolean { const k = toks.length - i - base; return k >= 0 || (k === -1 ? hasPrev : hasPrev2); }
+  function prevLidAt(i: number): number { const k = toks.length - i - base; return k >= 0 ? toks[base + k].lid : k === -1 ? prevLid : bpLid; }
+  function prevKidAt(): number { return toks.length > base ? toks[toks.length - 1].kid : prevKid; }
+  function prevIsValue(): boolean {
+    if (!hasPrevAt(1)) return false;
+    const kid = prevKidAt(), lid = prevLidAt(1);
+    if (_pav[lid]) return lastBang;
+    if (lid === LID_RPAREN && lastClose) return false;
+    if (kid === KID_IDENT && !!_rxT[lid] && !(hasPrevAt(2) && !!_mem[prevLidAt(2)])) return false;
+    return !!_divK[kid] || !!_divT[lid];
+  }
+`;
+const PREV_OUT_TS = 'prevLid: prevLidAt(1), prevKid: prevKidAt(), hasPrev: hasPrevAt(1), bpLid: prevLidAt(2), hasPrev2: hasPrevAt(2), ';
+// The push of a token that can be one of lits: `emit` where the lexer keeps state for one of them.
+const pushAtTs = (shared: SharedAlgorithms, ir: ParserIR, stateful: boolean, lits: readonly string[]): string => (stateful && shared.changesState(ir, lits) ? 'emit' : 'push');
 // One token at a dispatch site: the shared scanner says where it ends; the lexer records it.
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, recovery: boolean): string {
   const name = t.name;
   // `emit(...)` threads the lexer state in stateful mode; a plain push otherwise. A skipped
   // token (comment) still records a newline it spans, so `sameLine` sees it; one that cannot hold
   // a line terminator (a line comment: lex-family.ts mayHoldLineTerm) is not read for one.
-  const kid = kidOf(ids, name);
+  const kid = kidOf(ids, name), lits = shared.tokenLiterals(ir, t, ids.lids.slice(1));
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
-    : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
+    : `${pushAtTs(shared, ir, stateful, lits)}(pos, e, ${kid}, ${lidCallTs(lits, 'src.slice(pos, e)')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   // (A root region extends none: its tag tokens take every unit beyond ASCII first, parser-ir.ts elementPlanOf.)
@@ -302,7 +320,7 @@ function newlineParts(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state: 
 // is their placement in the dispatch loop, the token push, and the type-parameter signature's
 // speculation (lexed as code to its verdict, then rewound: docs/REGIONS.md).
 function elementLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
-  scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
+  scans: string; consts: string; rxStateFrom: string; pushFn: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackTs: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
@@ -321,11 +339,11 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
 `);
   // where an operand may start (an operand element entry): not after a value, nor after a member
   // accessor (regexContext.memberAccessTexts: a name follows it, so \`a?.<T>(x)\` opens no element)
-  const operandStarts = operand ? `function operandStarts(): boolean { return !prevIsValue() && !(hasPrev && !!_mem[prevLid]); }
+  const operandStarts = operand ? `function operandStarts(): boolean { return !prevIsValue() && !(hasPrevAt(1) && !!_mem[prevLidAt(1)]); }
 ` : '';
   const rxParams = rx ? 'prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, ' : '';
   const rxRet = rx ? 'prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; ' : '';
-  const rxNames = rx ? 'prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, ' : '';
+  const rxNames = rx ? PREV_OUT_TS + 'parenHead, lastClose, lastBang, ' : '';
   const rxInit = rx ? '0, 0, 0, false, false, [], false, false, ' : '';
   const specState = sig ? `  // A type-parameter signature being decided: the token index of its tagOpen (-1: none), the
   // state before it, how it was decided (a lexer error recorded while it is lexed decides it: the
@@ -333,7 +351,7 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   // past, restored at the rewind), and the decision kept for the tagOpen it rewinds to.
   let specTok = -1, specSeen = 0, specBase = 0, specClosedAt = -1, specDone = false, specThen = false, specOff = 0, specEnd = 0;
   let specAt = -1, specKeep = false, svErr: LexErr | null = null;
-  let svPos = 0, svNl = false, svPrevLid = 0, svPrevKid = 0, svBpLid = 0, svHasPrev = false, svHasPrev2 = false, svLastClose = false, svLastBang = false, svElEndAt = -1, svAngle = 0;
+  let svPos = 0, svNl = false, svLastClose = false, svLastBang = false, svElEndAt = -1, svAngle = 0;
   const svParen: boolean[] = [], svStack: number[] = [];
   // Each token the speculation lexes, read at the next loop head (a round lexes one token at most):
   // a closer that leaves the bracket stack at the signature's base (even by popping an empty one)
@@ -356,7 +374,7 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
     if (keep) specUntil = specOff;
     specAt = svPos; specKeep = keep;
     toks.length = specTok;
-    pendingNl = svNl; prevLid = svPrevLid; prevKid = svPrevKid; bpLid = svBpLid; hasPrev = svHasPrev; hasPrev2 = svHasPrev2;
+    pendingNl = svNl;
     lastClose = svLastClose; lastBang = svLastBang; elEndAt = svElEndAt; tagAngle = svAngle;
     parenHead.length = 0; for (const b of svParen) parenHead.push(b);
     templateStack.length = 0; for (const f of svStack) templateStack.push(f);
@@ -386,15 +404,15 @@ ${root.voids ? `        if (kid === ${kidOf(ids, root.tagName)} && ((rf >> 2) & 
     }
 ` : '';
   const emitFn = `  function emit(off: number, end: number, kid: number, lid: number): void {
-${nameAt}${rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_mem[bpLid]; parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid]); }
+${nameAt}${rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrevAt(2) && !!_mem[prevLidAt(2)]; parenHead.push(!isMember && prevKidAt() === KID_IDENT && !!_phK[prevLidAt(1)]); }
     else if (lid === LID_RPAREN) { lastClose = parenHead.pop() ?? false; }
     if (_pav[lid]) lastBang = prevIsValue();
-` : ''}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;${rx ? '\n    bpLid = prevLid; hasPrev2 = hasPrev; prevKid = kid; prevLid = lid; hasPrev = true;' : ''}
+` : ''}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;
   }
 `;
   // The entry from code, in the tagOpen unit's dispatch arm (outside element frames: inside one
   // the frame step lexes every tagOpen).
-  const enter = `      templateStack.push(6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, LID_EL_OPEN);${raw ? ' tagAt.push(toks.length - 1);' : ''} tagAngle = 0; pos += ${L}; continue;\n`;
+  const enter = `      templateStack.push(6); refresh(); bound = 0; ${pushAtTs(shared, ir, true, [el.tagOpen])}(pos, pos + ${L}, 0, LID_EL_OPEN);${raw ? ' tagAt.push(toks.length - 1);' : ''} tagAngle = 0; pos += ${L}; continue;\n`;
   // a tagOpen that opens no tag (tagStart) is the ordinary scan's
   // (in a directive head, code inside an element frame, a tagOpen opens no element; nor in a tag
   // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
@@ -407,7 +425,7 @@ ${nameAt}${rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_m
       if (op === 1) {
 ${enter}      }
 ${sig ? `      if (op === 2) {
-        svPos = pos; svNl = pendingNl; svPrevLid = prevLid; svPrevKid = prevKid; svBpLid = bpLid; svHasPrev = hasPrev; svHasPrev2 = hasPrev2;
+        svPos = pos; svNl = pendingNl;
         svLastClose = lastClose; svLastBang = lastBang; svElEndAt = elEndAt; svAngle = tagAngle;
         svParen.length = 0; for (const b of parenHead) svParen.push(b);
         svStack.length = 0; for (const f of templateStack) svStack.push(f);
@@ -508,7 +526,7 @@ ${p.uniIdentFallbackTs}${p.unexpected}
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
-${prevIsValue}${operandStarts}${hotState}${specState}${emitFn}${root ? `  // the root frame, at the bottom of the stack: the file is its children
+${prevIsValue}${operandStarts}${hotState}${specState}${p.pushFn}${emitFn}${root ? `  // the root frame, at the bottom of the stack: the file is its children
   if (templateStack.length === 0) { templateStack.push(${EL_ROOT_FRAME});${raw ? ' tagAt.push(-1);' : ''} }
 ` : ''}  refresh();
 ${loop}
@@ -572,7 +590,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos + ${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
+    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${pushAtTs(shared, ir, stateful, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const rxBitTables = rx ? `${tsFlagTable('_divT', lidFlagTable(ids, rx.divisionTexts))}
 ${tsFlagTable('_divK', kidFlagTable(ids, rx.divisionTypes))}
@@ -589,46 +607,30 @@ const LID_INTERP_CLOSE = ${lidOf(ids, tpl.interpClose)};
 ` : '';
   const rxModuleConsts = `${rxBitTables}${tplLidConsts}`;
   // Per-feature pieces of the shared `emit`, so a grammar can have regex, templates, or both.
-  const rxState = rx ? `  let prevLid = 0, prevKid = 0, bpLid = 0, hasPrev = false, hasPrev2 = false;
+  const rxState = rx ? `  const base = 0, prevLid = 0, prevKid = 0, bpLid = 0, hasPrev = false, hasPrev2 = false;
   const parenHead: boolean[] = [];
   let lastClose = false, lastBang = false;
-  function prevIsValue(): boolean {
-    if (!hasPrev) return false;
-    if (_pav[prevLid]) return lastBang;
-    const isExprKw = prevKid === KID_IDENT && !!_rxT[prevLid] && !(hasPrev2 && !!_mem[bpLid]);
-    const isParenHead = prevLid === LID_RPAREN && lastClose;
-    return !isExprKw && !isParenHead && (!!_divK[prevKid] || !!_divT[prevLid]);
-  }
-` : '';
+${PREV_TS}` : '';
   const tplState = tpl ? `  const templateStack: number[] = [];
 ` : '';
   const emitHooks = [
-    rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_mem[bpLid]; parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid]); }
+    rx ? `    if (lid === LID_LPAREN) { const isMember = hasPrevAt(2) && !!_mem[prevLidAt(2)]; parenHead.push(!isMember && prevKidAt() === KID_IDENT && !!_phK[prevLidAt(1)]); }
     else if (lid === LID_RPAREN) { lastClose = parenHead.pop() ?? false; }
     if (_pav[lid]) lastBang = prevIsValue();` : '',
     tpl ? `    if (templateStack.length > 0) { if (lid === LID_BRACE_OPEN) templateStack[templateStack.length - 1]++; else if (lid === LID_INTERP_CLOSE) templateStack[templateStack.length - 1]--; }` : '',
     nl ? newlineParts(nl, 'emit', ids).hooks : '',
   ].filter(Boolean).join('\n');
-  const emitTail = rx ? `\n    bpLid = prevLid; hasPrev2 = hasPrev; prevKid = kid; prevLid = lid; hasPrev = true;` : '';
   const emitFn = stateful ? `  function emit(off: number, end: number, kid: number, lid: number): void {
 ${emitHooks}
-    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;${emitTail}
+    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;
   }
 ` : '';
-  const rxStateFrom = rx ? `  function prevIsValue(): boolean {
-    if (!hasPrev) return false;
-    if (_pav[prevLid]) return lastBang;
-    const isExprKw = prevKid === KID_IDENT && !!_rxT[prevLid] && !(hasPrev2 && !!_mem[bpLid]);
-    const isParenHead = prevLid === LID_RPAREN && lastClose;
-    return !isExprKw && !isParenHead && (!!_divK[prevKid] || !!_divT[prevLid]);
-  }
-` : '';
+  const rxStateFrom = rx ? PREV_TS : '';
   const emitRxOnly = rx ? `  function emit(off: number, end: number, kid: number, lid: number): void {
-    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_mem[bpLid]; parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid]); }
+    if (lid === LID_LPAREN) { const isMember = hasPrevAt(2) && !!_mem[prevLidAt(2)]; parenHead.push(!isMember && prevKidAt() === KID_IDENT && !!_phK[prevLidAt(1)]); }
     else if (lid === LID_RPAREN) { lastClose = parenHead.pop() ?? false; }
     if (_pav[lid]) lastBang = prevIsValue();
     toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;
-    bpLid = prevLid; hasPrev2 = hasPrev; prevKid = kid; prevLid = lid; hasPrev = true;
   }
 ` : '';
   const emitTplOnly = tpl ? `  function emit(off: number, end: number, kid: number, lid: number): void {
@@ -637,12 +639,11 @@ ${emitHooks}
   }
 ` : '';
   const emitRxTpl = (rx && tpl) ? `  function emit(off: number, end: number, kid: number, lid: number): void {
-    if (lid === LID_LPAREN) { const isMember = hasPrev2 && !!_mem[bpLid]; parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid]); }
+    if (lid === LID_LPAREN) { const isMember = hasPrevAt(2) && !!_mem[prevLidAt(2)]; parenHead.push(!isMember && prevKidAt() === KID_IDENT && !!_phK[prevLidAt(1)]); }
     else if (lid === LID_RPAREN) { lastClose = parenHead.pop() ?? false; }
     if (_pav[lid]) lastBang = prevIsValue();
     if (templateStack.length > 0) { if (lid === LID_BRACE_OPEN) templateStack[templateStack.length - 1]++; else if (lid === LID_INTERP_CLOSE) templateStack[templateStack.length - 1]--; }
     toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;
-    bpLid = prevLid; hasPrev2 = hasPrev; prevKid = kid; prevLid = lid; hasPrev = true;
   }
 ` : '';
   // The template tests can pass only at their delimiter's first unit: when that unit is ASCII
@@ -666,14 +667,14 @@ ${recovery ? `      if (q === -1 && total) { emit(pos, n, ${kidOf(ids, piece)}, 
 `;
   const tplCloseTest = tpl ? `    if (templateStack.length > 0 && src.startsWith(${J(tpl.interpClose)}, pos) && templateStack[templateStack.length - 1] === 0) {
       templateStack.pop();
-${tplSpanTs('pos + ' + tlen(tpl.interpClose), '$templateTail')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
-      else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallTs(tplLits.tail, 'src.slice(pos, e)')}); }
+${tplSpanTs('pos + ' + tlen(tpl.interpClose), '$templateTail')}      if (interp) { ${pushAtTs(shared, ir, true, tplLits.middle)}(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
+      else { ${pushAtTs(shared, ir, true, tplLits.tail)}(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallTs(tplLits.tail, 'src.slice(pos, e)')}); }
       ${elRefreshClose}pos = e; continue;
     }
 ` : '';
   const tplOpenTest = tpl ? `    if (src.startsWith(${J(tpl.open)}, pos)) {
-${tplSpanTs('pos + ' + tlen(tpl.open), tpl.token)}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
-      else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallTs(tplLits.whole, 'src.slice(pos, e)')}); }
+${tplSpanTs('pos + ' + tlen(tpl.open), tpl.token)}      if (interp) { ${pushAtTs(shared, ir, true, tplLits.head)}(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
+      else { ${pushAtTs(shared, ir, true, tplLits.whole)}(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallTs(tplLits.whole, 'src.slice(pos, e)')}); }
       ${elRefresh}pos = e; continue;
     }
 ` : '';
@@ -714,7 +715,8 @@ ${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
   const lxUniIdentConst = (nl ? newlineParts(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? TS_HAS_LINE_TERM : '') + (identNameTs || shared.uniIdent(ir)
     ? `const LX_UNI_IDENT = /${ir.identClasses.start}${ir.identClasses.continue}*/uy;\n`
     : '') + lxExtConst;
-  const uniIdentPushTs = stateful ? 'emit' : 'push';
+  const identTokTs = ir.tokens.find((t) => t.name === identNameTs);
+  const uniIdentPushTs = pushAtTs(shared, ir, stateful, identTokTs ? shared.tokenLiterals(ir, identTokTs, ids.lids.slice(1)) : []);
   const uniIdentFallbackTs = identNameTs
     ? `    LX_UNI_IDENT.lastIndex = pos;
     const _um = src.charCodeAt(pos) >= 0x80 ? LX_UNI_IDENT.exec(src) : null;
@@ -739,7 +741,7 @@ ${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
     }
 `;
   const pushHooks = nl && !stateful ? newlineParts(nl, 'push', ids).hooks : '';
-  const pushFnDef = stateful ? '' : nl
+  const pushFnDef = nl && !stateful
     ? `  const push = (off: number, end: number, kid: number, lid: number) => {
 ${pushHooks}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = false;
   };
@@ -749,16 +751,16 @@ ${pushHooks}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = fa
     // JS line terminators LF/CR/LS/PS set newline-before, matching the interpreter (lexer.ts).
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}`;
-  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
+  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true), pushFn: pushFnDef });
   if (rxOnly) {
     return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
-${rxStateFrom}${emitRxOnly}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
+${rxStateFrom}${pushFnDef}${emitRxOnly}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
 ${loopBody}
   }
-  return { pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, err };
+  return { pos, pendingNl, ${PREV_OUT_TS}parenHead, lastClose, lastBang, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
@@ -770,7 +772,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
-${emitTplOnly}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
+${pushFnDef}${emitTplOnly}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
 ${loopBody}
   }
 ${tplEof(false)}  return { pos, pendingNl, templateStack, err };
@@ -785,10 +787,10 @@ function lexAll(src: string): [Tok[], LexErr | null] {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
-${rxStateFrom}${emitRxTpl}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
+${rxStateFrom}${pushFnDef}${emitRxTpl}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
 ${loopBody}
   }
-${tplEof(false)}  return { pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, templateStack, err };
+${tplEof(false)}  return { pos, pendingNl, ${PREV_OUT_TS}parenHead, lastClose, lastBang, templateStack, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
@@ -802,7 +804,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
   let pos = 0;
   let pendingNl = false;
   let err: LexErr | null = null;
-${rxState}${tplState}${nlState}${emitFn}  while (pos < n) {
+${rxState}${tplState}${nlState}${pushFnDef}${emitFn}  while (pos < n) {
 ${loopBody}
   }
 ${tpl ? tplEof(false) : ''}  return [toks, err];
