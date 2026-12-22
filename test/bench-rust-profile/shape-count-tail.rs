@@ -1,7 +1,9 @@
 
 // ---- count driver of the typed shape build (appended, after count-alloc.rs, to the emitted shape-building parser; NOT the profiled build) ----
-//   shape-count F             one parse_shape + drop: heap traffic (as count-tail.rs's COUNT), the nodes built
+//   shape-count F             one parse_shape + drop: heap traffic (as count-tail.rs's COUNT), the nodes of the tree
 //   shape-count --reuse F     3 warm-up parses into one Ast, then the mean of 10: allocator calls and bytes, minor faults
+/// The nodes of the tree, by its JSON: every node writes its kind (the parser of another commit may keep them otherwise).
+fn nodes_of(json: &str) -> usize { json.matches("{\"kind\":").count() }
 fn shape_count(path: &str, reuse: bool) {
     let src = std::fs::read_to_string(path).unwrap();
     if reuse {
@@ -21,7 +23,7 @@ fn shape_count(path: &str, reuse: bool) {
     let r = parse_shape(&src);
     ARMED.store(false, Relaxed);
     let retained = A_LIVE.load(Relaxed);
-    let nodes = r.as_ref().map_or(0, |a| a.node_count());
+    let nodes = r.as_ref().map_or(0, |a| nodes_of(&a.to_json()));
     let (ok, slab) = (r.is_ok(), r.as_ref().map_or(0, |a| a.slab.len()));
     ARMED.store(true, Relaxed);
     drop(r);

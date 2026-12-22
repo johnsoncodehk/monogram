@@ -325,26 +325,26 @@ of 3 or more cloud machines.
 
 | what monogram builds, from which file | one parse per process | many parses, new buffers each time | many parses, buffers kept |
 |:--|--:|--:|--:|
-| CST, `checker.ts` | 0.85 to 0.89 | 0.88 to 0.92 | 0.73 to 0.81 |
-| CST, all eight timed files | 0.75 to 0.93 | 0.61 to 0.94 | 0.59 to 0.84 |
-| typed AST, `checker.ts` | 0.92 to 0.94 | 0.60 to 0.62 | 0.82 to 0.93 |
-| typed AST, `parser.ts` | 0.93 to 0.98 | 0.55 to 0.57 | 0.77 to 0.83 |
-| typed AST, `typescript.ts` | 0.93 to 0.98 | 0.80 | 0.72 to 0.76 |
-| typed AST, `gen-textmate.ts` | 1.07 to 1.09 | 0.70 to 0.73 | 0.95 to 1.02 |
+| CST, `checker.ts` | 0.84 to 0.92 | 0.88 to 0.96 | 0.75 to 0.79 |
+| CST, all eight timed files | 0.74 to 0.92 | 0.59 to 0.99 | 0.60 to 0.83 |
+| typed AST, `checker.ts` | 0.82 to 0.89 | 0.51 to 0.61 | 0.76 to 0.82 |
+| typed AST, `parser.ts` | 0.80 to 0.85 | 0.49 to 0.59 | 0.73 to 0.78 |
+| typed AST, `typescript.ts` | 0.82 to 0.88 | 0.59 to 0.68 | 0.71 to 0.73 |
+| typed AST, `gen-textmate.ts` | 0.91 to 0.99 | 0.64 to 0.78 | 0.92 to 0.97 |
 
-- **A command that parses a file and exits** is the first column. Building the CST, monogram is ahead of oxc there on every
-  timed file. Building the typed AST it is 2% to 8% ahead on three files and 7% to 9% behind on `gen-textmate.ts`,
-  which is mostly strings and object literals. Monogram stands less well in this column than in the last one because it
+- **A command that parses a file and exits** is the first column. Monogram is ahead of oxc there on every timed file,
+  with the CST and with the typed AST; the typed AST is closest on `gen-textmate.ts` (1% to 9% ahead), which is mostly
+  strings and object literals. Monogram stands less well in this column than in the last one because it
   touches more new memory than oxc does. The start of the process itself is not in the figure.
 - **The middle column depends on the exact size of the file.** With new buffers for each parse, the system's allocator either keeps the freed
-  memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls just on the
-  good side: cut to 40 other lengths, it was on the bad side at 39 of them. So do not expect the low figures of this column from another file.
+  memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls on the
+  good side; cut to 24 lengths, it was on the bad side at 17 of them. So do not expect the low figures of this column from another file.
   With kept buffers the effect is gone.
 - The typed AST covers each of these four files whole, every node equal to the TypeScript compiler's. On the compiler's own
   conformance tests it covers 99.9% of the text; elements (TSX) are not covered yet ([what is missing](docs/SHAPE.md#classes)).
 - Instructions, which do not depend on the machine, with kept buffers: for the CST monogram executes 16% fewer than oxc on
-  `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 11%, 10% and 10% fewer
-  on `checker.ts`, `parser.ts` and `typescript.ts`, and 8% more on `gen-textmate.ts`. With new buffers the counts cannot
+  `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 13%, 12% and 11% fewer
+  on `checker.ts`, `parser.ts` and `typescript.ts`, and 6% more on `gen-textmate.ts`. With new buffers the counts cannot
   be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
   copies many bytes at once.
 - Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).

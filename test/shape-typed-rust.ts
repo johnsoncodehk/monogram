@@ -4,15 +4,18 @@
 // a rejected text is rejected; a missing value is missing). What it catches that no other check
 // does: a typed Rust build that differs from the reference (a construct, a type, a writer).
 // Needs rustc (on this box through the rustlink wrapper: PATH=$SHARED/rustlink/bin:$PATH).
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
+import { rustTarget } from '../src/targets/target-rust.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
 import { c, child, cook, node, syn, text } from '../src/shape/shape2-schema.ts';
 import { token, rule, defineGrammar, many, plus, oneOf, range, arm, field } from '../src/api.ts';
+import { cachedRustc } from './build-cache.ts';
 import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
 
@@ -48,6 +51,26 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
 
 // The doc example's calc shape (docs/SHAPE.md), on shape2-eval's rows for the TypeScript build.
 check('namedcalc', calcExample, ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;', '', 'let a = -(1); b * -c - d;', '(((n)));', 'a + ;', 'let = 1;', 'let x = -(1 + y);', 'let z = 12 * 345 / q;']);
+// docs/SHAPE.md "Reading the typed Rust AST", as a user has it: the parser in a module of its own, the document's functions outside. What it
+// catches: a reader's accessor or type that is not public, or that the document shows wrong (the rows above read through to_json, from inside).
+{
+  const doc = /```rust\n(fn eval[\s\S]*?)```/.exec(readFileSync(join(import.meta.dirname, '../docs/SHAPE.md'), 'utf8'))![1]!;
+  const file = join(TMP, 'doc-reader.rs'), bin = join(TMP, 'doc-reader');
+  writeFileSync(file, `mod calc {\n${emitParser(calcExample.source, rustTarget, { shape: calcExample })}\n}\nuse calc::*;\n${doc}\nfn main() {
+    println!("{:?}", values(&parse_shape("1 + 2 * 3; let x = 1; -(4 - 6) / 4;").unwrap()));
+    let (a, b) = (parse_shape("1 + 2;").unwrap(), parse_shape("let x = 34; 5;").unwrap());
+    let e = std::panic::catch_unwind(|| values_of(&b, &a)).unwrap_err();
+    println!("{}", e.downcast_ref::<String>().unwrap());
+}
+/// The nodes of a, looked for in b.
+fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root(); a.items(a.get(p).body).map(|s| match s { Stmt::ExpressionStatement(id) => eval(b, a.get(id).expression), Stmt::Let(_) => 0.0 }).sum() }\n`);
+  cachedRustc(['-A', 'warnings', '-C', 'opt-level=1', '-C', 'debug-assertions=on', '--edition', '2021', file, '-o', bin], { timeout: 600_000 });
+  const got = execFileSync(bin, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n');
+  rows += 2; kinds.set('doc-reader A', 2);
+  if (got[0] !== '[7.0, 0.5]') { failures++; console.error(`✗ the reader of docs/SHAPE.md: ${got[0]}, not [7.0, 0.5]`); }
+  // An id given to another tree: with debug assertions `get` names the mistake (without the check: a wrong value or another panic).
+  if (!/^Ast::get: this tree has no Add at id /.test(got[1] ?? '')) { failures++; console.error(`✗ an id of another tree: ${got[1]}`); }
+}
 // Synthesized attributes that are no bool, read across operators: a Pratt rule hands its value over in two registers,
 // whose flags hold bools only; these words travel aside (rust-shape.ts RsShape.wide). `first`: the leftmost name or
 // number of an operand (its default for a parenthesized one); `depth`: a number.
