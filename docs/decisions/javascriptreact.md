@@ -13,7 +13,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
 | inline choice | 112 | 49 | 0 | 63 | 0 | 59 |
 | star | 75 | 74 | 0 | 1 | 0 | 44 |
-| opt | 88 | 57 | 0 | 31 | 0 | 51 |
+| opt | 87 | 56 | 0 | 31 | 0 | 51 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
 
 | finding | count |
@@ -641,7 +641,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `<`: two tokens: committed to lt (#0) and lt2 (#1) (one prefix), or to lt3 (#2), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 12 more: no candidate, the list fails
   - two tokens (SECOND): lt (#0) only before Ident; lt2 (#1) only before Ident; lt3 (#2) only before '>'
-- one token, no mark: 4 star, 1 opt
+- one token, no mark: 4 star
 
 ### Program
 

@@ -67,11 +67,11 @@ const commitSwTs = (t: string): CommitLowering => ({
 const commitTs = (conds: string[], body: string, fail: string, returns = false) =>
   `{ ${conds.length ? `if (${conds.join(' && ')}) ${body.startsWith('{') ? body : `{ ${body} }`}` : blockBody(body) ?? body}${conds.length || !returns ? ` ${fail}` : ''} }`;
 // How a longest match's frames name the best's end (parser-ir.ts beats). A candidate that may read a slash
-// (Cand.slash): its mark taken at its start (_mk), its comparison settles it first (_bt / _btr: trail.algo.ts won)
+// (Cand.slash): its mark taken at its start (_cmk), its comparison settles it first (_bt / _btr: trail.algo.ts won)
 // and its end undoes it unless taken (_bk: ended).
 const BEST_TS = { best: 'bestPos', eq: '===' };
 const beatsTs = (c: Cand) => (!c.slash ? beats(c, 'pos', BEST_TS) : c.ties ? `_btr(bestPos, pos === bestPos && ${c.i} < bi)` : '_bt(bestPos)');
-const markTs = (c: Cand) => (c.slash ? '_mk()' : '_n'), backTs = (c: Cand) => (c.slash ? '_bk' : 'back');
+const markTs = (c: Cand) => (c.slash ? '_cmk()' : '_n'), backTs = (c: Cand) => (c.slash ? '_bk' : 'back');
 const biTs = (l: CandList) => (l.ties ? ', bi = -1' : '');
 // How a step is printed: 'w' builds through the builder (onto the engine's child stack, see
 // engineRuntime), 'r' only recognizes (ParserIR.forms: advances, builds nothing).
@@ -2660,8 +2660,10 @@ ${m.optionalEnd.length ? `function _mkMore(): boolean {
   const u = toks[pos + 1]!, o = toks[_mk]!;
   return !((${m.nameKinds.map((k) => `u.kid === ${kidOf(ids, k)}`).join(' || ') || 'false'}) && ${shared.markupFn('trigger')}(_src, o.off, o.end, u.off, u.end));
 }
-` : ''}function _mkSame(): boolean { const o = toks[_mk]!, t = toks[pos - 1]!; return ${shared.markupFn('same')}(_src, o.off, o.end, t.off, t.end); }
-${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn('optional')}(_src, o.off, o.end); }
+` : ''}${m.back ? `function mkText(i: number, j: number): boolean { const a = toks[i]!.off, b = toks[j]!.off; let n = toks[i]!.end - a; if (toks[j]!.end - b !== n) return false; while (n-- > 0) if (_src.charCodeAt(a + n) !== _src.charCodeAt(b + n)) return false; return true; }
+function _mkSame(): boolean { return mkNames(_mk, ${lidOf(ids, m.back.open)}, ${kidOf(ids, m.back.close)}); }
+` : `function _mkSame(): boolean { const o = toks[_mk]!, t = toks[pos - 1]!; return ${shared.markupFn('same')}(_src, o.off, o.end, t.off, t.end); }
+`}${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn('optional')}(_src, o.off, o.end); }
 ` : ''}`;
 }
 
@@ -2676,7 +2678,7 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // The log `_lg` (offset * 2 + form; the lexer reads it, rxAt); the lexer's per-token states `_mt` and
 // long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own (a
 // document's lists stay its own; the document's window relex needs them); a candidate's mark on `_mks`
-// (pushed at its start, _mk, which also gives the child stack's height the candidate keeps as its slot c;
+// (pushed at its start, _cmk, which also gives the child stack's height the candidate keeps as its slot c;
 // popped at its end, _bk).
 // A re-bind's capped operand runs on a prefix of the token list (rbCapped: toks.slice): a demand there
 // re-lexes the whole list (_cf, kept while a cap is open) and cuts it again at the innermost cap's offset
@@ -2759,7 +2761,7 @@ let _lxBad = false, _lxE: LexErr | null = null;
 function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }
 function lxThrow<T>(r: T): T { if (_lxE !== null) throw lexError(_src, _lxE); return r; }
 function lgConflict(o: number): void { if (_deepAt < 0) { let k = 0; while (k < toks.length && toks[k]!.off < o) k++; _deepAt = k; _bud -= ${DEPTH_STICKY};${recovery ? ' _conf = 1;' : ''} } }
-function _mk(): number { _mks.push(_lg.length); return _n; }
+function _cmk(): number { _mks.push(_lg.length); return _n; }
 function _bt(best: number): boolean { return lgTaken = won(pos > best, best, _mks[_mks.length - 1]!); }
 function _btr(best: number, r: boolean): boolean { return lgTaken = won(pos > best || r, best, _mks[_mks.length - 1]!); }
 function _bk(sp: number): void { const t = _mks.pop()!; if (lgTaken) lgTaken = false; else ended(t); back(sp); }`;
@@ -2835,7 +2837,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2980,14 +2982,14 @@ ${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
-function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _opens = [];' : ''} }
+function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container && !ir.container.back ? ' _opens = [];' : ''} }
 function enFin(r: number, sb: number, off: number, tok: number): void { if (_n > sb) finR(_RNAMES[r]!, sb, tok); else _put(_RNAMES[r]!, sb, off, off, tok, off, off); _finOff = _sp[sb * _SW]!; }
 function enOpLid(): number { _ropLid = _opLid(peek()!); return _ropLid; }
 function enLeafOpN(): void { opLeafW(peek()!, _ropLid); pos += _opN; }
 function enLeafOp(): void { leafSlotW('$operator', peek()!); pos++; }
 function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++; }
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
-${ir.container ? `// the open containers of the interpreted frames
+${ir.container && !ir.container.back ? `// the open containers of the interpreted frames
 let _opens: number[] = [];
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
 ` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call' + (ir.slash ? ', kept over a demand as rbCapped keeps it' : '') + '.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks' + (hasSlashSkips(ir) ? ', s = _slOf' : '') + (ir.slash ? ', c = _cc, f = c < 0 ? full : _cf; _cf = f; _cc = rbOff(i);' : ';') + ' toks = full.slice(0, i);' + (hasSlashSkips(ir) ? ' if (s === full) _slOf = toks;' : '') + ' const ok = riRbStep(led, 1, d);' + (ir.slash ? ' _cc = c; toks = _cf === f ? full : c < 0 ? _cf : capCut();' : ' toks = full;') + (hasSlashSkips(ir) ? ' _slOf = s;' : '') + ' return ok; }\n' : ''}/**

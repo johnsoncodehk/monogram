@@ -1944,6 +1944,29 @@ export function arrowParamPrefixWords(grammar: Grammar): string[] {
     .map(([k]) => (g.node[k] as { value: string }).value))];
 }
 
+/** The keywords a function type may begin with, before its type parameters or parameter list
+ *  (`new (x: T) => U`, `abstract new () => U`). */
+export function functionTypeWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { tokenNames, typeRuleNames } = highlightFacts(grammar);
+  const opens = new Set(arrowParamWindows(grammar, isAnyLit, (e) => e.type === 'sep', isAnyLit).map(w => g.node[w[0]]));
+  const between = (e: RuleExpr) => isKeywordItem(e) || e.type === 'sameLine' || e.type === 'not' || (e.type === 'ref' && !tokenNames.has(e.name) && !typeRuleNames.has(e.name));
+  return [...new Set(g.first.flatMap((ps, r) => (g.rootKind[r] === 'rule' && typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name) ? ps : [])
+    .filter(p => isKeywordItem(g.node[p]) && reachesThrough(g, p, between, (e) => opens.has(e)))
+    .map(p => (g.node[p] as { value: string }).value)))];
+}
+
+/** The marks that may stand between a declared variable's name and the `:` of its type (`let a!: T`). */
+export function annotatedNameMarks(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { identToken, varDeclarationKeywords } = highlightFacts(grammar);
+  const declared = new Set<string>();
+  for (const [, r] of findWindows(g, [(e) => isKeywordItem(e) && varDeclarationKeywords.has(e.value), (e) => e.type === 'ref' || e.type === 'sep'])) {
+    const e = g.node[r], x = e.type === 'sep' ? (e as { element: RuleExpr }).element : e;
+    if (x.type === 'ref') declared.add(x.name);
+  }
+  return [...new Set(findWindows(g, [(e) => e.type === 'ref' && e.name === identToken?.name, isAnyLit, isLit(':')], (r) => declared.has(grammar.rules[g.ruleIndex[r]].name))
+    .map(([, m]) => (g.node[m] as { value: string }).value))].filter(l => !isKeywordLiteral(l));
+}
+
 /** Of the keywords a parameter list follows (directParamKeywords), those an expression can begin with:
  *  `function`, not `constructor`. */
 export function functionValueKeywords(grammar: Grammar): string[] {
@@ -1982,6 +2005,52 @@ export function parameterModifiers(grammar: Grammar): string[] {
     for (const t of first((node[w[1]] as { element: RuleExpr }).element) ?? [])
       if (isKeywordLiteral(t) && getScope(grammar.scopeOverrides, t)?.startsWith('storage.modifier')) words.add(t);
   return [...words];
+}
+
+/** Keywords that stand in the place of a name, and the scope they keep there. */
+export interface ScopedWords { scope: string; words: string[] }
+const scopedWords = (grammar: Grammar, all: Iterable<string>): ScopedWords | undefined => {
+  const words = [...new Set(all)], scopes = new Set(words.map(w => getScope(grammar.scopeOverrides, w)));
+  if (scopes.size > 1) throw new Error(`${words.join(', ')} stand in one place with different scopes: a highlighter reads them as one`);
+  const [scope] = scopes;
+  return scope ? { scope, words } : undefined;
+};
+
+/** The keyword that is a whole parameter, in the place of a name (`function f(this: T)`): an arm of the
+ *  parameter rule may begin and end with it. */
+export function parameterWords(grammar: Grammar): ScopedWords | undefined {
+  const g = armGraph(grammar), words: string[] = [];
+  for (const w of arrowParamWindows(grammar, isAnyLit, (e) => e.type === 'sep', isAnyLit)) {
+    const { element } = g.node[w[1]] as { element: RuleExpr };
+    const root = element.type === 'ref' ? rootOfRule(g, grammar, element.name) : -1;
+    for (const p of root < 0 ? [] : g.first[root]) { const x = g.node[p]; if (isKeywordItem(x) && g.isLast[p]) words.push(x.value); }
+  }
+  return scopedWords(grammar, words);
+}
+
+/** The keyword that heads a member of an object type in the place of a method's name
+ *  (`{ new (a: T): U }`): the member may begin with it, directly before its `(`. */
+export function signatureWords(grammar: Grammar): ScopedWords | undefined {
+  const g = armGraph(grammar), words: string[] = [], { typeRuleNames } = highlightFacts(grammar);
+  const inTypeRule = (r: number) => g.rootKind[r] === 'rule' && typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name);
+  for (const [, m] of findWindows(g, [isLit('{'), (e) => e.type === 'ref', isLit('}')], inTypeRule)) {
+    const root = rootOfRule(g, grammar, (g.node[m] as { name: string }).name);
+    for (const p of root < 0 ? [] : g.first[root]) { const x = g.node[p]; if (isKeywordItem(x) && g.follow[p].some(q => isLit('(')(g.node[q]))) words.push(x.value); }
+  }
+  return scopedWords(grammar, words);
+}
+
+/** The keywords of a type whose operand is a value's name (typeBody's `valueAfter`), and the keywords
+ *  that begin an operand that is no name (`typeof import('a')`). */
+export function typeValueOperands(grammar: Grammar): { word: string; notBefore: string[] }[] {
+  const { typeBody: body, typeRuleNames, tokenNames } = highlightFacts(grammar);
+  const g = armGraph(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const inTypeRule = (r: number) => typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name);
+  return (body?.valueAfter ?? []).map(word => ({
+    word,
+    notBefore: [...new Set(findWindows(g, [isLit(word), (e) => e.type === 'ref' && !tokenNames.has(e.name)], inTypeRule)
+      .flatMap(([, q]) => [...firstLiterals(g.node[q], byName)]))].filter(isKeywordLiteral),
+  }));
 }
 
 const isKeywordItem = (e: RuleExpr): e is { type: 'literal'; value: string } => e.type === 'literal' && isKeywordLiteral(e.value);
@@ -2725,6 +2794,8 @@ const FACTS = {
   bareArrowParam: (g: Grammar) => hasBareArrowParam(g),
   parenArrowParams: (g: Grammar) => hasParenArrowParams(g),
   arrowParamPrefixWords: (g: Grammar) => arrowParamPrefixWords(g),
+  functionTypeWords: (g: Grammar) => functionTypeWords(g),
+  annotatedNameMarks: (g: Grammar) => annotatedNameMarks(g),
   functionValueKeywords: (g: Grammar) => functionValueKeywords(g),
   bindingFollowWords: (g: Grammar) => (introducer: string) => bindingFollowWords(g, introducer),
   typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
@@ -2755,6 +2826,9 @@ const FACTS = {
     return new Set([...highlightFacts(g).allLiterals].filter(l => getScope(g.scopeOverrides, l) === 'storage.type' && !decl.has(l)));
   },
   typeBody: (g: Grammar) => typeBody(g),
+  typeValueOperands: (g: Grammar) => typeValueOperands(g),
+  parameterWords: (g: Grammar) => parameterWords(g),
+  signatureWords: (g: Grammar) => signatureWords(g),
   typeContexts: (g: Grammar) => typeContexts(g),
   typeLines: (g: Grammar) => typeLines(g),
 };

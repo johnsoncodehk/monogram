@@ -1419,7 +1419,7 @@ export default defineGrammar({
     ],
     'storage.type.property': jsScopes['storage.type.property'],
     'keyword.other.extends': ['extends', 'implements'],
-    'keyword.operator.expression': ['typeof', 'keyof', 'instanceof', 'as', 'new', 'delete', 'void', 'is', 'satisfies', 'asserts', 'infer'],
+    'keyword.operator.expression': ['typeof', 'keyof', 'instanceof', 'as', 'new', 'delete', 'void', 'is', 'satisfies', 'asserts', 'infer', 'unique'],
     'keyword.operator.assignment': jsScopes['keyword.operator.assignment'],
     'keyword.operator.comparison': jsScopes['keyword.operator.comparison'],
     'keyword.operator.relational': jsScopes['keyword.operator.relational'],

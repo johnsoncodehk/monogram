@@ -80,7 +80,7 @@ function dirtyAfter(ir: ParserIR, steps: Step[]): string {
   if (j < 0) return 'it can fail';
   const x = steps[j]!;
   if (steps.length === j + 1 && (x.t === 'rule' || x.t === 'ruleBp')) return `a call of ${x.name} can fail after its operand (an operator that requires an assignment target)`;
-  if (steps.length === j + 1 && (x.t === 'seq' || x.t === 'ctx')) return dirtyAfter(ir, x.steps);
+  if (steps.length === j + 1 && (x.t === 'seq' || x.t === 'ctx' || x.t === 'mk')) return dirtyAfter(ir, x.steps);
   return `it can fail after ${code(clip(show(ir, x), 40))}`;
 }
 
@@ -316,7 +316,7 @@ function stepSites(ir: ParserIR, r: ParserIR['rules'][number], rf: ParserIR['rul
       out.push({ kind: s.t, where: at, text: show(ir, s), mode: guarded ? 'one' : 'attempt', mark: !s.clean, why: (s.clean ? '' : dirtyAfter(ir, body)) + (rustOnly ? ' [guard: Rust only]' : '') });
       const bf = sf.t === 'star' ? [sf.step] : sf.t === 'sep' ? [sf.elem] : (sf as { steps: Step[] }).steps;
       body.forEach((x, k) => visit(x, bf[k] ?? x, at));
-    } else if (s.t === 'seq' || s.t === 'ctx') {
+    } else if (s.t === 'seq' || s.t === 'ctx' || s.t === 'mk') {
       const ff = (sf as { steps?: Step[] }).steps ?? s.steps;
       s.steps.forEach((x, k) => visit(x, ff[k] ?? x, at));
     }

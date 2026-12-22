@@ -51,6 +51,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   // ── parser state ──
   let toks: Tok[] = [];
   let pos = 0, capped = false, form = 0, tail = false, ctx = 0;
+  let mk = 0;   // the markup container's register: the index of its start tag's name's last token
   // children under construction (a node handle >= 0, a leaf < 0) and the built nodes
   const scratch: number[] = [];
   type NodeRec = { rule: number; kids: number[] };
@@ -132,8 +133,8 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const guardSteps = (g: Guard, steps: Step[]): Step[] => steps.slice(g?.skip ?? 0);
   // ── checks ──
   // The state a refused attempt starts from and must leave untouched.
-  const saveState = () => ({ pos, sb: scratch.length, ck: checkpoint(), ctx, capped, form, tail });
-  const putState = (s: ReturnType<typeof saveState>) => { pos = s.pos; scratch.length = s.sb; restore(s.ck); ctx = s.ctx; capped = s.capped; form = s.form; tail = s.tail; };
+  const saveState = () => ({ pos, sb: scratch.length, ck: checkpoint(), ctx, capped, form, tail, mk });
+  const putState = (s: ReturnType<typeof saveState>) => { pos = s.pos; scratch.length = s.sb; restore(s.ck); ctx = s.ctx; capped = s.capped; form = s.form; tail = s.tail; mk = s.mk; };
   // Attempt `body` from here as if unrefused; the position it ends at, or -1 when it fails. The
   // parser's state is put back after.
   function attempt(body: () => boolean): number {
@@ -146,10 +147,10 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const bad = (msg: string) => { if (unsound.length < 20) unsound.push(msg); else unsound.length = 20; };
   // ── elided marks ──
   // The state a body that fails clean must leave as it found it: what a mark puts back (position,
-  // scratch list, nodes) and the context word (its steps put them back on either
-  // outcome). capped / form / tail are not in it: they describe the last Pratt call's node, are
+  // scratch list, nodes), the context word and the container's register (their steps put them back on
+  // either outcome). capped / form / tail are not in it: they describe the last Pratt call's node, are
   // read only right after a call that matched, and no mark puts them back.
-  const stateKey = () => `${pos},${scratch.length},${nodes.length},${ctx}`;
+  const stateKey = () => `${pos},${scratch.length},${nodes.length},${ctx},${mk}`;
   // The step after each step of every step list (what follows a repetition, which may doom its body).
   const nextOf = new Map<Step, Array<Step | undefined>>();
   {
@@ -161,7 +162,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     const walk = (l: Step[]): void => l.forEach((s, k) => {
       const a = nextOf.get(s); if (a) a.push(l[k + 1]); else nextOf.set(s, [l[k + 1]]);
       if (s.t === 'star') walk([s.step]); else if (s.t === 'sep') walk([s.elem]);
-      else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx') walk(s.steps);
+      else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx' || s.t === 'mk') walk(s.steps);
       else if (s.t === 'alt') s.branches.forEach(walk);
     });
     lists.forEach(walk);
@@ -217,7 +218,18 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
         return i + 1 < toks.length && inSet(s.set, toks[i + 1]!);
       }
       case 'ctx': { const c0 = ctx; ctx = (ctx & s.keep) | s.set; const ok = all(s.steps, r); ctx = c0; return ok; }
-      case 'mk': case 'mkTest': throw new Error('ir-engine: markup containers are not modelled');
+      case 'mk': { const m0 = mk; const ok = all(s.steps, r); mk = m0; return ok; }
+      // A rule-named container's tests (cursor.algo.ts mkNames): the two names, token by token, back to the token before each.
+      case 'mkTest': {
+        const back = ir.container?.back;
+        if (!back) throw new Error('ir-engine: a root region\'s markup container is not modelled');
+        if (s.op === 'open') { mk = pos - 1; return true; }
+        if (s.op !== 'same') throw new Error(`ir-engine: the container test ${s.op} is not modelled`);
+        let a = mk, b = pos - 1;
+        const text = (i: number) => src.slice(toks[i]!.off, toks[i]!.end);
+        for (; toks[b]!.kid !== kidOf(back.close); a--, b--) if (text(a) !== text(b)) return false;
+        return toks[a]!.lid === lidOf(back.open);
+      }
       // Not modelled (no grammar this engine runs declares a target context): say so, not a silent reject.
       case 'assignTarget': throw new Error(`ir-engine: the declared assignment-target check (${s.ctx}) is not modelled`);
     }
@@ -824,7 +836,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   // `entry`: the rule the run parses the whole input as (the grammar's entry by default).
   return function run(tokens: Tok[], text: string, entry: string = ir.entry): Outcome {
     toks = tokens; src = text;
-    pos = 0; capped = false; form = 0; tail = false; ctx = 0;
+    pos = 0; capped = false; form = 0; tail = false; ctx = 0; mk = 0;
     scratch.length = 0; nodes.length = 0; opEnd.clear(); checking = base; checked = 0; cleanChecked = 0; leavesChecked = 0; unsound = []; found = {};
     const root = parseRule(entry);
     const accept = root !== null && pos === toks.length;

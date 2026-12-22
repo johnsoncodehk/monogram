@@ -25,15 +25,17 @@ const Attr = rule(() => [[Ident, opt('=', Value)], Container]);
 const Value = rule(() => [AttrStr, Str, Container, [Ident, "'"]]);
 const Node = rule(() => [Element, Container, Str]);
 const Element = rule(() => [
-  ['<', Ident, many(Attr), SelfClose],
-  ['<', Ident, many(Attr), '>', many(Node), CloseOpen, Ident, '>'],
+  ['<', TagName, many(Attr), SelfClose],
+  ['<', TagName, many(Attr), '>', many(Node), CloseOpen, TagName, '>'],
 ]);
+// The region's name rule (`elements.tagName`): an end tag spells its start tag's name, token by token.
+const TagName = rule(() => [[Ident, many('.', Ident)]]);
 const Program = rule(() => [many(Node)]);
 
 export default defineGrammar({
   name: 'tagtokdialect',
   scopeName: 'source.tagtokdialect',
   tokens: { Ident, Str, AttrStr, CloseOpen, SelfClose },
-  elements: { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'CloseOpen', selfClose: 'SelfClose', hole: { open: '{', close: '}' }, tagTokens: ['AttrStr'] },
-  rules: { Expr, Container, Attr, Value, Node, Element, Program },
+  elements: { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'CloseOpen', selfClose: 'SelfClose', hole: { open: '{', close: '}' }, tagTokens: ['AttrStr'], tagName: 'TagName' },
+  rules: { Expr, Container, TagName, Attr, Value, Node, Element, Program },
 });

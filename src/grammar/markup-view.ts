@@ -24,10 +24,11 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   if (!el || el.entry === 'root') return undefined;
   const missing = (['closeTag', 'selfClose', 'hole'] as const).filter((k) => el[k] === undefined);
   if (missing.length) throw new Error(`elements: a region entered from code needs ${missing.join(', ')}`);
-  const only = [...(el.tagName !== undefined ? ['tagName'] : []), ...(el.ignoreNameCase ? ['ignoreNameCase'] : []), ...(el.voidTags ? ['voidTags'] : []),
+  const only = [...(el.ignoreNameCase ? ['ignoreNameCase'] : []), ...(el.voidTags ? ['voidTags'] : []),
     ...((el.tagTokens ?? []).some((t) => typeof t !== 'string') ? ['a tagTokens entry with `after`'] : [])];
   if (only.length) throw new Error(`elements: ${only.join(', ')} is carried only in a root region so far (the portable lexers and the region generators do not read it)`);
-  return el as CodeElementRegion;
+  const { tagName: _, ...region } = el;   // the parser's alone (grammar-analysis.ts markupContainerOf)
+  return region as CodeElementRegion;
 }
 
 /** The attribute assign of a region: the literal its `tagTokens` entry with `after` is tried after. */

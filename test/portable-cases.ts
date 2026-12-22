@@ -677,6 +677,14 @@ const SLASH_FORMS = {
     'x = a ? (p = c ? (b = {} / 1 / 2) : d => e) : z;'],
   tsReject: ['x as A<B>\n/re/.test(s);'],
 };
+// An end tag spells its start tag's name, token by token as tsc and acorn-jsx compare them (`elements.tagName`, jsx.ts).
+const JSX_NAMES = {
+  accept: ['x = <a.b></a . b>;', 'x = <a . b>t</a/*c*/.b>;', 'x = <a:b></a : b>;', 'x = <a-b.c></a-b.c>;', 'x = <this.x></this.x>;', 'x = <a\n></a\n>;', 'x = <a><a><b/></a></a>;', 'x = <if></if>;',
+    'x = <a b={<c></c>}><d>{<e.f></e.f>}</d></a>;'],
+  reject: ['x = <a></b>;', 'x = <a></A>;', 'x = <a.b></a.c>;', 'x = <a.b></b>;', 'x = <a.b></a>;', 'x = <a></a.b>;', 'x = <a:b></a:c>;', 'x = <a-b></a-c>;', 'x = <this></that>;', 'x = <a></>;', 'x = <></a>;',
+    'x = <a><b></a></b>;', 'x = <a><b></a>;', 'x = <a><b><c></a>;', 'x = <a><b></b>;', 'x = <a><a></a>;', 'x = <a></', 'x = <a></;', 'x = <a></b', 'x = <a>t</b>;', 'x = <><b></b></c>;', 'x = <a.b></a.>;', '</a>',
+    'x = <a><b></c></a>;', 'x = <a><b></b></>;', 'x = <a>{<b></c>}</a>;', 'x = <ab></a>;'],
+};
 export const CASES: Case[] = [
   {
     grammar: 'calc', path: './fixtures/calc.ts',
@@ -1610,6 +1618,7 @@ export const CASES: Case[] = [
   {
     grammar: 'typescriptreact', path: '../typescriptreact.ts',
     accept: [
+      ...JSX_NAMES.accept,
       // an element whose head reads as a type-parameter signature up to its `)`: the lexer reads ahead to there and starts
       // again at the `<`. The bracket check of the arrow head after it has to know the slashes in that head (its guessed
       // regex `/ b(1), c = (3 /` hides a bracket), not the one read ahead inside the element, which is no token.
@@ -1644,6 +1653,7 @@ export const CASES: Case[] = [
       'x = <a>{b, c}</a>;', 'x = <a>{...b, c}</a>;', 'x = <a b={c, d} />;', 'x = <a {...b, c} />;',
     ],
     reject: [
+      ...JSX_NAMES.reject,
       // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
       '(a)\n{}', 'x = (a, b)\n{ a; }', '<T,>(a)\n{}', 'async (a)\n{}', 'x = async <T,>(a)\n{}',
       'a.<T>(x);', 'x = a?.<b/>;', 'x = <a>=></a>;', 'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>></a>;', 'x = <b>{x}</b>\n/re/.test(y);', 'x = <a/>\n<b/>;', 'x = <a>;', 'x = </a>;',
@@ -1656,6 +1666,7 @@ export const CASES: Case[] = [
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: JS_GOALS,
     accept: [
+      ...JSX_NAMES.accept,
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
       "x = <b>(it's)</b>;", 'x = <a>{ {} }</a>;', 'if (a) <a/>; else <b></b>', 'x = (<a/>) / 2;', 'x = <a/> / 2 / 3;',
       "let a = <><p>It's</p>{`${<b/>}`}</>;\nx</*c*/y;", 'x = <a.b c:d="e" {...f}/>;',
@@ -1669,6 +1680,7 @@ export const CASES: Case[] = [
       'x = <a>{b, c}</a>;', 'x = <a b={c, d} />;',
     ],
     reject: [
+      ...JSX_NAMES.reject,
       // a spread child or attribute takes one AssignmentExpression (JSXSpreadChild; acorn-jsx's spread attribute)
       'x = <a>{...b, c}</a>;', 'x = <a {...b, c} />;', 'x = <a>{b,}</a>;', 'x = <a>{b, ...c}</a>;',
       'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>;', 'x = </a>;', 'f = <T,>(x) => x;', 'x = <a>=></a>;', 'x = <a>as</a> as T;',
@@ -1691,8 +1703,9 @@ export const CASES: Case[] = [
     // a tag token that fails where the ordinary scan then lexes (`'` with no closing quote on its
     // line): its failed read is a read past the next tokens' ends (test/fixtures/tagtokdialect.ts)
     grammar: 'tagtokdialect', path: './fixtures/tagtokdialect.ts',
-    accept: ["<a k='v w' m=n'/>\n<b/>", "<a k=n'>{x}</a>", '<a k="s"><b/>{(y)\'}</a>\n{z\'}'],
-    reject: ["<a k='v>", "<a k='v/>", "x'"],
+    accept: ["<a k='v w' m=n'/>\n<b/>", "<a k=n'>{x}</a>", '<a k="s"><b/>{(y)\'}</a>\n{z\'}', '<a.b><c></c><a></a></a . b>'],
+    // (an end tag spells its start tag's name: the region's `tagName`)
+    reject: ["<a k='v>", "<a k='v/>", "x'", '<a></b>', '<a.b></a.c>', '<a.b></b>', '<a></a.b>', '<a><b></a></b>'],
   },
   {
     // the text dialect's tag start (`<` opens a tag only before a tagStart unit: in text any other

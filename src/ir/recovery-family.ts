@@ -82,6 +82,7 @@ const s = (t: string): Expr => ({ k: 'str', v: t });
 const bin = (op: (Expr & { k: 'bin' })['op'], a: Expr, b: Expr): Expr => ({ k: 'bin', op, a, b });
 const fld = (e: Expr, f: string): Expr => ({ k: 'field', e, f });
 const tok = (i: Expr, f: 'off' | 'end'): Expr => ({ k: 'tokInt', t: { k: 'at', list: v('toks'), i }, f });
+const tokId = (i: Expr, f: 'lid' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: v('toks'), i }, f });
 const ret = (...es: Expr[]): Stmt => ({ k: 'return', es });
 // A Diag of a grammar with (txt) or without the tag repairs' fields (diagRecord).
 const diagOf = (txt: boolean) => (kind: Expr, off: Expr, end: Expr, relOff: Expr, relEnd: Expr, arg: Expr = n(0), txtOff: Expr = n(-1), txtEnd: Expr = n(-1)): Expr =>
@@ -107,7 +108,7 @@ const diagMessageOf = (labels: DiagLabels, cooked: boolean, mk: MkIds | null, sl
   ret: ['str'],
   body: [
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_LIT)), then: [
-      ...(mk ? [{ k: 'if', c: bin('ge', fld(v('d'), 'txtOff'), n(0)), then: [ret({ k: 'cat', parts: [s("expected '"), { k: 'call', fn: 'litText', args: [fld(v('d'), 'arg')] }, { k: 'call', fn: 'litText', args: [n(mk.marker)] }, { k: 'substr', s: v('src'), a: fld(v('d'), 'txtOff'), b: fld(v('d'), 'txtEnd') }, { k: 'call', fn: 'litText', args: [n(mk.close)] }, s("'")] })] } as Stmt] : []),
+      ...(mk ? [{ k: 'if', c: bin('ge', fld(v('d'), 'txtOff'), n(0)), then: [ret({ k: 'cat', parts: mk.back < 0 ? [s("expected '"), { k: 'call', fn: 'litText', args: [fld(v('d'), 'arg')] }, { k: 'call', fn: 'litText', args: [n(mk.marker)] }, { k: 'substr', s: v('src'), a: fld(v('d'), 'txtOff'), b: fld(v('d'), 'txtEnd') }, { k: 'call', fn: 'litText', args: [n(mk.close)] }, s("'")] : [s(`expected '${mk.endTag[0]}`), { k: 'substr', s: v('src'), a: fld(v('d'), 'txtOff'), b: fld(v('d'), 'txtEnd') }, s(`${mk.endTag[1]}'`)] })] } as Stmt] : []),
       ret({ k: 'cat', parts: [s("expected '"), { k: 'call', fn: 'litText', args: [fld(v('d'), 'arg')] }, s("'")] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_TOK)), then: [...named(labels.tok), ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
@@ -421,12 +422,16 @@ const MK_MORE = 1;
 // the name tokens at indexes a and b name the same element (the register's `same` test on two tokens).
 const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool']), extR('enMkIs', [['a', 'int'], ['b', 'int']], ['bool'])];
 // The region's delimiters and name kinds (lids / kids) the tag repairs read; null: no markup container.
-export type MkIds = { open: number; close: number; marker: number; names: number[] };
-// Whether the grammar has the tag repairs (a markup container in a root element region): its Diag has txtOff / txtEnd.
+// back: a region entered from code, whose element names are a rule's tokens (ContainerPlan.back): the kid of the token
+// before an end tag's name; -1: a root region. The tag repairs that move the tags (a) to (c), and the open containers
+// they read, are a root region's: here the lexer has already said which element each end tag ends (it counts them).
+// endTag: what stands before and after the name in an end tag (a closeTag's closeMarker need be no literal of the grammar).
+export type MkIds = { open: number; close: number; marker: number; names: number[]; back: number; endTag: [string, string] };
+// Whether the grammar has a markup container, so that a supplied or wrong end tag is named: its Diag has txtOff / txtEnd.
 export const hasTagRepairs = (ir: ParserIR): boolean => ir.container !== null && ir.elements !== null;
 export function mkIdsOf(ir: ParserIR, ids: LexIdPlan): MkIds | null {
   if (ir.container === null || ir.elements === null) return null;
-  return { open: ids.lids.indexOf(ir.elements.tagOpen), close: ids.lids.indexOf(ir.elements.tagClose), marker: ids.lids.indexOf(ir.elements.closeMarker), names: ir.container.nameKinds.map((k) => ids.kids.indexOf(k)) };
+  return { open: ids.lids.indexOf(ir.elements.tagOpen), close: ids.lids.indexOf(ir.elements.tagClose), marker: ids.lids.indexOf(ir.elements.closeMarker), names: ir.container.nameKinds.map((k) => ids.kids.indexOf(k)), back: ir.container.back === null ? -1 : ids.kids.indexOf(ir.container.back.close), endTag: [ir.elements.tagOpen + ir.elements.closeMarker, ir.elements.tagClose] };
 }
 // A plan with groups sharing a prefix (RecoveryTables.shares): the children from height c to d
 // dropped, those after them moved down to c (a suffix that beat the best so far: the native
@@ -970,7 +975,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
   if_(bin('le', v('op'), n(REC_S_TOK)), [ret(or(call('riMatch', v('op'), S1), call('riMiss', v('op'), S1)))]),
   op(REC_S_TPLTOK, [if_(call('enTok', S1), [ret(tru)]), ...lvCall(isT(v('s'), 3), 'ok', call('enTpl', S2)), ret(v('ok'))]),
-  op(REC_S_RULE, mk ? tagCall(mk) : [...lvCall(isT(v('s'), 3), 'ok', call('riRule', S1, v('d'))), ret(v('ok'))]),
+  op(REC_S_RULE, mk !== null && mk.back < 0 ? tagCall(mk) : [...lvCall(isT(v('s'), 3), 'ok', call('riRule', S1, v('d'))), ret(v('ok'))]),
   op(REC_S_RULEBP, [...lvCall(isT(v('s'), 3), 'ok', call('riOperand', S1, T(add(n(2), S1)), S2, v('d'))), ret(v('ok'))]),
   // A repetition stops at a body that matches nothing (an interpreted loop drops a zero-width
   // iteration: termination T1); the native loop never meets one on input it accepts.
@@ -1178,7 +1183,56 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     setE('pos', v('ge')),
     ret(tru),
   ])] : []),
-  ...(mk ? [
+  ...(mk !== null && mk.back >= 0 ? [
+    // The container of a region entered from code. Its end tag's steps are the last S2: closeTag, name, the name's
+    // test, tagClose. Recovering, what an end tag lacks is ONE repair (riEndName): the whole of it where neither the
+    // token here nor the one after is a closeTag, else its name, missing or not the start tag's, and with it the tagClose
+    // when that is not next (`<a></b`: two repairs there tie with the reading `<a/> > b`, which loses the element). The
+    // end tag stays this element's, as the lexer counted it. The name's rule may not begin with a repair (RM_PROBE): the name of the next line's function is not it.
+    op(REC_S_MK, [
+      let_('m0', int(eng('mk'))),
+      let_('l', S1R),
+      let_('nn', T(v('l'))),
+      let_('nh', sub(v('nn'), S2)),
+      let_('i', n(0)),
+      let_('b', POS),
+      let_('c', n(0)),
+      let_('k', n(-1)),
+      let_('ok', tru, 'bool'),
+      while_(and(v('ok'), lt(v('i'), v('nn'))), [
+        let_('p', POS),
+        let_('at', sub(v('i'), v('nh'))),
+        if_(and(and(eq(v('at'), n(0)), ne(rm(RM_REC), n(0))), and(call('riNear', v('p')), and(ne(call('enPeekKid'), n(mk.back)), ne(call('riMkKid', add(v('p'), n(1))), n(mk.back))))), [
+          set('ok', call('riEndName', v('p'), n(0))),
+          set('i', v('nn')),
+        ], [
+          let_('pr', rm(RM_PROBE)),
+          if_(eq(v('at'), n(1)), [set('b', v('p')), set('c', call('enSh')), set('k', call('enMark')), rmSet(n(RM_PROBE), v('p'))]),
+          let_('h', RM_LEN),
+          set('ok', call('riStep', R(add(add(v('l'), n(1)), v('i'))), v('d'))),
+          if_(eq(v('at'), n(1)), [
+            // (a name with a repair in it, `</a.>`: its tokens as they stand are a wrong name)
+            if_(and(v('ok'), gt(call('riRepN', v('h'), RM_LEN), n(0))), [
+              let_('q', POS),
+              undo('k'),
+              while_(lt(POS, v('q')), [run('enLeafKid')]),
+              set('ok', fls),
+            ], [run('enUnmark', v('k'))]),
+            rmSet(n(RM_PROBE), v('pr')),
+          ]),
+          inc('i'),
+          if_(and(not(v('ok')), or(eq(v('at'), n(1)), eq(v('at'), n(2)))), [
+            set('ok', call('riEndName', v('b'), v('c'))),
+            if_(eq(v('at'), n(1)), [inc('i')]),
+            if_(ne(call('enPeekLid'), n(mk.close)), [set('i', v('nn'))]),
+          ]),
+        ]),
+      ]),
+      setE('mk', v('m0')),
+      ret(v('ok')),
+    ]),
+    op(REC_S_MKTEST, [ret(call('enMk', S1))]),
+  ] : mk ? [
     // A markup container's steps: the element-name register put back after, as REC_S_CTX does the word.
     // Recovering, the container is on the open-container stack while its steps run (its `open` test
     // sets the register to the token before the position: the same index), and its last S2 steps (the end tag) that
@@ -2030,8 +2084,35 @@ const riMkExtOf = (mk: MkIds): Fn => method('riMkExt', [['p0', 'int']], ['int'],
 // damaged tag (34 stray end tags: 33 attempts, steps quadratic in the damages); this bounds the attempts they take.
 // At or before the first bar each still needs a bar of its own (a token repair at that bar is tried first: the end tag
 // `</script` at the end of input gets its `>`, it is not skipped).
-const riMkPast = method('riMkPast', [['p', 'int']], ['bool'], [
-  ret(and(gt(rm(RM_NB), n(0)), lt(rm(RM_BARS), v('p')))),
+const riMkPastOf = (slash: number): Fn => method('riMkPast', [['p', 'int']], ['bool'], [
+  ret(and(gt(rm(RM_NB), n(0)), lt(rm(RM_BARS), off(slash, v('p'))))),
+]);
+// An end tag's name, the tokens from b to the position (its nodes from height c), is not its start tag's, or there is none (a region entered from
+// code: MkIds.back).
+// Where a repair fires (riNear, or after the first bar, as riMkEnd: nothing else can be read there) it is one `$error`
+// over the name, whose node stays inside it. Its record is a skip at the name's last token whose arg is -1 - the start
+// tag's name's last token (no other skip's arg is negative; repairDiag reads both names back from them): `expected
+// '</a>'` at the name. No token there (the whole end tag or its name is missing, REC_S_MK): one `$missing` with the same words.
+// The kind of the token at p (p after the position; -1: the end of input). It is read, so the lookahead mark takes it in.
+const riMkKid = method('riMkKid', [['p', 'int']], ['int'], [
+  let_('save', POS),
+  let_('le', LOOK_END),
+  setE('pos', v('p')),
+  let_('k', call('enPeekKid')),
+  let_('e', LOOK_END),
+  setE('pos', v('save')),
+  if_(gt(v('le'), v('e')), [set('e', v('le'))]),
+  run('enLookSet', v('e')),
+  ret(v('k')),
+]);
+const riEndName = method('riEndName', [['b', 'int'], ['c', 'int']], ['bool'], [
+  let_('p', POS),
+  let_('pr', rm(RM_PROBE)),
+  if_(or(eq(rm(RM_REC), n(0)), not(or(call('riNear', v('p')), and(call('riMkPast', v('p')), or(lt(v('pr'), n(0)), gt(v('p'), v('pr'))))))), [run('riFail', v('p')), ret(fls)]),
+  if_(eq(v('b'), v('p')), [run('riRepNode', T(TR(1)), n(DK_MISS_LIT), sub(n(-1), int(eng('mk')))), ret(tru)]),
+  run('enFin', T(TR(0)), v('c'), n(0), v('b')),
+  rmPush(n(DK_SKIP), sub(v('p'), n(1)), sub(n(-1), int(eng('mk')))), fired,
+  ret(tru),
 ]);
 // The attempt cap reached (the last attempt: RM_MAX_BARS bars) and p after the first bar: rule (a) fires there without a
 // bar of its own, as (b) and (c) do after the first bar (riMkPast). More malformed tags than bars then end in a tree
@@ -2384,6 +2465,21 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
   params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
+    // A supplied end tag (riMkEnd): a missing literal whose arg is -1 - q, q the index of the start tag's name token:
+    // the diagnostic names the region's tagOpen and the name's range (txtOff / txtEnd).
+    // (a name of several tokens: from the token after the tag's opener, or after a closeMarker skipped there: `</a>` where
+    // an element is due reads as `<a>`; a skip with such an arg: a wrong name, t its last token, at its range: riEndName)
+    ...(mk !== null && mk.back >= 0 ? [if_(and(or(eq(v('kind'), n(DK_MISS_LIT)), eq(v('kind'), n(DK_SKIP))), lt(v('arg'), n(0))), [
+      { k: 'let', name: 'q', ty: 'idx', init: sub(n(-1), v('arg')) }, { k: 'let', name: 'a', ty: 'idx', init: v('q') },
+      while_(mk.marker < 0 ? ne(tokId(sub(v('a'), n(1)), 'lid'), n(mk.open)) : and(ne(tokId(sub(v('a'), n(1)), 'lid'), n(mk.open)), ne(tokId(sub(v('a'), n(1)), 'lid'), n(mk.marker))), [set('a', sub(v('a'), n(1)))]),
+      let_('o', v('t')), let_('e', v('t')),
+      if_(eq(v('kind'), n(DK_SKIP)), [
+        { k: 'let', name: 'z', ty: 'idx', init: v('t') },
+        while_(ne(tokId(sub(v('z'), n(1)), 'kid'), n(mk.back)), [set('z', sub(v('z'), n(1)))]),
+        set('o', tok(v('z'), 'off')), set('e', tok(v('t'), 'end')),
+      ]),
+      ret(diag(n(DK_MISS_LIT), v('o'), v('e'), n(-1), n(-1), n(mk.open), tok(v('a'), 'off'), tok(v('q'), 'end'))),
+    ])] : []),
     if_(or(eq(v('kind'), n(DK_SKIP)), eq(v('kind'), n(DK_DEEP))), [
       if_(gt(v('arg'), n(0)), [
         // Named by the first token with a width, the skip's or after it (a zero-width token has no
@@ -2398,9 +2494,7 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
     ]),
     // A template piece's invalid escape (riTplPiece, riTpl): t is the backslash's offset.
     ...(cooked ? [if_(eq(v('kind'), n(DK_BADESC)), [ret(diag(v('kind'), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
-    // A supplied end tag (riMkEnd): a missing literal whose arg is -1 - q, q the index of the start tag's name token:
-    // the diagnostic names the region's tagOpen and the name's range (txtOff / txtEnd).
-    ...(mk ? [if_(and(eq(v('kind'), n(DK_MISS_LIT)), lt(v('arg'), n(0))), [ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), n(mk.open), tok(sub(n(-1), v('arg')), 'off'), tok(sub(n(-1), v('arg')), 'end')))])] : []),
+    ...(mk !== null && mk.back < 0 ? [if_(and(eq(v('kind'), n(DK_MISS_LIT)), lt(v('arg'), n(0))), [ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), n(mk.open), tok(sub(n(-1), v('arg')), 'off'), tok(sub(n(-1), v('arg')), 'end')))])] : []),
     ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('arg'))),
   ],
 });
@@ -2761,9 +2855,10 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, arena = true): Fn[] {
   // (the tag repairs keep token indices ahead of the position; an indent grammar's total lex can stop)
-  if (slash >= 0 && (markup !== null || flags)) throw new Error('recovery: a grammar with slash forms and a markup container or indentation is not supported');
-  return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null, slash), riMemoOf(verify, markup !== null, measure, slash), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites, slash), riListOf(slash >= 0 && follow), ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, sites, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, sites, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites, opAt, slash),
-    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+  const root = markup !== null && markup.back < 0 ? markup : null;
+  if (slash >= 0 && (root !== null || flags)) throw new Error('recovery: a grammar with slash forms and a root region\'s markup container or indentation is not supported');
+  return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(root !== null), riMoKeepOf(root !== null), riMoReplayOf(root !== null, slash), riMemoOf(verify, root !== null, measure, slash), ...(verify ? [riMoCheckOf(root !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites, slash), riListOf(slash >= 0 && follow), ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen), ...(root ? [riMkNameOf(root), riMkIsEndOf(root), riMkOpenIs, riMkPastOf(slash), riMkLast, riMkEndOk, riMkEnd, riMkExtOf(root), riMkTagOk, riMkTagDo] : markup ? [riMkPastOf(slash), riEndName, riMkKid] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, sites, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, sites, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites, opAt, slash),
+    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0).filter((f) => f.name !== 'rbMark' && f.name !== 'rbReset').map((f): Fn => ({ ...f, of: 'parse' })), ...RB_EXTERNS_INTERP] : [])];
 }
 
