@@ -390,11 +390,11 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 
 // ── 6b. an element region's routines are the interpreter's (src/interpreter/lexer.ts) ──
 // The region tokens (children text, tag tokens) scan to their regex's end; the type-parameter
-// vetoes decide what the interpreter's LX_TP_HEAD / LX_TP_SIG regexes decide, on every text built
+// veto decides what the interpreter's LX_TP_HEAD regex decides, on every text built
 // from a vocabulary of the pieces they read, and how far they read bounds where they could have
 // looked (an extension of the text past that bound never changes the decision).
 {
-  const { scannerName, EL_OPENS_FN, EL_NOT, EL_OPEN, EL_SPECULATE } = await import('../src/ir/lex-family.ts');
+  const { scannerName, EL_OPENS_FN, EL_NOT, EL_OPEN } = await import('../src/ir/lex-family.ts');
   let scanned = 0, decided = 0;
   for (const path of ['../typescriptreact.ts', '../javascriptreact.ts', './fixtures/elementdialect.ts', './fixtures/textdialect.ts']) {
     const g = (await import(path)).default as Grammar;
@@ -402,7 +402,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const e = gir.elements!;
     const region = [...(e.text ? [e.text] : []), ...e.tagTokens];
     // the TS target returns the opens step's second value in a module slot (tsSlotted in src/targets/target-ts.ts)
-    const opens = e.entry === 'operand' && (e.head || e.signature) ? [EL_OPENS_FN, `${EL_OPENS_FN}_r1`] : [];
+    const opens = e.entry === 'operand' && e.head ? [EL_OPENS_FN, `${EL_OPENS_FN}_r1`] : [];
     const f = join(dir, `el${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
     writeFileSync(f, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${[...region.map((n) => scannerName(n)), ...opens].join(', ')} };\n`);

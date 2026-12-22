@@ -12,16 +12,18 @@
 
    The stream before a slash does not depend on a demand at it: the parse holds tokens it has read as
    indices (leaves, nodes, frames), which no relex maps. A lexer decides a token from the text before
-   it and from what it looks at after it; the one look ahead that lexes (a type-parameter signature's
-   group, lexed to decide its tagOpen: lex-family.ts EL_SPECULATE) therefore reads every slash by the
-   context rule, never by the log, in each lexer (the interpreter's too).
+   it and from what it looks at after it, and looks at no token after it.
+
+   A tagOpen is the other token a parser may read in a form the lexer did not give it: where an operand
+   may start the lexer opens an element at it, and a type-parameter list's reader demands code there
+   (recode). Its demand is an entry of form 0 at the tagOpen's offset; no slash begins there.
 
    A longest-match candidate's MARK is the log's length at its start (the loop's baseline: what it
    opened with, or what its live best kept). A candidate that is not taken is undone to its mark
    (undo); one that succeeds keeps the demands below its end (the slashes it consumed) and undoes the
    rest, and where it reads a slash the best consumed in another form, the text is a CONFLICT: a
    syntax error at that slash (settle). */
-import { type bool, type idx, type int, type toks, $when } from './algo-ts-prelude.ts';
+import { type bool, type idx, type int, type lid, type toks, $when } from './algo-ts-prelude.ts';
 
 /* Generation-time input. `empty`: a candidate's end asks whether the log is empty instead of whether it grew
    past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest.
@@ -85,6 +87,34 @@ export function demand(rx: int): bool {
   if (relexAt(o)) return true;
   lgCut(lgLen() - 1);
   return false;
+}
+
+/* Whether a signature begins in the text at offset o (lex-family.ts EL_SIG_FN). */
+// @method @reads
+export declare function lgSig(o: int): bool;
+
+/* After a type-parameter list's tagClose (Step 'recode'): true. Where the element region's text token (kind
+   `text`) follows, the lexer had opened an element at the list's tagOpen: only a tag's end is followed by
+   text. Where a signature begins in that text (`<T>(x: T) => T` in a type), code is demanded at the
+   tagOpen. The list's own tokens are the same in both readings, so the indices the parse holds stay. */
+// @inline @method
+export function recode(text: int, open: lid, close: lid): bool {
+  if (pos < toks.length && toks[pos].kid === text) recodeAt(open, close);
+  return true;
+}
+// @rare @method
+export function recodeAt(open: lid, close: lid): void {
+  if (!lgSig(toks[pos].off)) return;
+  let k: idx = pos - 1;
+  let n: int = 1;
+  while (n > 0) {
+    k = k - 1;
+    if (toks[k].lid === close) n = n + 1;
+    if (toks[k].lid === open) n = n - 1;
+  }
+  let o: int = toks[k].off;
+  lgPush(o << 1);
+  if (!relexAt(o)) lgCut(lgLen() - 1);
 }
 
 /* The stream re-lexed around offset o in the log's forms, every index the parse keeps mapped:

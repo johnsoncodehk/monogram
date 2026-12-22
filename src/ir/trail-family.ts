@@ -7,9 +7,9 @@
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as TR from './trail.algo.gen.ts';
 
-const trailFns = (empty: boolean, verify: boolean): Fn[] => [
+const trailFns = (empty: boolean, verify: boolean, recode: boolean): Fn[] => [
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(),
-  TR.rxAt(), TR.demand(), ...(verify ? [TR.lgBefore(), TR.lgMoved()] : []), TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
+  TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt()] : []), ...(verify ? [TR.lgBefore(), TR.lgMoved()] : []), TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop(), TR.settle(), TR.undo(), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
 ];
 export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;
 
@@ -18,7 +18,8 @@ const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDr
 
 // `only`: the methods it admits (Rust prints rxAt on the lexer's half of the trail, the rest on the parser). `empty`:
 // a candidate's fast test compares the log's length with 0, not with its mark (Rust: the compare then loads no
-// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts).
-export function emitTrailFamily(L: Lowering, only?: (name: string) => boolean, empty = false, verify = false): string {
-  return printFns(L, trailFns(empty, verify).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);
+// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `recode`: the grammar's
+// elements have a type-parameter signature (ElementPlan.signature).
+export function emitTrailFamily(L: Lowering, only?: (name: string) => boolean, empty = false, verify = false, recode = false): string {
+  return printFns(L, trailFns(empty, verify, recode).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);
 }
