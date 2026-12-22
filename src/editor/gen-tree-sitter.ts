@@ -1,5 +1,5 @@
 import type { ContextualScope, Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
-import { markupOf, refuseTemplateFacts } from '../grammar/markup-view.ts';
+import { drawnTagName, markupOf, refuseTemplateFacts } from '../grammar/markup-view.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
@@ -3118,7 +3118,7 @@ function externalSymbols(ctx: GrammarJsContext): string[] {
 function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<TreeSitterOutput, 'treeSitterJson' | 'refusals'> {
   const m = markupOf(grammar)!;
   refuseTemplateFacts(m, 'tree-sitter');
-  const idTok = grammar.tokens.find(t => t.identifier);
+  const idTok = drawnTagName(grammar);
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
   const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'tree-sitter'));
   const o = m.tagOpen, c = m.tagClose, sl = m.closeMarker ?? '/';

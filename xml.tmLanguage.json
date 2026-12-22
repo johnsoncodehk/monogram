@@ -1,0 +1,742 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "XML",
+  "scopeName": "text.xml",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#declaration-xmldecl"
+    },
+    {
+      "include": "#declaration-pi"
+    },
+    {
+      "include": "#declaration-doctype"
+    },
+    {
+      "include": "#declaration-element-decl"
+    },
+    {
+      "include": "#declaration-attlist-decl"
+    },
+    {
+      "include": "#declaration-entity-decl"
+    },
+    {
+      "include": "#declaration-notation-decl"
+    },
+    {
+      "include": "#text-token-cdata"
+    },
+    {
+      "include": "#text-token-reference"
+    },
+    {
+      "include": "#text-token-bare-ampersand"
+    },
+    {
+      "include": "#text-token-no-text"
+    },
+    {
+      "include": "#text-token-blank"
+    },
+    {
+      "include": "#tag"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.block.xml",
+      "begin": "<!--",
+      "end": "-->",
+      "captures": {
+        "0": {
+          "name": "punctuation.definition.comment.xml"
+        }
+      }
+    },
+    "declaration-xmldecl": {
+      "name": "meta.tag.preprocessor.xml",
+      "begin": "(<\\?)(xml(?=[ \\t\\r\\n]|$))",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "entity.name.tag.xml"
+        }
+      },
+      "end": "(\\?>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#entity-attribute-name-list-klbw"
+        }
+      ]
+    },
+    "declaration-pi": {
+      "name": "meta.tag.preprocessor.xml",
+      "begin": "(<\\?)((?![xX][mM][lL](?![^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]))[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*(?=[ \\t\\r\\n]|\\?>|$))",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "entity.name.tag.xml"
+        }
+      },
+      "end": "(\\?>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#entity-attribute-name-list-klbw"
+        }
+      ]
+    },
+    "declaration-doctype": {
+      "name": "meta.tag.sgml.doctype.xml",
+      "begin": "(<!)(DOCTYPE)(?:\\s+([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "keyword.other.doctype.xml"
+        },
+        "3": {
+          "name": "variable.other.xml"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.brackets.begin.xml"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.brackets.end.xml"
+            }
+          },
+          "name": "meta.internalsubset.xml",
+          "patterns": [
+            {
+              "include": "#comment"
+            },
+            {
+              "include": "#declaration-pi"
+            },
+            {
+              "include": "#declaration-element-decl"
+            },
+            {
+              "include": "#declaration-attlist-decl"
+            },
+            {
+              "include": "#declaration-entity-decl"
+            },
+            {
+              "include": "#declaration-notation-decl"
+            },
+            {
+              "include": "#text-token-pereference"
+            }
+          ]
+        },
+        {
+          "include": "#quoted-double-drqt"
+        },
+        {
+          "include": "#quoted-single-kqyh"
+        },
+        {
+          "match": "SYSTEM(?![\\w:.-])|PUBLIC(?![\\w:.-])",
+          "name": "keyword.other.doctype.xml"
+        },
+        {
+          "include": "#variable-rnuw"
+        }
+      ]
+    },
+    "declaration-element-decl": {
+      "name": "meta.tag.sgml.element.xml",
+      "begin": "(<!)(ELEMENT)(?:\\s+([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "keyword.other.declaration.xml"
+        },
+        "3": {
+          "name": "variable.other.xml"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#quoted-double-drqt"
+        },
+        {
+          "include": "#quoted-single-kqyh"
+        },
+        {
+          "include": "#text-token-pereference"
+        },
+        {
+          "match": "#PCDATA(?![\\w:.-])|EMPTY(?![\\w:.-])|ANY(?![\\w:.-])",
+          "name": "storage.type.xml"
+        },
+        {
+          "include": "#variable-rnuw"
+        }
+      ]
+    },
+    "declaration-attlist-decl": {
+      "name": "meta.tag.sgml.attlist.xml",
+      "begin": "(<!)(ATTLIST)(?:\\s+([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "keyword.other.declaration.xml"
+        },
+        "3": {
+          "name": "variable.other.xml"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#quoted-double-drqt"
+        },
+        {
+          "include": "#quoted-single-kqyh"
+        },
+        {
+          "include": "#text-token-pereference"
+        },
+        {
+          "match": "#REQUIRED(?![\\w:.-])|#IMPLIED(?![\\w:.-])|#FIXED(?![\\w:.-])",
+          "name": "storage.modifier.xml"
+        },
+        {
+          "match": "ENTITIES(?![\\w:.-])|NMTOKENS(?![\\w:.-])|NMTOKEN(?![\\w:.-])|IDREFS(?![\\w:.-])|CDATA(?![\\w:.-])|IDREF(?![\\w:.-])|ID(?![\\w:.-])",
+          "name": "storage.type.xml"
+        },
+        {
+          "match": "NOTATION(?![\\w:.-])|ENTITY(?![\\w:.-])",
+          "name": "keyword.other.declaration.xml"
+        },
+        {
+          "include": "#variable-rnuw"
+        }
+      ]
+    },
+    "declaration-entity-decl": {
+      "name": "meta.tag.sgml.entity.xml",
+      "begin": "(<!)(ENTITY)(?:\\s+([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "keyword.other.declaration.xml"
+        },
+        "3": {
+          "name": "variable.other.xml"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#quoted-double-drqt"
+        },
+        {
+          "include": "#quoted-single-kqyh"
+        },
+        {
+          "include": "#text-token-pereference"
+        },
+        {
+          "match": "SYSTEM(?![\\w:.-])|PUBLIC(?![\\w:.-])",
+          "name": "keyword.other.doctype.xml"
+        },
+        {
+          "match": "NDATA(?![\\w:.-])",
+          "name": "keyword.other.declaration.xml"
+        },
+        {
+          "include": "#variable-rnuw"
+        }
+      ]
+    },
+    "declaration-notation-decl": {
+      "name": "meta.tag.sgml.notation.xml",
+      "begin": "(<!)(NOTATION)(?:\\s+([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "keyword.other.declaration.xml"
+        },
+        "3": {
+          "name": "variable.other.xml"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#quoted-double-drqt"
+        },
+        {
+          "include": "#quoted-single-kqyh"
+        },
+        {
+          "include": "#text-token-pereference"
+        },
+        {
+          "match": "SYSTEM(?![\\w:.-])|PUBLIC(?![\\w:.-])",
+          "name": "keyword.other.doctype.xml"
+        },
+        {
+          "include": "#variable-rnuw"
+        }
+      ]
+    },
+    "text-token-cdata": {
+      "name": "string.unquoted.cdata.xml",
+      "begin": "<!\\[CDATA\\[",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.xml"
+        }
+      },
+      "end": "\\]\\]>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xml"
+        }
+      }
+    },
+    "text-token-reference": {
+      "match": "(&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)",
+      "captures": {
+        "1": {
+          "name": "constant.character.entity.xml"
+        }
+      }
+    },
+    "text-token-bare-ampersand": {
+      "match": "(&)",
+      "captures": {
+        "1": {
+          "name": "invalid.illegal.bad-ampersand.xml"
+        }
+      }
+    },
+    "text-token-no-text": {
+      "match": "(\\]\\]>|[\\v\\f])",
+      "captures": {
+        "1": {
+          "name": "invalid.illegal.character-data.xml"
+        }
+      }
+    },
+    "text-token-blank": {
+      "match": "(?:(?<![^>])[ \\t\\r\\n]+(?=<|$))",
+      "captures": {}
+    },
+    "text-token-pereference": {
+      "match": "(%[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*;)",
+      "captures": {
+        "1": {
+          "name": "constant.character.entity.parameter.xml"
+        }
+      }
+    },
+    "tag": {
+      "name": "meta.tag.xml",
+      "begin": "(<)(/?)([^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "2": {
+          "name": "punctuation.definition.tag.begin.xml"
+        },
+        "3": {
+          "name": "entity.name.tag.xml"
+        }
+      },
+      "end": "(/?)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.xml"
+        },
+        "2": {
+          "name": "punctuation.definition.tag.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#attribute"
+        }
+      ]
+    },
+    "attribute": {
+      "patterns": [
+        {
+          "begin": "(?:^|(?<=[\\s<\"']))((?<![^ \\t\\r\\n])[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*)(?=[=\\s/>]|$)",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.other.attribute-name.xml"
+            }
+          },
+          "end": "(?=\\s*[^=\\s])|(?!\\G)(?<=\"|')",
+          "patterns": [
+            {
+              "match": "(=)\\s*(?:((\")((?:[^\"<&\\x00-\b\\v\\f\u000e-\u001f￾￿]|&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)*)(\"))|((')((?:[^'<&\\x00-\b\\v\\f\u000e-\u001f￾￿]|&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)*)(')))",
+              "captures": {
+                "1": {
+                  "name": "punctuation.separator.key-value.xml"
+                },
+                "2": {
+                  "name": "string.quoted.double.xml"
+                },
+                "3": {
+                  "name": "punctuation.definition.string.begin.xml"
+                },
+                "4": {
+                  "name": "string.quoted.double.xml",
+                  "patterns": [
+                    {
+                      "include": "#text-token-reference-list-mwlo"
+                    }
+                  ]
+                },
+                "5": {
+                  "name": "punctuation.definition.string.end.xml"
+                },
+                "6": {
+                  "name": "string.quoted.single.xml"
+                },
+                "7": {
+                  "name": "punctuation.definition.string.begin.xml"
+                },
+                "8": {
+                  "name": "string.quoted.single.xml",
+                  "patterns": [
+                    {
+                      "include": "#text-token-reference-list-mwlo"
+                    }
+                  ]
+                },
+                "9": {
+                  "name": "punctuation.definition.string.end.xml"
+                }
+              }
+            },
+            {
+              "begin": "(=)\\s*((\"))",
+              "beginCaptures": {
+                "1": {
+                  "name": "punctuation.separator.key-value.xml"
+                },
+                "2": {
+                  "name": "string.quoted.double.xml"
+                },
+                "3": {
+                  "name": "punctuation.definition.string.begin.xml"
+                }
+              },
+              "end": "((\"))",
+              "endCaptures": {
+                "1": {
+                  "name": "string.quoted.double.xml"
+                },
+                "2": {
+                  "name": "punctuation.definition.string.end.xml"
+                }
+              },
+              "contentName": "string.quoted.double.xml",
+              "patterns": [
+                {
+                  "include": "#text-token-reference-list-mwlo"
+                }
+              ]
+            },
+            {
+              "begin": "(=)\\s*(('))",
+              "beginCaptures": {
+                "1": {
+                  "name": "punctuation.separator.key-value.xml"
+                },
+                "2": {
+                  "name": "string.quoted.single.xml"
+                },
+                "3": {
+                  "name": "punctuation.definition.string.begin.xml"
+                }
+              },
+              "end": "(('))",
+              "endCaptures": {
+                "1": {
+                  "name": "string.quoted.single.xml"
+                },
+                "2": {
+                  "name": "punctuation.definition.string.end.xml"
+                }
+              },
+              "contentName": "string.quoted.single.xml",
+              "patterns": [
+                {
+                  "include": "#text-token-reference-list-mwlo"
+                }
+              ]
+            },
+            {
+              "begin": "(=)(?=\\s*$)",
+              "beginCaptures": {
+                "1": {
+                  "name": "punctuation.separator.key-value.xml"
+                }
+              },
+              "end": "(?=\\s*\\S)(?!\\s*(?:\"|'))|(?!\\G)(?<=\"|')",
+              "patterns": [
+                {
+                  "match": "(?:((\")((?:[^\"<&\\x00-\b\\v\\f\u000e-\u001f￾￿]|&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)*)(\"))|((')((?:[^'<&\\x00-\b\\v\\f\u000e-\u001f￾￿]|&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)*)(')))",
+                  "captures": {
+                    "1": {
+                      "name": "string.quoted.double.xml"
+                    },
+                    "2": {
+                      "name": "punctuation.definition.string.begin.xml"
+                    },
+                    "3": {
+                      "name": "string.quoted.double.xml",
+                      "patterns": [
+                        {
+                          "include": "#text-token-reference-list-mwlo"
+                        }
+                      ]
+                    },
+                    "4": {
+                      "name": "punctuation.definition.string.end.xml"
+                    },
+                    "5": {
+                      "name": "string.quoted.single.xml"
+                    },
+                    "6": {
+                      "name": "punctuation.definition.string.begin.xml"
+                    },
+                    "7": {
+                      "name": "string.quoted.single.xml",
+                      "patterns": [
+                        {
+                          "include": "#text-token-reference-list-mwlo"
+                        }
+                      ]
+                    },
+                    "8": {
+                      "name": "punctuation.definition.string.end.xml"
+                    }
+                  }
+                },
+                {
+                  "begin": "\\s*((\"))",
+                  "beginCaptures": {
+                    "1": {
+                      "name": "string.quoted.double.xml"
+                    },
+                    "2": {
+                      "name": "punctuation.definition.string.begin.xml"
+                    }
+                  },
+                  "end": "((\"))",
+                  "endCaptures": {
+                    "1": {
+                      "name": "string.quoted.double.xml"
+                    },
+                    "2": {
+                      "name": "punctuation.definition.string.end.xml"
+                    }
+                  },
+                  "contentName": "string.quoted.double.xml",
+                  "patterns": [
+                    {
+                      "include": "#text-token-reference-list-mwlo"
+                    }
+                  ]
+                },
+                {
+                  "begin": "\\s*(('))",
+                  "beginCaptures": {
+                    "1": {
+                      "name": "string.quoted.single.xml"
+                    },
+                    "2": {
+                      "name": "punctuation.definition.string.begin.xml"
+                    }
+                  },
+                  "end": "(('))",
+                  "endCaptures": {
+                    "1": {
+                      "name": "string.quoted.single.xml"
+                    },
+                    "2": {
+                      "name": "punctuation.definition.string.end.xml"
+                    }
+                  },
+                  "contentName": "string.quoted.single.xml",
+                  "patterns": [
+                    {
+                      "include": "#text-token-reference-list-mwlo"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "quoted-double-drqt": {
+      "name": "string.quoted.double.xml",
+      "begin": "\"",
+      "end": "\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.xml"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#text-token-reference-list-mwlo"
+        }
+      ]
+    },
+    "quoted-single-kqyh": {
+      "name": "string.quoted.single.xml",
+      "begin": "'",
+      "end": "'",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.xml"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.xml"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#text-token-reference-list-mwlo"
+        }
+      ]
+    },
+    "entity-attribute-name-list-klbw": {
+      "patterns": [
+        {
+          "match": "(?<![^ \\t\\r\\n])[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*(?=\\s*(?:=|$))",
+          "name": "entity.other.attribute-name.xml"
+        },
+        {
+          "match": "(=)\\s*((\")(?:(?!\\?>)[^\"])*(\"))",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.key-value.xml"
+            },
+            "2": {
+              "name": "string.quoted.double.xml"
+            },
+            "3": {
+              "name": "punctuation.definition.string.begin.xml"
+            },
+            "4": {
+              "name": "punctuation.definition.string.end.xml"
+            }
+          }
+        },
+        {
+          "match": "(=)\\s*((')(?:(?!\\?>)[^'])*('))",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.key-value.xml"
+            },
+            "2": {
+              "name": "string.quoted.single.xml"
+            },
+            "3": {
+              "name": "punctuation.definition.string.begin.xml"
+            },
+            "4": {
+              "name": "punctuation.definition.string.end.xml"
+            }
+          }
+        }
+      ]
+    },
+    "text-token-reference-list-mwlo": {
+      "patterns": [
+        {
+          "include": "#text-token-reference"
+        },
+        {
+          "include": "#text-token-bare-ampersand"
+        }
+      ]
+    },
+    "variable-rnuw": {
+      "match": "[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*",
+      "name": "variable.other.xml"
+    }
+  }
+}

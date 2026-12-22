@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
+import { declarationWords, markupOf, noScope } from '../grammar/markup-view.ts';
+import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, markupTokenPattern, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern, ContributesManifest } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
@@ -1978,7 +1978,61 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // quoted run (the attribute quotes) a string, any other run of non-blank characters an attribute name. A region: the
   // body may span lines, and it ends at `close` (or runs to the end of the file, as the token).
   const ccTagClose = escapeForCharClass(m.tagClose);
-  const declarationRule = (d: NonNullable<MarkupConfig['declarations']>[number], sfx: string): TmPattern => ({
+  // A declaration with a `body` (DeclarationBody) is drawn by what it says instead: the attributes of a tag, or strings,
+  // words, names, and the declarations its subset holds.
+  const declarationKey = (d: { token: string }) => `declaration-${keyWord(d.token)}`;
+  const textKey = (token: string) => `text-token-${keyWord(token)}`;
+  // the text tokens read inside a quoted value (`markup.valueTokens`), drawn there by their own rules
+  const valueTokens = m.valueTokens?.map(t => {
+    if (!m.textTokens?.includes(t)) throw new Error(`markup.valueTokens: '${t}' is not a text token drawn by the rule lowering (elements.textTokens)`);
+    return { include: `#${textKey(t)}` };
+  });
+  const declaresToken = (t: string) => (m.declarations ?? []).some(d => d.token === t);
+  const heldInclude = (t: string) => ({ include: t === m.comment?.token ? '#comment' : `#${declaresToken(t) ? declarationKey({ token: t }) : textKey(t)}` });
+  const bodyPatterns = (d: NonNullable<MarkupConfig['declarations']>[number], sfx: string): TmPattern[] => {
+    const b = d.body!, scoped = (s: string) => suffixed(s, sfx, grammar);
+    // (one line's pieces, each ended by the declaration's close: a processing instruction ends at the first `?>`, in quotes or not)
+    if (b.attributes) return [
+      ...(m.attributeNameToken ? [{ match: `${tokenPatternToRegex(grammar.tokens.find(t => t.name === m.attributeNameToken)!.pattern)}(?=\\s*(?:=|$))`, name: `entity.other.attribute-name.${sfx}` }] : []),
+      ...attrQuotes.map(q => {
+        const c = escapeRegex(q);
+        return { match: `(=)\\s*((${c})(?:(?!${escapeRegex(d.close)})[^${escapeForCharClass(q)}])*(${c}))`, captures: {
+          '1': { name: `punctuation.separator.key-value.${sfx}` }, '2': { name: `${quoteScope(q) ?? 'string.quoted.other'}.${sfx}` },
+          '3': { name: `punctuation.definition.string.begin.${sfx}` }, '4': { name: `punctuation.definition.string.end.${sfx}` } } };
+      }),
+    ];
+    const words = new Map<string, string[]>();
+    for (const w of declarationWords(b)) { const s = getScope(scopeOverrides, w) ?? noScope(d.token, w); words.set(s, [...words.get(s) ?? [], w]); }
+    const edge = (w: string) => (/\w$/.test(w) ? '(?![\\w:.-])' : '');
+    return [
+      ...(b.subset ? [{
+        begin: escapeRegex(b.subset.open), end: escapeRegex(b.subset.close),
+        beginCaptures: { '0': { name: scoped(getScope(scopeOverrides, b.subset.open) ?? 'punctuation.section.brackets.begin') } },
+        endCaptures: { '0': { name: scoped(getScope(scopeOverrides, b.subset.close) ?? 'punctuation.section.brackets.end') } },
+        name: scoped('meta.internalsubset'), patterns: b.subset.tokens.map(heldInclude),
+      }] : []),
+      ...attrQuotes.map(q => ({
+        name: `${quoteScope(q) ?? 'string.quoted.other'}.${sfx}`, begin: escapeRegex(q), end: escapeRegex(q),
+        beginCaptures: { '0': { name: `punctuation.definition.string.begin.${sfx}` } }, endCaptures: { '0': { name: `punctuation.definition.string.end.${sfx}` } },
+        ...(valueTokens ? { patterns: valueTokens } : {}),
+      })),
+      ...(b.tokens ?? []).map(heldInclude),
+      ...[...words].map(([s, ws]) => ({ match: ws.map(w => `${escapeRegex(w)}${edge(w)}`).join('|'), name: scoped(s) })),
+      ...(b.names !== undefined ? [{ match: namePat, name: scoped(b.names) }] : []),
+    ];
+  };
+  const declarationRule = (d: NonNullable<MarkupConfig['declarations']>[number], sfx: string): TmPattern => d.body ? {
+    ...(d.scope !== undefined ? { name: suffixed(d.scope, sfx, grammar) } : {}),
+    // (the name right after the declaration's own is a name whatever its text: `<!ELEMENT ANY ANY>`)
+    begin: `(${escapeRegex(d.open)})(${tokenPatternToRegex(d.name)})${d.body.names !== undefined ? `(?:\\s+(${namePat}))?` : ''}`,
+    beginCaptures: {
+      '1': { name: `${tagPunct}.begin.${sfx}` },
+      '2': { name: suffixed((typeof d.name === 'string' ? getScope(scopeOverrides, d.name) : undefined) ?? 'entity.name.tag', sfx, grammar) },
+      ...(d.body.names !== undefined ? { '3': { name: suffixed(d.body.names, sfx, grammar) } } : {}),
+    },
+    end: `(${escapeRegex(d.close)})`, endCaptures: { '1': { name: `${tagPunct}.end.${sfx}` } },
+    patterns: bodyPatterns(d, sfx),
+  } : ({
     ...(d.scope !== undefined ? { name: suffixed(d.scope, sfx, grammar) } : {}),
     begin: `(${escapeRegex(d.open)})(${tokenPatternToRegex(d.name)})`,
     beginCaptures: { '1': { name: `${tagPunct}.begin.${sfx}` }, '2': { name: `entity.name.tag.${sfx}` } },
@@ -1988,7 +2042,6 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { match: `[^\\s${ccTagClose}${quoteCc}]+`, name: `entity.other.attribute-name.${sfx}` },
     ],
   });
-  const declarationKey = (d: NonNullable<MarkupConfig['declarations']>[number]) => `declaration-${keyWord(d.token)}`;
   for (const d of m.declarations ?? []) { repository[declarationKey(d)] = declarationRule(d, L); top.push({ include: `#${declarationKey(d)}` }); }
 
   // Character entities (`&amp;` / `&#169;` / `&#xAB;`) in text and quoted attribute values. Driven by
@@ -2438,9 +2491,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   }
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
-  const ruleParts = markupRulePatterns(grammar, AL, [...(m.comment ? [m.comment.token] : []), ...(m.declarations ?? []).map(d => d.token)], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
-  const textKey = (token: string) => `text-token-${keyWord(token)}`;
+  const ruleParts = markupRulePatterns(grammar, AL, [...(m.comment ? [m.comment.token] : []), ...(m.declarations ?? []).map(d => d.token)], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : valueTokens);
   for (const t of ruleParts.text) { repository[textKey(t.token)] = t.rule as TmPattern; top.push({ include: `#${textKey(t.token)}` }); }
+  // the tokens a declaration's body or subset holds that the text does not (XML's `%name;`)
+  for (const t of new Set((m.declarations ?? []).flatMap(d => [...d.body?.tokens ?? [], ...d.body?.subset?.tokens ?? []])))
+    if (t !== m.comment?.token && !declaresToken(t) && !repository[textKey(t)]) repository[textKey(t)] = markupTokenPattern(grammar, AL, t) as TmPattern;
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
   // same shape: `<` + optional `/` + name, attributes, then optional `/` + `>`. One rule per tag-name entry of the place.

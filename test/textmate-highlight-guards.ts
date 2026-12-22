@@ -274,7 +274,7 @@ for (const c of cases) {
   const dir = mkdtempSync(join(tmpdir(), 'monogram-vscode-'));
   const fail = (m: string) => { failed++; console.log(`FAIL [vscode extension] ${m}`); };
   try {
-    execFileSync(process.execPath, ['src/cli.ts', 'typescript.ts', 'typescriptreact.ts', 'javascript.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', '--vscode', dir], { stdio: 'pipe' });
+    execFileSync(process.execPath, ['src/cli.ts', 'typescript.ts', 'typescriptreact.ts', 'javascript.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', 'xml.ts', '--vscode', dir], { stdio: 'pipe' });
     const { contributes } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
     const named: string[] = [...contributes.grammars.map((g: { path: string }) => g.path), ...contributes.languages.map((l: { configuration: string }) => l.configuration)];
     for (const path of named) {

@@ -768,6 +768,7 @@ const GRAMMARS: GrammarCfg[] = [
   { name: 'html', module: '../html.ts', scopeName: 'text.html.basic', tm: 'html.tmLanguage.json',
     tmExtra: { 'source.js': 'javascript.tmLanguage.json', 'source.css': 'html.tmLanguage.json' } },
   { name: 'yaml', module: '../yaml.ts', scopeName: 'source.yaml', tm: 'yaml.tmLanguage.json' },
+  { name: 'xml', module: '../xml.ts', scopeName: 'text.xml', tm: 'xml.tmLanguage.json' },
 ];
 
 // ── the fixed-denominator obligation census per grammar (the ledger row) ──

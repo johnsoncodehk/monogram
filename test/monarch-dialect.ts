@@ -431,8 +431,26 @@ function monacoCompileProblems(lang: MonarchLanguage): string[] {
   }
   return bad;
 }
+// ── 2c. XML (the committed `xml.monarch.json`): what its markup path draws that html's does not — text tokens, a
+// declaration's body, a DOCTYPE's subset.
+{
+  section = 'xml';
+  const mon = monOf('xml.monarch.json');
+  const has = (id: string, src: string, text: string, token: string) => rows.push({ section, id, status: 'pass', check: () => {
+    const toks = tokenize(mon(), src);
+    return { ok: toks.some(t => t.text === text && t.token === token), saw: toks.map(t => `${JSON.stringify(t.text)}:${t.token || "''"}`).join(' ') };
+  } });
+  has('a tag inside a CDATA section is a string', '<a><![CDATA[<b>]]></a>', '<', 'string');
+  has('the tag after a CDATA section over lines is a tag', '<a><![CDATA[\n]]><b/></a>', 'b', 'tag');
+  has('a reference in a value', '<a b="x&amp;"/>', '&amp;', 'constant');
+  has('a reference in text', '<a>x&#65;</a>', '&#65;', 'constant');
+  has("an instruction ends at `?>`, in a quote or not", '<a><?p "x ?><b/></a>', 'b', 'tag');
+  has('a declaration of a DOCTYPE', '<!DOCTYPE a [<!ENTITY e "x > ]">]><a/>', 'ENTITY', 'keyword');
+  has('the element after a DOCTYPE with a `>` and a `]` in it', '<!DOCTYPE a [<!ENTITY e "x > ]">]><bb/>', 'bb', 'tag');
+}
+
 section = 'monaco-compile';
-for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json'])
+for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json', 'xml.monarch.json'])
   rows.push({ section, id: `${file} passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(JSON.parse(readFileSync(file, 'utf8'))); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });
 for (const [name, g] of [['elementdialect', elementDialect], ['textdialect', textDialect]] as const)
   rows.push({ section, id: `the ${name} Monarch passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(generateMonarch(g)); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });

@@ -14,6 +14,7 @@
 
 import { CTX_CASES } from './context-cases.ts';
 import { HTML_MALFORMED, HTML_WELL_FORMED } from './html-cases.ts';
+import { XML_NAMES, XML_NOT_NAMES, XML_NOT_WELL_FORMED, XML_WELL_FORMED } from './xml-cases.ts';
 import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
 
 // the sources of test/inert-cases.ts a grammar accepts, or rejects
@@ -1850,5 +1851,11 @@ export const CASES: Case[] = [
     grammar: 'html', path: '../html.ts',
     accept: HTML_WELL_FORMED,
     reject: HTML_MALFORMED,
+  },
+  {
+    // A root region without void or raw-text elements, whose DOCTYPE is one long token (test/xml-conformance.ts asks expat).
+    grammar: 'xml', path: '../xml.ts',
+    accept: [...XML_WELL_FORMED, ...XML_NAMES].map(([text]) => text),
+    reject: [...XML_NOT_WELL_FORMED, ...XML_NOT_NAMES].map(([text]) => text),
   },
 ];

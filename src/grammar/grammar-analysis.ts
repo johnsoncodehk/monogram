@@ -321,19 +321,22 @@ export function entryDerivesEmpty(nullableRules: ReadonlySet<string>, entry: str
   return nullableRules.has(entry);
 }
 
+/** A generator that draws nothing of a grammar, and says why. src/cli.ts lists it and writes the other outputs. */
+export class GrammarRefused extends Error {}
+
 /** The token a markup grammar's attribute NAME is (`markup.attributeNameToken`): the one pattern the
  *  Monarch and tree-sitter markup renderers draw an attribute from. Without it a tag's attributes are
  *  the grammar's rules over the ordinary scan (several tokens and literals, as
  *  `test/fixtures/vuetpl.ts` writes them), which only the TextMate grammar derives (through the rule
  *  lowering): `who` refuses the grammar here, by name, instead of drawing its attributes with a
- *  pattern the grammar never states; likewise text tokens besides the comment. */
-export function markupAttributeNameToken(grammar: Grammar, who: string): TokenDecl {
+ *  pattern the grammar never states; likewise text tokens besides the comment, unless `who` draws them. */
+export function markupAttributeNameToken(grammar: Grammar, who: string, drawsTextTokens = false): TokenDecl {
   const name = markupOf(grammar)?.attributeNameToken;
   if (name === undefined) {
-    throw new Error(`${who}: grammar ${grammar.name} is a markup grammar without markup.attributeNameToken: its attributes are rules over several tokens, and ${who} draws an attribute only as one attribute-name token's pattern (deriving it from the attribute rules is built for TextMate only, src/editor/tm-rule-lowering.ts)`);
+    throw new GrammarRefused(`${who}: grammar ${grammar.name} is a markup grammar without markup.attributeNameToken: its attributes are rules over several tokens, and ${who} draws an attribute only as one attribute-name token's pattern (deriving it from the attribute rules is built for TextMate only, src/editor/tm-rule-lowering.ts)`);
   }
   const more = markupOf(grammar)!.textTokens;
-  if (more) throw new Error(`${who}: grammar ${grammar.name} has text tokens besides the comment (${more.join(', ')}), which ${who} does not draw (the TextMate grammar draws them through the rule lowering)`);
+  if (more && !drawsTextTokens) throw new GrammarRefused(`${who}: grammar ${grammar.name} has text tokens besides the comment (${more.join(', ')}), which ${who} does not draw (the TextMate grammar draws them through the rule lowering)`);
   const tok = grammar.tokens.find(t => t.name === name);
   if (!tok) throw new Error(`${who}: grammar ${grammar.name}: markup.attributeNameToken names ${name}, which is not a token`);
   return tok;

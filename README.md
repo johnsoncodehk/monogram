@@ -29,6 +29,7 @@ Grammars in this repository, all on one engine that knows no language:
 | JavaScript | [`javascript.ts`](javascript.ts) (TypeScript builds on it) | the ECMAScript productions; `tsc`'s JS-mode parser as a measure |
 | JSX / TSX | [`javascriptreact.ts`](javascriptreact.ts), [`typescriptreact.ts`](typescriptreact.ts) | `tsc` |
 | HTML | [`html.ts`](html.ts) | [`parse5`](https://github.com/inikulin/parse5), tree for tree |
+| XML 1.0 | [`xml.ts`](xml.ts) (no tree-sitter output) | [expat](https://libexpat.github.io/), and the [W3C conformance suite](https://www.w3.org/XML/Test/) |
 | YAML | [`yaml.ts`](yaml.ts) (indentation-sensitive) | the [`yaml`](https://github.com/eemeli/yaml) parser over [yaml-test-suite](https://github.com/yaml/yaml-test-suite); highlighter against [RedCMD/YAML-Syntax-Highlighter](https://github.com/RedCMD/YAML-Syntax-Highlighter) |
 
 ## Used by
@@ -52,7 +53,7 @@ Generating needs Node 24+ and a clone of this repository (no `npm install`).
 
 ```bash
 git clone https://github.com/johnsoncodehk/monogram && cd monogram
-node src/cli.ts typescript.ts typescriptreact.ts javascript.ts javascriptreact.ts html.ts yaml.ts \
+node src/cli.ts typescript.ts typescriptreact.ts javascript.ts javascriptreact.ts html.ts xml.ts yaml.ts \
   --vscode ~/.vscode/extensions/monogram-syntax
 ```
 
@@ -74,7 +75,7 @@ The folder's files are checked on every CI run; loading it in a real VS Code has
 tested. What to expect:
 
 - A built-in language is replaced by **scope name** (`source.ts`, `source.tsx`, `source.js`,
-  `source.js.jsx`, `text.html.basic`, `source.yaml`): VS Code uses an installed extension's
+  `source.js.jsx`, `text.html.basic`, `text.xml`, `source.yaml`): VS Code uses an installed extension's
   grammar over its own for the same scope. So it also applies wherever that scope is embedded
   (code fences in Markdown, `<script>` in HTML), and replacing `source.yaml` affects every
   language that uses it.
@@ -287,6 +288,10 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 | YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
 <!-- coverage:end -->
 
+For XML, on 2,842 files of five public projects both grammars draw nearly every character right: the
+generated one 0 wrong of 16.9 million, VS Code's 318, nearly all in `<!DOCTYPE …>`
+([docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md#xml-on-real-files)).
+
 ### Highlighters
 
 On ordinary code the official TypeScript and JavaScript grammars are better today (the table under
@@ -410,7 +415,7 @@ What it handles today, and what it does not:
 |:--|:--|
 | JavaScript, TypeScript, JSX, TSX | shipped; checked against tsc, acorn and test262 ([Conformance](#conformance)) |
 | A template dialect with JSX-like elements over a host language | one grammar file ([A dialect with elements](#a-dialect-with-elements)) |
-| HTML (markup mode), YAML (indentation) | reference parser and highlighters; the portable TypeScript / Go / Rust parsers have both modes, with total parsing and incremental documents |
+| HTML, XML (markup mode), YAML (indentation) | reference parser and highlighters; the portable TypeScript / Go / Rust parsers have both modes, with total parsing and incremental documents |
 | Parameterised productions (strict mode, module goal, `[Yield]`, `[Await]`, `[Return]`) | not yet: a grammar cannot say "this rule, in this context" |
 | Early errors and other static semantics | out of scope for the parser ([docs/CORRECTNESS.md](docs/CORRECTNESS.md)) |
 

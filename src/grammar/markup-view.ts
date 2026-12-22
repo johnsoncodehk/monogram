@@ -9,7 +9,7 @@
 // region and `markup.optionalEndTags` (grammar-analysis.ts markupContainerOf); the markup-mode
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
-import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenDecl, TokenPattern } from './types.ts';
+import type { DeclarationBody, ElementRegion, Grammar, MarkupConfig, RootRawText, RuleExpr, TokenDecl, TokenPattern } from './types.ts';
 import { tokenPatternLiteralRuns, tokenPatternStringDelimiters } from './token-pattern.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
@@ -177,7 +177,7 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
 }
 
 /** The markup view of a grammar: derived from its root region; undefined without one. */
-export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): MarkupConfig | undefined {
+export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'rules' | 'tokens'>): MarkupConfig | undefined {
   const el = grammar.elements;
   if (!el || el.entry !== 'root') {
     if (grammar.markup) throw new Error('markup: needs a root element region (elements.entry: \'root\') that declares the lexing facts');
@@ -197,7 +197,11 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   // delimited by the attribute quotes is the quoted value, which the view draws from `attributeQuotes` (a value only
   // after the assign: its generators draw it there)
   const quoted = (name: string) => { const t = grammar.tokens.find((x) => x.name === name), d = t ? tokenPatternStringDelimiters(t) : []; return d.length > 0 && d.every((q) => (el.attributeQuotes ?? []).includes(q)); };
-  const plain = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
+  // (a plain token no rule takes is read so that the parser rejects it: there is nothing of it to draw)
+  const takes = (e: unknown, name: string): boolean => (Array.isArray(e) ? e.some((x) => takes(x, name))
+    : typeof e === 'object' && e !== null && ((e as RuleExpr).type === 'ref' && (e as { name?: string }).name === name || Object.values(e).some((x) => takes(x, name))));
+  const listed = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
+  const plain = listed.length > 1 ? listed.filter((t) => takes(grammar.rules, t)) : listed;
   const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner && !quoted(t.token));
   if (plain.length > 1 || after.length > 1) no('more than one tag token of a kind');
   if ((el.textTokens ?? []).some((t) => t.after !== undefined)) no('a text token with `after`');
@@ -214,7 +218,11 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const commentTok = comment && grammar.tokens.find((t) => t.name === comment.token);
   if (comment && !commentTok) no(`no token named '${comment.token}'`);
   const others = (el.textTokens ?? []).slice(1).map((t) => grammar.tokens.find((d) => d.name === t.token) ?? no(`no token named '${t.token}'`));
-  const declarations = others.filter((t) => t.declaration).map(declarationPieces);
+  const read = others.filter((t) => t.declaration);
+  // the tokens a declaration's subset holds are drawn from their patterns; the lexer reads the outer token whole
+  const held = read.flatMap((t) => (typeof t.declaration === 'object' ? t.declaration.subset?.tokens ?? [] : []))
+    .map((name) => grammar.tokens.find((d) => d.name === name) ?? no(`declaration.subset: no token named '${name}'`)).filter((t) => t.declaration && !read.includes(t));
+  const declarations = [...read, ...held].map(declarationPieces);
   const more = others.filter((t) => !t.declaration).map((t) => t.name);
   for (const t of el.inert?.textTokens ?? []) if (!grammar.tokens.some((x) => x.name === t.token)) no(`inert.textTokens: no token named '${t.token}'`);
   // the key order is the one the markup declarations had: the generators print in it
@@ -238,6 +246,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(declarations.length ? { declarations } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
+    ...(facts.valueTokens ? { valueTokens: facts.valueTokens } : {}),
     ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
     ...(el.inert ? { inert: el.inert } : {}),
@@ -271,10 +280,23 @@ function declarationPieces(t: TokenDecl): NonNullable<MarkupConfig['declarations
     const items = p.items, open = items[0], body = items[items.length - 2], c = items[items.length - 1];
     const close = closeOrEnd(c);
     const name = items.slice(1, -2);
-    if (typeof open === 'string' && typeof body !== 'string' && body.type === 'repeat' && close !== undefined)
-      return { token: t.name, open, name: name.length === 1 ? name[0] : { type: 'seq', items: name }, close, ...(t.scope !== undefined ? { scope: t.scope } : {}) };
+    // (one that says what its body holds may write the body as any one pattern)
+    if (typeof open === 'string' && typeof body !== 'string' && (body.type === 'repeat' || typeof t.declaration === 'object') && close !== undefined)
+      return { token: t.name, open, name: name.length === 1 ? name[0] : { type: 'seq', items: name }, close, ...(t.scope !== undefined ? { scope: t.scope } : {}),
+        ...(typeof t.declaration === 'object' ? { body: t.declaration } : {}) };
   }
   throw new Error(`elements (root): the declaration token '${t.name}' is not \`open, name, a repeat, close or the end\`: the markup view needs its pieces`);
+}
+
+/** A declaration's words (`DeclarationBody.words`), longest first, so that none is taken for the start of another. */
+export const declarationWords = (b: DeclarationBody): string[] => [...b.words ?? []].sort((x, y) => y.length - x.length);
+/** A word a declaration lists has a scope. */
+export const noScope = (token: string, word: string): never => { throw new Error(`token ${token}: declaration.words lists '${word}', which \`scopes\` gives no scope`); };
+
+/** The token a markup grammar's tag names are drawn from: its `identifier` token when it declares one (html.ts's `TagWord`,
+ *  a transition), else the one the lexer reads there (`elements.tagName`). */
+export function drawnTagName(grammar: Grammar): TokenDecl | undefined {
+  return grammar.tokens.find((t) => t.identifier) ?? grammar.tokens.find((t) => grammar.elements?.entry === 'root' && t.name === grammar.elements.tagName);
 }
 
 // A delimited token `open … close` whose body is a lazy repeat and whose close may be the end of

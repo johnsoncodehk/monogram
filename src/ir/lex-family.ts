@@ -28,7 +28,7 @@ import { relexMode } from './relex-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -104,7 +104,7 @@ function firstUnitAlts(pats: TokenPattern[], ms: string[]): Stmt[] {
 }
 // A class's ASCII ranges, compared with one code unit, and its non-ASCII characters, matched as
 // literals: a non-ASCII character is more than one unit in a UTF-8 target, so no single unit is
-// it. A non-ASCII range has no such spelling; it is refused rather than compared unit by unit.
+// it. A class with a range beyond ASCII has no such spelling (farClass): it decodes the character (WIDE_UNIT).
 function classParts(items: TokenCharClassItem[]): { narrow: CodeRange[]; wide: string[] } {
   const narrow: CodeRange[] = [], wide: string[] = [];
   for (const it of items) {
@@ -115,6 +115,38 @@ function classParts(items: TokenCharClassItem[]): { narrow: CodeRange[]; wide: s
   }
   return { narrow, wide };
 }
+// Such a class's items as ranges of UTF-16 units, the interpreter's comparison. A character beyond U+FFFF is two units
+// there and one character in a UTF-8 target, so a range holds all surrogates or none.
+function farRanges(items: TokenCharClassItem[]): CodeRange[] {
+  return items.map((it): CodeRange => {
+    const [a, b] = it.type === 'char' ? [it.value, it.value] : [it.from, it.to];
+    const lo = a.charCodeAt(0), hi = b.charCodeAt(0);
+    if (a.length > 1 || b.length > 1 || (lo <= 0xdfff && hi >= 0xd800 && (lo > 0xd800 || hi < 0xdfff))) throw new Error(`lex-family: a class with a range beyond ASCII and ${JSON.stringify(a)}-${JSON.stringify(b)}, part of the characters beyond U+FFFF, has no scanner in every target's units`);
+    return [lo, hi];
+  });
+}
+/** The UTF-16 unit the character at p begins with, (s, p) -> int, for a unit >= 128: in a UTF-8 target the character is
+ *  decoded (0xd800 for one beyond U+FFFF, which stands for every surrogate). */
+export const WIDE_UNIT = 'lexWideUnit';
+const UTF16: Expr = { k: 'bin', op: 'eq', a: { k: 'litLen', lit: String.fromCharCode(0xe9) }, b: { k: 'int', v: 1 } };
+const wideUnitFn = (): Fn => {
+  const low = (i: number): Expr => sub(code(add('p', I(i))), I(128));
+  const bits = (a: Expr, n: number, b: Expr): Expr => add(shl(a, I(n)), b);
+  return { ...sig(WIDE_UNIT, 'The UTF-16 unit the character at p, beyond ASCII, begins with (0xd800 for one beyond U+FFFF).', [
+    let_('c', code('p')),
+    if_(UTF16, [ret('c')]),
+    if_(and(lt('c', I(0xe0)), lt(add('p', I(1)), len('s'))), [ret(bits(sub('c', I(0xc0)), 6, low(1)))]),
+    if_(and(lt('c', I(0xf0)), lt(add('p', I(2)), len('s'))), [ret(bits(bits(sub('c', I(0xe0)), 6, low(1)), 6, low(2)))]),
+    ret(I(0xd800)),
+  ]), rare: true };
+};
+// The end of the character at p whose first unit is c, a unit >= 128 (the end of s where s ends inside it).
+const wideEnd: Stmt[] = [
+  let_('e', add('p', I(1))),
+  if_(not(UTF16), [set('e', add('p', I(2))), if_(ge('c', I(0xe0)), [set('e', add('p', I(3)))]), if_(ge('c', I(0xf0)), [set('e', add('p', I(4)))])]),
+  if_(gt('e', len('s')), [ret(len('s'))]), ret('e'),
+];
+
 // A literal's length in the target's units.
 const litLen = (lit: string): Expr => ({ k: 'litLen', lit });
 // The units every match of p takes, where that is one width: a literal's length, one unit for a
@@ -145,6 +177,7 @@ class LexScan {
   constructor(lidTable: readonly string[]) { this.lidTable = lidTable; }
   sets: CharSet[] = [];
   fns: Fn[] = [];
+  wideUnits = false;   // some scanner decodes a character (WIDE_UNIT)
   runs = false;    // some scanner calls the target's runEnd routine
   finds = false;   // some scanner calls the target's find routine
   lids = false;    // some scanner looks a text up in the literal table (a word-set test)
@@ -205,6 +238,18 @@ class LexScan {
     switch (p.type) {
       case 'anyChar': return [if_(lt('p', len('s')), [ret(add('p', I(1)))]), NONE];
       case 'charClass': {
+        if (farClass(p.items)) {
+          // ASCII first, by the unit; a character beyond it by its decoded unit
+          this.wideUnits = true;
+          const rs = farRanges(p.items), taken = (e: Expr): Expr => (p.negate ? not(e) : e);
+          return [
+            if_(ge('p', len('s')), [NONE]), let_('c', code('p')),
+            if_(lt('c', I(128)), [if_(taken(inRanges('c', rs.filter(([lo]) => lo < 128))), [ret(add('p', I(1)))]), NONE]),
+            let_('u', call(WIDE_UNIT, 'p')),
+            if_(not(taken(inRanges('u', rs.filter(([, hi]) => hi >= 128)))), [NONE]),
+            ...wideEnd,
+          ];
+        }
         const { narrow, wide } = classParts(p.items);
         const m = inRanges('c', narrow);
         const head = [if_(ge('p', len('s')), [NONE]), let_('c', code('p'))];
@@ -241,7 +286,7 @@ class LexScan {
         const tail = counted ? [if_(lt('n', I(p.min)), [NONE])] : [];
         const step = [set('q', add('q', I(1))), ...(counted ? [set('n', add('n', I(1)))] : [])];
         const cap = p.max !== undefined ? [if_(ge('n', I(p.max)), [BREAK])] : [];
-        if (typeof b !== 'string' && b.type === 'charClass' && classParts(b.items).wide.length === 0) {
+        if (typeof b !== 'string' && b.type === 'charClass' && !farClass(b.items) && classParts(b.items).wide.length === 0) {
           const m = inRanges('c', classParts(b.items).narrow);
           return [
             let_('q', 'p'), ...(counted ? [let_('n', I(0))] : []),
@@ -475,7 +520,7 @@ class LexScan {
           const it = items[k]!;
           if (typeof it === 'string' && it !== '') {
             body.push(if_(not(hasAt('q', it)), [ret(add('q', litLen(it)))]), set('q', add('q', litLen(it))));
-          } else if (typeof it !== 'string' && it.type === 'charClass' && classParts(it.items).wide.length === 0 && !it.negate) {
+          } else if (typeof it !== 'string' && it.type === 'charClass' && !farClass(it.items) && classParts(it.items).wide.length === 0 && !it.negate) {
             body.push(if_(ge('q', len('s')), [ret(add('q', I(1)))]), if_(not(inRanges(code('q'), classParts(it.items).narrow)), [ret(add('q', I(1)))]), set('q', add('q', I(1))));
           } else break;
         }
@@ -1800,6 +1845,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
       else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
     }
+    if (b.wideUnits) b.fns.push(wideUnitFn());
     f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, lids: b.lids, stopSets: [...b.stopSets.values()] };
     cache.set(ir, f);
   }

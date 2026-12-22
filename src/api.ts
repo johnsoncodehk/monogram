@@ -1,4 +1,4 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed, ValuePattern } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, DeclarationBody, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed, ValuePattern } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, goalWords, whenTest } from './grammar/grammar-utils.ts';
 import { markupInjectMoved } from './grammar/markup-view.ts';
@@ -69,7 +69,7 @@ interface TokenOptions {
   };
   string?: boolean;
   // Highlight-only: a markup text token drawn as a tag (`<!DOCTYPE html>`). See TokenDecl.declaration.
-  declaration?: true;
+  declaration?: true | DeclarationBody;
   // Block-context (flowDepth===0) pattern variant for indentation grammars — see TokenDecl.blockPattern.
   blockPattern?: TokenPattern;
   // Block-context ONLY (indentation grammars): match this token only outside flow — see TokenDecl.blockOnly.
@@ -934,7 +934,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
         postfixAfterValueTexts: tok.opts.regexContext.postfixAfterValueTexts ?? [],
       },
       string: tok.opts.string,
-      ...(tok.opts.declaration ? { declaration: true as const } : {}),
+      ...(tok.opts.declaration ? { declaration: tok.opts.declaration } : {}),
     };
   });
 

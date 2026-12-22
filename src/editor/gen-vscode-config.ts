@@ -1,5 +1,5 @@
 import type { Grammar } from '../grammar/types.ts';
-import { markupOf } from '../grammar/markup-view.ts';
+import { drawnTagName, markupOf } from '../grammar/markup-view.ts';
 import { embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals } from '../grammar/grammar-utils.ts';
 import { tokenPatternBlockDelimiters, tokenPatternHasStartAnchor, tokenPatternLiteralPrefix, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
@@ -123,7 +123,7 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
   }
 
   // ── Word pattern — the identifier token ──
-  const ident = grammar.tokens.find(t => t.identifier);
+  const ident = drawnTagName(grammar);
   if (ident) config.wordPattern = tokenPatternSource(ident);
 
   // ── Indentation — derived from the single-char bracket pairs ──
@@ -239,7 +239,7 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     // skipping void / code-raw elements. The attribute-skip clause is built from the quote chars.
     const qAlts = quotes.map(q => `${escRe(q)}[^${escClass(q)}]*${escRe(q)}`).join('|');
     const attrSkip = `(?:[^${escClass(quotes.join(''))}${escClass(closeMarker)}${tcCls}]|${qAlts})*?`;
-    const beforeOpen = `${to}(?!(?:${voidAlt}))(${tagName})(?:${attrSkip}(?!${cm})${tc})[^${toCls}]*$`;
+    const beforeOpen = `${to}${voidAlt ? `(?!(?:${voidAlt}))` : ''}(${tagName})(?:${attrSkip}(?!${cm})${tc})[^${toCls}]*$`;
     const afterClose = `^${to}${cm}(${tagName})\\s*${tc}`;
     config.onEnterRules = [
       { beforeText: enterText(beforeOpen), afterText: enterText(afterClose), action: { indent: 'indentOutdent' } },
@@ -251,7 +251,7 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     const incComment = cOpen && cClose ? `|${escRe(cOpen)}(?!.*${escRe(cClose)})` : '';
     const decComment = cClose ? `|${escRe(cClose)}` : '';
     config.indentationRules = {
-      increaseIndentPattern: `${to}(?!\\?|(?:${voidAlt})\\b|[^${tcCls}]*${cm}${tc})(${nameClass}+)(?=\\s|${tc})\\b[^${tcCls}]*${tc}(?!.*${to}${cm}\\1${tc})${incComment}${embedsCode ? `|\\{[^}"']*$` : ''}`,
+      increaseIndentPattern: `${to}(?!\\?|${voidAlt ? `(?:${voidAlt})\\b|` : ''}[^${tcCls}]*${cm}${tc})(${nameClass}+)(?=\\s|${tc})\\b[^${tcCls}]*${tc}(?!.*${to}${cm}\\1${tc})${incComment}${embedsCode ? `|\\{[^}"']*$` : ''}`,
       decreaseIndentPattern: `^\\s*(${to}${cm}${nameClass}+\\b[^${tcCls}]*${tc}${decComment}${embedsCode ? `|\\}` : ''})`,
     };
   }

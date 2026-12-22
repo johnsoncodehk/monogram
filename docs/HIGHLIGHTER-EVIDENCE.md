@@ -73,8 +73,34 @@ The baselines are the *maintained* official grammars where they exist: JS/TS use
 [TypeScript-TmLanguage](https://github.com/microsoft/TypeScript-TmLanguage); YAML uses
 [RedCMD/YAML-Syntax-Highlighter](https://github.com/RedCMD/YAML-Syntax-Highlighter), which
 VS Code switched to ([microsoft/vscode#232244](https://github.com/microsoft/vscode/pull/232244)), all as VS Code 1.151.1 bundles them;
-only HTML's baseline is the unmaintained [textmate/html.tmbundle](https://github.com/textmate/html.tmbundle),
-the #203212 case Monogram targets.
+HTML's baseline is the unmaintained [textmate/html.tmbundle](https://github.com/textmate/html.tmbundle)
+and XML's is converted from [atom/language-xml](https://github.com/atom/language-xml), an archived
+repository: the #203212 cases Monogram targets.
+
+### XML on real files
+
+XML is not in the table above: it is graded another way. Every non-blank character of a file
+[`xml.ts`](../xml.ts) parses has a role in the tree (a tag's name, an attribute's value, a declaration's
+keyword, …), and a grammar is wrong where its scopes are of another class than the role's
+([`test/xml-scopes.ts`](../test/xml-scopes.ts); the tree itself is compared with expat's by
+[`test/xml-conformance.ts`](../test/xml-conformance.ts)). Both grammars get the same classes, and a
+difference of scope name inside one class counts for neither.
+
+Every XML-family file of the repository (xml, svg, csproj, props, targets, xaml, xsd, resx, xlf, …) up to
+300 KB:
+
+| Repository | Files | Characters | Monogram: wrong | VS Code 1.151.1: wrong | What the official one gets wrong |
+|---|---|---|---|---|---|
+| apache/maven 3.9.9 | 623 | 836,703 | 0 | 0 | |
+| dotnet/msbuild v17.12.6 | 286 | 10,619,717 | 0 | 0 | |
+| microsoft/vscode 1.105.0 (mostly svg) | 83 | 999,163 | 0 | 316 | `PUBLIC` and both strings of a one-line `<!DOCTYPE svg PUBLIC …>` are plain |
+| microsoft/WPF-Samples 0cf35646 | 1,255 | 4,067,335 | 0 | 2 | the `/>` of a tag is plain |
+| tabler/tabler-icons v3.24.0, every tenth icon | 595 | 425,200 | 0 | 0 | |
+
+So on ordinary files the two are equal, and a reader sees a difference in a file with a DOCTYPE. The
+filed bugs below are where the official grammar loses the rest of a document. Eight more files are
+not XML (seven of Maven's tests are broken on purpose, one WPF sample lacks a closing quote) and have no
+tree to grade by.
 
 ## Every bug filed against the official grammar
 

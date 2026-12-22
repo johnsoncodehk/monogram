@@ -755,6 +755,15 @@ class Lowering {
         contentName: this.contentCapture(e).name, patterns: Lowering.contentPatterns(e),
       };
     }
+    // `open … close` with a scope of its own and no embed (XML's `<![CDATA[ … ]]>`): a region too, over any number of lines
+    if (parts && parts.length === 1 && t.scope !== undefined && typeof parts[0].body !== 'string' && parts[0].body.type === 'repeat') {
+      const [p] = parts;
+      return {
+        name: this.scoped(t.scope),
+        begin: escapeRegex(p.open), beginCaptures: { '0': this.delimScope(t, p.open, 'begin') },
+        end: escapeRegex(p.close), endCaptures: { '0': this.delimScope(t, p.close, 'end') },
+      };
+    }
     const l = this.lower({ type: 'ref', name: t.name }, ctx, true, true);
     return { match: l.re, captures: captureObject(l.caps) };
   }
@@ -878,6 +887,13 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
 export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: { token: string; rule: TmRule }[]; inertAttribute: TmRule[] } {
   const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
   return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared), inertAttribute: l.inertAttributes() };
+}
+
+/** One token of a markup grammar as a pattern (a token only a declaration's body holds). */
+export function markupTokenPattern(grammar: Grammar, suffix: string, token: string): TmRule {
+  const t = grammar.tokens.find(x => x.name === token);
+  if (!t) return fail(`declaration token ${token}`, 'names no token of the grammar');
+  return new Lowering(grammar, suffix).textToken(t, { path: [], who: `the declaration token ${token}` });
 }
 
 /** The rules whose context (`contextualScopes` `within`) the lowering reads: every rule reached from
