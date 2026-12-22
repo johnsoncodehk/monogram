@@ -1,8 +1,8 @@
 {
-  "ts": {"tokens":11206,"wrong":134,"statementsOpen":0,"edits":156,"editsSpread":4},
-  "tsx": {"tokens":12871,"wrong":75,"statementsOpen":0,"edits":204,"editsSpread":19},
-  "js": {"tokens":10785,"wrong":50,"statementsOpen":0,"edits":204,"editsSpread":5},
-  "jsx": {"tokens":3774,"wrong":6,"statementsOpen":0,"edits":132,"editsSpread":27},
-  "html": {"tokens":6498,"wrong":0,"statementsOpen":0,"edits":144,"editsSpread":29},
-  "yaml": {"tokens":2157,"wrong":7,"statementsOpen":0,"edits":204,"editsSpread":45}
+  "ts": {"tokens":11206,"wrong":134,"edits":156,"editsSpread":4},
+  "tsx": {"tokens":12871,"wrong":75,"edits":204,"editsSpread":19},
+  "js": {"tokens":10785,"wrong":50,"edits":204,"editsSpread":5},
+  "jsx": {"tokens":3774,"wrong":6,"edits":132,"editsSpread":27},
+  "html": {"tokens":6498,"wrong":0,"edits":144,"editsSpread":29},
+  "yaml": {"tokens":2157,"wrong":7,"edits":204,"editsSpread":45}
 }

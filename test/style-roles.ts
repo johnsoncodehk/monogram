@@ -15,7 +15,7 @@
 import ts from 'tsc-oracle';
 import { parse as parseHtml } from 'parse5';
 import { parseAllDocuments } from 'yaml';
-import { kindName, oracle } from './oracle.ts';
+import { oracle } from './oracle.ts';
 import { yamlOracle } from './yaml-oracle.ts';
 import type { Lang } from './real-code.ts';
 
@@ -124,7 +124,7 @@ export const EMBEDDED: Record<string, RegExp> = {
 };
 
 // ── TypeScript, JavaScript and their JSX forms (tsc) ─────────────────────────────────────────
-const KIND = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS, jsx: ts.ScriptKind.JSX };
+export const KIND = { ts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX, js: ts.ScriptKind.JS, jsx: ts.ScriptKind.JSX };
 const K = ts.SyntaxKind;
 /** Roles of test/oracle.ts that need no second look. */
 const SAME: Record<string, string> = {
@@ -321,19 +321,13 @@ function yamlRoles(text: string): RoleToken[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
-export interface Parsed { roles: RoleToken[]; /** where each top-level statement that starts its own line stands */ statements: { start: number; end: number; after: string }[] }
+/** `sf`: the official parser's tree, for a language that has statements. */
+export interface Parsed { roles: RoleToken[]; sf?: ts.SourceFile }
 /** The roles of a file's tokens; undefined when the official parser rejects it: then nobody can say who is right. */
 export function parseRoles(lang: Lang, text: string): Parsed | undefined {
-  if (lang === 'html') return { roles: htmlRoles(text), statements: [] };
-  if (lang === 'yaml') {
-    return parseAllDocuments(text).every((d) => d.errors.length === 0) ? { roles: yamlRoles(text), statements: [] } : undefined;
-  }
+  if (lang === 'html') return { roles: htmlRoles(text) };
+  if (lang === 'yaml') return parseAllDocuments(text).every((d) => d.errors.length === 0) ? { roles: yamlRoles(text) } : undefined;
   const sf = ts.createSourceFile(`x.${lang}`, text, ts.ScriptTarget.Latest, true, KIND[lang]);
   if ((sf as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length) return undefined;
-  const starts = sf.getLineStarts(), statements: Parsed['statements'] = [];
-  for (let i = 1; i < sf.statements.length; i++) {
-    const start = sf.statements[i]!.getStart(sf);
-    if (starts[sf.getLineAndCharacterOfPosition(start).line] === start) statements.push({ start, end: sf.statements[i]!.end, after: kindName(sf.statements[i - 1]!.kind) });
-  }
-  return { roles: tsRoles(sf, text, KIND[lang]), statements };
+  return { roles: tsRoles(sf, text, KIND[lang]), sf };
 }

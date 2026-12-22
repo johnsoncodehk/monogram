@@ -43,9 +43,13 @@ carries the records.
     That comes from the theme, and VS Code's own grammars get it as the generated ones do.
   - Not covered: the colours VS Code's language service adds later (semantic highlighting), and files
     the official parser rejects.
-- **Statements spoiled by an earlier one**: top-level statements that start a line and are drawn
-  otherwise than they would be on their own, because a region an earlier statement opened (a string,
-  a regular expression, a type) never closed. HTML and YAML have no statements to count.
+- **Regions that did not end** ([`test/style-leaks.ts`](../test/style-leaks.ts)): a TextMate grammar opens a
+  region for a string, a type or a function's head, and closes it by a pattern. At every statement, class,
+  object, enum and type member, `case` and element child that starts a line, the regions still open are compared
+  with the official parser's tree: a region may be open there only when what it was opened for still goes on.
+  Any other is counted once, for both grammars in the same way, whether or not a theme shows it.
+  "Looked for at" is the number of those places. HTML and YAML have no statements to look at.
+  The gate `highlighter/real-code-style` allows none in the generated grammars on its files.
 - **Code being typed** ([`test/style-typing.ts`](../test/style-typing.ts), not in the table): an unfinished line is put into
   a file (`const a = b /`, `foo(`, `<div className=`), and the untouched lines below it are compared with how the same
   grammar drew them before. The gate `highlighter/real-code-style` counts the edits that change more than three
