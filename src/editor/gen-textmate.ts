@@ -3289,7 +3289,7 @@ function finishedRules(of: Grammar): TmGrammar {
   // the bracket the rules write with that closer) becomes a region nested in itself, listed before
   // `$self`; no pair, no region.
   const nestedBracketKeys = new Map<string, string>();
-  const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params-below' }, { include: '#arrow-function-params' }] : [];
+  const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params-alone' }, { include: '#arrow-function-params-below' }, { include: '#arrow-function-params' }] : [];
   const nestedBracket = (close: string): { include: string }[] => {
     let key = nestedBracketKeys.get(close);
     if (!key) {
@@ -6433,9 +6433,8 @@ function finishedRules(of: Grammar): TmGrammar {
         }
       }
 
-      // `import.meta`: a property of its own, by the name VS Code's grammars have for it. (`new` has a region
-      // of its own, which reads what follows it.)
-      const metaWords = facts.placedWords.meta.filter(m => m.symbol === '.' && !repository[`${m.keyword}-expression`]).flatMap(m => m.words.map(word => ({ keyword: m.keyword, word })));
+      // `import.meta`, `new.target`: a property of its own, by the kind of name VS Code's grammars have for it.
+      const metaWords = facts.placedWords.meta.filter(m => m.symbol === '.').flatMap(m => m.words.map(word => ({ keyword: m.keyword, word })));
       if (metaWords.length) {
         const dot = dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}`;
         repository['meta-property'] = {
@@ -6495,6 +6494,13 @@ function finishedRules(of: Grammar): TmGrammar {
       ...always.includes('(') ? [{ match: `${keywordAlternation(words)}(?=\\s*\\()`, name: `entity.name.function.${langName}` }] : [],
       { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` },
     ]);
+    // … and what comes after it is an operator written as a word, with its operand (`type as T`: namesBeforeWords).
+    // (The operator is asked for ahead of the words: most words have none behind them, and that is one test for all. A
+    // grammar without types goes without: up to 1.5% of the work on a file, and none of its names was drawn wrong for it in 2,283 files.)
+    for (const { words, operators } of hasTypeAnnotations ? facts.namesBeforeWords : []) {
+      const ops = `(?:${operators.map(escapeRegex).join('|')})\\s`;
+      kwNamePats.push({ match: `\\b(?=[${nameChars}]++\\s++${ops})${keywordAlternation(words)}(?=\\s+${ops}\\s*(?!${ops})[${nameChars}"'\\[{(])`, name: `variable.other.readwrite.${langName}` });
+    }
     // A word that a `:` follows as a clause and as a key alike (`default:`): a key where its line shows
     // it (clauseKeys). What stands before the word is asked after the word is read, so that no other word
     // pays for it. Only a word that begins its line needs the text ahead: a long minified line is then not
@@ -6598,12 +6604,14 @@ function finishedRules(of: Grammar): TmGrammar {
           begin, beginCaptures: { '1': round.beginCaptures!['0'] },
           end: `\\)|^(?=\\s*\\S)(?!\\s*${closed.length ? `(?:(?:${closed.join('|')})\\s*)*` : ''}(?:$|${[...open, first].join('|')})${unclosed ? `|${openPattern}` : ''})|(?=\\S)(?!${[...commentAhead, first].join('|')})`, endCaptures: round.endCaptures,
           patterns: [
-            ...unclosed ? [{ begin: `^(?=${openPattern})`, end: '(?=\\))', patterns: [parameters, ...nestedBracketsInValue(), { include: '$self' }] }] : [],
-            parameters, ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+            parameters, ...unclosed ? [{ begin: `^(?=${openPattern})`, end: '(?=\\))', patterns: [parameters, ...nestedBracketsInValue(), { include: '$self' }] }] : [], ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
           ],
         };
       };
       repository['arrow-function-params-below'] = below(functionBracket('({\\[,=:', returnWords, '(?=\\s*$)'), either, true);
+      //  - or it has its line to itself, and so has the `{` below it (`forwardRef(`, `(`, `{`): that is a pattern, the
+      //    parameters go on behind its `}`. (An object in brackets begins on the bracket's own line, `({`.)
+      repository['arrow-function-params-alone'] = below(`(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()`, `(?:${either}|\\{\\s*$)`, true);
       //  - or it ends its line after a name or a type list, where a call can stand too and a method of an object
       //    (`object<T>(`): no argument begins with a name and a `:`. (A line `b: 'c',` or `b: 1,` is of the object around a
       //    call that is still being typed: as a type a text or a number stands there with others, `b: 'c' | 'd',`.)
@@ -6612,7 +6620,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // One rule asks for the bracket, and what stands before it is asked behind that: a rule more on every line costs 2%.
       repository['bracket-at-line-end'] = {
         begin: '(?=\\(\\s*$)', end: '(?!\\G)',
-        patterns: [{ include: '#arrow-function-params-below' }, ...hasTypeAnnotations ? [{ include: '#parameters-below' }] : [], { match: '\\(', ...round.beginCaptures['0'] }],
+        patterns: [{ include: '#arrow-function-params-alone' }, { include: '#arrow-function-params-below' }, ...hasTypeAnnotations ? [{ include: '#parameters-below' }] : [], { match: '\\(', ...round.beginCaptures['0'] }],
       };
       topPatterns.push({ include: '#bracket-at-line-end' });
     }
@@ -6938,8 +6946,8 @@ function finishedRules(of: Grammar): TmGrammar {
       // Phase modifiers (`defer`, only ever before the namespace `*`) are likewise
       // scoped positionally by #import-export-all — never in the flat match, which
       // would mis-paint their ordinary-identifier uses (`const defer`, `defer()`,
-      // `import defer from "m"`).
-      const globalKws = kws.filter(k => !alwaysBeforeString(k) && !ctxOpSet.has(k) && !ctxModSet.has(k) && !ctxDeclSet.has(k) && !contextDeclaredKws.has(k) && !phaseModifierKws.has(k));
+      // `import defer from "m"`). A word that is one after a `.` only (`new.target`) is read as that member.
+      const globalKws = kws.filter(k => !alwaysBeforeString(k) && !ctxOpSet.has(k) && !ctxModSet.has(k) && !ctxDeclSet.has(k) && !contextDeclaredKws.has(k) && !phaseModifierKws.has(k) && !facts.keywordFollowers.members.has(k));
       if (globalKws.length > 0) {
         // A `support.class` group names BUILTIN CLASS/TYPE identifiers (Object, Array,
         // Promise, …) — but, unlike a true keyword, those words also appear as runtime

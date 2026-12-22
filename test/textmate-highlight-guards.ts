@@ -406,6 +406,12 @@ const cases: Case[] = [
     // A word of a type is a value where what stands before it takes one, and a type in one.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('words of types', 'support.type.primitive')(scope, ['f(symbol); a.b(any, c); d(e, object);', 'if (number) {}', 'return string;', 'a = !never && unknown;', 'let bigint = a;', 'for (const b in object) {}', 'c = d as string;', 'type A = number', '  | symbol', '  | (any);'],
       ['!0 symbol', '!0 any', '!0 object', '!1 number', '!2 string', '!3 never', '!3 unknown', '!4 bigint', '!5 object', '6 string', '7 number', '8 symbol', '9 any']) : []),
+    // A word that is one after a `.` only (`new.target`) is a name elsewhere, and so is one before `as T` or `of`.
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? names(scope, ['a = b && target', 'a = type as B; b = out as C;', 'for (const type of d) {}', 'if (type instanceof E) {}', "import { type as } from 'g';", 'class H { static async i() {} }'],
+      ['0 target', '1 type', '1 out', '3 type', '!4 type', '!5 static', '!5 async']) : []),
+    ...drawn('members of a keyword', 'support.variable.property')(scope, ['x = new.target;', 'y(import.meta);', 'f(target, meta);', 'new b.target(c);'], ['0 target', '1 meta', '!2 target', '!2 meta', '!3 target']),
+    // A `(` and a `{` that each have a line to themselves begin a function's parameters.
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? params(scope, ['a = f(', '  (', '    {', '      b,', '    }: C,', '    d,', '  ) => e,', '  (', '    g', '  ).h,', ');', 'i(', '  {', '    j,', '  },', ');'], ['3 b', '5 d', '!6 e', '!8 g', '!13 j']) : []),
     // A template's hole is code and stands in no string: the string's scope is on the text, its quotes and the hole's signs.
     ...drawn('texts', 'string.quoted.other.template')(scope, ['a = `b $c \\q ${d.e(`f${g}h`)} i', 'j` + k;', 'l = `m${{ n: 1 }}`;'], ['0 `', '0 b $c ', '0 q ', '0 ${', '!0 d', '!0 .', '!0 e', '!0 (', '0 f', '!0 g', '0 h', '!0 )', '0  i', '1 j', '!1 k', '!2 {', '!2 n', '0 }']),
     // (and by its type: a variable's, a parameter's, a member's)
