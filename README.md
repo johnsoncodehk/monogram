@@ -282,7 +282,7 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Regions that did not end: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 0.20% vs 0.09% | 3 vs 53, looked for at 283,683 places |
+| TypeScript | 99.1% · 76.4% | 0.20% vs 0.09% | 1 vs 53, looked for at 283,683 places |
 | JavaScript | 93.6% · 64.2% | 0.13% vs 0.03% | 0 vs 6, looked for at 101,135 places |
 | JSX | 100.0% · 52.5% | 0.08% vs 0.07% | 0 vs 0, looked for at 14,657 places |
 | TSX | 97.5% · 65.7% | 0.13% vs 0.24% | 10 vs 25, looked for at 94,755 places |
