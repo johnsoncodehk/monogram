@@ -74,8 +74,8 @@ editor test cases fail and innermost-scope agreement is 80.0%. The causes are in
 - `src/editor/gen-textmate.ts` drew an element from a fixed set of patterns that read no rule, so a
   dialect's additions never reached the output. What a tag holds after its name now comes from the
   attribute rule (`attributePlan` in `src/editor/region-view.ts`; rows in
-  `test/textmate-dialect.ts`). Still written in: a tag name that begins with a sigil or is a
-  keyword, and an element whose name touches a comment. JSDoc has a built-in sub-grammar in the same way.
+  `test/textmate-dialect.ts`). A tag's name may be
+  what the tag-name rule says: a name after a sigil, a word, one token (`tagHead`, same file). JSDoc has a built-in sub-grammar.
 - A token-stream grammar cannot enter a text or raw-text region for one construct. The parser's
   JSX child is `Ident | Number | String` and a few punctuators, so `<p>Don't</p>` is a parse
   error in Monogram's own TSX grammar; embeds (`source.css` in `<style>`) exist only in

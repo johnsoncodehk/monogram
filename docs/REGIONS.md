@@ -146,7 +146,8 @@ A region's highlighting comes from the region and its rules: the tag-name rule (
 `tagOpen` in an element arm) and its name shape (its identifier and the literals joining further
 identifiers: a joiner that is one of the grammar's `regexContext.memberAccessTexts` is a member
 accessor in a tag name, `.` in JSX's `a.b`; a joiner declared in `highlight.nameJoiners` splits off
-a prefix; any other joins within one name), the attribute rule and its assign
+a prefix; any other joins within one name), what a tag name is beside that (a sigil before it, `<@then>`; a word or
+a token that is a whole name; each under its `contextualScopes` entry in that rule, else its own scope), the attribute rule and its assign
 literal, the value's openers, the tag tokens' quotes, a nameless arm `tagOpen tagClose` (a fragment),
 tag type arguments. `src/editor/region-view.ts` normalises this for every generator. What a dialect's
 highlighting adds beyond its rules is `highlight`, and a dialect that declares none gets none:

@@ -27,6 +27,12 @@ export interface NameShape {
   within: string[];
 }
 
+/** The arms of the tag-name rule that are no identifier: `sigils`, a literal before the name (`<@then>`, `<:head>`);
+ *  `words`, a literal that is a whole name (`<slot>`); `tokens`, a token that is a whole name. Each with the scope the
+ *  grammar gives it (its `contextualScopes` entry in that rule, else its own), if any. */
+export interface TagHead { sigils: HeadItem[]; words: HeadItem[]; tokens: HeadItem[] }
+export interface HeadItem { text: string; scope: string | undefined; entry: ContextualScope | undefined }
+
 export interface RegionView {
   region: CodeElementRegion;
   /** The region's name: the prefix of the generators' own names for it (TextMate repository keys). */
@@ -40,6 +46,8 @@ export interface RegionView {
   arms: RuleExpr[][];
   /** The rule right after `tagOpen` in an element arm (the tag name), with its name shape. */
   tagName: NameShape | null;
+  /** What a tag's name may be beside a name of that shape. */
+  tagHead: TagHead;
   /** The rule repeated after the tag name (an attribute: `many(Attr)`, or a list `sep(Attr, ',')`), with the shape of its name arm. */
   attr: NameShape | null;
   /** The attribute rule itself (whose arms hold the name, the assign literal and the value). */
@@ -118,7 +126,7 @@ const isLit = (e: RuleExpr | undefined, v: string): boolean => e?.type === 'lite
  *  this one answer. */
 export function tagNameContextualScope(grammar: Grammar, view: RegionView | null): ContextualScope | undefined {
   const rule = view?.tagName?.rule;
-  return rule === undefined ? undefined : (grammar.contextualScopes ?? []).find(s => 'token' in s && s.within.includes(rule));
+  return rule === undefined ? undefined : (grammar.contextualScopes ?? []).find(s => 'token' in s && s.within.includes(rule) && !view!.tagHead.tokens.some(t => t.entry === s));
 }
 
 export function regionView(grammar: Grammar): RegionView | null {
@@ -153,9 +161,10 @@ export function regionView(grammar: Grammar): RegionView | null {
       seen.add(cur);
       const r = rules.get(cur);
       if (!r) return null;
-      const named = expandArms(r.body).find((a) => a[0]?.type === 'ref');
-      if (!named) return null;
-      const head = named[0] as { name: string };
+      // (an arm that is another token is a name of its own, not of this shape)
+      const heads = expandArms(r.body).flatMap((a) => a[0]?.type === 'ref' ? [a[0]] : []);
+      const head = heads.find((h) => identTokens.has(h.name)) ?? heads.find((h) => rules.has(h.name));
+      if (!head) return null;
       if (identTokens.has(head.name)) {
         // the joiners: the literals, no words, that stand between two identifiers in the arms of the name rule (an arm
         // may begin with a sigil, `@a.b`), and only there: one that something else may follow too joins no name
@@ -177,13 +186,31 @@ export function regionView(grammar: Grammar): RegionView | null {
       cur = head.name;
     }
   };
+  const tagHead: TagHead = { sigils: [], words: [], tokens: [] };
+  const readHead = (ruleName: string, seen: Set<string>): void => {
+    if (seen.has(ruleName)) return;
+    seen.add(ruleName);
+    const put = (list: HeadItem[], text: string, declared: string | undefined) => {
+      if (list.some((x) => x.text === text)) return;
+      const entry = (grammar.contextualScopes ?? []).find((e) => ('token' in e ? e.token : e.literal) === text && e.within.includes(ruleName));
+      list.push({ text, scope: entry?.scope ?? declared, entry });
+    };
+    for (const arm of expandArms(rules.get(ruleName)!.body)) {
+      const [x, next] = arm.filter((e) => !isZeroWidthMarker(e.type));
+      if (x?.type === 'ref' && !next) { if (rules.has(x.name)) readHead(x.name, seen); else if (!identTokens.has(x.name)) put(tagHead.tokens, x.name, tok(x.name)?.scope); }
+      else if (x?.type === 'literal' && x.value !== region.hole.open) {
+        if (!next && /\w/.test(x.value[0])) put(tagHead.words, x.value, grammar.scopeOverrides.get(x.value)?.[0]);
+        else if (next?.type === 'ref' && identTokens.has(next.name) && !/\w/.test(x.value[0])) put(tagHead.sigils, x.value, grammar.scopeOverrides.get(x.value)?.[0]);
+      }
+    }
+  };
   let tagName: NameShape | null = null, attr: NameShape | null = null, attrRule: string | null = null, attrAssign: string | null = null, fragment = false, dynamicTag = false, typeArgRule: string | null = null;
   for (const a of arms) {
     const n = a[1];
     if (isLit(n, region.tagClose)) fragment = true;
     if (n?.type !== 'ref') continue;
     // (a tag name written as the identifier token itself has no rule, so no shape of its own: one identifier)
-    if (rules.has(n.name)) tagName ??= nameShape(n.name);
+    if (rules.has(n.name)) { tagName ??= nameShape(n.name); readHead(n.name, new Set()); }
     // an arm of the tag-name rule that begins with the hole opener (through rule references)
     const holeHeaded = (ruleName: string, seen: Set<string>): boolean => {
       if (seen.has(ruleName)) return false;
@@ -220,7 +247,7 @@ export function regionView(grammar: Grammar): RegionView | null {
     closeTagText: text(region.closeTag),
     selfCloseText: text(region.selfClose),
     entry: tagOpenOnlyOpensTags(grammar, region) ? 'always' : 'operand',
-    arms, tagName, attr, attrRule, attrAssign, fragment, dynamicTag, typeArgRule,
+    arms, tagName, tagHead, attr, attrRule, attrAssign, fragment, dynamicTag, typeArgRule,
     closeAttrs: attrRule !== null && arms.some((a) => { const at = a.findIndex((e) => e.type === 'ref' && e.name === region.closeTag); return at >= 0 && a.slice(at).some((e) => e.type === 'ref' && e.name === attrRule); }),
     ownTokens: new Set([region.text, region.closeTag, region.selfClose, ...region.tagTokens ?? [], ...(region.rawText ?? []).map((r) => r.token)].filter((x): x is string => x !== undefined)),
     tagTokens,

@@ -507,6 +507,9 @@ function byScopeLiterals(overrides: Map<string, string[]>): Map<string, string[]
   return byScope;
 }
 
+/** The class of a unit that goes on an identifier. */
+const identClass = (grammar: Grammar): string => `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
+
 function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockComments: { open: string; pattern: string }[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
   const result: Record<string, TmPattern> = {};
   const K = (s: string) => `${view.name}-${s}`;
@@ -573,11 +576,18 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const nameEntries = hl.tagName ?? [];
   if (nameEntries.some(e => e.withName)) throw new Error('elements.highlight.tagName: `withName` is drawn only by a markup grammar\'s TextMate grammar so far (a root region)');
   const nameAlts: { re: string; scope: string }[] = nameEntries.map(e => ({ re: `${e.match ? `(?=${tokenPatternToRegex(e.match)})` : ''}${nameBody}`, scope: `${e.scope}.${langName}` }));
+  // Before them the names that are no identifier: a word of the rules with a scope of its own, and a one-token name.
+  const head = view.tagHead;
+  const nameEnd = `(?!${[identClass(grammar), ...(tagShape?.joiners ?? []).map(escapeRegex)].join('|')})`;
+  nameAlts.unshift(
+    ...head.tokens.map(t => ({ re: tokenPatternSource(grammar.tokens.find(x => x.name === t.text)!), scope: `${t.scope ?? 'entity.name.tag'}.${langName}` })),
+    ...head.words.flatMap(w => w.scope ? [{ re: `${escapeRegex(w.text)}${nameEnd}`, scope: `${w.scope}.${langName}` }] : []));
   if (!nameEntries.length || nameEntries[nameEntries.length - 1].match) nameAlts.push({ re: nameBody, scope: `${ctxTagScope ?? 'entity.name.tag'}.${langName}` });
   const memberRe = memberJoiners.length === 1 ? escapeRegex(memberJoiners[0]) : `(?:${memberJoiners.map(escapeRegex).join('|')})`;
   // (white space may stand around a member access, `<obj. Member>`, as in code)
   const memberNameRe = `${identRegex}(?:\\s*${memberRe}\\s*${identRegex})+`;
   const nameRe =
+    head.sigils.map(x => `(?:(${escapeRegex(x.text)})\\s*)?`).join('') +
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
   // Re-tokenize the dotted-member capture (#627): each qualifier segment before a
@@ -591,6 +601,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const nameCaptures = (base: number): Record<string, TmCapture> => {
     const caps: Record<string, TmCapture> = {};
     let i = base;
+    for (const x of head.sigils) caps[String(i++)] = { name: `${x.scope ?? ctxTagScope ?? 'entity.name.tag'}.${langName}` };
     if (tagPrefix) { caps[String(i++)] = { name: `${ctxTagScope ?? 'entity.name.tag'}.${tagPrefix.prefix}.${langName}` }; caps[String(i++)] = { name: `${tagPrefix.scope}.${langName}` }; }
     if (hasMember) caps[String(i++)] = { patterns: memberPatterns };
     for (const a of nameAlts) caps[String(i++)] = { name: a.scope };
@@ -839,7 +850,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // a value told by the literal before it: an element (`icon=<i/>`), or an identifier that is code, not a name (`x=foo`,
   // `...rest`): a region from that literal over the one value, on its line or (after a literal that is no word) a later one
   const elementIncludes = [...(region.rawText ?? []).flatMap(d => d.tags.map(t => K(`raw-element-${t}`))), K('element')].map(k => ({ include: `#${k}` }));
-  const identCont = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
+  const identCont = identClass(grammar);
   const access = highlightFacts(grammar).memberAccessTexts;
   for (const lit of new Set([...plan.elementAfter, ...plan.codeAfter])) {
     const element = plan.elementAfter.includes(lit), code = plan.codeAfter.includes(lit);
@@ -933,8 +944,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   /** The patterns of a close tag's name `re`, with its attributes when the rules give it any. */
   const closeNameOf = (re: string, captures: Record<string, TmCapture>): TmPattern =>
     view.closeAttrs ? { begin: re, beginCaptures: captures, end: `(?=${tagEndAlt})`, patterns: [{ include: `#${K('attributes')}` }] } : { match: re, captures };
-  // What follows a tag's name on its line: white space, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
-  const tagFollow = `(?:\\s|${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
+  // What follows a tag's name on its line: white space, a comment, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
+  const tagFollow = `(?:\\s|${commentOpeners(grammar).map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
   const childrenRegion = (begin: string): TmPattern => ({
     begin, beginCaptures: { '1': { name: tagEnd } },
     end: `(?=${closeTok})`,
