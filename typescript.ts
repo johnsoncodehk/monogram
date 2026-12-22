@@ -1395,6 +1395,7 @@ export default defineGrammar({
     'keyword.control.flow': jsScopes['keyword.control.flow'],
     'keyword.control.trycatch': jsScopes['keyword.control.trycatch'],
     'keyword.control': jsScopes['keyword.control'],
+    'keyword.other.debugger': jsScopes['keyword.other.debugger'],
     'keyword.control.import': jsScopes['keyword.control.import'],
     // `defer` is the TS 5.9 deferred-import phase modifier (`import defer * as ns`).
     // It carries a keyword.control.import subtype, but — unlike `import` itself — it
@@ -1419,7 +1420,11 @@ export default defineGrammar({
     ],
     'storage.type.property': jsScopes['storage.type.property'],
     'keyword.other.extends': ['extends', 'implements'],
-    'keyword.operator.expression': ['typeof', 'keyof', 'instanceof', 'as', 'new', 'delete', 'void', 'is', 'satisfies', 'asserts', 'infer', 'unique'],
+    'keyword.operator.expression': ['typeof', 'keyof', 'instanceof', 'new', 'delete', 'void', 'is', 'asserts', 'infer', 'unique'],
+    'keyword.operator.expression.in': jsScopes['keyword.operator.expression.in'],
+    'keyword.operator.expression.of': jsScopes['keyword.operator.expression.of'],
+    'keyword.control.as': jsScopes['keyword.control.as'],
+    'keyword.control.satisfies': ['satisfies'],
     'keyword.operator.assignment': jsScopes['keyword.operator.assignment'],
     'keyword.operator.comparison': jsScopes['keyword.operator.comparison'],
     'keyword.operator.relational': jsScopes['keyword.operator.relational'],
@@ -1451,6 +1456,13 @@ export default defineGrammar({
     'support.function': ['require'],   // a word of this grammar (`import a = require(…)`), and a call elsewhere
     'support.variable.property': jsScopes['support.variable.property'],
   },
+  // Words whose colour depends on their place, as in VS Code: `type` beside `import` / `export` is no
+  // declaration of a type, `import('a')` no import, and `new` in a type no construction.
+  contextualScopes: [
+    { literal: 'type', within: ['Decl.exportAll', 'Decl.exportNamedType', 'Decl.importDeclaration', ImportSpecifier, ExportSpecifier], scope: 'keyword.control.type' },
+    { literal: 'import', within: [Type, TypeofRef, 'Expr.import_'], scope: 'keyword.operator.expression.import' },
+    { literal: 'new', within: Type, scope: 'keyword.control.new' },
+  ],
 
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」) — the part that makes Monogram's source.ts a
   // REPOSITORY-LEVEL drop-in for VS Code's official TypeScript grammar. External grammars (Vue,

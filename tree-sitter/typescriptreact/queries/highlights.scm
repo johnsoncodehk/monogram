@@ -83,11 +83,11 @@
 
 ;; Keyword, operator, and punctuation literals.
 [
-  "implements" "interface" "namespace" "protected" "debugger" "readonly" "abstract" "override"
-  "accessor" "default" "private" "declare" "extends" "switch" "export" "module"
-  "public" "static" "target" "source" "const" "using" "class" "async"
-  "case" "with" "from" "type" "enum" "meta" "let" "var"
-  "get" "set" "out"
+  "implements" "interface" "namespace" "protected" "satisfies" "debugger" "readonly" "abstract"
+  "override" "accessor" "default" "private" "declare" "extends" "switch" "export"
+  "module" "public" "static" "target" "source" "const" "using" "class"
+  "async" "case" "with" "from" "type" "enum" "meta" "let"
+  "var" "get" "set" "out" "as"
 ] @keyword
 [
   "constructor" "function" "=>"
@@ -99,7 +99,7 @@
   "else" "if"
 ] @keyword.conditional
 [
-  "continue" "while" "break" "for" "do" "in" "of"
+  "continue" "while" "break" "for" "do"
 ] @keyword.repeat
 [
   "return" "await" "yield"
@@ -108,8 +108,8 @@
   "finally" "catch" "throw" "try"
 ] @keyword.exception
 [
-  "instanceof" "satisfies" "asserts" "typeof" "delete" "unique" "keyof" "infer"
-  "void" "new" "as" "is"
+  "instanceof" "asserts" "typeof" "delete" "unique" "keyof" "infer" "void"
+  "new" "is" "in" "of"
 ] @keyword.operator
 [
   "undefined" "false" "true" "null"
@@ -156,3 +156,10 @@
 (type_member "?" @operator)
 (param "?" @operator)
 (class_member "?" @operator)
+
+;; Contextual token scopes (grammar.contextualScopes).
+(import_specifier "type" @keyword)
+(export_specifier "type" @keyword)
+(type "import" @keyword.operator)
+(typeof_ref "import" @keyword.operator)
+(type "new" @keyword)

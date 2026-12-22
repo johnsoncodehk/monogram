@@ -2,17 +2,17 @@
  "typescript": {
   "files": 42,
   "chars": 1595141,
-  "agree": 98.77,
+  "agree": 98.79,
   "classes": {
    "type -> name": 2783,
-   "keyword -> punct": 79,
-   "name -> keyword": 17,
+   "name -> keyword": 26,
    "text -> punct": 1,
-   "regexp -> punct": 2,
-   "name -> punct": 9
+   "regexp -> punct": 2
   },
   "refusals": {
-   "textmate": [],
+   "textmate": [
+    "contextualScopes \"import\" within Type, TypeofRef, Expr.import_: before . nothing beside the word tells this place from its others"
+   ],
    "monarch": [
     "type after `is`: `{` begins it as its first token, ends it after one (a bracket after a union's `|` ends it too): Monarch matches at the cursor and sees no text before it",
     "type after `as`: `(` begins it as its first token, ends it after one (a bracket after a union's `|` ends it too): Monarch matches at the cursor and sees no text before it",
@@ -33,9 +33,15 @@
     "type position after `:` in Param (5): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it",
     "type position after `:` in CatchParameter (2): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it",
     "type position after `:` in Decl (9): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it",
-    "type position after `:` in ClassMember (10): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it"
+    "type position after `:` in ClassMember (10): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it",
+    "contextualScopes \"type\" within Decl.exportAll, Decl.exportNamedType, Decl.importDeclaration, ImportSpecifier, ExportSpecifier: Monarch keeps no rule context outside an element region",
+    "contextualScopes \"import\" within Type, TypeofRef, Expr.import_: Monarch keeps no rule context outside an element region",
+    "contextualScopes \"new\" within Type: Monarch keeps no rule context outside an element region"
    ],
-   "treesitter-highlights": []
+   "treesitter-highlights": [
+    "contextualScopes \"type\" within Decl.exportAll, Decl.exportNamedType, Decl.importDeclaration: grammar.js has no capture, leaf or rule node to query for it",
+    "contextualScopes \"import\" within Expr.import_: grammar.js has no capture, leaf or rule node to query for it"
+   ]
   }
  },
  "javascript": {
@@ -49,22 +55,27 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 48,
+   "name -> keyword": 49,
    "type -> keyword": 7,
    "text -> punct": 9,
    "text -> invalid": 5,
-   "name -> punct": 1,
    "text -> name": 4349,
-   "keyword -> punct": 5,
+   "keyword -> punct": 6,
    "keyword -> name": 1,
    "punct -> invalid": 3,
    "comment -> regexp": 9,
    "comment -> string": 7
   },
   "refusals": {
-   "textmate": [],
-   "monarch": [],
-   "treesitter-highlights": []
+   "textmate": [
+    "contextualScopes \"import\" within Expr.import_: before . nothing beside the word tells this place from its others"
+   ],
+   "monarch": [
+    "contextualScopes \"import\" within Expr.import_: Monarch keeps no rule context outside an element region"
+   ],
+   "treesitter-highlights": [
+    "contextualScopes \"import\" within Expr.import_: grammar.js has no capture, leaf or rule node to query for it"
+   ]
   }
  }
 }

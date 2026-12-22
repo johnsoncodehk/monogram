@@ -1,6 +1,6 @@
 // One rule for a run of match rules. A TextMate engine asks every rule of a list for its next match, at every token: a
 // list of 100 rules costs 100 searches. Rules that stand beside each other in a list and only match (no region) are one
-// rule here, `(first)|(second)|…`, each in its own capture that gives its own scope. The engine takes the leftmost match
+// rule here, `(first)|(?:second)|…`, each with the captures that give its own scopes. The engine takes the leftmost match
 // and, of two at one place, the earlier rule; the leftmost match of the joined rule and its earlier alternative are the
 // same two, so every character keeps its scopes.
 //
@@ -97,14 +97,18 @@ function joinable(rule: Rule | undefined): Pattern | undefined {
 
 function joined(run: { rule: Rule; pattern: Pattern }[]): Rule {
   const captures: Record<string, Capture> = {};
+  const matches: string[] = [];
   let at = 0;
   for (const { rule, pattern } of run) {
-    const own = ++at, { 0: whole, ...inner } = rule.captures ?? {}, name = [rule.name, whole?.name].filter(n => n !== undefined).join(' ');
-    if (name || whole?.patterns) captures[own] = { ...(name ? { name } : {}), ...(whole?.patterns ? { patterns: whole.patterns } : {}) };
+    const { 0: whole, ...inner } = rule.captures ?? {}, name = [rule.name, whole?.name].filter(n => n !== undefined).join(' ');
+    // a group of its own only for a rule that names its whole text: every group of the pattern costs at each match
+    const held = !!(name || whole?.patterns), own = held ? ++at : at;
+    if (held) captures[own] = { ...(name ? { name } : {}), ...(whole?.patterns ? { patterns: whole.patterns } : {}) };
     for (const [n, c] of Object.entries(inner)) captures[own + +n] = c;
     at += pattern.groups.length;
+    matches.push(`(${held ? '' : '?:'}${rule.match})`);
   }
-  return { match: run.map(r => `(${r.rule.match})`).join('|'), captures };
+  return { match: matches.join('|'), captures };
 }
 
 // `keep`: the repository keys another grammar may include by name. `whole`: every run of a list is joined, and the text of

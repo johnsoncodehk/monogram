@@ -3906,14 +3906,14 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext, unrendered:
   // expressed exactly as `(rule (token) @capture)` / `(rule "L" @capture)` queries. Emitted LAST:
   // highlight resolution is last-wins (nvim-treesitter / tree-sitter-cli), so these override the
   // leaf's flat capture above inside their declared rules only. An entry with no capture, leaf or
-  // rule node to query is not rendered (`unrendered`: a recorded refusal).
+  // rule node to query is not rendered there (`unrendered`: a recorded refusal, of those places).
   const ctxQueries: string[] = [];
   for (const entry of grammar.contextualScopes ?? []) {
     const cap = scopeToCapture(entry.scope);
     const leaf = 'literal' in entry ? jsString(entry.literal) : ctx.tokenSnake.has(entry.token) ? `(${ctx.tokenSnake.get(entry.token)})` : undefined;
-    const queries = cap && leaf ? entry.within.flatMap((r) => ctx.ruleSnake.has(r) ? [`(${ctx.ruleSnake.get(r)} ${leaf} ${cap})`] : []) : [];
-    if (queries.length < entry.within.length) unrendered.push(entry);
-    ctxQueries.push(...queries);
+    const rules = cap && leaf ? entry.within.filter((r) => ctx.ruleSnake.has(r)) : [];
+    if (rules.length < entry.within.length) unrendered.push({ ...entry, within: entry.within.filter((r) => !rules.includes(r)) });
+    ctxQueries.push(...rules.map((r) => `(${ctx.ruleSnake.get(r)} ${leaf} ${cap})`));
   }
   if (ctxQueries.length) {
     out.push(';; Contextual token scopes (grammar.contextualScopes).');

@@ -399,7 +399,7 @@
         "identifier"
       ],
       [
-        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
         "identifier"
       ],
       [
@@ -600,7 +600,7 @@
               "switchTo": "@value"
             },
             "instanceof": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "in": {
@@ -608,7 +608,7 @@
               "switchTo": "@root"
             },
             "new": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "target": {
@@ -776,15 +776,15 @@
               "switchTo": "@root"
             },
             "typeof": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "void": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "delete": {
-              "token": "operator",
+              "token": "keyword",
               "switchTo": "@root"
             },
             "undefined": {
@@ -1614,9 +1614,9 @@
             "null": "keyword",
             "this": "keyword",
             "super": "keyword",
-            "instanceof": "operator",
+            "instanceof": "keyword",
             "in": "keyword",
-            "new": "operator",
+            "new": "keyword",
             "target": "keyword",
             "class": "keyword",
             "extends": "keyword",
@@ -1658,9 +1658,9 @@
             "static": "keyword",
             "constructor": "keyword",
             "accessor": "keyword",
-            "typeof": "operator",
-            "void": "operator",
-            "delete": "operator",
+            "typeof": "keyword",
+            "void": "keyword",
+            "delete": "keyword",
             "undefined": "keyword",
             "NaN": "keyword",
             "Infinity": "keyword",

@@ -56,7 +56,7 @@ export const tests: TestCase[] = [
     input: 'if (a < (b as {c: number}).c || a > (b as {c: number}).c) {}',
     checks: [
       { text: 'a', scope: 'variable.other' },
-      { text: 'as', scope: 'keyword.operator.expression' },
+      { text: 'as', scope: 'keyword.control.as' },
       { text: 'number', scope: 'support.type.primitive' },
     ],
   },
@@ -163,7 +163,7 @@ export const tests: TestCase[] = [
     label: '#869: x in obj ? x : fallback ternary works',
     input: `hello = val in _typeIs ? val : 'any'`,
     checks: [
-      { text: 'in', scope: 'keyword.control' },
+      { text: 'in', scope: 'keyword.operator.expression.in' },
       { text: '?', scope: 'keyword.operator.ternary' },
       { text: ':', scope: 'keyword.operator.ternary' },
     ],
@@ -308,7 +308,7 @@ export const tests: TestCase[] = [
       { text: 'const', scope: 'storage.type' },
       { text: 'key', scope: 'variable.other' },
       { text: 'value', scope: 'variable.other' },
-      { text: 'of', scope: 'keyword.control' },
+      { text: 'of', scope: 'keyword.operator.expression.of' },
     ],
   },
   {
@@ -319,7 +319,7 @@ export const tests: TestCase[] = [
       { text: 'const', scope: 'storage.type' },
       { text: 'name', scope: 'variable.other' },
       { text: 'age', scope: 'variable.other' },
-      { text: 'of', scope: 'keyword.control' },
+      { text: 'of', scope: 'keyword.operator.expression.of' },
     ],
   },
   {
@@ -378,7 +378,7 @@ export const tests: TestCase[] = [
     label: 'satisfies enters type context',
     input: 'x satisfies Record;',
     checks: [
-      { text: 'satisfies', scope: 'keyword.operator.expression' },
+      { text: 'satisfies', scope: 'keyword.control.satisfies' },
       { text: 'Record', scope: 'entity.name.type' },
     ],
   },
@@ -386,7 +386,7 @@ export const tests: TestCase[] = [
     label: 'debugger statement',
     input: 'debugger;',
     checks: [
-      { text: 'debugger', scope: 'keyword.control' },
+      { text: 'debugger', scope: 'keyword.other.debugger' },
     ],
   },
   {
@@ -412,7 +412,7 @@ export const tests: TestCase[] = [
     input: "import type { Foo } from 'bar';",
     checks: [
       { text: 'import', scope: 'keyword.control.import' },
-      { text: 'type', scope: 'storage.type.type' },
+      { text: 'type', scope: 'keyword.control.type' },
       { text: 'Foo', scope: 'variable.other' },
     ],
   },
@@ -421,7 +421,7 @@ export const tests: TestCase[] = [
     input: "export type { Foo } from 'bar';",
     checks: [
       { text: 'export', scope: 'keyword.control.export' },
-      { text: 'type', scope: 'storage.type.type' },
+      { text: 'type', scope: 'keyword.control.type' },
       { text: 'Foo', scope: 'variable.other' },
     ],
   },
@@ -438,7 +438,7 @@ export const tests: TestCase[] = [
     input: "const m = import('./foo');",
     checks: [
       { text: 'const', scope: 'storage.type' },
-      { text: 'import', scope: 'keyword.control.import' },
+      { text: 'import', scope: 'keyword.operator.expression.import' },
     ],
   },
   {
@@ -500,7 +500,7 @@ export const tests: TestCase[] = [
     label: 'as enters type context',
     input: 'x as string;',
     checks: [
-      { text: 'as', scope: 'keyword.operator.expression' },
+      { text: 'as', scope: 'keyword.control.as' },
       { text: 'string', scope: 'support.type.primitive' },
     ],
   },
@@ -508,7 +508,7 @@ export const tests: TestCase[] = [
     label: 'satisfies with generic type',
     input: 'x satisfies Record<string, number>;',
     checks: [
-      { text: 'satisfies', scope: 'keyword.operator.expression' },
+      { text: 'satisfies', scope: 'keyword.control.satisfies' },
       { text: 'Record', scope: 'entity.name.type' },
       { text: 'string', scope: 'support.type.primitive' },
     ],
@@ -592,17 +592,17 @@ export const tests: TestCase[] = [
     ],
   },
   {
-    label: '#1025: for-of without surrounding space keeps `of` a loop keyword',
+    label: '#1025: for-of without surrounding space keeps `of` a keyword',
     input: 'for(const x of[1]);',
     checks: [
-      { text: 'of', scope: 'keyword.control.loop' },
+      { text: 'of', scope: 'keyword.operator.expression.of' },
     ],
   },
   {
-    label: '#1025: for-in without surrounding space keeps `in` a loop keyword',
+    label: '#1025: for-in without surrounding space keeps `in` a keyword',
     input: 'for(const k in o);',
     checks: [
-      { text: 'in', scope: 'keyword.control.loop' },
+      { text: 'in', scope: 'keyword.operator.expression.in' },
     ],
   },
   {
@@ -631,7 +631,7 @@ export const tests: TestCase[] = [
     label: '#992: casting to a type named `type` does not break highlighting',
     input: 'const y = (x as type).z;',
     checks: [
-      { text: 'as', scope: 'keyword.operator.expression' },
+      { text: 'as', scope: 'keyword.control.as' },
       { text: 'type', scope: 'entity.name.type' },
       { text: 'z', scope: 'variable.other.property' },
     ],
@@ -700,7 +700,7 @@ export const tests: TestCase[] = [
     label: 'contextual `as`: the cast operator stays a keyword',
     input: 'const y = x as T;',
     checks: [
-      { text: 'as', scope: 'keyword.operator.expression' },
+      { text: 'as', scope: 'keyword.control.as' },
     ],
   },
   {
@@ -1264,7 +1264,7 @@ export const multiLineTests: MultiLineTest[] = [
       { line: 0, text: 'for', scope: 'keyword.control' },
       { line: 0, text: 'const', scope: 'storage.type' },
       { line: 0, text: 'req', scope: 'variable.other' },
-      { line: 0, text: 'of', scope: 'keyword.control' },
+      { line: 0, text: 'of', scope: 'keyword.operator.expression.of' },
       { line: 1, text: 'console', scope: 'support.variable' },
     ],
   },
@@ -1503,7 +1503,7 @@ export const multiLineTests: MultiLineTest[] = [
     ],
     checks: [
       // the inner assertion operators on the object-literal property line — official: variable.parameter
-      { line: 3, text: 'as', scope: 'keyword.operator.expression' },
+      { line: 3, text: 'as', scope: 'keyword.control.as' },
       { line: 3, text: 'keyof', scope: 'keyword.operator.expression.keyof' },
       { line: 3, text: 'typeof', scope: 'keyword.operator.expression' },
     ],

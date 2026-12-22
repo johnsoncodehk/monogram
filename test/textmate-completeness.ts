@@ -243,7 +243,7 @@ export function checkReachability(g: Grammar, tm: TmGrammarJson): ReachResult {
 //  joined rule taken apart at its top-level `|` and each include written out, holds the same rules in the same order.
 // ════════════════════════════════════════════════════════════════════════════
 type Node = Record<string, any>;
-// One match rule as the rules it joins: `(a)|(b)` without a name of its own is `a`, then `b`, with the scopes and captures of each.
+// One match rule as the rules it joins: `(a)|(?:b)` without a name of its own is `a`, then `b`, with the scopes and captures of each.
 function takenApart(rule: Node): Node[] {
   const { captures = {}, ...rest } = rule, re = rule.match as string;
   const name = [rule.name, captures[0]?.name].filter(Boolean).join(' ') || undefined, inner = Object.fromEntries(Object.entries(captures).filter(([n]) => n !== '0'));
@@ -254,16 +254,17 @@ function takenApart(rule: Node): Node[] {
       const c = re[i];
       if (c === '\\') { i++; if (depth === 0) whole = false; continue; }
       if (c === '[') { for (let d = 1; d && ++i < re.length; ) { if (re[i] === '\\') i++; else if (re[i] === '[') d++; else if (re[i] === ']') d--; } if (depth === 0) whole = false; continue; }
-      if (c === '(') { if (re[i + 1] !== '?') groups++; else if (depth === 0) whole = false; if (depth === 0 && i !== from) whole = false; depth++; continue; }
+      if (c === '(') { if (re[i + 1] !== '?') groups++; else if (depth === 0 && re[i + 2] !== ':') whole = false; if (depth === 0 && i !== from) whole = false; depth++; continue; }
       if (c === ')') { depth--; continue; }
       if (depth === 0 && (c === '|' || i === re.length)) { parts.push({ from, to: i, groups }); from = i + 1; groups = 0; } else if (depth === 0) whole = false;
     }
     if (whole && parts.length > 1) {
       let at = 0;
       return parts.flatMap(({ from, to, groups }) => {
-        const own = ++at, caps = Object.fromEntries(Object.entries(inner).filter(([n]) => +n > own && +n < own + groups).map(([n, c]) => [+n - own, c]));
-        at += groups - 1;
-        return takenApart({ match: re.slice(from + 1, to - 1), captures: { ...caps, ...(inner[own] ? { 0: inner[own] } : {}) } });
+        const held = re[from + 1] !== '?', own = held ? ++at : at, within = held ? groups - 1 : groups;   // `(?:a)`: a rule that names only parts of its text
+        const caps = Object.fromEntries(Object.entries(inner).filter(([n]) => +n > own && +n <= own + within).map(([n, c]) => [+n - own, c]));
+        at += within;
+        return takenApart({ match: re.slice(from + (held ? 1 : 3), to - 1), captures: { ...caps, ...(held && inner[own] ? { 0: inner[own] } : {}) } });
       });
     }
   }
@@ -313,7 +314,9 @@ export function tokenCensus(g: Grammar, tmJson: TmGrammarJson): TokenCensus {
   // visual scope — not the bare document root and not empty. An entry whose name was reduced
   // to the root scope is a "neuter" gap (the token tokenises but reads as inert document text),
   // structurally visible without any corpus.
-  const flatNeutered = (e: any): boolean => !e.begin && !e.patterns && (!e.name || String(e.name).split(' ').every((s: string) => s === root || !s));
+  // An entry without a name of its own paints what its captures name (a decorator's `@` and its name).
+  const flatNeutered = (e: any): boolean => !e.begin && !e.patterns
+    && (e.name ? [e.name] : Object.values(e.captures ?? {}).map((c: any) => c.name ?? '')).join(' ').split(' ').every((s: string) => s === root || !s);
   for (const t of g.tokens) {
     if (t.flags.includes('skip')) { skip++; continue; }
     // a token joined with others that start alike has no entry of its own: it is one alternative of `#<name>-or-<name>…`,

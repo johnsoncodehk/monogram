@@ -6,10 +6,11 @@
 //
 // Run with: node test/env-spec-regressions.ts
 import { createParser } from '../src/interpreter/interpreter.ts';
-import { alt, defineGrammar, many, opt, rule, token, seq, star, altPattern, oneOf, noneOf, anyChar, never, range, plus, followedBy, notPrecededBy } from '../src/api.ts';
+import { alt, arm, defineGrammar, prefix, right, many, opt, rule, token, seq, star, altPattern, oneOf, noneOf, anyChar, never, range, plus, followedBy, notPrecededBy } from '../src/api.ts';
 import { generateTmLanguage, textmateRefusals } from '../src/editor/gen-textmate.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 import { monarchRefusals } from '../src/editor/gen-monarch.ts';
+import { directRefusals } from '../src/editor/gen-direct.ts';
 import { emitHighlighter } from '../src/emit.ts';
 import { scratchDir } from './scratch.ts';
 
@@ -347,6 +348,53 @@ const has = (scopes: string[], frag: string) => scopes.some((sc) => sc.includes(
   const tmRefused = textmateRefusals(flat);
   check(`ctx-literal: TextMate records a refusal for an entry it places nowhere (saw ${JSON.stringify(tmRefused)})`, tmRefused.some((r) => r.construct === 'contextualScopes ":" within NoCall'));
   check('ctx-literal: TextMate records none for an entry it places (inside call arguments)', textmateRefusals(g).length === 0);
+}
+
+// ── contextualScopes on a KEYWORD, within one named arm of a rule ('Rule.arm') ──
+// `go (1)` and `go a` are arms of one rule: TextMate tells them by what follows the word, tree-sitter,
+// Monarch and the direct highlighter refuse the arm by its name, and a name that is no arm's is an error.
+{
+  const Name = token(plus(range('a', 'z')), { identifier: true });
+  const Num = token(plus(range('0', '9')));
+  const make = (within: string) => {
+    const Stmt = rule(() => [arm('jump', 'go', '(', Num, ')'), arm('walk', 'go', Name)]);
+    const File = rule(() => [[many(Stmt)]]);
+    return defineGrammar({ name: 'ctxarm', scopeName: 'source.ctxarm', tokens: { Name, Num }, rules: { Stmt, File }, entry: File,
+      scopes: { 'keyword.control': ['go'] }, contextualScopes: [{ literal: 'go', within, scope: 'keyword.operator.go' }] });
+  };
+  const g = make('Stmt.jump'), tm = generateTmLanguage(g);
+  const registry = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (str: string) => new OnigString(str) }),
+    loadGrammar: async () => parseRawGrammar(JSON.stringify(tm), 'g.json'),
+  });
+  const line = 'go a go (1)', toks = (await registry.loadGrammar('source.ctxarm'))!.tokenizeLine(line, INITIAL).tokens;
+  const at = (i: number) => toks.find((t) => t.startIndex <= i && i < t.endIndex)!.scopes.at(-1)!;
+  check(`ctx-arm: TextMate scopes the word by its arm (saw ${at(0)}, ${at(5)})`, at(0) === 'keyword.control.ctxarm' && at(5) === 'keyword.operator.go.ctxarm' && textmateRefusals(g).length === 0);
+  const named = (r: { construct: string }[]) => r.length === 1 && r[0]!.construct === 'contextualScopes "go" within Stmt.jump';
+  check('ctx-arm: Monarch, tree-sitter and the direct highlighter refuse it by name', [monarchRefusals(g), generateTreeSitter(g, 'ctxarm').refusals, directRefusals(g)].every(named));
+  const walk = make('Stmt.walk');   // what follows `go` there is a name: no literal tells the arm
+  check(`ctx-arm: TextMate refuses a place nothing tells (saw ${JSON.stringify(textmateRefusals(walk))})`, textmateRefusals(walk).some((r) => r.construct === 'contextualScopes "go" within Stmt.walk'));
+  for (const [place, says] of [['Stmt.fly', /'Stmt\.fly' names no arm/], ['Go.jump', /'Go\.jump' names no arm/], ['Stmt', /'Stmt' names no arm/]] as const) {
+    let err = ''; try { make(place); } catch (e) { err = (e as Error).message; }
+    check(`ctx-arm: '${place}' is an error at load (${err})`, says.test(err));
+  }
+}
+
+// ── An operator that is a word is a keyword where only an expression is read (a template's `{{ wait x }}`) ──
+{
+  const Name = token(plus(range('a', 'z')), { identifier: true });
+  const Expr = rule($ => [[Name], [prefix, $]]);
+  const Stmt = rule(() => [['go', Expr]]);
+  const File = rule(() => [[many(Stmt)]]);
+  const tm = generateTmLanguage(defineGrammar({ name: 'opword', scopeName: 'source.opword', tokens: { Name }, prec: [right(prefix('wait'))], rules: { Expr, Stmt, File }, entry: File, expression: Expr,
+    scopes: { 'keyword.control': ['go', 'wait'] } }));
+  const host = { scopeName: 'text.host', patterns: [{ include: 'source.opword#expression' }] };
+  const registry = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (str: string) => new OnigString(str) }),
+    loadGrammar: async (scope: string) => parseRawGrammar(JSON.stringify(scope === 'text.host' ? host : tm), 'g.json'),
+  });
+  const saw = (await registry.loadGrammar('text.host'))!.tokenizeLine('wait x', INITIAL).tokens[0]!.scopes.at(-1);
+  check(`expr-op-word: a word of the precedence table is a keyword in #expression (saw ${saw})`, saw === 'keyword.control.opword');
 }
 
 console.log(

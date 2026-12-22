@@ -35,6 +35,11 @@ carries the records.
     stating what the token is. Which scopes those are, and why more than one where it is more than
     one, is the table `STATES` in [`test/style-roles.ts`](../test/style-roles.ts), the same for both
     grammars. Plain punctuation is never wrong; punctuation in a string's colour is.
+  - Keywords have two colours in VS Code's default themes, and a keyword is right only in its own: that of
+    `if` (Dark+ purple: `import`, `as`, `satisfies`, `type` in an import) or that of `const` (Dark+ blue: `typeof`,
+    `in`, `of`, `import(…)`). Which one is what VS Code's own grammar gives the word at that place. Until
+    22 December 2026 either colour was right for every keyword, which hid 14,298 tokens of the generated
+    TypeScript grammar, 2,764 of TSX, 1,589 of JavaScript and 116 of JSX, and 20 of VS Code's own TypeScript grammar.
   - It is counted when it is wrong in VS Code's default dark or light theme, or in at least four of
     ten themes (Monokai, Solarized, GitHub, One Dark, Dracula, Night Owl and Catppuccin beside the two).
   - Dark Modern and Light Modern, the themes VS Code starts with, are not among the ten. They take their token

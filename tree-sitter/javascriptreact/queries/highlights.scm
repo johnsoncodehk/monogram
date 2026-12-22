@@ -91,7 +91,7 @@
   "else" "if"
 ] @keyword.conditional
 [
-  "continue" "while" "break" "for" "do" "in" "of"
+  "continue" "while" "break" "for" "do"
 ] @keyword.repeat
 [
   "return" "await" "yield"
@@ -100,7 +100,7 @@
   "finally" "catch" "throw" "try"
 ] @keyword.exception
 [
-  "instanceof" "delete" "typeof" "void" "new"
+  "instanceof" "delete" "typeof" "void" "new" "in" "of"
 ] @keyword.operator
 [
   "false" "true" "null"

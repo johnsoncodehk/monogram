@@ -151,6 +151,7 @@ export function scopeToMonarch(scope: string): string {
   if (scope.startsWith('constant')) return 'constant';
   if (scope.startsWith('storage.type.function.arrow')) return 'operator';
   if (scope.startsWith('storage')) return 'keyword';
+  if (scope.startsWith('keyword.operator.expression')) return 'keyword';   // an operator that is a word (`typeof`, `in`): Monaco's themes have no colour for `operator`
   if (scope.startsWith('keyword.operator')) return 'operator';
   if (scope.startsWith('keyword')) return 'keyword';
   if (scope.startsWith('entity.other.document')) return 'delimiter';  // YAML --- / ... markers

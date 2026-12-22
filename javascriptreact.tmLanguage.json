@@ -94,7 +94,7 @@
       "include": "#bigint-to-number"
     },
     {
-      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in|for|while|do|break|continue)\\b)|(\\b(of)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[]|\\s*$|\\s*[({\\[\"`/]))|(\\b(yield|await|return)\\b)|(\\b(import)\\b)|(\\b(if|else)\\b)|(\\b(switch|case|default)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(debugger|with)\\b)|(\\b(export)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(target|meta|source|as)\\b)|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(function)\\b)|(\\b(get|set)\\b)|(\\b(var|let|const|using)\\b)",
+      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(of)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[]|\\s*$|\\s*[({\\[\"`/]))|(\\b(yield|await|return)\\b)|(\\b(import)\\b)|(\\b(if|else)\\b)|(\\b(for|while|do|break|continue)\\b)|(\\b(switch|case|default)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(with)\\b)|(\\b(export)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(as)\\b)|(\\b(target|meta|source)\\b)|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(function)\\b)|(\\b(get|set)\\b)|(\\b(var|let|const|using)\\b)|(\\b(debugger)\\b)",
       "captures": {
         "1": {
           "name": "constant.numeric.decimal.js.jsx"
@@ -103,10 +103,10 @@
           "name": "keyword.operator.expression.js.jsx"
         },
         "4": {
-          "name": "keyword.control.loop.js.jsx"
+          "name": "keyword.operator.expression.in.js.jsx"
         },
         "6": {
-          "name": "keyword.control.loop.js.jsx"
+          "name": "keyword.operator.expression.of.js.jsx"
         },
         "8": {
           "name": "keyword.control.flow.js.jsx"
@@ -118,43 +118,52 @@
           "name": "keyword.control.conditional.js.jsx"
         },
         "14": {
-          "name": "keyword.control.switch.js.jsx"
+          "name": "keyword.control.loop.js.jsx"
         },
         "16": {
-          "name": "keyword.control.trycatch.js.jsx"
+          "name": "keyword.control.switch.js.jsx"
         },
         "18": {
-          "name": "keyword.control.js.jsx"
+          "name": "keyword.control.trycatch.js.jsx"
         },
         "20": {
-          "name": "keyword.control.export.js.jsx"
+          "name": "keyword.control.js.jsx"
         },
         "22": {
+          "name": "keyword.control.export.js.jsx"
+        },
+        "24": {
           "name": "keyword.control.from.js.jsx"
         },
-        "23": {
-          "name": "keyword.other.js.jsx"
-        },
         "25": {
-          "name": "storage.type.class.js.jsx"
+          "name": "keyword.control.as.js.jsx"
         },
         "27": {
-          "name": "keyword.other.extends.js.jsx"
+          "name": "keyword.other.js.jsx"
         },
         "29": {
-          "name": "storage.modifier.js.jsx"
+          "name": "storage.type.class.js.jsx"
         },
         "31": {
-          "name": "storage.modifier.js.jsx"
+          "name": "keyword.other.extends.js.jsx"
         },
         "33": {
-          "name": "storage.type.function.js.jsx"
+          "name": "storage.modifier.js.jsx"
         },
         "35": {
-          "name": "storage.type.property.js.jsx"
+          "name": "storage.modifier.js.jsx"
         },
         "37": {
+          "name": "storage.type.function.js.jsx"
+        },
+        "39": {
+          "name": "storage.type.property.js.jsx"
+        },
+        "41": {
           "name": "storage.type.js.jsx"
+        },
+        "43": {
+          "name": "keyword.other.debugger.js.jsx"
         }
       }
     },
@@ -1240,8 +1249,15 @@
       ]
     },
     "decorator": {
-      "name": "entity.name.function.decorator.js.jsx",
-      "match": "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*"
+      "match": "(@)((?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.decorator.js.jsx"
+        },
+        "2": {
+          "name": "entity.name.function.decorator.js.jsx"
+        }
+      }
     },
     "privatefield": {
       "name": "variable.other.property.js.jsx",
@@ -2099,18 +2115,18 @@
     "optional-property-access": {
       "patterns": [
         {
-          "match": "((?<!\\.)(\\?\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|((?<!\\.)(\\?\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
+          "match": "(?:(?<!\\.)(\\?\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|(?:(?<!\\.)(\\?\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
           "captures": {
-            "2": {
+            "1": {
               "name": "punctuation.accessor.optional.js.jsx"
             },
-            "3": {
+            "2": {
               "name": "entity.name.function.js.jsx"
             },
-            "5": {
+            "3": {
               "name": "punctuation.accessor.optional.js.jsx"
             },
-            "6": {
+            "4": {
               "name": "variable.other.property.js.jsx"
             }
           }
@@ -2120,7 +2136,7 @@
     "keyword-as-name": {
       "patterns": [
         {
-          "match": "(\\b(true|false|null|this)\\b(?=\\s*[@]))|(\\b(super)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^{|}]|/(?![*/]))))|(\\b(typeof|void|delete|await|instanceof|in|throw|of|case)\\b(?=\\s*(?:[%&)*,:;=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(new)\\b(?=\\s*[!%&)*+,\\-:;<=>?@\\]\\^|}]))|(\\b(target|meta|source|from|as)\\b(?=\\s*\\())|(\\b(target|meta|source|from|as)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(class|try|finally)\\b(?=\\s*\\())|(\\b(class|try|finally)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(extends)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789]))))|(\\b(async)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(import)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(defer)\\b(?=\\s*\\())|(\\b(defer)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(function)\\b(?=\\s*(?:[!%&)+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(get|set|accessor)\\b(?=\\s*\\())|(\\b(get|set|accessor)\\b(?=\\s*(?:[!%&()*+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(var|let|const|using)\\b(?=\\s*\\())|(\\b(var|let|const|using)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\]\\^|}]|/(?![*/]))))|(\\b(if|for|while|switch|constructor)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(else|do)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(return)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(break|continue|debugger)\\b(?=\\s*\\())|(\\b(break|continue|debugger)\\b(?=\\s*(?:[!%&()*+,\\-.:<=>?@\\[\\]\\^{|]|/(?![*/]))))|(\\b(catch|with)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(default)\\b(?=\\s*(?:[%&*;=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(export)\\b(?=\\s*\\())|(\\b(export)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?\\[\\]\\^|}]|/(?![*/]))))|(\\b(static)\\b(?=\\s*\\())|(\\b(static)\\b(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(default)\\b(?=\\s*:)(?:(?<=,default|\\{default|,\\sdefault|\\{\\sdefault)(?<!\\)\\{default|\\) \\{default|\\)\\{\\sdefault|\\) \\{\\sdefault)|(?<!\\Sdefault)(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
+          "match": "(\\b(true|false|null|this)\\b(?=\\s*[@]))|(\\b(super)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^{|}]|/(?![*/]))))|(\\b(typeof|void|delete|await|instanceof|in|throw|of|case)\\b(?=\\s*(?:[%&)*,:;=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(new)\\b(?=\\s*[!%&)*+,\\-:;<=>?@\\]\\^|}]))|(\\b(target|meta|source|from|as)\\b(?=\\s*\\())|(\\b(target|meta|source|from|as)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(class|try|finally)\\b(?=\\s*\\())|(\\b(class|try|finally)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(extends)\\b(?=\\s*(?:[!%&)*+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789]))))|(\\b(async)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(import)\\b(?=\\s*(?:[!%&)+,\\-:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(defer)\\b(?=\\s*\\())|(\\b(defer)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(function)\\b(?=\\s*(?:[!%&)+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(get|set|accessor)\\b(?=\\s*\\())|(\\b(get|set|accessor)\\b(?=\\s*(?:[!%&()*+,\\-:;<=>?@\\]\\^{|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(var|let|const|using)\\b(?=\\s*\\())|(\\b(var|let|const|using)\\b(?=\\s*(?:[!%&()*+,\\-.:;<=>?@\\]\\^|}]|/(?![*/]))))|(\\b(if|for|while|switch|constructor)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^{|}]|/(?![*/]))))|(\\b(else|do)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|}]|\\.(?![0123456789]))))|(\\b(return)\\b(?=\\s*(?:[%&)*,:=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(break|continue|debugger)\\b(?=\\s*\\())|(\\b(break|continue|debugger)\\b(?=\\s*(?:[!%&()*+,\\-.:<=>?@\\[\\]\\^{|]|/(?![*/]))))|(\\b(catch|with)\\b(?=\\s*(?:[!%&)*+,\\-.:;<=>?@\\[\\]\\^|}]|/(?![*/]))))|(\\b(default)\\b(?=\\s*(?:[%&*;=>?\\]\\^|]|\\.(?![0123456789]))))|(\\b(export)\\b(?=\\s*\\())|(\\b(export)\\b(?=\\s*(?:[!%&()+,\\-.:;<=>?\\[\\]\\^|}]|/(?![*/]))))|(\\b(static)\\b(?=\\s*\\())|(\\b(static)\\b(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/]))))|(\\b(default)\\b(?=\\s*:)(?:(?<=,default|\\{default|,\\sdefault|\\{\\sdefault)(?<!\\)\\{default|\\) \\{default|\\)\\{\\sdefault|\\) \\{\\sdefault)|(?<!\\Sdefault)(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
           "captures": {
             "1": {
               "name": "variable.other.readwrite.js.jsx"
@@ -2476,7 +2492,7 @@
           "include": "#bigint-to-number"
         },
         {
-          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(yield)\\b)|(\\b(import)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(target|meta|source)\\b)|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(function)\\b)",
+          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(yield|await)\\b)|(\\b(import)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(target|meta|source)\\b)|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(function)\\b)",
           "captures": {
             "1": {
               "name": "constant.numeric.decimal.js.jsx"
@@ -2485,7 +2501,7 @@
               "name": "keyword.operator.expression.js.jsx"
             },
             "4": {
-              "name": "keyword.control.loop.js.jsx"
+              "name": "keyword.operator.expression.in.js.jsx"
             },
             "6": {
               "name": "keyword.control.flow.js.jsx"
@@ -2660,12 +2676,10 @@
     },
     "jsx-entities": {
       "match": "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;)",
+      "name": "constant.character.entity.js.jsx",
       "captures": {
         "1": {
           "name": "punctuation.definition.entity.js.jsx"
-        },
-        "2": {
-          "name": "constant.character.entity.js.jsx"
         },
         "3": {
           "name": "punctuation.definition.entity.js.jsx"
@@ -2825,13 +2839,16 @@
       "name": "keyword.operator.rest.js.jsx"
     },
     "operator-overrides-to-punctuation": {
-      "match": "((>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(-)|(<)|(>)|(\\|)|(\\^)|(&)|(\\+)|(/)|(%)|(!)|(~))|(\\.)|(\\(|\\))|(,)|(\\[|\\])|(\\?\\.(?![0-9]))|(\\{|\\})|(;)|(@|\\?|:)",
+      "match": "(?:(>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(-)|(<)|(>)|(\\|)|(\\^)|(&)|(\\+)|(/)|(%)|(!)|(~))|(\\.)|(\\(|\\))|(,)|(\\[|\\])|(\\?\\.(?![0-9]))|(\\{|\\})|(;)|(@|\\?|:)",
       "captures": {
-        "2": {
+        "1": {
           "name": "keyword.operator.assignment.js.jsx"
         },
-        "3": {
+        "2": {
           "name": "keyword.operator.spread.js.jsx"
+        },
+        "3": {
+          "name": "keyword.operator.assignment.js.jsx"
         },
         "4": {
           "name": "keyword.operator.assignment.js.jsx"
@@ -2849,16 +2866,16 @@
           "name": "keyword.operator.assignment.js.jsx"
         },
         "9": {
-          "name": "keyword.operator.assignment.js.jsx"
+          "name": "keyword.operator.comparison.js.jsx"
         },
         "10": {
           "name": "keyword.operator.comparison.js.jsx"
         },
         "11": {
-          "name": "keyword.operator.comparison.js.jsx"
+          "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "12": {
-          "name": "keyword.operator.bitwise.shift.js.jsx"
+          "name": "keyword.operator.assignment.js.jsx"
         },
         "13": {
           "name": "keyword.operator.assignment.js.jsx"
@@ -2882,7 +2899,7 @@
           "name": "keyword.operator.assignment.js.jsx"
         },
         "20": {
-          "name": "keyword.operator.assignment.js.jsx"
+          "name": "keyword.operator.logical.js.jsx"
         },
         "21": {
           "name": "keyword.operator.logical.js.jsx"
@@ -2891,49 +2908,49 @@
           "name": "keyword.operator.logical.js.jsx"
         },
         "23": {
-          "name": "keyword.operator.logical.js.jsx"
+          "name": "keyword.operator.comparison.js.jsx"
         },
         "24": {
           "name": "keyword.operator.comparison.js.jsx"
         },
         "25": {
-          "name": "keyword.operator.comparison.js.jsx"
+          "name": "keyword.operator.relational.js.jsx"
         },
         "26": {
           "name": "keyword.operator.relational.js.jsx"
         },
         "27": {
-          "name": "keyword.operator.relational.js.jsx"
+          "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "28": {
           "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "29": {
-          "name": "keyword.operator.bitwise.shift.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "30": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.operator.increment-decrement.js.jsx"
         },
         "31": {
           "name": "keyword.operator.increment-decrement.js.jsx"
         },
         "32": {
-          "name": "keyword.operator.increment-decrement.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "33": {
-          "name": "keyword.operator.arithmetic.js.jsx"
-        },
-        "34": {
           "name": "keyword.operator.assignment.js.jsx"
         },
-        "35": {
+        "34": {
           "name": "keyword.operator.arithmetic.js.jsx"
+        },
+        "35": {
+          "name": "keyword.operator.relational.js.jsx"
         },
         "36": {
           "name": "keyword.operator.relational.js.jsx"
         },
         "37": {
-          "name": "keyword.operator.relational.js.jsx"
+          "name": "keyword.operator.bitwise.js.jsx"
         },
         "38": {
           "name": "keyword.operator.bitwise.js.jsx"
@@ -2942,7 +2959,7 @@
           "name": "keyword.operator.bitwise.js.jsx"
         },
         "40": {
-          "name": "keyword.operator.bitwise.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "41": {
           "name": "keyword.operator.arithmetic.js.jsx"
@@ -2951,36 +2968,33 @@
           "name": "keyword.operator.arithmetic.js.jsx"
         },
         "43": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.operator.logical.prefix.js.jsx"
         },
         "44": {
           "name": "keyword.operator.logical.prefix.js.jsx"
         },
         "45": {
-          "name": "keyword.operator.logical.prefix.js.jsx"
-        },
-        "46": {
           "name": "punctuation.accessor.js.jsx"
         },
-        "47": {
+        "46": {
           "name": "meta.brace.round.js.jsx punctuation.bracket.round.js.jsx"
         },
-        "48": {
+        "47": {
           "name": "punctuation.separator.comma.js.jsx"
         },
-        "49": {
+        "48": {
           "name": "meta.brace.square.js.jsx punctuation.bracket.square.js.jsx"
         },
-        "50": {
+        "49": {
           "name": "punctuation.accessor.optional.js.jsx"
         },
-        "51": {
+        "50": {
           "name": "punctuation.bracket.curly.js.jsx"
         },
-        "52": {
+        "51": {
           "name": "punctuation.terminator.statement.js.jsx"
         },
-        "53": {
+        "52": {
           "name": "punctuation.js.jsx"
         }
       }
@@ -3028,55 +3042,64 @@
         }
       }
     },
-    "method-call-to-property-access": {
-      "match": "((?<!\\.)(\\.)\\s*(#?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|((?<!\\.)(\\.)\\s*(length|prototype|constructor)\\b)|((?<=\\bimport)(\\.)\\s*(meta)\\b)|((?<!\\.)(\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
+    "import-export-all-to-binarynumber": {
+      "match": "(?:\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)|(export)\\s+(\\*)))|(\\bimport\\b(?=\\s*(?:\\()))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
       "captures": {
+        "1": {
+          "name": "keyword.control.import.js.jsx"
+        },
         "2": {
-          "name": "punctuation.accessor.js.jsx"
+          "name": "keyword.control.import.phase.js.jsx"
         },
         "3": {
-          "name": "entity.name.function.js.jsx"
+          "name": "constant.language.import-export-all.js.jsx"
+        },
+        "4": {
+          "name": "keyword.control.export.js.jsx"
         },
         "5": {
-          "name": "punctuation.accessor.js.jsx"
+          "name": "constant.language.import-export-all.js.jsx"
         },
         "6": {
-          "name": "support.variable.property.js.jsx"
+          "name": "keyword.operator.expression.import.js.jsx"
+        },
+        "7": {
+          "name": "constant.numeric.hex.js.jsx"
         },
         "8": {
-          "name": "punctuation.accessor.js.jsx"
+          "name": "constant.numeric.octal.js.jsx"
         },
         "9": {
-          "name": "support.variable.property.importmeta.js.jsx"
-        },
-        "11": {
-          "name": "punctuation.accessor.js.jsx"
-        },
-        "12": {
-          "name": "variable.other.property.js.jsx"
+          "name": "constant.numeric.binary.js.jsx"
         }
       }
     },
-    "import-export-all-to-binarynumber": {
-      "match": "(\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
+    "method-call-to-property-access": {
+      "match": "(?:(?<!\\.)(\\.)\\s*(#?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|(?:(?<!\\.)(\\.)\\s*(length|prototype|constructor)\\b)|(?:(?<=\\bimport)(\\.)\\s*(meta)\\b)|(?:(?<!\\.)(\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))",
       "captures": {
+        "1": {
+          "name": "punctuation.accessor.js.jsx"
+        },
         "2": {
-          "name": "keyword.control.import.js.jsx"
+          "name": "entity.name.function.js.jsx"
         },
         "3": {
-          "name": "keyword.control.import.phase.js.jsx"
+          "name": "punctuation.accessor.js.jsx"
         },
         "4": {
-          "name": "constant.language.import-export-all.js.jsx"
+          "name": "support.variable.property.js.jsx"
         },
         "5": {
-          "name": "constant.numeric.hex.js.jsx"
+          "name": "punctuation.accessor.js.jsx"
         },
         "6": {
-          "name": "constant.numeric.octal.js.jsx"
+          "name": "support.variable.property.importmeta.js.jsx"
         },
         "7": {
-          "name": "constant.numeric.binary.js.jsx"
+          "name": "punctuation.accessor.js.jsx"
+        },
+        "8": {
+          "name": "variable.other.property.js.jsx"
         }
       }
     },
@@ -3092,15 +3115,15 @@
       }
     },
     "arrow-parameter-to-ident": {
-      "match": "((?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>))|(((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+      "match": "(?:(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>))|(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:(?:(?:\\?\\.)\\s*)?\\(|`)))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
       "captures": {
-        "2": {
+        "1": {
           "name": "variable.parameter.js.jsx"
         },
-        "4": {
+        "2": {
           "name": "entity.name.function.js.jsx"
         },
-        "5": {
+        "3": {
           "name": "variable.other.readwrite.js.jsx"
         }
       }

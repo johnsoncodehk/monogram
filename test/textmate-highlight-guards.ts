@@ -255,6 +255,14 @@ const cases: Case[] = [
              { line: 1, text: '"-//W3C//DTD HTML 4.01//EN"', scope: 'meta.tag.metadata.doctype.html string.quoted.double.html' },
              { line: 1, text: '>', scope: 'punctuation.definition.tag.end.html' },
              { line: 2, text: 'p', scope: 'entity.name.tag.html' }] },
+  // What VS Code draws as a mark of its own: the `*` of a module's names, a decorator's `@`, and an entity with its delimiters.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => ["export * from 'a';", "export * as b from 'a';", "import * as b from 'a';"].map(line => (
+    { label: `${scope}: the \`*\` of ${JSON.stringify(line)}`, scope, lines: [line], checks: [{ line: 0, text: '*', scope: 'constant.language.import-export-all' }] }))),
+  { label: 'source.ts: a `*` that multiplies', scope: 'source.ts', lines: ['a = b * from;'], checks: [{ line: 0, text: '*', scope: 'keyword.operator.arithmetic' }] },
+  { label: 'source.ts: `@a` is a mark and a name', scope: 'source.ts', lines: ['@a class B {}'],
+    checks: [{ line: 0, text: '@', scope: 'punctuation.decorator' }, { line: 0, text: '@', scope: 'entity.', absent: true }, { line: 0, text: 'a', scope: 'entity.name.function.decorator' }] },
+  { label: 'source.tsx: an entity with its delimiters', scope: 'source.tsx', lines: ['a = <b>c&apos;d</b>'],
+    checks: ['&', ';', 'apos'].map(text => ({ line: 0, text, scope: 'constant.character.entity' })) },
   // ── HTML named character references: only a name of HTML's table (html-character-references.json) is one, the
   // legacy names also without `;` (the longest: `&noti;` is `&not` + `i;`), in an attribute value not before `=` or an
   // alphanumeric. The table is one trie regex: a wrong trie or follow condition still compiles.
@@ -432,7 +440,7 @@ const cases: Case[] = [
     ['class A { new<B>(a: B): C<B> { return a; } }', 'new entity.name.function', 'C entity.name.type'],
     ['interface A { new (a: B): { c: D } }', 'new keyword.operator.expression', 'D entity.name.type'],
     ['interface A { new <B>(a: B): () => { c: D } }', 'new keyword.operator.expression', 'D entity.name.type'],
-    ["type A = import('b').T<import('c').U>;", 'import keyword.control.import', 'T entity.name.type', 'U entity.name.type'],
+    ["type A = import('b').T<import('c').U>;", 'import keyword.operator.expression.import', 'T entity.name.type', 'U entity.name.type'],
     ['let a = b as const;', 'const storage.type'],
     ['f([b] as const, c);', 'const storage.type', 'c variable.other'],
     ['type A = B.default | C;', 'default entity.name.type', 'C entity.name.type'],
@@ -441,7 +449,7 @@ const cases: Case[] = [
     ['type A = typeof b;', 'typeof keyword.operator.expression', 'b variable.other.readwrite'],
     ['type A = B<typeof c.d.e, F>;', 'c variable.other.readwrite', 'd variable.other.property', 'e variable.other.property', 'F entity.name.type'],
     ['type A = (typeof b)[C] & typeof d | E;', 'b variable.other.readwrite', 'C entity.name.type', 'd variable.other.readwrite', 'E entity.name.type'],
-    ["type A = typeof import('b') | C;", 'import keyword.control.import', 'C entity.name.type'],
+    ["type A = typeof import('b') | C;", 'import keyword.operator.expression.import', 'C entity.name.type'],
     ['type A = B extends C ? typeof d : E;', 'd variable.other.readwrite', 'E entity.name.type'],
     ['let a: typeof this.b = c;', 'this variable.language.this', 'b variable.other.property', 'c variable.other'],
     ['interface A { new (b: C): D; new?: E; f(): G }', 'new keyword.operator', 'f entity.name.function', 'D entity.name.type'],
@@ -453,7 +461,7 @@ const cases: Case[] = [
     ['unique.map(b);', 'unique variable.other', 'b variable.other'],
     ['type A = [b: C, d?: E, ...f: G[]];', 'b entity.name.label', 'd entity.name.label', 'f entity.name.label', 'C entity.name.type', 'E entity.name.type', 'G entity.name.type'],
     ['type A = [B, C];', 'B entity.name.type', 'C entity.name.type'],
-    ['type A = { [b: string]: C; [D in E]: F[G] };', 'b variable.parameter', 'D entity.name.type', 'in keyword.control', 'G entity.name.type'],
+    ['type A = { [b: string]: C; [D in E]: F[G] };', 'b variable.parameter', 'D entity.name.type', 'in keyword.operator.expression.in', 'G entity.name.type'],
     ['type A = { readonly [b.c]: D; [Symbol.iterator](): E };', 'b variable.other', 'c variable.other.property', 'D entity.name.type', 'iterator variable.other.property', 'E entity.name.type'],
     ['export { a as enum, b as default };', 'enum entity.name.type', 'default keyword.control'],
     // `[]` behind a type makes an array of it, elsewhere it is the empty tuple
@@ -467,7 +475,7 @@ const cases: Case[] = [
     ['function f(): () => { a: B } { return c; }', 'a variable.object.property', 'B entity.name.type', 'c variable.other'],
     ['class A { m(): (a: B) => C { return d; } }', 'a variable.parameter', 'C entity.name.type', 'd variable.other'],
     ['let f = (): (a: B) => () => C => d;', 'a variable.parameter', 'C entity.name.type', 'd variable.other'],
-    ['let f = (): new <A>() => B => c;', 'new keyword.operator', 'B entity.name.type', 'c variable.other'],
+    ['let f = (): new <A>() => B => c;', 'new keyword.control.new', 'B entity.name.type', 'c variable.other'],
     ['let f = (): (A | B) => c;', 'B entity.name.type', 'c variable.other'],
     ['let f = (): (() => A) => b;', 'A entity.name.type', 'b variable.other'],
     ['a = b ? f(c) : (d) => e;', 'd variable.parameter', 'e variable.other'],
