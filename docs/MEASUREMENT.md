@@ -158,7 +158,7 @@ long.
 | Go target: Callgrind instructions per parse (reuse), through the direct engine (`CstBuilder`) and the builder engine (`SlimBuilder`); TS target: V8 block executions per parse; side by side with Rust per input, single-target changes listed | the same `run.sh` (section "Go and TS targets"), `test/bench-targets/go-main.go` (`count-*` modes), `test/bench-targets/blocks.ts`; on the main inputs | in the same `measure-profile` job |
 | Edit sessions, all three targets: per keystroke and per document opened, Rust and Go Callgrind instructions, allocator calls and bytes, TS block executions and allocations (section "Edit sessions" below) | the same `run.sh` (phase `edit-sessions`), `test/bench-targets/edit-sessions.ts` (the sessions), `edit-emit.ts`, `go-edit.go`, `test/bench-rust-profile/edit-tail.rs`, `test/bench-targets/edit-session.ts` | in the same `measure-profile` job |
 | The same plus oxc beside A and M, native timings, phase regions, cache / branch simulation | the same `run.sh` with `PROFILE_SCOPE=full` | on demand: the `measure-profile-full` label on a pull request, or `measure-profile` workflow_dispatch with scope `full` |
-| Rust wall-clock vs oxc: alternating rounds in one job, medians and per-round ratios, one job per mode | `test/bench-rust-oxc/run.sh` (`BENCH_BASE`, `BENCH_EXTRA`, `BENCH_GRAMMAR`, `BENCH_MODE`); workflow `measure-bench` | on demand: workflow_dispatch, or the `measure-bench` label on a pull request |
+| Rust wall-clock vs oxc: alternating rounds in one job, medians and per-round ratios, one job per mode (`reuse`, `fresh`, `once` = one parse per process); the CST build on whole files, the typed AST build on the part its shape covers | `test/bench-rust-oxc/run.sh` (`BENCH_BASE`, `BENCH_EXTRA`, `BENCH_GRAMMAR`, `BENCH_MODE`); workflow `measure-bench` | on demand: workflow_dispatch, or the `measure-bench` label on a pull request |
 | TS target, Go: allocations and bytes per token and per node, by site, result vs overhead, reported in `docs/ALLOCATIONS.md` | `test/alloc-work.ts --write` (`test/alloc-instrument.ts`); the gate `alloc-work` checks only linearity and Go reuse = 0 | the report: the README auto-regen workflow on every master push that touches `src/**` or a grammar; the gate: every CI run |
 | TS / Go wall-clock A/B: alternating rounds in one job, a fresh process per measurement, medians and per-round ratios | `test/bench-targets/run.sh` (`TARGETS_BASE`, `TARGETS_COMMIT`, `TARGETS_GRAMMAR`, `TARGETS_ONLY`); workflow `measure-targets` | on demand: workflow_dispatch, or the `measure-targets` label on a pull request |
 
@@ -280,8 +280,8 @@ keystroke still copies is in docs/REGIONS.md, Owed.
 What is compared: monogram's Rust parser builds a **CST** (every token is a leaf) with the
 `typescript.ts` grammar; [oxc](https://github.com/oxc-project/oxc) builds a typed **AST**. They
 are not the same product, so a ratio compares two kinds of work on the same input, both parsing
-as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is the next section:
-there monogram is level with oxc or ahead on three of four inputs with kept buffers, and behind on all four with new ones.
+as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is under "Like for like":
+there monogram executes as many instructions as oxc or fewer on three of four inputs with kept buffers. Times are in the next section.
 
 Method: [`test/bench-rust-oxc`](../test/bench-rust-oxc/run.sh) against `oxc_parser` 0.126.0:
 both parsers in one GitHub-hosted job, 9 alternating rounds, the median of the per-round time
@@ -289,7 +289,63 @@ ratios; instruction counts from [`test/bench-rust-profile`](../test/bench-rust-p
 (Callgrind, one parse plus the drop of what it built). Only ratios inside one job compare.
 Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across parses
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
-builder / allocator per parse.
+builder / allocator per parse; once mode is one parse per process.
+
+### Time, one parse per process included (2026-12-22, `land/bench-typed`)
+
+`measure-bench` runs 51049460166, 51049467198, 51049474856, 51051477043, 51051481950, 51051487664, 51053436128, 51053443043, 51053449445, 9 alternating rounds each, on the parser of `0cad5f31`. monogram ÷ oxc
+(below 1: monogram takes less time); a cell is the lowest and the highest of the machines' medians. Modes: `once` = the first
+parse of a new process, a round's figure being the median of 11 processes (the clock covers the parse up to the finished
+tree, not the start of the process nor the reading of the file); `fresh` = repeated parses with a new builder / allocator each; `reuse` = one kept.
+
+| CST build, whole files | once | fresh | reuse |
+|:--|--:|--:|--:|
+| `checker.ts` | 0.873 to 0.937 | 0.908 to 0.939 | 0.762 to 0.810 |
+| `typescript.js` | 0.875 to 0.938 | 0.934 to 0.972 | 0.784 to 0.832 |
+| `parser.ts` | 0.861 to 0.921 | 0.879 to 0.912 | 0.747 to 0.788 |
+| `typescript.d.ts` | 0.845 to 0.920 | 0.849 to 0.905 | 0.790 to 0.848 |
+| 2 MB synthetic file | 0.875 to 0.985 | 0.918 to 0.996 | 0.783 to 0.855 |
+| non-ASCII-heavy file | 0.810 to 0.918 | 0.864 to 0.918 | 0.707 to 0.764 |
+| `gen-textmate.ts` | 0.855 to 0.908 | 0.882 to 0.915 | 0.746 to 0.784 |
+| `typescript.ts` | 0.734 to 0.800 | 0.616 to 0.622 | 0.613 to 0.632 |
+
+| on the part the typed shape covers | build | once | fresh | reuse |
+|:--|:--|--:|--:|--:|
+| `checker.ts` | typed AST | 0.959 to 1.033 | 0.872 to 0.929 | 0.840 to 0.944 |
+| `checker.ts` | CST | 0.886 to 0.962 | 0.919 to 0.971 | 0.770 to 0.818 |
+| `parser.ts` | typed AST | 0.999 to 1.076 | 0.627 to 0.752 | 0.815 to 0.871 |
+| `parser.ts` | CST | 0.907 to 0.973 | 0.531 to 0.654 | 0.760 to 0.810 |
+| `gen-textmate.ts` | typed AST | 1.202 to 1.301 | 0.962 to 1.094 | 1.044 to 1.096 |
+| `gen-textmate.ts` | CST | 0.953 to 1.021 | 0.891 to 0.939 | 0.816 to 0.864 |
+| `typescript.ts` | typed AST | 0.947 to 1.006 | 0.723 to 0.819 | 0.750 to 0.799 |
+| `typescript.ts` | CST | 0.743 to 0.765 | 0.682 to 0.718 | 0.618 to 0.647 |
+
+- Machines: once: 8 (EPYC 7763 x3, EPYC 9V45 x2, EPYC 9V74, Intel Xeon 6973P-C, Intel Xeon Platinum 8573C); fresh: 4 (EPYC 7763, EPYC 9V74 x2, Intel Xeon Platinum 8573C); reuse: 3 (EPYC 7763, EPYC 9V74, Intel Xeon Platinum 8573C).
+- Noise: each job also timed the same parser as its own baseline; those medians are within 3.2% of 1.
+- **Both drivers now parse on the main thread.** Until this landing monogram's driver parsed on a spawned thread and
+  oxc's on the main one. glibc gives a spawned thread its own heap, which grows in smaller steps: in a single parse that cost monogram 1% to 10%
+  and oxc 1% to 4% (run 51047126830). So every older time in this file with new buffers is slightly against monogram.
+
+Where a single parse spends its time (lane jobs 51049514935 and 51049591200; ms; one driver for all, 40 rounds). Work = the same
+parse with kept buffers; page faults = what goes away when the heap's pages were touched before the clock:
+
+| covered input, CPU | build | total | work | new lists | cold caches | page faults | pages touched |
+|:--|:--|--:|--:|--:|--:|--:|--:|
+| `checker.ts`, EPYC 7763 | typed AST | 20.93 | 12.79 | 0.64 | 0.36 | 7.14 | 3,686 |
+| | CST | 19.33 | 11.83 | 0.14 | 0.30 | 7.06 | 3,877 |
+| | oxc | 21.70 | 15.54 | 0.03 | 0.17 | 5.96 | 2,902 |
+| `checker.ts`, Xeon 6975P-C | typed AST | 15.05 | 9.82 | 0.81 | 0.16 | 4.25 | 3,686 |
+| | oxc | 14.27 | 11.14 | 0.01 | 0.16 | 2.96 | 2,902 |
+| `gen-textmate.ts`, EPYC 7763 | typed AST | 2.31 | 1.29 | 0.14 | 0.20 | 0.68 | 421 |
+| | CST | 1.86 | 1.06 | 0.02 | 0.13 | 0.66 | 398 |
+| | oxc | 1.94 | 1.27 | 0.02 | 0.13 | 0.52 | 285 |
+
+So the first parse is slower than a repeated one mostly because of new memory, for all three, and monogram touches more of it: it stores
+every token (16 bytes each, 4.9 MB on `checker.ts`), and the typed build grows a list per node kind. The size of the code is not
+measurable in it (mapping or reading all of it before the clock changes nothing; the program file was in the page cache).
+
+What the instruction counts with new buffers cannot say: Callgrind counts a copy of about 8 KB to 1 MB as one instruction per
+byte (65,533 for 65,536 bytes, run 51038965389), so it overstates what growing a list costs, and it does not see page faults at all.
 
 ### Like for like: the typed AST against oxc's AST (2026-12-22, `land/typed-expr-direct`)
 
@@ -342,11 +398,12 @@ agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenth
 
 What it does not speak for: the rest of each file (union types, `switch`, templates with holes, call signatures, …:
 the shape has no term for them yet, or the typed target cannot build it), type declarations (`typescript.d.ts` is covered at 15%
-and is not measured), elements. Time was not measured.
+and is not measured), elements. Times are in the section above.
 
 ### monogram `73afbea1` (2026-12-22)
 
-The CST build, on the tree that keeps every token. Time: `measure-bench` runs 51014108415, 51017875493 and 51017884116,
+The CST build, on the tree that keeps every token. The times are superseded by "Time, one parse per process included" above
+(monogram's side here ran on a spawned thread, which is slightly against it in the fresh column). Time: `measure-bench` runs 51014108415, 51017875493 and 51017884116,
 9 rounds each; a cell is the lowest and the highest of the three medians. Instructions: `measure-profile` full scope, run
 51014120203. monogram ÷ oxc (below 1: monogram takes less):
 

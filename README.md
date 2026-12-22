@@ -317,22 +317,33 @@ cannot express: [docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md).
 
 ### Speed
 
-- The recorded comparison is Rust against [oxc](https://github.com/oxc-project/oxc) on the
-  same inputs, parsing as TypeScript, both in one CI job with alternating rounds
-  ([docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc)).
-- Those figures compare two products: monogram builds a CST there, oxc a typed AST. Like for like,
-  with monogram building a typed AST too (a parser generated from a `defineShape` shape) and buffers kept between
-  parses, monogram executes **as many instructions as oxc** on the 80% of `checker.ts` the shape covers, 1% fewer on
-  the 64% of `parser.ts`, 5% fewer on the 84% of `typescript.ts` and 16% more on the 26% of `gen-textmate.ts`. With new
-  buffers for each parse it executes 4%, 8%, 3% and 30% more. Time was not measured
-  ([docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landtyped-expr-direct)).
-  Its CST build executes 6% to 30% fewer than oxc on the same texts.
-- Building the CST, monogram `73afbea1` with a kept builder takes less time than oxc on the eight timed inputs: 14% to
-  21% less on the TypeScript compiler's `checker.ts`, 6% to 37% over all eight, on three CPU models. There is one
-  exception: on the Intel one the 2 MB synthetic file took 5% more. With a new builder for each parse the two largest
-  files are level with oxc (2% less to 4% more) and the other six take 2% to 52% less.
-- It executes 10% fewer instructions than oxc on `checker.ts`, fewer on eight of the ten counted inputs, and 3% more on
-  `typescript.d.ts`. Time moves with the CPU model; instruction counts do not.
+Compared with [oxc](https://github.com/oxc-project/oxc), a parser written by hand in Rust: the same TypeScript text, both
+parsers in one CI job. Monogram's generated Rust parser can build two things: its default tree, which keeps every token
+(a CST), or a typed AST described by a `defineShape` shape, which is the kind of tree oxc builds. The table gives the
+**time of monogram divided by the time of oxc: below 1, monogram is faster**. Each cell is the lowest and the highest result
+of 3 or more cloud machines.
+
+| what monogram builds, from which file | one parse per process | many parses, new buffers each time | many parses, buffers kept |
+|:--|--:|--:|--:|
+| CST, `checker.ts` | 0.87 to 0.94 | 0.91 to 0.94 | 0.76 to 0.81 |
+| CST, all eight timed files | 0.73 to 0.98 | 0.62 to 1.00 | 0.61 to 0.85 |
+| typed AST, `checker.ts` (80% of it) | 0.96 to 1.03 | 0.87 to 0.93 | 0.84 to 0.94 |
+| typed AST, `parser.ts` (64%) | 1.00 to 1.08 | 0.63 to 0.75 | 0.81 to 0.87 |
+| typed AST, `typescript.ts` (84%) | 0.95 to 1.01 | 0.72 to 0.82 | 0.75 to 0.80 |
+| typed AST, `gen-textmate.ts` (26%) | 1.20 to 1.30 | 0.96 to 1.09 | 1.04 to 1.10 |
+
+- **A command that parses a file and exits** is the first column. Building the CST, monogram is ahead of oxc there on every
+  timed file. Building the typed AST it is about level on three files and 20% to 30% behind on `gen-textmate.ts`, which is
+  mostly strings and object literals. Monogram stands less well in this column than in the last one because it
+  touches more new memory than oxc does. The start of the process itself is not in the figure.
+- The typed AST does not cover the whole language yet; the percentage is the part of the file it was measured on
+  ([what is missing](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landtyped-expr-direct)).
+- Instructions, which do not depend on the machine: for the CST monogram executes 10% fewer than oxc on `checker.ts`, fewer
+  on eight of the ten counted inputs, and 3% more on `typescript.d.ts`. For the typed AST, with kept buffers, as many
+  on `checker.ts`, 1% and 5% fewer on `parser.ts` and `typescript.ts`, 16% more on `gen-textmate.ts`. With new buffers the counts cannot
+  be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
+  copies many bytes at once.
+- Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).
 - On element code it is the other way round: on TSX and JSX conformance code that both parsers
   accept, monogram executes 20% and 13% more instructions than oxc with a kept builder, 23% and 21% more with a new one.
 - Every pull request that touches the parser is measured against its merge base on every
