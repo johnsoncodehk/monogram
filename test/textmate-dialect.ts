@@ -40,6 +40,7 @@ import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
 import attrDialect from './fixtures/attrdialect.ts';
+import tagDialect from './fixtures/tagdialect.ts';
 import vuetpl, * as V from './fixtures/vuetpl.ts';
 import html from '../html.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
@@ -262,6 +263,43 @@ const attrSrc = [
   closeRow('a dynamic close tag with braces in its hole: they are code', 's: 2', 0, code);
   closeRow('the code after a dynamic close tag', 'const last', 0, s => inner(s).startsWith('storage.type'));
   rows.push({ section, id: 'the close-tag source parses', status: 'pass', check: () => { try { createParser(attrDialect).parse(closeSrc); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
+}
+
+// ── 1d. the TAG-NAME dialect (test/fixtures/tagdialect.ts): names that are no plain identifier ──
+{
+  section = 'tag names';
+  const src = [
+    'const a = <@then x="1">t</@then>;',
+    'const b = <:head.row y>u<slot z/><slotted/>v</:head.row>;',
+    'const c = <$ref {p}>w</$ref>;',
+    'const d = <my-tag/* n */ q="2">r<',
+    '  @last k/></my-tag/* m */>;',
+    'const e = f;',
+  ].join('\n');
+  const { grammar: g } = await load(tagDialect);
+  const row = (id: string, at: string, nth: number, want: (s: string[]) => boolean) => scopeRow(id, 'pass', undefined, g, src, at, nth, want);
+  const starts = (x: string) => (s: string[]) => inner(s).startsWith(x), tag = starts('entity.name.tag'), name = starts('entity.other.attribute-name'), text = (s: string[]) => !/^(variable|entity|keyword)/.test(inner(s));
+  rows.push({ section, id: 'the tag-name dialect source parses', status: 'pass', check: () => { try { createParser(tagDialect).parse(src); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
+  row('a sigil takes the scope the rules give it: `@` of `<@then>`', '@then', 0, starts('punctuation.definition.tag.section'));
+  row('the name after a sigil', 'then', 0, tag);
+  row('... its attribute', 'x=', 0, name);
+  row('... its children are text', 't</', 0, text);
+  row('... the close tag: the sigil', '@then', 1, starts('punctuation.definition.tag.section'));
+  row('... the close tag: the name', 'then', 1, tag);
+  row('a sigil with no scope of its own is in the name: `:`', ':head', 0, tag);
+  row('a joined name after a sigil: its last part', 'row', 0, tag);
+  row('a word of the rules that is a tag name', 'slot', 0, starts('keyword.other.slot'));
+  row('a name that begins with that word is a name', 'slotted', 0, tag);
+  row('a name that is one token', '$ref', 0, starts('support.class.ref'));
+  row('... in the close tag', '$ref', 1, starts('support.class.ref'));
+  row('... its hole is code', 'p}', 0, starts('variable'));
+  row('a comment right after the name: the name', 'my-tag', 0, tag);
+  row('... the comment', ' n ', 0, s => s.some(x => x.startsWith('comment.block')));
+  row('... the attribute after it', 'q=', 0, name);
+  row('a sigil on the line after its `<`: the name', 'last', 0, tag);
+  row('... its attribute', 'k/>', 0, name);
+  row('a comment after the name of a close tag', ' m ', 0, s => s.some(x => x.startsWith('comment.block')));
+  row('the code after the elements is code', 'const e', 0, starts('storage.type'));
 }
 
 // ── 2. agnostic element syntax ──

@@ -35,7 +35,7 @@ const LANGS: Record<Lang, { scope: string; suffix: string; generated: string; of
   yaml: { scope: 'source.yaml', suffix: '.yaml', generated: 'yaml.tmLanguage.json', official: 'yaml' },
 };
 // Both HTML grammars embed the official JavaScript and CSS ones: the HTML row compares the HTML grammars.
-const EMBEDS: Record<string, string> = {
+let EMBEDS: Record<string, string> = {
   'source.js': 'JavaScript', 'source.css': 'css', 'source.yaml.1.0': 'yaml-1.0', 'source.yaml.1.1': 'yaml-1.1', 'source.yaml.1.2': 'yaml-1.2', 'source.yaml.1.3': 'yaml-1.3', 'source.yaml.embedded': 'yaml-embedded',
 };
 async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar> {
@@ -43,7 +43,9 @@ async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar>
     onigLib: Promise.resolve({ createOnigScanner: (p) => new onig.OnigScanner(p), createOnigString: (s) => new onig.OnigString(s) }),
     loadGrammar: async (name) => {
       const p = name === scope ? path : EMBEDS[name] && officialPath(EMBEDS[name]);
-      return p && existsSync(p) ? parseRawGrammar(readFileSync(p, 'utf8'), `${name}.json`) : null;
+      // left out, an embedded grammar's code would be plain text and the counts would depend on what was fetched
+      if (p && !existsSync(p)) throw new Error(`${p} is missing: run \`node test/real-code.ts --fetch=sample\``);
+      return p ? parseRawGrammar(readFileSync(p, 'utf8'), `${name}.json`) : null;
     },
   });
   const g = await registry.loadGrammar(scope);
@@ -61,14 +63,17 @@ const seen = (wrongIn: number): boolean => (wrongIn & DEFAULTS) !== 0 || bits(wr
 type Matcher = { getDefaults(): { foregroundId: number }; match(path: object): { fontStyle: number; foregroundId: number } | null };
 const matchers: Matcher[] = [];
 const styles: Map<string, number>[] = THEMES.map(() => new Map());
+/** One spelling per colour: the theme matcher compares the text, and Light+ writes its plain black as both `#000000` and `#000000ff`. */
+const colour = (text: string): string => text.toLowerCase().replace(/^#([\da-f])([\da-f])([\da-f])$/, '#$1$1$2$2$3$3').replace(/^(#[\da-f]{6})ff$/, '$1');
 function loadThemes(): void {
   for (const name of matchers.length ? [] : THEMES) {
     const path = themePath(name);
     if (!existsSync(path)) throw new Error(`${path} is missing: run \`node test/real-code.ts --fetch=sample\` (test/check.ts does it before the gates start)`);
-    const theme = JSON.parse(readFileSync(path, 'utf8')), foreground = theme.colors?.['editor.foreground'] ?? '#888888';
+    const theme = JSON.parse(readFileSync(path, 'utf8')), foreground = colour(theme.colors?.['editor.foreground'] ?? '#888888');
+    const rules = (theme.tokenColors ?? theme.settings).map((r: { settings: { foreground?: string } }) => (r.settings?.foreground ? { ...r, settings: { ...r.settings, foreground: colour(r.settings.foreground) } } : r));
     const registry = new Registry({
       onigLib: Promise.resolve({} as vsctm.IOnigLib), loadGrammar: async () => null,
-      theme: { settings: [{ settings: { foreground, background: '#000001' } }, ...(theme.tokenColors ?? theme.settings)] },
+      theme: { settings: [{ settings: { foreground, background: '#000001' } }, ...rules] },
     });
     matchers.push((registry as unknown as { _syncRegistry: { _theme: Matcher } })._syncRegistry._theme);
   }
@@ -276,6 +281,13 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['yaml', "a: 'b'\n", "'b'", 'string.quoted.single', true],
   ['yaml', "a: 'b'\n", "'b'", '', false],
   ['yaml', 'a: |\n  b: c\nd: e\n', 'd', 'string.unquoted.block', false],                        // a key swallowed by the block above it
+  // the comparison itself: what is the same style, what is another, and in how many themes it must be another
+  ['tsx', 'x = <p>{f(a)}</p>;', '(', 'meta.tag meta.jsx.children meta.embedded.expression punctuation.bracket.round', true],   // Light+ writes this black `#000000ff` and its plain text `#000000`
+  ['tsx', 'x = <p a={f(b)}></p>;', '(', 'meta.tag meta.embedded.expression punctuation.bracket.round', true],   // coloured in Night Owl alone: fewer than four themes
+  ['ts', 'x = `a${f(b)}`;', '(', 'string.template meta.template.expression meta.embedded.line meta.brace.round', true],   // a string's colour in three themes: fewer than four
+  ['ts', 'x = `a${f(b)}`;', '(', 'string.quoted.other.template meta.embedded.expression punctuation.bracket.round', false],   // and in five: plain in Dark+ and Light+, and still wrong
+  ['tsx', 'x = <p a={f(b)}></p>;', '(', 'meta.tag meta.embedded.expression string.quoted.double', false],   // another colour, in the default themes too
+  ['ts', 'f(a);', '(', 'markup.strikethrough', false],                                         // the same colour, another font style
 ];
 function checkPlaces(): number {
   loadThemes();
@@ -297,6 +309,8 @@ const RECORD = 'test/style-record.json';
 type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number; edits: number; editsSpread: number }>;
 const GATE_EDITS = 12, EDITS = 12;   // per file
 async function gate(write: boolean): Promise<number> {
+  // the sample is fetched without the embedded grammars: a full --fetch on this machine must not change its counts
+  EMBEDS = {};
   let failed = checkPlaces();
   const old: Rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {}, now: Rec = {}, line: string[] = [];
   for (const lang of Object.keys(LANGS) as Lang[]) {

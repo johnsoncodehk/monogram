@@ -44,6 +44,7 @@ on:
       - 'test/tsx-issue-cases.ts'
       - 'test/html-issue-cases.ts'
       - 'test/xml-issue-cases.ts'
+      - 'test/gitconfig-issue-cases.ts'
       # The coverage metric harness.
       - 'test/src-coverage*.ts'
       - 'test/style-*.ts'

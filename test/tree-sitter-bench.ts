@@ -76,7 +76,7 @@ const fails: string[] = [];
 
 // Word roles. The family grade above cannot see a builtin name painted as a plain variable
 // (@variable.builtin and @variable are both 'value'), so the capture itself is checked here, with
-// the node it lands on. A `scopes` builtin name (support.variable) keeps @variable.builtin
+// the node it lands on. A `scopes` builtin name (support.variable, support.function) keeps its builtin capture
 // wherever the word is lexed as an identifier, also when the grammar uses the same word as a
 // keyword elsewhere (`module`, `global`, `require`); where it IS the keyword (an anonymous node
 // of that text), the keyword's own capture applies.
@@ -85,13 +85,13 @@ const WORD_ROLES: { code: string; word: string; node: string; capture: string }[
   { code: 'x = module.exports;', word: 'module', node: 'ident', capture: 'variable.builtin' },
   { code: 'f(module);', word: 'module', node: 'ident', capture: 'variable.builtin' },
   { code: 'x = global.y;', word: 'global', node: 'ident', capture: 'variable.builtin' },
-  { code: 'const x = require("y");', word: 'require', node: 'ident', capture: 'variable.builtin' },
-  { code: 'x = require("y");', word: 'require', node: 'ident', capture: 'variable.builtin' },
+  { code: 'const x = require("y");', word: 'require', node: 'ident', capture: 'function.builtin' },
+  { code: 'x = require("y");', word: 'require', node: 'ident', capture: 'function.builtin' },
   { code: 'declare module "m" {}', word: 'module', node: 'module', capture: 'keyword' },        // storage.type.namespace
   { code: 'declare global {}', word: 'global', node: 'global', capture: 'variable.builtin' },   // its one scope, as the keyword token
-  // The import-equals `require (` is the keyword token; its one scope is support.variable.
-  { code: 'import r = require("x");', word: 'require', node: 'require', capture: 'variable.builtin' },
-  { code: 'export import r = require("x");', word: 'require', node: 'require', capture: 'variable.builtin' },
+  // The import-equals `require (` is the keyword token; its one scope is support.function.
+  { code: 'import r = require("x");', word: 'require', node: 'require', capture: 'function.builtin' },
+  { code: 'export import r = require("x");', word: 'require', node: 'require', capture: 'function.builtin' },
 ];
 console.log('── tree-sitter word roles (winning capture per word, and its node) ──');
 for (const r of WORD_ROLES) {

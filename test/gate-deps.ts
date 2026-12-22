@@ -5,11 +5,13 @@
 //     file that holds it, or to the repository root (`'docs/X.md'`, `'./fixtures/calc.ts'`,
 //     `'../javascript.ts'`); a template's `${…}` holes match any text, so
 //     `${lang}.tmLanguage.json` depends on every `*.tmLanguage.json` it can name;
-//   - every `.ts` file found that way is scanned in turn.
+//   - every `.ts` file found that way is scanned in turn;
+//   - a generated file git does not track stands for what writes it (`Generated`, declared in
+//     check.ts): no change to the file itself ever shows in git.
 // Over-approximation is the safe direction (a gate runs that did not need to); the one way to
 // miss an input is a path computed from pieces none of which is a literal naming the file. A
-// gate that reads such a path names it in check.ts (`reads`), and test/gate-deps-sound.ts — the
-// CI check of this derivation — traces the files every gate actually opens and fails when one
+// gate that reads such a path names it in check.ts (`reads`), and check.ts in CI
+// (CHECK_TRACE_DEPS=1: the check of this derivation) traces the files every gate actually opens and fails when one
 // is missing here.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -148,20 +150,22 @@ export function edges(file: string): string[] {
   if (/\.(ts|mts|js|mjs)$/.test(file)) {
     const src = readFileSync(join(ROOT, file), 'utf8');
     const dir = dirname(file);
+    // the code without its comment lines: the patterns below are for code, and a comment may quote one
+    const code = src.replace(/^[ \t]*(?:\/\/.*|\/\*[\s\S]*?\*\/)/gm, '');
     // a module's constants bound to one literal (`const OUT = `${ROOT}docs/decisions`;`) stand for
     // their value in a hole that names them
     const consts = new Map<string, string>();
-    for (const m of src.matchAll(/^(?:export )?const ([A-Za-z_$][\w$]*) = (['"`])((?:(?!\2)[^\\\n]|\\.)*)\2;?$/gm)) consts.set(m[1]!, m[3]!);
+    for (const m of code.matchAll(/^(?:export )?const ([A-Za-z_$][\w$]*) = (['"`])((?:(?!\2)[^\\\n]|\\.)*)\2;?$/gm)) consts.set(m[1]!, m[3]!);
     // and one bound to a scratch directory (outside the repository) makes a path under it no input
-    for (const m of src.matchAll(/^(?:export )?const ([A-Za-z_$][\w$]*) = (?:scratchDir|mkdtempSync|tmpdir)\(/gm)) consts.set(m[1]!, '\0');
+    for (const m of code.matchAll(/^(?:export )?const ([A-Za-z_$][\w$]*) = (?:scratchDir|mkdtempSync|tmpdir)\(/gm)) consts.set(m[1]!, '\0');
     const expand = (lit: string, depth = 0): string => (depth > 3 ? lit : lit.replace(/\$\{([A-Za-z_$][\w$]*)\}/g, (_h, name: string) => (consts.has(name) ? expand(consts.get(name)!, depth + 1) : '${}')));
     for (const lit of literals(src)) { const x = expand(lit); if (!x.includes('\0')) e.push(...candidates(x, dir)); }
     // a name every binding of which is a scratch directory (`const dir = scratchDir('nl')`, at any
     // depth): a path joined onto it is outside the repository
     const bound = new Map<string, boolean>();
-    for (const m of src.matchAll(/^\s*(?:export )?(?:const|let) ([A-Za-z_$][\w$]*) = (.*)$/gm)) bound.set(m[1]!, (bound.get(m[1]!) ?? true) && /^(?:scratchDir|mkdtempSync|tmpdir)\(/.test(m[2]!));
+    for (const m of code.matchAll(/^\s*(?:export )?(?:const|let) ([A-Za-z_$][\w$]*) = (.*)$/gm)) bound.set(m[1]!, (bound.get(m[1]!) ?? true) && /^(?:scratchDir|mkdtempSync|tmpdir)\(/.test(m[2]!));
     // a bare directory name joined onto a path (`join(ROOT, 'src')`): every file under it
-    for (const m of src.matchAll(/\b(?:join|resolve)\(\s*([A-Za-z_$][\w$]*)?[^()]*?['"]([A-Za-z][\w-]*)['"]/g)) {
+    for (const m of code.matchAll(/\b(?:join|resolve)\(\s*([A-Za-z_$][\w$]*)?[^()]*?['"]([A-Za-z][\w-]*)['"]/g)) {
       if (m[1] && bound.get(m[1])) continue;
       const d = m[2]!;
       for (const base of [dir, '']) {
@@ -174,9 +178,16 @@ export function edges(file: string): string[] {
   return e;
 }
 
+/**
+ * Files that are written by a command and ignored by git, so a change never names them: a gate that
+ * reaches one reaches `from(match)`, followed like imports, and `by`, the script that runs the
+ * generator, which is an input but is not followed (it may import other generators).
+ */
+export interface Generated { file: RegExp; from: (match: RegExpExecArray) => string[]; by: string }
+
 /** The repository files a gate's script reaches (itself included), plus its declared `reads`. */
-export function gateDeps(script: string, reads: string[] = []): Set<string> {
-  const { common, targets } = gateTargetDeps(script, reads);
+export function gateDeps(script: string, reads: string[] = [], generated: Generated[] = []): Set<string> {
+  const { common, targets } = gateTargetDeps(script, reads, generated);
   for (const t of targets.values()) for (const f of t) common.add(f);
   return common;
 }
@@ -186,16 +197,20 @@ export function gateDeps(script: string, reads: string[] = []): Set<string> {
 // target, reaches all three: a gate that imports it depends on every target).
 export const TARGET_ROOTS: Record<string, string> = { ts: 'src/targets/target-ts.ts', go: 'src/targets/target-go.ts', rust: 'src/targets/target-rust.ts' };
 const ROOT_TARGET = new Map(Object.entries(TARGET_ROOTS).map(([t, f]) => [f, t]));
-const closure = (from: string[], stop: (f: string) => boolean = () => false): Set<string> => {
+const closure = (from: string[], generated: Generated[], stop: (f: string) => boolean = () => false): Set<string> => {
+  const by = new Set<string>();
   const seen = new Set<string>();
   const stack = [...from];
   while (stack.length) {
     const f = stack.pop()!;
     if (seen.has(f)) continue;
     seen.add(f);
-    if (!stop(f)) stack.push(...edges(f));
+    if (stop(f)) continue;
+    const g = generated.find((g) => g.file.test(f));
+    if (g) by.add(g.by);
+    stack.push(...(g ? g.from(g.file.exec(f)!) : edges(f)));
   }
-  return seen;
+  return new Set([...seen, ...by]);
 };
 /**
  * A gate's inputs split by target: `common` = what its script reaches without entering a target's
@@ -204,11 +219,11 @@ const closure = (from: string[], stop: (f: string) => boolean = () => false): Se
  * change only what the gate checks of T: a gate that runs one target at a time (the entry's
  * `targets: true` in check.ts) runs with CHECK_TARGETS=T.
  */
-export function gateTargetDeps(script: string, reads: string[] = []): { common: Set<string>; targets: Map<string, Set<string>> } {
+export function gateTargetDeps(script: string, reads: string[] = [], generated: Generated[] = []): { common: Set<string>; targets: Map<string, Set<string>> } {
   const isRoot = (f: string) => ROOT_TARGET.has(f);
-  const reached = closure([script, ...reads.flatMap((r) => candidates(r, ''))], isRoot);
+  const reached = closure([script, ...reads.flatMap((r) => candidates(r, ''))], generated, isRoot);
   const targets = new Map<string, Set<string>>();
-  for (const f of reached) if (isRoot(f)) targets.set(ROOT_TARGET.get(f)!, closure([f]));
+  for (const f of reached) if (isRoot(f)) targets.set(ROOT_TARGET.get(f)!, closure([f], generated));
   const common = new Set([...reached].filter((f) => !isRoot(f)));
   return { common, targets };
 }

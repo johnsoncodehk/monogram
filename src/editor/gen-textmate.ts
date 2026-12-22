@@ -17,6 +17,7 @@ import {
   tokenPatternLeadingSource,
   tokenPatternLiteralPrefix,
   tokenPatternPrefixBeforeTrailingLookahead,
+  tokenPatternLineRun,
   tokenPatternQuoteDelimAndEscape,
   tokenPatternSource,
   tokenPatternStringDelimiters,
@@ -24,6 +25,7 @@ import {
 } from '../grammar/token-pattern.ts';
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
+import { joinMatchRules } from './join-match-rules.ts';
 import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -507,6 +509,9 @@ function byScopeLiterals(overrides: Map<string, string[]>): Map<string, string[]
   return byScope;
 }
 
+/** The class of a unit that goes on an identifier. */
+const identClass = (grammar: Grammar): string => `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
+
 function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockComments: { open: string; pattern: string }[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
   const result: Record<string, TmPattern> = {};
   const K = (s: string) => `${view.name}-${s}`;
@@ -573,11 +578,18 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const nameEntries = hl.tagName ?? [];
   if (nameEntries.some(e => e.withName)) throw new Error('elements.highlight.tagName: `withName` is drawn only by a markup grammar\'s TextMate grammar so far (a root region)');
   const nameAlts: { re: string; scope: string }[] = nameEntries.map(e => ({ re: `${e.match ? `(?=${tokenPatternToRegex(e.match)})` : ''}${nameBody}`, scope: `${e.scope}.${langName}` }));
+  // Before them the names that are no identifier: a word of the rules with a scope of its own, and a one-token name.
+  const head = view.tagHead;
+  const nameEnd = `(?!${[identClass(grammar), ...(tagShape?.joiners ?? []).map(escapeRegex)].join('|')})`;
+  nameAlts.unshift(
+    ...head.tokens.map(t => ({ re: tokenPatternSource(grammar.tokens.find(x => x.name === t.text)!), scope: `${t.scope ?? 'entity.name.tag'}.${langName}` })),
+    ...head.words.flatMap(w => w.scope ? [{ re: `${escapeRegex(w.text)}${nameEnd}`, scope: `${w.scope}.${langName}` }] : []));
   if (!nameEntries.length || nameEntries[nameEntries.length - 1].match) nameAlts.push({ re: nameBody, scope: `${ctxTagScope ?? 'entity.name.tag'}.${langName}` });
   const memberRe = memberJoiners.length === 1 ? escapeRegex(memberJoiners[0]) : `(?:${memberJoiners.map(escapeRegex).join('|')})`;
   // (white space may stand around a member access, `<obj. Member>`, as in code)
   const memberNameRe = `${identRegex}(?:\\s*${memberRe}\\s*${identRegex})+`;
   const nameRe =
+    head.sigils.map(x => `(?:(${escapeRegex(x.text)})\\s*)?`).join('') +
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
   // Re-tokenize the dotted-member capture (#627): each qualifier segment before a
@@ -591,6 +603,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const nameCaptures = (base: number): Record<string, TmCapture> => {
     const caps: Record<string, TmCapture> = {};
     let i = base;
+    for (const x of head.sigils) caps[String(i++)] = { name: `${x.scope ?? ctxTagScope ?? 'entity.name.tag'}.${langName}` };
     if (tagPrefix) { caps[String(i++)] = { name: `${ctxTagScope ?? 'entity.name.tag'}.${tagPrefix.prefix}.${langName}` }; caps[String(i++)] = { name: `${tagPrefix.scope}.${langName}` }; }
     if (hasMember) caps[String(i++)] = { patterns: memberPatterns };
     for (const a of nameAlts) caps[String(i++)] = { name: a.scope };
@@ -839,7 +852,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // a value told by the literal before it: an element (`icon=<i/>`), or an identifier that is code, not a name (`x=foo`,
   // `...rest`): a region from that literal over the one value, on its line or (after a literal that is no word) a later one
   const elementIncludes = [...(region.rawText ?? []).flatMap(d => d.tags.map(t => K(`raw-element-${t}`))), K('element')].map(k => ({ include: `#${k}` }));
-  const identCont = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
+  const identCont = identClass(grammar);
   const access = highlightFacts(grammar).memberAccessTexts;
   for (const lit of new Set([...plan.elementAfter, ...plan.codeAfter])) {
     const element = plan.elementAfter.includes(lit), code = plan.codeAfter.includes(lit);
@@ -933,8 +946,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   /** The patterns of a close tag's name `re`, with its attributes when the rules give it any. */
   const closeNameOf = (re: string, captures: Record<string, TmCapture>): TmPattern =>
     view.closeAttrs ? { begin: re, beginCaptures: captures, end: `(?=${tagEndAlt})`, patterns: [{ include: `#${K('attributes')}` }] } : { match: re, captures };
-  // What follows a tag's name on its line: white space, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
-  const tagFollow = `(?:\\s|${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
+  // What follows a tag's name on its line: white space, a comment, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
+  const tagFollow = `(?:\\s|${commentOpeners(grammar).map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
   const childrenRegion = (begin: string): TmPattern => ({
     begin, beginCaptures: { '1': { name: tagEnd } },
     end: `(?=${closeTok})`,
@@ -2651,7 +2664,7 @@ function nameOf(grammar: Grammar): string {
 // ─────────────────────────────────────────────────────────────────────────────
 type ScopePackaging = Pick<ContributesManifest, 'embeddedLanguages' | 'tokenTypes' | 'unbalancedBracketScopes'>;
 export interface ContributesSnippet {
-  languages: { id: string; aliases?: string[]; extensions?: string[]; configuration: string }[];
+  languages: { id: string; aliases?: string[]; extensions?: string[]; filenames?: string[]; filenamePatterns?: string[]; configuration: string }[];
   grammars: ({ language?: string; scopeName: string; path: string; injectTo?: string[] } & ScopePackaging)[];
 }
 export function generateContributes(grammar: Grammar): ContributesSnippet {
@@ -2674,7 +2687,7 @@ export function generateContributes(grammar: Grammar): ContributesSnippet {
   ];
   return {
     // File extensions are declared, never guessed for a grammar with no manifest.
-    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), ...(man ? { extensions: man.extensions ?? [`.${grammarName}`] } : {}), configuration: `./${grammarName}.language-configuration.json` }],
+    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), ...(man ? { extensions: man.extensions ?? [`.${grammarName}`], ...(man.filenames ? { filenames: man.filenames } : {}), ...(man.filenamePatterns ? { filenamePatterns: man.filenamePatterns } : {}) } : {}), configuration: `./${grammarName}.language-configuration.json` }],
     grammars,
   };
 }
@@ -2914,8 +2927,7 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
       }
       for (const v of Object.values(o)) walk(v);
     };
-    walk(out.patterns);
-    for (const v of Object.values(repo)) walk(v);
+    walk(out);
     const entries = new Map(Object.entries(repo).map(([k, v]) => [JSON.stringify(v), k]));
     let best: { lines: number; bytes: number; apply: () => void } | undefined;
     const consider = (dl: number, db: number, apply: () => void) => {
@@ -3029,7 +3041,21 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
   return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
 }
 
-export function generateTmLanguage(of: Grammar): TmGrammar {
+// The TextMate grammar: `generateTmRules`, with the match rules that stand together in its lists joined into one: every run
+// of a list where the grammar then is no larger, else the rules that stand together in every list.
+export function generateTmLanguage(grammar: Grammar): TmGrammar {
+  const rules = generateTmRules(grammar), exported = new Set(Object.keys(highlightedGrammar(grammar).canonicalRepoNames ?? {}));
+  const joined = (whole: boolean) => shareRepeatedRules(joinMatchRules(rules, exported, whole)), bytes = (tm: TmGrammar) => JSON.stringify(tm).length;
+  const whole = joined(true);
+  return bytes(whole) <= bytes(rules) ? whole : joined(false);
+}
+
+// The TextMate grammar with every rule by itself, under its own key: what a check of the rules reads.
+export function generateTmRules(grammar: Grammar): TmGrammar {
+  return shareRepeatedRules(finishedRules(grammar));
+}
+
+function finishedRules(of: Grammar): TmGrammar {
   const grammar = highlightedGrammar(of);
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
@@ -3045,7 +3071,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     const topComment = topCommentEntry(grammar);
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => e !== topComment && !e.within.every(r => lowered.has(r)))
       .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules and on a comment of the entry rule')));
-    return shareRepeatedRules(generateMarkupTm(grammar, grammarName, scopeName));
+    return generateMarkupTm(grammar, grammarName, scopeName);
   }
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
@@ -3298,6 +3324,31 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         end: tmplDelimChar,
         endCaptures: { '0': { name: `punctuation.definition.string.template.end.${langName}` } },
         patterns: tmplPatterns,
+      };
+      topPatterns.push({ include: `#${key}` });
+
+    } else if (tokenPatternLineRun(tok) && scope.startsWith('string.')) {
+      // A value that runs to the end of its line and past it where a `\` takes the line break: a region, since a rule's
+      // match ends with the line. The escape consumes the break, so the end (`before the break`) is not seen there.
+      const { open, stops, escape, quotes } = tokenPatternLineRun(tok)!;
+      const escapes = (source: string): TmPattern[] => [
+        { match: source, name: `constant.character.escape.${langName}` },
+        { match: '\\\\.', name: `invalid.illegal.constant.character.escape.${langName}` },
+      ];
+      const lineEnd = '\\r?\\n';
+      repository[key] = {
+        begin: escapeRegex(open),
+        beginCaptures: { '0': { name: `punctuation.separator.key-value.${langName}` } },
+        end: `(?=${stops.length ? `[${stops.map(escapeForCharClass).join('')}]|` : ''}${lineEnd})`,
+        contentName: `${scope}.${langName}`,
+        patterns: [...escapes(escape), ...quotes.map((q): TmPattern => ({
+          name: `${quoteScope(q.delim) ?? scope}.${langName}`,
+          begin: escapeRegex(q.delim),
+          beginCaptures: { '0': { name: `punctuation.definition.string.begin.${langName}` } },
+          end: `${escapeRegex(q.delim)}|(?=${lineEnd})`,
+          endCaptures: { '0': { name: `punctuation.definition.string.end.${langName}` } },
+          patterns: escapes(q.escape),
+        }))],
       };
       topPatterns.push({ include: `#${key}` });
 
@@ -3776,7 +3827,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     // separator + optional node properties + the block-scalar introducer (auto-detect `intro`, or the
     // explicit `introClass${bsDigitAlt(n)}`), then a blank/comment rest-of-line.
     const seqHeader = (header: string) =>
-      `(?=(?:${seqLeadCls}[\\t ]+)*[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$))`;
+      `(?:${seqLeadCls}[\\t ]+)*[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$)`;
     // The innermost latch — IDENTICAL in shape to `bsIntroRule`: a whitespace-only `[\t ]*` lead-in (NOT
     // `\G`-anchored) so it matches the `|`/`>` introducer AFTER `bsHeaderIncs` have scoped the inline
     // header (`key:`/anchor/tag). Two flaws of a `\G`-anchored skip the no-`\G` form avoids: a `\G[^…]*`
@@ -3788,10 +3839,11 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     // (floors at the first content line, relative to the consuming `while`'s advanced `\G`); EXPLICIT
     // (`|N`) uses a LITERAL `{N}` floor — ` {N}` admits a body line at exactly the floor (deeper/at-floor
     // is content), `[\t ]*$` keeps blanks, and a SHALLOWER line (a dedented comment/sibling) releases it.
+    // The body is deeper than the entry's keys, whose column `\G` is at: a line at that column is a key.
     const seqLatchAuto = {
       begin: `[\\t ]*(${intro})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
-      while: '\\G',
+      while: '\\G(?=[\\t ]|$)',
       patterns: funkyBody(bsContent),
     };
     const seqLatchExplicit = (n: number) => ({
@@ -3813,11 +3865,13 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     // advances by this level's width), and its body self-includes (deeper dash) + every latch + header
     // includes + #comment. `selfKey` is its own repository key (for the self-include). The opener `header`
     // is the AUTO `intro` (it admits `|`/`>`/`|N`), so ONE region handles all indicators; the body's
-    // ordered latches pick the right floor per key.
+    // ordered latches pick the right floor per key. A line at the keys' column stays only when it is such
+    // a header too; any other (`- a: |` … `  b: c`) ends the region and is read as the key it is, since
+    // the region has no rules for a value.
     const emitSeqBlockScalar = (selfKey: string, header: string, latches: TmPattern[]): TmPattern => ({
-      begin: `\\G( *+)(${seqDashRe})([\\t ]+)${seqHeader(header)}`,
+      begin: `\\G( *+)(${seqDashRe})([\\t ]+)(?=${seqHeader(header)})`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
-      while: '\\G(?>\\1[\\t ]\\3|[\\t ]*$)',
+      while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${seqHeader(header)})|[\\t ]*$)`,
       patterns: [{ include: `#${selfKey}` }, ...latches, ...bsHeaderIncs, ...commentIncs],
     });
     // Expose the introducer / inner-rule / header-includes to §2b (the `? |` explicit-key variant).
@@ -4553,12 +4607,62 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     };
   }
 
+  // ── Where a type region ends ──
+  // One test ends every region that holds a type and is closed by no bracket of its own: at a line
+  // break the type goes on only where the next line begins with what may follow a complete type
+  // there (highlight-facts' typeLines: `|`, `&`, `.`, `=>`) or with a comment. Any other line is the
+  // next member, parameter or statement, whether or not a `;` or `,` stood before it. The test is an
+  // `end`, asked only while no nested region is open: the same line of text goes on inside a comment,
+  // a template or a bracket and ends the type outside them, so a `while`, which sees the line's text
+  // alone, cannot tell. A type still DUE at the line break (`x: A |`) is held by #type-operand.
+  const typeLines = facts.typeLines;
+  const typeLiterals = facts.typeLiterals;
+  // a literal at the start of a line, and not the start of a longer one (`|` of `||`)
+  const lineLit = (l: string): string => {
+    const longer = [...allLiterals].filter(m => m !== l && m.startsWith(l)).map(m => escapeForCharClass(m[l.length]));
+    return escapeRegex(l) + (isKeywordLiteral(l) ? '\\b' : longer.length ? `(?![${[...new Set(longer)].join('')}])` : '');
+  };
+  const commentAhead = facts.commentOpeners.filter((o, _, all) => !all.some(p => p !== o && o.startsWith(p))).map(escapeRegex);
+  // `end` alternative: the line begins with none of `goesOn` and no comment
+  const lineEnds = (goesOn: string[], ...patterns: string[]): string => `^(?=\\s*(?!${[...goesOn.map(lineLit), ...commentAhead, ...patterns].join('|')})\\S)`;
+  // `|` + the line test of a complete type, where `extra` may follow it too (`?` of a conditional)
+  const typeEndsAtLine = (...extra: string[]): string => (typeLines ? `|${lineEnds([...typeLines.continuers, ...extra])}` : '');
+  // A bracket of a type that was never closed (`type A = {` while typing) ends, besides at its own closer,
+  // at what no element of its list holds: another bracket's closer or a `;` (`foreign`), and a line that
+  // begins with a statement word and what no member or element has after such a word.
+  const statementAtLine = (): string => {
+    const words = typeLines?.statementWords ?? [];
+    return words.length ? `|^(?=\\s*(?:${words.map(escapeRegex).join('|')})\\s+[^\\s?:(<,;=})\\]>/|&.])` : '';
+  };
+  // … and a list of types also at a line that begins with a call: no type is a name and a `(`.
+  const typeWords = [...typeLiterals].filter(isKeywordLiteral).map(escapeRegex);
+  const callAtLine = typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${identPattern}\\s*\\()` : '';
+  const listEnd = (foreign: string): string => (typeLines ? `|(?=[${foreign}])${callAtLine}${statementAtLine()}` : '');
+  if (repository['generic-type']?.end) repository['generic-type'].end += listEnd(';)\\]}');
+  if (typeLines && hasTypeAnnotations) {
+    const word = (l: string) => (isKeywordLiteral(l) ? `\\b${l}` : escapeRegex(l));
+    // Zero-width, from the operator that ends a line to the type on a later one: while it is open the
+    // line test above is not asked.
+    repository['type-operand'] = {
+      begin: `(?<=${typeLines.operandDue.map(word).join('|')})(?=\\s*${commentAhead.length ? `(?:(?:${commentAhead.join('|')}).*)?` : ''}$)`,
+      end: `(?=${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}\\S)`,
+      patterns: commentIncludeKeys.map(k => ({ include: `#${k}` })),
+    };
+  }
+
+  // A function's head goes on, on a new line, with its type parameters, parameters, return type or
+  // body; a signature without a body ends at any other line.
+  const signatureEndsAtLine = `|${lineEnds(['(', '{', ...hasTypeAnnotations ? ['<', ':'] : []])}`;
+
   // Type-paren: (...) inside type contexts for grouped types and arrow function types
   const hasParenType = facts.parenType;
   if (hasParenType && hasTypeAnnotations) {
+    const captures = (l: string) => { const scope = getScope(scopeOverrides, l); return scope ? { '0': { name: `${scope}.${langName}` } } : undefined; };
     repository['type-paren'] = {
       begin: '\\(',
-      end: '\\)',
+      beginCaptures: captures('('),
+      endCaptures: captures(')'),
+      end: `\\)${listEnd(';\\]}')}`,
       // patterns filled after type-inner is built
     };
   }
@@ -4578,7 +4682,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     repository['type-bracket'] = {
       begin: '\\[',
       beginCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
-      end: '\\]',
+      end: `\\]${listEnd(';)}')}`,
       endCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
       // patterns filled after type-inner is built
     };
@@ -4599,14 +4703,14 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         '2': { name: `keyword.operator.optional.${langName}` },
         '3': { name: `keyword.operator.type.annotation.${langName}` },
       },
-      end: '(?=[;},])',
+      end: `(?=[;},)\\]])${typeEndsAtLine()}`,
       // patterns filled after type-inner is built
     };
     repository['type-object-type'] = {
       name: `meta.object-type.${langName}`,
       begin: '\\{',
       beginCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
-      end: '\\}',
+      end: `\\}|(?=[)\\]])${statementAtLine()}`,
       endCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
       // patterns filled after type-inner is built
     };
@@ -4627,10 +4731,6 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     };
   }
 
-  // Collect literals that appear in @type rules — used to conditionally include
-  // type operators (|, &, [], =>) instead of hardcoding them.
-  const typeLiterals = facts.typeLiterals;
-
   // Literal types — a STRING/NUMBER literal can stand as a type (`type X =
   // "foo" | 1`, a generic arg `Foo<"a">`, a literal param-type `(p: "on") =>`).
   // If any @type rule references one of the grammar's string/number literal
@@ -4639,30 +4739,37 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
   // through to the enclosing region's `meta.type.*` name. Both the trigger
   // (a literal-token ref reachable from a @type rule) and the included keys are
   // derived from the grammar's own tokens/rules — no hardcoded `"`/digit shapes.
-  const typeRefsLiteralToken = literalTokenNames.size > 0 && grammar.rules.some(r => {
-    if (!r.flags.includes('type')) return false;
-    let found = false;
+  const typeRefs = new Set<string>();
+  {
     const walk = (e: RuleExpr): void => {
-      if (found || !e) return;
       switch (e.type) {
-        case 'ref': if (literalTokenNames.has(e.name)) found = true; return;
+        case 'ref': typeRefs.add(e.name); return;
         case 'seq': case 'alt': e.items.forEach(walk); return;
         case 'quantifier': case 'group': walk(e.body); return;
         case 'sep': walk(e.element); return;
       }
     };
-    walk(r.body);
-    return found;
-  });
-  const literalTypeIncludes: { include: string }[] = typeRefsLiteralToken
+    for (const r of grammar.rules) if (r.flags.includes('type')) walk(r.body);
+  }
+  const literalTypeIncludes: { include: string }[] = [...literalTokenNames].some(n => typeRefs.has(n))
     ? literalLiteralKeys.map(k => ({ include: `#${k}` }))
     : [];
+  // A template of a type rule (`\`a${B}\``) is the template token's region with a type in its holes.
+  // Without it the text is read as a type, and its last delimiter opens a template after the type.
+  for (const tok of hasTypeAnnotations ? grammar.tokens : []) {
+    const value = repository[tok.name.toLowerCase()];
+    if (!tok.template || !typeRefs.has(tok.name) || !value?.patterns) continue;
+    const key = `type-${tok.name.toLowerCase()}`, hole = escapeRegex(tok.template.interpOpen);
+    repository[key] = { ...value, patterns: value.patterns.map(p => ('begin' in p && p.begin === hole ? { ...p, patterns: [{ include: '#type-inner' }] } : p)) };
+    literalTypeIncludes.push({ include: `#${key}` });
+  }
 
   // Shared type inner patterns — exposed as a repository entry so all consumers
   // reference it via `{ include: '#type-inner' }`.  No shared mutable array;
   // later injections rebuild the patterns array non-destructively.
   // Type operators are derived from @type rule literals.
   const typeInnerPats: (TmPattern | { include: string })[] = hasTypeAnnotations ? [
+    ...(repository['type-operand'] ? [{ include: '#type-operand' }] : []),
     ...(repository['generic-type'] ? [{ include: '#generic-type' }] : []),
     ...(repository['type-object-type'] ? [{ include: '#type-object-type' }] : []),
     ...(repository['type-paren'] ? [{ include: '#type-paren' }] : []),
@@ -4713,34 +4820,29 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
   // so the primary end `(?<=:)` matches only the conditional's own colon, and
   // nested conditionals recurse back through #type-inner → #type-conditional.
   //
-  // The extra `(?=[;>])` end bounds a connector that is NOT actually a conditional
-  // — chiefly a type-PARAMETER constraint that reached here unshadowed: a prefix
-  // cast `<T extends number>(…` is type-shaped but has no `?`, so without a bound
-  // the `(?<=:)` end would never match and the region would swallow the rest of
-  // the file (the official's #type-conditional has this exact runaway). `;` and
-  // `>` can never appear at the conditional's OWN nesting level inside a *valid*
-  // check-type — object/paren/generic types (`{…}`, `(…)`, `<…>`) are child
-  // regions that consume their own `;`/`>`, so a real `T extends U ? …` always
-  // reaches `?` (then `:`) before either — so this bound never truncates a valid
-  // conditional, it only lets the cast/constraint `>` (or a malformed `;`) close.
+  // A connector is no conditional where a constraint is meant: a type parameter's in a prefix cast
+  // (`<T extends number>(…`), an inferred type's (`${infer N extends number}`, `[infer A extends B, C]`).
+  // So the region also ends at `>`, `,`, `;` and a closing bracket: at the conditional's own nesting
+  // level none of them stands inside one (a bracketed type is a child region that consumes its own).
   const condConnector = facts.conditionalType;
   if (condConnector) {
     const connScope = getScope(scopeOverrides, condConnector) ?? 'keyword.other';
     const ternaryScope = `keyword.operator.ternary.${langName}`;
+    const closes = ',;)\\]}';
     repository['type-conditional'] = {
       // Anchor on the connector, but NOT a member-access `.extends` (a property
       // named `extends`) — mirrors the official's `(?<!\.)` guard. Allowed after
       // `...` (a rest/spread before the head type). `\b` keeps it off `extendsX`.
-      begin: `(?<![_$[:alnum:]])(?:(?<=\\.\\.\\.)|(?<!\\.))(${escapeRegex(condConnector)})\\s+`,
+      begin: `(?<![_$[:alnum:]])(?:(?<=\\.\\.\\.)|(?<!\\.))(${escapeRegex(condConnector)})(?=\\s)`,
       beginCaptures: {
         '1': { name: `${connScope}.${langName}` },
       },
-      end: '(?<=:)|(?=[;>])',
+      end: `(?<=:)|(?=[>${closes}])${typeEndsAtLine('?', ':')}`,
       patterns: [
         {
           begin: '\\?',
           beginCaptures: { '0': { name: ternaryScope } },
-          end: ':',
+          end: `:|(?=[${closes}])${statementAtLine()}`,
           endCaptures: { '0': { name: ternaryScope } },
           patterns: [{ include: '#type-inner' }],
         },
@@ -4858,98 +4960,30 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     ];
   }
 
-  // Collect alphabetic keywords that can appear inside type expressions
-  // (e.g., keyof, typeof, readonly, extends, infer).
-  //
-  // A keyword is "paren-gated" when EVERY occurrence of it inside the @type rules
-  // is immediately followed by a literal `(` (the JSDoc `function(...)` type shape):
-  // bare at line start it can only begin a STATEMENT, so it must NOT count as a
-  // type-context keyword here — subtracting it from the statement-start set below
-  // would keep a multi-line type region open across a real `function f() {}`
-  // declaration on the next line (issue #1043).
   const typeContextKeywords = facts.typeContextKeywords;
-  const stmtStartKeywords = facts.statementStartKeywords;
-
-  // Build while pattern for type alias continuation.
-  // A line continues the type alias if it starts with type-continuation content:
-  // type operators, type keywords, comments, or identifiers that aren't statement keywords.
-  // The alias body separator (the literal that introduces `= Body`) — the same
-  // literal the type-alias detector keys on below (`decl.endHint === '='`), kept
-  // in one place so the `while` and the detector agree on what a type alias is.
-  const typeAliasSeparator = '=';
-  let typeAliasWhile: string | undefined;
-  if (typeLiterals.size > 0) {
-    // Operators that may LEAD a continuation line (`| A`, `& B`, …). Closing
-    // brackets (`]`/`)`/`}`/`>`) and `=>` are excluded — a line that opens with a
-    // bare closer normally ENDS the type (it closes an enclosing block), so it
-    // must NOT keep the region alive on its own (see the closer-run handling
-    // below, which only continues when a closer is FOLLOWED by a type operator).
-    const typeContinueOps = [...typeLiterals]
-      .filter(l => !isKeywordLiteral(l) && l !== '=>' && l !== ']' && l !== ')' && l !== '}' && l !== '>')
-      .map(escapeForCharClass).join('');
-    const typeKwAlt = [...typeContextKeywords].map(escapeRegex).join('|');
-    const whileParts: string[] = [];
-    if (typeContinueOps) whileParts.push(`[${typeContinueOps}]`);
-    if (typeKwAlt) whileParts.push(`(?:${typeKwAlt})\\b`);
-    whileParts.push('//');
-    whileParts.push('/\\*');
-    // Multi-line type tail: a continuation line that OPENS with one or more
-    // closing brackets that finish a multi-line sub-type (a `}` object body, a
-    // `>` type-arg or type-PARAM list, a `)`/`]` paren/tuple) and is then
-    // immediately followed by a token that keeps the type going:
-    //   • a type-continuation operator `& Other` / `| Extra` (the union/
-    //     intersection TAIL after a multi-line body — `} & Other`, `> & Extra`)
-    //   • the body-introducing `=` (a multi-line type-PARAMETER list laid out
-    //     before the `=`: `type T<\n  P extends X\n> = Body` — line 3 opens with
-    //     the `>` that closes the params, then `= Body`)
-    // Without this, such a line opened with `}`/`>`/`)`, failed the `while`, and
-    // tore the region down — dropping the tail / body to expression mode (the
-    // tail's `type.ref` and the body's types lost their scope). The trailing
-    // operator/`=` is REQUIRED so a bare enclosing-block closer (`type T = X`
-    // then a lone `}` ending a namespace/function body) still terminates the
-    // alias. The closing brackets, the operators and the `=` body-introducer are
-    // all the grammar's own type/assignment literals — agnostic.
-    const typeCloserChars = [...typeLiterals]
-      .filter(l => l === ']' || l === ')' || l === '}' || l === '>')
-      .map(escapeForCharClass).join('');
-    const aliasSep = escapeForCharClass(typeAliasSeparator);
-    if (typeCloserChars && typeContinueOps) {
-      whileParts.push(`[${typeCloserChars}](?:\\s*[${typeCloserChars}])*\\s*(?=[${typeContinueOps}${aliasSep}])`);
-    }
-    // Identifiers: must not be statement keywords, and must not be followed
-    // by ( or . (which indicate expression statements like foo() or foo.bar).
-    // Use \b after the identifier to prevent backtracking to a partial match.
-    // The keyword alternation MUST be grouped — `(?:kw1|kw2)\b`, not `kw1|kw2\b` —
-    // or the trailing `\b` binds to the LAST alternative only and the others match
-    // a mere PREFIX: a continuation line opening with an identifier that starts with
-    // a keyword (`getTranslationEntry`, `interfaceName`, `newThing`, `inferred`) would
-    // fail the negative lookahead and tear the whole multi-line type region down,
-    // dropping the tail to value mode (the type.ref miss this region exists to close).
-    // A member of a multi-line object type that is a method signature, `name(…): T` (a return
-    // type's `:` after a `)`: highlight-facts' typeContexts), continues the alias too: no
-    // statement opens with a call followed by `:`.
-    const typeOpenCloseChars = ['(', ')'].every(c => typeLiterals.has(c));
-    if (typeOpenCloseChars && facts.typeContexts.sites.some(c => c.opener === ':' && c.left.some(([n]) => n === ')')))
-      whileParts.push(`${identPattern}\\s*\\??\\s*(?:<.*>\\s*)?\\(.*\\)\\s*:`);
-    if (stmtStartKeywords.size > 0) {
-      const stmtAlt = [...stmtStartKeywords].map(escapeRegex).join('|');
-      whileParts.push(`(?!(?:${stmtAlt})\\b)${identPattern}\\b(?!\\s*[.(])`);
-    } else {
-      whileParts.push(`${identPattern}\\b(?!\\s*[.(])`);
-    }
-    // Zero-width lookahead: the `while` clause only TESTS that the next line
-    // continues the type alias — it must not CONSUME the leading token, or it
-    // would steal the first identifier / comment-opener of a continuation line
-    // from the inner type patterns (e.g. a multiline generic arg list, where
-    // the swallowed `string` / `//` then never reaches #type-inner and loses
-    // its support.type.primitive / comment scope).
-    typeAliasWhile = `^(?=\\s*(?:${whileParts.join('|')}))`;
-  }
 
   // ── 3a. Binding patterns (`{ a, b: c = d, ...e }`, `[a, b]`), of declarations (§4b) and parameters ──
   // A bracket inside a default value holds separators of its own (`{ d = f(a, b) }`): each pair is a
   // region ahead of $self, after what opens with a bracket itself (an arrow's parameter list).
   const nestedBracketsInValue = (): { include: string }[] => [...arrowParamIncludes, ...[')', ']', '}'].flatMap(nestedBracket)];
+  // An arrow function's parameter list and what follows it, read on one line from inside its `(`: the
+  // list closes (the brackets inside it balanced) and `=>` stands behind it, past a return type.
+  const balancedParens = '(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*';
+  const arrowReturnType = hasTypeAnnotations ? `(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\(${balancedParens}\\)|\\{[^{}]*\\})*)?\\s*` : '';
+  const closesAsArrow = `${balancedParens}\\)\\s*${arrowReturnType}=>`;
+  // A function written as a value (`function (…)`, `x => …`, `async (x) => …`, `<T>(x) => …`): the name
+  // it is given to is drawn as a function's. A `(` whose arrow is on a later line is not told from an
+  // expression in brackets and does not count.
+  // `someName` before a `=>` or a `=`, where no other text can stand: cheaper to compile than the
+  // identifier's own pattern, which these lookaheads would hold several times.
+  const anyName = '[^\\s()\\[\\]{}<>,;:=]+';
+  const functionValueForms = [
+    ...facts.functionValueKeywords.map(w => `${escapeRegex(w)}\\b`),
+    ...facts.bareArrowParam ? [`${anyName}\\s*=>`] : [],
+    ...facts.parenArrowParams ? [`${angleBracket ? '(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?' : ''}\\(${closesAsArrow}`] : [],
+  ];
+  const functionValuePrefix = facts.arrowParamPrefixWords.length ? `(?:(?:${facts.arrowParamPrefixWords.map(escapeRegex).join('|')})\\b\\s*)?` : '';
+  const functionValueAhead = functionValueForms.length ? `${functionValuePrefix}(?:${functionValueForms.join('|')})` : null;
   // `= expr` is a normal expression, so its idents are NOT bindings (matches official: `{ d = x }` →
   // `x` is readwrite). Ends at the separator or closer of the list it stands in.
   const bindDefault = (): { include: string } => {
@@ -5010,7 +5044,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
           '3': { name: `keyword.operator.optional.${langName}` },
           '4': { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: '(?=[,)]|=(?!>))',
+        end: `(?=[,)]|=(?!>))${typeEndsAtLine()}`,
         patterns: [{ include: '#type-inner' }],
       };
       paramsInnerPatterns.push({ include: '#param-type-annotation' });
@@ -5029,7 +5063,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
             '1': { name: `keyword.operator.optional.${langName}` },
             '2': { name: `keyword.operator.type.annotation.${langName}` },
           },
-          end: '(?=[,)]|=(?!>))',
+          end: `(?=[,)]|=(?!>))${typeEndsAtLine()}`,
           patterns: [{ include: '#type-inner' }],
         };
         paramsInnerPatterns.push({ include: '#param-bind-type-annotation' });
@@ -5113,7 +5147,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
           beginCaptures: {
             '1': { name: `keyword.operator.type.annotation.${langName}` },
           },
-          end: '(?=[{;]|=>)',
+          end: `(?=[{};,)\\]]|=>)${typeEndsAtLine()}`,
           patterns: returnTypePatterns,
         };
       }
@@ -5156,11 +5190,17 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         tpInner.push({ match: ',', name: `${commaScope}.${langName}` });
       }
 
+      // A list never closed ends at what no type parameter begins with: its line is a name (after its
+      // modifiers) and then `extends`, `=`, `,`, `>` or nothing, or it goes on with a constraint.
+      const paramWords = [...allTypeParamKws].filter(isKeywordLiteral).map(escapeRegex), then = [...allTypeParamKws, ','].map(k => (isKeywordLiteral(k) ? `${escapeRegex(k)}\\b` : escapeRegex(k)));
+      const typeParamsEnd = typeLines
+        ? `|(?=[;)\\]}])|${lineEnds([...typeLines.continuers, ...[...allTypeParamKws].filter(k => !isKeywordLiteral(k)), ','], '>',
+          `(?:(?:${paramWords.join('|')})\\s+)*${identPattern}\\s*(?:$|${[...then, ...commentAhead, '>'].join('|')})`)}` : '';
       repository['declaration-type-params'] = {
         name: `meta.type.parameters.${langName}`,
         begin: '<',
         beginCaptures: { '0': { name: `punctuation.definition.typeparameters.begin.${langName}` } },
-        end: '>',
+        end: `>${typeParamsEnd}`,
         endCaptures: { '0': { name: `punctuation.definition.typeparameters.end.${langName}` } },
         patterns: tpInner,
       };
@@ -5326,13 +5366,9 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       const isTypeAlias = !decl.hasBody && decl.endHint === '=';
       if (isTypeAlias) {
         // Type alias: `type Foo = Type;` — scope covers the type body.
-        // Use begin/while so the scope auto-closes when the next line
-        // can't be part of a type expression (e.g., starts with a statement keyword
-        // or an expression like `foo()`). `while` tears the WHOLE region (and any
-        // open inner object-type/type-arg frames) down when it fails, so an inner
-        // sub-type that doesn't close cleanly can never run away into later code —
-        // the per-line re-test re-establishes the boundary every line.
-        end = '(?=;)|;';
+        // Both the head and the body end where a type does (typeEndsAtLine); a head may go on at
+        // its type parameters or `=`.
+        end = `(?=[;}])${typeEndsAtLine('<', '=')}`;
         if (!repository['type-body']) {
           const eqScope = getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment';
           repository['type-body'] = {
@@ -5341,7 +5377,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
             beginCaptures: {
               '1': { name: `${eqScope}.${langName}` },
             },
-            end: '(?=[;])',
+            end: `(?=[;}])${typeEndsAtLine()}`,
             patterns: [{ include: '#type-inner' }],
           };
         }
@@ -5362,7 +5398,8 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         // otherwise the region runs into the next statement. The body's own `;`s are
         // inside the nested #code-block region, so the outer `(?=;)` only sees the
         // signature terminator (TM never tests the outer end inside a child region).
-        end = '(?<=\\})|(?=;)';
+        // At a line break a body-less signature is over unless the next line goes on with its head.
+        end = `(?<=\\})|(?=;)${signatureEndsAtLine}`;
       }
 
       // Build begin regex: keyword [midLiterals?] name
@@ -5396,17 +5433,20 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         captures[String(nameCapIdx + 1)] = { name: `${decl.nameScope}.${langName}` };
       }
 
+      if (isTypeAlias) {
+        // The keyword is a name elsewhere (`{ type: type as A }`): the declaration's name is followed
+        // by its type parameters, its `=` or the line's end, and is no operator that ends the line.
+        const operators = facts.typeContexts.openerWords.filter(w => !w.ambiguous).map(w => escapeRegex(w.word));
+        beginRegex = beginRegex.replace(`(${identPattern})`, () => `${operators.length ? `(?!(?:${operators.join('|')})\\s*$)` : ''}(${identPattern})`)
+          + `(?=\\s*(?:[<=]|${[...commentAhead, '$'].join('|')}))`;
+      }
       const declPattern: TmPattern = {
         name: `meta.${decl.keyword}.${langName}`,
         begin: beginRegex,
         beginCaptures: captures,
         patterns: innerPatterns,
       };
-      if (isTypeAlias && typeAliasWhile) {
-        declPattern.while = typeAliasWhile;
-      } else {
-        declPattern.end = end;
-      }
+      declPattern.end = end;
       repository[key] = declPattern;
       topPatterns.push({ include: `#${key}` });
 
@@ -5485,7 +5525,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         // first), OR at a `;`/`}` ahead for a body-LESS overload signature
         // (`constructor(a);`) — without this the context would run away to the
         // enclosing block's `}` and swallow the next member. Mirrors #method-signature.
-        end: '(?<=\\})|(?=[;}])',
+        end: `(?<=\\})|(?=[;}])${signatureEndsAtLine}`,
         patterns: innerPatterns,
       });
       // A non-reserved direct-param keyword is a contextual keyword: its keyword
@@ -5526,7 +5566,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         '1': { name: `entity.name.function.${langName}` },
         '2': { name: `keyword.operator.optional.${langName}` },
       },
-      end: '(?<=\\})|(?=[;\\}])',
+      end: `(?<=\\})|(?=[;\\}])${signatureEndsAtLine}`,
       patterns: msInner,
     };
 
@@ -5561,7 +5601,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       // The `=` boundary (member initializer `x: T = …`) is matched as `=(?!>)`
       // so the `=` of a function-type return arrow (`x: () => T`) does not close
       // the annotation early and strip the return type of its type scope.
-      end: '(?=[;},)]|=(?!>))',
+      end: `(?=[;},)]|=(?!>))${typeEndsAtLine()}`,
       patterns: [{ include: '#type-inner' }],
     };
     const bodyPatterns = repository['declaration-body'].patterns!;
@@ -5588,7 +5628,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
           '1': { name: `keyword.operator.optional.${langName}` },
           '2': { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: '(?=[;},)]|=(?!>))',
+        end: `(?=[;},)]|=(?!>))${typeEndsAtLine()}`,
         patterns: [{ include: '#type-inner' }],
       };
       bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#member-bind-type-annotation' });
@@ -5693,16 +5733,35 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       const kw = `${kwScope}.${langName}`;
 
       // simple `const x` — only the immutable form needs a rule (a plain `let x` already
-      // gets readwrite from the identifier catch-all). Terminator lookahead avoids `const enum E`.
-      if (isConst) {
-        const key = `${lit}-binding`;
-        if (!repository[key]) {
-          repository[key] = {
-            match: `\\b(${escapeRegex(lit)})\\s+(${identPattern})(?=\\s*[=:;,]|\\s*$)`,
-            captures: { '1': { name: kw }, '2': { name: constantScope } },
-          };
-          topPatterns.push({ include: `#${key}` });
-        }
+      // gets readwrite from the identifier catch-all). What may follow the name is spelled out,
+      // to avoid `const enum E`; a keyword there is the grammar's own (`for (const x of xs)`).
+      const key = `${lit}-binding`;
+      if (isConst && !repository[key]) {
+        const follow = facts.bindingFollowWords(lit).map(w => `|${escapeRegex(w)}\\b`).join('');
+        const name = functionValueAhead ? `(?:(${identPattern})(?=\\s*=\\s*${functionValueAhead})|(${identPattern}))` : `()(${identPattern})`;
+        const nameFrom = (group: number) => ({ [group]: { name: `entity.name.function.${langName}` }, [group + 1]: { name: constantScope } });
+        const comma = { name: `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}` };
+        const eq = '\\s*=(?![=>])', openers = commentOpeners(grammar).map(escapeRegex);
+        // `const a = 1, b = 2`: the names after a comma. Only when the statement shows one, on this
+        // line or by a comma that ends it, and no further than the line: what goes on below it is
+        // held by its own brackets or by that comma. Not after a comma without a space: minified
+        // code is full of those, and every region on its long lines costs time.
+        repository[`${key}-list`] = {
+          begin: `\\b(?=${escapeRegex(lit)}\\s+${anyName}${eq}[^;]*?,(?:\\s+${anyName}${eq}|\\s*$))`,
+          end: '(?=[;)\\]}]|$)',
+          patterns: [
+            { include: `#${key}` },
+            // at the start of a line a name follows the comma that ended the line above
+            { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameFrom(2) } },
+            { begin: '(,)\\s*$', beginCaptures: { '1': comma }, end: `(?:^|(?<=\\S))(?=\\s*${openers.length ? `(?!${openers.join('|')})` : ''}\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })) },
+            ...nestedBracketsInValue(), { include: '$self' },
+          ],
+        };
+        repository[key] = {
+          match: `\\b(${escapeRegex(lit)})\\s+${name}(?=\\s*(?:[=:;,]|$${follow}))`,
+          captures: { '1': { name: kw }, ...nameFrom(2) },
+        };
+        topPatterns.push({ include: `#${key}-list` }, { include: `#${key}` });
       }
 
       // destructuring `KEYWORD {…}` / `KEYWORD […]`
@@ -5895,9 +5954,9 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
   // ── 4b1a. Object method key: `key: (params) => ...` or `key: function(...)` ──
   // In object literals, a property key followed by `:` and a function value
   // should be scoped as entity.name.function (not plain variable.other).
-  if (hasCallExpr) {
+  if (hasCallExpr && functionValueAhead) {
     repository['object-method-key'] = {
-      match: `(${identPattern})(?=\\s*:\\s*(?:\\w+\\s+)?[\\(])`,
+      match: `(${identPattern})(?=\\s*:\\s*${functionValueAhead})`,
       captures: {
         '1': { name: `entity.name.function.${langName}` },
       },
@@ -6057,11 +6116,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       patterns: [{ include: '#parameter-list' }],
     };
     // Which `(` opens parameters is decided on its own line (a TextMate begin sees no further):
-    //  - the list closes there and `=>` follows (past a return type), with the brackets inside it
-    //    balanced;
-    const paren = '(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*';
-    const returnType = hasTypeAnnotations ? `(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\(${paren}\\)|\\{[^{}]*\\})*)?\\s*` : '';
-    const closesAsArrow = `${paren}\\)\\s*${returnType}=>`;
+    //  - the list closes there and `=>` follows (closesAsArrow, above);
     //  - or it begins with an annotated parameter: `(x:`, `(x?:`, `(...x:`, `({ a }:`. No expression
     //    begins so;
     const object = '\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}', array = '\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]';
@@ -6122,19 +6177,37 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       }
     }
     const ternaryExcludeStr = [...ternaryExclude].map(escapeForCharClass).join('');
+    // At its own level the branch before the `:` holds no `,` `;` or closing bracket, so the region
+    // ends at one, and a `?` right before one is no conditional's (`[(A | B)?, C]`). Its own level is
+    // seen only if every bracket in it is a region: the `,` of `f(a, b)` and the `:` of `{ a: b }`
+    // are inside theirs. (Arrow parameters keep their own region, which begins at the same `(`.)
+    const brackets = ([['(', ')'], ['[', ']'], ['{', '}']] as const).filter(([o, c]) => allLiterals.has(o) && allLiterals.has(c));
+    const foreign = [',', ';', ...brackets.map(([, c]) => c)].filter(l => allLiterals.has(l)).map(escapeForCharClass).join('');
+    const branchPatterns = [
+      ...(repository['arrow-function-params'] ? [{ include: '#arrow-function-params' }] : []),
+      ...brackets.length ? [{ include: '#branch-brackets' }] : [],
+      { include: '$self' },
+    ];
+    if (brackets.length) repository['branch-brackets'] = {
+      patterns: brackets.map(([open, close]) => ({
+        begin: escapeRegex(open), end: escapeRegex(close),
+        ...(getScope(scopeOverrides, open) ? { beginCaptures: { '0': { name: `${getScope(scopeOverrides, open)}.${langName}` } }, endCaptures: { '0': { name: `${getScope(scopeOverrides, close) ?? getScope(scopeOverrides, open)}.${langName}` } } } : {}),
+        patterns: branchPatterns,
+      })),
+    };
     repository['ternary-expression'] = {
       name: `meta.ternary-expression.${langName}`,
-      begin: `(\\?)(?![${ternaryExcludeStr}])`,
+      begin: `(\\?)(?![${ternaryExcludeStr}]${foreign ? `|\\s*[${foreign}]` : ''})`,
       beginCaptures: {
         '1': { name: `keyword.operator.ternary.${langName}` },
       },
-      end: '(:)',
+      end: `(:)${foreign ? `|(?=[${foreign}])` : ''}`,
       endCaptures: {
         '1': { name: `keyword.operator.ternary.${langName}` },
       },
       patterns: [
         { include: '#ternary-expression' },
-        { include: '$self' },
+        ...branchPatterns,
       ],
     };
     topPatterns.push({ include: '#ternary-expression' });
@@ -6180,6 +6253,12 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       const eq = chars.includes('=') && typeLiterals.has('=>') && !closes('=>');
       const parts = [`[${chars.filter(ch => !eq || ch !== '=').map(escapeForCharClass).join('')}]`, ...eq ? ['=(?!>)'] : []];
       if (terminatorAlt) parts.push(`\\b(?:${terminatorAlt})\\b`);
+      // The operators that may follow the type there and are none of its own (`x as T ?? y`, the `:` of
+      // `a ? b as T : c`). One a type may begin with (`-1`) stays in the region: only its place tells.
+      const { starts } = facts.typeBody!, conflicts = new Map(sites.flatMap(c => c.conflicts.map(x => [x.literal, x.reads] as const)));
+      const operators = [...new Set(sites.flatMap(c => c.closers))].filter(l => !isKeywordLiteral(l) && !typeKwEndChars.has(l[0])
+        && (conflicts.has(l) ? conflicts.get(l) === 'closer' : !starts.includes(l)) && !facts.commentOpeners.some(o => o.startsWith(l)));
+      parts.push(...operators.filter(l => !operators.some(m => m !== l && l.startsWith(m))).map(escapeRegex));
       return `(?=${parts.join('|')})`;
     };
 
@@ -6200,7 +6279,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         kwScope: `${kwScope}.${langName}`,
         wordEnd: true,
         guard,
-        end: typeKwEndOf(kw),
+        end: typeKwEndOf(kw) + typeEndsAtLine(),
         patterns: [{ include: '#type-inner' }],
       });
       topPatterns.push({ include: `#${key}` });
@@ -6214,7 +6293,12 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     const usedVarDecls = [...facts.varDeclarationKeywords];
 
     if (usedVarDecls.length > 0) {
-      const kwAlt = usedVarDecls.map(escapeRegex).join('|');
+      // A keyword marked `*.const` binds a constant; a pair of groups (keyword, name) for each kind.
+      const isConst = (kw: string) => (scopeOverrides.get(kw) ?? []).some(x => /(^|\.)const$/.test(x));
+      const kinds = [
+        { kws: usedVarDecls.filter(isConst), scope: 'variable.other.constant' },
+        { kws: usedVarDecls.filter(kw => !isConst(kw)), scope: 'variable.other' },
+      ].filter(k => k.kws.length);
 
       // Variable declaration: (let|const|var) ident :
       // The annotation ends at the initializer `=`, the statement `;`, or the
@@ -6223,24 +6307,14 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
       // close the type region — keeping the post-arrow return type in type mode
       // (same arrow-vs-assignment guard #param-type-annotation already uses). The
       // `=>` arrow is the grammar's own type literal, so this stays agnostic.
-      const varAnnotEndParts = ['(?=[;,]|=(?!>))'];
-      if (stmtStartKeywords.size > 0) {
-        const stmtAlt = [...stmtStartKeywords].map(escapeRegex).join('|');
-        // Group the alternation so `\b` requires a WHOLE keyword: `^\s*(?=(?:kw)\b)`.
-        // Ungrouped (`(?=kw1|kw2)\b`) the `\b` binds to the last alternative only and
-        // the rest match a prefix, so a continuation line like `interfaceName: T` would
-        // falsely look like a statement keyword and terminate the annotation early.
-        varAnnotEndParts.push(`^\\s*(?=(?:${stmtAlt})\\b)`);
-      }
       repository['type-annotation-var'] = {
         name: `meta.type.annotation.${langName}`,
-        begin: `\\b(${kwAlt})\\s+(${identPattern})(\\s*:)`,
+        begin: `\\b(?:${kinds.map(k => `(${k.kws.map(escapeRegex).join('|')})\\s+(${identPattern})`).join('|')})(\\s*:)`,
         beginCaptures: {
-          '1': { name: `storage.type.${langName}` },
-          '2': { name: `variable.other.${langName}` },
-          '3': { name: `keyword.operator.type.annotation.${langName}` },
+          ...Object.fromEntries(kinds.flatMap((k, i) => [[i * 2 + 1, { name: `storage.type.${langName}` }], [i * 2 + 2, { name: `${k.scope}.${langName}` }]])),
+          [kinds.length * 2 + 1]: { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: varAnnotEndParts.join('|'),
+        end: `(?=[;,]|=(?!>))${typeEndsAtLine()}`,
         patterns: [{ include: '#type-inner' }],
       };
       topPatterns.push({ include: '#type-annotation-var' });
@@ -6254,7 +6328,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
         beginCaptures: {
           '1': { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: '(?=[{;]|=>)',
+        end: `(?=[{};,)\\]]|=>)${typeEndsAtLine()}`,
         patterns: returnTypePatterns,
       };
       topPatterns.push({ include: '#type-annotation-return' });
@@ -6910,7 +6984,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     // beats the bare bracket/punctuation rules that would otherwise claim the `(`.
     if (key === 'arrow-function-params-generic') return 1.95;
     if (key === 'ternary-expression') return 1.97;
-    if (key.endsWith('-declaration') || key.endsWith('-definition') || key.endsWith('-typekw') || key.endsWith('-binding') || key.endsWith('-destructure')) return 2;
+    if (key.endsWith('-declaration') || key.endsWith('-definition') || key.endsWith('-typekw') || key.endsWith('-binding') || key.endsWith('-binding-list') || key.endsWith('-destructure')) return 2;
     // import/export namespace `*` must beat both the import/export keyword group
     // (which would consume the keyword alone) and the arithmetic-operator match.
     if (key === 'import-export-all') return 2;
@@ -6981,6 +7055,14 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     // self-includes #block-value (a nested `key:`-EOL value) and #block-sequence (a deeper compact sequence).
     if (repository['block-value']) repository['block-value'].patterns = seqBody.filter(p => p.include !== '#block-fold');
   }
+  // An outer dash level of a compact nest (`- - a: |` … `    b: c`) goes on at a line its inner level
+  // ended at, so it reads the values of such a line: every token rule, none of the line-spanning ones.
+  const blockScalarToken = grammar.indent?.blockScalar?.token.toLowerCase();
+  const seqScalar = blockScalarToken ? repository[`${blockScalarToken}-seq`] : undefined;
+  if (seqScalar?.patterns) {
+    const headerOnly = seqScalar.patterns.filter(p => !p.include || repository[p.include.slice(1)] === seqScalar);
+    seqScalar.patterns = [...headerOnly, ...orderedPatterns.filter(p => !(p.include && repository[p.include.slice(1)]?.while))];
+  }
 
   // Additive: a `#expression` sub-grammar for expression-only embeds (Vue `{{ }}`). The
   // top-level `patterns` (orderedPatterns / $self) are left untouched, so standalone
@@ -7027,7 +7109,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
   tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
     entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
-  return shareRepeatedRules(tm);
+  return tm;
 }
 
 // The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,

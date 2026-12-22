@@ -15,7 +15,8 @@ import { compileTokenizer, type LexSpec, type Token } from '../src/interpreter/l
 
 type Golden = { spec: LexSpec & { name: string | null }; types: string[]; cases: [string, number[] | string][] };
 const DIR = new URL('./golden/lexer/', import.meta.url);
-const goldens = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()
+// a regex, not endsWith of a string: test/gate-deps.ts reads a bare suffix as every root file that has it
+const goldens = readdirSync(DIR).filter((f) => /\.json$/.test(f)).sort()
   .map((f) => ({ file: f, g: JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Golden }));
 
 const FLAGS = (t: Token) => (t.newlineBefore ? 1 : 0) | (t.commentBefore ? 2 : 0) | (t.multilineFlowBefore ? 4 : 0);

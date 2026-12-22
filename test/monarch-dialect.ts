@@ -30,6 +30,7 @@ import tsx from '../typescriptreact.ts';
 import jsx from '../javascriptreact.ts';
 import elementDialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
+import tagDialect from './fixtures/tagdialect.ts';
 import { tokenize, type Tok } from './monarch-tokenize.ts';
 
 // --agreement: TextMate against Monarch on real code, by class (test/textmate-monarch-agreement.ts).
@@ -449,10 +450,43 @@ function monacoCompileProblems(lang: MonarchLanguage): string[] {
   has('the element after a DOCTYPE with a `>` and a `]` in it', '<!DOCTYPE a [<!ENTITY e "x > ]">]><bb/>', 'bb', 'tag');
 }
 
+// ── 2e. git config (the committed `gitconfig.monarch.json`): a value that runs to its line's end, or past it (gen-monarch.ts, a line run) ──
+{
+  section = 'gitconfig';
+  const mon = monOf('gitconfig.monarch.json');
+  const has = (id: string, src: string, part: string, token: string) => rows.push({ section, id, status: 'pass', check: () => {
+    const toks = tokenize(mon(), src);
+    return { ok: toks.some(t => t.text.includes(part) && t.token.startsWith(token)), saw: toks.map(t => `${JSON.stringify(t.text)}:${t.token || "''"}`).join(' ') };
+  } });
+  has('a value ends with its line', '[a]\nb = x\nccc = y', 'ccc', 'keyword');
+  has('a value with a `\\` at the end of a line goes on', '[a]\nb = x\\\n ccc = y', 'ccc', 'string');
+  has('and ends with the next line', '[a]\nb = x\\\n y\nccc = z', 'ccc', 'keyword');
+  has('quotes over two lines', '[a]\nb = "x\\\n # yyy"\nc', 'yyy', 'string');
+  has('a quoted value at the end of a line', '[a]\nb = "x"\nccc = y', 'ccc', 'keyword');
+  has('an empty value', '[a]\nb =\nccc = y', 'ccc', 'keyword');
+  has('a comment after a value', '[a]\nb = x ; yyy', 'yyy', 'comment');
+  has('an escape git does not have', '[a]\nb = x\\q y', '\\q', 'string.invalid');
+}
+
+// ── 2d. the tag-name dialect: names that are no plain identifier (region-view.ts TagHead) ──
+{
+  section = 'tag names';
+  const mon = generateMonarch(tagDialect);
+  const has = (id: string, src: string, text: string, token: string) => rows.push({ section, id, status: 'pass', check: () => {
+    const toks = tokenize(mon, src);
+    return { ok: toks.some(t => t.text === text && t.token === token), saw: toks.map(t => `${JSON.stringify(t.text)}:${t.token || "''"}`).join(' ') };
+  } });
+  has('the name after a sigil', 'const a = <@then x="1">t</@then>;', 'then', 'tag');
+  has('... its attribute', 'const a = <@then x="1">t</@then>;', 'x', 'attribute.name');
+  has('a word of the rules that is a tag name', 'const a = <slot z/>;', 'slot', 'keyword');
+  has('a name that begins with that word is a name', 'const a = <slotted z/>;', 'slotted', 'tag');
+  has('the attribute after a name that is one token', 'const a = <$ref z/>;', 'z', 'attribute.name');
+}
+
 section = 'monaco-compile';
-for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json', 'xml.monarch.json'])
+for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json', 'xml.monarch.json', 'gitconfig.monarch.json'])
   rows.push({ section, id: `${file} passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(JSON.parse(readFileSync(file, 'utf8'))); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });
-for (const [name, g] of [['elementdialect', elementDialect], ['textdialect', textDialect]] as const)
+for (const [name, g] of [['elementdialect', elementDialect], ['textdialect', textDialect], ['tagdialect', tagDialect]] as const)
   rows.push({ section, id: `the ${name} Monarch passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(generateMonarch(g)); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });
 
 const all = process.argv.includes('--all');

@@ -1200,7 +1200,7 @@ export const jsScopes = {
   'variable.language.this': ['this'],
   'variable.language.super': ['super'],
   'support.class': ['Promise', 'Array', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp', 'Date', 'Object', 'Function', 'Symbol'],
-  'support.variable': ['console', 'window', 'document', 'process', 'module', 'require', 'exports', 'global', 'globalThis'],
+  'support.variable': ['console', 'window', 'document', 'process', 'module', 'exports', 'global', 'globalThis'],
   'support.variable.property': ['.length', '.prototype', '.constructor'],
 };
 
@@ -1247,7 +1247,8 @@ export const jsBaseCanonical: Record<string, string | string[]> = {
   comment: ['jsdoc', 'tripleslash', 'linecomment', 'blockcomment'],
   string: ['string-single', 'string-double', 'template'],
   'boolean-literal': ['scope-constant-language-boolean-true', 'scope-constant-language-boolean-false'],
-  'numeric-literal': ['hexnumber', 'binarynumber', 'octalnumber', 'number', 'legacynumber', 'bigint'],
+  // in the order the tokens have in every other list, so that the five are one rule (join-match-rules.ts); no text is two of them
+  'numeric-literal': ['hexnumber', 'octalnumber', 'binarynumber', 'bigint', 'number', 'legacynumber'],
 };
 
 // ── Grammar ──

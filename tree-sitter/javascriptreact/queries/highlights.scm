@@ -16,7 +16,7 @@
 ((ident) @constant.builtin
   (#any-of? @constant.builtin "undefined"))
 ((ident) @variable.builtin
-  (#any-of? @variable.builtin "console" "window" "document" "process" "module" "require" "exports" "global" "globalThis"))
+  (#any-of? @variable.builtin "console" "window" "document" "process" "module" "exports" "global" "globalThis"))
 
 ;; Declaration names (via the `name` field) → @function / @type.
 (expr name: (ident) @type)

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Git Config",
+  "scopeName": "source.gitconfig",
+  "patterns": [
+    {
+      "match": "((?:#|;)(?:[^\\n\\r]|\\r(?!\\n))*)|((?<=[ \\t\\r])\"(?:[^\"\\\\\\n]|\\\\[^\\n])*\")",
+      "captures": {
+        "1": {
+          "name": "comment.line.gitconfig"
+        },
+        "2": {
+          "name": "string.quoted.double.gitconfig"
+        }
+      }
+    },
+    {
+      "include": "#key"
+    },
+    {
+      "include": "#scope-punctuation-bracket-square"
+    },
+    {
+      "include": "#section"
+    },
+    {
+      "include": "#assign"
+    }
+  ],
+  "repository": {
+    "section": {
+      "name": "entity.name.section.gitconfig",
+      "match": "[a-zA-Z0-9\\-.]+(?=(?:[ \\t]|\\r(?!\\n))*[\\]\"])"
+    },
+    "key": {
+      "name": "keyword.other.definition.gitconfig",
+      "match": "(?<![^ \\t\\r\\n\\]﻿])[a-zA-Z][a-zA-Z0-9\\-]*(?=[ \\t]*(?:=|\\n|\\r\\n|$))"
+    },
+    "assign": {
+      "begin": "=",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.separator.key-value.gitconfig"
+        }
+      },
+      "end": "(?=[#;]|\\r?\\n)",
+      "contentName": "string.unquoted.gitconfig",
+      "patterns": [
+        {
+          "include": "#character-escape-rouh"
+        },
+        {
+          "name": "string.quoted.double.gitconfig",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.gitconfig"
+            }
+          },
+          "end": "\"|(?=\\r?\\n)",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.gitconfig"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#character-escape-rouh"
+            }
+          ]
+        }
+      ]
+    },
+    "scope-punctuation-bracket-square": {
+      "match": "\\[|\\]",
+      "name": "punctuation.bracket.square.gitconfig"
+    },
+    "character-escape-rouh": {
+      "match": "(\\\\(?:[\"\\\\ntb]|\\n|\\r\\n))|(\\\\.)",
+      "captures": {
+        "1": {
+          "name": "constant.character.escape.gitconfig"
+        },
+        "2": {
+          "name": "invalid.illegal.constant.character.escape.gitconfig"
+        }
+      }
+    }
+  }
+}

@@ -35,7 +35,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { scratchDir } from './scratch.ts';
 import { lexAsOf, slashLexOf } from './recovery-contract.ts';
 
-const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'xml'];
+const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'xml', 'gitconfig'];
 // A directory of this run's own: two runs at once must not read each other's emitted module.
 const TMP = scratchDir('cst-text-invariant');
 
@@ -149,7 +149,7 @@ for (const name of GRAMMARS) {
 
   let nMut = 0, nCur = 0, nEdge = 0;
   const TAG = { generated: name, mutant: `${name} mutant`, 'refused-operand': `${name} refused-operand`, 'token-edge': `${name} token-edge` };
-  for (const { src, kind, toks } of parityInputs(grammar, tokenize, { refusedOperands: name !== 'yaml' && name !== 'html' && name !== 'xml' })) {
+  for (const { src, kind, toks } of parityInputs(grammar, tokenize, { refusedOperands: name !== 'yaml' && name !== 'html' && name !== 'xml' && name !== 'gitconfig' })) {
     if (kind === 'mutant') nMut++;
     if (kind === 'refused-operand') nCur++;
     if (kind === 'token-edge') nEdge++;

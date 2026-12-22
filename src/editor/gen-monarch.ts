@@ -17,8 +17,9 @@ import {
   tokenPatternBlockDelimiters,
   tokenPatternHasStartAnchor,
   tokenPatternIdentifierExtraChars,
-  tokenPatternLiteralPrefix,
   tokenPatternSource,
+  tokenPatternLineRun,
+  tokenPatternLiteralPrefixes,
   tokenPatternStringDelimiters,
   tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
@@ -385,7 +386,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
 
   function wordProducesValue(scope: string): boolean {
     return scope.startsWith('constant.language') || scope.startsWith('variable.language') ||
-           scope.startsWith('support.class') || scope.startsWith('support.variable') ||
+           scope.startsWith('support.class') || scope.startsWith('support.variable') || scope.startsWith('support.function') ||
            scope.startsWith('support.type');
   }
   const addWord = (word: string, scope: string) => {
@@ -479,8 +480,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       return { rule: [anchoredSource(openRe), { token: tok, next: `@${state}` }], start: anchoredSource(openRe) };
     }
     if (tokenPatternHasStartAnchor(t)) return null;
-    const prefix = tokenPatternLiteralPrefix(t);
-    return prefix ? { rule: [`${escapeRegex(prefix)}.*$`, tok], start: escapeRegex(prefix) } : null;
+    const prefixes = tokenPatternLiteralPrefixes(t), start = prefixes.map(escapeRegex).join('|');   // `#` or `;` (git config)
+    return prefixes.length ? { rule: [`${prefixes.length > 1 ? `(?:${start})` : start}.*$`, tok], start } : null;
   };
   const commentRules: MonarchRule[] = [];
   for (const t of grammar.tokens) {
@@ -520,6 +521,28 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     const scope = tokenRole(t).scope;
     if (!t.string && !scope.startsWith('string')) continue;
     const tok = scopeToMonarch(scope);
+    const run = tokenPatternLineRun(t);
+    if (run) {
+      // A value to the end of its line, or past it where a `\` ends the line. Monarch sees no line break, so each rule
+      // has a first form that ends at `$` and leaves the value; only the `\` at the end of a line stays in it.
+      const state = `run_${delimStateSuffix(run.open)}`, leave = '@popall';
+      const body = (escape: string, content: string): MonarchRule[] => [
+        ['\\\\$', 'string.escape'],
+        [`${escape}$`, { token: 'string.escape', next: leave }], [escape, 'string.escape'],
+        ['\\\\.$', { token: 'string.invalid', next: leave }], ['\\\\.', 'string.invalid'],
+        [`${content}$`, { token: tok, next: leave }], [content, tok],
+      ];
+      const not = (chars: string[]) => `[^${[...chars, '\\'].map(escapeForCharClass).join('')}]+`;
+      tokenizer[state] = [...body(run.escape, not([...run.stops, ...run.quotes.map(q => q.delim)]))];
+      if (run.stops.length) tokenizer[state]!.push([`(?=[${run.stops.map(escapeForCharClass).join('')}])`, { token: '', next: leave }]);
+      for (const q of run.quotes) {
+        const inner = `${state}_${delimStateSuffix(q.delim)}`, d = escapeRegex(q.delim);
+        tokenizer[state]!.push([`${d}$`, { token: tok, next: leave }], [d, { token: tok, next: `@${inner}` }]);
+        tokenizer[inner] = [...body(q.escape, not([q.delim])), [`${d}$`, { token: tok, next: leave }], [d, { token: tok, next: '@pop' }]];
+      }
+      stringTopRules.push([`${escapeRegex(run.open)}\\s*$`, 'delimiter'], [escapeRegex(run.open), { token: 'delimiter', next: `@${state}` }]);
+      continue;
+    }
     for (const delim of tokenPatternStringDelimiters(t)) {
       const suffix = delimStateSuffix(delim);
       const bodyState = `string_${suffix}_body`;
@@ -996,6 +1019,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     braces: tokenizer['bracketCounting'] ? '@bracketCounting' : null,
     skipTokenRule,
     identPattern: identToken?.pattern ?? null,
+    wordUnit: `[\\w${escapeForCharClass(identToken ? tokenPatternIdentifierExtraChars(identToken) : '')}]`,
     blockComments: grammar.tokens.flatMap(t => {
       if (!t.flags.includes('skip')) return [];
       const b = tokenPatternBlockDelimiters(t);
@@ -1041,7 +1065,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
 
   // contextualScopes: Monarch renders the rule context of an element region's tag name only.
   const tagEntry = tagNameContextualScope(grammar, view);
-  for (const e of grammar.contextualScopes ?? []) if (e !== tagEntry) refusals.push(contextualScopeRefusal(e, 'Monarch keeps no rule context outside an element region'));
+  const headEntries = view ? [...view.tagHead.sigils, ...view.tagHead.tokens, ...view.tagHead.words].map(x => x.entry) : [];
+  for (const e of grammar.contextualScopes ?? []) if (e !== tagEntry && !headEntries.includes(e)) refusals.push(contextualScopeRefusal(e, 'Monarch keeps no rule context outside an element region'));
   refusalsOf.set(grammar, refusals);
   return {
     ident: anchoredSource(identRegex),
@@ -1089,6 +1114,8 @@ interface ElementCtx {
   braces: string | null;
   /** the identifier token's pattern (its units decide a word literal's boundary), if any */
   identPattern: TokenPattern | null;
+  /** the class of a unit that goes on a word */
+  wordUnit: string;
   /** the skip tokens' block delimiters as regex sources ([open, close]) */
   blockComments: [string, string][];
   /** a skip token's rule (the code's comment rules) and the regex of its start */
@@ -1150,6 +1177,10 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   const tagNameRules = (act: (token: string) => MonarchAction): MonarchRule[] => {
     const shape = view.tagName;
     const out: MonarchRule[] = [];
+    const { sigils, words, tokens } = view.tagHead;
+    for (const x of sigils) out.push([`${escapeRegex(x.text)}(?=\\s*${id})`, elementToken(x.scope ?? ctxTagScope ?? 'entity.name.tag')]);
+    for (const t of tokens) out.push([tokenPatternToRegex(grammar.tokens.find((x) => x.name === t.text)!.pattern), act(elementToken(t.scope ?? 'entity.name.tag'))]);
+    for (const w of words) if (w.scope) out.push([`${escapeRegex(w.text)}(?!${[cx.wordUnit, ...(shape?.joiners ?? []).map(escapeRegex)].join('|')})`, act(elementToken(w.scope))]);
     if (shape?.prefix) out.push([`(${id})(${escapeRegex(shape.prefix.text)})`, ['tag', 'delimiter']]);
     if (shape?.member.length) {
       out.push([`${id}(?=\\s*${alt(shape.member)})`, 'identifier']);

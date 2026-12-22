@@ -30,6 +30,7 @@ Grammars in this repository, all on one engine that knows no language:
 | JSX / TSX | [`javascriptreact.ts`](javascriptreact.ts), [`typescriptreact.ts`](typescriptreact.ts) | `tsc` |
 | HTML | [`html.ts`](html.ts) | [`parse5`](https://github.com/inikulin/parse5), tree for tree |
 | XML 1.0 | [`xml.ts`](xml.ts) (no tree-sitter output) | [expat](https://libexpat.github.io/), and the [W3C conformance suite](https://www.w3.org/XML/Test/) |
+| Git config (`.gitconfig`, `.gitmodules`) | [`gitconfig.ts`](gitconfig.ts) | [git](https://git-scm.com/docs/git-config#_configuration_file) itself (`git config --file`), entry by entry |
 | YAML | [`yaml.ts`](yaml.ts) (indentation-sensitive) | the [`yaml`](https://github.com/eemeli/yaml) parser over [yaml-test-suite](https://github.com/yaml/yaml-test-suite); highlighter against [RedCMD/YAML-Syntax-Highlighter](https://github.com/RedCMD/YAML-Syntax-Highlighter) |
 
 ## Used by
@@ -53,7 +54,7 @@ Generating needs Node 24+ and a clone of this repository (no `npm install`).
 
 ```bash
 git clone https://github.com/johnsoncodehk/monogram && cd monogram
-node src/cli.ts typescript.ts typescriptreact.ts javascript.ts javascriptreact.ts html.ts xml.ts yaml.ts \
+node src/cli.ts typescript.ts typescriptreact.ts javascript.ts javascriptreact.ts html.ts xml.ts yaml.ts gitconfig.ts \
   --vscode ~/.vscode/extensions/monogram-syntax
 ```
 
@@ -79,6 +80,9 @@ tested. What to expect:
   grammar over its own for the same scope. So it also applies wherever that scope is embedded
   (code fences in Markdown, `<script>` in HTML), and replacing `source.yaml` affects every
   language that uses it.
+- `gitconfig.ts` replaces no scope: VS Code opens git's files as *Properties*, with its ini grammar.
+  The extension adds a language *Git Config* for `.gitconfig`, `.gitmodules` and `.git/config`; if a file
+  still opens as Properties, choose *Git Config* once in the language picker.
 - With semantic highlighting on, a language service paints over the grammar. Set
   `"editor.semanticHighlighting.enabled": false` to see the grammar alone.
 - The extension also brings a language configuration (comments, brackets, indentation, Enter
@@ -278,17 +282,22 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Statements spoiled by an earlier one: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 1.55% vs 0.27% | 208 vs 4 of 32,199 |
-| JavaScript | 93.6% · 64.2% | 2.75% vs 0.88% | 0 vs 0 of 12,596 |
-| JSX | 100.0% · 52.5% | 8.05% vs 6.08% | 0 vs 0 of 3,126 |
-| TSX | 97.5% · 65.7% | 5.48% vs 4.35% | 41 vs 0 of 16,595 |
+| TypeScript | 99.1% · 76.4% | 0.66% vs 0.09% | 0 vs 4 of 32,199 |
+| JavaScript | 93.6% · 64.2% | 0.26% vs 0.05% | 0 vs 0 of 12,596 |
+| JSX | 100.0% · 52.5% | 0.30% vs 0.07% | 0 vs 0 of 3,126 |
+| TSX | 97.5% · 65.7% | 0.58% vs 0.24% | 0 vs 0 of 16,595 |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
-| YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
+| YAML | 100.0% · 73.9% | 0.03% vs 0.00% | not counted |
 <!-- coverage:end -->
 
 For XML, on 2,842 files of five public projects both grammars draw nearly every character right: the
 generated one 0 wrong of 16.9 million, VS Code's 318, nearly all in `<!DOCTYPE …>`
 ([docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md#xml-on-real-files)).
+
+For git's configuration, 43 public `.gitmodules` files look the same under both grammars. In 19 public
+`.gitconfig` files the generated one draws 0 of 99,371 characters wrong and VS Code's ini grammar 8,252,
+most of them in aliases with quotes in them
+([docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md#git-config-on-real-files)).
 
 ### Highlighters
 

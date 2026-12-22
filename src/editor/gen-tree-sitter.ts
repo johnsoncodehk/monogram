@@ -142,7 +142,7 @@ function jsRegexLiteral(pattern: string): string {
 /**
  * Rewrite a JS token-pattern into one tree-sitter's `token()` regex engine accepts.
  *
- * tree-sitter's lexer DFA has no zero-width assertions: a leading `^` anchor and
+ * tree-sitter's lexer DFA has no zero-width assertions: a leading `^` anchor, `$` and
  * any look-around group (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`) make `tree-sitter
  * generate` fail outright. They exist in the source patterns only to help the
  * hand-written longest-match lexer (e.g. a numeric literal's `(?![0-9A-Za-z_$])`
@@ -191,6 +191,7 @@ function sanitizeTreeSitterRegex(pattern: string): string {
       i = j; // resume after the closing ')'
       continue;
     }
+    if (c === '$') continue;   // the end anchor
     out += c;
   }
   return out;

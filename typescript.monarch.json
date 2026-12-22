@@ -1356,7 +1356,7 @@
               "switchTo": "@root"
             },
             "require": {
-              "token": "variable",
+              "token": "identifier",
               "switchTo": "@value"
             },
             "delete": {
@@ -1658,7 +1658,7 @@
             "namespace": "keyword",
             "from": "keyword",
             "constructor": "keyword",
-            "require": "variable",
+            "require": "identifier",
             "delete": "operator",
             "string": "keyword",
             "number": "keyword",

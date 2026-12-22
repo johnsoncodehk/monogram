@@ -24,7 +24,7 @@
 //
 //  Run:  node test/textmate-mutation.ts
 // ─────────────────────────────────────────────────────────────────────────────
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmRules } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { generateInputs } from './grammar-gen.ts';
@@ -146,7 +146,7 @@ interface Row { grammar: string; label: string; cls: MutClass; equivalent: boole
 
 async function runGrammar(name: string, module: string, scope: string): Promise<Row[]> {
   const g = (await import(module)).default as Grammar;
-  const base = generateTmLanguage(g) as any;
+  const base = generateTmRules(g) as any;
   if (base.scopeName) scope = base.scopeName;
   const baseTm = await loadTmFromObject(scope, { [scope]: base });
   if (!baseTm) return [];

@@ -16,7 +16,7 @@ The suite produces **four kinds of report**, each answering a different question
 
 The CI-blocking pass/fail checks. One runner, one ✓/✗ table, one
 exit code — instead of a dozen scripts with a dozen formats. Covers: sanity / agnostic /
-issue-cases · conformance (js, tsx, jsx, html, xml, test262) · highlighter guards + RedCMD
+issue-cases · conformance (js, tsx, jsx, html, xml, gitconfig, test262) · highlighter guards + RedCMD
 diagnostics + Monarch + HTML embed/lexer · YAML issue-12 + the TextMate site checks · the
 generative **scope≡role** check (with its detector's mutation proof). `node test/check.ts <substr>`
 runs a subset (e.g. `… yaml`).
@@ -118,7 +118,8 @@ What an agent or a developer runs while working: only the gates whose inputs cha
 (default `origin/master`; committed, staged, unstaged and untracked changes all count), and only the
 gates not of tier `ci`. A gate's inputs are DERIVED from its source by `test/gate-deps.ts` (its module
 graph and every repository path a string literal in it names; a template's holes match any text),
-plus the `reads` its entry in `test/check.ts` declares; a change to `test/check.ts`, `package.json`,
+plus the `reads` its entry in `test/check.ts` declares; a generated file that git ignores
+(`*.cst-match.ts`) stands for its generator and grammar, `GENERATED` in `test/check.ts`; a change to `test/check.ts`, `package.json`,
 the lockfile or `tsconfig.json` runs every gate. It prints each skipped gate and why. It GUARANTEES
 that no skipped gate of the inner tier could have seen the change: CI runs every gate with
 `CHECK_TRACE_DEPS=1`, which traces the files each gate opens and fails when one is not among its
@@ -145,6 +146,17 @@ Three tiers for three moments, each a subset of the next, all selected by the sa
 | quick | `node test/check.ts --quick` | the affected gates listed in `QUICK_GATES` (`test/check.ts`), each with `CHECK_QUICK=1`: its declared sample | after every edit: it must stay in seconds |
 | inner | `node test/check.ts --changed` | every affected gate not of tier `ci`, whole | before pushing a `land/**` branch |
 | CI | `node test/check.ts --job=<name>` per job of `CI_JOBS` in parallel, then `--aggregate` (every push of `land/**`, master) | every gate, the `ci` tier included, whole, each in exactly one job (the `test` job fails otherwise); plus the other jobs (tree-sitter, engine parity over the full corpus, the artifacts' drift) | the truth |
+
+A push to master does not run the gates a second time on a commit that already has a green CI run:
+the landing queue checks a batch on `land/q-batch` and fast-forwards master to that same commit. The
+`reuse` job of `ci.yml` finds that run (`test/ci-green-run.sh`: the same commit, a push, green, every
+gate's result there and passed) and the `test` job reads its results and names it; the other jobs run
+as ever. Anything less (a refreshed README on top, an equal tree under another commit, a red run
+beside the green one, an API error) runs the gates. The nightly run and a run by hand always do.
+
+A newer push of a `land/**` branch cancels the older runs of that branch (CI and `measure profile`):
+read the run of the newest commit. Nothing else is cancelled by a push: not master's runs, not
+another branch's, not the nightly run, a run by hand or a re-run.
 
 A red quick run is a real failure of the change (fix it before going on); a green quick run is
 NOT a green `--changed`, and a green `--changed` is not a green CI. The quick tier is not asked to

@@ -20,7 +20,7 @@
 //
 // Run with: node test/textmate-modifier-follow.ts
 import { token, rule, defineGrammar, alt, many, opt, not, seq, plus, star, oneOf, range } from '../src/api.ts';
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmRules } from '../src/editor/gen-textmate.ts';
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean) => { if (cond) ok++; else { fail++; console.log('  ✗', label); } };
@@ -47,7 +47,7 @@ const g = defineGrammar({
   scopes: { 'storage.modifier': ['async', 'lazy', 'public'], 'storage.type.class': ['class'] },
   rules: { TypeParams, Member, Expr, Stmt, Program }, entry: Program,
 });
-const repo = generateTmLanguage(g).repository as Record<string, { match?: string }>;
+const repo = generateTmRules(g).repository as Record<string, { match?: string }>;
 const entriesOf = (word: string) => Object.values(repo).filter(v => typeof v.match === 'string' && new RegExp(`\\\\b\\((?:[a-z|]*\\|)?${word}(?:\\|[a-z|]*)?\\)\\\\b`).test(v.match));
 // A contextual modifier's match requires what follows (`(?=\s+…)`); a flat one does not.
 const contextual = (word: string) => entriesOf(word).some(v => v.match!.includes(')\\b(?=\\s+'));

@@ -31,16 +31,15 @@
       "include": "#text-token-cdata"
     },
     {
-      "include": "#text-token-reference"
+      "include": "#text-token-reference-to-text-token-bare-ampersand"
     },
     {
-      "include": "#text-token-bare-ampersand"
-    },
-    {
-      "include": "#text-token-no-text"
-    },
-    {
-      "include": "#text-token-blank"
+      "match": "((\\]\\]>|[\\v\\f]))|((?:(?<![^>])[ \\t\\r\\n]+(?=<|$)))",
+      "captures": {
+        "2": {
+          "name": "invalid.illegal.character-data.xml"
+        }
+      }
     },
     {
       "include": "#tag"
@@ -251,12 +250,15 @@
           "name": "storage.modifier.xml"
         },
         {
-          "match": "ENTITIES(?![\\w:.-])|NMTOKENS(?![\\w:.-])|NMTOKEN(?![\\w:.-])|IDREFS(?![\\w:.-])|CDATA(?![\\w:.-])|IDREF(?![\\w:.-])|ID(?![\\w:.-])",
-          "name": "storage.type.xml"
-        },
-        {
-          "match": "NOTATION(?![\\w:.-])|ENTITY(?![\\w:.-])",
-          "name": "keyword.other.declaration.xml"
+          "match": "(ENTITIES(?![\\w:.-])|NMTOKENS(?![\\w:.-])|NMTOKEN(?![\\w:.-])|IDREFS(?![\\w:.-])|CDATA(?![\\w:.-])|IDREF(?![\\w:.-])|ID(?![\\w:.-]))|(NOTATION(?![\\w:.-])|ENTITY(?![\\w:.-]))",
+          "captures": {
+            "1": {
+              "name": "storage.type.xml"
+            },
+            "2": {
+              "name": "keyword.other.declaration.xml"
+            }
+          }
         },
         {
           "include": "#variable-rnuw"
@@ -359,34 +361,6 @@
           "name": "punctuation.definition.string.end.xml"
         }
       }
-    },
-    "text-token-reference": {
-      "match": "(&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));)",
-      "captures": {
-        "1": {
-          "name": "constant.character.entity.xml"
-        }
-      }
-    },
-    "text-token-bare-ampersand": {
-      "match": "(&)",
-      "captures": {
-        "1": {
-          "name": "invalid.illegal.bad-ampersand.xml"
-        }
-      }
-    },
-    "text-token-no-text": {
-      "match": "(\\]\\]>|[\\v\\f])",
-      "captures": {
-        "1": {
-          "name": "invalid.illegal.character-data.xml"
-        }
-      }
-    },
-    "text-token-blank": {
-      "match": "(?:(?<![^>])[ \\t\\r\\n]+(?=<|$))",
-      "captures": {}
     },
     "text-token-pereference": {
       "match": "(%[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*;)",
@@ -689,35 +663,30 @@
           "name": "entity.other.attribute-name.xml"
         },
         {
-          "match": "(=)\\s*((\")(?:(?!\\?>)[^\"])*(\"))",
+          "match": "((=)\\s*((\")(?:(?!\\?>)[^\"])*(\")))|((=)\\s*((')(?:(?!\\?>)[^'])*(')))",
           "captures": {
-            "1": {
+            "2": {
               "name": "punctuation.separator.key-value.xml"
             },
-            "2": {
+            "3": {
               "name": "string.quoted.double.xml"
             },
-            "3": {
+            "4": {
               "name": "punctuation.definition.string.begin.xml"
             },
-            "4": {
+            "5": {
               "name": "punctuation.definition.string.end.xml"
-            }
-          }
-        },
-        {
-          "match": "(=)\\s*((')(?:(?!\\?>)[^'])*('))",
-          "captures": {
-            "1": {
+            },
+            "7": {
               "name": "punctuation.separator.key-value.xml"
             },
-            "2": {
+            "8": {
               "name": "string.quoted.single.xml"
             },
-            "3": {
+            "9": {
               "name": "punctuation.definition.string.begin.xml"
             },
-            "4": {
+            "10": {
               "name": "punctuation.definition.string.end.xml"
             }
           }
@@ -727,16 +696,24 @@
     "text-token-reference-list-mwlo": {
       "patterns": [
         {
-          "include": "#text-token-reference"
-        },
-        {
-          "include": "#text-token-bare-ampersand"
+          "include": "#text-token-reference-to-text-token-bare-ampersand"
         }
       ]
     },
     "variable-rnuw": {
       "match": "[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*",
       "name": "variable.other.xml"
+    },
+    "text-token-reference-to-text-token-bare-ampersand": {
+      "match": "((&(?:[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*|#(?:[0-9]+|x[0-9a-fA-F]+));))|((&))",
+      "captures": {
+        "2": {
+          "name": "constant.character.entity.xml"
+        },
+        "4": {
+          "name": "invalid.illegal.bad-ampersand.xml"
+        }
+      }
     }
   }
 }

@@ -1,0 +1,239 @@
+{
+  "ident": "[a-zA-Z_]\\w*",
+  "defaultToken": "invalid",
+  "tokenPostfix": ".gitconfig",
+  "ignoreCase": false,
+  "brackets": [
+    {
+      "open": "[",
+      "close": "]",
+      "token": "delimiter.square"
+    }
+  ],
+  "tokenizer": {
+    "string_dquote_body": [
+      [
+        "[^\"\\\\]+",
+        "string"
+      ],
+      [
+        "\\\\.",
+        "string.escape"
+      ]
+    ],
+    "string_dquote": [
+      {
+        "include": "@string_dquote_body"
+      },
+      [
+        "\"",
+        {
+          "token": "string",
+          "switchTo": "@value"
+        }
+      ]
+    ],
+    "string_dquoteN": [
+      {
+        "include": "@string_dquote_body"
+      },
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@pop"
+        }
+      ]
+    ],
+    "run_u61": [
+      [
+        "\\\\$",
+        "string.escape"
+      ],
+      [
+        "\\\\(?:[\"\\\\ntb]|\\n|\\r\\n)$",
+        {
+          "token": "string.escape",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\\\\(?:[\"\\\\ntb]|\\n|\\r\\n)",
+        "string.escape"
+      ],
+      [
+        "\\\\.$",
+        {
+          "token": "string.invalid",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\\\\.",
+        "string.invalid"
+      ],
+      [
+        "[^#;\"\\\\]+$",
+        {
+          "token": "string",
+          "next": "@popall"
+        }
+      ],
+      [
+        "[^#;\"\\\\]+",
+        "string"
+      ],
+      [
+        "(?=[#;])",
+        {
+          "token": "",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\"$",
+        {
+          "token": "string",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@run_u61_dquote"
+        }
+      ]
+    ],
+    "run_u61_dquote": [
+      [
+        "\\\\$",
+        "string.escape"
+      ],
+      [
+        "\\\\(?:[\"\\\\ntb]|\\n|\\r\\n)$",
+        {
+          "token": "string.escape",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\\\\(?:[\"\\\\ntb]|\\n|\\r\\n)",
+        "string.escape"
+      ],
+      [
+        "\\\\.$",
+        {
+          "token": "string.invalid",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\\\\.",
+        "string.invalid"
+      ],
+      [
+        "[^\"\\\\]+$",
+        {
+          "token": "string",
+          "next": "@popall"
+        }
+      ],
+      [
+        "[^\"\\\\]+",
+        "string"
+      ],
+      [
+        "\"$",
+        {
+          "token": "string",
+          "next": "@popall"
+        }
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@pop"
+        }
+      ]
+    ],
+    "exprBody": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "(?:#|;).*$",
+        "comment"
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "switchTo": "@string_dquote"
+        }
+      ],
+      [
+        "=\\s*$",
+        "delimiter"
+      ],
+      [
+        "=",
+        {
+          "token": "delimiter",
+          "next": "@run_u61"
+        }
+      ],
+      [
+        "[a-zA-Z0-9\\-.]+(?=(?:[ \\t]|\\r(?!\\n))*[\\]\"])",
+        {
+          "token": "identifier",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        "(?<![^ \\t\\r\\n\\]﻿])[a-zA-Z][a-zA-Z0-9\\-]*(?=[ \\t]*(?:=|\\n|\\r\\n|$))",
+        {
+          "token": "keyword",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        "@ident",
+        {
+          "cases": {
+            "@default": {
+              "token": "identifier",
+              "switchTo": "@value"
+            }
+          }
+        }
+      ],
+      [
+        "\\]",
+        {
+          "token": "delimiter.square",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        "\\[",
+        {
+          "token": "delimiter.square",
+          "switchTo": "@root"
+        }
+      ]
+    ],
+    "root": [
+      {
+        "include": "@exprBody"
+      }
+    ],
+    "value": [
+      {
+        "include": "@exprBody"
+      }
+    ]
+  }
+}

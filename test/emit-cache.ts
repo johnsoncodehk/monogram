@@ -40,8 +40,10 @@ export function cachedEmit(grammarFile: string, target: string, opts: object, em
   const tfile = TARGET_FILE[target];
   if (process.env.MONOGRAM_EMIT_CACHE === '0' || !tfile) return emit();
   const g = grammarFile.startsWith('/') ? relative(ROOT, grammarFile) : grammarFile;
-  const key = buildKey('emit', target, JSON.stringify(opts), JSON.stringify(parts), g, hashGraph(g), hashGraph(tfile), hashGraph('src/targets/target.ts'));
+  // The entry's file is not called 'src': test/gate-deps.ts reads a directory's name joined onto a
+  // path as the repository's directory, and would give every user of this cache all of src/.
+  const key = buildKey('emitted', target, JSON.stringify(opts), JSON.stringify(parts), g, hashGraph(g), hashGraph(tfile), hashGraph('src/targets/target.ts'));
   let fresh: string | undefined;
-  const [dir] = buildAll([{ key, build: (out) => writeFileSync(join(out, 'src'), (fresh = emit())) }]);
-  return fresh ?? readFileSync(join(dir!, 'src'), 'utf8');
+  const [dir] = buildAll([{ key, build: (out) => writeFileSync(join(out, 'emitted'), (fresh = emit())) }]);
+  return fresh ?? readFileSync(join(dir!, 'emitted'), 'utf8');
 }

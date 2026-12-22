@@ -14,9 +14,11 @@
 
 ;; Builtin / global / constant identifier names (a position rule below wins).
 ((ident) @variable.builtin
-  (#any-of? @variable.builtin "module" "console" "window" "document" "process" "require" "exports" "global" "globalThis"))
+  (#any-of? @variable.builtin "module" "console" "window" "document" "process" "exports" "global" "globalThis"))
 ((ident) @constant.builtin
   (#any-of? @constant.builtin "undefined"))
+((ident) @function.builtin
+  (#any-of? @function.builtin "require"))
 
 ;; Declaration names (via the `name` field) → @function / @type.
 (expr name: (ident) @type)
@@ -113,7 +115,7 @@
   "undefined" "false" "true" "null"
 ] @constant.builtin
 [
-  "require" "global" "super" "this"
+  "global" "super" "this"
 ] @variable.builtin
 [
   ">>>=" "**=" "<<=" ">>=" "??=" "||=" "&&=" "==="
@@ -129,6 +131,7 @@
 [
   "?." "." ";" "," "?" ":" "@"
 ] @punctuation.delimiter
+"require" @function.builtin
 
 ;; Literals by position (type arguments, conditional, optional).
 (type "<" @punctuation.bracket . (type))

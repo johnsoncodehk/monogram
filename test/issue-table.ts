@@ -22,6 +22,7 @@ import { tests as tsTests } from './issue-cases.ts';
 import { cases as tsxCases } from './tsx-issue-cases.ts';
 import { cases as htmlCases } from './html-issue-cases.ts';
 import { cases as xmlCases } from './xml-issue-cases.ts';
+import { cases as gitconfigCases } from './gitconfig-issue-cases.ts';
 import { cases as yamlCases } from './yaml-issue-cases.ts';
 import { officialPath } from './real-code.ts';
 
@@ -35,7 +36,7 @@ const stub = (sn: string) => parseRawGrammar(JSON.stringify({ scopeName: sn, pat
 // The official grammars VS Code bundles, at the release test/real-code.ts pins (`node test/real-code.ts
 // --fetch`). For YAML that is the MAINTAINED RedCMD/YAML-Syntax-Highlighter (microsoft/vscode#232244).
 const official = {
-  ts: officialPath('TypeScript'), tsx: officialPath('TypeScriptReact'), html: officialPath('html'), js: officialPath('JavaScript'), css: officialPath('css'), yaml: officialPath('yaml'), xml: officialPath('xml'),
+  ts: officialPath('TypeScript'), tsx: officialPath('TypeScriptReact'), html: officialPath('html'), js: officialPath('JavaScript'), css: officialPath('css'), yaml: officialPath('yaml'), xml: officialPath('xml'), gitconfig: officialPath('ini'),
 };
 
 function scopeAtFns(grammar: any, src: string) {
@@ -115,11 +116,12 @@ async function gradeHtml(): Promise<Row[] | null> {
   return htmlCases.map(c => ({ id: c.id, title: c.title, mono: c.want(scopeAtFns(mono, c.src)(c.at, c.nth)), off: c.want(scopeAtFns(off, c.src)(c.at, c.nth)) }));
 }
 
-async function gradeXml(): Promise<Row[] | null> {
-  if (!existsSync(official.xml)) return null;
-  const load = async (path: string) => (await new Registry({ onigLib, loadGrammar: async (sn) => (sn === 'text.xml' ? parseRawGrammar(read(path), 'xml.json') : null) }).loadGrammar('text.xml'))!;
-  const mono = await load('xml.tmLanguage.json'), off = await load(official.xml);
-  return xmlCases.map(c => ({ id: c.id, title: c.title, mono: c.want(scopeAtFns(mono, c.src)(c.at, c.nth)), off: c.want(scopeAtFns(off, c.src)(c.at, c.nth)) }));
+// A language whose two grammars stand alone (XML, git config).
+async function gradeAlone(cases: typeof xmlCases, name: string, scope: string, officialFile: string, officialScope = scope): Promise<Row[] | null> {
+  if (!existsSync(officialFile)) return null;
+  const load = async (path: string, scope: string) => (await new Registry({ onigLib, loadGrammar: async (sn) => (sn === scope ? parseRawGrammar(read(path), `${name}.json`) : null) }).loadGrammar(scope))!;
+  const mono = await load(`${name}.tmLanguage.json`, scope), off = await load(officialFile, officialScope);
+  return cases.map(c => ({ id: c.id, title: c.title, mono: c.want(scopeAtFns(mono, c.src)(c.at, c.nth)), off: c.want(scopeAtFns(off, c.src)(c.at, c.nth)) }));
 }
 
 // ── YAML: cases are {id, title, src, at, want} (predicate-based, like HTML). Monogram's yaml
@@ -151,7 +153,8 @@ const langs: { name: string; key: string; opponent: string; rows: Row[] | null }
   { name: 'TSX', key: 'tsx', opponent: 'microsoft/TypeScript-TmLanguage (TypeScriptReact)', rows: await gradeTsx() },
   { name: 'HTML', key: 'html', opponent: "VS Code's html.tmLanguage", rows: await gradeHtml() },
   { name: 'YAML', key: 'yaml', opponent: 'RedCMD/YAML-Syntax-Highlighter yaml.tmLanguage.json', rows: await gradeYaml() },
-  { name: 'XML', key: 'xml', opponent: "VS Code's xml.tmLanguage (atom/language-xml)", rows: await gradeXml() },
+  { name: 'XML', key: 'xml', opponent: "VS Code's xml.tmLanguage (atom/language-xml)", rows: await gradeAlone(xmlCases, 'xml', 'text.xml', official.xml) },
+  { name: 'Git config', key: 'gitconfig', opponent: "VS Code's ini.tmLanguage (textmate/ini.tmbundle)", rows: await gradeAlone(gitconfigCases, 'gitconfig', 'source.gitconfig', official.gitconfig, 'source.ini') },
 ];
 
 // ── render ──
@@ -160,7 +163,7 @@ const mark = (b: boolean) => b ? '✓' : '·';
 // `#6007/#2096/#520`, a full `owner/repo#NN` slug (`atom/language-yaml#119`,
 // `RedCMD/YAML-Syntax-Highlighter#1`), or a bare short prefix (`tmbundle#38`). The slug, the short
 // prefix (resolved per-language so `tmbundle` → html vs yaml bundle), or the language selects the repo.
-const REPO: Record<string, string> = { ts: 'microsoft/TypeScript-TmLanguage', tsx: 'microsoft/TypeScript-TmLanguage', html: 'textmate/html.tmbundle', yaml: 'RedCMD/YAML-Syntax-Highlighter', xml: 'atom/language-xml' };
+const REPO: Record<string, string> = { ts: 'microsoft/TypeScript-TmLanguage', tsx: 'microsoft/TypeScript-TmLanguage', html: 'textmate/html.tmbundle', yaml: 'RedCMD/YAML-Syntax-Highlighter', xml: 'atom/language-xml', gitconfig: 'textmate/ini.tmbundle' };
 // Short prefixes → repo. `tmbundle` is language-specific (the html vs the yaml bundle), so it's keyed
 // per language; the rest are global. An unknown prefix falls back to the language's REPO.
 const PREFIX: Record<string, string> = { vscode: 'microsoft/vscode' };
@@ -168,6 +171,7 @@ const PREFIX_BY_LANG: Record<string, Record<string, string>> = {
   html: { tmbundle: 'textmate/html.tmbundle' },
   yaml: { tmbundle: 'textmate/yaml.tmbundle', atom: 'atom/language-yaml' },
   xml: { atom: 'atom/language-xml' },
+  gitconfig: { tmbundle: 'textmate/ini.tmbundle' },
 };
 // Match either a full `owner/repo` slug (contains a `/`, allows mixed case) OR a bare short prefix
 // (lowercase letters) OR nothing, immediately before `#NN`.

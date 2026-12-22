@@ -135,6 +135,37 @@ export function tokenPatternQuoteDelimAndEscape(token: Pick<TokenDecl, 'pattern'
   return escape ? { delim, escape } : null;
 }
 
+/** A token that opens with a literal and runs to the end of its line, or past it where an escape takes the line break
+ *  (git config's `= value`): `open star(plain | escape | quoted run)`. `stops`: what ends it before the line does (a
+ *  comment's opener); `quotes`: the runs in which a stop is text. Null for every other shape. */
+export interface LineRun { open: string; stops: string[]; escape: string; quotes: { delim: string; escape: string }[] }
+export function tokenPatternLineRun(token: Pick<TokenDecl, 'pattern'>): LineRun | null {
+  const [head, body] = seqParts(token.pattern);
+  const open = head === undefined ? null : exactLiteralText(head);
+  if (!open || body === undefined || typeof body === 'string' || body.type !== 'repeat' || body.max !== undefined) return null;
+  if (typeof body.body === 'string' || body.body.type !== 'alt') return null;
+  let excluded: string[] | null = null, escape: string | null = null;
+  const quotes: LineRun['quotes'] = [];
+  for (const alt of body.body.items) {
+    const parts = seqParts(alt);
+    if (typeof alt !== 'string' && alt.type === 'charClass') {
+      if (!alt.negate || excluded) return null;
+      excluded = [];
+      for (const item of alt.items) { if (item.type !== 'char') return null; excluded.push(item.value); }
+    } else if (exactLiteralText(parts[0]!) === '\\') {
+      if (!containsLiteral(alt, '\n')) return null;
+      escape = tokenPatternToRegex(alt);
+    } else {
+      const quote = tokenPatternQuoteDelimAndEscape({ pattern: alt });
+      if (quote) quotes.push(quote);
+      else if (parts.length !== 2 || !isZeroWidth(parts[1]!)) return null;   // a lone character read with a guard (`\r` that ends no line)
+    }
+  }
+  if (!excluded?.includes('\n') || !escape) return null;
+  const own = new Set(['\n', '\r', '\\', ...quotes.map(q => q.delim)]);
+  return { open, stops: excluded.filter(c => !own.has(c)), escape, quotes };
+}
+
 export function tokenPatternLeadingSource(token: Pick<TokenDecl, 'pattern'>): string | null {
   const parts = seqParts(token.pattern);
   return parts[0] ? tokenPatternToRegex(parts[0]) : null;

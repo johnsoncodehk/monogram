@@ -798,10 +798,6 @@
               "token": "variable",
               "switchTo": "@value"
             },
-            "require": {
-              "token": "variable",
-              "switchTo": "@value"
-            },
             "exports": {
               "token": "variable",
               "switchTo": "@value"
@@ -1646,7 +1642,6 @@
             "document": "variable",
             "process": "variable",
             "module": "variable",
-            "require": "variable",
             "exports": "variable",
             "global": "variable",
             "globalThis": "variable",

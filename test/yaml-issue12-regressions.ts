@@ -108,6 +108,24 @@ export const cases: Issue12Case[] = [
   { id: '#16', title: 'DBG4 (spec 7.10): a plain scalar `::vector` is a string, not a mapping',
     src: '- ::vector\n', at: '::vector', col: 0,
     should: (s) => isString(s) && !isPunct(s), why: 'CST: one `scalar` token `::vector` — a `:` not followed by a space is plain-scalar content, not a mapping indicator. Current Monogram scopes it CORRECTLY (string.unquoted); kept as a regression lock' },
+
+  // A block scalar in a sequence entry ends at the entry's next key, whatever that key's value is
+  // (kube-prometheus' `- expr: |` … `  record: …` was block-scalar text to the end of the file).
+  { id: 'E1', title: 'the key after a block scalar in a sequence entry is a key',
+    src: 'rules:\n- expr: |\n    sum(a)\n  record: b:c\n', at: 'record', col: 3,
+    should: (s) => /entity\.name\.tag/.test(s), why: 'the body of the scalar is indented deeper than the entry\'s keys' },
+  { id: 'E2', title: 'its value is a value',
+    src: 'rules:\n- expr: |\n    sum(a)\n  record: b:c\n', at: 'b:c', col: 0,
+    should: (s) => /string\.unquoted\.yaml/.test(s), why: 'a plain scalar' },
+  { id: 'E3', title: 'the same in a compact nest, where the outer entry goes on',
+    src: '- - expr: |\n      sum(a)\n    size: 12\n    list: [a]\n', at: '12', col: 0,
+    should: (s) => /constant\.numeric/.test(s), why: 'the entry\'s next key and its value, two levels deep' },
+  { id: 'E4', title: 'a flow sequence after a block scalar in a compact nest',
+    src: '- - expr: |\n      sum(a)\n    size: 12\n    list: [a]\n', at: '[a]', col: 0,
+    should: (s) => /punctuation\.definition\.sequence/.test(s), why: 'a flow sequence, not a `[` on its own' },
+  { id: 'E5', title: 'a blank line and a dedented comment do not reopen the scalar',
+    src: '- a: |\n    x\n\n  # note\n  b: c\n', at: 'b: c', col: 0,
+    should: (s) => /entity\.name\.tag/.test(s), why: 'the entry\'s next key' },
 ];
 
 // ── runner ────────────────────────────────────────────────────────────────────

@@ -47,7 +47,7 @@ import { tokenPatternToRegex, tokenPatternIsNever, tokenPatternLiteralText } fro
 import { markupOf } from '../src/grammar/markup-view.ts';
 import { collectLiterals, isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 import type { RuleExpr, TokenPattern, Grammar } from '../src/grammar/types.ts';
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmLanguage, generateTmRules } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { generateInputs } from './grammar-gen.ts';
 import { buildRoleMap, leafRoles, spanBuckets, GEN_OPTS, type TmTok, type Bucket } from './generative-detect.ts';
@@ -233,6 +233,62 @@ export function checkReachability(g: Grammar, tm: TmGrammarJson): ReachResult {
   // absent structural source (inert in a shared map); flag only if it is NOT an export surface.
   for (const k of reached) if (!repo[k] && !exports.includes(k)) danglingWithSource.push(k);
   return { repoKeys: allKeys.length, reached: [...reached].filter(k => repo[k]).length, dead, danglingWithSource };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  JOINED RULES — the emitted grammar holds the rules it was made from
+//
+//  The emitted grammar has rules that always stand together as one (src/editor/join-match-rules.ts); the token and literal
+//  checks below read the rules by themselves (generateTmRules). This ties the two: every list of the emitted grammar, each
+//  joined rule taken apart at its top-level `|` and each include written out, holds the same rules in the same order.
+// ════════════════════════════════════════════════════════════════════════════
+type Node = Record<string, any>;
+// One match rule as the rules it joins: `(a)|(b)` without a name of its own is `a`, then `b`, with the scopes and captures of each.
+function takenApart(rule: Node): Node[] {
+  const { captures = {}, ...rest } = rule, re = rule.match as string;
+  const name = [rule.name, captures[0]?.name].filter(Boolean).join(' ') || undefined, inner = Object.fromEntries(Object.entries(captures).filter(([n]) => n !== '0'));
+  if (name === undefined && !captures[0]) {
+    const parts: { from: number; to: number; groups: number }[] = [];
+    let depth = 0, from = 0, groups = 0, whole = true;
+    for (let i = 0; i <= re.length; i++) {
+      const c = re[i];
+      if (c === '\\') { i++; if (depth === 0) whole = false; continue; }
+      if (c === '[') { for (let d = 1; d && ++i < re.length; ) { if (re[i] === '\\') i++; else if (re[i] === '[') d++; else if (re[i] === ']') d--; } if (depth === 0) whole = false; continue; }
+      if (c === '(') { if (re[i + 1] !== '?') groups++; else if (depth === 0) whole = false; if (depth === 0 && i !== from) whole = false; depth++; continue; }
+      if (c === ')') { depth--; continue; }
+      if (depth === 0 && (c === '|' || i === re.length)) { parts.push({ from, to: i, groups }); from = i + 1; groups = 0; } else if (depth === 0) whole = false;
+    }
+    if (whole && parts.length > 1) {
+      let at = 0;
+      return parts.flatMap(({ from, to, groups }) => {
+        const own = ++at, caps = Object.fromEntries(Object.entries(inner).filter(([n]) => +n > own && +n < own + groups).map(([n, c]) => [+n - own, c]));
+        at += groups - 1;
+        return takenApart({ match: re.slice(from + 1, to - 1), captures: { ...caps, ...(inner[own] ? { 0: inner[own] } : {}) } });
+      });
+    }
+  }
+  return [{ ...rest, name, captures: { ...inner, ...(captures[0]?.patterns ? { 0: { patterns: captures[0].patterns } } : {}) } }];
+}
+/** Where the two grammars differ once joined rules are taken apart and includes written out; undefined: nowhere. */
+export function joinedDiffers(emitted: TmGrammarJson, rules: TmGrammarJson): string | undefined {
+  const listOf = (tm: TmGrammarJson, list: Node[], open: string[] = []): Node[] => list.flatMap(item => {
+    const key = typeof item.include === 'string' && item.include.startsWith('#') ? item.include.slice(1) : undefined, rule = (key === undefined ? item : (tm.repository as Record<string, Node>)[key]);
+    if (key !== undefined && open.includes(key)) return [];
+    if (rule?.match !== undefined) return takenApart(rule);
+    return rule?.patterns && rule.begin === undefined ? listOf(tm, rule.patterns, key === undefined ? open : [...open, key]) : [rule ?? item];
+  });
+  const seen = new Map<unknown, Set<unknown>>();
+  const differs = (a: any, b: any, at: string): string | undefined => {
+    if (a === undefined || b === undefined || typeof a !== 'object') return JSON.stringify(a) === JSON.stringify(b) ? undefined : `${at}: ${JSON.stringify(a)?.slice(0, 120)} against ${JSON.stringify(b)?.slice(0, 120)}`;
+    if (seen.get(a)?.has(b)) return undefined;
+    seen.set(a, (seen.get(a) ?? new Set()).add(b));
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const d = k === 'patterns' && a.patterns && b.patterns ? differs({ ...listOf(emitted, a.patterns) }, { ...listOf(rules, b.patterns) }, at) : differs(a[k], b[k], `${at}/${k}`);
+      if (d !== undefined) return d;
+    }
+    return undefined;
+  };
+  return differs({ patterns: emitted.patterns }, { patterns: rules.patterns }, '') ?? Object.keys(emitted.repository ?? {}).filter(k => (rules.repository ?? {})[k]).map(k => differs({ patterns: [{ include: `#${k}` }] }, { patterns: [{ include: `#${k}` }] }, k)).find(d => d !== undefined);
 }
 
 // ── Token emitter completeness: every non-skip token has a discharging emission path ──
@@ -561,7 +617,7 @@ function checkShapeRobustness(): void {
   // emitted regex — `keyObs(k)` is the common case, an explicit `observable` the rest.
   const keyObs = (key: string) => (tm: any) => !!tm.repository[key];
   const emits = (observable: (tm: any) => boolean, build: () => Record<string, any>): boolean => {
-    try { return !!observable(generateTmLanguage(defineGrammar(build() as any) as any) as any); }
+    try { return !!observable(generateTmRules(defineGrammar(build() as any) as any) as any); }
     catch { return false; }
   };
   // each construct, in several EQUIVALENT factorings; the obligation must discharge in all.
@@ -774,6 +830,7 @@ const GRAMMARS: GrammarCfg[] = [
     tmExtra: { 'source.js': 'javascript.tmLanguage.json', 'source.css': 'html.tmLanguage.json' } },
   { name: 'yaml', module: '../yaml.ts', scopeName: 'source.yaml', tm: 'yaml.tmLanguage.json' },
   { name: 'xml', module: '../xml.ts', scopeName: 'text.xml', tm: 'xml.tmLanguage.json' },
+  { name: 'gitconfig', module: '../gitconfig.ts', scopeName: 'source.gitconfig', tm: 'gitconfig.tmLanguage.json' },
 ];
 
 // ── the fixed-denominator obligation census per grammar (the ledger row) ──
@@ -856,10 +913,12 @@ async function main(): Promise<void> {
     const r = checkReachability(g, tmJson);
     check(`reachability(${cfg.name}): no dead repository keys`, r.dead.length === 0, r.dead.join(', '));
     check(`reachability(${cfg.name}): no dangling self-#refs with present source`, r.danglingWithSource.length === 0, r.danglingWithSource.join(', '));
-    const tc = tokenCensus(g, tmJson);
+    const rules = generateTmRules(g) as TmGrammarJson, differs = joinedDiffers(tmJson, JSON.parse(JSON.stringify(rules)));
+    check(`joined(${cfg.name}): the emitted grammar, its joined rules taken apart, holds the rules it was made from`, differs === undefined, differs ?? '');
+    const tc = tokenCensus(g, rules);
     check(`token-completeness(${cfg.name}): every non-skip token has a discharge path`, tc.orphans.length === 0, `orphans: ${tc.orphans.join(' ')}`);
     check(`token-completeness(${cfg.name}): no flat token is neutered to the bare root scope`, tc.neutered.length === 0, `neutered: ${tc.neutered.join(' ')}`);
-    const ld = literalDischarge(g, tmJson);
+    const ld = literalDischarge(g, rules);
     check(`literal-completeness(${cfg.name}): every keyword literal/operator is in a reachable keyword-scoped pattern`, ld.gaps.length === 0, `undischarged: ${ld.gaps.join(' ')}`);
     const tm = await loadTmFromFiles(cfg.scopeName, { [cfg.scopeName]: cfg.tm, ...(cfg.tmExtra ?? {}) });
     let cov: CoverageResult = { den: 0, painted: 0, uncovered: [] };

@@ -8,7 +8,8 @@ export type Stream = [string, number, number, number][] | { error: string };
 
 const DIR = new URL('./golden/lexer/', import.meta.url);
 const byName = new Map<string, Golden[]>();
-for (const f of readdirSync(DIR).filter((f) => f.endsWith('.json'))) {
+// a regex, not endsWith of a string: test/gate-deps.ts reads a bare suffix as every root file that has it
+for (const f of readdirSync(DIR).filter((f) => /\.json$/.test(f))) {
   const g = JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Golden;
   const k = g.spec.name ?? '';
   byName.set(k, [...(byName.get(k) ?? []), g]);

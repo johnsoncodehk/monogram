@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { createParser, type CstNode } from '../src/interpreter/interpreter.ts';
 import { generateInputs } from './grammar-gen.ts';
 
-const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'xml'];
+const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'xml', 'gitconfig'];
 
 let nodes = 0;
 let misses = 0;
