@@ -64,6 +64,9 @@
       "include": "#new-expr"
     },
     {
+      "include": "#arrow-function-params-below"
+    },
+    {
       "include": "#arrow-function-params"
     },
     {
@@ -449,7 +452,7 @@
       "match": "[<>]",
       "name": "keyword.operator.relational.tsx"
     },
-    "hole-brackets": {
+    "nested-brackets-curly": {
       "begin": "\\{",
       "beginCaptures": {
         "0": {
@@ -464,7 +467,7 @@
       },
       "patterns": [
         {
-          "include": "#hole-brackets"
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -500,7 +503,7 @@
       },
       "patterns": [
         {
-          "include": "#hole-brackets"
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -1546,7 +1549,7 @@
           "name": "meta.embedded.expression.tsx",
           "patterns": [
             {
-              "include": "#hole-brackets"
+              "include": "#nested-brackets-curly"
             },
             {
               "include": "$self"
@@ -1640,6 +1643,17 @@
         }
       ]
     },
+    "type-predicate": {
+      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s+(is)\\b",
+      "captures": {
+        "1": {
+          "name": "variable.parameter.tsx"
+        },
+        "2": {
+          "name": "keyword.operator.expression.tsx"
+        }
+      }
+    },
     "type-conditional": {
       "begin": "(?<![_$[:alnum:]])(?:(?<=\\.\\.\\.)|(?<!\\.))(extends)\\s+",
       "beginCaptures": {
@@ -1670,6 +1684,230 @@
         },
         {
           "include": "#type"
+        }
+      ]
+    },
+    "param-bind-type-annotation": {
+      "name": "meta.type.annotation.parameter.tsx",
+      "begin": "(?<=[}\\]])\\s*(\\??)\\s*(:)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.optional.tsx"
+        },
+        "2": {
+          "name": "keyword.operator.type.annotation.tsx"
+        }
+      },
+      "end": "(?=[,)]|=(?!>))",
+      "patterns": [
+        {
+          "include": "#type"
+        }
+      ]
+    },
+    "nested-brackets-round": {
+      "begin": "\\(",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.tsx"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "nested-brackets-square": {
+      "begin": "\\[",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.square.tsx"
+        }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.square.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "bind-default": {
+      "begin": "(=)(?!>)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.assignment.tsx"
+        }
+      },
+      "end": "(?=[,}\\])])",
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-prop": {
+      "patterns": [
+        {
+          "include": "#operator-rest-elcx"
+        },
+        {
+          "include": "#object-property-dwlc"
+        },
+        {
+          "include": "#punctuation-destructuring-ffam"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:[,}\\]]|=(?!>)|$|#!|/\\*\\*|///|//|/\\*))",
+          "name": "variable.parameter.tsx"
+        },
+        {
+          "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-elem": {
+      "patterns": [
+        {
+          "include": "#operator-rest-elcx"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*(?:[,}\\]]|=(?!>)|$|#!|/\\*\\*|///|//|/\\*))",
+          "name": "variable.parameter.tsx"
+        },
+        {
+          "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "param-bind-object": {
+      "begin": "(?:^|(?<=[\\[{:]|[,(]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\breadonly\\s|\\boverride\\s|\\babstract\\s|\\baccessor\\s|\\basync\\s|\\bdeclare\\s|\\bstatic\\s|\\.\\.\\.))\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.binding-pattern.object.tsx"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.binding-pattern.object.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#param-bind-prop"
+        }
+      ]
+    },
+    "param-bind-array": {
+      "begin": "(?:^|(?<=[\\[{:]|[,(]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\breadonly\\s|\\boverride\\s|\\babstract\\s|\\baccessor\\s|\\basync\\s|\\bdeclare\\s|\\bstatic\\s|\\.\\.\\.))\\s*(\\[)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.binding-pattern.array.tsx"
+        }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.binding-pattern.array.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#param-bind-elem"
+        }
+      ]
+    },
+    "parameter-list": {
+      "patterns": [
+        {
+          "include": "#parameter-type-annotation"
+        },
+        {
+          "include": "#param-bind-type-annotation"
+        },
+        {
+          "include": "#parameter-name"
+        },
+        {
+          "include": "#bind-default"
+        },
+        {
+          "include": "#param-bind-object"
+        },
+        {
+          "include": "#param-bind-array"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
@@ -1722,6 +1960,9 @@
           "include": "#method-signature"
         },
         {
+          "include": "#index-signature-param"
+        },
+        {
           "include": "#member-type-annotation"
         },
         {
@@ -1729,36 +1970,6 @@
         },
         {
           "include": "$self"
-        }
-      ]
-    },
-    "nested-parens": {
-      "begin": "\\(",
-      "end": "\\)",
-      "patterns": [
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
-    "param-bind-type-annotation": {
-      "name": "meta.type.annotation.parameter.tsx",
-      "begin": "(?<=[}\\]])\\s*(\\??)\\s*(:)",
-      "beginCaptures": {
-        "1": {
-          "name": "keyword.operator.optional.tsx"
-        },
-        "2": {
-          "name": "keyword.operator.type.annotation.tsx"
-        }
-      },
-      "end": "(?=[,)]|=(?!>))",
-      "patterns": [
-        {
-          "include": "#type"
         }
       ]
     },
@@ -1796,19 +2007,7 @@
       },
       "patterns": [
         {
-          "include": "#parameter-type-annotation"
-        },
-        {
-          "include": "#param-bind-type-annotation"
-        },
-        {
-          "include": "#parameter-name"
-        },
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
+          "include": "#parameter-list"
         }
       ]
     },
@@ -2074,7 +2273,7 @@
     },
     "method-signature": {
       "name": "meta.method.tsx",
-      "begin": "\\b((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
+      "begin": "(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
       "beginCaptures": {
         "1": {
           "name": "entity.name.function.tsx"
@@ -2129,6 +2328,24 @@
         }
       ]
     },
+    "index-signature-param": {
+      "name": "meta.type.annotation.parameter.tsx",
+      "begin": "(?<=\\[)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*:)",
+      "beginCaptures": {
+        "1": {
+          "name": "variable.parameter.tsx"
+        },
+        "2": {
+          "name": "keyword.operator.type.annotation.tsx"
+        }
+      },
+      "end": "(?=\\])",
+      "patterns": [
+        {
+          "include": "#type"
+        }
+      ]
+    },
     "member-initializer-object": {
       "begin": "(?<![=!<>+\\-*/%&|^~])(=)(?![=>])(?=\\s*\\{)",
       "beginCaptures": {
@@ -2154,28 +2371,16 @@
         }
       }
     },
-    "bind-default": {
-      "begin": "(=)",
-      "beginCaptures": {
-        "1": {
-          "name": "keyword.operator.assignment.tsx"
-        }
-      },
-      "end": "(?=[,}\\])])",
-      "patterns": [
-        {
-          "include": "$self"
-        }
-      ]
-    },
     "const-bind-prop": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.tsx"
+          "include": "#operator-rest-elcx"
         },
         {
           "include": "#object-property-dwlc"
+        },
+        {
+          "include": "#punctuation-destructuring-ffam"
         },
         {
           "include": "#bind-default"
@@ -2192,14 +2397,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "const-bind-elem": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.tsx"
+          "include": "#operator-rest-elcx"
         },
         {
           "include": "#bind-default"
@@ -2216,13 +2423,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "const-bind-object": {
-      "begin": "\\{",
+      "begin": "(\\{)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.object.tsx"
         }
       },
@@ -2239,9 +2449,9 @@
       ]
     },
     "const-bind-array": {
-      "begin": "\\[",
+      "begin": "(\\[)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.array.tsx"
         }
       },
@@ -2260,11 +2470,13 @@
     "mut-bind-prop": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.tsx"
+          "include": "#operator-rest-elcx"
         },
         {
           "include": "#object-property-dwlc"
+        },
+        {
+          "include": "#punctuation-destructuring-ffam"
         },
         {
           "include": "#bind-default"
@@ -2281,14 +2493,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "mut-bind-elem": {
       "patterns": [
         {
-          "match": "(\\.\\.\\.)",
-          "name": "keyword.operator.rest.tsx"
+          "include": "#operator-rest-elcx"
         },
         {
           "include": "#bind-default"
@@ -2305,13 +2519,16 @@
         },
         {
           "include": "#punctuation-comma"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "mut-bind-object": {
-      "begin": "\\{",
+      "begin": "(\\{)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.object.tsx"
         }
       },
@@ -2328,9 +2545,9 @@
       ]
     },
     "mut-bind-array": {
-      "begin": "\\[",
+      "begin": "(\\[)",
       "beginCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.binding-pattern.array.tsx"
         }
       },
@@ -2682,7 +2899,7 @@
       ]
     },
     "arrow-parameter": {
-      "match": "\\b((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>)",
+      "match": "(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s*(?==>)",
       "captures": {
         "1": {
           "name": "variable.parameter.tsx"
@@ -2691,9 +2908,11 @@
     },
     "arrow-function-params": {
       "name": "meta.parameters.arrow.tsx",
-      "begin": "(\\()(?=[^()]*\\)\\s*(?::\\s*[^=>{]*)?\\s*=>)",
       "beginCaptures": {
         "1": {
+          "name": "punctuation.definition.parameters.begin.tsx"
+        },
+        "2": {
           "name": "punctuation.definition.parameters.begin.tsx"
         }
       },
@@ -2705,13 +2924,54 @@
       },
       "patterns": [
         {
-          "include": "#operator-spread-list-bdcf"
+          "include": "#parameter-list"
+        }
+      ],
+      "begin": "(\\()(?=(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>|\\s*(?:(?:\\.\\.\\.\\s*)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\??|\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*:)|(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)"
+    },
+    "arrow-function-params-below": {
+      "begin": "(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*$)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.bracket.round.tsx"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.round.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))",
+          "end": "(?=\\))",
+          "name": "meta.parameters.arrow.tsx",
+          "patterns": [
+            {
+              "include": "#parameter-list"
+            }
+          ]
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
     "arrow-function-params-generic": {
       "name": "meta.parameters.arrow.tsx",
-      "begin": "(\\()",
       "beginCaptures": {
         "1": {
           "name": "punctuation.definition.parameters.begin.tsx"
@@ -2725,9 +2985,10 @@
       },
       "patterns": [
         {
-          "include": "#operator-spread-list-bdcf"
+          "include": "#parameter-list"
         }
-      ]
+      ],
+      "begin": "(\\()"
     },
     "ternary-expression": {
       "name": "meta.ternary-expression.tsx",
@@ -3259,6 +3520,9 @@
           "include": "#new-expr"
         },
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -3470,6 +3734,9 @@
           "include": "#type-paren"
         },
         {
+          "include": "#type-predicate"
+        },
+        {
           "include": "#hexnumber"
         },
         {
@@ -3664,13 +3931,16 @@
       ]
     },
     "parameter-name": {
-      "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,)=])",
+      "match": "(?:^|(?<=[,(]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\breadonly\\s|\\boverride\\s|\\babstract\\s|\\baccessor\\s|\\basync\\s|\\bdeclare\\s|\\bstatic\\s))\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\??)(?=\\s*(?:[,)=]|$|#!|/\\*\\*|///|//|/\\*))",
       "captures": {
         "1": {
           "name": "keyword.operator.spread.tsx"
         },
         "2": {
           "name": "variable.parameter.tsx"
+        },
+        "3": {
+          "name": "keyword.operator.optional.tsx"
         }
       }
     },
@@ -3926,6 +4196,23 @@
         }
       ]
     },
+    "punctuation-destructuring-ffam": {
+      "begin": "(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)",
+      "end": ":",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.destructuring.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "type-parameters-list-qbur": {
       "patterns": [
         {
@@ -3945,32 +4232,16 @@
         }
       ]
     },
-    "operator-spread-list-bdcf": {
-      "patterns": [
-        {
-          "include": "#parameter-type-annotation"
+    "object-property-dwlc": {
+      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
+      "captures": {
+        "1": {
+          "name": "variable.object.property.tsx"
         },
-        {
-          "include": "#param-bind-type-annotation"
-        },
-        {
-          "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,:)?=])",
-          "captures": {
-            "1": {
-              "name": "keyword.operator.spread.tsx"
-            },
-            "2": {
-              "name": "variable.parameter.tsx"
-            }
-          }
-        },
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
+        "3": {
+          "name": "punctuation.destructuring.tsx"
         }
-      ]
+      }
     },
     "shebang-list-xnsw": {
       "patterns": [
@@ -3993,17 +4264,6 @@
           "include": "#jsx-element"
         }
       ]
-    },
-    "object-property-dwlc": {
-      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
-      "captures": {
-        "1": {
-          "name": "variable.object.property.tsx"
-        },
-        "3": {
-          "name": "punctuation.destructuring.tsx"
-        }
-      }
     },
     "type-object-jhvy": {
       "begin": "(?<=[:|&])(?=\\s*\\{)",
@@ -4028,6 +4288,10 @@
           "name": "support.class.component.tsx"
         }
       ]
+    },
+    "operator-rest-elcx": {
+      "match": "(\\.\\.\\.)",
+      "name": "keyword.operator.rest.tsx"
     }
   }
 }

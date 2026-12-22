@@ -49,6 +49,10 @@ for (const scope of Object.keys(grammarFiles)) {
 interface Check { line: number; text: string; scope: string; absent?: boolean; }
 interface Case { label: string; scope: string; lines: string[]; checks: Check[]; }
 
+/** Rows that a name is a parameter (`<line> <text>`) or is none (`!<line> <text>`). */
+const params = (scope: string, lines: string[], names: string[]): Case[] => [{ label: `${scope}: parameters of ${JSON.stringify(lines[0])}`, scope, lines,
+  checks: names.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: 'variable.parameter', absent: not === '!' }; }) }];
+
 const cases: Case[] = [
   // ── #2: a regex after a PREFIX `!` (`= !/re/`, `return !/re/`, `&& !/re/`, `! /re/`).
   // PR #13 emitted `s*` instead of `\s*` (a lone `\s` in a JS template literal collapses to
@@ -209,6 +213,35 @@ const cases: Case[] = [
   { label: 'html: in a value `&ampx` / `&copy=` are text, `&amp,` a reference', scope: 'text.html.basic', lines: ['<a title="&ampx &copy=1 &amp,">'],
     checks: [{ line: 0, text: '&ampx &copy=1 ', scope: 'constant.character.entity', absent: true },
              { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
+
+  // ── Parameters: at the level of a parameter list every name is a parameter, also inside a binding
+  // pattern, on any line, before a comment, after a modifier; and the list of an arrow function is
+  // found where it opens although its `=>` is lines below.
+  ...params('source.ts', ['const makeIssue = (params: {', '  data: any;', '}): Issue => params;'], ['0 params', '!1 data']),
+  ...params('source.ts', ['function F({ className, key: value = g(a, b), ...rest }: P, [q, { r }] = [1, z]) {}'], ['0 className', '0 value', '0 rest', '0 q', '0 r', '!0 key', '!0 a', '!0 b', '!0 z']),
+  ...(['source.ts', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...params(scope, ['function F({', '  className, // the class', '  id,', '}) {}'], ['1 className', '2 id', '!1 // the class']),
+    ...params(scope, ['const Card = styled(MuiCard)(({ theme }) => ({', '  color: theme.x,', '}));'], ['0 theme', '!1 color', '!1 theme']),
+    ...params(scope, ['foo(({', '  enabled,', '  other = 1,', '}) => enabled);'], ['1 enabled', '2 other', '!3 enabled']),
+    ...params(scope, ['class A {', '  constructor( a, knots3 /* arrays */, cp ) {}', '}'], ['1 a', '1 knots3', '1 cp']),
+    ...params(scope, ['z.f(async (a = g(1), b) => a);'], ['0 a', '0 b']),
+    ...params(scope, ['w = f((', '  x,', '  y', ') => 1);'], ['1 x', '2 y']),
+    // ... and nowhere else: an object literal in brackets, an expression in brackets, arguments.
+    ...params(scope, ['x = a.map(b => ({', '  k: v,', '}));', 'return ({', '  k: w,', '});'], ['0 b', '!1 v', '!4 w']),
+    ...params(scope, ['z = (', '  a', '    ? b', '    : c', ');', 'foo(', '  d,', '  e,', ');'], ['!1 a', '!2 b', '!3 c', '!6 d', '!7 e']),
+    ...params(scope, ['x = (', '  f({', '    k: v,', '  }, u)', ');'], ['!2 v', '!3 u']),
+  ]),
+  ...params('source.ts', ['const onX = (', '  scope: T,', '  { a, b }: U,', '  c,', ') => a;'], ['1 scope', '2 a', '2 b', '3 c']),
+  ...params('source.ts', ['class A {', '  constructor(public name_ = "x", private readonly b: T) {}', '  $handle(a: number): void { f(b); }', '}'], ['1 name_', '1 b', '2 a']),
+  // a field's call the member patterns read as a method: its arrow body is code, not a pattern
+  ...params('source.ts', ['class A {', '  private readonly s = derived(this, (reader) => {', '    const model = a.read(b);', '  });', '}'], ['1 reader', '!2 const', '!2 model', '!2 b']),
+  // `= ({` begins an object too: the words of its code are no names
+  ...params('source.js', ['x = ({', '  async foo() { return g(1); },', '  bar: function () { var y = 1; }', '});'], ['!1 async', '!1 return', '!2 function', '!2 var']),
+  ...params('source.ts', ['s.replace(re, function (full, sub?, dollar?) {});'], ['0 full', '0 sub', '0 dollar']),
+  ...params('source.ts', ['interface A {', '  [key: string]: T;', '  "k"(data: U): V;', '}'], ['1 key', '!1 string', '!1 T', '2 data']),
+  ...params('source.ts', ['function isT(x: unknown, y: U): x is T {}', 'const f = (z: unknown): z is T => true;', 'let is = 1, u: is;'], ['0 x', '1 z', '!0 T', '!2 is', '!2 u']),
+  ...params('source.tsx', ['x = React.memo(', '  ({', '    enabled,', '  }: P) => enabled);'], ['2 enabled']),
+  ...params('source.tsx', ['x = (', '  <a b={c}>', '    text, more', '  </a>', ');'], ['!1 c', '!2     text, more']),
 
   // ── A region that opens never swallows the code after it. A regular expression literal contains no line break (its
   // token says so), so its region opens only where the whole literal stands on the line: `const a = /ab` being typed, or

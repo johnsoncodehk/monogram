@@ -273,10 +273,10 @@ export const tests: TestCase[] = [
     checks: [
       { text: 'function', scope: 'storage.type.function' },
       { text: 'f', scope: 'entity.name.function' },
-      { text: '{', scope: 'punctuation.bracket.curly' },
-      { text: 'a', scope: 'variable.other' },
-      { text: 'b', scope: 'variable.other' },
-      { text: '}', scope: 'punctuation.bracket.curly' },
+      { text: '{', scope: 'punctuation.definition.binding-pattern.object' },
+      { text: 'a', scope: 'variable.parameter' },
+      { text: 'b', scope: 'variable.parameter' },
+      { text: '}', scope: 'punctuation.definition.binding-pattern.object' },
     ],
   },
   {
@@ -284,10 +284,10 @@ export const tests: TestCase[] = [
     input: 'function f([a, b]: number[]) {}',
     checks: [
       { text: 'f', scope: 'entity.name.function' },
-      { text: '[', scope: 'punctuation.bracket.square' },
-      { text: 'a', scope: 'variable.other' },
-      { text: 'b', scope: 'variable.other' },
-      { text: ']', scope: 'punctuation.bracket.square' },
+      { text: '[', scope: 'punctuation.definition.binding-pattern.array' },
+      { text: 'a', scope: 'variable.parameter' },
+      { text: 'b', scope: 'variable.parameter' },
+      { text: ']', scope: 'punctuation.definition.binding-pattern.array' },
     ],
   },
   {
@@ -367,8 +367,8 @@ export const tests: TestCase[] = [
     input: 'const fn = ({ x, y }: Point) => x + y;',
     checks: [
       { text: 'fn', scope: 'variable.other' },
-      { text: 'x', scope: 'variable.other' },
-      { text: 'y', scope: 'variable.other' },
+      { text: 'x', scope: 'variable.parameter' },
+      { text: 'y', scope: 'variable.parameter' },
     ],
   },
 
@@ -1159,7 +1159,7 @@ export const multiLineTests: MultiLineTest[] = [
     ],
     checks: [
       { line: 0, text: 'const', scope: 'storage.type' },
-      { line: 2, text: 'data', scope: 'variable.other' },
+      { line: 2, text: 'data', scope: 'variable.parameter' },
       { line: 2, text: 'string', scope: 'support.type.primitive' },
       { line: 3, text: '=>', scope: 'storage.type.function.arrow' },
     ],

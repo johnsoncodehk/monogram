@@ -3024,6 +3024,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // keyword ONLY in operator position — followed by whitespace then an operand.
   const contextualOps = facts.contextualOperatorKeywords;
   const operandStart = buildOperandStartClass(grammar, identToken);
+  // Where a name begins: `\\b` is no start for one whose first character is no word character (`$x`).
+  const nameStart = `(?<![\\w${identExtraClass(identToken)}])`;
   // Keyword iff followed by whitespace + an operand, OR at end of line (the
   // operand continues on the next line — a cast/operator split across lines,
   // e.g. `x as\n  Foo`). `const as = 1` / `as()` / `as.x` still fall through
@@ -3111,28 +3113,31 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // they get no flat token match in Section 2: the element patterns scope them.
   const regionOwnedTokens = view?.ownTokens ?? new Set<string>();
   const elementTriggerKeys = new Map<string, number>();
-  // A code hole (a template literal's interpolation, an element region's hole) ends at its closer
-  // at bracket depth 0: an object literal or block inside it (`${f({ a: 1 })}`, `${xs.map(x => {
-  // … })}`) must not end it at its own `}`. The bracket pair whose close is the hole's closer (a
-  // `punctuation.bracket.*` scope naming exactly two literals, the pairs Monarch's `brackets`
-  // read; else the bracket the rules write with that closer) becomes a region nested in itself,
-  // listed before `$self`; no pair, no region.
-  const holeBraceKeys = new Map<string, string>();
-  const holeBraces = (close: string): { include: string }[] => {
-    let key = holeBraceKeys.get(close);
+  // A region that ends at a closing bracket (a template literal's interpolation, an element region's
+  // hole, a parameter's default value) ends at bracket depth 0: a bracket inside it (`${f({ a: 1 })}`,
+  // `x = f(a, b)`) must not end it at its own closer. The bracket pair of a closer (a
+  // `punctuation.bracket.*` scope naming exactly two literals, the pairs Monarch's `brackets` read; else
+  // the bracket the rules write with that closer) becomes a region nested in itself, listed before
+  // `$self`; no pair, no region.
+  const nestedBracketKeys = new Map<string, string>();
+  const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params' }] : [];
+  const nestedBracket = (close: string): { include: string }[] => {
+    let key = nestedBracketKeys.get(close);
     if (!key) {
       const pair = [...byScopeLiterals(scopeOverrides)].find(([sc, lits]) => sc.startsWith('punctuation.bracket.') && lits.length === 2 && lits[1] === close);
-      const open = pair ? pair[1][0] : ({ ')': '(', ']': '[', '}': '{' } as Record<string, string>)[close];
+      const [plain, kind] = ({ ')': ['(', 'round'], ']': ['[', 'square'], '}': ['{', 'curly'] } as Record<string, string[]>)[close] ?? [];
+      const open = pair ? pair[1][0] : plain;
       if (open === undefined || !facts.allLiterals.has(open)) return [];
       const scope = pair ? pair[0] : getScope(scopeOverrides, open) ?? 'punctuation';
-      key = `hole-brackets${holeBraceKeys.size ? `-${holeBraceKeys.size + 1}` : ''}`;
-      holeBraceKeys.set(close, key);
+      key = `nested-brackets-${pair ? scope.slice('punctuation.bracket.'.length) : kind}`;
+      nestedBracketKeys.set(close, key);
       repository[key] = {
         begin: escapeRegex(open),
         beginCaptures: { '0': { name: `${scope}.${langName}` } },
         end: escapeRegex(close),
         endCaptures: { '0': { name: `${scope}.${langName}` } },
-        patterns: [{ include: `#${key}` }, { include: '$self' }],
+        // (an arrow function's parameter list opens with a bracket of its own: tried first)
+        patterns: [...open === facts.arrowParamDelims?.open ? arrowParamIncludes : [], { include: `#${key}` }, { include: '$self' }],
       };
     }
     return [{ include: `#${key}` }];
@@ -3140,7 +3145,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   if (view) {
     // The grammar's comment repo keys (derived, not hardcoded) so a `//` / `/* */`
     // comment is recognised inside an open tag — legal between attributes (#585).
-    const elPatterns = generateElementPatterns(langName, identPattern, view, grammar, angleDisambig, facts.commentRepoKeys, facts.blockCommentMatchers, holeBraces);
+    const elPatterns = generateElementPatterns(langName, identPattern, view, grammar, angleDisambig, facts.commentRepoKeys, facts.blockCommentMatchers, nestedBracket);
     for (const [key, pattern] of Object.entries(elPatterns)) repository[key] = pattern;
     // The disambiguated, expression-position triggers go at the very top (before
     // #generic-call / #comparison): a `<` at expression-start with a tag-shaped
@@ -3226,7 +3231,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
           end: escapeRegex(tok.template.interpClose),
           endCaptures: { '0': { name: `punctuation.definition.template-expression.end.${langName}` } },
           name: `meta.embedded.expression.${langName}`,
-          patterns: [...holeBraces(tok.template.interpClose), { include: '$self' }],
+          patterns: [...nestedBracket(tok.template.interpClose), { include: '$self' }],
         });
       }
       repository[key] = {
@@ -4544,21 +4549,12 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     };
   }
 
-  // Type predicate pattern: `ident <kw> Type` (e.g., TypeScript's `n is number`)
-  // Detect: alphabetic keyword.operator.* keywords that exist ONLY in the scopes
-  // section (not in grammar rules or prec table). These are type-level binary
-  // operators that separate a subject from its predicate type.
-  // Must come before simple-type so the subject gets variable.parameter.
-  const typePredicateKws = [...scopeOverrides.entries()]
-    .filter(([kw, scopes]) =>
-      isKeywordLiteral(kw) &&
-      !kw.startsWith('.') &&
-      !allLiterals.has(kw) &&
-      scopes.some(s => s.startsWith('keyword.operator'))
-    );
+  // Type predicate `x is T` (highlight-facts' typePredicateKeywords): the name before the operator is a
+  // parameter's. Listed before #simple-type, which would read it as a type.
+  const typePredicateKws = facts.typePredicateKeywords;
   if (typePredicateKws.length > 0 && hasTypeAnnotations) {
-    const kwAlt = typePredicateKws.map(([kw]) => escapeRegex(kw)).join('|');
-    const kwScope = typePredicateKws[0][1][0]; // use first keyword's scope
+    const kwAlt = typePredicateKws.map(escapeRegex).join('|');
+    const kwScope = getScope(scopeOverrides, typePredicateKws[0]);
     repository['type-predicate'] = {
       match: `(${identPattern})\\s+(${kwAlt})\\b`,
       captures: {
@@ -4887,6 +4883,131 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     typeAliasWhile = `^(?=\\s*(?:${whileParts.join('|')}))`;
   }
 
+  // ── 3a. Binding patterns (`{ a, b: c = d, ...e }`, `[a, b]`), of declarations (§4b) and parameters ──
+  // A bracket inside a default value holds separators of its own (`{ d = f(a, b) }`): each pair is a
+  // region ahead of $self, after what opens with a bracket itself (an arrow's parameter list).
+  const nestedBracketsInValue = (): { include: string }[] => [...arrowParamIncludes, ...[')', ']', '}'].flatMap(nestedBracket)];
+  // `= expr` is a normal expression, so its idents are NOT bindings (matches official: `{ d = x }` →
+  // `x` is readwrite). Ends at the separator or closer of the list it stands in.
+  const bindDefault = (): { include: string } => {
+    repository['bind-default'] ??= {
+      begin: '(=)(?!>)', beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
+      end: '(?=[,}\\])])', patterns: [...nestedBracketsInValue(), { include: '$self' }],
+    };
+    return { include: '#bind-default' };
+  };
+  // One binding-pattern region set per flavor, differing only in the binding-name scope. `$self` last:
+  // what is no name, key or separator there (a comment, a string or numeric key, a computed key).
+  const emitBindRegions = (flavor: string, nameScope: string, before = '', after = ''): void => {
+    const commaScope = `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}`;
+    const elem: (TmPattern | { include: string })[] = [
+      bindDefault(),
+      { include: `#${flavor}-bind-object` },
+      { include: `#${flavor}-bind-array` },
+      { match: `(${identPattern})${after}`, name: nameScope },
+      { match: ',', name: commaScope },
+      { include: '$self' },
+    ];
+    const rest = { match: '(\\.\\.\\.)', name: `keyword.operator.rest.${langName}` };
+    repository[`${flavor}-bind-prop`] = { patterns: [
+      rest,
+      { match: `(${identPattern})(\\s*)(:)`, captures: { '1': { name: `variable.object.property.${langName}` }, '3': { name: `punctuation.destructuring.${langName}` } } },
+      // a computed key `[expr]:` is an expression, not an array pattern
+      { begin: `(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)`, end: ':', endCaptures: { '0': { name: `punctuation.destructuring.${langName}` } }, patterns: [...nestedBracket(']'), { include: '$self' }] },
+      ...elem,
+    ] };
+    repository[`${flavor}-bind-elem`] = { patterns: [rest, ...elem] };
+    repository[`${flavor}-bind-object`] = {
+      begin: `${before}(\\{)`, beginCaptures: { '1': { name: `punctuation.definition.binding-pattern.object.${langName}` } },
+      end: '\\}', endCaptures: { '0': { name: `punctuation.definition.binding-pattern.object.${langName}` } },
+      patterns: [{ include: `#${flavor}-bind-prop` }],
+    };
+    repository[`${flavor}-bind-array`] = {
+      begin: `${before}(\\[)`, beginCaptures: { '1': { name: `punctuation.definition.binding-pattern.array.${langName}` } },
+      end: '\\]', endCaptures: { '0': { name: `punctuation.definition.binding-pattern.array.${langName}` } },
+      patterns: [{ include: `#${flavor}-bind-elem` }],
+    };
+  };
+
+  // ── 3a′. Parameter lists: what stands between the brackets of every one ──
+  // At the list's own level everything is a parameter: a name, or a binding pattern whose names are
+  // parameters too. A default value is an expression and is held by #bind-default, so a `{` / `[`
+  // seen here always opens a pattern. One entry (#parameter-list) serves declarations, methods and
+  // arrow functions.
+  if (facts.declarations.some(d => d.hasParams) || facts.parenArrowParams) {
+    const paramsInnerPatterns: (TmPattern | { include: string })[] = [];
+
+    if (hasTypeAnnotations) {
+      repository['param-type-annotation'] = {
+        name: `meta.type.annotation.parameter.${langName}`,
+        begin: `(\\.\\.\\.)?\\s*(${identPattern})(\\??)(\\s*:)`,
+        beginCaptures: {
+          '1': { name: `keyword.operator.spread.${langName}` },
+          '2': { name: `variable.parameter.${langName}` },
+          '3': { name: `keyword.operator.optional.${langName}` },
+          '4': { name: `keyword.operator.type.annotation.${langName}` },
+        },
+        end: '(?=[,)]|=(?!>))',
+        patterns: [{ include: '#type-inner' }],
+      };
+      paramsInnerPatterns.push({ include: '#param-type-annotation' });
+
+      // The annotation of a binding-pattern parameter: `{ a } : T`, `[ a ] : T`. The begin is anchored
+      // by a lookbehind on the pattern's CLOSE bracket (derived from the grammar, see
+      // deriveBindingCloseBrackets), which at the list's level only a pattern has: a default value's
+      // brackets are inside #bind-default.
+      const bindCloses = facts.bindingCloseBrackets;
+      if (bindCloses.length) {
+        const closeClass = bindCloses.map(escapeForCharClass).join('');
+        repository['param-bind-type-annotation'] = {
+          name: `meta.type.annotation.parameter.${langName}`,
+          begin: `(?<=[${closeClass}])\\s*(\\??)\\s*(:)`,
+          beginCaptures: {
+            '1': { name: `keyword.operator.optional.${langName}` },
+            '2': { name: `keyword.operator.type.annotation.${langName}` },
+          },
+          end: '(?=[,)]|=(?!>))',
+          patterns: [{ include: '#type-inner' }],
+        };
+        paramsInnerPatterns.push({ include: '#param-bind-type-annotation' });
+      }
+    }
+
+    // A parameter without an annotation: the name where a parameter begins (at the start of a line,
+    // after `(` / `,` / a block comment / a modifier word), before what ends it: `,` `)` `=`, the
+    // line's end or a comment, with an optional mark in a language that has annotations. Not before a
+    // `:`: that one is #param-type-annotation's, listed first since this match takes leading space.
+    const comments = grammar.tokens.filter(t => !t.flags.includes('regex') && tokenRole(t).scope.startsWith('comment.'));
+    const commentOpen = [...new Set(comments.map(t => tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x))];
+    const before = ['[,(]', ...new Set(comments.map(t => tokenPatternBlockDelimiters(t)?.[1]).filter((x): x is string => !!x).map(escapeRegex)),
+      ...facts.parameterModifiers.map(w => `\\b${w}\\s`)];
+    const optMark = hasTypeAnnotations ? '(\\??)' : '()';
+    repository['declaration-param-name'] = {
+      match: `(?:^|(?<=${before.join('|')}))\\s*(\\.\\.\\.)?\\s*(${identPattern})${optMark}(?=\\s*(?:${['[,)=]', '$', ...commentOpen.map(escapeRegex)].join('|')}))`,
+      captures: {
+        '1': { name: `keyword.operator.spread.${langName}` },
+        '2': { name: `variable.parameter.${langName}` },
+        ...hasTypeAnnotations ? { '3': { name: `keyword.operator.optional.${langName}` } } : {},
+      },
+    };
+    paramsInnerPatterns.push({ include: '#declaration-param-name' });
+
+    const patternOpeners = facts.bindingCloseBrackets;
+    if (patternOpeners.length) {
+      // Only where a parameter, an element or a property's value begins, and a name only before what
+      // ends one: the list may turn out to be none (`x = ({` begins an object as well, and the member
+      // patterns read some calls as methods), and its code then keeps its own colours.
+      emitBindRegions('param', `variable.parameter.${langName}`, `(?:^|(?<=${['[\\[{:]', ...before, '\\.\\.\\.'].join('|')}))\\s*`,
+        `(?=\\s*(?:${['[,}\\]]', '=(?!>)', '$', ...commentOpen.map(escapeRegex)].join('|')}))`);
+      paramsInnerPatterns.push(bindDefault());
+      if (patternOpeners.includes('}')) paramsInnerPatterns.push({ include: '#param-bind-object' });
+      if (patternOpeners.includes(']')) paramsInnerPatterns.push({ include: '#param-bind-array' });
+    }
+    // what else opens a bracket here (a decorator's arguments) is an expression
+    paramsInnerPatterns.push(...nestedBracketsInValue(), { include: '$self' });
+    repository['parameter-list'] = { patterns: paramsInnerPatterns };
+  }
+
   // ── 3b. Declaration pattern detection & generation ──
   const declarations = facts.declarations;
   const declarationKeywords = new Set(declarations.map(d => d.keyword));
@@ -4918,63 +5039,9 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       ],
     });
 
-    // Parameter type annotation + params scope (if lang has type annotations)
+    // Parameter list + return type of a declaration
     if (declarations.some(d => d.hasParams)) {
-      const paramsInnerPatterns: (TmPattern | { include: string })[] = [];
-
-      // Self-recursive nested parens for default values: foo(x = bar())
-      repository['nested-parens'] = {
-        begin: '\\(',
-        end: '\\)',
-        patterns: [
-          { include: '#nested-parens' },
-          { include: '$self' },
-        ],
-      };
-
       if (hasTypeAnnotations) {
-        repository['param-type-annotation'] = {
-          name: `meta.type.annotation.parameter.${langName}`,
-          begin: `(\\.\\.\\.)?\\s*(${identPattern})(\\??)(\\s*:)`,
-          beginCaptures: {
-            '1': { name: `keyword.operator.spread.${langName}` },
-            '2': { name: `variable.parameter.${langName}` },
-            '3': { name: `keyword.operator.optional.${langName}` },
-            '4': { name: `keyword.operator.type.annotation.${langName}` },
-          },
-          end: '(?=[,)]|=(?!>))',
-          patterns: [{ include: '#type-inner' }],
-        };
-        paramsInnerPatterns.push({ include: '#param-type-annotation' });
-
-        // Destructuring-binding parameter type annotation: `{ a } : T`, `[ a ] : T`
-        // (and with defaults `{ a = 0 } : T`). #param-type-annotation above only
-        // opens on a SIMPLE-identifier param before `:`; when the param is a binding
-        // pattern its `:` annotation would otherwise fall through to bare punctuation
-        // and the type name be scoped as a value. The binding pattern's `{…}`/`[…]`
-        // body — its bound names, nested patterns and `= default` expressions — is
-        // consumed by `$self` exactly as before (so those scopes are unchanged); this
-        // rule only opens the type region at the trailing `:`. The begin is anchored
-        // by a lookbehind on the binding-pattern CLOSE bracket (derived from the
-        // grammar, see deriveBindingCloseBrackets), which at param-list level can only
-        // be a destructuring close — a default-value object/array literal is nested
-        // inside `$self` and never surfaces here, so it cannot trigger this region.
-        const bindCloses = facts.bindingCloseBrackets;
-        if (bindCloses.length) {
-          const closeClass = bindCloses.map(escapeForCharClass).join('');
-          repository['param-bind-type-annotation'] = {
-            name: `meta.type.annotation.parameter.${langName}`,
-            begin: `(?<=[${closeClass}])\\s*(\\??)\\s*(:)`,
-            beginCaptures: {
-              '1': { name: `keyword.operator.optional.${langName}` },
-              '2': { name: `keyword.operator.type.annotation.${langName}` },
-            },
-            end: '(?=[,)]|=(?!>))',
-            patterns: [{ include: '#type-inner' }],
-          };
-          paramsInnerPatterns.push({ include: '#param-bind-type-annotation' });
-        }
-
         // Bare ':' return-type pattern (for use inside declaration scopes,
         // after declaration-params consumes the ')')
         repository['decl-return-type'] = {
@@ -4988,38 +5055,13 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         };
       }
 
-      // Bare parameter name (no type annotation): the identifier at a
-      // param-start position — directly after '(' or ',', and immediately
-      // followed by a delimiter that ends a *bare* param: ',' (next param),
-      // ')' (end of list), or '=' (default value). The lookbehind keeps this
-      // from matching default-value expressions (e.g. `x = foo` → only `x`
-      // matches; `foo` is preceded by '=', not '('/','). This gives
-      // unannotated params in function/method/constructor signatures the
-      // variable.parameter scope (the type-annotation path handles annotated
-      // ones). The lookahead deliberately omits ':' and '?' so an annotated
-      // param (`x: T`, `x?: T`, `...args: T[]`) is left for
-      // #param-type-annotation — which is listed first AND, because this
-      // matcher swallows leading whitespace (TextMate prefers the leftmost
-      // match), would otherwise be pre-empted on rest params like `...args:`.
-      repository['declaration-param-name'] = {
-        match: `(?<=[,(])\\s*(\\.\\.\\.)?\\s*(${identPattern})(?=\\s*[,)=])`,
-        captures: {
-          '1': { name: `keyword.operator.spread.${langName}` },
-          '2': { name: `variable.parameter.${langName}` },
-        },
-      };
-      paramsInnerPatterns.push({ include: '#declaration-param-name' });
-
-      paramsInnerPatterns.push({ include: '#nested-parens' });
-      paramsInnerPatterns.push({ include: '$self' });
-
       repository['declaration-params'] = {
         name: `meta.parameters.${langName}`,
         begin: '\\(',
         end: '\\)',
         beginCaptures: { '0': { name: `punctuation.definition.parameters.begin.${langName}` } },
         endCaptures: { '0': { name: `punctuation.definition.parameters.end.${langName}` } },
-        patterns: paramsInnerPatterns,
+        patterns: [{ include: '#parameter-list' }],
       };
     }
 
@@ -5391,7 +5433,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       // (`f2?(): void`, `f2?<T>(): T`). The lookahead still requires `<`/`(`
       // after the (optional) `?`, so this stays disjoint from a property
       // signature `name?: T` (which has `:` there).
-      begin: `\\b(${identPattern})(\\?)?\\s*(?=[<(])`,
+      begin: `${nameStart}(${identPattern})(\\?)?\\s*(?=[<(])`,
       beginCaptures: {
         '1': { name: `entity.name.function.${langName}` },
         '2': { name: `keyword.operator.optional.${langName}` },
@@ -5447,9 +5489,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     // this rule only opens the type region at the trailing `:`, anchored by a
     // lookbehind on the computed-key CLOSE bracket (derived from the grammar's member
     // rules, see deriveComputedMemberCloseBrackets), mirroring #param-bind-type-annotation.
-    // An index signature `[k: T]: U` is unaffected: its inner `k:` opens
-    // #member-type-annotation first (a leftmost match), whose region already spans the
-    // trailing `]: U`, so this pattern never fires there.
+    // An index signature `[k: T]: U` is read by it too, past its parameter (#index-signature-param).
     const memberKeyCloses = facts.computedMemberCloseBrackets;
     if (memberKeyCloses.length) {
       const closeClass = memberKeyCloses.map(escapeForCharClass).join('');
@@ -5464,6 +5504,15 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         patterns: [{ include: '#type-inner' }],
       };
       bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#member-bind-type-annotation' });
+      // The parameter of an index signature `[key: K]: V`: no computed key begins with a name and a `:`.
+      repository['index-signature-param'] = {
+        name: `meta.type.annotation.parameter.${langName}`,
+        begin: `(?<=\\[)\\s*(${identPattern})(\\s*:)`,
+        beginCaptures: { '1': { name: `variable.parameter.${langName}` }, '2': { name: `keyword.operator.type.annotation.${langName}` } },
+        end: '(?=\\])',
+        patterns: [{ include: '#type-inner' }],
+      };
+      bodyPatterns.splice(bodyPatterns.findIndex(p => 'include' in p && p.include === '#member-type-annotation'), 0, { include: '#index-signature-param' });
     }
 
     // Class-field INITIALIZER object literal (`foo = { … }`). Inside a declaration
@@ -5540,50 +5589,12 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   //     recurse. Matches the official object/array-binding-pattern scopes.
   const bindIntroducers = [...scopeOverrides].filter(([, scopes]) => scopes.includes('storage.type'));
   if (bindIntroducers.length) {
+    bindDefault();
     // `variable.other.constant` / `variable.other.readwrite` are TextMate conventions, not
     // language words; the readwrite leaf mirrors the identifier catch-all (see above).
     const constantScope = `variable.other.constant.${langName}`;
     const readwriteScope = `variable.other.readwrite.${langName}`;
-    const eqScope = `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}`;
-    const commaScope = `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}`;
 
-    // Shared default-value region: `= expr` is a normal expression, so its idents are NOT
-    // bindings (matches official: `{ d = x }` → `x` is readwrite). Ends at the top-level
-    // separator; nested `[]`/`{}`/`()` are consumed by $self.
-    repository['bind-default'] = {
-      begin: '(=)', beginCaptures: { '1': { name: eqScope } },
-      end: '(?=[,}\\])])', patterns: [{ include: '$self' }],
-    };
-    // One binding-pattern region set per flavor, differing only in the binding-name scope.
-    const emitBindRegions = (flavor: string, nameScope: string) => {
-      repository[`${flavor}-bind-prop`] = { patterns: [
-        { match: '(\\.\\.\\.)', name: `keyword.operator.rest.${langName}` },
-        { match: `(${identPattern})(\\s*)(:)`, captures: { '1': { name: `variable.object.property.${langName}` }, '3': { name: `punctuation.destructuring.${langName}` } } },
-        { include: '#bind-default' },
-        { include: `#${flavor}-bind-object` },
-        { include: `#${flavor}-bind-array` },
-        { match: `(${identPattern})`, name: nameScope },
-        { match: ',', name: commaScope },
-      ] };
-      repository[`${flavor}-bind-elem`] = { patterns: [
-        { match: '(\\.\\.\\.)', name: `keyword.operator.rest.${langName}` },
-        { include: '#bind-default' },
-        { include: `#${flavor}-bind-object` },
-        { include: `#${flavor}-bind-array` },
-        { match: `(${identPattern})`, name: nameScope },
-        { match: ',', name: commaScope },
-      ] };
-      repository[`${flavor}-bind-object`] = {
-        begin: '\\{', beginCaptures: { '0': { name: `punctuation.definition.binding-pattern.object.${langName}` } },
-        end: '\\}', endCaptures: { '0': { name: `punctuation.definition.binding-pattern.object.${langName}` } },
-        patterns: [{ include: `#${flavor}-bind-prop` }],
-      };
-      repository[`${flavor}-bind-array`] = {
-        begin: '\\[', beginCaptures: { '0': { name: `punctuation.definition.binding-pattern.array.${langName}` } },
-        end: '\\]', endCaptures: { '0': { name: `punctuation.definition.binding-pattern.array.${langName}` } },
-        patterns: [{ include: `#${flavor}-bind-elem` }],
-      };
-    };
     emitBindRegions('const', constantScope);
     emitBindRegions('mut', readwriteScope);
 
@@ -5941,7 +5952,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // ── 4b3. Arrow parameter detection ──
   if (facts.bareArrowParam) {
     repository['arrow-parameter'] = {
-      match: `\\b(${identPattern})\\s*(?==>)`,
+      match: `${nameStart}(${identPattern})\\s*(?==>)`,
       captures: {
         '1': { name: `variable.parameter.${langName}` },
       },
@@ -5951,43 +5962,45 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
 
   // Parenthesized arrow function params: (x, y) => ... and (x: Type) => ...
   if (facts.parenArrowParams) {
-    const arrowInner: (TmPattern | { include: string })[] = [];
-    if (hasTypeAnnotations && repository['param-type-annotation']) {
-      arrowInner.push({ include: '#param-type-annotation' });
-    }
-    // Destructuring-binding param annotation (`({ a = 0 }: T) => …`), same rule as
-    // the declaration-param list — emitted only when the grammar has binding patterns.
-    if (repository['param-bind-type-annotation']) {
-      arrowInner.push({ include: '#param-bind-type-annotation' });
-    }
-    // Bare parameter ident at param-start positions only (after '(' or ',').
-    // Followed by ',', ')', '=' (default), ':' (type annotation), or '?' (optional).
-    // Use lookbehind to avoid matching default value expressions like `= level`.
-    arrowInner.push({
-      match: `(?<=[,(])\\s*(\\.\\.\\.)?\\s*(${identPattern})(?=\\s*[,:)?=])`,
-      captures: {
-        '1': { name: `keyword.operator.spread.${langName}` },
-        '2': { name: `variable.parameter.${langName}` },
-      },
-    });
-    arrowInner.push({ include: '#nested-parens' });
-    arrowInner.push({ include: '$self' });
-
-    // The lookahead approach: match '(' only when we can confirm ')' is followed by
-    // optional return-type and then '=>'. Use a non-nested lookahead for simplicity
-    // (works for most practical cases).
-    repository['arrow-function-params'] = {
-      name: `meta.parameters.arrow.${langName}`,
-      begin: `(\\()(?=[^()]*\\)\\s*(?::\\s*[^=>{]*)?\\s*=>)`,
-      beginCaptures: {
-        '1': { name: `punctuation.definition.parameters.begin.${langName}` },
-      },
+    const arrowRegion = { name: `meta.parameters.arrow.${langName}`,
+      beginCaptures: { '1': { name: `punctuation.definition.parameters.begin.${langName}` } },
       end: '(\\))',
-      endCaptures: {
-        '1': { name: `punctuation.definition.parameters.end.${langName}` },
-      },
-      patterns: arrowInner,
+      endCaptures: { '1': { name: `punctuation.definition.parameters.end.${langName}` } },
+      patterns: [{ include: '#parameter-list' }],
     };
+    // Which `(` opens parameters is decided on its own line (a TextMate begin sees no further):
+    //  - the list closes there and `=>` follows (past a return type), with the brackets inside it
+    //    balanced;
+    const paren = '(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*';
+    const returnType = hasTypeAnnotations ? `(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\(${paren}\\)|\\{[^{}]*\\})*)?\\s*` : '';
+    const closesAsArrow = `${paren}\\)\\s*${returnType}=>`;
+    //  - or it begins with an annotated parameter: `(x:`, `(x?:`, `(...x:`, `({ a }:`. No expression
+    //    begins so;
+    const object = '\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}', array = '\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]';
+    const annotated = hasTypeAnnotations ? `|\\s*(?:(?:\\.\\.\\.\\s*)?${identPattern}\\s*\\??|${object}|${array})\\s*:` : '';
+    //  - or it stands where a function can and opens a pattern the line does not close (`({`): an
+    //    object literal in brackets of its own is written so only after `=>` or `return`.
+    const prefixWords = facts.arrowParamPrefixWords.map(w => `\\b${w}|\\b${w}\\s`);
+    const functionPos = `(?:^\\s*|(?<=${['[(\\[,=:]', '[(\\[,=:]\\s', ...prefixWords].join('|')}))`;
+    const openPattern = '\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$';
+    repository['arrow-function-params'] = { ...arrowRegion, begin: `(\\()(?=${closesAsArrow}${annotated})|${functionPos}(\\()(?=${openPattern})`,
+      beginCaptures: { '1': arrowRegion.beginCaptures['1'], '2': arrowRegion.beginCaptures['1'] } };
+    //  - or it ends its line there, and the next line decides: one that begins with an annotated
+    //    name, a rest element, a name and a `,`, or a pattern closed on that line and followed by
+    //    what follows a parameter begins a parameter list; anything else is an expression in
+    //    brackets (its own brackets held by nested regions).
+    const round = nestedBracket(facts.arrowParamDelims?.close ?? ')').map(p => repository[p.include.slice(1)])[0];
+    if (round?.beginCaptures) {
+      const separator = escapeRegex(angleBracket?.separator ?? ',');
+      repository['arrow-function-params-below'] = {
+        begin: `${functionPos}(\\()(?=\\s*$)`, beginCaptures: { '1': round.beginCaptures['0'] }, end: '\\)', endCaptures: round.endCaptures,
+        patterns: [
+          { begin: `^(?=\\s*(?:(?:\\.\\.\\.\\s*)?${identPattern}\\s*(?:${separator}${hasTypeAnnotations ? '|\\??\\s*:' : ''})|(?:${object}|${array})\\s*(?:${separator}|=(?![=>])${hasTypeAnnotations ? '|:' : ''})))`, end: '(?=\\))', name: arrowRegion.name, patterns: arrowRegion.patterns },
+          ...nestedBracketsInValue(), { include: '$self' },
+        ],
+      };
+      topPatterns.push({ include: '#arrow-function-params-below' });
+    }
     topPatterns.push({ include: '#arrow-function-params' });
 
     // Generic-arrow param list `(…)` — e.g. the deferred multi-line form:
@@ -6005,18 +6018,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     // annotations keep type scope). Emitted only when generic-arrow type params exist
     // (angleDisambig), so non-generic grammars are unaffected.
     if (angleBracket && angleDisambig) {
-      repository['arrow-function-params-generic'] = {
-        name: `meta.parameters.arrow.${langName}`,
-        begin: '(\\()',
-        beginCaptures: {
-          '1': { name: `punctuation.definition.parameters.begin.${langName}` },
-        },
-        end: '(\\))',
-        endCaptures: {
-          '1': { name: `punctuation.definition.parameters.end.${langName}` },
-        },
-        patterns: arrowInner,
-      };
+      repository['arrow-function-params-generic'] = { ...arrowRegion, begin: '(\\()' };
     }
   }
 
@@ -6815,7 +6817,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     if (key === 'object-method-key') return 1.85;
     if (key.endsWith('-expression') && key !== 'ternary-expression' && !key.startsWith('scope-')) return 1.9;
-    if (key === 'arrow-function-params') return 1.95;
+    if (key === 'arrow-function-params' || key === 'arrow-function-params-below') return 1.95;
     // The deferred-`(` generic-arrow param list ranks with #arrow-function-params so it
     // beats the bare bracket/punctuation rules that would otherwise claim the `(`.
     if (key === 'arrow-function-params-generic') return 1.95;
