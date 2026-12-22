@@ -79,8 +79,6 @@ tested. What to expect:
   grammar over its own for the same scope. So it also applies wherever that scope is embedded
   (code fences in Markdown, `<script>` in HTML), and replacing `source.yaml` affects every
   language that uses it.
-- The built-in JavaScript grammar also highlights JSX in `.js` files; this one does not (set
-  the file's language to JavaScript JSX).
 - With semantic highlighting on, a language service paints over the grammar. Set
   `"editor.semanticHighlighting.enabled": false` to see the grammar alone.
 - The extension also brings a language configuration (comments, brackets, indentation, Enter
@@ -501,7 +499,7 @@ whether the tag opener is also an operator in the grammar.
 From that one file the lexer tokenizes elements, and the generated TextMate grammar highlights
 tags, attributes, holes, code or text children, raw bodies in their embedded language, comments
 in text, directives and dynamic tags. JSX and TSX are declared this way
-([`javascriptreact.ts`](javascriptreact.ts)); two fixtures exercise the rest
+([`jsx.ts`](jsx.ts)); two fixtures exercise the rest
 ([`test/fixtures/elementdialect.ts`](test/fixtures/elementdialect.ts),
 [`test/fixtures/textdialect.ts`](test/fixtures/textdialect.ts)). The model, what a lexer-local
 region cannot decide, and the generators' limits with a witness each:

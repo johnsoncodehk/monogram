@@ -13,7 +13,7 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
 - **Element regions** (`ElementRegion`, grammar field `elements`, `src/grammar/types.ts`): elements entered
   from code, with text or code children, holes, close / self-close tokens that exist only inside
   an element, and TypeScript's type-parameter vetoes. JSX / TSX declare one (`withJsx` in
-  `javascriptreact.ts`); so does the dialect fixture `test/fixtures/elementdialect.ts`.
+  `jsx.ts`); so does the dialect fixture `test/fixtures/elementdialect.ts`.
 - **Tag tokens** (`tagTokens`): tokens lexed only inside a tag (JSX's attribute string, no escapes).
 - **Code children**: without a `text` token, children are lexed by the ordinary scan.
 - **Derived entry**: how code enters a region is a fact of the grammar

@@ -16,11 +16,16 @@
         "language": "javascript",
         "scopeName": "source.js",
         "path": "./javascript.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.tag.js": "jsx-tags",
+          "meta.embedded.expression.js": "javascript"
+        },
         "unbalancedBracketScopes": [
           "keyword.operator.relational",
           "storage.type.function.arrow",
           "keyword.operator.bitwise.shift",
-          "keyword.operator.assignment"
+          "keyword.operator.assignment",
+          "punctuation.definition.tag"
         ]
       }
     ]

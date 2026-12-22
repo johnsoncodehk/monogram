@@ -7,7 +7,7 @@
 // (the sibling superset file) then imports that vocabulary and EXTENDS it with the
 // type layer. The dependency runs subset → superset only: this file imports nothing
 // from the TS grammar (it has no type knowledge) and must stand alone — its only
-// import is the engine's combinator API.
+// imports are the engine's combinator API and the JSX layer (jsx.ts, which reads no grammar file).
 //
 // The rules are NOT shared either direction: combinator rules bind their
 // references at definition time, so a JS rule must reference the OTHER JS rule
@@ -33,6 +33,7 @@ import {
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, repeat, notFollowedBy, start,
   type Element, type Alternative,
 } from './src/api.ts';
+import { withJsx } from './jsx.ts';
 
 // ── Contexts (docs/GRAMMAR.md "Contexts" and "Goals") ──
 // The parameters both grammars read: [Await], [Yield], [In], and `syncFn`, set where `await` is no
@@ -1251,7 +1252,7 @@ export const jsBaseCanonical: Record<string, string | string[]> = {
 
 // ── Grammar ──
 
-export default defineGrammar({
+const javascript = defineGrammar({
   name: 'javascript',
   scopeName: 'source.js',
   params: { ...jsParams, ...jsOwnParams },
@@ -1326,9 +1327,17 @@ export default defineGrammar({
   // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
   // like Vue's `{{ }}`, where statements are invalid).
   expression: Expression,
-  // VS Code packaging (`--vscode`): `<` `>` in these scopes are operators, not brackets.
+  // VS Code packaging (`--vscode`): `<` `>` in the unbalanced scopes are operators or a tag's, not brackets.
   manifest: {
     extensions: ['.js', '.mjs', '.cjs'],
-    unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment'],
+    embeddedLanguages: { 'meta.tag.js': 'jsx-tags', 'meta.embedded.expression.js': 'javascript' },
+    unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
   },
 });
+
+// `.js` files hold JSX in practice, and VS Code's JavaScript colours it, so the highlighters are generated from
+// JavaScript with the JSX layer. The parser stays ECMAScript's: an element is a syntax error in it.
+export default {
+  ...javascript,
+  highlightAs: withJsx(javascript, { name: 'javascript', scopeName: 'source.js', spreadOperand: 'Expr', manifest: javascript.manifest }),
+};

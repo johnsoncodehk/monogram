@@ -13,6 +13,14 @@ src/editor/highlighters.ts), and `src/cli.ts` writes what every registered back 
 `src/cli.ts <grammar.ts>… --vscode <dir>` writes the TextMate files and the language configurations
 as a VS Code extension folder instead (src/editor/vscode-extension.ts).
 
+## A highlighter wider than the parser
+
+An editor may have to colour more than the grammar's parser accepts: `.js` files hold JSX, which ECMAScript has
+not. The grammar then names, in `highlightAs`, the grammar its text highlighters are generated from
+(`javascript.ts`: JavaScript with the JSX layer of `jsx.ts`, under the same name and scope). TextMate and Monarch
+read it (`highlightedGrammar`, src/editor/highlight-facts.ts). The parsers and tree-sitter, whose queries read its own
+tree, stay the grammar's.
+
 ## How it differs from a parser target
 
 A parser target (`defineParserTarget`, src/targets/define-parser-target.ts, docs/TARGETS.md) prints one PARSER:

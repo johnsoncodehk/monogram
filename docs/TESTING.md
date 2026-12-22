@@ -296,8 +296,9 @@ one the official grammars, themes and real code of `test/real-code.ts` (`node te
 through ONE driver each (`style-grade.ts <lang>`, `src-coverage-run.ts <lang>`).
 
 The gate `highlighter/real-code-style` (`node test/style-grade.ts --gate`) is the highlighter metric on a few
-files per grammar, generated grammars only: it fails when more tokens are drawn wrong, or more statements
-spoiled by an earlier one, than `test/style-record.json` holds. When a change draws fewer wrong it fails
+files per grammar, generated grammars only: it fails when more tokens are drawn wrong, more statements
+spoiled by an earlier one, or more edits recolour the lines below them (code being typed), than
+`test/style-record.json` holds. When a change draws fewer wrong it fails
 too, until the better number is kept with `node test/style-grade.ts --gate --write`: a record left too high
 would let the next change lose the gain unseen. `test/check.ts` fetches the files (about 5 MB, once) before the gates start.
 

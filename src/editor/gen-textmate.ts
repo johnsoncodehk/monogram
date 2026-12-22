@@ -24,7 +24,7 @@ import {
 } from '../grammar/token-pattern.ts';
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
-import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
+import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
   name?: string;
@@ -507,7 +507,7 @@ function byScopeLiterals(overrides: Map<string, string[]>): Map<string, string[]
   return byScope;
 }
 
-function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockCommentPats: string[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
+function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockComments: { open: string; pattern: string }[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
   const result: Record<string, TmPattern> = {};
   const K = (s: string) => `${view.name}-${s}`;
   const region = view.region;
@@ -645,11 +645,14 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // comments — an element may legally follow a `/* … */` on the same line
   // (#754; tsc/ScriptKind.TSX parses `= /**/ <X/>` as a JsxSelfClosingElement).
   // The block-comment regexes are DERIVED from the grammar (blockCommentMatchers).
-  const leadComments = blockCommentPats.length
-    ? `(?:(?:${blockCommentPats.join('|')})\\s*)*`
+  const leadComments = blockComments.length
+    ? `(?:(?:${blockComments.map(c => c.pattern).join('|')})\\s*)*`
     : '';
   const leadSkip = `\\s*${leadComments}`;
-  const exprStartLA = (tagBody: string) => `${exprBehind}(?=${leadSkip}${notArrowTypeParams}${tagBody})`;
+  // What may stand first is asked for before the lookbehind, a long list of alternatives: nearly every position
+  // fails there (without it, a 4,000-character minified line spent more in this lookbehind than in all other rules).
+  const startsTag = `(?=${['\\s', o, ...blockComments.map(c => c.open)].join('|')})`;
+  const exprStartLA = (tagBody: string) => `${exprBehind && startsTag}${exprBehind}(?=${leadSkip}${notArrowTypeParams}${tagBody})`;
   const exprEndLA = (tagBody: string) => `(?!${leadSkip}${tagBody})`;
 
   // ── text patterns: scope-only patterns inside the children's text run (`highlight.text`) ──
@@ -2994,7 +2997,8 @@ function joinConditionedTokens(grammar: Grammar, repository: Record<string, TmPa
 // What the TextMate renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
 // generateTmLanguage.
 const tmRefusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
-export function textmateRefusals(grammar: Grammar): HighlighterRefusal[] {
+export function textmateRefusals(of: Grammar): HighlighterRefusal[] {
+  const grammar = highlightedGrammar(of);
   if (!tmRefusalsOf.has(grammar)) generateTmLanguage(grammar);
   return tmRefusalsOf.get(grammar) ?? [];
 }
@@ -3025,7 +3029,8 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
   return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
 }
 
-export function generateTmLanguage(grammar: Grammar): TmGrammar {
+export function generateTmLanguage(of: Grammar): TmGrammar {
+  const grammar = highlightedGrammar(of);
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
   // (typescript / …). Themes key on `keyword.control.ts`, not `…​.typescript`, so this

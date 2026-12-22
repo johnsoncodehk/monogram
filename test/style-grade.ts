@@ -2,6 +2,7 @@
 // (test/real-code.ts), drawn by the generated TextMate grammar and by VS Code's official one, against
 // what the parser says the token is (test/style-roles.ts).
 //   node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>]   both grammars on the whole sample
+//                                                                                   and of code being typed (test/style-typing.ts)
 //   node test/style-grade.ts --places                                               the places known to be drawn right or wrong
 //   node test/style-grade.ts --gate [--write]                                       the gate: --places, and the generated grammars
 //                                                                                   on the small sample against style-record.json
@@ -17,6 +18,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import { EMBEDDED, parseRoles, REGIONS, STATES } from './style-roles.ts';
+import { typing, type Typed } from './style-typing.ts';
 import { corpus, officialPath, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
@@ -115,6 +117,17 @@ class Drawing {
       state = r.ruleStack; offset += raw.length + 1;
     }
     return { at, open };
+  }
+  /** How code being typed disturbs the lines below it (test/style-typing.ts), in VS Code's default dark theme. */
+  typing(lang: Lang, files: CodeFile[], perFile: number): Typed {
+    return typing(lang, files, perFile, INITIAL, (line, state) => {
+      const r = this.grammar.tokenizeLine(line, state), runs: number[] = [];
+      for (const t of r.tokens) {
+        const s = style(0, t.scopes);
+        if (s !== runs[runs.length - 1] && line.slice(t.startIndex, t.endIndex).trim()) runs.push(t.startIndex, s);
+      }
+      return [runs.join(), r.ruleStack];
+    });
   }
   chain(id: number): string[] { return id < 0 ? [this.root] : this.chains[id]!; }
   private stylesOf(role: string): Set<number>[] {
@@ -281,18 +294,21 @@ function checkPlaces(): number {
 
 // ── entry points ─────────────────────────────────────────────────────────────────────────────
 const RECORD = 'test/style-record.json';
-type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number }>;
+type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number; edits: number; editsSpread: number }>;
+const GATE_EDITS = 12, EDITS = 12;   // per file
 async function gate(write: boolean): Promise<number> {
   let failed = checkPlaces();
   const old: Rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {}, now: Rec = {}, line: string[] = [];
   for (const lang of Object.keys(LANGS) as Lang[]) {
     const g = grade(lang, sampleFiles(lang), [await generated(lang)]), side = g.sides[0]!, was = old[lang];
+    const typed = side.drawing.typing(lang, sampleFiles(lang), GATE_EDITS);
     if (g.rejected) { console.log(`✗ ${lang}: the parser rejects ${g.rejected} files of the sample`); failed++; }
-    now[lang] = { tokens: g.tokens, wrong: side.wrong, statementsOpen: side.open };
+    now[lang] = { tokens: g.tokens, wrong: side.wrong, statementsOpen: side.open, edits: typed.edits, editsSpread: typed.spread };
     line.push(`${lang} ${side.wrong}/${g.tokens}`);
     if (write) continue;
-    if (was?.tokens !== g.tokens) { console.log(`✗ ${lang}: ${g.tokens} tokens, the record has ${was?.tokens}: the sample or the roles changed; re-record with --gate --write`); failed++; continue; }
-    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['statements drawn wrong because a region stayed open', was.statementsOpen, side.open, side.opens]] as const) {
+    if (was?.tokens !== g.tokens || was.edits !== typed.edits) { console.log(`✗ ${lang}: ${g.tokens} tokens and ${typed.edits} edits, the record has ${was?.tokens} and ${was?.edits}: the sample or the measure changed; re-record with --gate --write`); failed++; continue; }
+    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['statements drawn wrong because a region stayed open', was.statementsOpen, side.open, side.opens],
+      ['edits after which more than three lines below are drawn otherwise', was.editsSpread, typed.spread, typed.groups]] as const) {
       if (a === b) continue;
       failed++;
       if (b < a) { console.log(`✗ ${lang}: ${what}: ${b}, the record has ${a}. Better: keep it with \`node test/style-grade.ts --gate --write\``); continue; }
@@ -321,6 +337,9 @@ if (import.meta.main) {
     const s = g.sides[i]!;
     console.log(`\n${name}: ${s.wrong} tokens drawn wrong (${pct(s.wrong)}) in ${s.files} files; ${s.open} statements drawn wrong because a region stayed open`);
     show(s.wrongs, shown); show(s.opens, 5);
+    const t = s.drawing.typing(lang, corpus(lang).filter((f) => f.text.length < 60_000), EDITS);
+    console.log(`  typed: ${t.edits} edits, ${(t.lines / t.edits).toFixed(2)} lines below drawn otherwise per edit; more than three after ${t.spread}, up to the file's end after ${t.toEnd}`);
+    show(t.groups, 8);
   });
   const dump = (m: Map<string, Group>) => [...m].sort((a, b) => b[1].n - a[1].n).map(([key, v]) => ({ key, n: v.n, files: v.files.size, example: v.example }));
   const file = option('json');
