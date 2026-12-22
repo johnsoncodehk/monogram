@@ -351,11 +351,12 @@ They are records, not targets; each moves only with a generator change that says
 - [`test/textmate-dialect.ts`](../test/textmate-dialect.ts): scope assertions on an element dialect that is
   not React ([`test/fixtures/elementdialect.ts`](../test/fixtures/elementdialect.ts): `@if` /
   `@each` directive keywords beside an `@name` annotation token, directive regions, dynamic
-  tags, a `<style>` body), and on element grammars whose rule names, tag-name scope and
-  conventions are not JSX's. Rows the generator does not meet yet are expected-fail with their
-  reason; the gate fails when a passing row breaks and when an expected-fail row starts
-  passing. Recorded on `86f6530`: dialect 6 pass / 11 expected-fail, agnostic 4 pass /
-  8 expected-fail.
+  tags, a `<style>` body), on one whose tags hold what JSX's do not
+  ([`test/fixtures/attrdialect.ts`](../test/fixtures/attrdialect.ts): names with a sigil, keywords,
+  arguments, code and elements as values), and on element grammars whose rule names, tag-name
+  scope and conventions are not JSX's. A row the generator does not meet yet is expected-fail with
+  its reason; the gate fails when a passing row breaks and when an expected-fail row starts
+  passing. No row is expected-fail today (`86f6530` had 19).
 - Captures that carry `patterns`, per committed grammar (VS Code accepts them; Sublime Text
   rejects a grammar that has any), counted on `86f6530`: typescript and javascript 0,
   typescriptreact and javascriptreact 5 each (dotted JSX tag names), html 32, yaml 22. (The

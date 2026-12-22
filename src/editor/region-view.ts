@@ -7,8 +7,10 @@
 import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ContextualScope, Grammar, ElementHighlight, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
-import { tokenPatternLiteralText } from '../grammar/token-pattern.ts';
+import { tokenPatternLiteralText, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
+import { isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { armGraph, armsFrom } from './arm-graph.ts';
+import { quoteScope } from './highlight-roles.ts';
 
 /** The shape of a tag or attribute NAME: the identifier token at its head, and the literals that
  *  join further identifiers to it (`.` / `:` / `-` in JSX's `a.b`, `svg:rect`, `data-id`), in rule order.
@@ -38,7 +40,7 @@ export interface RegionView {
   arms: RuleExpr[][];
   /** The rule right after `tagOpen` in an element arm (the tag name), with its name shape. */
   tagName: NameShape | null;
-  /** The rule repeated after the tag name (an attribute), with the shape of its name arm. */
+  /** The rule repeated after the tag name (an attribute: `many(Attr)`, or a list `sep(Attr, ',')`), with the shape of its name arm. */
   attr: NameShape | null;
   /** The attribute rule itself (whose arms hold the name, the assign literal and the value). */
   attrRule: string | null;
@@ -153,15 +155,18 @@ export function regionView(grammar: Grammar): RegionView | null {
       if (!named) return null;
       const head = named[0] as { name: string };
       if (identTokens.has(head.name)) {
-        // the joiners: literals right before a further identifier in the arms of the name rule
-        const joiners: string[] = [];
-        for (const a of expandArms(r.body)) {
-          if (a[0]?.type !== 'ref' || !identTokens.has((a[0] as { name: string }).name)) continue;
-          for (let i = 1; i + 1 < a.length; i++) {
-            const j = a[i], n = a[i + 1];
-            if (j.type === 'literal' && n.type === 'ref' && identTokens.has(n.name) && !joiners.includes(j.value)) joiners.push(j.value);
-          }
+        // the joiners: the literals, no words, that stand between two identifiers in the arms of the name rule (an arm
+        // may begin with a sigil, `@a.b`), and only there: one that something else may follow too joins no name
+        // (`=` before a string or an identifier)
+        const isIdent = (e: RuleExpr | undefined) => e?.type === 'ref' && identTokens.has(e.name);
+        const joiners: string[] = [], others = new Set<string>();
+        for (const arm of expandArms(r.body)) for (let i = 1, a = arm.filter((x) => !isZeroWidthMarker(x.type)); i < a.length; i++) {
+          const j = a[i];
+          if (j.type !== 'literal' || !isIdent(a[i - 1]) || /\w/.test(j.value[0])) continue;
+          if (!isIdent(a[i + 1])) others.add(j.value);
+          else if (!joiners.includes(j.value)) joiners.push(j.value);
         }
+        for (const o of others) if (joiners.includes(o)) joiners.splice(joiners.indexOf(o), 1);
         const prefix = nameJoiners.find((j) => joiners.includes(j.text)) ?? null;
         const member = joiners.filter((j) => j !== prefix?.text && memberAccess.includes(j));
         const within = joiners.filter((j) => j !== prefix?.text && !member.includes(j));
@@ -174,8 +179,9 @@ export function regionView(grammar: Grammar): RegionView | null {
   for (const a of arms) {
     const n = a[1];
     if (isLit(n, region.tagClose)) fragment = true;
-    if (n?.type !== 'ref' || rules.get(n.name) === undefined) continue;
-    tagName ??= nameShape(n.name);
+    if (n?.type !== 'ref') continue;
+    // (a tag name written as the identifier token itself has no rule, so no shape of its own: one identifier)
+    if (rules.has(n.name)) tagName ??= nameShape(n.name);
     // an arm of the tag-name rule that begins with the hole opener (through rule references)
     const holeHeaded = (ruleName: string, seen: Set<string>): boolean => {
       if (seen.has(ruleName)) return false;
@@ -190,7 +196,7 @@ export function regionView(grammar: Grammar): RegionView | null {
       if (el.type === 'ref') typeArgRule ??= el.name;
       i = 5;
     }
-    const at = a[i];
+    const at = a[i]?.type === 'sep' ? (a[i] as { element: RuleExpr }).element : a[i];
     if (at?.type === 'ref' && rules.has(at.name) && !attr) {
       attr = nameShape(at.name);
       if (attr) attrRule = at.name;
@@ -217,6 +223,231 @@ export function regionView(grammar: Grammar): RegionView | null {
     tagTokens,
     highlight: region.highlight ?? {},
   };
+}
+
+/** A literal of a tag's items beside the name shape's joiners, with the texts of what may come right after it
+ *  (`next`; null when something there has no text or identifier to test), whether an identifier may (`ident`) and
+ *  whether the tag may end there (`last`). */
+export interface AttributeLiteral { text: string; rule: string; next: string[] | null; ident: boolean; last: boolean }
+
+/** What a tag holds between its name and its end, item by item, derived from the element arms and the attribute rule
+ *  (docs/REGIONS.md, "What the generators need"). The highlighters tokenize a tag without an order between items, so
+ *  each item is told by its own text or by the literal right before it. */
+export interface AttributePlan {
+  /** Literals an attribute's name may begin with (`@` in `@click`), each with the rule that writes it. */
+  sigils: { text: string; rule: string }[];
+  /** Tokens, no identifiers, that are an attribute's name (`@click` as one token). */
+  nameTokens: { token: string; rule: string }[];
+  /** The literals between a name and its value (`=`, `:=`: every alternative of the first one met). */
+  assigns: string[];
+  /** The texts a value begins with after an assign, in rule order (a quote, a bracket, the element's `tagOpen`). */
+  valueOpeners: string[];
+  /** Whether a value may also begin with something that has no such text (an identifier, a number). */
+  openValue: boolean;
+  /** Every other literal (a keyword `bind`, a separator `,`, a spread `...`). */
+  literals: AttributeLiteral[];
+  /** Bracket pairs in the items whose content is code (`[ … ]`, `( … )`), other than the hole. */
+  groups: { open: string; close: string }[];
+  /** The literals right after which an identifier is code, not a name (`x=foo`, `...rest`, `as T`). */
+  codeAfter: string[];
+  /** The literals right after which a value may be an element. */
+  elementAfter: string[];
+  /** Tokens that stand in a tag by themselves outside the region's own (a code string or number as a value). */
+  tokens: string[];
+  /** The texts, no words, that may touch the end of a name: what follows it, and what may begin the next item. */
+  afterName: string[];
+  /** The `contextualScopes` entries within the rules of these items that name one of them: the identifier of a name
+   *  (`name`), and those of the sigils, name tokens and literals. */
+  name: ContextualScope | undefined;
+  contextual: ContextualScope[];
+}
+
+/** The attribute plan of a region (AttributePlan). A rule that contains itself, or an operator in its own body, is code: a highlighter
+ *  reads it by the code grammar, so only what it can begin with counts here. */
+export function attributePlan(grammar: Grammar, view: RegionView): AttributePlan {
+  const { region } = view;
+  const rules = new Map(grammar.rules.map((r) => [r.name, r]));
+  const tokens = new Map(grammar.tokens.map((t) => [t.name, t]));
+  const elementRules = new Set(grammar.rules.filter((r) => { const alts = r.body.type === 'alt' ? r.body.items : [r.body]; return alts.some((a) => isLit(a.type === 'seq' ? a.items[0] : a, region.tagOpen) && (a.type === 'seq' ? a.items : []).some((x) => x.type === 'ref' && (x.name === region.closeTag || x.name === region.selfClose))); }).map((r) => r.name));
+  const CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}', [region.hole.open]: region.hole.close };
+  /** The index of the literal that closes the bracket literal items[i], or -1. */
+  const closerOf = (items: readonly RuleExpr[], i: number): number => {
+    const open = items[i];
+    if (open.type !== 'literal' || CLOSE[open.value] === undefined) return -1;
+    let depth = 0;
+    for (let j = i; j < items.length; j++) {
+      if (isLit(items[j], open.value)) depth++;
+      else if (isLit(items[j], CLOSE[open.value]) && --depth === 0) return j;
+    }
+    return -1;
+  };
+  const isCode = (name: string): boolean => {
+    let code = false;
+    const seen = new Set<string>();
+    const visit = (e: RuleExpr, own: boolean): void => {
+      if (code) return;
+      switch (e.type) {
+        case 'op': case 'prefix': case 'postfix': code = own; return;
+        case 'seq': for (let i = 0; i < e.items.length; i++) { const j = closerOf(e.items, i); if (j > 0) i = j; else visit(e.items[i], own); } return;
+        case 'alt': e.items.forEach((x) => visit(x, own)); return;
+        case 'quantifier': case 'group': visit(e.body, own); return;
+        case 'sep': visit(e.element, own); return;
+        case 'ref':
+          if (e.name === name) { code = true; return; }
+          if (!rules.has(e.name) || elementRules.has(e.name) || seen.has(e.name)) return;
+          seen.add(e.name); visit(rules.get(e.name)!.body, false); return;
+      }
+    };
+    visit(rules.get(name)!.body, true);
+    return code;
+  };
+
+  // The items as a graph of leaves: which may come right after which (rules inlined, a bracket pair one leaf).
+  type Leaf = { kind: 'literal' | 'token' | 'ident' | 'group' | 'element'; text: string; rule: string; name: boolean; start: boolean; last: boolean; next: Set<Leaf>; prev: Set<Leaf> };
+  type Part = { first: Leaf[]; last: Leaf[]; nullable: boolean };
+  const leaves: Leaf[] = [];
+  const nameRule = view.attr && view.attr.rule !== view.attrRule ? view.attr.rule : null;
+  const EMPTY: Part = { first: [], last: [], nullable: true };
+  const link = (a: Leaf[], b: Leaf[]) => { for (const x of a) for (const y of b) { x.next.add(y); y.prev.add(x); } };
+  const leaf = (kind: Leaf['kind'], text: string, path: string[]): Part => {
+    const l: Leaf = { kind, text, rule: path[path.length - 1] ?? '', name: kind === 'ident' && nameRule !== null && path.includes(nameRule), start: false, last: false, next: new Set(), prev: new Set() };
+    leaves.push(l);
+    return { first: [l], last: [l], nullable: false };
+  };
+  const either = (parts: Part[]): Part => ({ first: parts.flatMap((p) => p.first), last: parts.flatMap((p) => p.last), nullable: parts.some((p) => p.nullable) });
+  const joined = (parts: Part[]): Part => parts.reduce((a, b) => {
+    link(a.last, b.first);
+    return { first: a.nullable ? [...a.first, ...b.first] : a.first, last: b.nullable ? [...a.last, ...b.last] : b.last, nullable: a.nullable && b.nullable };
+  }, EMPTY);
+  // what a code rule can begin with: its leaves, each also its end (what follows it is read by the code grammar)
+  const codeFirst = (name: string, path: string[]): Part => {
+    const seen = new Set<string>();
+    const out: Part[] = [];
+    const first = (e: RuleExpr): boolean /* nullable */ => {
+      switch (e.type) {
+        case 'literal': if (CLOSE[e.value] !== undefined) out.push(leaf('group', e.value, path)); return false;
+        case 'seq': for (const it of e.items) if (!first(it)) return false; return true;
+        case 'alt': return e.items.map(first).some(Boolean);
+        case 'group': return first(e.body);
+        case 'quantifier': return first(e.body) || e.kind !== '+';
+        case 'sep': return first(e.element);
+        case 'ref': {
+          if (seen.has(e.name)) return false;
+          seen.add(e.name);
+          if (elementRules.has(e.name)) { out.push(leaf('element', region.tagOpen, path)); return false; }
+          const r = rules.get(e.name);
+          if (r) return first(r.body);
+          out.push(leaf(tokens.get(e.name)?.identifier ? 'ident' : 'token', e.name, path));
+          return false;
+        }
+        case 'op': case 'prefix': case 'postfix': return false;
+        default: return true;
+      }
+    };
+    first(rules.get(name)!.body);
+    return either(out);
+  };
+  const build = (e: RuleExpr, path: string[]): Part => {
+    switch (e.type) {
+      case 'literal': return leaf('literal', e.value, path);
+      case 'seq': return seq(e.items, path);
+      case 'alt': return either(e.items.map((x) => build(x, path)));
+      case 'group': return build(e.body, path);
+      case 'quantifier': {
+        const p = build(e.body, path);
+        if (e.kind !== '?') link(p.last, p.first);
+        return e.kind === '+' ? p : { ...p, nullable: true };
+      }
+      case 'sep': {
+        const p = build(e.element, path), d = leaf('literal', e.delimiter, path);
+        link(p.last, d.first); link(d.last, p.first);
+        return p;
+      }
+      case 'ref': {
+        if (elementRules.has(e.name)) return leaf('element', region.tagOpen, path);
+        const r = rules.get(e.name);
+        if (!r) return leaf(tokens.get(e.name)?.identifier ? 'ident' : 'token', e.name, path);
+        if (isCode(e.name)) return codeFirst(e.name, path);
+        const p = build(r.body, [...path, e.name]);
+        if (e.name === view.attrRule) for (const l of p.first) l.start = true;
+        return p;
+      }
+      default: return EMPTY;
+    }
+  };
+  const seq = (items: readonly RuleExpr[], path: string[]): Part => {
+    const parts: Part[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const j = closerOf(items, i);
+      if (j > 0) { parts.push(leaf('group', (items[i] as { value: string }).value, path)); i = j; }
+      else parts.push(build(items[i], path));
+    }
+    return joined(parts);
+  };
+  for (const a of view.arms) {
+    // the items after the tag name (and its type arguments) up to the tag's end
+    const from = isLit(a[2], region.tagOpen) && a[3]?.type === 'sep' && isLit(a[4], region.tagClose) ? 5 : 2;
+    const to = a.findIndex((x, i) => i >= from && (isLit(x, region.tagClose) || (x.type === 'ref' && x.name === region.selfClose)));
+    if (isLit(a[1], region.tagClose) || to < 0) continue;
+    const p = seq(a.slice(from, to), []);
+    // an arm holds a repetition's body once: attributes follow each other
+    for (const l of p.last) l.last = true;
+    const starts = p.first.filter((l) => l.start);
+    if (starts.length && !a.slice(from, to).some((x) => x.type === 'sep')) link(p.last, starts);
+  }
+
+  // Which identifiers are names: in the name rule; at an attribute's start; joined to a name by a joiner; after a
+  // literal at the attribute's start when the assign may follow (`@x=…` written in the attribute rule itself).
+  const joiners = new Set(view.attr?.joiners ?? []);
+  const isAssignText = (l: Leaf) => l.kind === 'literal' && l.text === view.attrAssign;
+  const wordy = (s: string) => /\w/.test(s[0]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const l of leaves) {
+      if (l.kind !== 'ident' || l.name) continue;
+      const lead = (p: Leaf) => p.kind === 'literal' && !wordy(p.text) && p.start && [...l.next].some(isAssignText);
+      if (l.start || [...l.prev].some((p) => (p.kind === 'literal' && joiners.has(p.text) && [...p.prev].some((q) => q.name)) || lead(p))) { l.name = true; grew = true; }
+    }
+  }
+  const quoted = (name: string) => { const t = tokens.get(name); return t ? tokenPatternStringDelimiters(t).filter((q) => t.string || view.tagTokens.includes(t) || quoteScope(q)) : []; };
+  const isNameToken = (l: Leaf) => l.kind === 'token' && !quoted(l.text).length && !view.ownTokens.has(l.text) && (l.start || (nameRule !== null && l.rule === nameRule));
+  const isName = (l: Leaf) => l.name || isNameToken(l);
+  const isJoiner = (l: Leaf) => l.kind === 'literal' && joiners.has(l.text) && [...l.prev].some((p) => p.name);
+  const isSigil = (l: Leaf) => l.kind === 'literal' && !wordy(l.text) && l.next.size > 0 && [...l.next].every((n) => n.name) && (l.start || (nameRule !== null && l.rule === nameRule && ![...l.prev].some((p) => p.name && p.rule === nameRule)));
+  // the texts a leaf begins with (null: none to test)
+  const texts = (l: Leaf): string[] | null => l.kind === 'token' ? (quoted(l.text).length ? quoted(l.text) : null) : l.kind === 'ident' ? null : [l.text];
+
+  const plan: AttributePlan = { sigils: [], nameTokens: [], assigns: [], valueOpeners: [], openValue: false, literals: [], groups: [], codeAfter: [], elementAfter: [], tokens: [], afterName: [], name: undefined, contextual: [] };
+  const context = (l: Leaf): void => { const e = (grammar.contextualScopes ?? []).find((c) => ('token' in c ? l.kind !== 'literal' && c.token === l.text : l.kind === 'literal' && c.literal === l.text) && c.within.includes(l.rule)); if (e) { add(plan.contextual, e); if (l.name) plan.name ??= e; } };
+  const add = <T>(list: T[], x: T): void => { if (!list.some((y) => JSON.stringify(y) === JSON.stringify(x))) list.push(x); };
+  // the assigns: the first one, and the literals that take the same place before a value (`alt('=', ':=')`)
+  const key = (l: Leaf) => [...l.next].map((n) => leaves.indexOf(n)).sort((a, b) => a - b).join(' ');
+  const firstAssigns = leaves.filter((l) => isAssignText(l) && !isJoiner(l) && !isSigil(l) && [...l.prev].some(isName));
+  const isAssign = (l: Leaf) => l.kind === 'literal' && !wordy(l.text) && !isJoiner(l) && !isSigil(l) && firstAssigns.some((f) => f === l || key(f) === key(l));
+  for (const l of leaves) {
+    context(l);
+    if (l.kind === 'group' && l.text !== region.hole.open) add(plan.groups, { open: l.text, close: CLOSE[l.text] });
+    else if (l.kind === 'token' && isNameToken(l)) add(plan.nameTokens, { token: l.text, rule: l.rule });
+    else if (l.kind === 'token' && !view.ownTokens.has(l.text)) add(plan.tokens, l.text);
+    else if (isAssign(l)) {
+      add(plan.assigns, l.text);
+      for (const n of l.next) { const t = texts(n); if (t) t.forEach((x) => add(plan.valueOpeners, x)); else plan.openValue = true; }
+    } else if (l.kind === 'literal' && isSigil(l)) add(plan.sigils, { text: l.text, rule: l.rule });
+    else if (l.kind === 'literal' && !isJoiner(l)) {
+      const next = [...l.next].filter((n) => n.kind !== 'ident').map(texts);
+      const had = plan.literals.find((x) => x.text === l.text && x.rule === l.rule);
+      const lit: AttributeLiteral = { text: l.text, rule: l.rule, next: next.includes(null) || !l.next.size ? null : [...new Set((next as string[][]).flat())], ident: [...l.next].some((n) => n.kind === 'ident'), last: l.last };
+      if (!had) plan.literals.push(lit);
+      else { had.next = had.next && lit.next && [...new Set([...had.next, ...lit.next])]; had.ident ||= lit.ident; had.last ||= lit.last; }
+    }
+    if (l.kind === 'literal') for (const n of l.next) {
+      if (n.kind === 'ident' && !n.name) add(plan.codeAfter, l.text);
+      if (n.kind === 'element') add(plan.elementAfter, l.text);
+    }
+    if (isName(l)) for (const n of l.next) if (!isJoiner(n)) for (const t of texts(n) ?? []) if (!wordy(t)) add(plan.afterName, t);
+  }
+  plan.assigns.sort((a, b) => b.length - a.length);
+  return plan;
 }
 
 /** Whether a match of `p` can end with the unit `ch` (conservative: true when unsure). */

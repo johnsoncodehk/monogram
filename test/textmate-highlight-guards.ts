@@ -136,6 +136,14 @@ const cases: Case[] = [
   ...([['a + <b/>', '+'], ['a ?? <b/>', '??'], ['f(); <b/>', ';'], ['typeof <b/>', 'typeof'], ['a !== <b/>', '!=='], ['a * <b/>', '*']] as const).map(([src, op]) => ({
     label: `tsx element after \`${op}\` is a tag`, scope: 'source.tsx', lines: [`x = ${src}`],
     checks: [{ line: 0, text: 'b', scope: 'entity.name.tag' }] })),
+  // A self-closed element inside a tag's attribute does not close that tag: the attribute after it and the children.
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => ['{<I c="d" />}', '<I c="d" />'].map((value) => ({
+    label: `${scope}: \`<a b=${value} e>\` stays open after its attribute`, scope, lines: [`x = <a b=${value} e>text</a>; const y = 1`],
+    checks: [{ line: 0, text: 'e', scope: 'entity.other.attribute-name' }, { line: 0, text: 'text', scope: 'meta.jsx.children' },
+             { line: 0, text: 'const', scope: 'storage.type' }] }))),
+  // A tag name that something but white space or the tag's end touches is a tag's when a self-close follows.
+  ...['<obj. Member />', '<b: />'].map((src) => ({ label: `tsx \`${src}\` is a tag`, scope: 'source.tsx', lines: [`x = ${src};`],
+    checks: [{ line: 0, text: src.slice(1, src.search(/[.:]/)), scope: 'entity.name.tag' }, { line: 0, text: '/>', scope: 'punctuation.definition.tag.end' }] })),
   // ... and nowhere a value stands: after `++` (a value ending with the operator `+`), after an
   // operand and a block comment, after an identifier.
   ...(['a++ <b', 'a /**/ <b', 'a <b'] as const).map((src) => ({

@@ -4,6 +4,8 @@
 //   1. DIALECT rows: scope assertions on test/fixtures/elementdialect.ts (`@if` / `@each`
 //      directive keywords next to an `@name` annotation token, directive regions, a dynamic
 //      tag, shorthand attributes, a `<style>` raw-text body with a CSS embed).
+//      ATTRIBUTE rows: test/fixtures/attrdialect.ts, whose tags hold what JSX's do not (sigils, keywords, arguments,
+//      code and element values), each drawn only because its rules say so.
 //   2. AGNOSTIC rows: element syntax under rule names and conventions that are not JSX's
 //      (no `JSX*` rules, a declared tag-name scope, no upper/lower-case convention, `"`-only
 //      strings, no entities, no fragments; and a `[tag]…[/tag]` bracket syntax) must get its
@@ -37,6 +39,7 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
+import attrDialect from './fixtures/attrdialect.ts';
 import vuetpl, * as V from './fixtures/vuetpl.ts';
 import html from '../html.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
@@ -195,6 +198,57 @@ const textSrc = [
   scopeRow('dynamic close tag `</{tag}>` closes a tag', 'pass', undefined, g, src, '</{tag}', 0, s => inner(s).startsWith('punctuation.definition.tag.begin'));
   scopeRow('`</main>` closes the element', 'pass', undefined, g, src, 'main', 1, s => inner(s).startsWith('entity.name.tag'));
   rows.push({ section, id: 'the text dialect source parses', status: 'pass', check: () => { try { createParser(textDialect).parse(textSrc); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
+}
+
+// ── 1c. the ATTRIBUTE dialect (test/fixtures/attrdialect.ts): what a tag holds beyond `name="…"` and a hole ──
+const attrSrc = [
+  'const z = <a on|click={go} @key.up="u" #ref $slot data-id=12 b:=p.q c=[m, "s", 3] {h}>t</a>;',
+  '<b (n(1), k) @on(f(g), "x") bind:value={v} binder="w" x as T ...rest last>t</b>;',
+  '<c icon=<i j="v"/> body=<p>q</p> after="e" d={f({r: 1})} e>t {w({s: 2})} u</c>;',
+  '<d e=',
+  '  y o=',
+  '  <l m="1">n</l> k/* c */="e" {q}@end>t</d>;',
+  'const later = 1;',
+].join('\n');
+{
+  section = 'attributes';
+  const { grammar: g } = await load(attrDialect);
+  const name = has('entity.other.attribute-name'), tag = (s: string[]) => inner(s).startsWith('entity.name.tag'), code = (s: string[]) => inner(s).startsWith('variable') || inner(s).startsWith('entity.name.function') || inner(s).startsWith('entity.other.property');
+  const row = (id: string, at: string, nth: number, want: (s: string[]) => boolean) => scopeRow(id, 'pass', undefined, g, attrSrc, at, nth, want);
+  rows.push({ section, id: 'the attribute dialect source parses', status: 'pass', check: () => { try { createParser(attrDialect).parse(attrSrc); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
+  row('a joiner of the rules (`on|click`) is in the name', '|click', 0, name);
+  row('a sigil is in the name: `@` of `@key.up`', '@key', 0, name);
+  row('a sigil is in the name: `#` of `#ref`', '#ref', 0, name);
+  row('a name after a sigil with its own joiner: `up` of `@key.up`', 'up=', 0, name);
+  row('a name that is one token takes its declared scope: `$slot`', '$slot', 0, s => inner(s).startsWith('support.variable.slot'));
+  row('a second assign: the name before `:=` is a name', 'b:=', 0, name);
+  row('a second assign: `:=` is one operator', ':=', 0, s => inner(s).startsWith('keyword.operator'));
+  row('a number value', '12', 0, s => inner(s).startsWith('constant.numeric'));
+  row('an identifier value is code, not a name: `p` of `b:=p.q`', 'p.q', 0, code);
+  row('... to its end: `q` of `b:=p.q`', 'q c', 0, code);
+  row('a list value is code', 'm, ', 0, code);
+  row('a list value: its number', '3]', 0, s => inner(s).startsWith('constant.numeric'));
+  row('arguments between the tag name and the attributes are code', 'k) @', 0, code);
+  row('an attribute with arguments: its name', 'on(f', 0, name);
+  row('an attribute with arguments: they are code', 'g), "x"', 0, code);
+  row('a keyword of the attribute rule: `bind` before its `:`', 'bind:', 0, s => inner(s).startsWith('keyword.control.bind'));
+  row('the name after the keyword', 'value=', 0, name);
+  row('a name that begins with the keyword is a name: `binder`', 'binder', 0, name);
+  row('a keyword after a name: `as`', 'as T', 0, s => inner(s).startsWith('keyword.operator.as'));
+  row('the identifier after `as` is no attribute name', 'T ...', 0, code);
+  row('a spread without braces: `...`', '...rest', 0, s => inner(s).startsWith('keyword.operator.spread'));
+  row('a spread without braces: `rest` is no attribute name', 'rest', 0, code);
+  row('an element as a value: its tag name', 'i j', 0, tag);
+  row('an element as a value: its own attribute', 'j="v"', 0, name);
+  row('an element with children as a value: its text is text', 'q</p>', 0, s => !code(s) && !name(s) && inner(s) !== '');
+  row('the attribute after an element value', 'after=', 0, name);
+  row('braces inside a hole of a tag do not end it: the attribute after', 'e>t {w', 0, name);
+  row('braces inside a hole of the children do not end it: the text after', 'u</c>', 0, s => !code(s) && !name(s) && !has('meta.embedded.expression')(s));
+  row('an identifier value on the line after its assign', 'y o', 0, code);
+  row('an element value on the line after its assign', 'l m', 0, tag);
+  row('a name touched by a comment', 'k/*', 0, name);
+  row('a sigil name touching the hole before it', 'end>t', 0, name);
+  row('the code after the elements is code', 'const later', 0, s => inner(s).startsWith('storage.type'));
 }
 
 // ── 2. agnostic element syntax ──
@@ -576,7 +630,7 @@ for (const r of rows) {
   else xfail++;
   if (all) console.log(`  ${r.status === 'pass' ? (res.ok ? 'pass ' : 'FAIL ') : (res.ok ? 'XPASS' : 'xfail')} ${r.id}\n      saw: ${res.saw}${r.why && !res.ok ? `\n      why: ${r.why}` : ''}`);
 }
-for (const sec of ['dialect', 'textdialect', 'agnostic', 'parse', 'refusal', 'injection']) {
+for (const sec of ['dialect', 'textdialect', 'attributes', 'agnostic', 'parse', 'refusal', 'injection']) {
   const rs = rows.filter(r => r.section === sec);
   console.log(`${sec}: ${rs.filter(r => r.status === 'pass').length} pass rows, ${rs.filter(r => r.status === 'xfail').length} expected-fail rows`);
 }

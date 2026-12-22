@@ -71,10 +71,12 @@ evaluation asked for. That evaluation (a TSX dialect; reproduced on master `1d41
 parser accepts each dialect form but every form fails in at least one generator: 26 of its 38
 editor test cases fail and innermost-scope agreement is 80.0%. The causes are in the engine:
 
-- `src/editor/gen-textmate.ts` detects element syntax from the grammar, then emits a fixed repository of
-  patterns that reads no rule (`generateJsxPatterns`), so a dialect's additions never reach
-  the output; JSDoc has a built-in sub-grammar in the same way. No gate checks the generators
-  for language-specific code; `test/agnostic.ts` covers the parser.
+- `src/editor/gen-textmate.ts` drew an element from a fixed set of patterns that read no rule, so a
+  dialect's additions never reached the output. What a tag holds after its name now comes from the
+  attribute rule (`attributePlan` in `src/editor/region-view.ts`; rows in
+  `test/textmate-dialect.ts`). Still written in: a tag name that begins with a sigil or is a
+  keyword, a close tag that holds attributes or spans lines, and an element whose name touches a
+  comment. JSDoc has a built-in sub-grammar in the same way.
 - A token-stream grammar cannot enter a text or raw-text region for one construct. The parser's
   JSX child is `Ident | Number | String` and a few punctuators, so `<p>Don't</p>` is a parse
   error in Monogram's own TSX grammar; embeds (`source.css` in `<style>`) exist only in

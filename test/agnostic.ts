@@ -75,7 +75,7 @@ const gj = defineGrammar({
   rules: { JType, JGeneric, JElement, JExpr, JProgram }, entry: JProgram,
   elements: { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'JCloseTg', selfClose: 'JSelfEnd', hole: { open: '{', close: '}' }, name: 'jsx' },  // the declared element region
 });
-const jbegin = generateTmLanguage(gj).repository['jsx-self-closing-element-in-expression']?.begin ?? '';
+const jbegin = generateTmLanguage(gj).repository['jsx-element-in-expression']?.begin ?? '';
 check('gen-textmate JSX disambiguation skip-set quotes derived from grammar (~, not hardcoded \")',
   jbegin.includes('~[^~]*~') && !jbegin.includes('"[^"]*"') && !jbegin.includes("'[^']*'"));
 
@@ -144,7 +144,7 @@ const gc2 = defineGrammar({
 // #arrow-type-parameters begin guard AND the inverse JSX-trigger carve-out.
 const ctm = generateTmLanguage(gc2);
 const cbegin = ctm.repository['arrow-type-parameters']?.begin ?? '';
-const ccarve = ctm.repository['jsx-self-closing-element-in-expression']?.begin ?? '';
+const ccarve = ctm.repository['jsx-element-in-expression']?.begin ?? '';
 const kwOk = (s: string) => s.includes('\\bsubtypeof\\b') && !s.includes('\\bextends\\b') && !s.includes('\\bis\\b');
 check('gen-textmate no-comma constraint keyword derived from type-param rule (subtypeof, not hardcoded `extends`/`is`)',
   kwOk(cbegin) && kwOk(ccarve));

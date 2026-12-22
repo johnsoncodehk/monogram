@@ -519,6 +519,9 @@ Differences from the interpreter, none visible in the token stream:
 - Raw text with an embed: TextMate `begin` (open tag) / `end` (`</name`) with `contentName` and
   an `include` of the embed scope; tree-sitter a raw-text external token plus `injections.scm`;
   Monarch `nextEmbedded` at the open tag's end and `@pop` at the close tag.
+- What a tag holds after its name: the items of the attribute rule in its order (sigils, name tokens,
+  assigns, keywords, bracket groups, code and element values), read once by `attributePlan`
+  (`src/editor/region-view.ts`).
 - Directives in children: keyword patterns inside the children, from the same opener literals
   (keyword + required next literal), and continuation keywords after a body.
 - `textTokens`: the children's patterns include the text tokens before the text pattern, and the

@@ -5,7 +5,7 @@ import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, Token
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
-import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
+import { regionView, operandEntry, attributePlan, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   tokenEscapePatternSource,
   tokenBlockPatternSource,
@@ -332,7 +332,7 @@ function notAfterValueWithOptionalWhitespace(valueCharClass: string, maxWhitespa
  * The regex building-blocks used to disambiguate a `.tsx` generic-arrow type-param
  * list (`<T = X,>(…) =>`) from a JSX tag-open. Both #arrow-type-parameters' begin
  * guard AND its inverse (the carve-out appended to the JSX expression-start trigger
- * in generateJsxPatterns) scan the same `<…>` span, so they MUST stay mutually
+ * in generateElementPatterns) scan the same `<…>` span, so they MUST stay mutually
  * inverse — built once, here, from the grammar's own declarations:
  *
  *   • `<` / `>` — the generic delimiters. Confirmed by detectAngleBracketAmbiguity
@@ -503,7 +503,7 @@ function byScopeLiterals(overrides: Map<string, string[]>): Map<string, string[]
   return byScope;
 }
 
-function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockCommentPats: string[] = [], holeBraces: { include: string }[] = []): Record<string, TmPattern> {
+function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockCommentPats: string[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
   const result: Record<string, TmPattern> = {};
   const K = (s: string) => `${view.name}-${s}`;
   const region = view.region;
@@ -528,7 +528,6 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const tagObject = `variable.other.object.${langName}`;
   const tagAccessor = `punctuation.accessor.${langName}`;
   const attrName = `entity.other.attribute-name.${langName}`;
-  const attrAssign = `keyword.operator.assignment.${langName}`;
   const embeddedBegin = `punctuation.section.embedded.begin.${langName}`;
   const embeddedEnd = `punctuation.section.embedded.end.${langName}`;
   const strBegin = `punctuation.definition.string.begin.${langName}`;
@@ -541,15 +540,6 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const tpEnd = `punctuation.definition.typeparameters.end.${langName}`;
   const o = escapeRegex(region.tagOpen), c = escapeRegex(region.tagClose);
   const closeTok = escapeRegex(view.closeTagText), selfCloseTok = escapeRegex(view.selfCloseText);
-  // An OPTIONAL balanced type-argument group following the tag name, for the
-  // expression-position triggers' lookaheads (so `<Box<number> … />` / `<Box<A,B>>…`
-  // is recognised as a tag — the type-arg `>` must not be mistaken for the tag's own
-  // `>`). Oniguruma balanced-group recursion; the `?` makes it absent for a plain
-  // `<div …>`. Emitted only when an element arm carries tag type arguments.
-  const optTagTypeArgs = view.typeArgRule
-    ? `(?:\\s*${o}(?<TA>[^${escapeForCharClass(region.tagOpen)}${escapeForCharClass(region.tagClose)}]*(?:${o}\\g<TA>${c}[^${escapeForCharClass(region.tagOpen)}${escapeForCharClass(region.tagClose)}]*)*)${c})?`
-    : '';
-
   // An open tag is terminated by EITHER `tagClose` (children follow) or the self-close token.
   // `tagEndAhead` is the zero-width "open tag ends here" lookahead `(?=/?>)` (the self-close
   // token's prefix before `tagClose` optional). This lets the open-tag body stop just before
@@ -776,12 +766,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     patterns: [
       ...textTokenKeys.map(k => ({ include: `#${k}` })),
       ...directiveKeys.map(k => ({ include: `#${k}` })),
-      // A child element — `#<name>-element` covers BOTH the self-closing `<br/>` and the
-      // open `<span>…</span>` shape (its `end` matches `/>` OR `</name>`), so the
-      // separate `#<name>-self-closing-element` is NOT listed here: that rule's begin
-      // (`<name`, CONSUMING — unlike the element's zero-width lookahead begin)
-      // would greedily claim a NON-self-closing child `<span>` and, never finding a
-      // `/>`, run its region to EOF.
+      // A child element: the self-closing `<br/>` and the open `<span>…</span>` alike.
       { include: `#${K('element')}` },
       ...view.fragment ? [{ include: `#${K('fragment')}` }] : [],
       // A tag whose `<` is alone at end-of-line, its NAME on a following line (#825).
@@ -805,7 +790,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     beginCaptures: { '0': { name: embeddedBegin } },
     end: escapeRegex(region.hole.close),
     endCaptures: { '0': { name: embeddedEnd } },
-    patterns: [...holeBraces, { include: '$self' }],
+    patterns: [...codeBrackets(region.hole.close), { include: '$self' }],
   };
 
   // ── <name>-string-*: the tag tokens' quoted forms (own scope, no escapes / interpolation) ──
@@ -828,53 +813,80 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     }
   }
 
-  // ── <name>-attributes: name (assign value)? | a hole ──
-  // The attribute name from the attribute rule's NAME SHAPE (the declared prefix joiner splits off
-  // a prefix; every other joiner, a member-access text too, joins within the name: an attribute
-  // name is never an expression); the assign literal and the value's openers from the rule.
+  // ── <name>-attributes: the items a tag holds after its name, from the rules (region-view.ts attributePlan) ──
+  // Each item is told by its own text, or by the literal right before it: TextMate tries these patterns at every
+  // position of the tag, whatever came before. A name is drawn by the attribute rule's NAME SHAPE (the declared prefix
+  // joiner splits off a prefix; every other joiner, a member-access text too, joins within the name: an attribute name is
+  // never an expression), after a sigil (`@click`) when the rule has one, or by a token that is a name.
+  const plan = attributePlan(grammar, view);
   const aPrefix = view.attr?.prefix ?? null;
   const aIn = (view.attr?.joiners ?? []).filter(j => j !== aPrefix?.text);
   const attrNameRe = `${identRegex}${aIn.length ? `(?:(?:${aIn.map(escapeRegex).join('|')})${identRegex})*` : ''}`;
-  const valueOpeners: string[] = [];
-  const valueTokenKeys: string[] = [];
-  {
-    const rules = new Map(grammar.rules.map(r => [r.name, r]));
-    const seen = new Set<string>();
-    const firsts = (e: RuleExpr | undefined): void => {
-      if (!e) return;
-      if (e.type === 'literal') { if (!valueOpeners.includes(e.value)) valueOpeners.push(e.value); return; }
-      if (e.type !== 'ref' || seen.has(e.name)) return;
-      seen.add(e.name);
-      const tok = grammar.tokens.find(t => t.name === e.name);
-      if (tok) {
-        for (const q of tokenPatternStringDelimiters(tok)) if (!valueOpeners.includes(q)) valueOpeners.push(q);
-        if (!view.ownTokens.has(tok.name)) valueTokenKeys.push(tok.name.toLowerCase());
-        return;
-      }
-      const r = rules.get(e.name);
-      if (r) for (const arm of expandArms(r.body)) firsts(arm[0]);
-    };
-    if (view.attrRule !== null && view.attrAssign !== null) {
-      const r = rules.get(view.attrRule);
-      for (const arm of r ? expandArms(r.body) : []) {
-        const k = arm.findIndex(x => x.type === 'literal' && x.value === view.attrAssign);
-        if (k > 0 && arm[0].type === 'ref') firsts(arm[k + 1]);
-      }
-    }
+  const nameScope = plan.name ? `${plan.name.scope}.${langName}` : attrName;
+  // a literal's or token's scope: its `contextualScopes` entry within its rule, else its own declared scope, else `role`
+  const itemScope = (text: string, rule: string, declared: string | undefined, role: string): string =>
+    `${plan.contextual.find(e => ('token' in e ? e.token : e.literal) === text && e.within.includes(rule))?.scope ?? declared ?? role}.${langName}`;
+  const commentOpeners = grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
+    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
+  const anyOf = (texts: string[]) => texts.map(escapeRegex).join('|');
+  const word = (t: string) => /\w/.test(t[0]);
+  const afterName = `(?=\\s|${[...plan.afterName, ...commentOpeners].map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|$)`;
+  const literalScope = (t: string): string => {
+    const lit = plan.literals.find(l => l.text === t);
+    const declared = getScope(grammar.scopeOverrides, t);
+    return plan.assigns.includes(t) || !lit ? itemScope(t, view.attrRule ?? '', declared, 'keyword.operator.assignment') : itemScope(t, lit.rule, declared, word(t) ? 'keyword.other' : 'punctuation');
+  };
+  const attrPatterns: (TmPattern | { include: string })[] = [...commentIncludes];
+  // a value told by the literal before it: an element (`icon=<i/>`), or an identifier that is code, not a name (`x=foo`,
+  // `...rest`): a region from that literal over the one value, on its line or (after a literal that is no word) a later one
+  const elementIncludes = [...(region.rawText ?? []).flatMap(d => d.tags.map(t => K(`raw-element-${t}`))), ...view.dynamicTag ? [K('dynamic-element')] : [], K('element'), ...view.fragment ? [K('fragment')] : [], K('element-multiline')].map(k => ({ include: `#${k}` }));
+  const identCont = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}]`;
+  const access = highlightFacts(grammar).memberAccessTexts;
+  for (const lit of new Set([...plan.elementAfter, ...plan.codeAfter])) {
+    const element = plan.elementAfter.includes(lit), code = plan.codeAfter.includes(lit);
+    const starts = [...element ? [o] : [], ...code ? [identRegex] : []].join('|');
+    attrPatterns.push({
+      begin: `${word(lit) ? '\\s*' : ''}(${word(lit) ? boundedKeyword(lit) : escapeRegex(lit)})(?=\\s*(?:${starts}${word(lit) ? '' : '|$'}))`,
+      beginCaptures: { '1': { name: literalScope(lit) } },
+      end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners.map(escapeRegex)].join('|')})\\S)`].join('|'),
+      patterns: [...commentIncludes, ...element ? elementIncludes : [], ...code ? [{ include: '$self' }] : []],
+    });
   }
-  const attrPatterns: (TmPattern | { include: string })[] = [
-    ...commentIncludes,
-    {
-      match: `\\s*${aPrefix ? `(?:(${identRegex})(${escapeRegex(aPrefix.text)}))?` : ''}(${attrNameRe})(?=\\s|${view.attrAssign !== null ? `${escapeRegex(view.attrAssign)}|` : ''}${tagEndAlt}|$)`,
-      captures: aPrefix
-        ? { '1': { name: `entity.other.attribute-name.${aPrefix.prefix}.${langName}` }, '2': { name: `${aPrefix.scope}.${langName}` }, '3': { name: attrName } }
-        : { '1': { name: attrName } },
-    },
-  ];
-  if (view.attrAssign !== null && valueOpeners.length) {
-    attrPatterns.push({ match: `${escapeRegex(view.attrAssign)}(?=\\s*(?:${valueOpeners.map(escapeRegex).join('|')}))`, name: attrAssign });
+  // a keyword of the tag (`bind` in `bind:value`), where what follows it is what the rule has there: elsewhere it is a name
+  for (const l of plan.literals) if (word(l.text) && !plan.codeAfter.includes(l.text)) {
+    const next = l.next && [...l.next.map(t => `\\s*${word(t) ? boundedKeyword(t) : escapeRegex(t)}`), ...l.ident ? [`\\s+${identRegex}`] : [], ...l.last ? [`\\s*(?:${tagEndAlt}|$)`] : []];
+    attrPatterns.push({ match: `\\s*(${boundedKeyword(l.text)})${next?.length ? `(?=${next.join('|')})` : ''}`, captures: { '1': { name: literalScope(l.text) } } });
   }
-  attrPatterns.push(...stringKeys.map(k => ({ include: `#${k}` })), ...valueTokenKeys.map(k => ({ include: `#${k}` })), { include: `#${K('expression')}` });
+  const sigils = new Map<string, Set<string>>();
+  for (const x of plan.sigils) {
+    const scope = itemScope(x.text, x.rule, getScope(grammar.scopeOverrides, x.text), 'entity.other.attribute-name');
+    (sigils.get(scope) ?? sigils.set(scope, new Set()).get(scope)!).add(x.text);
+  }
+  for (const [scope, texts] of sigils)
+    attrPatterns.push({ match: `(${anyOf([...texts])})\\s*(${attrNameRe})${afterName}`, captures: { '1': { name: scope }, '2': { name: nameScope } } });
+  for (const { token: name, rule } of plan.nameTokens) {
+    const t = grammar.tokens.find(x => x.name === name)!;
+    attrPatterns.push({ match: `\\s*(${tokenPatternSource(t)})`, captures: { '1': { name: itemScope(name, rule, t.scope, 'entity.other.attribute-name') } } });
+  }
+  attrPatterns.push({
+    match: `\\s*${aPrefix ? `(?:(${identRegex})(${escapeRegex(aPrefix.text)}))?` : ''}(${attrNameRe})${afterName}`,
+    captures: aPrefix
+      ? { '1': { name: `entity.other.attribute-name.${aPrefix.prefix}.${langName}` }, '2': { name: `${aPrefix.scope}.${langName}` }, '3': { name: nameScope } }
+      : { '1': { name: nameScope } },
+  });
+  // the assigns, before a value (its opening text, when every value has one)
+  const openers = plan.valueOpeners.filter(t => !(t === region.tagOpen && plan.elementAfter.length));
+  if (plan.assigns.length) attrPatterns.push({
+    match: `${plan.assigns.length > 1 ? `(?:${anyOf(plan.assigns)})` : anyOf(plan.assigns)}${openers.length && !plan.openValue ? `(?=\\s*(?:${anyOf(openers)}))` : ''}`, name: literalScope(plan.assigns[0]),
+  });
+  for (const l of plan.literals) if (!word(l.text)) attrPatterns.push({ match: escapeRegex(l.text), name: literalScope(l.text) });
+  attrPatterns.push(...stringKeys.map(k => ({ include: `#${k}` })), ...plan.tokens.map(t => ({ include: `#${t.toLowerCase()}` })));
+  // a bracket pair of the rules is code (its own pair nested in it)
+  for (const g of plan.groups) {
+    const scope = (t: string) => `${getScope(grammar.scopeOverrides, t) ?? ({ '(': 'meta.brace.round', '[': 'meta.brace.square' } as Record<string, string>)[g.open] ?? 'punctuation'}.${langName}`;
+    attrPatterns.push({ begin: escapeRegex(g.open), beginCaptures: { '0': { name: scope(g.open) } }, end: escapeRegex(g.close), endCaptures: { '0': { name: scope(g.close) } }, patterns: [...codeBrackets(g.close), { include: '$self' }] });
+  }
+  attrPatterns.push({ include: `#${K('expression')}` });
   result[K('attributes')] = { patterns: attrPatterns };
 
   // ── <name>-tag-type-arguments: `<…>` generic type args on a tag (#1033) ──
@@ -893,16 +905,6 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     tagTypeArgsInclude.push({ include: `#${K('tag-type-arguments')}` });
   }
 
-  // ── <name>-self-closing-element: `<Tag …/>` ──
-  result[K('self-closing-element')] = {
-    name: `meta.tag.${langName}`,
-    begin: `(${o})\\s*${nameRe}`,
-    beginCaptures: { '1': { name: tagBegin }, ...nameCaptures(2) },
-    end: `(${selfCloseTok})`,
-    endCaptures: { '1': { name: tagEnd } },
-    patterns: [...tagTypeArgsInclude, { include: `#${K('attributes')}` }],
-  };
-
   // ── <name>-element: `<Tag …/>` (self-closing) OR `<Tag …> children </Tag>` ──
   // ONE region covers BOTH shapes (like the official `jsx-tag`), so the self-close-vs-
   // open decision is NOT made by a brittle lookahead at the trigger (which can't see
@@ -918,7 +920,9 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     ...nameCaptures(3),
     [String(3 + nameGroups)]: { name: tagEnd },
   };
-  const tagFollow = `(?:\\s|${tagEndAlt}|${o})`;
+  // A name that something else touches (`<obj. Member />`, the half-typed `<a: />`) still opens a tag when a self-close
+  // follows on the line before any tag close.
+  const tagFollow = `(?:\\s|${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
   const childrenRegion = (begin: string, beginCaptures?: Record<string, TmCapture>): TmPattern => ({
     begin,
     ...beginCaptures ? { beginCaptures } : {},
@@ -990,12 +994,6 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // tag's `tagOpen`) is shared by the begin (zero-width) and the end (closes when the skip-run
   // no longer reaches a tag). `commentIncludes` is prepended so a leading block comment skipped
   // by the lookahead is still scoped before the element takes the tag.
-  const selfCloseBody = `(${o})\\s*${nameRe}${optTagTypeArgs}[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok}`;
-  result[K('self-closing-element-in-expression')] = {
-    begin: exprStartLA(selfCloseBody),
-    end: exprEndLA(selfCloseBody),
-    patterns: [...commentIncludes, { include: `#${K('self-closing-element')}` }],
-  };
   const elementBody = `(${o})\\s*${nameRe}${tagFollow}`;
   result[K('element-in-expression')] = {
     begin: exprStartLA(elementBody),
@@ -3112,7 +3110,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // from the grammar's declarations (generic `<`/`>`, the `sep` `,`, the `string`
   // quotes, the JSX close-tag) and SHARED by both sides so they can't drift:
   // #arrow-type-parameters' positive begin guard (below) and its inverse — the
-  // carve-out appended to the JSX expression-start trigger in generateJsxPatterns.
+  // carve-out appended to the JSX expression-start trigger in generateElementPatterns.
   // Built only when `<…>` is a generic delimiter; null for a plain JS `.jsx` grammar
   // (no generics).
   const angleDisambig = angleBracket
@@ -3152,14 +3150,16 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // at bracket depth 0: an object literal or block inside it (`${f({ a: 1 })}`, `${xs.map(x => {
   // … })}`) must not end it at its own `}`. The bracket pair whose close is the hole's closer (a
   // `punctuation.bracket.*` scope naming exactly two literals, the pairs Monarch's `brackets`
-  // read) becomes a region nested in itself, listed before `$self`; no pair, no region.
+  // read; else the bracket the rules write with that closer) becomes a region nested in itself,
+  // listed before `$self`; no pair, no region.
   const holeBraceKeys = new Map<string, string>();
   const holeBraces = (close: string): { include: string }[] => {
     let key = holeBraceKeys.get(close);
     if (!key) {
       const pair = [...byScopeLiterals(scopeOverrides)].find(([sc, lits]) => sc.startsWith('punctuation.bracket.') && lits.length === 2 && lits[1] === close);
-      if (!pair) return [];
-      const [scope, [open]] = pair;
+      const open = pair ? pair[1][0] : ({ ')': '(', ']': '[', '}': '{' } as Record<string, string>)[close];
+      if (open === undefined || !facts.allLiterals.has(open)) return [];
+      const scope = pair ? pair[0] : getScope(scopeOverrides, open) ?? 'punctuation';
       key = `hole-brackets${holeBraceKeys.size ? `-${holeBraceKeys.size + 1}` : ''}`;
       holeBraceKeys.set(close, key);
       repository[key] = {
@@ -3175,13 +3175,13 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   if (view) {
     // The grammar's comment repo keys (derived, not hardcoded) so a `//` / `/* */`
     // comment is recognised inside an open tag — legal between attributes (#585).
-    const elPatterns = generateElementPatterns(langName, identPattern, view, grammar, angleDisambig, facts.commentRepoKeys, facts.blockCommentMatchers, holeBraces(view.region.hole.close));
+    const elPatterns = generateElementPatterns(langName, identPattern, view, grammar, angleDisambig, facts.commentRepoKeys, facts.blockCommentMatchers, holeBraces);
     for (const [key, pattern] of Object.entries(elPatterns)) repository[key] = pattern;
     // The disambiguated, expression-position triggers go at the very top (before
     // #generic-call / #comparison): a `<` at expression-start with a tag-shaped
     // lookahead is an element, never a comparison/generic (those follow a value operand).
-    // Self-closing before open before fragment (their ranks in section 7).
-    for (const [k, rank] of [['self-closing-element-in-expression', -6], ['element-in-expression', -5.5], ['dynamic-element-in-expression', -5.4], ['fragment-in-expression', -5]] as const) {
+    // An element before a dynamic one before a fragment (their ranks in section 7).
+    for (const [k, rank] of [['element-in-expression', -5.5], ['dynamic-element-in-expression', -5.4], ['fragment-in-expression', -5]] as const) {
       const key = `${view.name}-${k}`;
       if (!elPatterns[key]) continue;
       topPatterns.push({ include: `#${key}` });
@@ -5137,7 +5137,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         // otherwise — keeping the TS output byte-identical. The skip-set body
         // (`angleDisambig.topTypeParam`) is derived from the grammar and SHARED with
         // the carve-out appended to the JSX expression-start triggers (see
-        // generateJsxPatterns), so the positive guard here and its inverse there stay
+        // generateElementPatterns), so the positive guard here and its inverse there stay
         // mutually exclusive by construction.
         const topComma = view ? `(?=${angleDisambig.topTypeParam})` : '';
         repository['arrow-type-parameters'] = {
@@ -6970,11 +6970,12 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     repository,
   };
   // The contextualScopes entries this grammar renders nowhere (no derived construct region includes
-  // them, and none is the region's tag-name entry): recorded as refusals (textmateRefusals).
+  // them, and none is an entry of the region's tag name or attributes): recorded as refusals (textmateRefusals).
   const included = (grammar.contextualScopes ?? []).length ? JSON.stringify(repository) : '';
-  const tagEntry = tagNameContextualScope(grammar, regionView(grammar));
+  const tagEntry = tagNameContextualScope(grammar, view);
+  const attrEntries = view ? attributePlan(grammar, view).contextual : [];
   tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
-    entry === tagEntry || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
+    entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
   return shareRepeatedRules(tm);
 }
