@@ -258,20 +258,25 @@ two behaviours on a toy where they differ (an element right after a value).
 ### TypeScript's vetoes (`typeParameters`)
 
 - `head`: a character pattern tested right after the `<`: tsc's own JSX lookahead. `<T,`,
-  `<T =`, `<const T,`, `<T extends U` begin type parameters; `extends=` / `extends>` /
-  `extends/` are attributes.
+  `<T =`, `<const T,`, `<T extends U` begin type parameters; `extends =` / `extends >` /
+  `extends /` are attributes. The pattern skips blanks, not comments: one that can pass every unit
+  would make each tag count as read to the end of the text (Relex, below).
 - `signature`: type positions (`type F = <T>(x: T) => T`, `{ <T>(x: T): T }`, `new <T>() => T`).
   tsc knows it is in a type; a lexer cannot, so the lexer guesses and the parser decides. The lexer
   opens an element at `<Name>`. Where the text after its `>` begins with `(`, it reads at most 256
   units on (`lexElGuess`): the closing `)` followed by one of `then` (`=>`, `:`), or a first
-  parameter with a type (`certain`), or no closer at all and a first parameter (`unclosed`), is taken for a signature, and the text is lexed as code; a
-  close tag before the `)`, or anything else after it, is text. The three tokens `<`, `Name`, `>` are
-  the same in both readings, so nothing is lexed twice.
+  parameter with a type (`certain`), or no closer at all and a first parameter (`unclosed`), is
+  taken for a signature, and the text is lexed as code; a close tag before the `)`, or anything else after it,
+  is text. The three tokens `<`, `Name`, `>` are the same in both readings, so nothing is lexed twice.
   A wrong guess is repaired by the parser as a wrongly guessed slash is (`src/ir/trail.algo.ts`): after a
   type-parameter list it demands code where text follows (step `recode`), after an element's start tag it
-  demands text where a `(` follows (step `retag`). Such a demand lexes the text again from there; the
-  guess is right on every such head of tsc's own TSX tests, so it is rare. In an expression
-  `<T>(x: T) => x` stays an error, as in tsc: that is a rule of the grammar (`noLoneName` in `jsx.ts`).
+  demands text where a `(` follows (step `retag`). Such a demand lexes the text again from there, and a
+  document that holds a wrongly guessed head does so at each edit. It takes text that begins like a typed
+  parameter and goes on with a comma or a `;` (`<li>(a: b), c</li>`), a signature with neither types nor a
+  result (`interface I { <T>(x); }`), or a list that neither the pattern nor the guess knows (`<const T>(x: T) => T`
+  in a type, a comment before the `,` or the `extends`).
+  In an expression `<T>(x: T) => x` stays an error and `<T extends U>…` is never an element, as in tsc: those
+  are rules of the grammar (`loneName`, `listHead` in `jsx.ts`), which hold whatever the lexer guessed.
 
 ## Directives
 
