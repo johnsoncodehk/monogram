@@ -5773,17 +5773,15 @@ function finishedRules(of: Grammar): TmGrammar {
   // begins with nothing an expression goes on with. An operator at the end of a line takes the next one in.
   const valueLines = facts.valueLines;
   if (repository['method-signature'] && repository['code-block'] && valueLines) {
-    // an operator that ends like a shorter one (`&&` like `&`) is read by that one's character
-    const single = valueLines.operandDue.filter(l => l.length === 1), longer = valueLines.operandDue.filter(l => l.length > 1 && !single.includes(l[l.length - 1]));
-    const due = [`[${single.map(escapeForCharClass).join('')}]`, ...longer.map(escapeRegex)];
-    const postfix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'postfix').map(o => escapeRegex(o.value)));
     const comment = commentAhead.join('|');
     repository['member-initializer'] = {
       begin: '(?<![=!<>+\\-*/%&|^~])(=)(?![=>])',
       beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
       end: `(?=[;,}])|${lineEnds(valueLines.continuers)}`,
       patterns: [
-        { begin: `(?<=${due.join('|')})${postfix.length ? `(?<!${postfix.join('|')})` : ''}(?=\\s*(?:$|${comment}))`, end: `(?!${comment})(?=\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })) },
+        // Read with its operator, never by looking back at one: a comment may end in the same character.
+        { begin: `(?:\\G|(${valueLines.operandDue.map(escapeRegex).join('|')}))(?=\\s*(?:$|${comment}))`, beginCaptures: { '1': { patterns: [{ include: '$self' }] } },
+          end: `(?!${comment})(?=\\S)`, patterns: [...facts.commentRepoKeys.map(k => ({ include: `#${k}` })), ...arrowParamIncludes] },   // parameters may be told by the start of their line
         { include: '#code-block' }, ...nestedBracketsInValue(), { include: '$self' },
       ],
     };

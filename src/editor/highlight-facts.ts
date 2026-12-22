@@ -2837,7 +2837,8 @@ export interface ValueLines {
    *  as its name. */
   continuers: string[];
   /** The symbols after which an expression is still due, so that a line break after one says nothing. Left
-   *  out is what may be the end of something as well: `>` (type arguments), `/` (a regex), `!`. */
+   *  out is what may be the end of something as well (`>` of type arguments, `/` of a regex, `!`), and
+   *  what a second symbol has to follow (the `?` of `a ? b : c`): that stands in a region of its own. */
   operandDue: string[];
 }
 /** valueLines: see ValueLines. Null for a grammar without operators. */
@@ -2857,6 +2858,7 @@ export function valueLines(grammar: Grammar): ValueLines | null {
   for (const [l] of findWindows(g, [symbol, isValue])) due.add(text(l));
   const ends = new Set<string>();   // an expression, then the symbol, then nothing
   g.node.forEach((e, v) => { if (isValue(e)) for (const l of reachable(g, v, zeroWidthItem, symbol)) if (g.isLast[l] && g.rootKind[g.root[l]] === 'rule') ends.add(text(l)); });
+  for (const [l] of findWindows(g, [symbol, isValue, symbol])) if (continuers.has(text(l)) && !infix.includes(text(l))) ends.add(text(l));
   if (highlightFacts(grammar).regexLiteral) ends.add('/');
   return {
     continuers: longestFirstOf([...continuers].filter(l => !isKeywordLiteral(l))),
