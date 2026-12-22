@@ -40,7 +40,8 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   closeMarker` that token alone is tried, by its own pattern, and lexed nowhere else; where it does
   not match there the tag has no name; further `closeMarker`s keep the position: so a template's
   attribute name parts can exclude `:` `.` while `svg:rect` is one tag name, and `</ p>` is no close
-  tag of `p`), `voidTags` (an open tag's
+  tag of `p`), `ignoreNameCase` (an end tag closes the start tag of its name in any case, and the optional
+  end tags find names so; without it names are compared exactly, as XML's are), `voidTags` (an open tag's
   void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
   HTML's unquoted value after `=`; with `inner`, only after a literal that stands inside a name: Vue's
   modifier, the text after each inner `.` of a directive's name, so `:a.[b.c]` has the modifiers `[b` and

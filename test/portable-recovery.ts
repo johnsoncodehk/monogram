@@ -592,6 +592,11 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     ['<a>x</b>', [[4, 8, "unexpected '<'"], [8, 8, "expected '</a>'"]]],
     ['<div>a</i>b</div>', [[6, 10, "unexpected '<'"]]],
   ],
+  xml: [
+    // names compare exactly in a repair too: `</A>` names no open `a`, and closes an outer `A`
+    ['<a>x</A>', [[4, 8, "unexpected '<'"], [8, 8, "expected '</a>'"]]],
+    ['<A><a></A>', [[6, 6, "expected '</a>'"]]],
+  ],
   vuetpl: [
     // (b) at an end tag naming an open ancestor
     ['<div><p>a<b>u</div>', [[13, 13, "expected '</b>'"], [13, 13, "expected '</p>'"]]],

@@ -14,7 +14,7 @@ import { tokenPatternLiteralRuns, tokenPatternStringDelimiters } from './token-p
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
-export type CodeElementRegion = Omit<ElementRegion, 'entry' | 'closeTag' | 'selfClose' | 'hole' | 'tagTokens' | 'tagName' | 'voidTags'>
+export type CodeElementRegion = Omit<ElementRegion, 'entry' | 'closeTag' | 'selfClose' | 'hole' | 'tagTokens' | 'tagName' | 'ignoreNameCase' | 'voidTags'>
   & { closeTag: string; selfClose: string; hole: { open: string; close: string }; tagTokens?: string[] };
 
 /** The grammar's element region when it is entered from code; undefined for none or a root region.
@@ -24,7 +24,7 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   if (!el || el.entry === 'root') return undefined;
   const missing = (['closeTag', 'selfClose', 'hole'] as const).filter((k) => el[k] === undefined);
   if (missing.length) throw new Error(`elements: a region entered from code needs ${missing.join(', ')}`);
-  const only = [...(el.tagName !== undefined ? ['tagName'] : []), ...(el.voidTags ? ['voidTags'] : []),
+  const only = [...(el.tagName !== undefined ? ['tagName'] : []), ...(el.ignoreNameCase ? ['ignoreNameCase'] : []), ...(el.voidTags ? ['voidTags'] : []),
     ...((el.tagTokens ?? []).some((t) => typeof t !== 'string') ? ['a tagTokens entry with `after`'] : [])];
   if (only.length) throw new Error(`elements: ${only.join(', ')} is carried only in a root region so far (the portable lexers and the region generators do not read it)`);
   return el as CodeElementRegion;

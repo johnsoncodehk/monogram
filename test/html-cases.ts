@@ -51,7 +51,7 @@ export const HTML_WELL_FORMED: string[] = [
   '<script src="x"/>body</script>',
   // Tag names are ASCII case-insensitive (WHATWG §13.1.2): an end tag names its element in
   // any case.
-  '<a></A>',
+  '<a></A>', '<Foo></foo>', '<a.B></a.b>', '<a-b></A-b>',
   '<DIV><Span>x</SPAN></div>',
   // …and so are the optional-end-tag names and their trigger siblings.
   '<UL><LI>a<li>b</Ul>',
