@@ -17,6 +17,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { cpus, tmpdir } from 'node:os';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Generated } from './gate-deps.ts';
 
 // tier 'ci': the gate runs in CI (and with --all), not in the inner loop (`--changed`): a
 // whole-corpus cross or a gate of more than about ten seconds whose inputs rarely change.
@@ -47,6 +48,11 @@ const PORTABLE_SHARDS = {
 const sharded = (cls: keyof typeof PORTABLE_SHARDS, rest: string | undefined): Gate[] => [
   ...PORTABLE_SHARDS[cls].map((gs, i): Gate => ({ group: 'emit-parity', name: `portable-targets/${cls}-${i + 1}`, args: [`test/portable-${cls}.ts`, `--grammars=${gs}`], tier: 'ci', targets: true })),
   ...(rest === undefined ? [] : [{ group: 'emit-parity', name: `portable-targets/${cls}-${rest}`, args: [`test/portable-${cls}.ts`, `--grammars-except=${PORTABLE_SHARDS[cls].join(',')}`], tier: 'ci', targets: true } as Gate]),
+];
+// What `npm run gen` writes and git ignores (.gitignore), for test/gate-deps.ts: a change to the
+// generator or the grammar never shows as a change to the file a gate reads.
+const GENERATED: Generated[] = [
+  { file: /^([\w-]+)\.cst-match\.ts$/, from: (m) => ['src/shape/gen-cst-match.ts', `${m[1]}.ts`], by: 'src/cli.ts' },
 ];
 const GATES: Gate[] = [
   { group: 'core', name: 'agnostic', args: ['test/agnostic.ts'] },
@@ -290,7 +296,7 @@ if (changedMode) {
     // a gate of the ci tier runs when its own script changed: the change is to that gate
     if (g.tier === 'ci' && !all && !changed.has(script)) { skipped.push(`${label.padEnd(36)} tier ci (runs in CI; --all runs it)`); continue; }
     if (quickMode && !g.quick && !changed.has(script)) { notQuick.push(g); continue; }
-    const { common, targets } = gateTargetDeps(script, g.reads);
+    const { common, targets } = gateTargetDeps(script, g.reads, GENERATED);
     const size = common.size + [...targets.values()].reduce((n, t) => n + t.size, 0);
     const hitTargets = [...targets].filter(([, fs]) => [...changed].some((f) => fs.has(f))).map(([t]) => t);
     // the quick tier compiles a real grammar's Go parser when the Go target's own code changed
@@ -302,7 +308,7 @@ if (changedMode) {
   }
   for (const s of skipped) console.log(`    · skip ${s}`);
   // the gates --changed would run that the quick tier leaves out: they run in `--changed` and CI
-  const affected = notQuick.filter((g) => [...changed].some((f) => gateDeps(g.args.find((a) => a.endsWith('.ts'))!, g.reads).has(f)) || global.length);
+  const affected = notQuick.filter((g) => [...changed].some((f) => gateDeps(g.args.find((a) => a.endsWith('.ts'))!, g.reads, GENERATED).has(f)) || global.length);
   if (affected.length) console.log(`    · not in the quick tier (\`--changed\` and CI run them): ${affected.map((g) => `${g.group}/${g.name}`).join(', ')}`);
   gates = quickMode ? run.map((g) => (g.quick ? { ...g, env: { ...g.env, CHECK_QUICK: '1' } } : g)) : run;
   if (listOnly) { for (const g of gates) console.log(`    → run  ${g.group}/${g.name}${g.env ? `  (${Object.entries(g.env).map(([k, v]) => `${k}=${v}`).join(' ')})` : ''}`); console.log(`  ${gates.length} gate(s) to run, ${skipped.length} skipped`); process.exit(0); }
@@ -373,7 +379,7 @@ if (TRACE) {
   for (const r of ordered) {
     let traced: string[] = [];
     try { traced = readFileSync(traceFile(r.gate), 'utf8').split('\n').filter(Boolean); } catch { continue; }
-    const deps = gateDeps(r.gate.args.find((a) => a.endsWith('.ts'))!, r.gate.reads);
+    const deps = gateDeps(r.gate.args.find((a) => a.endsWith('.ts'))!, r.gate.reads, GENERATED);
     const missing = traced.filter((f) => !deps.has(f));
     if (!missing.length) continue;
     r.ok = false;

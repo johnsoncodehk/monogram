@@ -118,7 +118,8 @@ What an agent or a developer runs while working: only the gates whose inputs cha
 (default `origin/master`; committed, staged, unstaged and untracked changes all count), and only the
 gates not of tier `ci`. A gate's inputs are DERIVED from its source by `test/gate-deps.ts` (its module
 graph and every repository path a string literal in it names; a template's holes match any text),
-plus the `reads` its entry in `test/check.ts` declares; a change to `test/check.ts`, `package.json`,
+plus the `reads` its entry in `test/check.ts` declares; a generated file that git ignores
+(`*.cst-match.ts`) stands for its generator and grammar, `GENERATED` in `test/check.ts`; a change to `test/check.ts`, `package.json`,
 the lockfile or `tsconfig.json` runs every gate. It prints each skipped gate and why. It GUARANTEES
 that no skipped gate of the inner tier could have seen the change: CI runs every gate with
 `CHECK_TRACE_DEPS=1`, which traces the files each gate opens and fails when one is not among its

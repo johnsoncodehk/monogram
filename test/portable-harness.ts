@@ -753,7 +753,8 @@ function goldenInputs(holds: (spec: { indent?: { tagScope?: unknown }; elements?
   const dir = new URL('./golden/lexer/', import.meta.url);
   const out = new Set<string>();
   for (const f of readdirSync(dir)) {
-    if (!f.endsWith('.json')) continue;
+    // a regex, not endsWith of a string: test/gate-deps.ts reads a bare suffix as every root file that has it
+    if (!/\.json$/.test(f)) continue;
     const g = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { spec: { indent?: { tagScope?: unknown }; elements?: { entry?: string } }; cases: [string, unknown][] };
     if (holds(g.spec)) for (const [src] of g.cases) out.add(src);
   }
