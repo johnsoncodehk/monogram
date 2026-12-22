@@ -2,7 +2,7 @@
 // it) from typescript.ts, in the core calculus only (src/shape/shape2-schema.ts): the expressions
 // below, the root, the statements, functions, arrows and their parameters (as in
 // shape-v2-estree-expr.ts), binding patterns, object / array literals, spread and templates,
-// classes, and modules (import / export, with the modifiers the wrapping arms hand a declaration).
+// classes, and modules (import / export, with the modifiers written before a declaration).
 // Checked against tsc's parser by test/shape2-oracle.ts. Not total: an arm outside the subset
 // (`switch`, other declarations, an object member's modifier words, decorators, type syntax) is
 // unmapped, and a unit that reaches one is reported as outside the subset, not compared.
@@ -10,7 +10,7 @@
 // Positions: a node's start is tsc's `getStart()` (the first token); tsc's `pos` (leading trivia
 // included) is not produced (the harness compares it only when both sides carry it).
 import {
-  absent, and, armOf, branch, c, child, cook, dropLastIf, fold, get, iff, inh, let_, map, match, node, not, or, orElse, present, record, syn, text, v, list, spread,
+  absent, armOf, branch, c, child, cook, dropLastIf, field, fold, get, iff, let_, map, match, node, not, onKind, or, orElse, present, record, syn, text, v, with_, list, literal, spread,
   type ShapeSpec, type Term,
 } from '../../src/shape/shape2-schema.ts';
 import { defineShape } from '../../src/shape/shape2-eval.ts';
@@ -24,23 +24,17 @@ const numeric = (leaf: string): Term => node('NumericLiteral', { text: cook('tsN
 const stringLiteral = (leaf: string): Term => node('StringLiteral', { text: cook('stringValue', leaf), hasExtendedUnicodeEscape: cook('hasExtendedUnicodeEscape', leaf) }, { from: leaf, to: leaf });
 const name = (): Term => branch('alt', { ident: idOf('ident'), privateField: privateOf('privateField') });
 
-// ── Modifiers handed down (the node-valued inherited attribute `modifiers`) ──
+// ── Modifiers written before a declaration ──
 // tsc puts the `export` / `declare` words and the outer decorators on the INNER declaration
 // (`export declare function f(): void;` is one FunctionDeclaration whose modifiers are
-// [ExportKeyword, DeclareKeyword]); in the grammar they sit in the Decl arms that wrap it. Each
-// wrapping arm hands the declaration the list it got with its own words appended, built only
-// from what precedes the declaration; a RECEIVER places the list before its own modifiers and
-// then starts at the first inherited one.
+// [ExportKeyword, DeclareKeyword]); in the grammar they sit in the Decl arms that wrap it. A
+// wrapping arm restates the declaration it has: its own words before the modifiers there.
 type Item = Term | { spread: Term };
-/** A receiver: `fields`, and `modifiers` = the inherited ones then `own` (absent when both are
- * empty: `ownPresent` says whether `own` is). With inherited modifiers the node spans from the
- * first of them to the end of its arm. */
-const receiver = (type: string | Term, own: Item[], ownPresent: Term, fields: Record<string, Term>): Term =>
-  let_('$modifiers', inh('modifiers'), let_('$arm', absent, iff(present('$modifiers'),
-    node(type, { modifiers: list(spread(v('$modifiers')), ...own), ...fields }, { from: '$modifiers', to: '$arm' }),
-    node(type, { modifiers: iff(ownPresent, list(...own), absent), ...fields }))));
-/** What a wrapping arm hands its declaration: what it got, then its own words. */
-const handDown = (...own: Item[]): Term => list(spread(inh('modifiers')), ...own);
+/** A declaration a wrapping arm may restate (`modified`): its `modifiers` are written even when it has none of its own. */
+const declaration = (type: string | Term, own: Item[], ownPresent: Term, fields: Record<string, Term>): Term =>
+  node(type, { modifiers: ownPresent.t === 'const' && ownPresent.value === false ? absent : iff(ownPresent, list(...own), absent), ...fields });
+/** The declaration `name` with the arm's own words before its modifiers, from the first of them. */
+const modified = (name: string, ...own: Item[]): Term => with_(name, { modifiers: list(...own, spread(orElse(field(name, 'modifiers'), list()))) });
 
 const BINARY: Record<string, string> = {
   '=': 'EqualsToken', '+=': 'PlusEqualsToken', '-=': 'MinusEqualsToken', '*=': 'AsteriskEqualsToken', '/=': 'SlashEqualsToken',
@@ -122,9 +116,12 @@ const variableList = (): Term => declarationList('kind', match(text('kind'), { v
 const usingList = (): Term => iff(present('awaitKeyword'), declarationList('awaitKeyword', c('Const|Using')), declarationList('usingKeyword', c('Using')));
 /** The statements (ECMA-262 14), one node per Stmt arm. */
 const STATEMENTS: Record<string, Term> = {
+  switch_: node('SwitchStatement', {
+    expression: commaOf('expr', literal(','), 'expr2'), caseBlock: node('CaseBlock', { clauses: child('switchCase') }, { from: literal('{'), to: literal('}') }),
+  }),
   block: child('block'),
-  variable: receiver('VariableStatement', [], c(false), { declarationList: variableList() }),
-  using: receiver('VariableStatement', [], c(false), { declarationList: usingList() }),
+  variable: declaration('VariableStatement', [], c(false), { declarationList: variableList() }),
+  using: declaration('VariableStatement', [], c(false), { declarationList: usingList() }),
   if_: node('IfStatement', { expression: commaOf('condition'), thenStatement: child('consequence'), elseStatement: child('alternative') }),
   while_: node('WhileStatement', { expression: commaOf('condition'), statement: child('body') }),
   do_: node('DoStatement', { statement: child('body'), expression: commaOf('condition') }),
@@ -170,7 +167,7 @@ const fnFields = (a: FnArm, name: Term, body: Term, modifiers = true): Record<st
 });
 // A declaration's body is a block, or none (an overload or an ambient signature). It receives the
 // modifiers of the arms that wrap it, then its own (`own`, and `async`).
-const functionDeclaration = (a: FnArm, name: Term, own: Item[] = [], ownPresent: Term = c(false)): Term => receiver('FunctionDeclaration',
+const functionDeclaration = (a: FnArm, name: Term, own: Item[] = [], ownPresent: Term = c(false)): Term => declaration('FunctionDeclaration',
   [...own, ...(isAsyncFn(a) ? [token('AsyncKeyword', 'asyncKeyword')] : [])], isAsyncFn(a) ? c(true) : ownPresent,
   fnFields(a, name, branch('body', { block: child('block'), semi: absent }), false));
 const FUNCTION_DECLARATIONS = Object.fromEntries(FUNCTIONS.map((a) => [a, functionDeclaration(a, idOf('name'))]));
@@ -272,6 +269,8 @@ const PARAM_RULES: ShapeSpec['rules'] = {
   },
 };
 
+/** The object / callee of a link. A `!` in an optional chain is a link of it (tsc's NonNullChain) only when a link follows. */
+const link: Term = iff(syn('optional', 'left'), onKind('left', { NonNullExpression: with_('left', { flags: c('OptionalChain') }, { from: 'left', to: 'left' }) }, child('left')), child('left'));
 /** tsc's OptionalChain flag: every link of a chain that holds a `?.` (synthesized `optional`). */
 const chainFlags: Term = iff(syn('optional'), c('OptionalChain'), absent);
 
@@ -374,10 +373,16 @@ const PRIMARY: Record<string, Term> = {
 // A modifier word is its keyword token. tsc's `modifiers` list holds the decorators and the words
 // in source order, and is absent when empty. A class that an `export` / `declare` / prefix arm
 // wraps receives that arm's words first (`receiver`).
-/** A heritage element's top: tsc's ExpressionWithTypeArguments around it (`heritageElement`). */
-const asElement = (expression: Term): Term => let_('$e', expression, iff(inh('heritageElement'), node('ExpressionWithTypeArguments', { expression: v('$e') }), v('$e')));
-/** A heritage element (ClassHeritage, valued under `heritageElement`). */
-const element = (name: string): Term => branch(name, { classHeritage: child('base') });
+/** The links `?.` begins. */
+const optionalLinks = (dot: string): Record<string, Term> => ({
+  ident: node('PropertyAccessExpression', { expression: link, questionDotToken: token('QuestionDotToken', dot), name: idOf('ident'), flags: c('OptionalChain') }),
+  privateField: node('PropertyAccessExpression', { expression: link, questionDotToken: token('QuestionDotToken', dot), name: privateOf('privateField'), flags: c('OptionalChain') }),
+  paren: node('CallExpression', { expression: link, questionDotToken: token('QuestionDotToken', dot), arguments: operands('expr'), flags: c('OptionalChain') }),
+  bracket: node('ElementAccessExpression', { expression: link, questionDotToken: token('QuestionDotToken', dot), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: c('OptionalChain') }),
+});
+/** A heritage element: tsc's ExpressionWithTypeArguments around the expression, unless that is one already (`Base<T>`). */
+const elementOf = (base: string): Term => onKind(base, { ExpressionWithTypeArguments: child(base) }, node('ExpressionWithTypeArguments', { expression: child(base) }, { from: base, to: base }));
+const element = (name: string): Term => branch(name, { classHeritage: elementOf('base') });
 /** A clause: from its keyword to its last element (to the keyword when it has none: `extends {`). */
 const heritageClause = (kw: string): Term => {
   const clause = (types: Term, to: string): Term => node('HeritageClause', { token: c(kw), types }, { from: 'keyword', to });
@@ -387,6 +392,16 @@ const heritageClause = (kw: string): Term => {
   });
 };
 const heritageClauses: Term = map('heritage', branch('heritage', { extends_: heritageClause('ExtendsKeyword'), implements: heritageClause('ImplementsKeyword') }));
+/** A class expression where the grammar reads one without the forms of a declaration (`extends class {}`, `new class {}`): its heritage is
+ * one `extends`. An `implements` (a list of types there, not of expressions) is not mapped. */
+const bareClass = (nameTerm: Term, span?: { from: string; to: string }): Term => iff(present('implementsTok'), match(c('implements of a class expression after new / extends'), {}), node('ClassExpression', {
+  modifiers: absent, name: nameTerm, typeParameters: child('typeParams'),
+  heritageClauses: iff(present('extendsTok'), list(node('HeritageClause', {
+    token: c('ExtendsKeyword'), types: list(elementOf('classHeritage')),
+  }, { from: 'extendsTok', to: 'classHeritage' })), absent),
+  members: child('classMember'),
+}, span));
+const CLASS_SPAN = { from: literal('class'), to: literal('}') };
 const classFields = (nameTerm: Term): Record<string, Term> => ({
   name: nameTerm, typeParameters: child('typeParameters'), heritageClauses: iff(present('heritage'), heritageClauses, absent), members: child('member'),
 });
@@ -436,23 +451,25 @@ const CLASS_RULES: ShapeSpec['rules'] = {
       }),
     }),
   },
-  // A heritage element's expression; tsc wraps it in an ExpressionWithTypeArguments, with the type
-  // arguments of `Base<T>`. The member / call tails after the base are the chain's own nodes.
+  // A heritage element's expression (`element` puts tsc's ExpressionWithTypeArguments around it). The
+  // member / call tails after the base are the chain's own nodes.
   ClassHeritage: {
-    newTarget: asElement(child('newTarget')),
+    newTarget: child('newTarget'),
     // `Base<T>(args)` is one call with type arguments (as Expr's); without the call, the instantiation.
     led_lt: iff(present('call'),
-      asElement(node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: operands('expr') })),
+      node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: operands('expr'), flags: chainFlags }),
       node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') })),
-    led_dot: asElement(node('PropertyAccessExpression', { expression: child('left'), name: name() })),
-    led_bracket: asElement(node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') })),
-    led_paren: asElement(node('CallExpression', { expression: child('left'), arguments: operands('expr') })),
-    led_template: asElement(node('TaggedTemplateExpression', { tag: child('left'), template: templateOf('template') })),
+    led_dot: node('PropertyAccessExpression', { expression: child('left'), name: name(), flags: chainFlags }),
+    led_optChain: branch('alt', optionalLinks(literal('?.'))),
+    class_: bareClass(iff(present('ident'), idOf('ident'), absent)),
+    led_bracket: node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: chainFlags }),
+    led_paren: node('CallExpression', { expression: child('left'), arguments: operands('expr'), flags: chainFlags }),
+    led_template: node('TaggedTemplateExpression', { tag: child('left'), template: templateOf('template') }),
   },
 };
 const classDeclarations = (own: Item[], ownPresent: Term, nameTerm: Term = idOf('name')): Record<string, Term> => ({
-  namedClass: receiver('ClassDeclaration', own, ownPresent, classFields(nameTerm)),
-  anonymousClass: receiver('ClassDeclaration', own, ownPresent, classFields(absent)),
+  namedClass: declaration('ClassDeclaration', own, ownPresent, classFields(nameTerm)),
+  anonymousClass: declaration('ClassDeclaration', own, ownPresent, classFields(absent)),
 });
 const prefixWords: Term = branch('prefix', {
   decorated: list(spread(child('decorator')), ...runWords()),
@@ -464,13 +481,13 @@ const prefixedList = (flags: Term): Term => iff(present('binding2'),
   node('VariableDeclarationList', { declarations: list(child('binding')), flags }, { from: 'declaration', to: 'binding' }));
 const CLASS_DECLARATIONS: Record<string, Term> = {
   ...classDeclarations([], c(false)),
-  // A class takes the prefix as its own; any other declaration (`other`) receives it.
+  // A class takes the prefix as its own; any other declaration (`other`) is restated with it.
   prefixed: branch('declaration', {
     ...classDeclarations([spread(prefixWords)], c(true)),
-    other: child('decl'),
+    other: modified('decl', spread(prefixWords)),
     // `@d var x;`, `public using y;`: tsc's VariableStatement over the prefix words.
-    let_: receiver('VariableStatement', [spread(prefixWords)], c(true), { declarationList: prefixedList(match(text('let_Kw'), { var: absent, let: c('Let'), const: c('Const') })) }),
-    seq: receiver('VariableStatement', [spread(prefixWords)], c(true), { declarationList: prefixedList(iff(present('awaitTok'), c('Const|Using'), c('Using'))) }),
+    let_: declaration('VariableStatement', [spread(prefixWords)], c(true), { declarationList: prefixedList(match(text('let_Kw'), { var: absent, let: c('Let'), const: c('Const') })) }),
+    seq: declaration('VariableStatement', [spread(prefixWords)], c(true), { declarationList: prefixedList(iff(present('awaitTok'), c('Const|Using'), c('Using'))) }),
   }),
 };
 const classExpressionModifiers = modifiersOf(
@@ -483,35 +500,35 @@ const CLASS_EXPRESSIONS: Record<string, Term> = {
 };
 
 // ── Types ──
-// A TypeReference's name is an EntityName: the inherited `entity` marks a Type that is the left of a
-// `.` / `<` and so hands its bare name up (Identifier / QualifiedName), and the parent builds the
-// TypeReference (or, over a `typeof`, the TypeQuery with the type arguments) around it. A union /
-// intersection is left-nested in the grammar (its level is the Type rule's ladder) and flat in tsc:
-// `unionRest` / `intersectionRest` mark the left operand of one, which then hands its members up as
-// a LIST (a leading `| A` / `& A` on the left hands up its one constituent).
+// A TypeReference's name is an EntityName: left of a `.` / `<` a Type that is a name gives that name (`entityOf`), and
+// the parent builds the TypeReference (or, over a `typeof`, the TypeQuery with the type arguments) around it. A union /
+// intersection is left-nested in the grammar (its level is the Type rule's ladder) and flat in tsc: one whose left
+// operand is a union (a leading `| A` too) has its members, then its right operand.
 const KEYWORD_TYPES: Record<string, string> = {
   string: 'StringKeyword', number: 'NumberKeyword', bigint: 'BigIntKeyword', symbol: 'SymbolKeyword', boolean: 'BooleanKeyword',
   undefined: 'UndefinedKeyword', never: 'NeverKeyword', object: 'ObjectKeyword', any: 'AnyKeyword', unknown: 'UnknownKeyword', void: 'VoidKeyword',
 };
 const literalOf = (kind: string): Term => node('LiteralType', { literal: node(kind) });
-const typeIdent: Term = iff(inh('entity'), idOf('ident'), match(text('ident'),
+const typeIdent: Term = match(text('ident'),
   {
     ...Object.fromEntries(Object.entries(KEYWORD_TYPES).map(([w, kind]) => [w, node(kind)])),
     null: literalOf('NullKeyword'), true: literalOf('TrueKeyword'), false: literalOf('FalseKeyword'), this: node('ThisType'),
   },
-  node('TypeReference', { typeName: idOf('ident') })));
-/** A union / intersection's members: those its left operand hands up when it is one (or the leading
- *  form), then its right operand. */
-const unionOf = (kind: string, led: string, lead: string): Term => {
-  const leftMembers = match(armOf('left'), { [led]: child('left'), [lead]: child('left') }, list(child('left')));
-  const members = list(spread(leftMembers), child('type'));
-  return iff(inh(led === 'led_pipe' ? 'unionRest' : 'intersectionRest'), members, node(kind, { types: members }));
-};
-const leadingOf = (kind: string, led: string): Term =>
-  iff(inh(led === 'led_pipe' ? 'unionRest' : 'intersectionRest'), list(child('type')), node(kind, { types: list(child('type')) }));
-const typeArgumentsOf = (callee: Term): Term => match(armOf('left'), {
-  typeof_: node('TypeQuery', { exprName: child('left'), typeArguments: child('type') }),
-}, node('TypeReference', { typeName: callee, typeArguments: child('type') }));
+  node('TypeReference', { typeName: idOf('ident') }));
+const unionOf = (kind: string): Term =>
+  node(kind, { types: onKind('left', { [kind]: list(spread(field('left', 'types')), child('type')) }, list(child('left'), child('type'))) });
+/** The EntityName the left operand is. A name that is a type of its own (`string`, `null`) is an Identifier there. */
+const entityOf: Term = match(armOf('left'), {
+  ident: onKind('left', { TypeReference: field('left', 'typeName') }, node('Identifier', { text: text('left') }, { from: 'left', to: 'left' })),
+  led_dot: onKind('left', { TypeReference: field('left', 'typeName') }),
+});
+/** `import("m")`, whose names and type arguments tsc keeps in the ImportType itself. */
+const importType: Term = node('ImportType', { isTypeOf: c(false), argument: child('type'), qualifier: absent, typeArguments: absent });
+const qualified: Term = with_('left', { qualifier: match(armOf('left'), { import_: idOf('ident') },
+  let_('names', field('left', 'qualifier'), node('QualifiedName', { left: v('names'), right: idOf('ident') }, { from: 'names', to: 'ident' }))) });
+const typeArgumentsOf: Term = onKind('left', { ImportType: with_('left', { typeArguments: child('type') }) }, match(armOf('left'), {
+  typeof_: node('TypeQuery', { exprName: onKind('left', { TypeQuery: field('left', 'exprName') }), typeArguments: child('type') }),
+}, node('TypeReference', { typeName: entityOf, typeArguments: child('type') })));
 const numericLiteralType = (leaf: string): Term => node('LiteralType', { literal: numeric(leaf) });
 const templateTypeOf = (name: string): Term => branch(name, {
   noSubstitution: node('LiteralType', { literal: templatePart('NoSubstitutionTemplateLiteral', 'quasi') }),
@@ -524,24 +541,44 @@ const templateTypeOf = (name: string): Term => branch(name, {
   }, { from: name, to: name }),
 });
 const operator = (kind: string): Term => node('TypeOperator', { operator: c(kind), type: child('type') });
+const signatureHead: Record<string, Term> = {
+  modifiers: modifiersOf(RUN, runWords()), name: child('key'), questionToken: iff(present(literal('?')), token('QuestionToken', literal('?')), absent),
+};
 const typeParametersOf: Term = branch('alt', { typeParams: child('typeParams'), paren: absent });
+/** The `+` or `-` before a mapped type's `readonly` or `?`, which tsc keeps in the place of the word. */
+const signToken = (name: string): Term => token(match(text(name), { '+': c('PlusToken'), '-': c('MinusToken') }), name);
+const predicateName: Term = match(text('ident'), { this: node('ThisType', {}, { from: 'ident', to: 'ident' }) }, idOf('ident'));
+/** A tuple's element: `T`, `T?`, `...T`, and named `...name?: T`. (`T?` is also JSDoc's nullable type, which tsc turns into the
+ * OptionalType there.) */
+const tupleElement: Term = (() => {
+  const [dots, restDots] = [1, 2].map((i) => literal('...', i, 2)), [named, optional] = [1, 2].map((i) => literal('?', i, 2));
+  const plain = iff(present(optional), node('OptionalType', { type: child('type') }, { from: 'type', to: optional }),
+    match(armOf('type'), { led_question: onKind('type', { JSDocNullableType: node('OptionalType', { type: field('type', 'type') }, { from: 'type', to: 'type' }) }) }, child('type')));
+  const rest = (from: string): Term => iff(present(from), node('RestType', { type: child('type') }, { from, to: 'type' }), plain);
+  const member = (from: string, to: string): Term => node('NamedTupleMember', {
+    dotDotDotToken: iff(present(dots), token('DotDotDotToken', dots), absent), name: idOf('ident'),
+    questionToken: iff(present(named), token('QuestionToken', named), absent), type: rest(restDots),
+  }, { from, to });
+  const upTo = (from: string): Term => iff(present(optional), member(from, optional), member(from, 'type'));
+  return iff(present('ident'), iff(present(dots), upTo(dots), upTo('ident')), iff(present(dots), rest(dots), rest(restDots)));
+})();
 const TYPE_RULES: ShapeSpec['rules'] = {
   Type: {
     ident: typeIdent,
-    led_lt: typeArgumentsOf(child('left')),
-    led_dot2: typeArgumentsOf(child('left')),
-    led_dot: iff(inh('entity'), node('QualifiedName', { left: child('left'), right: idOf('ident') }),
-      node('TypeReference', { typeName: node('QualifiedName', { left: child('left'), right: idOf('ident') }) })),
+    led_lt: typeArgumentsOf,
+    led_dot2: typeArgumentsOf,
+    led_dot: onKind('left', { ImportType: qualified }, node('TypeReference', { typeName: node('QualifiedName', { left: entityOf, right: idOf('ident') }) })),
     led_bracket: node('ArrayType', { elementType: child('left') }),
     led_bracket2: node('IndexedAccessType', { objectType: child('left'), indexType: child('type') }),
-    led_pipe: unionOf('UnionType', 'led_pipe', 'pipe'),
-    led_amp: unionOf('IntersectionType', 'led_amp', 'amp'),
-    pipe: leadingOf('UnionType', 'led_pipe'),
-    amp: leadingOf('IntersectionType', 'led_amp'),
+    led_pipe: unionOf('UnionType'),
+    led_amp: unionOf('IntersectionType'),
+    pipe: node('UnionType', { types: list(child('type')) }),
+    amp: node('IntersectionType', { types: list(child('type')) }),
     keyof: operator('KeyOfKeyword'),
     readonly: operator('ReadonlyKeyword'),
     unique: operator('UniqueKeyword'),
-    typeof_: iff(inh('entity'), child('typeofRef'), node('TypeQuery', { exprName: child('typeofRef') })),
+    typeof_: onKind('typeofRef', { ImportType: with_('typeofRef', { isTypeOf: c(true) }) }, node('TypeQuery', { exprName: child('typeofRef') })),
+    import_: importType,
     paren: node('ParenthesizedType', { type: child('type') }),
     seq: node('FunctionType', { typeParameters: typeParametersOf, parameters: child('param'), type: returnType }),
     abstract: node('ConstructorType', {
@@ -549,6 +586,16 @@ const TYPE_RULES: ShapeSpec['rules'] = {
       typeParameters: child('typeParams'), parameters: child('param'), type: returnType,
     }),
     brace: node('TypeLiteral', { members: child('typeMember') }),
+    bracket: node('TupleType', { elements: map('type', tupleElement) }),
+    brace2: node('MappedType', {
+      readonlyToken: iff(present(literal('readonly')), iff(present('_Kw'), signToken('_Kw'), token('ReadonlyKeyword', literal('readonly'))), absent),
+      typeParameter: node('TypeParameter', { name: idOf('ident'), constraint: child('type') }, { from: 'ident', to: 'type' }),
+      nameType: child('type2'),
+      questionToken: iff(present(literal('?')), iff(present('_Kw2'), signToken('_Kw2'), token('QuestionToken', literal('?'))), absent),
+      type: child('type3'), members: child('typeMember'),
+    }),
+    this_: iff(present('type'), node('TypePredicate', { parameterName: node('ThisType', {}, { from: literal('this'), to: literal('this') }), type: child('type') }), node('ThisType')),
+    asserts: node('TypePredicate', { assertsModifier: token('AssertsKeyword', literal('asserts')), parameterName: predicateName, type: child('type') }),
     // `infer U`, `infer U extends C`; the grammar binds a `? X : Y` tail to the infer (tsc reads it as the conditional type
     // whose check type is `infer U`, outside an `extends` clause).
     infer: let_('$arm', absent, iff(present('type2'),
@@ -593,7 +640,8 @@ const TYPE_RULES: ShapeSpec['rules'] = {
   },
   TypeofRef: {
     ident: idOf('ident'),
-    led_dot: node('QualifiedName', { left: child('left'), right: idOf('ident') }),
+    import_: importType,
+    led_dot: onKind('left', { ImportType: qualified }, node('QualifiedName', { left: child('left'), right: idOf('ident') })),
   },
   // TypeStart is tsc's isStartOfType read as a lookahead (`not(TypeStart)`): it is never a CST node.
   TypeStart: { seq: absent, dash: absent, paren: absent },
@@ -605,6 +653,10 @@ const TYPE_RULES: ShapeSpec['rules'] = {
       get: node('GetAccessor', { name: child('memberName'), typeParameters: child('typeParams'), parameters: child('param'), type: returnType, body: branch('alt2', { block: child('block'), comma: absent }) }),
       set: node('SetAccessor', { name: child('memberName'), typeParameters: child('typeParams'), parameters: child('param'), type: returnType, body: branch('alt2', { block: child('block'), comma: absent }) }),
     }) }),
+    seq2: branch('alt', {
+      typeParams: node('MethodSignature', { ...signatureHead, typeParameters: child('typeParams'), parameters: child('param'), type: returnType }),
+      seq: node('PropertySignature', { ...signatureHead, type: child('type'), initializer: child('expr') }),
+    }),
     seq3: node('IndexSignature', { modifiers: modifiersOf(RUN, runWords()), parameters: child('param'), type: child('type') }),
   },
 };
@@ -612,17 +664,31 @@ const TYPE_RULES: ShapeSpec['rules'] = {
 // ── Declarations: interface, type alias, enum, type parameters ──
 // An `interface` / `type` / `enum` receives the `export` / `declare` words like every declaration.
 const heritageFields: Record<string, Term> = { heritageClauses: iff(present('heritage'), heritageClauses, absent) };
-const interfaceOf = (own: Item[], ownPresent: Term): Term => receiver('InterfaceDeclaration', own, ownPresent, {
+const interfaceOf = (own: Item[], ownPresent: Term): Term => declaration('InterfaceDeclaration', own, ownPresent, {
   name: idOf('ident'), typeParameters: child('typeParams'), ...heritageFields, members: child('typeMember'),
 });
 /** tsc reads `type T = intrinsic;` as the IntrinsicKeyword type (parseTypeAliasDeclaration). */
 const aliasType: Term = match(text('type'), { intrinsic: node('IntrinsicKeyword', {}, { from: 'type', to: 'type' }) }, child('type'));
+const declareWord: Term = token('DeclareKeyword', literal('declare'));
+const moduleBlock: Term = node('ModuleBlock', { statements: child('stmt') }, { from: literal('{'), to: literal('}') });
+const moduleOf = (name: Term, flags?: string): Term => declaration('ModuleDeclaration', [], c(false), { name, body: moduleBlock, ...(flags ? { flags: c(flags) } : {}) });
+/** `namespace A {}`, `module A {}`. (A dotted name, tsc's modules inside one another, is not mapped: `ident2`.) */
+const namedModule = (flags?: string): Term => iff(present('ident2'), match(c('a dotted name (namespace A.B {})'), {}), moduleOf(idOf('ident'), flags));
 const DECLARATIONS: Record<string, Term> = {
   interface: interfaceOf([], c(false)),
-  type: receiver('TypeAliasDeclaration', [], c(false), { name: idOf('ident'), typeParameters: child('typeParams'), type: aliasType }),
-  enum_: receiver('EnumDeclaration', [], c(false), { name: idOf('ident'), members: child('enumMember') }),
+  type: declaration('TypeAliasDeclaration', [], c(false), { name: idOf('ident'), typeParameters: child('typeParams'), type: aliasType }),
+  enum_: declaration('EnumDeclaration', [], c(false), { name: idOf('ident'), members: child('enumMember') }),
+  const_: declaration('EnumDeclaration', [token('ConstKeyword', literal('const'))], c(true), { name: idOf('ident'), members: child('enumMember') }),
+  declare: declaration('FunctionDeclaration', [declareWord], c(true), {
+    asteriskToken: iff(present(literal('*')), token('AsteriskToken', literal('*')), absent), name: idOf('ident'),
+    typeParameters: child('typeParams'), parameters: child('param'), type: returnType,
+  }),
+  declare2: declaration('ModuleDeclaration', [declareWord], c(true), { name: stringLiteral('string') }),
+  declare3: declaration('ModuleDeclaration', [declareWord], c(true), { name: node('Identifier', { text: c('global') }, { from: literal('global'), to: literal('global') }), body: moduleBlock, flags: c('GlobalAugmentation') }),
+  namespace: namedModule('Namespace'),
+  module: branch('alt', { ident: namedModule(), string: moduleOf(stringLiteral('string')) }),
   // A leading `async` word before a declaration other than a function: tsc's modifier on it.
-  seq: child('decl'),
+  seq: modified('decl', branch('alt', { seq: branch('alt', { async: token('AsyncKeyword', 'asyncKw') }) })),
 };
 const TYPE_PARAM_RULES: ShapeSpec['rules'] = {
   TypeParams: { lt: child('typeParam') },
@@ -654,6 +720,9 @@ const optionalModule: Record<string, Term> = {
 const namedImports: Term = node('NamedImports', { elements: child('specifier') }, { from: 'brace', to: 'braceClose' });
 const namespaceImport: Term = node('NamespaceImport', { name: idOf('namespace') }, { from: 'star', to: 'namespace' });
 const exportKeyword: Term = token('ExportKeyword', 'exportKeyword');
+const defaultWords: Term = branch('defaultWord', {
+  plain: list(token('DefaultKeyword', 'defaultKeyword')), decorated: list(spread(child('decorator')), token('DefaultKeyword', 'defaultKeyword')),
+});
 const typeOnly: Term = present('typeKeyword');
 /** An import clause's parts. tsc's ImportClause also spans a `type` that the Decl arm reads, so
  * ImportClause is RECORD-VALUED and the import arm builds the node. */
@@ -680,7 +749,9 @@ const MODULE_RULES: ShapeSpec['rules'] = {
   // `require("m")`, or an EntityName (a left-nested QualifiedName chain). A `require` of a
   // non-string expression (a checker error, parsed) is not mapped.
   ModuleReference: {
-    external: branch('argument', { string: node('ExternalModuleReference', { expression: stringLiteral('string') }, { from: 'requireKeyword', to: 'parenClose' }) }),
+    external: node('ExternalModuleReference', { expression: branch('argument', {
+      string: stringLiteral('string'), expression: commaOf('expr', literal(','), 'exprRest'),
+    }) }, { from: 'requireKeyword', to: 'parenClose' }),
     entityName: fold('rest', idOf('first'), 'acc', node('QualifiedName', { left: v('acc'), right: idOf('rest') }, { from: 'acc', to: 'rest' })),
   },
 };
@@ -688,26 +759,25 @@ const importClause = (from: string, isTypeOnly: boolean): Term => node('ImportCl
   name: get('clause', 'name'), namedBindings: get('clause', 'namedBindings'),
   phaseModifier: isTypeOnly ? c('TypeKeyword') : get('clause', 'phaseModifier'), isTypeOnly: c(isTypeOnly),
 }, { from, to: 'clause' });
-const exportDeclaration = (fields: Record<string, Term>): Term => receiver('ExportDeclaration', [], c(false), fields);
+const exportDeclaration = (fields: Record<string, Term>): Term => declaration('ExportDeclaration', [], c(false), fields);
 const namedExports: Term = node('NamedExports', { elements: child('specifier') }, { from: 'brace', to: 'braceClose' });
 const MODULE_DECLARATIONS: Record<string, Term> = {
-  // The wrapping arms: the declaration receives `export` / `declare` (inherited `modifiers`).
+  // The wrapping arms: `export` / `declare` are the declaration's modifiers.
   // `export` and a VariableStatement: the statement is the arm, `export` its modifier.
   exportDeclaration: branch('declaration', {
-    decl: child('decl'),
-    variable: node('VariableStatement', { modifiers: handDown(exportKeyword), declarationList: variableList() }),
-    using: node('VariableStatement', { modifiers: handDown(exportKeyword), declarationList: usingList() }),
+    decl: modified('decl', exportKeyword),
+    variable: node('VariableStatement', { modifiers: list(exportKeyword), declarationList: variableList() }),
+    using: node('VariableStatement', { modifiers: list(exportKeyword), declarationList: usingList() }),
   }),
-  declared: branch('declaration', { decl: child('decl'), statement: child('stmt') }),
-  // `export default`: its words are the declaration's own modifiers; an expression is an
-  // ExportAssignment. The decorated forms (decorators are not mapped) and an interface (types) are not.
-  exportDefault: let_('$default', branch('defaultWord', { plain: list(token('DefaultKeyword', 'defaultKeyword')) }), branch('declaration', {
+  declared: branch('declaration', { decl: modified('decl', token('DeclareKeyword', 'declareKeyword')), statement: modified('stmt', token('DeclareKeyword', 'declareKeyword')) }),
+  // `export default`: its words are the declaration's own modifiers; an expression is an ExportAssignment.
+  exportDefault: let_('$default', defaultWords, branch('declaration', {
     ...Object.fromEntries(FUNCTIONS.map((a) => [a, functionDeclaration(a, iff(present('name'), idOf('name'), absent), [exportKeyword, spread(v('$default'))], c(true))])),
     ...classDeclarations([exportKeyword, spread(v('$default')), spread(child('decorator')), spread(iff(present('abstractKeyword'), list(token('AbstractKeyword', 'abstractKeyword')), list()))], c(true)),
     interface: interfaceOf([exportKeyword, spread(v('$default'))], c(true)),
     // Decorators after `default` prefix any declaration: the inner arm adds its own after these.
-    decorated: child('decl'),
-    expression: receiver('ExportAssignment', [], c(false), { expression: child('expr') }),
+    decorated: modified('decl', exportKeyword, spread(defaultWords)),
+    expression: declaration('ExportAssignment', [], c(false), { expression: child('expr') }),
   })),
   exportAll: exportDeclaration({
     exportClause: iff(present('exported'), node('NamespaceExport', { name: exportName('exported') }, { from: 'star', to: 'exported' }), absent),
@@ -715,49 +785,24 @@ const MODULE_DECLARATIONS: Record<string, Term> = {
   }),
   exportNamed: exportDeclaration({ exportClause: namedExports, ...optionalModule, isTypeOnly: c(false) }),
   exportNamedType: exportDeclaration({ exportClause: namedExports, ...optionalModule, isTypeOnly: c(true) }),
-  exportEquals: receiver('ExportAssignment', [], c(false), { expression: child('expr'), isExportEquals: c(true) }),
-  exportAsNamespace: receiver('NamespaceExportDeclaration', [], c(false), { name: idOf('name') }),
+  exportEquals: declaration('ExportAssignment', [], c(false), { expression: child('expr'), isExportEquals: c(true) }),
+  exportAsNamespace: declaration('NamespaceExportDeclaration', [], c(false), { name: idOf('name') }),
   importDeclaration: branch('form', {
-    clause: receiver('ImportDeclaration', [], c(false), { importClause: importClause('clause', false), ...moduleFields }),
-    typeClause: receiver('ImportDeclaration', [], c(false), { importClause: importClause('typeKeyword', true), ...moduleFields }),
-    bare: receiver('ImportDeclaration', [], c(false), moduleFields),
-    equals: receiver('ImportEqualsDeclaration', [], c(false), { name: idOf('name'), moduleReference: child('reference'), isTypeOnly: c(false) }),
-    typeEquals: receiver('ImportEqualsDeclaration', [], c(false), { name: idOf('name'), moduleReference: child('reference'), isTypeOnly: c(true) }),
+    clause: declaration('ImportDeclaration', [], c(false), { importClause: importClause('clause', false), ...moduleFields }),
+    typeClause: declaration('ImportDeclaration', [], c(false), { importClause: importClause('typeKeyword', true), ...moduleFields }),
+    bare: declaration('ImportDeclaration', [], c(false), moduleFields),
+    equals: declaration('ImportEqualsDeclaration', [], c(false), { name: idOf('name'), moduleReference: child('reference'), isTypeOnly: c(false) }),
+    typeEquals: declaration('ImportEqualsDeclaration', [], c(false), { name: idOf('name'), moduleReference: child('reference'), isTypeOnly: c(true) }),
   }),
 };
 
 export const tscExprShape = defineShape(typescript, {
   name: 'tsc-expr',
   synthesized: {
-    optional: { type: 'bool', default: false, rules: { Expr: { led_optChain: c(true), led_dot: syn('optional', 'left'), led_bracket: syn('optional', 'left'), led_paren: syn('optional', 'left'), led_lt: syn('optional', 'left'), led_bang: syn('optional', 'left') } } },
+    optional: { type: 'bool', default: false, rules: { Expr: { led_optChain: c(true), led_dot: syn('optional', 'left'), led_bracket: syn('optional', 'left'), led_paren: syn('optional', 'left'), led_lt: syn('optional', 'left'), led_bang: syn('optional', 'left') },
+      ClassHeritage: { led_optChain: c(true), led_dot: syn('optional', 'left'), led_bracket: syn('optional', 'left'), led_paren: syn('optional', 'left'), led_lt: syn('optional', 'left') } } },
     // A property key that names the constructor: the identifier (its StringValue: an escaped spelling too) or a string whose value it is.
     constructorName: { type: 'bool', default: false, rules: { MemberName: { ident: match(cook('identifierName', 'ident'), { constructor: c(true) }, c(false)), string: match(cook('stringValue', 'string'), { constructor: c(true) }, c(false)) } } },
-  },
-  inherited: {
-    // A link is the top of its chain unless it is the object / callee of another link: a
-    // trailing `!` is a chain link (NonNullChain) only when a link follows it.
-    chainTop: { type: 'bool', default: true, rules: { Expr: Object.fromEntries(['led_dot', 'led_optChain', 'led_bracket', 'led_paren', 'led_lt', 'led_bang'].map((a) => [a, { left: c(false) }])) } },
-    // A heritage clause's element (its top ClassHeritage node) is an ExpressionWithTypeArguments.
-    // The modifiers the arms wrapping a declaration hand it (see `receiver`): L-attributed by
-    // construction (each equation reads only what precedes the declaration).
-    modifiers: {
-      type: 'nodes', rules: {
-        Decl: {
-          exportDeclaration: { decl: handDown(exportKeyword) },
-          declared: { decl: handDown(token('DeclareKeyword', 'declareKeyword')), stmt: handDown(token('DeclareKeyword', 'declareKeyword')) },
-          prefixed: { decl: handDown(spread(prefixWords)) },
-          exportDefault: { decl: handDown(exportKeyword, spread(branch('defaultWord', { plain: list(token('DefaultKeyword', 'defaultKeyword')) }))) },
-          seq: { decl: handDown(branch('alt', { seq: branch('alt', { async: token('AsyncKeyword', 'asyncKw') }) })) },
-        },
-      },
-    },
-    entity: { type: 'bool', default: false, rules: { Type: { led_dot: { left: c(true) }, led_dot2: { left: c(true) }, led_lt: { left: c(true) } } } },
-    unionRest: { type: 'bool', default: false, rules: { Type: { led_pipe: { left: c(true) } } } },
-    intersectionRest: { type: 'bool', default: false, rules: { Type: { led_amp: { left: c(true) } } } },
-    heritageElement: {
-      type: 'bool', default: false,
-      rules: { Decl: { namedClass: { base: c(true) }, anonymousClass: { base: c(true) }, prefixed: { base: c(true) }, exportDefault: { base: c(true) }, interface: { base: c(true) } }, Expr: { namedClass: { base: c(true) }, anonymousClass: { base: c(true) } } },
-    },
   },
   rules: {
     // The root: its statement list. The `endOfFileToken` and the root's extent over trailing
@@ -766,6 +811,21 @@ export const tscExprShape = defineShape(typescript, {
     Stmt: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: comma }) },
     // A template hole's Expression (a comma list): its one operand, or the comma BinaryExpressions.
     Expression: { expr: comma },
+    // `@name` is one token: the name is its text after the `@`. An optional chain in it is not mapped.
+    DecoratorExpr: {
+      decorator: node('Decorator', { expression: fold('alt2', branch('alt', { decorator: node('Identifier', { text: cook('privateName', 'decorator') }, { inside: 'decorator' }), at: idOf('ident') }), 'acc', branch('alt2', {
+        paren: node('CallExpression', { expression: v('acc'), arguments: operands('expr') }, { from: 'acc', to: 'alt2' }),
+        lt: node('CallExpression', { expression: v('acc'), typeArguments: child('type'), arguments: operands('expr') }, { from: 'acc', to: 'alt2' }),
+        bang: node('NonNullExpression', { expression: v('acc') }, { from: 'acc', to: 'alt2' }),
+        dot: node('PropertyAccessExpression', { expression: v('acc'), name: name() }, { from: 'acc', to: 'alt2' }),
+        template: node('TaggedTemplateExpression', { tag: v('acc'), template: templateOf('template') }, { from: 'acc', to: 'alt2' }),
+      })) }),
+      at: node('Decorator', { expression: child('expr') }),
+    },
+    SwitchCase: {
+      caseClause: node('CaseClause', { expression: commaOf('expr', literal(','), 'expr2'), statements: child('stmt') }),
+      defaultClause: node('DefaultClause', { statements: child('stmt') }),
+    },
     Block: { brace: node('Block', { statements: child('stmt') }) },
     // A binding: identifier names (binding patterns are not mapped yet); a type annotation is
     // outside the subset (Type is not mapped).
@@ -795,12 +855,12 @@ export const tscExprShape = defineShape(typescript, {
         dot: node('PropertyAccessExpression', { expression: token('SuperKeyword', 'superKeyword'), name: name() }),
         bracket: node('ElementAccessExpression', { expression: token('SuperKeyword', 'superKeyword'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') }),
       }),
-      led_dot: node('PropertyAccessExpression', { expression: child('left'), name: name(), flags: chainFlags }),
-      led_bracket: node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: chainFlags }),
-      led_paren: node('CallExpression', { expression: child('left'), arguments: operands('expr'), flags: chainFlags }),
+      led_dot: node('PropertyAccessExpression', { expression: link, name: name(), flags: chainFlags }),
+      led_bracket: node('ElementAccessExpression', { expression: link, argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: chainFlags }),
+      led_paren: node('CallExpression', { expression: link, arguments: operands('expr'), flags: chainFlags }),
       led_lt: branch('alt', {
-        paren: node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: operands('expr'), flags: chainFlags }),
-        template: node('TaggedTemplateExpression', { tag: child('left'), typeArguments: child('type'), template: templateOf('template') }),
+        paren: node('CallExpression', { expression: link, typeArguments: child('type'), arguments: operands('expr'), flags: chainFlags }),
+        template: node('TaggedTemplateExpression', { tag: link, typeArguments: child('type'), template: templateOf('template') }),
       }),
       led_lt2: node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') }),
       led_as: node('AsExpression', { expression: child('left'), type: child('type') }),
@@ -809,18 +869,18 @@ export const tscExprShape = defineShape(typescript, {
       import_: branch('form', {
         call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: operands('expr') }),
         meta: node('MetaProperty', { keywordToken: c('ImportKeyword'), name: idOf('metaKeyword', text('metaKeyword')) }),
-        // `import<T>(x)` is not mapped: `import<T>` (ExpressionWithTypeArguments) and `import<T>()` (a call) differ only by the
-        // parentheses, which the grammar leaves unnamed, so a form with no argument cannot be told apart.
+        typeArguments: iff(present(literal('(')),
+          node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), typeArguments: child('type'), arguments: operands('expr') }),
+          node('ExpressionWithTypeArguments', { expression: token('ImportKeyword', 'importKeyword'), typeArguments: child('type') })),
       }),
+      new_: node('NewExpression', { expression: bareClass(idOf('ident'), CLASS_SPAN), arguments: branch('alt', { paren: operands('expr'), empty: absent }) }),
+      new_2: node('NewExpression', { expression: bareClass(absent, CLASS_SPAN), arguments: branch('alt', { paren: operands('expr'), empty: absent }) }),
       led_optChain: branch('alt', {
-        ident: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: idOf('ident'), flags: c('OptionalChain') }),
-        privateField: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: privateOf('privateField'), flags: c('OptionalChain') }),
-        paren: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), arguments: operands('expr'), flags: c('OptionalChain') }),
-        bracket: node('ElementAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: c('OptionalChain') }),
+        ...optionalLinks('questionDot'),
         // `a?.\`x\`` (a tagged template in an optional chain) is a tsc parse error, so the `template` case is left out.
-        lt: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), typeArguments: child('type'), arguments: operands('expr'), flags: c('OptionalChain') }),
+        lt: node('CallExpression', { expression: link, questionDotToken: token('QuestionDotToken', 'questionDot'), typeArguments: child('type'), arguments: operands('expr'), flags: c('OptionalChain') }),
       }),
-      led_bang: node('NonNullExpression', { expression: child('left'), flags: iff(and(syn('optional'), not(inh('chainTop'))), c('OptionalChain'), absent) }),
+      led_bang: node('NonNullExpression', { expression: link, flags: absent }),
       led_question: node('ConditionalExpression', {
         condition: child('left'), questionToken: token('QuestionToken', 'question'), whenTrue: child('then'),
         colonToken: token('ColonToken', 'colon'), whenFalse: child('otherwise'),

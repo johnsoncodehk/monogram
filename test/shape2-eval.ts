@@ -458,15 +458,14 @@ check('tsc modifiers: the same declaration with and without wrappers differs onl
     const own = (bm as { kind: string }[] | undefined)?.map((m) => m.kind) ?? [];
     assert.deepEqual(own, words.filter((k) => k === 'AbstractKeyword' || k === 'AsyncKeyword'), bare);
   }
-  // The receivers read the attribute; the arms that hand it on depend on it through the copy.
-  const deps = dependencies(tscExprShape);
-  for (const k of ['Decl.function_', 'Decl.namedClass', 'Stmt.variable', 'Decl.exportDeclaration', 'Decl.declared', 'Decl.prefixed']) assert.ok(deps[k]?.inherited.includes('modifiers'), k);
+  // The wrapping arm restates the declaration it has: nothing is handed down, so no node depends on what stands around it.
+  assert.deepEqual(Object.entries(dependencies(tscExprShape)).filter(([, d]) => d.inherited.length > 0), []);
 });
 
-// A node handed modifiers whose arm does not place them is outside the subset (it would build a
-// node without them): `declare x;` reaches the expression statement with [DeclareKeyword].
-check('tsc modifiers: an arm that does not place the modifiers it is handed is outside the subset', () => {
-  assert.throws(() => run(typescript, tscExprShape.spec, 'declare x;'), (e) => e instanceof ShapeUnmapped && e.rule === 'Stmt' && e.arm === 'expr (handed modifiers)');
+// A statement whose node has no modifiers cannot be given any: `declare x;` is outside the subset, never an expression
+// statement without its word.
+check('tsc modifiers: a node with no modifiers of its own is not given any', () => {
+  assert.throws(() => run(typescript, tscExprShape.spec, 'declare x;'), (e) => e instanceof ShapeUnmapped && e.rule.startsWith('Decl.declared') && e.arm === 'with(stmt, modifiers) of a ExpressionStatement');
 });
 
 // The loader classifies every inherited equation: RIGHT-DEPENDENT when it reads a leaf to the right
@@ -635,8 +634,8 @@ rejects('an inherited equation reading the whole arm\'s text', javascript, one({
 rejects('an inherited equation of the wrong type', javascript, one({}, {
   inherited: { i: { type: 'bool', default: false, rules: E({ binaryOp: { left: text('op') } }) } },
 }), 'Expr.binaryOp.left', 'has type string');
-rejects('a span inside a leaf that is no template part', calc, one(E({ number: node('N', {}, { inside: 'number' }) })), 'span.inside', 'not a delimited template part');
-rejects('a span inside a template (not one of its parts)', javascript, one(E({ template: node('T', {}, { inside: 'template' }) })), 'span.inside', 'not a delimited template part');
+rejects('a span inside a leaf that is no template part', calc, one(E({ number: node('N', {}, { inside: 'number' }) })), 'span.inside', 'neither a template part');
+rejects('a span inside a template (not one of its parts)', javascript, one(E({ template: node('T', {}, { inside: 'template' }) })), 'span.inside', 'neither a template part');
 rejects('an inherited equation on an unknown child', calc, one({}, {
   inherited: { i: { type: 'bool', default: false, rules: E({ parenthesized: { expr: c(true) } }) } },
 }), 'no child expr');

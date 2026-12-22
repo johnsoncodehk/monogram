@@ -340,9 +340,9 @@ of 3 or more cloud machines.
   memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls just on the
   good side: cut to 40 other lengths, it was on the bad side at 39 of them. So do not expect 0.58 to 0.71 from another file.
   With kept buffers the effect is gone.
-- The typed AST does not cover the whole language yet; the percentage is the part of the file it was measured on. In up to 3%
-  of a file's statements it builds a node that differs from the TypeScript compiler's: a qualified or generic type name, a modifier, an `extends` list
-  ([what is missing](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast)).
+- The typed AST covers each of these four files whole now, every node equal to the TypeScript compiler's. The times are from before
+  that: the percentage is the part of the file they were measured on. On the compiler's own conformance tests it covers 99.9% of the
+  text; elements (TSX) are not covered yet ([what is missing](docs/SHAPE.md#classes)).
 - Instructions, which do not depend on the machine, with kept buffers: for the CST monogram executes 16% fewer than oxc on
   `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 11%, 12% and 9% fewer
   on `checker.ts`, `parser.ts` and `typescript.ts`, and 4% more on `gen-textmate.ts`. With new buffers the counts cannot

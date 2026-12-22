@@ -136,7 +136,21 @@ const RS_COOKS: Record<string, string> = {
         }
         W_FALSE
     }`,
+  privateName: `fn cook_private_name(&mut self, s: &str) -> W { self.cook_identifier_name(&s[1..]) }`,
+  tsTemplateText: `fn cook_ts_template_text(&mut self, s: &str) -> W {
+        let body = template_body(s);
+        if !body.bytes().any(|c| c == b'\\\\' || c == b'\\r') { return self.w_text(body); }
+        let t = scan_escapes(body).0; self.w_own(t)
+    }`,
+  tsTemplateRawText: `fn cook_ts_template_raw_text(&mut self, s: &str) -> W { self.w_text(template_body(s)) }`,
+  tsTemplateFlags: `fn cook_ts_template_flags(&mut self, s: &str) -> W {
+        if !s.contains('\\\\') { return W_ABSENT; }
+        let f = scan_escapes(template_body(s)).1;
+        if f == 0 { W_ABSENT } else { w_num(f as f64) }
+    }`,
 };
+/** The cooking functions a cooking function calls. */
+const RS_COOK_NEEDS: Record<string, string | undefined> = { privateName: 'identifierName', tsNumericText: 'numberValue' };
 /** UTF-16 code units (a JavaScript string's escapes) into UTF-8: a pair is one character, a lone
  * surrogate U+FFFD (a Rust string holds none). */
 const RS_UNITS = `fn push_unit(out: &mut String, units: &mut Vec<u16>, cp: u32) {
@@ -146,6 +160,41 @@ fn flush_units(out: &mut String, units: &mut Vec<u16>) {
     if units.is_empty() { return; }
     for c in char::decode_utf16(units.iter().copied()) { out.push(c.unwrap_or('\\u{FFFD}')); }
     units.clear();
+}
+/// A template part without its delimiters.
+fn template_body(s: &str) -> &str { &s[1..s.len() - if s.ends_with("\${") { 2 } else { 1 }] }
+/// A template body's text (an invalid escape keeps its backslash; a CR or CRLF is one LF) and tsc's TokenFlags of its escapes.
+fn scan_escapes(body: &str) -> (String, u32) {
+    let (mut out, mut units, mut flags) = (String::new(), Vec::new(), 0u32);
+    let b = body.as_bytes(); let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\r' { flush_units(&mut out, &mut units); out.push('\\n'); i += if b.get(i + 1) == Some(&b'\\n') { 2 } else { 1 }; continue; }
+        if b[i] != b'\\\\' { flush_units(&mut out, &mut units); let c = body[i..].chars().next().unwrap(); out.push(c); i += c.len_utf8(); continue; }
+        let c = body[i + 1..].chars().next().unwrap();
+        let hex = |a: usize, n: usize| b.get(a..a + n).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).map(|_| u32::from_str_radix(&body[a..a + n], 16).unwrap());
+        let (val, len) = match c {
+            '\\r' => { i += if b.get(i + 2) == Some(&b'\\n') { 3 } else { 2 }; continue; }
+            '\\n' | '\\u{2028}' | '\\u{2029}' => { i += 1 + c.len_utf8(); continue; }
+            'n' => (Some(10), 2), 't' => (Some(9), 2), 'r' => (Some(13), 2), 'b' => (Some(8), 2), 'f' => (Some(12), 2), 'v' => (Some(11), 2),
+            '0' if !b.get(i + 2).map_or(false, u8::is_ascii_digit) => (Some(0), 2),
+            '0'..='9' => (None, 0),
+            'x' => { let v = hex(i + 2, 2); if v.is_some() { flags |= 4096; } (v, 4) }
+            'u' if b.get(i + 2) == Some(&b'{') => {
+                let n = b[i + 3..].iter().take_while(|h| h.is_ascii_hexdigit()).count();
+                let v = if n > 0 && b.get(i + 3 + n) == Some(&b'}') { u32::from_str_radix(body[i + 3..i + 3 + n].trim_start_matches('0'), 16).or(if body[i + 3..i + 3 + n].bytes().all(|z| z == b'0') { Ok(0) } else { Err(()) }).ok().filter(|v| *v <= 0x10FFFF) } else { None };
+                if v.is_some() { flags |= 8; }
+                (v, 4 + n)
+            }
+            'u' => { let v = hex(i + 2, 4); if v.is_some() { flags |= 1024; } (v, 6) }
+            c => (Some(c as u32), 1 + c.len_utf8()),
+        };
+        match val {
+            Some(v) => { push_unit(&mut out, &mut units, v); i += len; }
+            None => { flags |= 2048; flush_units(&mut out, &mut units); out.push('\\\\'); i += 1; }
+        }
+    }
+    flush_units(&mut out, &mut units);
+    (out, flags)
 }
 /// Whether a numeric literal is its own canonical text: a decimal integer below 10^15 without a leading zero.
 fn num_is_canonical(b: &[u8]) -> bool { b.len() <= 15 && (b[0] != b'0' || b.len() == 1) && b.iter().all(|c| c.is_ascii_digit()) }
@@ -212,6 +261,8 @@ const kindOf = (name: string): KindDecl => cur().types.kinds[cur().kindIdx.get(n
 const constW = (s: string): string => `(T_STRI | ${intern(cur(), s)})`;
 /** constW as an integer literal: a pattern of a `match`. */
 const strLit = (s: string): string => `0x${(0xFFFC_0000_0000_0000n + BigInt(intern(cur(), s))).toString(16).toUpperCase()}`;
+/** The word of a value missing because of `where`. */
+const missW = (where: string): string => `(W_MISS | ${intern(cur(), `unsupported arm ${where}`)})`;
 const f64Lit = (x: number): string => (Number.isInteger(x) ? `${x}.0` : String(x)).replace(/^-(.*)$/, '(-$1)');
 
 /** The ShapeLowering of the Rust target (see the header). */
@@ -233,6 +284,20 @@ export const rsShapeLowering: ShapeLowering = {
     if (i === undefined) throw new Error(`rust shape: no record type ${key}`);
     const given = new Map(fields.map(([n, r]) => [n, r.c]));
     return cx.atom(`self.mk${i}(${cur().types.kinds[i]!.fields.map((f) => given.get(f.name) ?? 'W_ABSENT').join(', ')})`, 'val_any', 'val_any');
+  },
+  vIsKind: (_cx, e, kind) => ({ c: `${e.c} >> 32 == T_NODE >> 32 | ${cur().kindIdx.get(kind)}`, prec: 3 }),
+  // A field of a kind whose word the test before it has checked is read where it is; of several, by the kind.
+  vField: (cx, e, f, kinds, where) => {
+    const at = (k: string): string => `self.a${cur().kindIdx.get(k)}[${e.c} as u32 as usize].${rsField(f)}.to_w()`;
+    return cx.atom(kinds.length === 1 ? at(kinds[0]!) : `match (${e.c} >> 32) as u32 & 0xFFFF { ${kinds.map((k) => `${cur().kindIdx.get(k)} => ${at(k)}, `).join('')}_ => return ${missW(where)} }`, 'val_any', 'val_any');
+  },
+  // The node is changed where it stands: the plan that says so is the only reader of the child it built.
+  vWith: (cx, e, fields, start, end, kinds, where) => {
+    const T = cur().types.kinds;
+    return cx.atom(`match (${e.c} >> 32) as u32 & 0xFFFF { ${kinds.map((k) => {
+      const i = cur().kindIdx.get(k)!, tyOf = new Map(T[i]!.fields.map((x) => [x.name, x.type]));
+      return `${i} => { ${fields.map(([f, r], j) => `let v${j} = <${rsField_(tyOf.get(f)!)}>::from_w(self, ${r.c}); `).join('')}let n = &mut self.a${i}[${e.c} as u32 as usize]; n.start = ${cx.coerce(start, 'u32')}; n.end = ${cx.coerce(end, 'u32')}; ${fields.map(([f], j) => `n.${rsField(f)} = v${j}; `).join('')}${e.c} }, `;
+    }).join('')}_ => return ${missW(where)} }`, 'val_any', 'val_any');
   },
   // A list under construction is its start on the builder's list stack `ls` (the plan's lists nest
   // last-in first-out: shape-plan.ts val); vList moves its items into the slab and cuts ls back.
@@ -260,7 +325,7 @@ export const rsShapeCall = (name: string): boolean => name.startsWith('cook_') |
  * parameter `s`, the engine's child stack itself (Builder::finish_arm passes it; nothing is copied). */
 export const RS_SLOT: Record<string, (a: string[]) => string> = {
   slot_tag: ([i]) => `(s[${i}].tag as isize)`, slot_off: ([i]) => `s[${i}].off`, slot_end: ([i]) => `s[${i}].end`,
-  slot_val: ([i]) => `s[${i}].w`, slot_top: () => 's.len()', slot_rec: ([k]) => `self.q[${k} as usize]`, slot_syn: ([k, i]) => `s[${i}].sy[${k} as usize]`,
+  slot_val: ([i]) => `s[${i}].w`, slot_top: () => 's.len()', slot_is_node: ([i]) => `(s[${i}].arm >= 0)`, slot_rec: ([k]) => `self.q[${k} as usize]`, slot_syn: ([k, i]) => `s[${i}].sy[${k} as usize]`,
   slot_arm_name: ([i]) => `(T_STRI | SH_ARM_NAME[s[${i}].arm as usize] as u64)`,
   slot_find: (a) => `slot_find(s, ${a.join(', ')})`, slot_find_last: (a) => `slot_find_last(s, ${a.join(', ')})`,
   // The list stack's words (direct-plan.ts).
@@ -268,6 +333,7 @@ export const RS_SLOT: Record<string, (a: string[]) => string> = {
   ls_list: ([a, b, by]) => (by === '1' ? `self.w_list_in(${a}, ${b})` : `self.w_list_by(${a}, ${b}, ${by})`),
   ls_copy: ([a, b, by]) => (by === '1' ? `self.ls.extend_from_within(${a}..${b})` : `for i in (${a}..${b}).step_by(${by}) { let w = self.ls[i]; self.ls.push(w); }`),
   pick_val: ([t, a, b]) => `(if ${t} >= 0 { ${a} } else { ${b} })`, pick_pos: ([t, a, b]) => `(if ${t} >= 0 { ${a} } else { ${b} })`,
+  slot_sep: (a) => `slot_sep(self.src, s, ${a.join(', ')})`,
   slot_at: (a) => `slot_at(s, ${a.join(', ')})`, named_end: (a) => `named_end(s, ${a.join(', ')})`,
 };
 /** Whether a function the Rust lowering prints is a construct plan (it takes the slots `s`). */
@@ -467,6 +533,7 @@ impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, tag: -1, arm:
 // The plans' slot searches over the arm's slots s (RS_SLOT prints the other reads in place).
 fn slot_find(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in lo..hi { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
 fn slot_find_last(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
+fn slot_sep(src: &str, s: &[Slot], i: isize, hi: usize, t0: isize, t1: isize, d: &str) -> isize { if i < 0 || i as usize + 1 >= hi { return i; } let (t, x) = (s[i as usize].tag as isize, &s[i as usize + 1]); if t >= t0 && t <= t1 && &src.as_bytes()[x.off as usize..x.end as usize] == d.as_bytes() { i + 1 } else { i } }
 ${RS_INLINE} fn slot_at(s: &[Slot], i: usize, lo: usize, hi: usize, t0: isize, t1: isize) -> isize { if i < lo || i >= hi { return -1; } let t = s[i].tag as isize; if t >= t0 && t <= t1 { i as isize } else { -1 } }
 /// The first backslash in b from i: 32 bytes per round with SSE2 where it is the baseline (x86_64; a
 /// Rust codegen fact: core's memchr does 16 bytes per round with integer words), else a byte loop.
@@ -603,7 +670,7 @@ ${escKids.length ? `    /// cook_identifier_name of one token s[a, b) of SH_ESC_
     fn self_syn(&self, k: isize) -> W { self.ys[k as usize] }
     fn rec_get(&self, x: W, f: &str) -> W { ${recFields.length ? 'let id = x as u32 as usize; ' : ''}match ((x >> 32) as u32 & 0xFFFF, f) { ${recFields.join(', ')}${recFields.length ? ', ' : ''}_ => W_ABSENT } }
     fn v_drop_last(&self, x: W, c: bool) -> W { if c && x & 0xFF_FFFF != 0 { x - 1 } else { x } }
-${[...new Set([...plan.cooks, ...(plan.cooks.includes('tsNumericText') ? ['numberValue'] : [])])].map((c) => `    ${RS_COOKS[c]}`).join('\n')}
+${[...new Set(plan.cooks.flatMap((c) => [c, ...(RS_COOK_NEEDS[c] ? [RS_COOK_NEEDS[c]!] : [])]))].map((c) => `    ${RS_COOKS[c]}`).join('\n')}
     /// Engine arm id's value over slots s[b..] (its synthesized attributes first, into ys): the
     /// dispatch on a run-time id (Builder::node); an accept site names its arm (construct_arm).
     fn construct(&mut self, id: usize, s: &[Slot], b: usize, off: u32, end: u32) -> W {

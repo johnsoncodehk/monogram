@@ -464,9 +464,14 @@ agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenth
 - both decode names and strings, and keep spans; neither keeps the other tokens or the comments' text (oxc
   also lists the comments' spans).
 
-What it does not speak for: the rest of each file (union types, `switch`, templates with holes, call signatures, …:
-the shape has no term for them yet, or the typed target cannot build it), type declarations (`typescript.d.ts` is covered at 15%
-and is not measured), elements. Times are in the section above.
+The table was measured before `land/shape-tsc-cover`, on the part of each file the shape covered then; up to 3% of each part was built
+wrong (`Map` in `Map<K, V>` was a type reference around a name, a declaration after `export` had no `export` among its modifiers).
+Since that landing the shape covers all four files whole, and "covered" means built and equal to `tsc`'s node in kind, position, fields and
+order (gate `shape-typed-tsc`; per input in [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json)). `shape-inputs.ts` now
+gives the profile and the benchmark the whole file where all of it is covered, so the next run is the first on whole files.
+On the old parts the typed build of that landing executes between 0.5% fewer and 0.2% more instructions than the one before (run 51084928122).
+
+What it does not speak for: type declarations (`typescript.d.ts` is not measured) and elements. Times are in the section above.
 
 ### monogram `73afbea1` (2026-12-22)
 
