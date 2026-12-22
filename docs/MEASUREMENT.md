@@ -144,6 +144,12 @@ The time follows the page faults. After each parse glibc returns the top of the 
 sizes of the freed blocks: `parser.ts` goes from 583 to 790 faults per parse, `moduleNameResolver.ts` from none to 240. It is a
 cost of parsing again and again in one process: with one parse per process `parser.ts` has equal faults before and after.
 
+Step 16 is faster than 8 in fresh mode and is not used, because of its memory. Against step 8, eight runs on five CPU types, 43
+files with `typescript.js`: time 0.958 to 0.987 on the mean, `typescript.js` 0.528 to 0.704; but the most memory alive during one
+parse rises by 40% on `binder.ts` and 34% on `emitter.ts`, and the resident peak of repeated parses by 31% to 37% on
+`nodeFactory.ts`. In reuse mode neither time (0.985 to 1.011) nor memory moves. Not tried: 16 only for lists that are already
+long.
+
 ## The harnesses
 
 | What | Where | When |
