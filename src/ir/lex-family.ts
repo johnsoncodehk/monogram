@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -868,7 +868,7 @@ export function tokenLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
 export function stateLiterals(ir: Pick<ParserIR, 'regexCtx' | 'tpl' | 'newlineCfg' | 'elements'>): Set<string> | null {
   if (ir.elements?.root) return null;
   return new Set([
-    ...(ir.regexCtx ? ['(', ')', ...ir.regexCtx.postfixAfterValue] : []),
+    ...(ir.regexCtx ? [...BRACKET_PAIRS.find(([open]) => open === '(')!, ...ir.regexCtx.postfixAfterValue] : []),
     ...(ir.tpl ? [ir.tpl.braceOpen, ir.tpl.interpClose] : []),
     ...(ir.newlineCfg ? [...ir.newlineCfg.flowOpen, ...ir.newlineCfg.flowClose] : []),
   ]);
