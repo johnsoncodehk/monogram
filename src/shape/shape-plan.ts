@@ -49,11 +49,11 @@
 // equation at a call site that reads more than a constant or a copy.
 import { ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import type { Expr, Fn, Stmt } from '../ir/algo-ir.ts';
-import { shapeShares, type ParserIR, type PrattRule, type RdRule, type RuleIR, type ShapeInhVal, type Step } from '../ir/parser-ir.ts';
+import { altShares, groupSteps, shapeShares, type ParserIR, type PrattRule, type RdRule, type RuleIR, type ShapeInhVal, type Step } from '../ir/parser-ir.ts';
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, slotIn, type ArmInfo, type ScopeInfo, type Shape, type Slot, type TemplateView } from './shape2-eval.ts';
 import { recordKey } from './shape-types.ts';
-import { captureSteps, directPlan, emptyRules, type DirectPlan } from './direct-plan.ts';
+import { captureSteps, directPlan, emptyRules, type ArmPlan, type DirectPlan } from './direct-plan.ts';
 import { kindFields, kindsOf, nodeKeysOf, type CookFn, type InhEq, type Scalar, type ScalarType, type Term, type ThreadEq } from './shape2-schema.ts';
 
 /** One engine arm: the rule, the engine's key for it, the grammar arm (null: none maps it). */
@@ -100,7 +100,7 @@ export type ShapePlan = {
   topDefault: boolean[];
   /** The Pratt rules that re-parse a left operand on demand (Restart). */
   restarts: Restart[];
-  /** The arms whose plan can take its children from the engine's locals (direct-plan.ts), by arm id. */
+  /** The arms whose plan can take its children from the engine's locals (direct-plan.ts), by arm id; a group of arms that begin alike by its first arm's. */
   direct: Map<number, DirectPlan>;
   /** The rules that may match no token (direct-plan.ts emptyRules). */
   emptyRules: Set<string>;
@@ -622,18 +622,25 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
  * form's children and a token arm's token are the engine's own locals (a re-bind led's steps run in the engine). */
 function directPlans(rules: RuleIR[], arms: EngineArm[], fns: Fn[], syn: ShapePlan['syn'], empty: Set<string>): Map<number, DirectPlan> {
   const out = new Map<number, DirectPlan>(), byName = new Map(fns.map((f) => [f.name, f])), given: Record<string, number> = { bin: 3, postop: 2 };
-  const ruleOf = new Map(rules.map((r) => [r.name, r]));
+  const ruleOf = new Map(rules.map((r) => [r.name, r])), idOf = new Map(arms.map((a) => [`${a.rule}|${a.key}`, a.id]));
+  const planOf = (id: number): ArmPlan => ({ id, plan: byName.get(`construct${id}`)!, syn: syn.map((s) => ({ fn: s.fns[id] == null ? null : byName.get(s.fns[id]!)!, dflt: s.dflt })) });
   for (const a of arms) {
     const r = ruleOf.get(a.rule);
     if (r === undefined) continue;
-    let n = 0, steps = armSteps(r, a.key);
+    const group = r.kind === 'rd' ? altShares(r).find((g) => g.arms.some((i) => a.key === `alt${i}`)) : undefined;
+    let n = 0, of = [a.id], steps = armSteps(r, a.key);
+    if (group !== undefined && r.kind === 'rd') {
+      if (a.key !== `alt${group.arms[0]}`) continue;
+      of = group.arms.map((i) => idOf.get(`${r.name}|alt${i}`)!);
+      steps = [...steps!.slice(0, r.altGuard[group.arms[0]!]?.skip ?? 0), ...groupSteps(group)];
+    }
     if (r.kind === 'pratt') {
       const led = a.key.startsWith('led'), i = Number(/\d+$/.exec(a.key)?.[0]), nud = a.key.startsWith('nud') ? r.nudOrder[i]!.kind : null;
       if (led && r.ledRebind[i] != null) continue;
       n = given[a.key] ?? (a.key.startsWith('post') || nud === 'prefix' ? 2 : nud === 'tok' || led ? 1 : 0);
       if (!led && (nud === null || nud === 'prefix' || nud === 'tok')) steps = [];
     }
-    const d = steps && directPlan(a.id, captureSteps(steps, n, empty), byName.get(`construct${a.id}`)!, syn.map((s) => ({ fn: s.fns[a.id] == null ? null : byName.get(s.fns[a.id]!)!, dflt: s.dflt })));
+    const d = steps && directPlan(of.map(planOf), captureSteps(steps, n, empty));
     if (d) out.set(a.id, d);
   }
   return out;

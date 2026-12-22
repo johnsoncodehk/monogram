@@ -2421,8 +2421,8 @@ function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = 
 // for the callers whose plans read slots: the value in one.
 function valuedRuleRs(r: RdRule, ir: ParserIR, ids: LexIdPlan): string {
   const id = (i: number): number => SHAPE_RS!.plan.armId(r.name, `alt${i}`), steps = rsSteps(ids, 'self', false, true, false);
-  const direct = (i: number, o: Pick<DirectSiteRs, 'skip' | 'first'>, form: string | null, undo: boolean): string | null => {
-    const d = directRs(id(i), ids);
+  const direct = (i: number, o: Pick<DirectSiteRs, 'skip' | 'first'>, form: string | null, undo: boolean, group = false): string | null => {
+    const d = directRs(id(i), ids, group);
     return d && directArmRs(d, id(i), { ir, ids, steps, held: new Map(), ...o }, setFormRs(form), undo);
   };
   const L: RuleLowering = {
@@ -2439,8 +2439,8 @@ function valuedRuleRs(r: RdRule, ir: ParserIR, ids: LexIdPlan): string {
     cand: (c, form) => { const more = `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`; return c.won ? candWonRs(c, id, more) : candRs(c, id(c.i), more); },
     closeBest: (forms) => `        self.pos = best_pos;${forms ? '\n        self.form = bfm;' : ''}\n        match best { Some(n) => self.b.value_of(n.h), None => (0, 0) }`,
     committed: (conds, body) => commitRs(conds, body, 'return (0, 0);'),
-    commit: (c, form) => c.won ? commitWonRs(c, id, setFormRs(form), true) : (c.site === null && !c.nullable ? direct(c.i, { skip: r.altGuard[c.i]?.skip ?? 0, first: 't' }, form, c.undo) : null)
-      ?? commitBodyRs(id(c.i), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, false, false, true),
+    commit: (c, form) => (c.site === null && !c.nullable ? direct(c.i, { skip: r.altGuard[c.i]?.skip ?? 0, first: 't' }, form, c.undo, c.won !== undefined) : null)
+      ?? (c.won ? commitWonRs(c, id, setFormRs(form), true) : commitBodyRs(id(c.i), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, false, false, true)),
     commitFail: '{ return (0, 0); }',
     pick: pickRs(r),
   };
@@ -2635,14 +2635,14 @@ ${shared.rebindFamily(ir, 'methods').split('\n').map((l) => (l ? `    ${l}` : l)
 // locals; any other finds its left in a slot, put there for its run (put_v), and its own value comes back from its finish
 // (fin_v). X_bp is X_v for the callers whose plans read slots: it leaves the value in one.
 const synBitRs = (k: number): number => 2 << k;
-/** The direct plan arm id is built from, or null: it keeps its slots (also where a step's literal is a composite the parser joins). */
-function directRs(id: number, ids: LexIdPlan): DirectPlan | null {
+/** The direct plan arm id (group: and those that begin alike) is built from, or null: it keeps its slots (also where a step's literal is a composite the parser joins). */
+function directRs(id: number, ids: LexIdPlan, group = false): DirectPlan | null {
   const d = SHAPE_RS!.plan.direct.get(id);
   const joined = (cs: Capture[]): boolean => cs.some((c) => (c.c === 'one' ? c.items.some((x) => x.step.t === 'lit' && gtCompLit(ids, x.step)) : c.c === 'alt' ? c.branches.some((b) => joined(b.body)) : c.c !== 'test' && joined(c.body)));
-  return d === undefined || SHAPE_RS!.wide || joined(d.caps) ? null : d;
+  return d === undefined || (d.arms.length > 1) !== group || SHAPE_RS!.wide || joined(d.caps) ? null : d;
 }
 /** Whether rd rule r hands over a value (X_v) as a Pratt rule does: one of its arms is built from captures, and it never matches nothing (a value's span is its tokens'). */
-const valuedRs = (r: RdRule, ids: LexIdPlan): boolean => SHAPE_RS !== null && r.twinOf === undefined && !SHAPE_RS.plan.emptyRules.has(r.name) && r.alts.some((_, i) => directRs(SHAPE_RS!.plan.armId(r.name, `alt${i}`), ids) !== null);
+const valuedRs = (r: RdRule, ids: LexIdPlan): boolean => SHAPE_RS !== null && r.twinOf === undefined && !SHAPE_RS.plan.emptyRules.has(r.name) && r.alts.some((_, i) => [false, true].some((group) => directRs(SHAPE_RS!.plan.armId(r.name, `alt${i}`), ids, group) !== null));
 /** A capture's parts as Rust expressions. */
 type HeldRs = { v?: string; f?: string; o?: string; e?: string; t?: string };
 type DirectSiteRs = {
@@ -2726,7 +2726,7 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
       const all = inside(body), ls = all.some(kept);
       const [at, undo] = ls ? ['at_l', 'undo_l'] : f.leaves ? [null, null] : ['at_b', 'undo_b'];
       return [`let m${k} = ${at === null ? 'self.pos' : `self.${rsLib(at)}()`}; `,
-        `${undo === null ? `self.back(m${k});` : `self.${rsLib(undo)}(m${k});`}${own ? '' : all.map((x) => (x.c === 'one' && reads.has(`tag${x.n}`) ? ` t${x.n} = -1;` : x.c === 'list' && reads.has(`hi${x.n}`) ? ` lo${x.n} = 0; hi${x.n} = 0;` : '')).join('')} `];
+        `${undo === null ? `self.back(m${k});` : `self.${rsLib(undo)}(m${k});`}${own ? '' : all.map((x) => (x.c === 'one' && reads.has(`tag${x.n}`) ? ` t${x.n} = -1;` : x.c === 'list' ? `${reads.has(`hi${x.n}`) ? ` lo${x.n} = 0; hi${x.n} = 0;` : ''}${reads.has(`lend${x.n}`) ? ` lend${x.n} = 0;` : ''}` : '')).join('')} `];
     };
     const nested = decl ?? decls;
     switch (c.c) {
@@ -2734,6 +2734,10 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
       case 'ctx': {
         const k = `cx${labels++}`;
         return `let ${k} = self.${rsLib('ctx')}; self.ctx = ${ctxWord(c.keep, c.set, k)}; ${run(c.body, `self.ctx = ${k}; ${fail}`, decl, `self.ctx = ${k}; ${close}`)}${over([c]) ? '' : ` self.ctx = ${k};`}`;
+      }
+      case 'mk': {
+        const k = `mk${labels++}`;
+        return `let ${k} = self.mk; ${run(c.body, `self.mk = ${k}; ${fail}`, decl, `self.mk = ${k}; ${close}`)}${over([c]) ? '' : ` self.mk = ${k};`}`;
       }
       case 'one': {
         const n = c.n, h: HeldRs = {}, wants = (f: Source['f']): boolean => reads.has(`${f}${n}`), was = first;
@@ -2805,6 +2809,7 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
         const put = (f: string, x: string): string => { if (decl === null) return `let ${f}${n} = ${x}; `; decl.push(`${f}${n} = 0usize`); return `${f}${n} = ${x}; `; };
         if (wants('lend')) nested.push(`lend${n} = 0u32`);
         if (wants('miss')) nested.push(`miss${n} = 0u64`);
+        if (wants('loff') && decl !== null) decl.push(`loff${n} = 0u32`);
         first = null;
         const saved = decls;
         decls = own;
@@ -2819,19 +2824,21 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
         const guard = c.guard === null || (leafFirst(c.body) && !sep) ? null : `self.${rsLib('ahead')}(${c.guard}, true)`;
         const once = c.clean ? `${each}${body}${push}` : `${mark}if !'i${i}: { ${each}${body}${push} true } { ${undo}break; }`;
         const loop = `'l${i}: loop { ${guard !== null && !sep ? `if !${guard} { break; } ` : ''}${once}${sep ? ` if !self.${rsLib('match_sep')}(${lidOf(o.ids, c.delim!)}) { break; }` : ''} }`;
-        return `${wants('lo') ? put('lo', lsLenRs()) : ''}${guard !== null && sep ? `if ${guard} { ${loop} }` : loop}${wants('hi') ? ` ${put('hi', lsLenRs()).trimEnd()}` : ''}`;
+        // (every iteration takes a token)
+        const none = c.some ? ` if self.pos == at${i} { ${fail} }` : '';
+        return `${c.some ? `let at${i} = self.pos; ` : ''}${wants('loff') ? `${decl === null ? 'let ' : ''}loff${n} = self.off_at(self.pos) as u32; ` : ''}${wants('lo') ? put('lo', lsLenRs()) : ''}${guard !== null && sep ? `if ${guard} { ${loop} }` : loop}${none}${wants('hi') ? ` ${put('hi', lsLenRs()).trimEnd()}` : ''}`;
       }
     }
   }), ...(d.ends.has(cs) ? [`${close}${finish(d.ends.get(cs)!)}`] : [])].join(' ');
   // Whether steps end in the arm's end (each branch of their last alternation in its own).
-  const over = (cs: Capture[]): boolean => { const x = cs[cs.length - 1]; return d.ends.has(cs) || (x?.c === 'ctx' ? over(x.body) : x?.c === 'alt' && x.branches.some((b) => over(b.body))); };
+  const over = (cs: Capture[]): boolean => { const x = cs[cs.length - 1]; return d.ends.has(cs) || (x?.c === 'ctx' || x?.c === 'mk' ? over(x.body) : x?.c === 'alt' && x.branches.some((b) => over(b.body))); };
   // (the absent captures of the arm, declared before its steps)
   let decls: string[] = [];
   const declared = (ds: string[]): string => (ds.length === 0 ? '' : ds.length === 1 ? `let mut ${ds[0]!}; ` : `let (${ds.map((x) => `mut ${x.split(' = ')[0]!}`).join(', ')}) = (${ds.map((x) => x.split(' = ')[1]!).join(', ')}); `);
   const list = d.lists.size > 0;
   const finish = (e: DirectEnd): string => {
     const value = (off: string, end = last === '' ? 'self.toks[self.pos - 1].end' : last): string => plan(e.fn.name, [...e.from.map(arg), off, end], list ? 'a.ls.truncate(ls);' : '');
-    const flags = [String(e.syn.reduce((n, a, k) => n | ('c' in a && a.c ? synBitRs(k) : 0), 1 | id << 16)), ...e.syn.flatMap((a, k) => ('at' in a ? [`${part(a.at, 'f')} & ${synBitRs(a.k)}${a.k === k ? '' : ` >> ${a.k} << ${k}`}`]
+    const flags = [String(e.syn.reduce((n, a, k) => n | ('c' in a && a.c ? synBitRs(k) : 0), 1 | e.arm << 16)), ...e.syn.flatMap((a, k) => ('at' in a ? [`${part(a.at, 'f')} & ${synBitRs(a.k)}${a.k === k ? '' : ` >> ${a.k} << ${k}`}`]
       : 'fn' in a ? [`(${plan(a.fn.name, a.from.map(arg))} == W_TRUE) as u64 * ${synBitRs(k)}`] : []))];
     return o.end(value, flags.map((x) => (flags.length > 1 && /[&{]/.test(x) ? `(${x})` : x)).join(' | '));
   };

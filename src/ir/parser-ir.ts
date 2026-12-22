@@ -3249,7 +3249,8 @@ export function ruleShell(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLoweri
 //   place builds the same node. A shape's building form (StepLowering.shaped) finishes each arm as
 //   its own construction: its suffixes note which one matched (Step.won), and the accept site
 //   finishes that arm over the slots P and the suffix left (shapeShares, which refuses a group
-//   whose arms do not leave the same slots for P).
+//   whose arms do not leave the same slots for P). Built from locals (src/shape/direct-plan.ts), each arm
+//   makes its node where its own suffix ends, and none is noted.
 // - a markup container's register: a member whose remaining steps are its container (`mk`, which
 //   sets the register to the name just matched and restores it after) shares its container's
 //   steps with members whose remaining steps never read the register (no `mkTest` outside a nested
@@ -3587,11 +3588,15 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
   shared.forEach(mark);
   return { n, of, tpl: tpls };
 }
+/** The suffixes of a group where no token begins two of them: the one the next token begins (its failure is the candidate's, which undoes it). */
+const suffixStep = (g: AltShare): Step => ({ t: 'alt', branches: g.rests, firsts: g.firsts!, predictive: true, clean: g.rests.map(() => true) });
+/** Such a group as one arm's steps: P, then the suffix, inside the container when P ends in one. */
+export const groupSteps = (g: AltShare): Step[] => [...g.pre, ...(g.mk === null ? [suffixStep(g)] : [{ t: 'mk', steps: [...g.mk, suffixStep(g)] } as Step])];
 // A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one):
-// where no token begins two of them, the one the next token begins (its failure is the candidate's, which undoes it).
+// where no token begins two of them, the one the next token begins.
 function shareCond(g: AltShare, S: StepLowering): string {
   const I = S.inner();
-  const longest = g.firsts !== undefined ? stepExpr({ t: 'alt', branches: g.rests, firsts: g.firsts, predictive: true, clean: g.rests.map(() => true) }, S)
+  const longest = g.firsts !== undefined ? stepExpr(suffixStep(g), S)
     : S.inPlace('alt', I.longest(g.rests.map((b, i) => kept(g.fmemos?.[i], conjOf(b, I), I))));
   const tail = g.mk === null ? longest : S.inPlace('ctx', S.mk([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
   return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');

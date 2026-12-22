@@ -134,6 +134,8 @@ if (built(12) - built(8) !== built(8) - built(4)) problems.push(`elements nested
 
 const words = new Map<string, Map<string, string>>();
 for (const src of GENERIC) TS.rust.push({ file: `${src} as .ts`, where: src, src, want: (tscOracle(src, 'a.ts') as { tree: NTree }).tree });
+// (names the grammar takes and tsc's parser rejects: the TypeScript target's tree)
+for (const src of ['x = <a.b-c/>;', 'x = <a.b-c.d-e-f g-h:i-j="k"/>;', 'x = <this.b-c d></this.b-c>;']) TSX.rust.push({ file: `${src} as .tsx`, where: src, src, want: nestValue(TSX.m.parse(src), KEYS) as NTree });
 for (const { name, shape, rust } of [TS, TSX]) {
   const took = new Map<string, string>(); words.set(name, took);
   const lines = typedRustLines(name, shape, rust.map((r) => r.src));
