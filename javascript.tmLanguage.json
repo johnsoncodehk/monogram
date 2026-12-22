@@ -67,7 +67,7 @@
       "include": "#class-declaration"
     },
     {
-      "include": "#extends-definition"
+      "include": "#class-anon-declaration"
     },
     {
       "include": "#let-destructure"
@@ -1298,7 +1298,7 @@
           "name": "meta.brace.square.js punctuation.bracket.square.js"
         }
       },
-      "end": "\\]",
+      "end": "\\]|(?=;)",
       "endCaptures": {
         "0": {
           "name": "meta.brace.square.js punctuation.bracket.square.js"
@@ -1307,6 +1307,12 @@
       "patterns": [
         {
           "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -1545,6 +1551,50 @@
         }
       ]
     },
+    "heritage-bases": {
+      "patterns": [
+        {
+          "match": "(?:(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|let)\\b)([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(\\.)(?=\\s*(?:[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*\\.\\s*)*[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?!\\s*(?:\\.|\\?\\.|\\[))(?!\\s*(?:\\())))|(?:(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|let)\\b)([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?!\\s*(?:\\.|\\?\\.|\\[))(?!\\s*(?:\\()))|(?:(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|let)\\b)([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:\\()))",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.module.js"
+            },
+            "2": {
+              "name": "punctuation.accessor.js"
+            },
+            "3": {
+              "name": "entity.other.inherited-class.js"
+            },
+            "4": {
+              "name": "entity.name.function.js"
+            }
+          }
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "extends-heritage": {
+      "begin": "(?<!\\.|\\?\\.)\\b(extends)\\b",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.extends.js"
+        }
+      },
+      "end": "(?=[{;}]|\\b(?:extends)\\b)",
+      "patterns": [
+        {
+          "include": "#heritage-bases"
+        }
+      ]
+    },
     "function-declaration": {
       "name": "meta.function.js",
       "begin": "\\b(function)(?:\\s*(\\*)\\s*|\\s+)((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
@@ -1586,7 +1636,7 @@
     },
     "class-declaration": {
       "name": "meta.class.js",
-      "begin": "\\b(class)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+      "begin": "\\b(class)\\s+(?!(?:extends)\\b)((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
       "beginCaptures": {
         "1": {
           "name": "storage.type.class.js"
@@ -1597,6 +1647,9 @@
       },
       "patterns": [
         {
+          "include": "#extends-heritage"
+        },
+        {
           "include": "#declaration-body"
         },
         {
@@ -1604,6 +1657,27 @@
         }
       ],
       "end": "(?<=\\})"
+    },
+    "class-anon-declaration": {
+      "name": "meta.class.js",
+      "begin": "(?<!\\.|\\?\\.)\\b(class)\\b(?=\\s*(?:[{]|(?:extends)\\b))",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.class.js"
+        }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#extends-heritage"
+        },
+        {
+          "include": "#declaration-body"
+        },
+        {
+          "include": "$self"
+        }
+      ]
     },
     "constructor-declaration": {
       "name": "meta.constructor.js",
@@ -1754,17 +1828,6 @@
           "include": "$self"
         }
       ]
-    },
-    "extends-definition": {
-      "match": "\\b(extends)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
-      "captures": {
-        "1": {
-          "name": "keyword.other.extends.js"
-        },
-        "2": {
-          "name": "entity.other.inherited-class.js"
-        }
-      }
     },
     "const-bind-prop": {
       "patterns": [
@@ -2480,7 +2543,7 @@
           "include": "#class-declaration"
         },
         {
-          "include": "#extends-definition"
+          "include": "#class-anon-declaration"
         },
         {
           "include": "#const-binding-list"
@@ -2633,23 +2696,22 @@
       ]
     },
     "new-expr": {
-      "name": "meta.new-expr.js",
-      "begin": "(?<!\\.|\\?\\.)\\b(new)\\b",
-      "beginCaptures": {
+      "match": "(?<!\\.|\\?\\.)\\b(new)\\s+(?=(?!(?:true|false|null|this|super|new|import|function|class)\\b)[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)((?:[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*\\.\\s*)*)([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?!\\s*(?:\\.|\\?\\.|\\[))",
+      "captures": {
         "1": {
           "name": "keyword.operator.expression.js"
-        }
-      },
-      "end": "(?=[()}\\],=;])",
-      "patterns": [
-        {
-          "include": "#regex"
         },
-        {
-          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "2": {
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        "3": {
           "name": "entity.name.function.js"
         }
-      ]
+      }
     },
     "parameter-name": {
       "match": "(?:^|(?<=[,(]|\\*/))\\s*+(\\.\\.\\.)?\\s*+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)()(?=\\s*(?:[,)=]|$|#!|/\\*\\*|///|//|/\\*))",

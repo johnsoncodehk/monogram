@@ -264,6 +264,8 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'type A = B<string>;', 'B', 'entity.name.type', true],
   ['ts', 'f(a as B, c);', 'B', 'variable.other.readwrite', false],
   ['ts', 'type A = typeof limit;', 'limit', 'entity.name.type', false],                        // the operand of `typeof` is a value
+  ['ts', 'class A extends b.C {}', 'C', 'entity.other.inherited-class', true],
+  ['ts', 'class A extends b.C {}', 'C', 'variable.other.property', false],                     // a base class, not a property
   ['ts', 'z.object({});', 'object', 'support.type.primitive', false],
   ['ts', 'x = /ab+/g;', '+', 'string.regexp keyword.operator.quantifier.regexp', true],
   ['ts', 'class A { @b.c() d }', 'c(', 'variable.other.property', true],

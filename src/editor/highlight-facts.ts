@@ -45,6 +45,8 @@ export function getScope(overrides: Map<string, string[]>, key: string): string 
 // free by scoping its declaration keyword `storage.type.<kind>`.
 export const TYPE_NAME_LEAF: Record<string, string> = { type: 'alias', namespace: 'module', module: 'module' };
 
+const INHERITED = 'entity.other.inherited-class';
+
 export function inferIdentScope(keyword: string, scopeOverrides: Map<string, string[]>): string | null {
   const scope = getScope(scopeOverrides, keyword);
   if (!scope) return null;
@@ -61,7 +63,7 @@ export function inferIdentScope(keyword: string, scopeOverrides: Map<string, str
   // Scope-convention driven (like the storage.type.* mappings above), not keyed on
   // any specific word — a grammar that scopes its inheritance keyword `*.extends`
   // gets `entity.other.inherited-class` for the following identifier automatically.
-  if (/(^|\.)extends$/.test(scope)) return 'entity.other.inherited-class';
+  if (/(^|\.)extends$/.test(scope)) return INHERITED;
   return null;
 }
 
@@ -992,6 +994,8 @@ export interface DeclInfo {
   endHint?: string;       // for bodyless decls: next literal after name/type-params
   midLiterals: string[];  // non-alphabetic literals between keyword and name (e.g., ['*'] for function*)
   qualifiedName: boolean; // name is a dotted EntityName (e.g., `namespace A.B.C`): name followed by ('.' Ident)*
+  heritage: string[];     // the words of its head that list bases (scoped `*.extends`; e.g., ['extends', 'implements'])
+  unnamed: boolean;       // some form has no name and no parameter list: `{` may follow the keyword (`class { … }`)
 }
 
 /** Whether some arm of `body` (a rule body) is exactly `'<' sep(…, ',') '>'` (a type-parameter
@@ -1099,15 +1103,17 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
   // The fold after the name. tp: 0 looking for the type-parameter rule (until a literal), 1 found
   // (looking for the end hint: the next literal), 2 done. qual: 0 next item, 1 after `.`, 2 a
   // dotted name, 3 not.
-  type S = { body: boolean; params: boolean; tp: 0 | 1 | 2; tpRule: string | null; endHint: string | null; qual: 0 | 1 | 2 | 3 };
+  type S = { body: boolean; params: boolean; tp: 0 | 1 | 2; tpRule: string | null; endHint: string | null; qual: 0 | 1 | 2 | 3; heritage: string[] };
+  const heritageWords = [...grammar.scopeOverrides.keys()].filter(w => isKeywordLiteral(w) && inferIdentScope(w, grammar.scopeOverrides) === INHERITED);
+  const beginsWith = (e: RuleExpr, w: string): boolean => isLit(w)(e) || (e.type === 'ref' && !tokenNames.has(e.name) && ruleBeginsWith(grammar, e.name, isLit(w)));
   const step = (s: S, e: RuleExpr): S => {
-    const n = { ...s, body: s.body || isBody(e), params: s.params || isParams(e) };
+    const n = { ...s, body: s.body || isBody(e), params: s.params || isParams(e), heritage: s.body ? s.heritage : heritageWords.filter(w => s.heritage.includes(w) || beginsWith(e, w)) };
     if (s.tp === 0) { const t = tpRuleOf(e); if (t) { n.tp = 1; n.tpRule = t; } else if (e.type === 'literal') n.tp = 2; }
     else if (s.tp === 1 && e.type === 'literal') { n.tp = 2; n.endHint = e.value; }
     n.qual = s.qual === 0 ? (isLit('.')(e) ? 1 : 3) : s.qual === 1 ? (e.type === 'ref' && tokenNames.has(e.name) ? 2 : 3) : s.qual;
     return n;
   };
-  const key = (s: S) => `${+s.body}${+s.params}${s.tp}${s.tpRule}\0${s.endHint}\0${s.qual}`;
+  const key = (s: S) => `${+s.body}${+s.params}${s.tp}${s.tpRule}\0${s.endHint}\0${s.qual}\0${s.heritage}`;
   type Prefix = { keyword: string; key: number[]; midLits: string[]; ends: S[] };
   const prefixes: Prefix[] = [];
   for (let r = 0; r < g.body.length; r++) {
@@ -1120,7 +1126,7 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
           const e = g.node[n];
           if (e.type === 'ref' && tokenNames.has(e.name)) {
             const mid = path.slice(1).map(p => g.node[p]);
-            const init: S = { body: mid.some(isBody), params: mid.some(isParams), tp: 0, tpRule: null, endHint: null, qual: 0 };
+            const init: S = { body: mid.some(isBody), params: mid.some(isParams), tp: 0, tpRule: null, endHint: null, qual: 0, heritage: [] };
             const ends = g.isLast[n] ? [init] : [];
             for (const f of g.follow[n]) ends.push(...foldArmsFrom(g, f, init, step, key));
             prefixes.push({ keyword: kw.value, key: armOrderKey(g, [...path, n], [], true), midLits: mid.flatMap(e => e.type === 'literal' ? [e.value] : []), ends });
@@ -1151,6 +1157,8 @@ export function detectDeclarations(grammar: Grammar): DeclInfo[] {
       endHint: ends.find(s => !s.body && s.endHint !== null)?.endHint ?? undefined,
       midLiterals,
       qualifiedName: ends.some(s => s.qual === 2),
+      heritage: heritageWords.filter(w => ends.some(s => s.heritage.includes(w))),
+      unnamed: ends.some(s => s.body) && hasWindow(g, [isLit(keyword), isLit('{')]),
     });
   }
   return results;
@@ -2207,22 +2215,24 @@ export function directParamKeywords(grammar: Grammar): { keyword: string; keywor
 
 /** Constructor-call keywords (`new NewTarget (…)`): a keyword scoped keyword.operator.expression,
  *  directly followed by a rule reference (the callee) with a `(` later in the arm; each with the
- *  rules that stand right after it (followed by anything), in the order a rule-body arm scan meets
- *  them. Rule bodies only. */
-export function constructorKeywords(grammar: Grammar): { kw: string; callees: string[] }[] {
+ *  reserved words that can stand right after it (`new this.a()`, `new class { … }`), in the order a
+ *  rule-body arm scan meets them. Rule bodies only. */
+export function constructorKeywords(grammar: Grammar): { kw: string; words: string[] }[] {
   const g = armGraph(grammar);
   const { tokenNames } = highlightFacts(grammar);
   const kwThenRule = [isKeywordItem, (e: RuleExpr) => e.type === 'ref' && !tokenNames.has(e.name)];
   const value = (p: number) => (g.node[p] as { value: string }).value;
-  const name = (p: number) => (g.node[p] as { name: string }).name;
-  const calleeWindows = findWindows(g, [...kwThenRule, () => true], ruleRoots(g));
-  const calleePairs = inArmOrder(g, calleeWindows.map(w => ({ value: `${value(w[0])}\0${name(w[1])}`, window: w })));
+  const { exprFirst } = analyzeGrammar(grammar), reserved = collectReservedWords(grammar);
+  const wordsAfter = (kw: string): string[] => {
+    const next = findWindows(g, [isLit(kw), () => true], ruleRoots(g)).flatMap(([, n]) => [...exprFirst(g.node[n]) ?? []]);
+    return [...new Set(next)].filter(w => reserved.has(w));
+  };
   const met: { value: string; window: number[]; gapFree: boolean[] }[] = [];
   for (const [k, b] of findWindows(g, kwThenRule, ruleRoots(g))) {
     if (!getScope(grammar.scopeOverrides, value(k))?.startsWith('keyword.operator.expression')) continue;
     for (const p of reachable(g, b, () => true, isLit('('))) met.push({ value: value(k), window: [k, b, p], gapFree: [false, true] });
   }
-  return inArmOrder(g, met).map(kw => ({ kw, callees: calleePairs.filter(c => c.startsWith(`${kw}\0`)).map(c => c.slice(kw.length + 1)) }));
+  return inArmOrder(g, met).map(kw => ({ kw, words: wordsAfter(kw) }));
 }
 
 /** The keywords directly followed (past `sameLine` assertions) by a non-token rule reference that

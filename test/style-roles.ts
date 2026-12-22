@@ -62,7 +62,7 @@ export const STATES: Record<string, string[]> = {
   'value.arguments': ['variable.language', ...VARIABLE],
   'method.call': FUNCTION,
   'class.new': [...TYPE, ...FUNCTION],                                          // `new A()`: a class, called
-  'class.heritage': [...TYPE, 'entity.other.inherited-class', 'entity.name.type.module', ...VARIABLE, ...PROPERTY],   // `extends a.B`: an expression whose value is a class
+  'class.heritage': [...TYPE, 'entity.other.inherited-class', 'entity.name.type.module'],   // `extends a.B`: a class, and the namespace it is in
   decorator: [...VARIABLE, ...FUNCTION, ...PROPERTY, ...TYPE],                  // `@a.b`: any expression; it names a function
   'import.binding': [...VARIABLE, ...TYPE],                                     // the file does not say whether it is a type or a value
   'meta.property': [...PROPERTY, 'variable.language', 'keyword.control', 'support.type'],   // `import.meta`, `new.target`: fixed words written as a property, so the look of one is right also where a theme leaves properties plain

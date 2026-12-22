@@ -337,7 +337,7 @@ const cases: Case[] = [
   ]),
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
     ...drawn('the words before a member', 'storage.modifier')(scope, ['abstract class A {', '  public abstract b(c: D): E;', '  public static async f(g: H): Promise<I> { j; }', '  protected static override k(', '    l: M) { n; }', '}'], ['1 public', '1 abstract', '2 public', '2 static', '2 async', '3 protected', '3 static', '3 override']),
-    ...drawn('the inside of a method', 'meta.method')(scope, ['a = new class extends B<C>() {', '  d(e: { f: G }): H<I, { j: K }>;', '  l: M;', '  n(): H<I, { j: K }> | H<L, { m: O }> {', '    p;', '  }', '};'], ['!1 H', '!2 l', '3 H', '4 p']),
+    ...drawn('the inside of a method', 'meta.method')(scope, ['a = new class extends B<C>() {', '  d(e: { f: G }): H<I, { j: K }>;', '  l: M;', '  n(): H<I, { j: K }> | H<L, { m: O }> {', '    p;', '  }', '};'], ['1 H', '!2 l', '3 H', '4 p']),
     ...params(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '  m(n): { o: P } {},', '};', 'switch (q) { case r(s): { t } }'], ['1 c', '2 i', '3 n', '!5 s']),
     ...types(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '};'], ['1 D', '1 E', '1 F', '2 H', '2 J', '2 L']),
   ]),
