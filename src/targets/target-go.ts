@@ -2896,7 +2896,20 @@ ${parseFresh}
     : `\treused := 0
 ${parseFresh}`;
   const treeEqFn = `
-// checkTreeEq compares p's tree for text with a fresh parse on a separate engine.
+${A_GO(`// treeArms: the arms of a tree's nodes, in the order of its text (validate: the JSON has none).
+func treeArms(nodes []Node, kids []int32, root int32) string {
+	var b strings.Builder
+	for st := []int32{root}; len(st) > 0; {
+		h := st[len(st)-1]
+		st = st[:len(st)-1]
+		if h < 0 { continue }
+		n := nodes[h]
+		fmt.Fprintf(&b, "%d ", n.Arm)
+		for i := n.KidStart + n.KidCount; i > n.KidStart; i-- { st = append(st, kids[i-1]) }
+	}
+	return b.String()
+}
+`)}// checkTreeEq compares p's tree for text with a fresh parse on a separate engine.
 func (p *engine) checkTreeEq(text string, root int32) bool {
 	// Match TS/Rust: incomplete parse (root>=0 but pos!=len) is not a tree.
 	rootOk := root >= 0 && p.pos == len(p.toks)
@@ -2909,7 +2922,7 @@ func (p *engine) checkTreeEq(text string, root int32) bool {
 	var s1, s2 strings.Builder
 	p.writeJSON(root, &s1)
 	f.writeJSON(fresh, &s2)
-	return s1.String() == s2.String()
+	return s1.String() == s2.String()${A_GO(' && treeArms(p.nodes, p.kids, root) == treeArms(f.nodes, f.kids, fresh)')}
 }
 `;
   return `type Edit struct { Start, End int; Text string }
@@ -4125,7 +4138,23 @@ export const FACTS: PortableFacts = { calleeFirstGuards: false };
 // The runner's batch-total mode (emit option `recovery`): NUL-separated inputs in, one line per
 // input out: [accepted, [[off, end, message, relOff, relEnd, relMessage], ...]] (relOff -1: none).
 // batch-interp <depth>: [accepted, steps, CST JSON or ""] per input, by ParseInterpreted.
-const GO_BATCH_INTERP = `	if len(os.Args) > 2 && os.Args[1] == "batch-interp" {
+// batch-arms (EmitOptions.checks): per input the arms of the fresh parse's nodes in the text's order, "-" for one it rejects.
+const GO_BATCH_ARMS = `	if len(os.Args) > 1 && os.Args[1] == "batch-arms" {
+		var b strings.Builder
+		for _, s := range strings.Split(src, "\\x00") {
+			func() {
+				defer func() { if r := recover(); r != nil { if _, ok := r.(*LexError); !ok { panic(r) }; b.WriteString("-\\n") } }()
+				cb := &CstBuilder{}
+				h, ok := ParseWith(s, cb)
+				if !ok { b.WriteString("-\\n"); return }
+				b.WriteString(treeArms(cb.Nodes, cb.Kids, h)); b.WriteByte('\\n')
+			}()
+		}
+		os.Stdout.WriteString(b.String())
+		return
+	}
+`;
+const goBatchInterp = (arms: boolean) => `	if len(os.Args) > 2 && os.Args[1] == "batch-interp" {
 		depth, _ := strconv.Atoi(os.Args[2])
 		var b strings.Builder
 		for _, s := range strings.Split(src, "\\x00") {
@@ -4133,7 +4162,9 @@ const GO_BATCH_INTERP = `	if len(os.Args) > 2 && os.Args[1] == "batch-interp" {
 			h, ok, steps := ParseInterpreted(s, cb, depth)
 			cst := ""
 			if ok { cst = CstJSONWith(cb, h) }
-			line, _ := json.Marshal([]interface{}{ok, steps, cst})
+			${arms ? `ra := ""
+			if ok { ra = treeArms(cb.Nodes, cb.Kids, h) }
+			` : ''}line, _ := json.Marshal([]interface{}{ok, steps, cst${arms ? ', ra' : ''}})
 			b.Write(line); b.WriteByte('\\n')
 		}
 		os.Stdout.WriteString(b.String())
@@ -4800,7 +4831,8 @@ func (d *TotalDoc) Edit(edits []Edit) {
 		if d.hard == nil {
 			fb := &CstBuilder{}
 			fh, fok, ferrs, fstrict := ${G('ParseTotalGoal(d.text, fb, d.e.goal)', 'ParseTotal(d.text, fb)')}
-			t := fok && CstJSONWith(fb, fh) == d.CstJSON() && diagsEq(ferrs, d.errs) && (d.soft || diagEq(fstrict, ${ir.slash ? 'd.Strict()' : 'd.strict'}))
+			t := fok && CstJSONWith(fb, fh) == d.CstJSON() && diagsEq(ferrs, d.errs) && (d.soft || diagEq(fstrict, ${ir.slash ? 'd.Strict()' : 'd.strict'}))${A_GO(`
+			if tb, th, ok := d.Tree(); t && ok { t = treeArms(tb.Nodes, tb.Kids, th) == treeArms(fb.Nodes, fb.Kids, fh) }`)}
 			a.TreeEq = &t
 		}` : ''}
 	}
@@ -5431,7 +5463,7 @@ func (p *engine) parseText(src string) int32 {
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + goBatchInterp(opts.checks === true) : ''}${opts.checks ? GO_BATCH_ARMS : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
 \t// the parser rejects, or "!" and the message for a lexer error. One process start for a
 \t// whole corpus.
 \tif len(os.Args) > 1 && os.Args[1] == "batch" {${RG(`

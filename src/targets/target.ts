@@ -15,7 +15,7 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // TypeScript target only, its synthesized-only terms); the shape must be defined on `grammar`.
 // `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
 // memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck).
-// `checks`: every node carries the arm the parser took (src/ir/engine-arms.ts: TS `Node.arm`, Go
+// `checks`: every node carries the arm the parser took (src/ir/engine-arms.ts: TS `node[ARM]`, Go
 // `Node.Arm`, Rust `Node.arm`; 0: none), what a grammar's checks read a node by; without it no
 // module has the field. Not with `shape` (a shape's values are not nodes).
 // goals (a runner's only): the grammar's goal names (Grammar.goals), for the runner's `batch <goal>` mode.

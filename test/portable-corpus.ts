@@ -5,6 +5,8 @@
 // and, when it accepts, the oracle's CST byte for byte; every lexer gives the oracle lexer's token
 // stream (kind, text, newline-before; text rather than offsets, whose units differ by target), or
 // fails on it as the oracle lexer does; literal ids are the table's; the Doc path ≡ a fresh parse.
+import { nodeArms } from '../src/ir/engine-arms.ts';
+import { createParser, type CstNode } from '../src/interpreter/interpreter.ts';
 import { buildLexIdPlan, elementTokens, portableIR } from '../src/ir/parser-ir.ts';
 import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, unLid, type TokStream } from './portable-harness.ts';
 import { CASES } from './portable-cases.ts';
@@ -26,7 +28,7 @@ for (const p of await prepareAll()) {
   const { c, grammar, runners, oracleOut, tokenize } = p;
   // ── Parity corpus: every runner ≡ the oracle on verdict, and on the CST, byte for byte, when both accept ──
   {
-    const t0 = Date.now();
+    const t0 = Date.now(), armOracle = createParser(grammar);
     const inputs = parityCorpus(p);
     const want = inputs.map((i) => oracleOut(i.src));
     const wantToks = inputs.map((i): TokStream => {
@@ -38,6 +40,20 @@ for (const p of await prepareAll()) {
     const lidIndex = new Map(lids.map((t, i) => [t, i]));
     const lidOfText = (t: string) => lidIndex.get(t) ?? 0;
     const lexErr = inputs.map((i): string => { try { tokenize(i.src); return ''; } catch (e) { return errText(e); } });
+    // The interpreter's arms per input, in the order of its text ('': a template's node has none); null: rejected.
+    const armsMemo: (string[] | null | undefined)[] = [];
+    const wantArms = (i: number): string[] | null => {
+      if (armsMemo[i] !== undefined) return armsMemo[i]!;
+      let root: CstNode;
+      try { root = armOracle.parse(inputs[i]!.src, { arms: true }); } catch { return armsMemo[i] = null; }
+      const out: string[] = [], st: CstNode[] = [root];
+      while (st.length > 0) {
+        const n = st.pop()!;
+        out.push(n.arm === undefined ? '' : `${n.rule} ${n.arm}`);
+        for (let j = n.children.length; j-- > 0;) { const k = n.children[j]!; if ('children' in k) st.push(k); }
+      }
+      return armsMemo[i] = out;
+    };
     for (const r of runners) {
       const got = r.batch(inputs.map((i) => i.src));
       const gotToks = r.tokens(inputs.map((i) => i.src));
@@ -95,6 +111,22 @@ for (const p of await prepareAll()) {
       console.log(`  ${c.grammar}/${r.label}: literal ids ${lidBad.length ? `${lidBad.length} MISMATCH` : `≡ the table`} (the lexer's on every corpus token)`);
       for (const smp of [...new Set(lidBad)].slice(0, 8)) console.log(`      ${smp}`);
       gate.failures += lidBad.length;
+
+      // The arm every node carries (EmitOptions.checks) names the grammar arm the interpreter took.
+      const names = nodeArms(pir).names;
+      const armBad: string[] = [];
+      let armNodes = 0;
+      r.arms(inputs.map((i) => i.src)).forEach((line, i) => {
+        const w = wantArms(i);
+        if (line === null || w === null) return;   // the verdict: the check above's
+        const got = line.split(' ').slice(0, -1).map((id) => { const a = names[Number(id)]; return a === undefined ? id : a.rule === '' ? '' : `${a.rule} ${a.arm}`; });
+        armNodes += w.length;
+        const k = w.findIndex((x, j) => x !== got[j]);
+        if (k >= 0 || got.length !== w.length) armBad.push(`node ${k} is ${JSON.stringify(got[k])}, the interpreter's ${JSON.stringify(w[k])} (${got.length} nodes, ${w.length}) — ${JSON.stringify(inputs[i]!.src.slice(0, 100))}`);
+      });
+      console.log(`  ${c.grammar}/${r.label}: arms ${armBad.length ? `${armBad.length} MISMATCH` : "≡ the interpreter's"} (${armNodes} nodes)`);
+      for (const smp of armBad.slice(0, 8)) console.log(`      ${smp}`);
+      gate.failures += armBad.length;
 
       // The Doc path ≡ a fresh parse: the verdict, and the CST when both accept.
       const srcs = inputs.map((i) => i.src);

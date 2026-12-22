@@ -484,6 +484,7 @@ const interpRef = new Map<string, number[]>();
 const FACTS_OF: Record<string, PortableFacts> = { typescript: TS_FACTS, go: GO_FACTS, rust: RS_FACTS };
 function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: Outcome[], tokenize: (s: string) => Tok[], bad: string[]): void {
   const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
+  const ownArms = r.arms(srcs);
   const nRules = portableIR(grammar).rules.length, slashLex = slashLexOf(grammar);
   for (const depth of [INTERP_ALL, INTERP_MIXED]) {
     const got = r.interp(srcs, depth);
@@ -495,6 +496,7 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       const o = own[i]!;
       if (g.ok !== o.ok) { bad.push(`interpreter (depth ${depth}) ${g.ok ? 'accepts' : 'rejects'}, the native parse ${o.ok ? 'accepts' : 'rejects'} — ${at(i)}`); return; }
       if (g.ok && g.cst !== o.cst) { bad.push(`interpreter (depth ${depth}): a tree other than the native parse's — ${at(i)}`); return; }
+      if (g.ok && g.arms !== ownArms[i]) { bad.push(`interpreter (depth ${depth}): arms other than the native parse's — ${at(i)}`); return; }
       if (g.ok) ok++; else rej++;
       if (g.leaves) { if (g.leaves[0] === g.leaves[1]) leafEq++; else bad.push(`interpreter (depth ${depth}): ${g.leaves[1]} leaves offered, the native parse ${g.leaves[0]} — ${at(i)}`); }
       if (ref && ref[i] !== g.steps) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, a target of the same plan ${ref[i]} — ${at(i)}`);

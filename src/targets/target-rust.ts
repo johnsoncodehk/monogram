@@ -2922,7 +2922,19 @@ ${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
 `;
   const treeEqFn = `
-fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32], root: Option<i32>${G(', gw: u8')}) -> bool {
+${A_RS(`/// The arms of a tree's nodes, in the order of its text (validate: the JSON has none).
+fn tree_arms(nodes: &[Node], kids: &[i32], root: i32) -> String {
+    let (mut st, mut out) = (vec![root], String::new());
+    while let Some(h) = st.pop() {
+        if h < 0 { continue; }
+        let n = &nodes[h as usize];
+        out.push_str(&format!("{} ", n.arm));
+        let a = n.kid_start as usize;
+        st.extend(kids[a..a + n.kid_count as usize].iter().rev());
+    }
+    out
+}
+`)}fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32], root: Option<i32>${G(', gw: u8')}) -> bool {
     let root_ok = root.is_some();
     let s1 = if let Some(r) = root {
         let mut b = String::new();
@@ -2935,7 +2947,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         (true, Some((p, fr))) => {
             let mut b2 = String::new();
             write_json(&p, fr, &mut b2);
-            s1 == b2
+            s1 == b2${A_RS(' && root.is_some_and(|r| tree_arms(nodes, kids, r) == tree_arms(&p.b.nodes, &p.b.kids, fr))')}
         }
         _ => false,
     }
@@ -5081,7 +5093,7 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
         let tree_eq = if !self.validate || self.lex_err.is_some() { None } else {
             let mut fb = CstBuilder::default();
             let (fh, ferrs, fstrict${G(', _')}) = ${G('parse_total_in(&self.text, &mut fb, self.gw)', 'parse_total(&self.text, &mut fb)')};
-            Some(fh.map(|h| cst_json_with(&fb, h)) == self.cst_json() && ferrs == self.errs && (self.soft || ${ir.slash ? 'fstrict.as_ref() == self.strict()' : 'fstrict == self.strict'}))
+            Some(fh.map(|h| cst_json_with(&fb, h)) == self.cst_json() && ${A_RS('fh.map(|h| tree_arms(&fb.nodes, &fb.kids, h)) == self.tree().map(|(b, h)| tree_arms(&b.nodes, &b.kids, h)) && ')}ferrs == self.errs && (self.soft || ${ir.slash ? 'fstrict.as_ref() == self.strict()' : 'fstrict == self.strict'}))
         };
 ` : ''}        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq, tree_eq${REC_ROWS_RS ? '' : ': None'} });
     }
@@ -5322,7 +5334,16 @@ ${ir.slash ? `    // (it demands slash forms as the strict run does, from the to
 // The runner's batch-total mode (emit option `recovery`): NUL-separated inputs in, one line per
 // input out: [accepted, [[off, end, message, relOff, relEnd, relMessage], ...]] (relOff -1: none).
 // batch-interp <depth>: [accepted, steps, CST JSON or ""] per input, by parse_interpreted.
-const RS_BATCH_INTERP = `    if args.get(1).map(|a| a.as_str()) == Some("batch-interp") {
+// batch-arms (EmitOptions.checks): per input the arms of the fresh parse's nodes in the text's order, "-" for one it rejects.
+const RS_BATCH_ARMS = `    if args.get(1).map(|a| a.as_str()) == Some("batch-arms") {
+        std::panic::set_hook(Box::new(|_| {}));
+        for s in src.split('\\0') {
+            println!("{}", std::panic::catch_unwind(|| parse(s).map(|(p, r)| tree_arms(&p.b.nodes, &p.b.kids, r))).ok().flatten().unwrap_or("-".to_string()));
+        }
+        return;
+    }
+`;
+const rsBatchInterp = (arms: boolean) => `    if args.get(1).map(|a| a.as_str()) == Some("batch-interp") {
         fn js(s: &str, out: &mut String) {
             out.push('"');
             for c in s.chars() { match c { '"' => out.push_str("\\\\\\""), '\\\\' => out.push_str("\\\\\\\\"), c if (c as u32) < 0x20 => out.push_str(&format!("\\\\u{:04x}", c as u32)), c => out.push(c) } }
@@ -5334,7 +5355,8 @@ const RS_BATCH_INTERP = `    if args.get(1).map(|a| a.as_str()) == Some("batch-i
             let mut b = CstBuilder::default();
             let (root, steps) = parse_interpreted(s, &mut b, depth);
             out.push_str(&format!("[{},{},", root.is_some(), steps));
-            match root { Some(h) => js(&cst_json_with(&b, h), &mut out), None => out.push_str("\\"\\"") }
+            match root { Some(h) => js(&cst_json_with(&b, h), &mut out), None => out.push_str("\\"\\"") }${arms ? `
+            out.push_str(&format!(",\\"{}\\"", root.map_or(String::new(), |h| tree_arms(&b.nodes, &b.kids, h))));` : ''}
             out.push_str("]\\n");
         }
         print!("{}", out);
@@ -5627,7 +5649,7 @@ fn main() {
         print!("{}", out);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + rsBatchInterp(opts.checks === true) : ''}${opts.checks ? RS_BATCH_ARMS : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
     // the parser rejects, or "!" and the message for one that panicked (a lexer error panics).
     // One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {${RG(`

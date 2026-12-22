@@ -202,6 +202,8 @@ export type TsLib = {
   parseInterpreted(src: string, builder: unknown, depth: number): { root: unknown; steps: number };
   lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number };
   cstBuilder: unknown;
+  /** The key of a node's arm (EmitOptions.checks). */
+  ARM: symbol;
   createTotalDoc(src: string, opts?: { validate?: boolean }): TsTotalDoc;
 };
 export type TsTotalDoc = {
@@ -263,6 +265,28 @@ export const __tok_spans = (src: string): string | null => {
 `;
 // A builder that keeps nothing but shifts, so a ts Doc given it takes the builder engine.
 export const TS_PROBE_BUILDER = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
+// The arms of a TypeScript tree's nodes in the text's order (EmitOptions.checks), as the runners' batch-arms prints them.
+export function tsArms(lib: TsLib, root: unknown): string {
+  type N = { children?: N[]; [k: symbol]: number };
+  const st = [root as N];
+  let out = '';
+  while (st.length > 0) {
+    const n = st.pop()!;
+    if (n.children === undefined) continue;
+    out += `${n[lib.ARM]} `;
+    for (let i = n.children.length; i-- > 0;) st.push(n.children[i]!);
+  }
+  return out;
+}
+// The runners' batch-arms: per input the arms of the fresh parse, null for one it rejects (or one with a NUL).
+export function armsBatch(cmd: string, srcs: string[]): (string | null)[] {
+  const sent = srcs.filter((s) => !s.includes('\0'));
+  const r = spawnSync(cmd, ['batch-arms'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const lines = (r.stdout ?? '').split('\n');
+  if (r.status !== 0 || lines.length !== sent.length + 1) throw new Error(`${cmd} batch-arms: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
+  let li = 0;
+  return srcs.map((s) => { if (s.includes('\0')) return null; const l = lines[li++]!; return l === '-' ? null : l; });
+}
 export const errText = (e: unknown) => String((e as Error)?.message ?? e);
 export function tsRun(lib: TsLib, src: string, goal?: string): Outcome {
   try {
@@ -395,6 +419,8 @@ export type Runner = {
   totalEdit: (jsons: string[]) => TotalState[][];
   /** The trivia (comments) of each text, every gap between its tokens walked (EmitOptions.trivia). */
   trivia?: (srcs: string[]) => (TriviaRow[] | null)[];
+  /** The arm of every node of each text's fresh parse, in the text's order (EmitOptions.checks); null: rejected. */
+  arms: (srcs: string[]) => (string | null)[];
   /** The strict interpreter (recovery-family.ts) over a whole corpus, `depth` rule levels interpreted. */
   interp: (srcs: string[], depth: number) => Interp[];
   /** (TS target) the target's tokens of src (kind '' for punctuation; lid 0: no literal), or null on a lexer error. */
@@ -422,7 +448,7 @@ export function totalBatch(cmd: string, srcs: string[]): Total[] {
 }
 // One interpreted parse: its verdict, its tree (the CST JSON, as `batch` gives it), the steps it
 // interpreted, and (TS) the leaves the builder was offered by it and by the native parse.
-export type Interp = { ok: boolean; cst?: string; steps: number; leaves?: [number, number] };
+export type Interp = { ok: boolean; cst?: string; arms?: string; steps: number; leaves?: [number, number] };
 export function tsInterp(lib: TsLib, src: string, depth: number): Interp {
   let leaves = 0;
   const b = lib.cstBuilder as { leaf: (...a: unknown[]) => unknown; node: (...a: unknown[]) => unknown };
@@ -432,7 +458,7 @@ export function tsInterp(lib: TsLib, src: string, depth: number): Interp {
   leaves = 0;
   try {
     const r = lib.parseInterpreted(src, counting, depth);
-    return { ok: r.root !== null, cst: r.root === null ? undefined : canon(r.root), steps: r.steps, leaves: [native, leaves] };
+    return { ok: r.root !== null, cst: r.root === null ? undefined : canon(r.root), arms: r.root === null ? undefined : tsArms(lib, r.root), steps: r.steps, leaves: [native, leaves] };
   } catch (e) { return { ok: false, cst: errText(e), steps: -1 }; }
 }
 export function interpBatch(cmd: string, srcs: string[], depth: number): Interp[] {
@@ -443,8 +469,8 @@ export function interpBatch(cmd: string, srcs: string[], depth: number): Interp[
   let li = 0;
   return srcs.map((src): Interp => {
     if (src.includes('\0')) return { ok: false, steps: 0 };
-    const [ok, steps, cst] = JSON.parse(lines[li++]!) as [boolean, number, string];
-    return ok ? { ok, steps, cst: canon(JSON.parse(cst)) } : { ok, steps };
+    const [ok, steps, cst, arms] = JSON.parse(lines[li++]!) as [boolean, number, string, string];
+    return ok ? { ok, steps, cst: canon(JSON.parse(cst)), arms } : { ok, steps };
   });
 }
 type TsDiag = { offset: number; end: number; message: string; related?: { offset: number; end: number; message: string } };
@@ -665,10 +691,11 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
-    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
+    // ... and the arm every node carries (test/portable-corpus.ts compares it with the interpreter's).
+    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia, checks: true };
     const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}), slash: slashFormsOf(grammar) !== null };
     const tsLibSrc = emit(tsTarget, rec);
-    const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
+    const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget, { checks: true }), rec: tsLibSrc }];
     writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS + lexAsOf(tsLibSrc));
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
     const runners: Runner[] = [{
@@ -677,13 +704,14 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       edit: (json, fast) => tsEditSession(tsLib, json, fast), deepEdit: (json, final) => tsDeepEdit(tsLib, json, final), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
       spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
+    arms: (srcs) => srcs.map((src) => { try { const root = tsLib.parse(src); return root === null ? null : tsArms(tsLib, root); } catch { return null; } }),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     lexTotal: (src, forms) => { try { return (forms ? tsLib.__lexTotalAs!(src, forms) : (tsLib.tokenizeTotal ?? tsLib.tokenize)(src)).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {
       const goSrc = emit(goTarget, rec);
-      emitted.push({ label: 'go', def: () => emit(goTarget), rec: goSrc });
+      emitted.push({ label: 'go', def: () => emit(goTarget, { checks: true }), rec: goSrc });
       const files: Record<string, string> = { 'parser.go': asGoMain(goSrc), 'runner.go': goTarget.emitRunner?.(runnerOpts) ?? '', 'go.mod': 'module p\n\ngo 1.21\n' };
       native.push({ label: 'go', build: {
         key: buildKey('go', GO_VERSION, ...Object.entries(files).flat()),
@@ -696,7 +724,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     }
     if (HAS_RUST && nativeFor(c, 'rust') && (!TARGETS_ONLY || TARGETS_ONLY.includes('rust'))) {
       const rsSrc = emit(rustTarget, rec);
-      emitted.push({ label: 'rust', def: () => emit(rustTarget), rec: rsSrc });
+      emitted.push({ label: 'rust', def: () => emit(rustTarget, { checks: true }), rec: rsSrc });
       const main = rsSrc + (rustTarget.emitRunner?.(runnerOpts) ?? '');
       native.push({ label: 'rust', build: {
         key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'remap-path-prefix', main),
@@ -722,12 +750,12 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
         label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs, goal) => runBatch(bin, srcs, goal), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
-        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
+        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth), arms: (srcs) => armsBatch(bin, srcs),
       } : {
         label: 'rust', run: (src) => runProc(bin, [], src), runOnStack: (src, kb) => runProc('sh', ['-c', `ulimit -s ${kb} && exec "$0"`, bin], src), batch: (srcs, goal) => runBatch(bin, srcs, goal), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
-        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
+        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth), arms: (srcs) => armsBatch(bin, srcs),
       });
     }
   }

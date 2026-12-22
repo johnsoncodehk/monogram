@@ -1930,7 +1930,7 @@ export const cstBuilder: Builder<Cst> = {
     return { tokenType, offset: off, end };
   },
   node(rule, children, off, end${A_TS(', arm')}) {
-    return { rule, children, offset: off, end${A_TS(', arm')} };
+    return { rule, children, offset: off, end${A_TS(', [ARM]: arm')} };
   },${SITES ? `
   shift(h, byteDelta, tokDelta) {
     shiftSubtree(h, byteDelta, tokDelta);
@@ -2139,11 +2139,23 @@ function docEditBlock(ir: ParserIR, shared: SharedAlgorithms): string {
 function cstJSON(n: Cst): string {
   return JSON.stringify(n);
 }
-function checkTreeEq(text: string, root: Node | null${ir.goals ? ', goal: Goal | undefined' : ''}): boolean {
+${A_TS(`// The arms of a tree's nodes, in the order of its text (validate: the JSON has none).
+function treeArms(root: Cst): string {
+  const st: Cst[] = [root];
+  let out = '';
+  while (st.length > 0) {
+    const n = st.pop()!;
+    if (!('children' in n)) continue;
+    out += n[ARM] + ' ';
+    for (let i = n.children.length; i-- > 0;) st.push(n.children[i]!);
+  }
+  return out;
+}
+`)}function checkTreeEq(text: string, root: Node | null${ir.goals ? ', goal: Goal | undefined' : ''}): boolean {
   try {
     const fresh = parse(text${ir.goals ? ', { goal }' : ''});
     if (root === null || fresh === null) return root === fresh;
-    return cstJSON(root) === cstJSON(fresh as Cst);
+    return cstJSON(root) === cstJSON(fresh as Cst)${A_TS(' && treeArms(root) === treeArms(fresh as Cst)')};
   } catch { return root === null; }
 }
 ${SITES && !FLAT_SITES && (REC_ROWS || ENTRY_SITES) ? `// rowsAbs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
@@ -2790,7 +2802,7 @@ export type Token = { kind: string; text: string; off: number; end: number; nl: 
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse
 // shifts them), so they are not part of it.
 export type Leaf = { tokenType: string; offset: number; end: number };
-${A_TS('// Node.arm: the arm of its rule the parser took (0: none), what the grammar\'s checks read it by.\n')}export type Node = { rule: string; children: Cst[]; offset: number; end: number${A_TS('; arm: number')} };
+${A_TS('/** A node\'s arm: which of its rule\'s arms the parser took (0: none), what the grammar\'s checks read it by. A symbol: the\n * tree\'s JSON has no such key. */\nexport const ARM: unique symbol = Symbol(\'arm\');\n')}export type Node = { rule: string; children: Cst[]; offset: number; end: number${A_TS('; [ARM]: number')} };
 export type Cst = Node | Leaf;
 
 ${tsLexErr(ir)}${recovery ? tsTotalParam(slashLexTs(ir, lexer(ir, ids, shared, true))) : slashLexTs(ir, lexer(ir, ids, shared, false))}
@@ -3329,7 +3341,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
         const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});
-        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(${ir.slash && REC_ROWS && ENTRY_SITES ? 'strict()' : 'tree.strict'} ?? null) === JSON.stringify(fresh.strict ?? null));
+        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && ${A_TS('treeArms(tree.root as Cst) === treeArms(fresh.root as Cst) && ')}JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(${ir.slash && REC_ROWS && ENTRY_SITES ? 'strict()' : 'tree.strict'} ?? null) === JSON.stringify(fresh.strict ?? null));
       }` : ''}
     },
   };
