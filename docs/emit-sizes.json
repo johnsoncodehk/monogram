@@ -16,12 +16,12 @@
   "rust+recovery": 571397
  },
  "typescriptreact": {
-  "ts": 409183,
-  "ts+recovery": 541679,
-  "go": 650839,
-  "go+recovery": 833303,
-  "rust": 548952,
-  "rust+recovery": 729085
+  "ts": 409325,
+  "ts+recovery": 541821,
+  "go": 650961,
+  "go+recovery": 833425,
+  "rust": 549128,
+  "rust+recovery": 729261
  },
  "javascriptreact": {
   "ts": 299036,
