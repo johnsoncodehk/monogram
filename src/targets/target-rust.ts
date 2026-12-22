@@ -1064,7 +1064,7 @@ function rsSlashParam(ir: ParserIR, text: string): string {
   return `${text.replace(from, `$1${sk ? 'mut ' : ''}tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, lgi: Vec<isize>, gid: isize, conf: isize' : ''} }
+struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>)>, kl: Vec<isize>, lgi: Vec<isize>, gid: isize, conf: isize' : ''} }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -2526,7 +2526,14 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
 ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)${tf ? ', self.en_off(self.tf)' : ''}); // (token indices: mapped by offset)
 ` : ''}${rb ? `        let c = self.tr.cc;
         self.cap_close(None);
-` : ''}        let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
+` : ''}        let q = ${recovery ? 'if self.tr.tot { self.relex_kept() } else { self.kp_lex() }' : 'self.kp_lex()'};
+${SHAPE_RS ? '        self.b.lexed(self.src, &self.toks);\n' : ''}${recovery ? `        if self.deep_at >= 0 { self.deep_at = self.en_at(dpo); }${tf ? ' if self.tf >= 0 { self.tf = self.en_at(tfo); }' : ''}
+` : ''}        self.toks_new();
+${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
+    }
+    // (toks lexed again in the log's forms; the count of leading tokens that stay)
+    fn kp_lex(&mut self) -> usize {
+        let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
         let mut t = Vec::new();
         let e = ${recovery ? 'if stk.tr.tot { lex_into_t(self.src, &mut t, &mut stk); None } else { lex_into(self.src, &mut t, &mut stk) }' : 'lex_into(self.src, &mut t, &mut stk)'};
         self.tr = stk.tr;
@@ -2534,11 +2541,28 @@ ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)
         let u = std::mem::replace(&mut self.toks, t);
         let q = u.iter().zip(&self.toks).take_while(|(a, b)| a == b).count();
         if self.tr.gs.is_none() { self.tr.gs = Some(u); }
-${SHAPE_RS ? '        self.b.lexed(self.src, &self.toks);\n' : ''}${recovery ? `        if self.deep_at >= 0 { self.deep_at = self.en_at(dpo); }${tf ? ' if self.tf >= 0 { self.tf = self.en_at(tfo); }' : ''}
-` : ''}        self.toks_new();
-${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
+        q
     }
-    fn toks_new(&mut self) {${rb ? ' self.rbm_new();' : ''}${rsNeed('memo') ? ' self.mm_toks = (0, 0);' : ''}${rsNeed('bm_at') ? ' self.bm = bm_open(&mut self.bm, &mut self.bm_log); self.bm_none = usize::MAX;' : ''}${rsNeed('cfm') ? ' self.cfm_open();' : ''}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0;' : ''} }
+${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
+    fn kp_count(&self) -> isize { self.tr.kp.len() as isize }
+    fn kp_off(&self, e: isize) -> isize { self.tr.kp[e as usize].0 }
+    fn kp_size(&self, e: isize) -> isize { self.tr.kp[e as usize].2.len() as isize }
+    fn kp_len(&self, e: isize) -> isize { if e < 0 { self.tr.kl.len() as isize } else { self.tr.kp[e as usize].1.len() as isize } }
+    fn kp_at(&self, e: isize, k: isize) -> isize { if e < 0 { self.tr.kl[k as usize] } else { self.tr.kp[e as usize].1[k as usize] } }
+    fn kp_keep(&mut self, o: isize, i: usize) { self.tr.kp.push((o, std::mem::take(&mut self.tr.kl), self.toks[i..].to_vec())); }
+    fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
+    fn kp_same(&self, i: usize) -> usize { i + self.tr.kp[self.tr.kp.len() - 1].2.iter().zip(&self.toks[i..]).take_while(|(a, b)| a == b).count() }
+    fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); }
+    fn kp_cut(&mut self, e: isize) { self.tr.kp.drain(..=e as usize); }
+    fn kp_end(&mut self) { self.tr.kp = Vec::new(); self.tr.kl.clear(); }
+${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
+        let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
+        let mut t = Vec::new();
+        lex_into_t(self.src, &mut t, &mut stk);
+        self.tr = stk.tr;${sk ? ' self.tr.sl_ok = false;' : ''}
+        if t != self.toks { panic!("a kept token list is not what the text lexes to"); }
+    }
+` : ''}` : ''}    fn toks_new(&mut self) {${rb ? ' self.rbm_new();' : ''}${rsNeed('memo') ? ' self.mm_toks = (0, 0);' : ''}${rsNeed('bm_at') ? ' self.bm = bm_open(&mut self.bm, &mut self.bm_log); self.bm_none = usize::MAX;' : ''}${rsNeed('cfm') ? ' self.cfm_open();' : ''}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0;' : ''} }
     fn lg_conflict(&mut self, o: isize) {
         if self.deep_at < 0 { self.deep_at = ${rb ? 'self.rb_at(o)' : 'self.toks.partition_point(|t| (t.off as isize) < o) as isize'}; self.bud -= ${DEPTH_STICKY};${recovery ? ' self.tr.conf = 1;' : ''} }
     }
@@ -2547,10 +2571,10 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
     fn sl_end(&mut self, c: bool, b: bool, best: usize, t: isize) -> bool { if c { return self.won_of(b, best, t); } self.undo(t); false }
     fn lex_end(&mut self) -> bool {
         self.settle(0, 0);
-        self.tr.lg.clear();
+${recovery ? '        self.kp_end();\n' : ''}        self.tr.lg.clear();
         self.tr.lx_e.is_none()
     }
-${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true, TRAIL_VERIFY).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, (f) => f !== 'rxAt', true, TRAIL_VERIFY, recovery).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
@@ -5629,7 +5653,7 @@ ${ir.slash ? `    let ok = p.lex_end();
 fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
 ${ir.slash ? `    // (it demands slash forms as the strict run does, from the total lex's tokens again)
     if let Some(t) = p.tr.gs.take() { p.toks = t; p.toks_new();${hasSlashSkips(ir) ? ' p.tr.sl_ok = false;' : ''} }
-    p.tr.any = false; p.tr.lx_e = None; p.tr.tot = true;
+    p.tr.any = false; p.tr.lx_e = None; p.tr.tot = true; p.kp_end();
 ` : ''}    p.scratch.clear();
     p.pos = 0;
     p.look_reset();
@@ -5642,7 +5666,7 @@ ${ir.slash ? `    // (it demands slash forms as the strict run does, from the to
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];${ir.slash ? `
-    rv.p.tr.lg.clear();
+    rv.p.kp_end(); rv.p.tr.lg.clear();
     if rv.p.tr.any { lexd = lex_diagnostics(src, &rv.p.toks, &lex_flags(src, &rv.p.toks)); }` : ''}
     let mut errs = Vec::new();
     let mut i = ${RM_DIAGS};
