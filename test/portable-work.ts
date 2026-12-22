@@ -550,7 +550,7 @@ const TOTAL_GROWTH = 1.5;
 // ── Total parsing's re-lexes (trail.algo.ts relexKept) ──
 // A demand re-lexes the text, and the attempts of a text with an error undo their demands and make them again: the
 // token lists they go between are few and kept. Where they are not found again every answer is the same and only the
-// time grows (`({} / ` 8 deep lexed the text 2,147 times), so no parity gate sees it: the whole lexes are counted.
+// time grows (`{} / (` 8 deep lexed the text 235 times), so no parity gate sees it: the whole lexes are counted.
 const TOTAL_LEXES = 4;   // per level of nesting
 {
   const file = join(dir, 'total-lexes.ts');
