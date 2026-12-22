@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Where monogram's emitted Rust TypeScript parser spends its instructions, next to oxc, on the same
 # inputs: one parse per process under Callgrind (deterministic instruction counts), plus work
-# counts and heap traffic from a separate instrumented build. Usage (repo root, full history):
-#   test/bench-rust-profile/run.sh
+# counts and heap traffic from a separate instrumented build. Usage (repo root, full history),
+# after emit.sh, which makes the trees, the emitted parsers and the inputs this script measures:
+#   PROFILE_A=<commit> PROFILE_M=<commit> test/bench-rust-profile/emit.sh && test/bench-rust-profile/run.sh
 # PROFILE_SCOPE=full (default) runs everything below. PROFILE_SCOPE=pr runs only the deterministic
 # A/M part that the pull-request workflow (.github/workflows/measure-profile.yml) reports: work
 # counts, heap traffic, page faults and Callgrind instructions of A and M. It skips oxc (the same
 # reference on both sides of a PR), the native timings, the annotations and phase regions, the
 # cache/branch simulation and perf.
-# Variants: A = PROFILE_A (default cbb58a0, master before the 2026-11-20 work), M = PROFILE_M (default fa2ac4b,
-# origin/master when this profile was asked for), C = oxc (test/oxc-parse-bench, oxc_parser 0.126).
+# Variants: A and M = the trees emit.sh was given, C = oxc (test/oxc-parse-bench, oxc_parser 0.126).
 #
 # Builds. Profiled (callgrind, native timing): every crate's [profile.release] is the benchmark's
 # (cargo defaults: opt-level 3, thin-local LTO, 16 codegen units, unwind) with only `debug = true`
@@ -21,14 +21,12 @@ H=$REPO/test/bench-rust-profile
 HB=$REPO/test/bench-rust-oxc
 W=${PROFILE_WORK:-$REPO/../prof-work}
 OUT=$W/out
-# The TypeScript sources checker.ts / parser.ts come from this commit; the workflows pass their one
-# pin (ci.yml's TS_REPO_SHA), the default is the same commit.
-TS_REPO_SHA=${TS_REPO_SHA:-6fbce89821d93a5b761581d9ac540455f38e9acb}
 SCOPE=${PROFILE_SCOPE:-full}
 case $SCOPE in full|pr) ;; *) echo "PROFILE_SCOPE must be full or pr, not $SCOPE"; exit 1;; esac
 # The oxc crates build into one target directory (cacheable; keyed on test/oxc-parse-bench/Cargo.lock).
 OXC_TARGET=${OXC_TARGET_DIR:-$W/oxc-target}
-rm -rf "$W"; mkdir -p "$W/inputs" "$OUT/cg" "$OUT/annotate" "$OUT/regions" "$OUT/perf"
+[ -f "$OUT/emitted.sha256" ] || { echo "nothing emitted under $W: run test/bench-rust-profile/emit.sh first"; exit 1; }
+mkdir -p "$OUT/cg" "$OUT/annotate" "$OUT/regions" "$OUT/perf"
 R=$OUT/results.txt; : > "$R"
 # Every measured process runs under a time limit (PROFILE_CMD_TIMEOUT seconds, default 180; the
 # slowest single measurement on the CI runner takes under 40 s) and a node process under a heap
@@ -48,14 +46,10 @@ phase() { # <id> <title>; `phase end` closes the last one
   if [ "$1" != end ]; then echo "=== $2"; else PH_NAME=''; fi
 }
 
-git fetch -q origin master
-A_SHA=$(git rev-parse "${PROFILE_A:-cbb58a0}")
-M_SHA=$(git rev-parse "${PROFILE_M:-fa2ac4b}")
-VARIANTS="A:$A_SHA M:$M_SHA"
 # Each input is parsed by its own grammar's parser: .tsx by typescriptreact, .jsx by
-# javascriptreact, .html by html, the rest by typescript. A build of another grammar than typescript lives beside
-# typescript's with the grammar as a suffix (mono-prof-M-typescriptreact, targets-M-javascriptreact).
-GRAMMARS="typescript typescriptreact javascriptreact html"
+# javascriptreact, .html by html, the rest by typescript. A Rust build of another grammar than typescript lives beside
+# typescript's with the grammar as a suffix (mono-prof-M-typescriptreact).
+GRAMMARS=$(cd "$W/emitted/M/rust" && ls | sed 's/\.rs$//') # emit.sh names them
 grammar_of() { case $1 in *.tsx) echo typescriptreact;; *.jsx) echo javascriptreact;; *.html) echo html;; *) echo typescript;; esac; }
 # oxc parses JavaScript and TypeScript only: the HTML inputs have no oxc row.
 not_html() { case $1 in *.html) return 1;; esac; }
@@ -68,25 +62,20 @@ nproc; uname -a; cat /proc/loadavg
 rustc -vV; cargo -V; node --version; valgrind --version
 echo "perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid)"
 echo "origin/master = $(git rev-parse origin/master)"
-for kv in $VARIANTS; do echo "${kv%%:*} = $(git log -1 --format='%h %ad %s' --date=iso "${kv#*:}")"; done
+for v in A M; do echo "$v = $(git -C "$W/src-$v" log -1 --format='%h %ad %s' --date=iso)"; done
 echo "scope = $SCOPE"
 
-phase build-monogram "emit and build monogram (profiled build and count build per variant)"
-for kv in $VARIANTS; do
-  v=${kv%%:*}; c=${kv#*:}
-  git worktree add -q --detach "$W/src-$v" "$c"
-  (cd "$W/src-$v" && npm ci --silent --no-audit --no-fund)
+phase build-monogram "build monogram (profiled build and count build per variant)"
+for v in A M; do
   for g in $GRAMMARS; do
-    n=$v$(sfx "$g")
-    node "$HB/emit.ts" "$W/src-$v" "$W/parser-$n.rs" "$g"
-    sha256sum "$W/parser-$n.rs"
+    n=$v$(sfx "$g"); rs=$W/emitted/$v/rust/$g.rs
     for kind in prof count; do
       d=$W/mono-$kind-$n; mkdir -p "$d/src"
       printf '[package]\nname = "mono-%s-%s"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n\n[profile.release]\ndebug = %s\n' \
         "$kind" "$n" "$([ $kind = prof ] && echo true || echo false)" > "$d/Cargo.toml"
     done
-    cat "$W/parser-$n.rs" "$H/prof-tail.rs" > "$W/mono-prof-$n/src/main.rs"
-    node "$H/patch-count.ts" "$W/parser-$n.rs" "$W/parser-$n.count.rs"
+    cat "$rs" "$H/prof-tail.rs" > "$W/mono-prof-$n/src/main.rs"
+    node "$H/patch-count.ts" "$rs" "$W/parser-$n.count.rs"
     cat "$W/parser-$n.count.rs" "$H/count-alloc.rs" "$H/count-tail.rs" > "$W/mono-count-$n/src/main.rs"
     for kind in prof count; do (cd "$W/mono-$kind-$n" && RUSTFLAGS="-A warnings" cargo build --release -q); done
     cp "$W/mono-prof-$n/src/main.rs" "$OUT/main-$n.rs"
@@ -112,33 +101,10 @@ if (cd "$W/oxc-count" && cargo build --release -q --target-dir "$OXC_TARGET"); t
 fi
 OXC=$OXC_TARGET/release
 
-phase inputs "inputs"
-cp "$REPO/node_modules/tsc-oracle/lib/typescript.d.ts" "$W/inputs/typescript.d.ts"
-cp "$REPO/node_modules/tsc-oracle/lib/typescript.js" "$W/inputs/typescript.js"
-echo "typescript npm: $(node -p 'require("./node_modules/tsc-oracle/package.json").version')"
-for f in checker.ts parser.ts; do
-  curl -fsSL "https://raw.githubusercontent.com/microsoft/TypeScript/$TS_REPO_SHA/src/compiler/$f" -o "$W/inputs/$f"
-done
-# Same gen-tm.ts and typescript.ts as the benchmark (its variant B tree, 2632c2c).
-git show 2632c2c:src/gen-tm.ts > "$W/inputs/gen-tm.ts"
-git show 2632c2c:typescript.ts > "$W/inputs/typescript.ts"
-node "$HB/synth2mb.ts" "$W/inputs/synth2mb.ts"
-node "$H/synth-nonascii.ts" "$W/inputs/nonascii.ts"
-# Dense one-byte tokens with no trivia: one token per input byte, the most a lexer can emit.
-node -e 'require("fs").writeFileSync(process.argv[1], ";".repeat(1 << 20))' "$W/inputs/dense-semi.ts"
-node -e 'require("fs").writeFileSync(process.argv[1], "a" + "+a".repeat(1 << 19) + ";")' "$W/inputs/dense-plus.ts"
-# The element inputs (TSX / JSX): the real element code of the pinned tsc corpus
-# (element-inputs.ts says how they are chosen); TS_CASES is its tests/cases directory. At full
-# scope oxc-check checks the pinned list of the parts oxc rejects (both scopes leave those out).
-node "$H/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs" ${HAVE_OXC:+$([ $HAVE_OXC = 1 ] && echo "--oxc-check=$OXC/oxc-check")}
-# The control: gen-tm.ts (plain TypeScript, no element) through the typescriptreact parser. Against
-# gen-tm.ts through the typescript one it is what the element machinery costs code outside elements.
-cp "$W/inputs/gen-tm.ts" "$W/inputs/gen-tm.tsx"
-# The HTML inputs (html-inputs.ts says where each comes from and why three): text and attributes,
-# raw-text elements, small elements. They are generated from files of the locked npm packages.
-node "$H/html-inputs.ts" "$W/inputs"
-# The YAML input (yaml-input.ts): read by the edit sessions alone.
-node "$H/yaml-input.ts" "$W/inputs"
+phase inputs "inputs (made by emit.sh)"
+# At full scope oxc-check checks the pinned list of the element parts oxc rejects (both scopes leave
+# those out of the element inputs, which this writes again as they are).
+[ $HAVE_OXC = 0 ] || node "$H/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs" "--oxc-check=$OXC/oxc-check"
 HTMLS="html-text.html html-raw.html html-dense.html"
 MAIN="checker.ts gen-tm.ts typescript.d.ts dense-semi.ts"
 ELEMENTS="jsx-corpus.tsx jsx-corpus.jsx gen-tm.tsx"
@@ -226,20 +192,20 @@ done
 
 phase shape "shape: the typed Rust AST build (src/targets/rust-shape.ts) against the CST build and oxc, on the part of the real inputs the shape covers"
 # The tsc shape's synthesized subset (test/fixtures/shape-tsc-synthesized.ts), on <input>.cov.ts: every
-# outermost statement and declaration of the input whose value it builds (shape-inputs.ts, written once,
-# by M). Per input and mode, Callgrind instructions of one parse: the CST build and the typed build of
+# outermost statement and declaration of the input whose value it builds (shape-inputs.ts; emit.sh writes
+# it, by M). Per input and mode, Callgrind instructions of one parse: the CST build and the typed build of
 # A and of M, and at scope full oxc's, which builds a typed AST too: the like-for-like comparison.
 # SHAPE lines: `SHAPE <input> <mode> cstA= shapeA= cstM= shapeM= [oxc=]`. A build that does not accept
 # the whole input has no number: its cell is FAILED, which the summary lists as NOT RUN (it exits 1).
 # The per-function breakdowns are kept in cg/<v>.<mode>.<input>.top.txt.
-SHAPE_INPUTS="checker.ts parser.ts gen-tm.ts typescript.ts"
-(cd "$W/inputs" && lim node --stack-size=7000 "$H/shape-inputs.ts" inputs "$W/src-M" $SHAPE_INPUTS) | tee -a "$R" || echo "SHAPE inputs FAILED" | tee -a "$R"
+cat "$W/inputs/shapecov.txt" | tee -a "$R"
+[ ! -e "$W/inputs/FAILED.shapecov" ] || echo "SHAPE inputs FAILED" | tee -a "$R"
 shape_build() { # <variant>: the profiled and the count build of its typed parser
-  local v=$1 kind d
-  lim node --stack-size=7000 "$H/shape-inputs.ts" emit "$W/src-$v" "$W/shape-$v.rs" || return 1
-  sha256sum "$W/shape-$v.rs"; cp "$W/shape-$v.rs" "$OUT/shape-$v.rs"
+  local v=$1 kind d rs=$W/emitted/$1/shape.rs
+  [ -f "$rs" ] || return 1
+  cp "$rs" "$OUT/shape-$v.rs"
   # The same source gives the same binaries: A's are M's then (most changes do not touch the typed build).
-  if [ $v = A ] && cmp -s "$W/shape-A.rs" "$W/shape-M.rs"; then
+  if [ $v = A ] && cmp -s "$rs" "$W/emitted/M/shape.rs"; then
     for kind in prof count; do d=$W/shape-$kind-A/target/release; mkdir -p "$d"; cp "$W/shape-$kind-M/target/release/shape-$kind-M" "$d/shape-$kind-A" || return 1; done
     return 0
   fi
@@ -247,8 +213,8 @@ shape_build() { # <variant>: the profiled and the count build of its typed parse
     d=$W/shape-$kind-$v; mkdir -p "$d/src"
     printf '[package]\nname = "shape-%s-%s"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n\n[profile.release]\ndebug = %s\n' "$kind" "$v" "$([ $kind = prof ] && echo true || echo false)" > "$d/Cargo.toml"
   done
-  cat "$W/shape-$v.rs" "$H/shape-tail.rs" > "$W/shape-prof-$v/src/main.rs"
-  cat "$W/shape-$v.rs" "$H/count-alloc.rs" "$H/shape-count-tail.rs" > "$W/shape-count-$v/src/main.rs"
+  cat "$rs" "$H/shape-tail.rs" > "$W/shape-prof-$v/src/main.rs"
+  cat "$rs" "$H/count-alloc.rs" "$H/shape-count-tail.rs" > "$W/shape-count-$v/src/main.rs"
   for kind in prof count; do (cd "$W/shape-$kind-$v" && RUSTFLAGS="-A warnings" cargo build --release -q) || return 1; done
 }
 SVARIANTS=
@@ -261,8 +227,8 @@ shape_cell() { # <tag> <the words its stdout starts with when the whole input wa
   local n; n=$(grep -E "^IR ${1//./\\.} " "$R" | tail -1 | awk '{print $3}')
   if [ -n "$n" ] && grep -q "^$2 " "$OUT/cg/$1.stdout"; then echo "$n"; else echo FAILED; fi
 }
-for i in $SHAPE_INPUTS; do
-  f=${i%.ts}.cov.ts; [ -f "$f" ] || continue
+for f in *.cov.ts; do
+  [ -f "$f" ] || continue
   if [ $HAVE_OXC = 1 ]; then
     lim "$OXC/oxc-check" "$f" | tee -a "$R" || true
     cg_run "C.parse.$f" '*oxc_prof_parse*' "$OXC/oxc-once" --once "$f"
@@ -307,10 +273,7 @@ go version
 T0=$SECONDS
 for v in A M; do
   for g in $GRAMMARS; do
-    d=$W/targets-$v$(sfx "$g")
-    node "$REPO/test/bench-targets/emit.ts" "$W/src-$v" "$d" "$g"
-    (cd "$d/go" && go build -trimpath -tags faketime -o count .)
-    sha256sum "$d/ts.mts" "$d/go/parser/parser.go"
+    (cd "$W/emitted/$v/targets/$g/go" && go build -trimpath -tags faketime -o count .)
   done
 done
 TVARIANTS="A M"; [ "${PROFILE_TARGETS_REPEAT:-1}" = 1 ] && TVARIANTS="A M M2"
@@ -319,13 +282,13 @@ TINPUTS="$MAIN $ELEMENTS $HTMLS"
 for f in $TINPUTS; do
   for v in $TVARIANTS; do
     if crashed $v "$f"; then skipped $v "$f"; continue; fi
-    t=${v%2}$(sfx "$(grammar_of "$f")") # M2 runs M's build
+    t=$W/emitted/${v%2}/targets/$(grammar_of "$f") # M2 runs M's build
     # reuse: into a kept CstBuilder (the direct engine); builder: into a kept SlimBuilder (the
     # builder engine parserW, through the Builder interface).
     for gm in reuse builder; do
       out=$OUT/targets/$v.go-$gm.$f.cg
       cm=count; [ $gm = builder ] && cm=count-builder
-      if lim env GOGC=off GOMAXPROCS=1 GODEBUG=asyncpreemptoff=1 "${CG[@]}" --callgrind-out-file="$out" "$W/targets-$t/go/count" $cm "$f" > "$out.stdout" 2> "$out.log" \
+      if lim env GOGC=off GOMAXPROCS=1 GODEBUG=asyncpreemptoff=1 "${CG[@]}" --callgrind-out-file="$out" "$t/go/count" $cm "$f" > "$out.stdout" 2> "$out.log" \
         && gi=$(node "$REPO/test/bench-targets/go-ir.ts" "$out") \
         && node "$REPO/test/bench-targets/go-ir.ts" "$out" --map-callers > "$out.map-callers.txt"; then
         echo "GOIR $v.$gm.$f $(grep -aoE 'ACCEPT|REJECT' "$out.stdout" | head -1) $gi" | tee -a "$R"
@@ -334,7 +297,7 @@ for f in $TINPUTS; do
       fi
     done
     for tm in ts-parse; do
-      if r=$(lim node "$REPO/test/bench-targets/blocks.ts" "$W/targets-$t/${tm%%-*}.mts" "$tm" "$f" "$OUT/targets/$v.$tm.$f.json"); then
+      if r=$(lim node "$REPO/test/bench-targets/blocks.ts" "$t/${tm%%-*}.mts" "$tm" "$f" "$OUT/targets/$v.$tm.$f.json"); then
         echo "TSBLK $v.$tm.$f $r" | tee -a "$R"
       else
         echo "TSBLK $v.$tm.$f FAILED" | tee -a "$R"
@@ -346,7 +309,7 @@ done
 # one process per module: instrumenting it is most of the cost).
 for v in A M; do
   for g in $GRAMMARS; do
-    d=$W/targets-$v$(sfx "$g")
+    d=$W/emitted/$v/targets/$g
     gf=$(for f in $TINPUTS; do if [ "$(grammar_of "$f")" = "$g" ] && ! crashed $v "$f"; then echo "$f"; fi; done)
     [ -n "$gf" ] || continue
     for tm in ts-parse; do
@@ -358,7 +321,7 @@ for v in A M; do
     done
   done
 done
-echo "Go and TS targets: $((SECONDS - T0)) s (emit, build and measure)"
+echo "Go and TS targets: $((SECONDS - T0)) s (build and measure)"
 
 phase edit-sessions "edit sessions: every keystroke of test/bench-targets/edit-sessions.ts through each target's document (Rust and Go: Callgrind instructions and allocations; TS: V8 block executions and allocations)"
 # The parsers of the sessions' grammars emitted with total parsing (test/bench-targets/edit-emit.ts:
@@ -382,14 +345,14 @@ phase edit-sessions "edit sessions: every keystroke of test/bench-targets/edit-s
 # counts do not depend on the load).
 mkdir -p "$OUT/edit"
 T0=$SECONDS
-node "$REPO/test/bench-targets/edit-sessions.ts" "$W/inputs" "$W/sessions.tsv" | tee "$OUT/edit/sessions.txt"
-EGRAMMARS=$(cut -f2 "$W/sessions.tsv" | sort -u)
+SESSIONS=$W/inputs/sessions.tsv # inputs.sh
+tee "$OUT/edit/sessions.txt" < "$W/inputs/sessions.txt"
+EGRAMMARS=$(cut -f2 "$SESSIONS" | sort -u)
 edit_build() { # <variant> <grammar>
-  local d=$W/edit-$1-$2
-  if node "$REPO/test/bench-targets/edit-emit.ts" "$W/src-$1" "$d" "$2" \
+  local d=$W/emitted/$1/edit/$2
+  if [ -d "$d" ] \
     && (cd "$d/go" && go build -trimpath -tags faketime -o edit .) \
-    && (cd "$d/rs" && RUSTFLAGS="-A warnings" cargo build --release -q); then
-    sha256sum "$d/ts.mts" "$d/go/parser/parser.go" "$d/rs/src/main.rs"
+    && (cd "$d/rs" && RUSTFLAGS="-A warnings" cargo build --release -q); then :
   else
     echo "EDITBUILD $1 $2 FAILED"
   fi
@@ -400,8 +363,8 @@ wait
 cat "$OUT"/edit/build-*.txt; grep -h '^EDITBUILD' "$OUT"/edit/build-*.txt >> "$R" || true
 edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
   local v=$1 t=$2 i=$3 m=$4 name g input kind at8 at16 rounds open typed
-  IFS=$'\t' read -r name g input kind at8 at16 rounds open typed < <(sed -n "${i}p" "$W/sessions.tsv")
-  local d=$W/edit-${v%2}-$g o=$OUT/edit/$v.$t.$name.$m tag=$v.$t.$name.$m
+  IFS=$'\t' read -r name g input kind at8 at16 rounds open typed < <(sed -n "${i}p" "$SESSIONS")
+  local d=$W/emitted/${v%2}/edit/$g o=$OUT/edit/$v.$t.$name.$m tag=$v.$t.$name.$m
   local CG=(valgrind --tool=callgrind --dump-instr=no --collect-jumps=no --cache-sim=no --compress-strings=no --compress-pos=no --collect-atstart=no)
   local args=("$m" "$kind" "$W/inputs/$input" "$at8" "$rounds" "$open" "$typed") ir
   if [ "$t" = rs ]; then
@@ -420,13 +383,13 @@ edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
 edit_ts_job() { # <variant> <grammar> <blocks|allocs>
   local v=$1 g=$2 ms=$3 o=$OUT/edit/$1.ts-$3.$2
   local fl=(); [ "$ms" = blocks ] && fl=(--single-threaded --no-opt --no-maglev)
-  if lim node "${fl[@]}" "$REPO/test/bench-targets/edit-session.ts" "$W/edit-${v%2}-$g/ts.mts" "$ms" "$W/sessions.tsv" "$g" "$W/inputs" > "$o.stdout" 2> "$o.log"; then
+  if lim node "${fl[@]}" "$REPO/test/bench-targets/edit-session.ts" "$W/emitted/${v%2}/edit/$g/ts.mts" "$ms" "$SESSIONS" "$g" "$W/inputs" > "$o.stdout" 2> "$o.log"; then
     awk -v p="$v.ts-$ms" '{ s = $1; m = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); print "EDIT " p "." s "." m " " $0 }' "$o.stdout" > "$o.res"
   else echo "EDIT $v.ts-$ms.$g FAILED" > "$o.res"; fi
 }
 export -f edit_job edit_ts_job lim
-export W OUT REPO CMD_TIMEOUT
-nsess=$(wc -l < "$W/sessions.tsv")
+export W OUT REPO SESSIONS CMD_TIMEOUT
+nsess=$(wc -l < "$SESSIONS")
 {
   # the longest first (the TS processes, keys before open, the markup sessions before the code ones), so that the last
   # ones to start are short; Rust once per variant: its counts repeat exactly (no runtime between the
@@ -437,13 +400,13 @@ nsess=$(wc -l < "$W/sessions.tsv")
   done; done
   for m in keys open; do for i in $(seq "$nsess" -1 1); do for v in A M M2; do for t in rs go; do
     [ "$v$t" = M2rs ] && continue
-    grep -qE "^EDITBUILD ${v%2} $(sed -n "${i}p" "$W/sessions.tsv" | cut -f2) " "$R" && continue
+    grep -qE "^EDITBUILD ${v%2} $(sed -n "${i}p" "$SESSIONS" | cut -f2) " "$R" && continue
     echo "edit_job $v $t $i $m"
   done; done; done; done
 } > "$OUT/edit/jobs.txt"
 xargs -P "$(nproc)" -L 1 -a "$OUT/edit/jobs.txt" bash -c '"$@"' _ || echo "an edit job exited non-zero (its cells are NOT RUN)"
 cat "$OUT"/edit/*.res | sort | tee -a "$R"
-echo "edit sessions: $((SECONDS - T0)) s (emit, build and measure)"
+echo "edit sessions: $((SECONDS - T0)) s (build and measure)"
 
 if [ "$SCOPE" = pr ]; then
   phase end

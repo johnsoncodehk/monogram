@@ -114,13 +114,23 @@ out of line so the hot loop stays small whatever the grammar declares.
 
 | What | Where | When |
 |---|---|---|
-| Rust: instructions (Callgrind) per parse in both modes, lexer alone, work counters, allocator calls / bytes, page faults, peak; emitted sizes of every target | `test/bench-rust-profile/run.sh` (`PROFILE_SCOPE=pr`), `test/emit-sizes.ts`, report `test/bench-rust-profile/pr-summary.ts`; workflow `measure-profile` | every pull request touching `src/**`, a grammar file or the harness; A = merge base, M = head; the job summary shows the tables |
+| Rust: instructions (Callgrind) per parse in both modes, lexer alone, work counters, allocator calls / bytes, page faults, peak; emitted sizes of every target | `test/bench-rust-profile/run.sh` (`PROFILE_SCOPE=pr`), `test/emit-sizes.ts`, report `test/bench-rust-profile/pr-summary.ts`; workflow `measure-profile` | every pull request and every push to `land/**`; A = merge base, M = head; the job summary shows the tables, or "identical bytes, not run" (below) |
 | Go target: Callgrind instructions per parse (reuse), through the direct engine (`CstBuilder`) and the builder engine (`SlimBuilder`); TS target: V8 block executions per parse; side by side with Rust per input, single-target changes listed | the same `run.sh` (section "Go and TS targets"), `test/bench-targets/go-main.go` (`count-*` modes), `test/bench-targets/blocks.ts`; on the main inputs | in the same `measure-profile` job |
 | Edit sessions, all three targets: per keystroke and per document opened, Rust and Go Callgrind instructions, allocator calls and bytes, TS block executions and allocations (section "Edit sessions" below) | the same `run.sh` (phase `edit-sessions`), `test/bench-targets/edit-sessions.ts` (the sessions), `edit-emit.ts`, `go-edit.go`, `test/bench-rust-profile/edit-tail.rs`, `test/bench-targets/edit-session.ts` | in the same `measure-profile` job |
 | The same plus oxc beside A and M, native timings, phase regions, cache / branch simulation | the same `run.sh` with `PROFILE_SCOPE=full` | on demand: the `measure-profile-full` label on a pull request, or `measure-profile` workflow_dispatch with scope `full` |
 | Rust wall-clock vs oxc: alternating rounds in one job, medians and per-round ratios, one job per mode | `test/bench-rust-oxc/run.sh` (`BENCH_BASE`, `BENCH_EXTRA`, `BENCH_GRAMMAR`, `BENCH_MODE`); workflow `measure-bench` | on demand: workflow_dispatch, or the `measure-bench` label on a pull request |
 | TS target, Go: allocations and bytes per token and per node, by site, result vs overhead, reported in `docs/ALLOCATIONS.md` | `test/alloc-work.ts --write` (`test/alloc-instrument.ts`); the gate `alloc-work` checks only linearity and Go reuse = 0 | the report: the README auto-regen workflow on every master push that touches `src/**` or a grammar; the gate: every CI run |
 | TS / Go wall-clock A/B: alternating rounds in one job, a fresh process per measurement, medians and per-round ratios | `test/bench-targets/run.sh` (`TARGETS_BASE`, `TARGETS_COMMIT`, `TARGETS_GRAMMAR`, `TARGETS_ONLY`); workflow `measure-targets` | on demand: workflow_dispatch, or the `measure-targets` label on a pull request |
+
+The profile has two halves. `test/bench-rust-profile/emit.sh` makes everything the measurements read:
+every parser emitted from A and from M, and the inputs (`inputs.sh`). `run.sh` builds and measures
+them. Between the two, `same-bytes.ts` compares A and M byte by byte: the emitted parsers, the inputs
+each side's own tree makes, and the harness (its scripts and what they reach, the lockfile, the
+workflow, the size record). When all of it is the same, every number of M is A's by construction, so
+nothing is built or measured: the job ends green in about a minute and its summary lists the hashes.
+No path is consulted: a change under `src/` that leaves the emitted parsers alone (the highlighters)
+stops there, and a one-byte change in one parser is measured whole. Scope `full` and
+`workflow_dispatch` always measure.
 
 Failure policy of the pull-request profile: a measurement the harness did not produce fails the
 job (NOT RUN is never a pass); a Go / TS measurement that did not repeat is shown as NOT RUN
