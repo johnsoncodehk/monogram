@@ -53,7 +53,8 @@ import type { ParserIR, PrattRule, RdRule, RuleIR, ShapeInhVal, Step } from '../
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, type ArmInfo, type ScopeInfo, type Shape, type Slot } from './shape2-eval.ts';
 import { kindsOf, recordKey } from './shape-types.ts';
-import { nodeKeysOf, type CookFn, type InhEq, type Scalar, type Term, type ThreadEq } from './shape2-schema.ts';
+import { captureSteps, directPlan, type DirectPlan } from './direct-plan.ts';
+import { nodeKeysOf, type CookFn, type InhEq, type Scalar, type ScalarType, type Term, type ThreadEq } from './shape2-schema.ts';
 
 /** One engine arm: the rule, the engine's key for it, the grammar arm (null: none maps it). */
 export type EngineArm = { id: number; rule: string; key: string; arm: string };
@@ -79,7 +80,7 @@ export type ShapePlan = {
   unsupported: Map<number, string>;
   /** The synthesized attributes (index k): per engine arm the function computing it at the
    * arm's accept site (`syn<k>_<id>`), null where the arm takes the default. */
-  syn: { name: string; dflt: Scalar | undefined; fns: (string | null)[]; slotRead: boolean }[];
+  syn: { name: string; type: ScalarType; dflt: Scalar | undefined; fns: (string | null)[]; slotRead: boolean }[];
   /** The inherited scalar attributes an rd rule reads (index k: the context the engine sets at
    * each call of such a rule, Step.inh), with their defaults. */
   inh: { name: string; dflt: Scalar }[];
@@ -96,6 +97,8 @@ export type ShapePlan = {
   topDefault: boolean[];
   /** The Pratt rules that re-parse a left operand on demand (Restart). */
   restarts: Restart[];
+  /** The Pratt arms whose plan can take its children from the engine's locals (direct-plan.ts), by arm id. */
+  direct: Map<number, DirectPlan>;
   /** Slot-leaving steps with a grammar tag, and those that write it (a plan reads it). */
   tagStats: { sites: number; tagged: number };
   /** How the plans' slot reads are compiled (FUSED positions; counted per compiled read site). */
@@ -384,7 +387,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const nodesAttrs = new Set(inhDecls.filter(([, d]) => d.type === 'nodes').map(([n]) => n));
   const synDecls = Object.entries(spec.synthesized ?? {});
   const synK = new Map(synDecls.map(([n], k) => [n, k]));
-  const syn = synDecls.map(([name, d]) => ({ name, dflt: d.default, fns: [] as (string | null)[], slotRead: false }));
+  const syn = synDecls.map(([name, d]) => ({ name, type: d.type, dflt: d.default, fns: [] as (string | null)[], slotRead: false }));
   const variantBit: number[] = [], variantDefault: boolean[] = [];
   const tagStats = { sites: 0, tagged: 0 };
   // The scalar inherited attributes each rule's arms read (in values and equations): a Pratt
@@ -564,13 +567,29 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const dn = dropNeeds(fns, arms, unsupported, cx.needRule);
   const needs = { kept: dn.kept, dropped: dn.dropped.size };
   const mayMiss = fieldsMayMiss(fns, dn.dropped);
+  const direct = directPlans(newRules, arms, fns, syn);
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
   return {
-    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
+    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, direct, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
     ir: { ...ir, rules: newRules },
   };
+}
+
+/** The direct plans of the Pratt rules' arms: an operator form's children and a token arm's token are the
+ * engine's own locals, a led's or a bracket's its steps' captures (a re-bind led's steps run in the engine). */
+function directPlans(rules: RuleIR[], arms: EngineArm[], fns: Fn[], syn: ShapePlan['syn']): Map<number, DirectPlan> {
+  const out = new Map<number, DirectPlan>(), byName = new Map(fns.map((f) => [f.name, f])), given: Record<string, number> = { bin: 3, postop: 2 };
+  for (const r of rules) for (const a of r.kind === 'pratt' ? arms.filter((x) => x.rule === r.name) : []) {
+    const p = r as PrattRule, led = a.key.startsWith('led'), i = Number(/\d+$/.exec(a.key)?.[0]), nud = a.key.startsWith('nud') ? p.nudOrder[i]!.kind : null;
+    if (led && p.ledRebind[i] != null) continue;
+    const n = given[a.key] ?? (a.key.startsWith('post') || nud === 'prefix' ? 2 : nud === 'tok' || led ? 1 : 0);
+    const steps = led || (nud !== null && nud !== 'prefix' && nud !== 'tok') ? armSteps(p, a.key) : [];
+    const d = steps && directPlan(a.id, captureSteps(steps, n), n, byName.get(`construct${a.id}`)!, syn.map((s) => ({ fn: s.fns[a.id] == null ? null : byName.get(s.fns[a.id]!)!, dflt: s.dflt })));
+    if (d) out.set(a.id, d);
+  }
+  return out;
 }
 
 /** A rule whose arms can all be built (none unmapped or unsupported, none reading a child that may

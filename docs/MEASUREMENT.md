@@ -241,7 +241,7 @@ What is compared: monogram's Rust parser builds a **CST** (every token is a leaf
 `typescript.ts` grammar; [oxc](https://github.com/oxc-project/oxc) builds a typed **AST**. They
 are not the same product, so a ratio compares two kinds of work on the same input, both parsing
 as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is the next section:
-there monogram is behind.
+there monogram is level with oxc or ahead on three of four inputs with kept buffers, and behind on all four with new ones.
 
 Method: [`test/bench-rust-oxc`](../test/bench-rust-oxc/run.sh) against `oxc_parser` 0.126.0:
 both parsers in one GitHub-hosted job, 9 alternating rounds, the median of the per-round time
@@ -251,27 +251,36 @@ Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across pa
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
 builder / allocator per parse.
 
-### Like for like: the typed AST against oxc's AST (2026-12-22, `land/oxcast-text`)
+### Like for like: the typed AST against oxc's AST (2026-12-22, `land/typed-expr-direct`)
 
 `emitParser(grammar, rustTarget, { shape })` with the tsc shape's synthesized subset
 ([`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) builds a typed
-AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 51007361309, on the part of each
+AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 51031513745, on the part of each
 input the shape covers (every outermost statement and declaration whose value it builds, whole:
 `shape-inputs.ts`); both parsers accept each input with no error:
 
 | covered input (share of the file) | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | before this landing | CST ÷ oxc |
 |:--|--:|--:|--:|--:|--:|--:|--:|
-| `checker.ts` (79.8%), reuse | 91,252,689 | 109,620,327 | 100,976,899 | 1.201 | **1.086** | 1.197 | 0.904 |
-| `checker.ts`, fresh | 91,564,475 | 113,693,898 | 100,924,715 | 1.242 | **1.127** | 1.238 | 0.907 |
-| `parser.ts` (63.9%), reuse | 13,044,245 | 15,691,913 | 14,567,572 | 1.203 | **1.077** | 1.166 | 0.895 |
-| `parser.ts`, fresh | 13,466,525 | 17,031,095 | 14,570,813 | 1.265 | **1.169** | 1.260 | 0.924 |
-| `gen-textmate.ts` (26.4%), reuse | 8,042,869 | 10,555,698 | 8,578,876 | 1.312 | **1.230** | 1.385 | 0.938 |
-| `gen-textmate.ts`, fresh | 8,364,015 | 11,697,432 | 8,582,138 | 1.399 | **1.363** | 1.516 | 0.975 |
-| `typescript.ts` (83.5%), reuse | 2,083,330 | 3,024,501 | 2,956,988 | 1.452 | **1.023** | 1.042 | 0.705 |
-| `typescript.ts`, fresh | 2,328,507 | 3,302,046 | 2,959,244 | 1.418 | **1.116** | 1.133 | 0.787 |
+| `checker.ts` (79.8%), reuse | 91,261,065 | 101,032,484 | 100,976,899 | 1.107 | **1.001** | 1.086 | 0.904 |
+| `checker.ts`, fresh | 91,649,811 | 105,088,301 | 100,924,715 | 1.147 | **1.041** | 1.125 | 0.908 |
+| `parser.ts` (63.9%), reuse | 13,041,354 | 14,393,682 | 14,567,572 | 1.104 | **0.988** | 1.077 | 0.895 |
+| `parser.ts`, fresh | 13,403,397 | 15,685,168 | 14,570,813 | 1.170 | **1.076** | 1.167 | 0.920 |
+| `gen-textmate.ts` (26.4%), reuse | 8,021,169 | 9,965,635 | 8,578,876 | 1.242 | **1.162** | 1.228 | 0.935 |
+| `gen-textmate.ts`, fresh | 8,255,475 | 11,146,281 | 8,582,138 | 1.350 | **1.299** | 1.368 | 0.962 |
+| `typescript.ts` (83.5%), reuse | 2,071,726 | 2,816,002 | 2,956,988 | 1.359 | **0.952** | 1.020 | 0.701 |
+| `typescript.ts`, fresh | 2,144,012 | 3,058,284 | 2,959,244 | 1.426 | **1.033** | 1.100 | 0.725 |
 
-So the parser that is ahead of oxc when it builds a CST is 2% to 23% behind it when it builds a typed AST (kept buffers;
-12% to 36% with new ones). The landing took 1.9% to 11.2% off the typed build. On `checker.ts`, reuse, step by step
+With kept buffers the typed build executes as many instructions as oxc on `checker.ts` (0.06% more), 1% and 5% fewer on
+`parser.ts` and `typescript.ts`, and 16% more on `gen-textmate.ts`; with new buffers per parse 3% to 30% more. `gen-textmate.ts`
+is the text with the most strings and objects: decoding its 1,306 string literals is about 5% of its parse, and objects, arrays and
+statements still take the longer way described next.
+
+This landing took 5.4% to 7.9% off the typed build (kept buffers). An expression's or type's children used to be written to a stack of slots
+(40 to 48 bytes each) and read back by the function that builds the node; a Pratt rule now returns its value in two registers, and the arms
+whose children are at fixed places (names, literals, member accesses, calls, operators) build their node from local variables. The arms with
+nested or repeated parts of their own (objects, arrays, arrow functions, `new`), and all statements and declarations, still use slots.
+
+The landing before it (`land/oxcast-text`, 1.9% to 11.2% off), on `checker.ts`, reuse, step by step
 (runs 51001255836, 51001255544, 51003048736, 51007361309):
 
 - a `match` on an operator's or keyword's text was a list of string comparisons, and is a decision tree on its bytes; a value chosen

@@ -14,7 +14,7 @@ import { rustTarget } from '../src/targets/target-rust.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
-import { child, node, text } from '../src/shape/shape2-schema.ts';
+import { c, child, cook, node, syn, text } from '../src/shape/shape2-schema.ts';
 import { token, rule, defineGrammar, many, plus, oneOf, range, arm, field } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -91,6 +91,24 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
 
 // The doc example's calc shape (docs/SHAPE.md), on shape2-eval's rows for the TypeScript build.
 check('namedcalc', calcExample, ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;', '', 'let a = -(1); b * -c - d;', '(((n)));', 'a + ;', 'let = 1;', 'let x = -(1 + y);', 'let z = 12 * 345 / q;']);
+// Synthesized attributes that are no bool, read across operators: a Pratt rule hands its value over in two registers,
+// whose flags hold bools only; these words travel aside (rust-shape.ts RsShape.wide). `first`: the leftmost name or
+// number of an operand (its default for a parenthesized one); `depth`: a number.
+{
+  const E = calcExample.source, first = (name: string) => syn('first', name);
+  check('scalar-attributes', defineShape(E, { name: 'scalar-attributes', synthesized: {
+    first: { type: 'string', default: 'none', rules: { Expr: { number: text('number'), name: text('ident'), binaryOp: first('left'), prefixOp: first('operand') } } },
+    depth: { type: 'number', default: 7, rules: { Expr: { number: cook('numberValue', 'number'), prefixOp: c(1), binaryOp: syn('depth', 'right') } } },
+  }, rules: {
+    Program: { program: node('Program', { body: child('statement') }) },
+    Stmt: { letDeclaration: node('Let', { name: text('binding'), first: first('initializer'), init: child('initializer') }), expression: node('Es', { depth: syn('depth', 'expression'), e: child('expression') }) },
+    Expr: {
+      number: node('Num', { value: cook('numberValue', 'number') }), name: node('Name', { name: text('ident') }), parenthesized: child('expression'),
+      binaryOp: node('Bin', { left: child('left'), lf: first('left'), rf: first('right'), rd: syn('depth', 'right'), right: child('right') }),
+      prefixOp: node('Neg', { f: first('operand'), operand: child('operand') }), postfixOp: child('operand'),
+    },
+  } }), ['let x = a + 2 * y;', '-3; (a - b) / c;', 'let q = -(1) * -c - d * 5;', 'a * (b + 4) - 6;', 'a + ;']);
+}
 // A losing candidate: S.short at `x` is built and beaten by S.long; it is in no value returned.
 {
   const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });

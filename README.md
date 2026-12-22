@@ -10,8 +10,8 @@ TypeScript, Go and Rust.
 The aim: write one grammar, get a proven parser in each target language in the same class as
 the best hand-written parser for that language, plus highlighters. What is demonstrated today
 is the TypeScript / JavaScript family: there the Rust target is near a leading hand-written
-parser, oxc, when it builds a CST, and behind it when it builds an AST as oxc does
-([Speed](#speed)). The other
+parser, oxc, when it builds a CST, and executes between 5% fewer and 30% more instructions than it
+when it builds an AST as oxc does ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
 A hand-written highlighter guesses at structure with regexes: in `typeof x < y` it must guess
@@ -312,11 +312,11 @@ cannot express: [docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md).
   same inputs, parsing as TypeScript, both in one CI job with alternating rounds
   ([docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc)).
 - Those figures compare two products: monogram builds a CST there, oxc a typed AST. Like for like,
-  with monogram building a typed AST too (a parser generated from a `defineShape` shape), **monogram is
-  behind oxc**: it executes 9% more instructions on the 80% of `checker.ts` the shape covers, 8% more on
-  the 64% of `parser.ts`, 23% more on the 26% of `gen-textmate.ts` and 2% more on the 84% of
-  `typescript.ts` (kept buffers; time not measured;
-  [docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landoxcast-text)).
+  with monogram building a typed AST too (a parser generated from a `defineShape` shape) and buffers kept between
+  parses, monogram executes **as many instructions as oxc** on the 80% of `checker.ts` the shape covers, 1% fewer on
+  the 64% of `parser.ts`, 5% fewer on the 84% of `typescript.ts` and 16% more on the 26% of `gen-textmate.ts`. With new
+  buffers for each parse it executes 4%, 8%, 3% and 30% more. Time was not measured
+  ([docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landtyped-expr-direct)).
   Its CST build executes 6% to 30% fewer than oxc on the same texts.
 - Building the CST, monogram `73afbea1` with a kept builder takes less time than oxc on the eight timed inputs: 14% to
   21% less on the TypeScript compiler's `checker.ts`, 6% to 37% over all eight, on three CPU models. There is one

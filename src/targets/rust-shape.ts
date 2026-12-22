@@ -26,6 +26,12 @@ export type RsShape = {
   plan: ShapePlan; types: ShapeTypes; entry: string;
   consts: string[]; constIdx: Map<string, number>;
   kindIdx: Map<string, number>;
+  /** Its synthesized attributes do not fit a value's flags (target-rust.ts typedPrattRs: a bool each): the words are kept
+   * aside (Ast.wide), the flags hold where, and every arm keeps its slots. */
+  wide: boolean;
+  /** The arms a printed site finishes from slots, and those it builds from captures (target-rust.ts): theirs are the plans printed. */
+  slotArms: Set<number>;
+  directArms: Set<number>;
   /** The construct plans' printed names (rsPlanFns). */
   planFns: Set<string>;
 };
@@ -187,7 +193,7 @@ export function beginRsShape(plan: ShapePlan, shape: Shape, entry: string): RsSh
   const types = contiguousUnions(shapeTypes(shape, missing));
   const kindIdx = new Map<string, number>();
   types.kinds.forEach((k, i) => kindIdx.set(k.record ? k.key : k.name, i));
-  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set() };
+  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, wide: plan.syn.length > 14 || plan.syn.some((a) => a.type !== 'bool' || typeof a.dflt !== 'boolean'), slotArms: new Set(), directArms: new Set(), planFns: new Set() };
   for (const a of plan.arms) intern(st, a.arm);
   for (const e of types.enums) for (const v of e.values) intern(st, v);
   return st;
@@ -335,8 +341,11 @@ export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[]): str
   const plan = st.plan, T = st.types;
   const nsyn = plan.syn.length;
   const tplMiss = intern(st, 'unsupported node (an interpolated template)');
-  const synDefault = plan.syn.map((a) => (a.dflt === undefined || a.dflt === null ? 'W_NULL' : typeof a.dflt === 'string' ? `(T_STRI | ${intern(st, a.dflt)})` : typeof a.dflt === 'number' ? `w_num(${f64Lit(a.dflt)})` : a.dflt ? 'W_TRUE' : 'W_FALSE'));
-  const synArms = plan.arms.filter((x) => plan.syn.some((a) => a.fns[x.id] !== null));
+  // (a constant: its bits, w_num is no const fn)
+  const f64Bits = (x: number): string => `0x${new BigUint64Array(new Float64Array([x]).buffer)[0]!.toString(16)}`;
+  const synDefault = plan.syn.map((a) => (a.dflt === undefined || a.dflt === null ? 'W_NULL' : typeof a.dflt === 'string' ? `(T_STRI | ${intern(st, a.dflt)})` : typeof a.dflt === 'number' ? f64Bits(a.dflt) : a.dflt ? 'W_TRUE' : 'W_FALSE'));
+  const slotted = plan.arms.filter((x) => st.slotArms.has(x.id));
+  const synArms = slotted.filter((x) => plan.syn.some((a) => a.fns[x.id] !== null));
   const root = T.rules.get(st.entry);
   if (!root) throw new Error(`rust shape: the entry rule ${st.entry} is not mapped`);
   const rootTy = rsField_(root);
@@ -362,6 +371,7 @@ const T_MISS: u64 = 0xFFFF_0000_0000_0000;
 const W_MISS: u64 = T_MISS | 0xFFFF << 32;
 const W_FALSE: W = T_BOOL; const W_TRUE: W = T_BOOL | 1; const W_NULL: W = T_BOOL | 2;
 ${RS_INLINE} fn w_num(x: f64) -> W { if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() } }
+${RS_INLINE} fn syn_word(f: u64, bit: u64) -> W { if f & bit != 0 { W_TRUE } else { W_FALSE } }
 ${RS_INLINE} fn w_node(k: u32, id: usize) -> W { T_NODE | (k as u64) << 32 | id as u64 }
 /// A missing value propagates: the plan reading it returns it (its arm's value is missing too).
 macro_rules! need { ($e:expr) => {{ let x: W = $e; if x & TAGM == T_MISS { return x; } x }} }
@@ -444,10 +454,10 @@ fn json_str(value: &str, out: &mut String) {
 ${decls}
 
 /// One child-stack slot: its value word, grammar tag (-1: none), engine arm (-1: a leaf or marker),
-/// span, head span and synthesized attributes.
+/// span and synthesized attributes.
 #[derive(Clone, Copy)]
-pub struct Slot { w: W, tag: i32, arm: i32, off: u32, end: u32, ho: u32, he: u32, sy: [W; ${nsyn}] }
-impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, tag: -1, arm: -1, off: 0, end: 0, ho: 0, he: 0, sy: SH_SYN0 } } }
+pub struct Slot { w: W, tag: i32, arm: i32, off: u32, end: u32, sy: [W; ${nsyn}] }
+impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, tag: -1, arm: -1, off: 0, end: 0, sy: SH_SYN0 } } }
 // The plans' slot searches over the arm's slots s (RS_SLOT prints the other reads in place).
 fn slot_find(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in lo..hi { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
 fn slot_find_last(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
@@ -484,7 +494,9 @@ pub struct Ast<'s> {
     root: W,
     slab: Vec<W>,
     /// The list stack: the items of the lists being built (each a start index; vList empties its own).
-    ls: Vec<W>,
+    ls: Vec<W>,${st.wide ? `
+    /// The attribute words of the values handed over in registers (value_of; a value's flags hold where).
+    wide: Vec<[W; ${nsyn}]>,` : ''}
     owned: Vec<String>,
     ys: [W; ${nsyn}],
     /// The records of the arm being finished (Builder::rec; the plans' slot_rec).
@@ -582,17 +594,16 @@ ${[...new Set([...plan.cooks, ...(plan.cooks.includes('tsNumericText') ? ['numbe
 ${nsyn ? `        self.ys = SH_SYN0;
         match id { ${synArms.map((x) => `${x.id} => { ${synCalls(x.id)}}`).join(' ')} _ => {} }
 ` : ''}        match id {
-${plan.arms.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
+${slotted.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
             _ => W_MISS | ${tplMiss},
         }
     }
     /// construct of the arm A an accept site names: the matches fold to the arm's own calls.
     ${RS_INLINE}
     fn construct_arm<const A: u16>(&mut self, s: &[Slot], b: usize, off: u32, end: u32) -> W {
-${nsyn ? `        self.ys = SH_SYN0;
-        match A { ${synArms.map((x) => `${x.id} => { ${synCalls(x.id)}}`).join(' ')} _ => {} }
+${nsyn ? `        match A { ${synArms.map((x) => `${x.id} => { self.ys = SH_SYN0; ${synCalls(x.id)}}`).join(' ')} _ => {} }
 ` : ''}        match A {
-${plan.arms.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
+${slotted.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
             _ => W_MISS | ${tplMiss},
         }
     }
@@ -603,40 +614,43 @@ impl<'s> Builder for Ast<'s> {
     fn lexed(&mut self, src: &str, toks: &[Tok]) { let mut esc = std::mem::take(&mut self.esc); Self::esc_scan(src, toks, &mut esc); self.esc = esc; }
     ${RS_INLINE}
     fn leaf(&mut self, scratch: &mut Vec<Slot>, _tt_id: u16, _tok_idx: u32, off: u32, end: u32) -> bool {
-        scratch.push(Slot { w: W_ABSENT, tag: -1, arm: -1, off, end, ho: off, he: end, sy: SH_SYN0 });
+        scratch.push(Slot { w: W_ABSENT, tag: -1, arm: -1, off, end, sy: SH_SYN0 });
         true
     }
     fn node(&mut self, scratch: &mut Vec<Slot>, sb: usize, rule_id: u16, off: u32, end: u32, _tok_start: u32, _tok_end: u32) {
-        let (ho, he) = if scratch.len() > sb { (scratch[sb].ho, scratch[sb].he) } else { (off, off) };
         let id = rule_id as usize;
         if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", id, SH_ARM_NAME.get(id).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, x.arm, x.off, x.end)).collect::<Vec<_>>()); }
         let w = self.construct(id, &scratch[..], sb, off, end);
         scratch.truncate(sb);
-        scratch.push(Slot { w, tag: -1, arm: id as i32, off, end, ho, he, sy: self.ys });
+        scratch.push(Slot { w, tag: -1, arm: id as i32, off, end, sy: self.ys });
     }
     /// The finish of the arm A an accept site names: its construct plan reads the child stack in
     /// place, and its slot is returned (not pushed: the caller pushes what it keeps).
     ${RS_INLINE}
     fn finish_arm<const A: u16>(&mut self, scratch: &mut Vec<Slot>, sb: usize, fallback_off: u32, _tok_start: u32, _tok_end: u32, _toks: &[Tok]) -> (Slot, u32, bool) {
         let n = scratch.len();
-        let (off, end, ho, he) = if n > sb { (scratch[sb].off, scratch[n - 1].end, scratch[sb].ho, scratch[sb].he) } else { (fallback_off, fallback_off, fallback_off, fallback_off) };
+        let (off, end) = if n > sb { (scratch[sb].off, scratch[n - 1].end) } else { (fallback_off, fallback_off) };
         if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", A, SH_ARM_NAME.get(A as usize).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, x.arm, x.off, x.end)).collect::<Vec<_>>()); }
         let w = self.construct_arm::<{ A }>(&scratch[..], sb, off, end);
         scratch.truncate(sb);
-        (Slot { w, tag: -1, arm: A as i32, off, end, ho, he, sy: self.ys }, off, true)
+        (Slot { w, tag: -1, arm: A as i32, off, end, sy: ${synArms.length ? `if matches!(A, ${synArms.map((x) => x.id).join(' | ')}) { self.ys } else { SH_SYN0 }` : 'SH_SYN0'} }, off, true)
     }
     ${RS_INLINE} fn span_of(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, h.end) }
-    ${RS_INLINE} fn head_span(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.ho, h.he) }
     ${RS_INLINE} fn checkpoint(&self) -> (usize, usize) { (self.slab.len(), self.owned.len()) }
     ${RS_INLINE} fn restore(&mut self, ck: (usize, usize)) { self.slab.truncate(ck.0); self.owned.truncate(ck.1); }
     fn dummy_h() -> Slot { Slot::default() }
     ${RS_INLINE} fn workspace_mut(&mut self) -> Option<&mut Workspace<Slot>> { Some(&mut self.ws) }
     ${RS_INLINE} fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
     fn tok_range(&self, _h: Slot) -> (u32, u32) { (0, 0) }
+    fn head_span(&self, _h: Slot, _toks: &[Tok]) -> (u32, u32) { unreachable!() }
+    ${RS_INLINE} fn value_of(&mut self, h: Slot) -> (u64, u64) { ${st.wide ? `self.wide.push(h.sy); (h.w, 1 | ((h.arm as u32) as u64 & 0xffff) << 16 | (self.wide.len() as u64) << 32)`
+      : `(h.w, 1${plan.syn.map((_, k) => ` | (h.sy[${k}] == W_TRUE) as u64 * ${2 << k}`).join('')} | ((h.arm as u32) as u64) << 16)`} }
+    ${RS_INLINE} fn slot_of(&self, w: u64, f: u64, off: u32, end: u32) -> Slot { Slot { w, tag: -1, arm: (f >> 16) as ${st.wide ? 'u16 as ' : ''}i32, off, end, sy: ${st.wide ? 'self.wide[(f >> 32) as usize - 1]' : `[${plan.syn.map((_, k) => `syn_word(f, ${2 << k})`).join(', ')}]`} } }
+    ${RS_INLINE} fn with<R>(&mut self, f: impl FnOnce(&mut Ast<'_>) -> R) -> R { f(self) }
     ${RS_INLINE} fn tag(&mut self, scratch: &mut Vec<Slot>, t: i32) { let n = scratch.len(); scratch[n - 1].tag = t; }
     ${RS_INLINE} fn rec(&mut self, k: usize, v: usize) { self.q[k] = v; }
     fn mark(&mut self, scratch: &mut Vec<Slot>, c: usize, mt: i32) {
-        let mut m = if scratch.len() > c { scratch[c] } else { Slot { ho: 0, he: 0, ..Slot::default() } };
+        let mut m = if scratch.len() > c { scratch[c] } else { Slot::default() };
         m.w = W_ABSENT; m.tag = mt; m.arm = -1; m.end = m.off; m.sy = SH_SYN0;
         scratch.insert(c, m);
     }
@@ -654,7 +668,7 @@ pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
 pub fn parse_shape_into<'s>(src: &'s str, a: &mut Ast<'s>) -> Result<(), String> {
     a.src = src;
     a.ys = SH_SYN0;
-    a.slab.clear(); a.ls.clear(); a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
+    a.slab.clear(); a.ls.clear();${st.wide ? ' a.wide.clear();' : ''} a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
     match parse_with(src, a) {
         Some(h) => {
             if h.w & TAGM == T_MISS { return Err(format!("shape: {}", SH_CONST[h.w as u32 as usize])); }
@@ -672,9 +686,11 @@ impl<'s> Ast<'s> {
   return body;
 }
 
-/** The construct plans as Ast methods: every plan function takes &mut self (a node is pushed). */
+/** The plans the printed sites run, as Ast methods: every plan function takes &mut self (a node is pushed). */
 export function rsPlanFns(fns: Fn[], ident: (n: string) => string): Fn[] {
-  for (const f of fns) if (!f.extern) cur().planFns.add(ident(f.name));
-  return fns.map((f) => (f.extern ? f : { ...f, reads: false }));
+  const st = cur(), slotted = fns.filter((f) => { const m = /^(?:construct|syn\d+_)(\d+)$/.exec(f.name); return m === null || st.slotArms.has(Number(m[1])); });
+  for (const f of slotted) if (!f.extern) st.planFns.add(ident(f.name));
+  return [...slotted, ...directFns(st)].map((f) => (f.extern ? f : { ...f, reads: false }));
 }
+const directFns = (st: RsShape): Fn[] => [...st.directArms].sort((a, b) => a - b).flatMap((id) => { const d = st.plan.direct.get(id)!; return [d.fn, ...(d.elem ? [d.elem.fn] : [])]; });
 export type { Cx, R };

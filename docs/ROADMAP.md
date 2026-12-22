@@ -185,6 +185,11 @@ function constructs the consumer's typed node directly (a CST is one shape among
 incrementality declared in the spec for representation choices only (positions, shareable
 nodes, parent pointers) and derived otherwise from the calculus's dependencies.
 
+**Open transition (building without slots).** A typed build passes a rule's children to the function that builds its node on a
+stack of slots. The Rust target's expression and type rules no longer do where an arm's children are at fixed places
+(`src/shape/direct-plan.ts`); two forms of a construct plan exist until every arm takes its children directly. Next: the Rust
+target's statements and declarations return their value; when that has landed, the TypeScript target moves and the slot form is deleted.
+
 **Done means:** two reference shapes, a tsc-shaped AST and ESTree, each equal node for node to
 its reference parser on the recorded corpora; specs bind by name only; the shape layer is
 generated from the shared layer for all three targets and the first format is deleted.
