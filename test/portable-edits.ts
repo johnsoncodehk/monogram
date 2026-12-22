@@ -713,6 +713,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...NEST_SCENARIOS,
     // One of an element's two names renamed (rejected), then the other (accepted again), around and inside another element.
     { init: 'x = <a.b k="1"><c>t</c>{y}</a.b>;\nz = 1;', batches: [[[7, 8, 'd']], [[30, 31, 'd']], [[16, 17, 'e']], [[21, 22, 'e']], [[5, 6, 'f']], [[28, 29, 'f']]] },
+    // A text `(` behind a fragment's `<>`: the guess at `<Name>(` is not made there, so its read may not count for the `<`
+    // behind it (the fresh lex saw three tokens, `=<>`, the edit's window two: other restart points).
+    { init: '=<><', batches: [[[3, 3, '(']]] },
     // An edit far after a type-parameter signature (`<T>(x: T) => x` in a type, `<b>(x) y</b>` an element):
     // the lexer's guess read the bracket and what follows it and no further, so the document relexes a window around the
     // edit. (Every token after the signature was relexed while its recorded reach was the end of the text.)
