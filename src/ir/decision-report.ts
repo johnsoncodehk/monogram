@@ -116,7 +116,7 @@ function listsOf(ir: ParserIR): LM[] {
   return out;
 }
 const dispatchArms = (d: Dispatch): Set<number> => new Set(d.sections.flatMap((s) => (s.by === 'rest' ? s.arms : s.groups.flatMap((g) => g.arms))));
-const commitActs = (c: Commit | undefined): CommitAct[] => (c ? [...c.lid, ...c.kid].flatMap((x) => (x.act !== null && x.act !== 'frame' ? [x.act] : [])) : []);
+const commitActs = (c: Commit | undefined): CommitAct[] => (c ? [...c.lid, ...c.kid].flatMap((x) => (x.act !== null && x.act !== 'frame' ? [x.act, ...(x.act.or ?? [])] : [])) : []);
 // A test only the token after the first decides: a SECOND set, or a pair at one of the case's keys.
 const twoToken = (l: LM, t: { arm: number; pairs?: number[] }) => (l.cands[t.arm]!.guard?.second ?? null) !== null || (t.pairs?.length ?? 0) > 0;
 // A path, spelled: `then` after each token that goes on, `/` between the ways.
@@ -213,7 +213,7 @@ export function analyzeDecisions(ir: ParserIR): DecisionFindings {
     // never reached: neither the frame's dispatch nor any commit tries it
     if (!l.predictive) {
       const reached = dispatchArms(l.dispatch);
-      for (const a of commitActs(l.commit)) { reached.add(a.arm); for (const u of a.unless) reached.add(u.arm); }
+      for (const a of commitActs(l.commit)) { for (const i of a.arms ?? [a.arm]) reached.add(i); for (const u of a.unless) reached.add(u.arm); }
       l.cands.forEach((x, i) => { if (!reached.has(i)) unreached.push({ list: l.list, arm: i, name: x.name }); });
     }
   }
@@ -253,6 +253,11 @@ function listSite(ir: ParserIR, l: LM, kinds: string[]): Site & { lines: string[
       const a = c.act;
       const t2 = twoToken(l, a) || a.unless.some((u) => twoToken(l, u));
       if (t2) two = true;
+      if (a.or || a.arms) {
+        const units = [a, ...(a.or ?? [])];
+        for (const u of units) if (!u.clean) marks.push(nm(u.arm));
+        return `${keys}: ${t2 ? 'two tokens' : 'one token'}: committed to ${units.map((u) => `${(u.arms ?? [u.arm]).map(nm).join(' and ')}${u.arms ? ' (one prefix)' : ''}`).join(', or to ')}${units.length > 1 ? ', whichever the second token admits' : ''}`;
+      }
       if (!a.clean) marks.push(nm(a.arm));
       const unless = a.unless.length ? `, unless ${list(a.unless.map((u) => nm(u.arm)), 4)} ${a.unless.length > 1 ? 'admit' : 'admits'} the token (then the frame)` : '';
       return `${keys}: ${t2 ? 'two tokens' : 'one token'}: committed to ${nm(a.arm)}${unless}${a.clean ? '' : ' (takes a mark: ' + (l.cands[a.arm]!.kind === 'prefix' ? 'its operand can fail after the operator' : dirtyAfter(ir, l.cands[a.arm]!.steps)) + ')'}`;

@@ -163,7 +163,7 @@ for (const [g, inputs] of GRAMMARS) {
     if (!proof.path && got.found.path) proof.path = { at: name, tokens, text, m: { lid: got.found.path.lid, path: { guard: got.found.path.guard, pos: got.found.path.pos } } };
     if (!proof.clean && got.found.dirty) proof.clean = { at: name, tokens, text, m: { lid: 0, clean: got.found.dirty } };
     if (!proof.leaves && got.found.built) proof.leaves = { at: name, tokens, text, m: { lid: 0, leaves: got.found.built.step } };
-    if (!proof.commit && got.found.commit) { const c = got.found.commit; proof.commit = { at: name, tokens, text, m: { lid: c.lid, commit: { list: c.list, kid: c.kid, arm: c.arm } } }; }
+    if (!proof.commit && got.found.commit) { const c = got.found.commit; proof.commit = { at: name, tokens, text, m: { lid: c.lid, commit: { list: c.list, kid: c.kid, arm: c.arm, pos: c.pos } } }; }
   }
   // The mutation proof: a body guard, then a candidate guard, made to refuse a literal it admitted
   // where its body / candidate matched; the gate must report it on that input.

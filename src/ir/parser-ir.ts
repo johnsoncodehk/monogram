@@ -242,6 +242,8 @@ export type RdRule = {
   altGuard: Guard[];        // parallel to alts: when each one is a candidate at all
   altDispatch: Dispatch;    // how a target reaches the alts a token admits (unused when predictive / one alt)
   altCommit?: Commit;       // the keys at which one alternative is left (see Commit); absent: none
+  shares?: AltGroup[];      // the groups of alternatives that share a prefix (AltShare); absent: none
+  altEach?: { dispatch: Dispatch; commit?: Commit };   // the choice for a form that builds each alternative by itself (StepLowering.shaped), present iff altCommit runs a group
   altForm?: ArmForm[];      // parallel to alts: each one's form, present iff the rule is in the target closure (assign-targets.ts)
   twinOf?: string;          // a demand twin (DemandIR.rd): `name` is its function's, twinOf the rule whose node it builds
   clean: boolean;           // every alternative fails clean (Step.clean): the PREDICTIVE / SINGLE form's entry takes no builder checkpoint and its failure undoes nothing
@@ -401,16 +403,20 @@ export type GuardSet = TokenSet & { id: number };
 // some token of the key fails or that read the context; a SECOND set and a capped arm's binding
 // power are always tested.
 export type CommitTest = { arm: number; first: boolean; lead: number[]; pairs?: number[]; paths?: number[] };
-export type CommitAct = CommitTest & { nullable: boolean; clean: boolean; unless: CommitTest[] };
+// arms: the group of alternatives it runs as one (RdRule.shares; `arm` its first). or: the other
+// units of a list whose candidates no two tokens admit together, each run alone where its own tests hold.
+export type CommitAct = CommitTest & { nullable: boolean; clean: boolean; unless: CommitTest[]; arms?: number[]; or?: CommitAct[] };
 export type CommitCase = { keys: string[]; act: CommitAct | null | 'frame' };
 export type Commit = { lid: CommitCase[]; kid: CommitCase[] };
 /** What the commit analysis reads of one candidate: its first-token set (null: any token), its lead
  *  tests, whether it has a test only the run decides, whether its steps can match nothing / fail
  *  clean, and the kinds at which it has no commit form (an interpolated template arm). */
-export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; paths?: TokenSet[]; cut?: boolean };
+export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; paths?: TokenSet[]; cut?: boolean; second?: TokenSet | null };
+// Candidates that no two tokens admit together (`shares`: RdRule.shares; `apart`: two second sets share no
+// token): each unit of them (a candidate, or a group that shares a prefix) runs alone where its own tests hold.
 // slashLits: the slash literals (slashFormsOf; none: []). A token carrying one is a slash whose form its
 // reader demands, so no commit act decides it: the frame does, where each candidate reads it itself.
-type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[]; slashLits: readonly string[] };
+type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[]; slashLits: readonly string[]; shares?: readonly AltGroup[]; apart?: (a: TokenSet, b: TokenSet) => boolean };
 /** The frame's Dispatch once a Commit decides some keys: a `lid` / `kid` group whose every token the
  *  commit switch returns at (it fails there, or commits with no `unless`) is never reached by the
  *  frame, so it is dropped (and `ranked` recomputed over the candidates left). Where the switch
@@ -459,6 +465,19 @@ export function commitOf(cands: CommitCand[], P: CommitTables): Commit | undefin
       ...(pairs.length ? { pairs } : {}), ...(paths.length ? { paths } : {}),
     };
   };
+  // The viable candidates as units no two of which the second token admits, or null (see CommitTables.apart).
+  const apartUnits = (V: number[]): number[][] | null => {
+    if (P.apart === undefined || V.length < 2 || V.some((j) => cands[j]!.nullable || cands[j]!.cut || cands[j]!.frameAt !== undefined)) return null;
+    const units: number[][] = [];
+    for (const j of V) {
+      const g = P.shares?.find((x) => x.arms.includes(j));
+      if (g !== undefined && !g.arms.every((i) => V.includes(i))) return null;
+      if (g === undefined || g.arms[0] === j) units.push(g?.arms ?? [j]);
+    }
+    const sec = units.map((u) => cands[u[0]!]!.second ?? null);
+    if (units.length > 1 && sec.some((a, i) => a === null || sec.some((b, k) => k > i && (b === null || !P.apart!(a, b))))) return null;
+    return units;
+  };
   const actAt = (cs: Cls[]): CommitAct | null | 'frame' => {
     const V = cands.map((_, j) => j).filter((j) => cs.some((c) => viable(j, c)));
     if (V.length === 0) return null;
@@ -466,6 +485,11 @@ export function commitOf(cands: CommitCand[], P: CommitTables): Commit | undefin
     // it as the guessed form, as the first-token test it skips would)
     if (cs.some((c) => c.lit !== null && P.slashLits.includes(c.lit))) return 'frame';
     if (V.some((j) => cs.some((c) => viable(j, c) && cands[j]!.frameAt?.includes(c.kind)))) return 'frame';
+    const units = apartUnits(V);
+    if (units !== null) {
+      const [a, ...or] = units.map((u): CommitAct => ({ ...testAt(u[0]!, cs), ...(u.length > 1 ? { arms: u } : {}), nullable: false, clean: u.every((j) => cands[j]!.clean), unless: [] }));
+      return { ...a!, ...(or.length ? { or } : {}) };
+    }
     const sure = V.filter((j) => cs.every((c) => certain(j, c)));
     if (sure.length > 1) return 'frame';
     // (with no certain candidate, the earliest-declared one that is no commit point: a commit point runs
@@ -2102,9 +2126,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // Per-branch FIRST (literal texts + token kinds the branch can begin with, or null =
   // unpredictable) feeds Phase 3's predictive switch dispatch. Computed conservatively from the
   // Step IR: a branch is predictable iff its first CONSUMING step is a literal/token/altlit or a
-  // reference to an all-predictable rd rule. A leading zero-width guard (not/sameLine), a nullable
+  // reference to an all-predictable rd rule. A leading zero-width guard (not), a nullable
   // quantifier (star/opt/sep), or a reference to a Pratt / mixed-alternative rule marks the branch
-  // unpredictable → backtracking fallback. `ruleLead` is the fixpoint of each rule's own leading
+  // unpredictable → backtracking fallback. (Not a leading `sameLine`: it only refuses, so the branch begins with
+  // a token of what follows it, or not at all.) `ruleLead` is the fixpoint of each rule's own leading
   // FIRST (null if any alt is unpredictable); it resolves cross-rule references.
   const ruleLead = new Map<string, FirstSig>();
   const seqFirst = (steps: Step[]): FirstSig => {
@@ -2122,7 +2147,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
       case 'seq': return seqFirst(s.steps);
       case 'ctx': case 'mk': return seqFirst(s.steps);
-      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'sameLine': return seqFirst(steps.slice(1));   // a test of the gap before the token: what follows it begins the body where it holds
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -2429,11 +2455,18 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     for (const r of rules) {
       if (r.kind === 'rd') {
         if (r.predictive || r.alts.length < 2) continue;
-        const c = commitOf(r.altGuard.map((g, i) => ({
-          first: g?.first ?? null, lead: g?.lead ?? [], runtime: g !== null && g.second !== null, ...(g?.pairs ? { pairs: g.pairs.map((x) => x.when) } : {}), ...(g?.paths ? { paths: g.paths.map((x) => x.when!) } : {}),
+        const shares = altShares(r).map((g): AltGroup => { const firsts = g.rests.map(seqFirst); return { arms: g.arms, ...(allDisjoint(firsts) ? { firsts } : {}) }; });
+        if (shares.length) r.shares = shares;
+        const cands = r.altGuard.map((g, i) => ({
+          first: g?.first ?? null, second: g?.second ?? null, lead: g?.lead ?? [], runtime: g !== null && g.second !== null, ...(g?.pairs ? { pairs: g.pairs.map((x) => x.when) } : {}), ...(g?.paths ? { paths: g.paths.map((x) => x.when!) } : {}),
           nullable: nullableList(guardedSteps(g, r.alts[i]!)), clean: listFailsClean(guardedSteps(g, r.alts[i]!)),
-        })), P);
-        if (c) { r.altCommit = c; r.altDispatch = frameDispatch(r.altDispatch, c, kindsOf, kinds); }
+        }));
+        const c = commitOf(cands, { ...P, shares, apart: (x, y) => disjoint(x, y) }), all = r.altDispatch;
+        if (c) { r.altCommit = c; r.altDispatch = frameDispatch(all, c, kindsOf, kinds); }
+        if (c && commitsIn(c).some((x) => x.arms !== undefined)) {
+          const each = commitOf(cands, P);
+          r.altEach = each ? { dispatch: frameDispatch(all, each, kindsOf, kinds), commit: each } : { dispatch: all };
+        }
       } else {
         const ops = [...new Set(r.prefix.map((p) => p.op))];
         const cutArms = new Set((r.nudCut ?? []).map((x) => x.arm));
@@ -2779,7 +2812,7 @@ function printedBodies(r: RuleIR): Step[][] {
   const c = r.kind === 'rd' ? r.altCommit : r.nudCommit;
   const ran = new Set(r.kind === 'pratt' ? (r.nudCut ?? []).flatMap((x) => (x.run !== undefined ? [x.arm] : [])) : []);
   if (c === undefined && ran.size === 0) return ruleBodies(r);
-  const times = (i: number, d: Dispatch) => (ran.has(i) ? 0 : (dispatchArms(d).has(i) ? 1 : 0) + (c === undefined ? 0 : commitPrinted(c).filter((a) => a.arm === i).length));
+  const times = (i: number, d: Dispatch) => (ran.has(i) ? 0 : (dispatchArms(d).has(i) ? 1 : 0) + (c === undefined ? 0 : commitPrinted(c).filter((a) => commitArms(a).includes(i)).length));
   if (r.kind === 'rd') return r.alts.flatMap((alt, i) => Array<Step[]>(times(i, r.altDispatch)).fill(alt));
   const arm = (kind: NudRef['kind'], index: number) => r.nudOrder.findIndex((n) => n.kind === kind && 'index' in n && n.index === index);
   const each = (kind: NudRef['kind'], lists: Step[][]) => lists.flatMap((s, k) => Array<Step[]>(times(arm(kind, k), r.nudDispatch)).fill(s));
@@ -3199,7 +3232,8 @@ export function ruleShell(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLoweri
 //   container instead, with the register set and restored around them, which they cannot observe.
 // The interpreter (src/interpreter, the reference) keeps trying each alternative: it is the oracle
 // the gates compare these parsers with.
-export type AltShare = { arms: number[]; pre: Step[]; mk: Step[] | null; rests: Step[][] };
+export type AltGroup = { arms: number[]; firsts?: FirstSig[] };   // firsts: the suffixes' FIRST sets, where no token begins two
+export type AltShare = { arms: number[]; pre: Step[]; mk: Step[] | null; rests: Step[][]; firsts?: FirstSig[] };
 const readsMk = (steps: readonly Step[]): boolean => steps.some((s) => s.t === 'mkTest'
   || (s.t === 'mk' ? s.steps[0]?.t !== 'mkTest' || s.steps[0].op !== 'open' : readsMk(stepKids(s))));
 const commonPrefix = (lists: Step[][]): number => {
@@ -3224,8 +3258,14 @@ function factorAlts(lists: Step[][]): Omit<AltShare, 'arms'> | null {
   if ([...pre, ...(mk ?? [])].every(cheap)) return null;
   return { pre, mk, rests: tails };
 }
+const shareOf = (r: RdRule, g: AltGroup): AltShare => {
+  const f = factorAlts(g.arms.map((i) => guardedSteps(r.altGuard[i]!, r.alts[i]!)));
+  if (f === null) throw new Error(`portable: rule ${r.name}'s alternatives ${g.arms.join(', ')} no longer share a prefix`);
+  return { ...g, ...f };
+};
 /** The groups of rule r's LONGEST list printed with their common prefix once (see AltShare). */
 export function altShares(r: RdRule): AltShare[] {
+  if (r.shares !== undefined) return r.shares.map((g) => shareOf(r, g));
   if (r.predictive || r.alts.length < 2) return [];
   const d = r.altDispatch, out: AltShare[] = [];
   const runs = d.sections.flatMap((sec) => (sec.by === 'rest' ? [sec.arms] : sec.groups.map((g) => g.arms)));
@@ -3279,7 +3319,7 @@ export const candMemoSites: (ir: Pick<ParserIR, 'rules'>) => { n: number; of: Ma
       const longest = !r.predictive && r.alts.length > 1;
       const shares = longest ? altShares(r) : [];
       const inGroup = new Map(shares.flatMap((g) => g.arms.map((i) => [i, g] as const)));
-      const committed = new Set(r.altCommit === undefined ? [] : [...r.altCommit.lid, ...r.altCommit.kid].flatMap((c) => (c.act === null || c.act === 'frame' ? [] : [c.act.arm])));
+      const committed = new Set(r.altCommit === undefined ? [] : [...r.altCommit.lid, ...r.altCommit.kid].flatMap((c) => (c.act === null || c.act === 'frame' ? [] : commitArms(c.act))));
       const alt = r.alts.map((_, i) => {
         if (!longest) return null;
         // (a group's members are sites together: printed as one candidate, its first arm's id)
@@ -3299,10 +3339,12 @@ export const candMemoSites: (ir: Pick<ParserIR, 'rules'>) => { n: number; of: Ma
   }
   return { n, of };
 });
-// A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one).
+// A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one):
+// where no token begins two of them, the one the next token begins (its failure is the candidate's, which undoes it).
 function shareCond(g: AltShare, S: StepLowering): string {
   const I = S.inner();
-  const longest = S.inPlace('alt', I.longest(g.rests.map((b) => conjOf(b, I))));
+  const longest = g.firsts !== undefined ? stepExpr({ t: 'alt', branches: g.rests, firsts: g.firsts, predictive: true, clean: g.rests.map(() => true) }, S)
+    : S.inPlace('alt', I.longest(g.rests.map((b) => conjOf(b, I))));
   const tail = g.mk === null ? longest : S.inPlace('ctx', S.mk([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
   return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');
 }
@@ -3317,25 +3359,33 @@ function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): str
   // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
   // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
   const shares = L.steps.shaped ? [] : altShares(r);
+  const { dispatch, commit } = L.steps.shaped && r.altEach ? r.altEach : { dispatch: r.altDispatch, commit: r.altCommit };
   const shareAt = new Map(shares.map((g) => [g.arms[0]!, g]));
   const gone = new Set(shares.flatMap((g) => g.arms.slice(1)));
-  const d = gone.size === 0 ? r.altDispatch : dispatchFrom(r.altDispatch.sections.flatMap((sec): DispatchSection[] => (sec.by === 'rest'
+  const d = gone.size === 0 ? dispatch : dispatchFrom(dispatch.sections.flatMap((sec): DispatchSection[] => (sec.by === 'rest'
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(frameGuard(r.altGuard[i]!, r.altCommit, i), keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
+  const arm = (i: number, keyed: boolean) => L.guard(frameGuard(r.altGuard[i]!, commit, i), keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
   const list = candList(d, L.steps.builds && !!r.altForm);
   const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, ir, L, walk) : walk, L.closeBest(list.forms)];
-  if (r.altCommit === undefined) return [L.openBest(list), ...(needPeek ? [L.peekOpt] : []), ...frame];
+  if (commit === undefined) return [L.openBest(list), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
-  const act = (a: CommitAct | null) => (a === null ? L.commitFail
-    : L.committed(tests(a), L.commit({ ...altArm(r, ir, L, a.arm, condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S)), undo: !a.clean || a.nullable, nullable: a.nullable }, setForm(r, L, a.arm))));
+  const cond = (a: CommitAct): string => (a.arms === undefined ? condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S)
+    : accCond(r.altForm?.[a.arm], shareCond(shares.find((g) => g.arms[0] === a.arm)!, S), S));
+  const run = (a: CommitAct) => L.commit({ ...altArm(r, ir, L, a.arm, cond(a)), undo: !a.clean || a.nullable, nullable: a.nullable }, setForm(r, L, a.arm));
+  const act = (a: CommitAct | null): string => {
+    if (a === null) return L.commitFail;
+    const units = [a, ...(a.or ?? [])], last = units.pop()!;
+    const end = L.committed(tests(last), run(last));
+    return units.length === 0 ? end : `{ ${units.map((u) => { const b = run(u); return L.ifThen(tests(u).join(' && '), b.startsWith('{') ? b : `{ ${b} }`); }).join('\n')}\n${end} }`;
+  };
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
   const rest = dispatchArms(d).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(list), ...frame];
-  return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
+  return [L.commitPeek, L.dispatch.nil(commitWalk(commit, ids, act, tests, L.commitSw)), ...rest];
 }
 
 // A LONGEST frame with RdRule.pick (see markPicks): the pick function's winner built alone, or
@@ -3413,6 +3463,10 @@ const frameGuard = (g: Guard, c: Commit | undefined, i: number): Guard => {
  *  each `unless` candidate's refusal a condition of its commit. */
 // A commit by what it runs (its arm and its own tests): the cases that run the same are one printing.
 const commitWhat = (a: CommitAct) => JSON.stringify({ ...a, unless: undefined });
+/** The arms a commit runs: its own, its group's (arms), its other units' (or). */
+export const commitArms = (a: CommitAct): number[] => [...(a.arms ?? [a.arm]), ...(a.or ?? []).flatMap(commitArms)];
+/** Every commit of a Commit's switch, its other units included. */
+export const commitsIn = (c: Commit): CommitAct[] => [...c.lid, ...c.kid].flatMap((x) => (x.act === null || x.act === 'frame' ? [] : [x.act, ...(x.act.or ?? [])]));
 /** The commits a Commit's switch prints, once each (commitWalk): the arms whose steps it prints. */
 export function commitPrinted(c: Commit): CommitAct[] {
   const out = new Map<string, CommitAct>();
