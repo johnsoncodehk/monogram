@@ -27,6 +27,7 @@ import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } f
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { joinMatchRules } from './join-match-rules.ts';
 import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
+import { typeArgumentText } from './highlight-facts.ts';
 
 interface TmPattern {
   name?: string;
@@ -1049,10 +1050,11 @@ function buildConfirmPattern(tokens: string[]): string {
 }
 
 /**
- * Generate all TM repository entries for the 5-layer disambiguation.
+ * Generate all TM repository entries for the disambiguation, and what a callee may have between its
+ * name and its `(`.
  *
- * Layer 1: generic-call       — single-line, < types > CONFIRM on same line
- * Layer 2: generic-call-eol   — single-line, < types > at EOL
+ * Layer 1: generic-call       — < types > CONFIRM on the line, or < types > at its end, or a first
+ *          line that can only be type arguments
  * Layer 3: generic-call-multiline — speculative scope, no balanced > on line
  *          + angle-bracket-continuation (nested, for continuation lines)
  * Layer 4: comparison         — flat [<>] as operator
@@ -1064,28 +1066,48 @@ function generateAngleBracketPatterns(
   langName: string,
   identRegex: string,
   identToken: TokenDecl | undefined,
-): Record<string, TmPattern> {
+): { patterns: Record<string, TmPattern>; callee: string } {
   const confirm = buildConfirmPattern(ambiguity.confirmTokens);
 
-  // DEPTH-INDEPENDENT single-line type-arg confirm — a flat char class that accepts the
-  // SAME single-line content the old recursive type regex did (nested IDENT generics with
-  // `,` separators), but at ANY nesting depth. The old confirm used an Oniguruma `\g<T>`
-  // subroutine (buildRecursiveTypeRegex) to recurse into nested `<…>`, and Oniguruma caps
-  // `\g<>` recursion at ~20 levels: a generic call nested ≥20 deep (`f<W0<W1<…<X>…>>(0)`)
-  // then failed this confirm lookahead, fell through to the speculative
-  // #generic-call-multiline scope, and the outer `<` lost its `meta.generic`/typeparameters
-  // scope (a depth cliff). The confirm only needs to find a same-line `>` that closes onto
-  // the call `(`-confirm — NOT to build the parse tree (the begin/end region + #type-inner
-  // do that) — so a flat class star suffices and has no recursion ceiling. Its alphabet is
-  // the recursion-free part of the type regex: identifier chars (`\w`, the token's extra
-  // ident chars, and the Unicode id classes unicodeWidenIdentPattern also adds), the angle
-  // brackets, the type-param separator, and whitespace. Expression-only operators
-  // (`*`, `+`, `&&`, …) are NOT in the set, so `a<b*c>(d)` still reads as a comparison —
-  // discrimination identical to the recursive form (verified), only the depth cap is gone.
+  // What the type arguments of a call look like on their own line. A `<` is one only when the text up
+  // to a `>` is what the type rule can hold and the token after it confirms (`(`, a template), which
+  // is how the parser decides too: `f(a < b, c > (d))` is a call with type arguments there as well.
+  //  - Words, separators and angle brackets at ANY nesting depth: a flat class, not a recursion.
+  //    Oniguruma caps `\g<>` at ~20 levels, and only a `>` before the confirm has to be found (the
+  //    region and #type-inner read the structure).
+  //  - What the type rule adds (facts.typeArgumentText): the punctuation that joins two types, where
+  //    it does not begin a longer operator (`|`, not `||`); a literal a `>` belongs to (`=>`); a
+  //    string; a bracket pair with its brackets balanced, a `(` only where no call can stand.
+  // Every other operator (`*`, `+`, `&&`, `;`, …) ends the text: `a<b*c>(d)` stays a comparison.
   const idExtra = identExtraClass(identToken);
-  const sepClass = escapeForCharClass(ambiguity.separator);
-  const typeArgScanClass = `[\\w${idExtra}${unicodeIdentClasses(grammar).cont}<>${sepClass}\\s]`;
-  const typeArgConfirm = `${typeArgScanClass}*>`;
+  const text = typeArgumentText(grammar, ambiguity.innerRuleName);
+  const literals = highlightFacts(grammar).allLiterals;
+  const longer = (l: string): string => [...new Set([...literals].filter(o => o.length > l.length && o.startsWith(l)).map(o => o[l.length]))].map(escapeForCharClass).join('');
+  const balanced = (open: string, close: string, depth: number): string => {
+    const o = escapeRegex(open), c = escapeRegex(close), not = `[^${escapeForCharClass(open)}${escapeForCharClass(close)}]`;
+    return depth ? `(?:${not}|${o}${balanced(open, close, depth - 1)}${c})*` : `${not}*`;
+  };
+  // Only a confirmation reads these, so every non-ASCII character counts as a name's: the engine compiles
+  // that range at a 60th of the cost of a Unicode property.
+  const nameChars = `a-zA-Z0-9_${idExtra}${unicodeIdentClasses(grammar).cont && '\\x{80}-\\x{10FFFF}'}`;
+  const operand = `[${nameChars}\\]\\)]`;
+  const plain = text.infix.filter(l => l.length === 1 && !longer(l)), guarded = text.infix.filter(l => !plain.includes(l));
+  const words = (angles: string): string => `[${nameChars}${angles}${escapeForCharClass(ambiguity.separator)}\\s${plain.map(escapeForCharClass).join('')}]*`;
+  const word = words('<>');
+  const more = [
+    ...text.closing.map(escapeRegex),
+    ...guarded.map(l => `${escapeRegex(l)}(?![${longer(l)}])`),
+    ...text.quotes.map(q => `${escapeRegex(q)}[^${escapeForCharClass(q)}]*${escapeRegex(q)}`),
+    ...text.brackets.map(([o, c]) => `${o === '(' ? `(?<!${operand})` : ''}${escapeRegex(o)}${balanced(o, c, 2)}${escapeRegex(c)}`),
+  ];
+  const typeArgText = more.length ? `${word}(?:(?:${more.join('|')})${word})*` : word;
+  // Type arguments that go on over lines, where the first line decides: it ends at a `<`, or in a
+  // bracket opened right after the first `<` or inside a second list (`f<{`, `f<Map<K, {`). A
+  // comparison written tight against its `<` has no such operand. Anything else (`f<A,`) stays
+  // speculative (layer 3).
+  // (Every scan is linear in the line: a list's text is read once, never again from each `<` in it.)
+  const open = text.brackets.map(([o, c]) => `${escapeRegex(o)}${balanced(o, c, 2)}`).join('|');
+  const typeArgs = (after: string): string => `${typeArgText}(?:>\\s*${after}|<\\s*$)|${open && `(?:${words('')}<${word})?(?:${open})?`}\\s*$`;
 
   // Lookbehind: generic '<' must follow identifier / ] / )
   // Derives extra ident chars (e.g. $) from the Ident token IR.
@@ -1114,9 +1136,8 @@ function generateAngleBracketPatterns(
     }
   }
   // Add statement terminator only if the grammar actually uses it
-  if (grammar.rules.some(r => collectLiterals(r.body).includes(';'))) {
-    bailoutChars.add(';');
-  }
+  const terminator = grammar.rules.some(r => collectLiterals(r.body).includes(';')) ? ';' : '';
+  if (terminator) bailoutChars.add(terminator);
   const bailoutCharset = [...bailoutChars].map(escapeForCharClass).join('');
   const bailout = bailoutCharset ? `(?=[${bailoutCharset}])` : '';
 
@@ -1137,20 +1158,11 @@ function generateAngleBracketPatterns(
 
   const result: Record<string, TmPattern> = {};
 
-  // ── Layer 1: single-line generic call ──
+  // ── Layer 1: a generic call whose list closes on the line (the confirm there, or on the next line
+  // when `>` ends this one), or whose first line decides (where a list left open ends is added with the type regions' ends) ──
   result['generic-call'] = {
     name: `meta.generic.${langName}`,
-    begin: `${lookbehind}(<)(?=\\s*${typeArgConfirm}\\s*${confirm})`,
-    beginCaptures: { '1': { name: tpBegin } },
-    end: '(>)',
-    endCaptures: { '1': { name: tpEnd } },
-    patterns: typeInnerRef(),
-  };
-
-  // ── Layer 2: EOL generic (> at end of line, confirm on next) ──
-  result['generic-call-eol'] = {
-    name: `meta.generic.${langName}`,
-    begin: `${lookbehind}(<)(?=\\s*${typeArgConfirm}\\s*$)`,
+    begin: `${lookbehind}(<)(?=${typeArgs(`(?:${confirm}|$)`)})`,
     beginCaptures: { '1': { name: tpBegin } },
     end: '(>)',
     endCaptures: { '1': { name: tpEnd } },
@@ -1159,10 +1171,10 @@ function generateAngleBracketPatterns(
 
   // ── Layer 3: multiline speculative scope ──
   // Fires when '<' has no balanced '>' on the same line.
-  const balanced = '(?<B>[^<>]*(?:<\\g<B>>[^<>]*)*)';
+  const closed = '(?<B>[^<>]*(?:<\\g<B>>[^<>]*)*)';
   result['generic-call-multiline'] = {
     name: `meta.angle-brackets.${langName}`,
-    begin: `${lookbehind}(<)(?!${balanced}>)`,
+    begin: `${lookbehind}(<)(?!${closed}>)`,
     beginCaptures: { '1': { name: angleOpen } },
     end: `(>)(?=\\s*${confirm})|(>)(?=\\s*$)|(>)|${bailout}`,
     endCaptures: {
@@ -1217,7 +1229,7 @@ function generateAngleBracketPatterns(
     name: relScope,
   };
 
-  return result;
+  return { patterns: result, callee: `<(?:${typeArgs('\\(')})` };
 }
 
 /**
@@ -3188,9 +3200,14 @@ function finishedRules(of: Grammar): TmGrammar {
     ? jsxDisambigDelims(grammar, identPattern, angleBracket.separator, facts.arrowParamDelims, angleBracket.innerRuleName, view?.closeTagText ?? null)
     : null;
 
+  // What follows a called name: `(`, `?.(` or a tagged template, or type arguments and `(`.
+  const { access: callAccess, quotes: tagQuotes } = facts.callMarks;
+  const callStart = `${callAccess.length ? `(?:(?:${callAccess.map(escapeRegex).join('|')})\\s*)?` : ''}\\(${tagQuotes.map(q => `|${escapeRegex(q)}`).join('')}`;
+  let callAhead = `(?=\\s*${tagQuotes.length ? `(?:${callStart})` : callStart})`;
   if (angleBracket) {
-    const abPatterns = generateAngleBracketPatterns(angleBracket, grammar, langName, identPattern, identToken);
-    for (const [key, pattern] of Object.entries(abPatterns)) {
+    const { patterns, callee } = generateAngleBracketPatterns(angleBracket, grammar, langName, identPattern, identToken);
+    callAhead = `(?=\\s*(?:${callStart})|${callee})`;
+    for (const [key, pattern] of Object.entries(patterns)) {
       repository[key] = pattern;
     }
     // Prefix type-assertion (cast) `<Type>expr` — only if the grammar has a
@@ -3205,7 +3222,6 @@ function finishedRules(of: Grammar): TmGrammar {
     }
     // Add disambiguation layers to top patterns (order matters!)
     topPatterns.push({ include: '#generic-call' });
-    topPatterns.push({ include: '#generic-call-eol' });
     topPatterns.push({ include: '#generic-call-multiline' });
     // comparison is added later in the ordering pass
   }
@@ -4661,7 +4677,7 @@ function finishedRules(of: Grammar): TmGrammar {
   const typeWords = [...typeLiterals].filter(isKeywordLiteral).map(escapeRegex);
   const callAtLine = typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${identPattern}\\s*\\()` : '';
   const listEnd = (foreign: string): string => (typeLines ? `|(?=[${foreign}])${callAtLine}${statementAtLine()}` : '');
-  if (repository['generic-type']?.end) repository['generic-type'].end += listEnd(';)\\]}');
+  for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}');
   // … and a `<` after a name, which may begin a list or be a comparison, at least at a statement.
   for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += statementAtLine();
   if (typeLines && hasTypeAnnotations) {
@@ -5925,7 +5941,7 @@ function finishedRules(of: Grammar): TmGrammar {
   const hasCallExpr = facts.callExpression;
   if (hasCallExpr) {
     repository['function-call'] = {
-      match: `(${identPattern})(?=\\s*\\()`,
+      match: `(${identPattern})${callAhead}`,
       captures: {
         '1': { name: `entity.name.function.${langName}` },
       },
@@ -6038,7 +6054,7 @@ function finishedRules(of: Grammar): TmGrammar {
       const dotScope = getScope(scopeOverrides,'.') ?? `punctuation.accessor.${langName}`;
       // Method call on property: obj.method() → entity.name.function
       repository['method-call'] = {
-        match: `${propLookbehind}(\\.)\\s*(${identPattern})(?=\\s*\\()`,
+        match: `${propLookbehind}(\\.)\\s*(${identPattern})${callAhead}`,
         captures: {
           '1': { name: dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}` },
           '2': { name: `entity.name.function.${langName}` },
@@ -6095,7 +6111,7 @@ function finishedRules(of: Grammar): TmGrammar {
       const accScope = (t: string) => { const sc = getScope(scopeOverrides, t) ?? `punctuation.accessor.${langName}`; return sc.includes(langName) ? sc : `${sc}.${langName}`; };
       repository['optional-property-access'] = {
         patterns: otherMembers.flatMap(t => [
-          { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})(?=\\s*\\()`, captures: { '1': { name: accScope(t) }, '2': { name: `entity.name.function.${langName}` } } },
+          { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})${callAhead}`, captures: { '1': { name: accScope(t) }, '2': { name: `entity.name.function.${langName}` } } },
           { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})`, captures: { '1': { name: accScope(t) }, '2': { name: `variable.other.property.${langName}` } } },
         ]),
       };
@@ -6724,7 +6740,7 @@ function finishedRules(of: Grammar): TmGrammar {
             };
           }
         }
-        // generic-type, generic-call, generic-call-eol all reference #type-inner
+        // generic-type and generic-call reference #type-inner
         // via typeInnerRef(), so the injection above is automatically visible.
       }
     }
@@ -6906,7 +6922,6 @@ function finishedRules(of: Grammar): TmGrammar {
     const elementRank = elementTriggerKeys.get(key);
     if (elementRank !== undefined) return elementRank;
     if (key === 'generic-call') return -3;
-    if (key === 'generic-call-eol') return -2;
     if (key === 'generic-call-multiline') return -1;
     // Prefix cast `<Type>expr` — its `<` is expression-start (mutually exclusive
     // with the generic-call ident-lookbehind) but must beat #comparison's flat

@@ -4,12 +4,11 @@
   "chars": 1595141,
   "agree": 98.75,
   "classes": {
-   "type -> name": 2812,
-   "text -> punct": 12,
+   "type -> name": 2833,
    "keyword -> punct": 79,
    "name -> keyword": 24,
    "type -> keyword": 1,
-   "name -> type  (the parser: a type)": 3,
+   "text -> punct": 12,
    "name -> punct": 12,
    "regexp -> punct": 2
   },

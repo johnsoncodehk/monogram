@@ -713,6 +713,33 @@ export function detectAngleBracketAmbiguity(grammar: Grammar): AngleBracketAmbig
 }
 
 
+/** What a type can hold besides words and angle brackets, read from the rule the type arguments list
+ *  (AngleBracketAmbiguity.innerRuleName): the bracket pairs it opens, the punctuation that joins two
+ *  types (`A | B`, `A & B`, `A.B`), the longer literals a `>` belongs to (`=>`) and the quotes of the
+ *  string tokens it begins with. A prefix or postfix mark (`!T`, `T?`) and what a conditional type
+ *  needs after its keyword (`? :`) are left out: before a `>` they are an expression's far more often. */
+export function typeArgumentText(grammar: Grammar, innerRuleName: string): { brackets: [string, string][]; infix: string[]; closing: string[]; quotes: string[] } {
+  const g = armGraph(grammar), root = rootOfRule(g, grammar, innerRuleName);
+  const literals = new Set<string>(), infix = new Set<string>(), quotes = new Set<string>();
+  const zeroWidth = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'adjacent' || e.type === 'not' || e.type === 'notLeftLeaf';
+  const isInner = (e: RuleExpr) => e.type === 'ref' && e.name === innerRuleName;
+  const joins = (p: number): number[] => reachable(g, p, zeroWidth, (e) => e.type === 'literal' && !isKeywordLiteral(e.value));
+  for (let p = 0; p < g.node.length; p++) {
+    const e = g.node[p];
+    if (g.root[p] !== root) continue;
+    if (e.type === 'literal') literals.add(e.value);
+    if (e.type === 'ref') for (const t of grammar.tokens) if (t.name === e.name && (t.string || t.template)) for (const q of tokenPatternStringDelimiters(t)) quotes.add(q[0]);
+  }
+  for (const p of root < 0 ? [] : g.first[root]) {   // (the arguments may be a list of tokens: no rule)
+    const starts = zeroWidth(g.node[p]) ? reachable(g, p, zeroWidth, isInner) : isInner(g.node[p]) ? [p] : [];
+    for (const s of starts) for (const l of joins(s)) if (reachesThrough(g, l, zeroWidth, (e) => !zeroWidth(e))) infix.add((g.node[l] as { value: string }).value);
+  }
+  const brackets = ([['(', ')'], ['[', ']'], ['{', '}']] as [string, string][]).filter(([o, c]) => literals.has(o) && literals.has(c));
+  const opens = new Set([...brackets.flat(), '<', '>']);
+  return { brackets, infix: [...infix].filter(l => !opens.has(l)), closing: [...literals].filter(l => l.length > 1 && l.includes('>')), quotes: [...quotes] };
+}
+
+
 /**
  * Detect an angle-bracket TYPE-ASSERTION (cast) alternative:
  *   '<' <typeRef> '>' <operand>
@@ -1847,6 +1874,17 @@ export function hasCallExpression(grammar: Grammar): boolean {
   return hasWindow(armGraph(grammar), [isRefItem, (e) => firstLiterals(e, byName).has('(')]);
 }
 
+/** What else than `(` makes the name before it a called one: a member access that a `(` may follow
+ *  (`f?.(x)`), and the quote of a template token that may follow an expression (a tagged template). */
+export function callMarks(grammar: Grammar): { access: string[]; quotes: string[] } {
+  const g = armGraph(grammar);
+  const access = highlightFacts(grammar).memberAccessTexts.filter(t => hasWindow(g, [isLit(t), isLit('(')]));
+  const quotes = grammar.tokens.filter(t => t.template && findWindows(g, [isRefItem, (e) => e.type === 'ref' && e.name === t.name])
+    .some(([p]) => g.first[g.root[p]].includes(p) && (g.node[p] as { name: string }).name === grammar.rules[g.ruleIndex[g.root[p]]]?.name))
+    .map(t => t.template!.open);
+  return { access, quotes };
+}
+
 /** `.` / `?.` directly followed by a token reference (a property name). */
 export function propertyAccess(grammar: Grammar): { hasDot: boolean; hasOptionalChain: boolean } {
   const { tokenNames } = highlightFacts(grammar);
@@ -2646,6 +2684,7 @@ const FACTS = {
   contextualPatterns: (g: Grammar) => g.rules.flatMap(rule =>
     findContextualPatterns(g, rule.body, highlightFacts(g).tokenNames, highlightFacts(g).identToken?.name ?? null)),
   callExpression: (g: Grammar) => hasCallExpression(g),
+  callMarks: (g: Grammar) => callMarks(g),
   constructorKeywords: (g: Grammar) => constructorKeywords(g),
   propertyAccess: (g: Grammar) => propertyAccess(g),
   bareArrowParam: (g: Grammar) => hasBareArrowParam(g),

@@ -49,9 +49,11 @@ for (const scope of Object.keys(grammarFiles)) {
 interface Check { line: number; text: string; scope: string; absent?: boolean; }
 interface Case { label: string; scope: string; lines: string[]; checks: Check[]; }
 
-/** Rows that a name is a parameter (`<line> <text>`) or is none (`!<line> <text>`). */
-const params = (scope: string, lines: string[], names: string[]): Case[] => [{ label: `${scope}: parameters of ${JSON.stringify(lines[0])}`, scope, lines,
-  checks: names.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: 'variable.parameter', absent: not === '!' }; }) }];
+/** Rows that a text has a scope (`<line> <text>`) or has it not (`!<line> <text>`). */
+const drawn = (what: string, wanted: string) => (scope: string, lines: string[], texts: string[]): Case[] => [{ label: `${scope}: ${what} of ${JSON.stringify(lines[0])}`, scope, lines,
+  checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
+const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
+const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
   // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
@@ -266,6 +268,20 @@ const cases: Case[] = [
   ...params('source.tsx', ['x = React.memo(', '  ({', '    enabled,', '  }: P) => enabled);'], ['2 enabled']),
   ...params('source.tsx', ['x = (', '  <a b={c}>', '    text, more', '  </a>', ');'], ['!1 c', '!2     text, more']),
 
+  // ── Type arguments of a call: whatever the type rule can hold between `<` and the `>` a `(` or a template follows.
+  // Where the list goes on over lines, the first line decides when it ends at a `<` or in a bracket opened there.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => Object.entries({
+    'const a = z.brand<"s">();': ['brand'], 'const p = new Promise<T | D>((r) => r);': ['Promise', 'T', 'D'], 'x = useState<{ a: string; b: T[] }>(null);': ['useState', 'T'],
+    'x = f<A.B, C[]>(1);': ['f', 'A', 'B', 'C'], 'x = f<typeof a, Map<K, [A, B]>>`x`;': ['', 'K', 'A', 'B'], 'x = g.h<(a: A) => B, C & D>(1);': ['h', 'A', 'B', 'C', 'D'], "x = f<T['a']['b']>({});": ['f', 'T'],
+  }).flatMap(([line, [callee, ...names]]) => [...callee ? callees(scope, [line], [`0 ${callee}`]) : [], ...typeBrackets(scope, [line], ['0 <']), ...names.length ? types(scope, [line], names.map(n => `0 ${n}`)) : []])),
+  ...callees('source.ts', ['y = useState<{', '  a: B;', '}>(null);'], ['0 useState']), ...types('source.ts', ['y = useState<{', '  a: B;', '}>(null);', 'c = d;'], ['1 B', '!3 c', '!3 d']),
+  ...types('source.ts', ['x = f<A.default, B>(1);'], ['0 A', '0 B']), ...types('source.ts', ['w = foo<', '  A,', 'if (b) c = d;'], ['1 A', '!2 b', '!2 c', '!2 d']),
+  ...callees('source.ts', ['o?.m<A>(1);'], ['0 m']), ...callees('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['0 foo']), ...types('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['1 A', '2 B', '2 C', '!3 x']),
+  ...callees('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 foo']), ...types('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 Record', '0 K', '1 B', '!2 x']),
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => [...callees(scope, ['o.next?.(v); f?.(1); exec`a ${b}`; o.raw`c`; o.p?.q; z ? .5 : (1); o?.m?.(v); o?.t`d`;'], ['0 m', '0 t', '0 next', '0 f', '0 exec', '0 raw', '!0 p', '!0 z']), ...callees(scope, ['return `a`;'], ['!0 return'])]),
+  // ... and a comparison stays one: with a space before the `<`, or when no type can stand between the two.
+  ...['if (a < b && c > (d)) {}', 'f(a < b, c > d);', 'x = a<b*c>(d);', 'if (a<b && c>(d)) {}', 'x = a<b || c>(d);', 'if (a<b) { x = (c>(d)); }', 'x = a<f(b) && c>(d);', 'for (i = 0; i<n; i++) { g(i>(n)); }', 'x = i<g(n), j>(k);']
+    .flatMap(line => comparisons('source.ts', [line], ['0 <'])),
   // ── A region that opens never swallows the code after it. A regular expression literal contains no line break (its
   // token says so), so its region opens only where the whole literal stands on the line: `const a = /ab` being typed, or
   // a `</Name>` where elements are no syntax, leaves the next line alone. A `(` the literal leaves open ends with it.
