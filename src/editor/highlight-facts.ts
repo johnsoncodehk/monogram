@@ -2576,6 +2576,25 @@ export function notTypeAhead(grammar: Grammar): string {
   }).join('|');
 }
 
+/** What stands directly before an expression and never before a type, for a word that names a type in the one and
+ *  a value in the other (`return symbol`, `!symbol`): the symbols (none that ends in another), the words, and the
+ *  words whose bracket holds an expression (`if (symbol)`). */
+export function beforeValueOnly(grammar: Grammar): { symbols: string[]; words: string[]; bracketWords: string[] } {
+  const { typeContexts: { sites }, typeBody: body, valueLines: lines } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), g = armGraph(grammar);
+  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name), isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value), text = (p: number) => (g.node[p] as { value: string }).value;
+  const prefix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'prefix').map(o => o.value));
+  // a prefix operator that a type has only after a name (`a!: T`) is no start of one
+  const ofType = new Set([...sites.map(s => s.opener), ...body?.continuers ?? [], ...body?.starts ?? []].filter(l => !(prefix.includes(l!) && body?.unguarded.includes(l!))));
+  const words = new Set(prefix.filter(isKeywordLiteral));
+  g.node.forEach((e, v) => { if (isWord(e) && [...reachable(g, v, zeroWidthItem, isValue)].length) words.add(text(v)); });
+  const symbols = [...lines?.operandDue ?? [], ...prefix.filter(l => !isKeywordLiteral(l))].filter(l => !ofType.has(l) && !/[.>@]$/.test(l));
+  return {
+    symbols: [...new Set(symbols.filter(l => !symbols.some(o => o !== l && l.endsWith(o))))],
+    words: [...words].filter(w => !ofType.has(w)),
+    bracketWords: [...new Set(findWindows(g, [isWord, isLit('('), isValue]).map(([w]) => text(w)))],
+  };
+}
+
 /** What is known of a type's own text: the literals that may follow a COMPLETE type at bracket
  *  depth 0 (after a `@type` reference, or after an item an arm of a type rule may end with: never
  *  the FIRST of a type, which follows only an operator), and of those the ones a left-recursive
@@ -3192,6 +3211,7 @@ const FACTS = {
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
   objectKeys: (g: Grammar) => objectKeys(g),
   notTypeAhead: (g: Grammar) => notTypeAhead(g),
+  beforeValueOnly: (g: Grammar) => beforeValueOnly(g),
   clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */

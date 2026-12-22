@@ -52,6 +52,9 @@
       "include": "#new-expr"
     },
     {
+      "include": "#first-key-below"
+    },
+    {
       "include": "#bracket-at-line-end"
     },
     {
@@ -73,22 +76,16 @@
       "include": "#class-anon-declaration"
     },
     {
-      "include": "#let-destructure"
-    },
-    {
       "include": "#const-binding-list"
     },
     {
       "include": "#const-binding"
     },
     {
+      "include": "#let-destructure"
+    },
+    {
       "include": "#const-destructure"
-    },
-    {
-      "include": "#var-destructure"
-    },
-    {
-      "include": "#using-destructure"
     },
     {
       "include": "#import-export-all-to-binarynumber"
@@ -2014,23 +2011,6 @@
         }
       ]
     },
-    "let-destructure": {
-      "begin": "\\b(let)\\s+(?=[{\\[])",
-      "beginCaptures": {
-        "1": {
-          "name": "storage.type.js.jsx"
-        }
-      },
-      "end": "(?<=[}\\]])",
-      "patterns": [
-        {
-          "include": "#mut-bind-object"
-        },
-        {
-          "include": "#mut-bind-array"
-        }
-      ]
-    },
     "const-binding-list": {
       "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))))",
       "end": "(?=[;)\\]}]|$)",
@@ -2114,6 +2094,23 @@
         }
       }
     },
+    "let-destructure": {
+      "begin": "\\b(let|var|using)\\s+(?=[{\\[])",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.js.jsx"
+        }
+      },
+      "end": "(?<=[}\\]])",
+      "patterns": [
+        {
+          "include": "#mut-bind-object"
+        },
+        {
+          "include": "#mut-bind-array"
+        }
+      ]
+    },
     "const-destructure": {
       "begin": "\\b(const)\\s+(?=[{\\[])",
       "beginCaptures": {
@@ -2128,40 +2125,6 @@
         },
         {
           "include": "#const-bind-array"
-        }
-      ]
-    },
-    "var-destructure": {
-      "begin": "\\b(var)\\s+(?=[{\\[])",
-      "beginCaptures": {
-        "1": {
-          "name": "storage.type.js.jsx"
-        }
-      },
-      "end": "(?<=[}\\]])",
-      "patterns": [
-        {
-          "include": "#mut-bind-object"
-        },
-        {
-          "include": "#mut-bind-array"
-        }
-      ]
-    },
-    "using-destructure": {
-      "begin": "\\b(using)\\s+(?=[{\\[])",
-      "beginCaptures": {
-        "1": {
-          "name": "storage.type.js.jsx"
-        }
-      },
-      "end": "(?<=[}\\]])",
-      "patterns": [
-        {
-          "include": "#mut-bind-object"
-        },
-        {
-          "include": "#mut-bind-array"
         }
       ]
     },
@@ -2247,6 +2210,43 @@
             },
             "5": {
               "name": "variable.other.property.js.jsx"
+            }
+          }
+        }
+      ]
+    },
+    "first-key-below": {
+      "begin": "(?<=[:=(\\[,]|[:=(\\[,]\\s|\\btypeof\\s|\\bvoid\\s|\\bdelete\\s|\\bawait\\s|\\binstanceof\\s|\\bin\\s|\\byield\\s|\\breturn\\s|\\bthrow\\s|\\bof\\s|\\bcase\\s|\\bdefault\\s)\\{(?=\\s*$)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.curly.js.jsx"
+        }
+      },
+      "end": "^(?=\\s*(?!#!|//|/\\*)(?!(?:default)\\s*:)\\S)|(?<=\\S)(?=\\s*(?!#!|//|/\\*)(?!(?:default)\\s*:)\\S)",
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "match": "(?:((?:default))(?=\\s*:\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:default)))\\s*(:)",
+          "captures": {
+            "1": {
+              "name": "meta.object-literal.key.js.jsx entity.name.function.js.jsx"
+            },
+            "2": {
+              "name": "variable.other.readwrite.js.jsx meta.object-literal.key.js.jsx"
+            },
+            "3": {
+              "name": "meta.object-literal.key.js.jsx punctuation.separator.key-value.js.jsx"
             }
           }
         }
@@ -2691,6 +2691,9 @@
         },
         {
           "include": "#new-expr"
+        },
+        {
+          "include": "#first-key-below"
         },
         {
           "include": "#bracket-at-line-end"

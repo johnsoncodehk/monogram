@@ -60,7 +60,7 @@ const cases: Case[] = [
   // `default:` is a key where its line shows one, and a switch's clause everywhere else.
   ...['source.ts', 'source.js'].map((scope): Case => {
     const keys = ['x = { default: 1 };', 'x = { a: 1, default: b };', '  default: b,', "  default: 'medium'", '  default: -1', '  default: { a: 1 }'];
-    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: {', '  default: // a, b,'];
+    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: // a, b,', '  default: {'];   // (that brace last: what stands below it is another matter)
     return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
       checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
   }),
@@ -397,10 +397,15 @@ const cases: Case[] = [
     ...params(scope, ['export default ({', '  a,', '  b = 1,', '}) => c;', 'd.then(document => document.e);'], ['1 a', '2 b', '4 document']),
     // (a declared constant is no member)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '!1 c']) : []),
+    // (the first word below the brace of an object, though a block may follow `default:` on a line of its own)
+    ...keys(scope, ['a = {', '  b: {', '    default: {', '    },', '  }', '};', 'return {', '  // c', '', '  default: {', 'switch (d) {', '  default: {', '  }', '}', 'if (e) {', '  default: {'], ['2 default', '2 :', '9 default', '!11 default', '!15 default']),
     // A name that is given a function is drawn as a function's: a variable, a member, a parameter by its default. One
     // with a look of its own keeps it, and a value in brackets is no function.
     ...drawn('names of functions', 'entity.name.function')(scope, ['a = () => 1;', 'b.c = function () {};', 'class D { e = async f => f; }', 'function g(h = () => 1, i = (j), k) {}', 'module.exports = function () {};', 'l.m = (n) + 1;', 'o = async (', 'p = ({'],
       ['0 a', '1 c', '!1 b', '2 e', '3 h', '!3 i', '!3 k', '!4 exports', '!5 m', '6 o', '7 p']),
+    // A word of a type is a value where what stands before it takes one, and a type in one.
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('words of types', 'support.type.primitive')(scope, ['f(symbol); a.b(any, c); d(e, object);', 'if (number) {}', 'return string;', 'a = !never && unknown;', 'let bigint = a;', 'for (const b in object) {}', 'c = d as string;', 'type A = number', '  | symbol', '  | (any);'],
+      ['!0 symbol', '!0 any', '!0 object', '!1 number', '!2 string', '!3 never', '!3 unknown', '!4 bigint', '!5 object', '6 string', '7 number', '8 symbol', '9 any']) : []),
     // (and by its type: a variable's, a parameter's, a member's)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
       ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),

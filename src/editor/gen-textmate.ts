@@ -6043,6 +6043,7 @@ function finishedRules(of: Grammar): TmGrammar {
     emitBindRegions('const', constantScope);
     emitBindRegions('mut', readwriteScope);
 
+    const destructures: { flavor: string; kw: string; words: string[] }[] = [];
     for (const [lit, scopes] of bindIntroducers) {
       const isConst = scopes.some(s => /(^|\.)const$/.test(s));
       const flavor = isConst ? 'const' : 'mut';
@@ -6087,17 +6088,20 @@ function finishedRules(of: Grammar): TmGrammar {
         topPatterns.push({ include: `#${key}-list` }, { include: `#${key}` });
       }
 
-      // destructuring `KEYWORD {…}` / `KEYWORD […]`
-      const dkey = `${lit}-destructure`;
-      if (!repository[dkey]) {
-        repository[dkey] = {
-          begin: `\\b(${escapeRegex(lit)})\\s+(?=[{\\[])`,
-          beginCaptures: { '1': { name: kw } },
-          end: hasTypeAnnotations ? `(?<=[}\\]])(?!\\s*:)|${typeEnd}` : '(?<=[}\\]])',
-          patterns: [...hasTypeAnnotations ? [{ include: '#bind-type-annotation' }] : [], { include: `#${flavor}-bind-object` }, { include: `#${flavor}-bind-array` }],
-        };
-        topPatterns.push({ include: `#${dkey}` });
-      }
+      // (a rule more in the top list is one more to look for at every place: the words that bind alike share one)
+      const like = destructures.find(d => d.flavor === flavor && d.kw === kw);
+      if (like) like.words.push(lit); else destructures.push({ flavor, kw, words: [lit] });
+    }
+    // destructuring `KEYWORD {…}` / `KEYWORD […]`
+    for (const { flavor, kw, words } of destructures) {
+      const dkey = `${words[0]}-destructure`;
+      repository[dkey] = {
+        begin: `\\b(${words.map(escapeRegex).join('|')})\\s+(?=[{\\[])`,
+        beginCaptures: { '1': { name: kw } },
+        end: hasTypeAnnotations ? `(?<=[}\\]])(?!\\s*:)|${typeEnd}` : '(?<=[}\\]])',
+        patterns: [...hasTypeAnnotations ? [{ include: '#bind-type-annotation' }] : [], { include: `#${flavor}-bind-object` }, { include: `#${flavor}-bind-array` }],
+      };
+      topPatterns.push({ include: `#${dkey}` });
     }
   }
 
@@ -6288,6 +6292,7 @@ function finishedRules(of: Grammar): TmGrammar {
   // the conditional's region (below), a clause's word (`default:`) by its own rule (clauseKeys), and a label
   // by a statement's word after its `:`. It is a match: whatever the line goes on to, nothing stays open.
   const keyScope = `meta.object-literal.key.${langName}`;
+  const functionKey = { name: `${keyScope} entity.name.function.${langName}` };
   const plainKey = { name: `variable.other.readwrite.${langName} ${keyScope}` }, keyColon = { name: `${keyScope} punctuation.separator.key-value.${langName}` };
   const keyBefore = keys?.before.map(escapeForCharClass).join('');
   const keyStart = `(?<=^|^\\s|\\s\\s|[${keyBefore}]|[${keyBefore}]\\s)`, keyName = `(?![0-9])${wholeName}`;
@@ -6328,7 +6333,7 @@ function finishedRules(of: Grammar): TmGrammar {
       match: `${listed}${key}${member}`,
       captures: {
         ...listed ? { '1': plainKey, '2': { patterns: keyTokenRules(true) }, '3': { name: `punctuation.separator.key-value.${langName}` } } : {},
-        [k + 1]: { name: `${keyScope} entity.name.function.${langName}` },
+        [k + 1]: functionKey,
         [k + 2]: plainKey,
         [k + 3]: { name: keyScope, patterns: keyTokenRules(true) }, [k + 4]: { name: keyScope, patterns: keyTokenRules(false) },
         ...Object.fromEntries(keys.computed.flatMap(({ open, close }, i) => [
@@ -6480,6 +6485,23 @@ function finishedRules(of: Grammar): TmGrammar {
         match: `(${boundedKeyword(w)}(?=\\s*${clause!.colon})(?:(?<=${after(clause!.inList)})${clause!.inBody.length ? `(?<!${after(clause!.inBody)})` : ''}|(?<!\\S${word})${clause!.ahead}))\\s*(${clause!.colon})`,
         captures: { '1': plainKey, '2': keyColon },
       });
+    }
+    // … and a key too as the first word below a brace that ends its line and opens an object, whatever its own
+    // line shows (`a: {`, then `default: {`). From that brace to the next line's first token. (A region that counts
+    // its braces keeps this one to itself, and the word below it goes by its own line as before.)
+    if (clause) {
+      const { words } = facts.beforeValueOnly, opener = `[${escapeForCharClass(':=([,')}]`, opens = [opener, `${opener}\\s`, ...words.map(w => `\\b${escapeRegex(w)}\\s`)];
+      const word = `(?:${clause.words.map(escapeRegex).join('|')})`, colon = `\\s*${clause.colon}`;
+      // (it ends at the start of that line, so that a rule for what begins a line still finds it there)
+      const first = `(?=\\s*${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}(?!${word}${colon})\\S)`;
+      repository['first-key-below'] = {
+        begin: `(?<=${opens.join('|')})\\{(?=\\s*$)`, beginCaptures: { '0': { name: `${getScope(scopeOverrides, '{') ?? 'punctuation.bracket.curly'}.${langName}` } }, end: `^${first}|(?<=\\S)${first}`,
+        patterns: [
+          ...commentIncludeKeys.map(k => ({ include: `#${k}` })),
+          { match: `(?:(${word})(?=${colon}\\s*(?:${functionValueAhead ?? '(?!)'}))|(${word}))\\s*(${clause.colon})`, captures: { '1': functionKey, '2': plainKey, '3': keyColon } },
+        ],
+      };
+      topPatterns.push({ include: '#first-key-below' });
     }
     // `declare global {`: a name there, a variable everywhere else.
     for (const { keyword, word } of facts.placedWords.blockNames)
@@ -6954,10 +6976,19 @@ function finishedRules(of: Grammar): TmGrammar {
           };
           // A `support.type` word that no rule holds (`string`, `any`) is an identifier to the grammar: a type's
           // name in a type, any name elsewhere (`string.length`, `{ any: 1 }`). The type contexts include the
-          // group; outside them such a word is a type only where a type may end after it (notTypeAhead).
+          // group; outside them such a word is a type only where a type may end after it (notTypeAhead), and none
+          // where what stands before it takes a value: `return w`, `!w`, `if (w)`, `f(w`, `, w)`, `let w`.
           const names = hasTypeAnnotations && scope.startsWith('support.type.') ? flat.filter(k => !allLiterals.has(k)) : [];
           const rest = flat.filter(k => !names.includes(k)), outside = names.length ? `${key}-elsewhere` : key;
-          if (names.length) repository[outside] = { ...repository[key], match: `(?:${[...rest.length ? [keywordAlternation(rest)] : [], `${keywordAlternation(names)}(?!\\s*(?:${facts.notTypeAhead}))`].join('|')})${valueAbstain}` };
+          if (names.length) {
+            const { symbols, words, bracketWords } = facts.beforeValueOnly;
+            // (a look-behind of alternatives of one length each: the form TextMate 2 reads)
+            const byEnd = new Map<string, string>();
+            for (const o of symbols) byEnd.set(o.slice(1), (byEnd.get(o.slice(1)) ?? '') + o[0]);
+            const value = [...[...byEnd].map(([end, first]) => `[${escapeForCharClass(first)}]${escapeRegex(end)}`).flatMap(o => [o, `${o}\\s`]), ...[...words, ...facts.varDeclarationKeywords].map(w => `\\b${escapeRegex(w)}\\s`), `[${nameChars}\\])]\\(`, '[^=]>\\(', ...bracketWords.map(w => `\\b${escapeRegex(w)}\\s\\(`)];
+            const notValue = `\\b(?=(?:${names.map(escapeRegex).join('|')})\\b)(?<!${value.join('|')})(?!(?<=,|,\\s)[${nameChars}]++\\s*\\))`;
+            repository[outside] = { ...repository[key], match: `(?:${[...rest.length ? [keywordAlternation(rest)] : [], `${notValue}${keywordAlternation(names)}(?!\\s*(?:${facts.notTypeAhead}))`].join('|')})${valueAbstain}` };
+          }
           if (scope.startsWith('constant.language') && constantAbstains(scope, kws)) {
             if (!constants.length) topPatterns.push({ include: '#constant-words' });
             constants.push({ scope, words: flat });
@@ -7471,7 +7502,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // (a word that a `=>` follows is that function's parameter, whatever scope it has elsewhere)
     if (key === 'arrow-parameter') return 1.86;
     if (key.endsWith('-expression') && key !== 'ternary-expression' && !key.startsWith('scope-')) return 1.9;
-    if (key === 'arrow-function-params' || key === 'bracket-at-line-end') return 1.95;
+    if (key === 'arrow-function-params' || key === 'bracket-at-line-end' || key === 'first-key-below') return 1.95;
     // The deferred-`(` generic-arrow param list ranks with #arrow-function-params so it
     // beats the bare bracket/punctuation rules that would otherwise claim the `(`.
     if (key === 'arrow-function-params-generic') return 1.95;
