@@ -11,7 +11,7 @@
 > kind, an enum per union of kinds, closed string enums, lists, records; any site with no typed
 > form is a `ShapeTypeError` listing every one; [`src/targets/rust-shape.ts`](../src/targets/rust-shape.ts) prints
 > them: one arena per kind, `Id<Kind>`, `parse_shape(src)` -> `Ast` with `root()` and
-> `to_json()`), for a shape with no inherited attribute yet (the typed target refuses variants).
+> `to_json()`), for a shape with no inherited attribute (the typed target refuses variants; tsc's shape has none).
 > Gate `shape-typed-rust`: the typed AST's JSON ≡ the evaluator. The first generation (a
 > positional spec taken by `emitTs` / `emitRust` with `{ shape }`) is deleted; git history has it.
 
@@ -168,11 +168,12 @@ The loader classifies every equation (`Shape.rightDependent`):
 | spec | right-dependent equations |
 |---|---|
 | ESTree | `Expr.binaryOp.left` → `pattern`, read from the operator leaf `op` (`=`) |
-| tsc | none (the gate `shape2-eval` asserts it); its inherited equations are `chainTop` and `heritageElement`, constants, and `modifiers`, node-valued (below) |
+| tsc | it has no inherited attribute: a parent restates the child it was given (below) |
 
 A **node-valued** inherited attribute (`type: 'nodes'`, `NodesAttr` in `src/shape/shape2-schema.ts`) is
 the one attribute type that is not a scalar: an immutable list of nodes, default the empty list.
-- **What it is for.** tsc puts the `export` / `declare` words and the outer decorators on the
+- **What it is for** (tsc's shape did this until it could restate a child, below; no shape of this repository uses it
+  now). tsc puts the `export` / `declare` words and the outer decorators on the
   INNER declaration node (`export declare function f(): void;` is one FunctionDeclaration whose
   modifiers are [ExportKeyword, DeclareKeyword]; `@d export class C {}` is one ClassDeclaration at
   0 whose modifiers are [Decorator, ExportKeyword]), while in the grammar those words sit in the
@@ -195,6 +196,25 @@ the one attribute type that is not a scalar: an immutable list of nodes, default
   marks every receiver (and every arm that hands the list on) context-dependent, so it is reused
   only where its inherited list is unchanged.
 
+### A parent restates the child it was given: `onKind`, `field`, `with_`
+
+Where a node depends on what stands AROUND it, the parent can also change the finished child instead of telling
+the child beforehand. Nothing is handed down, so every target builds it, in one pass:
+
+- `onKind(child, { Kind: term, ... }, else?)`: the term of the kind the child's node has. The heritage element
+  `Base` becomes an ExpressionWithTypeArguments, and `Base<T>`, which is one already, stays.
+- `field(child, f)`: that field of the child's node, under an `onKind` that says which kind it is.
+- `with_(child, { f: term, ... }, span?)`: the child's node with those fields (and that span) replaced. The Rust AST
+  changes the node in place, so the child is used by this term alone. Every term that builds a node of that
+  kind writes these fields, `absent` when it has nothing for them: a node never gains a field.
+
+`export declare function f(): void;` is so one FunctionDeclaration: the arm of `export` takes the declaration it
+wraps and gives it `modifiers` and the start of `export`. The right-nested `A | (B | C)` of the grammar is flattened by
+the parent, which reads `field('right', 'types')` when the right side is a UnionType.
+
+A template with holes is built the same way in every target: its head, then each hole's expression with the text
+after it (the `substitution` case of the template's `branch`), as an arm of its own.
+
 ESTree's `pattern` is the cover grammar. A literal on the left of `=`, or in a `for … in / of`
 head's left (a constant equation, so L-attributed), is an assignment pattern there:
 ArrayPattern / ObjectPattern / RestElement / AssignmentPattern. tsc keeps the literal as it is.
@@ -213,7 +233,7 @@ The left operand of a led is built before the led is seen, so an inherited attri
 its LEFT is not known when the left is built. The plan (`src/shape/shape-plan.ts`) derives one of two
 treatments from the spec; neither is a term the author writes:
 
-- **A reader-applied top** (`topForm`; ESTree `chainTop`, tsc `heritageElement`'s form). An
+- **A reader-applied top** (`topForm`; ESTree `chainTop`). An
   inherited attribute read only in a term's outermost layer `iff(c, W[X], X)`, with X not reading
   it and c, W reading only it, the arm's own synthesized attributes and X: the construct builds X
   (and keeps c under the attribute = true, one bit per slot); each reader of the slot applies the
@@ -241,23 +261,19 @@ treatments from the spec; neither is a term the author writes:
   static block share the grammar's one Block rule, and each parent builds the node it needs
   (StaticBlock holds the statements itself and spans from `static`).
 - **tsc.** A heritage element is an ExpressionWithTypeArguments around its top ClassHeritage node.
-  The inherited `heritageElement` (bool) says "top". The class arms hand it to their `base`
-  children as a constant, so it is L-attributed. The element's own `left` children take the
-  default. A method named `constructor` (the identifier, or a string with that value) is tsc's
+  The class arms put it around their `base` child unless that is one already (`onKind`). A method named `constructor` (the identifier, or a string with that value) is tsc's
   Constructor: synthesized `constructorName` on MemberName. A modifier word is its keyword token
   (`match` on the word's text), and `modifiers` is absent when it would be empty.
-- **Types.** A TypeReference's name is an EntityName: the inherited `entity` marks a Type that is the left
-  of a `.` / `<`, which then hands its bare name up, and the parent builds the TypeReference (over a
-  `typeof`, the TypeQuery with its type arguments). A union / intersection is right-nested in the grammar
-  and flat in tsc: `unionRest` / `intersectionRest` mark the right operand of one, which then hands its
-  members up as a LIST.
-- **Not in the subset (tsc): 25 of 248 arms** (223 are mapped). Each lacks a term the calculus has not:
-  an UNNAMED literal token the tsc node needs (`declare`, `const enum`, `asserts`, the `?` of a member,
-  the `?` / `...` of a tuple element, the `+` / `-` of a mapped type), a right-nested chain built from a
-  flat repetition (`namespace A.B {}`, `import("m").A.B`), a position inside a token (`@name`), and
-  `switch` (SwitchCase). A unit that reaches one is outside the subset, never wrong. Where the CST's
-  structure differs from tsc's (type-operator precedence, a call with type arguments in a heritage
-  clause) the oracle reports the statement as different.
+- **Types.** A TypeReference's name is an EntityName: `A.B<T>` is built from the TypeReference `A`, whose name the
+  parent reads (`field`; over a `typeof`, the TypeQuery with its type arguments). A union / intersection is
+  right-nested in the grammar and flat in tsc: the parent takes over the members of its right operand.
+- **Not in the subset (tsc).** A text that holds one of these has no AST, and the parser says which it is; never a wrong node:
+  - a dotted namespace name, `namespace A.B {}`: tsc nests the modules to the right, `fold` nests to the left;
+  - an optional chain in a decorator (`@a?.b`), a decorator on an object's member, a JSDoc function type (`function(x): T`),
+    `implements` of a class expression after `new` or `extends`.
+
+  [`test/shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) lists each with the number of places, and how much of
+  each input is built and equal to tsc.
 
 ### Modules
 
@@ -300,5 +316,6 @@ treatments from the spec; neither is a term the author writes:
 | [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (shape vs reference parser) | The ESTree shape against acorn on node_modules, and the tsc shape against tsc on 20 conformance folders (`TSC_FOLDERS`, single-file cases), recorded per folder in `test/shape2-oracle-record.json`: top-level statements 28,975 identical of 29,028 compared of 34,353; whole files 2,425 identical of 2,437 compared of 3,928. It fails on a regression against the record, never on a difference. |
 | [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (built boards) | The TypeScript shape-building parser ≡ the evaluator, per expression statement, top-level statement and file, on node_modules (ESTree) and conformance/expressions (tsc). What the tsc board does NOT reach: every class / function declaration and import (the `modifiers` nodes attribute is not built yet, so they are outside what the plans build), and templates; the witnesses the corpus misses are in [`test/fixtures/shape-built-witnesses.ts`](../test/fixtures/shape-built-witnesses.ts) (a class expression's heritage clause). |
 | [`test/shape-typed-rust.ts`](../test/shape-typed-rust.ts) | The typed Rust AST ≡ the evaluator: namedcalc, string and number attributes read across operators, a losing candidate, and the tsc expression shape's synthesized subset (every inherited attribute at its default: [`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) on conformance/expressions files (whole files: most hold a type annotation, which the shape does not map, so they compare as missing on both sides). |
+| [`test/shape-typed-tsc.ts`](../test/shape-typed-tsc.ts) | The typed AST of TypeScript ≡ `tsc`'s tree (kinds, positions, fields, the order of the children) on `checker.ts`, `parser.ts`, `gen-tm.ts`, `typescript.ts` and the whole conformance corpus, the parts of a file with several each on its own; and what has no typed AST is exactly the list [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) (`--write` records it) |
 
 It runs under `npm run check` (see [`docs/TESTING.md`](TESTING.md)).

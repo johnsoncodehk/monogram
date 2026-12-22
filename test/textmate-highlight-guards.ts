@@ -70,6 +70,9 @@ const cases: Case[] = [
     ...params(scope, ['class A {', '  a = b(this, c);', '  d = e', '    .f(g)', '  h(i) { }', '  j =', '    k(l)', '  m(n) { }', '}'], ['!1 this', '!1 c', '!3 g', '4 i', '!6 l', '7 n']),
   ]),
   ...params('source.ts', ['class A {', '  a = b((', '    c: D,', '  ): E => {', '    return f(g);', '  });', '  h: I = (', '    j: K,', '  ) => {}', '  l(m: N) { }', '}'], ['2 c', '!4 g', '7 j', '9 m']),
+  ...types('source.ts', ['class A {', '  b =', '    (', '      c: D,', '    ): E => {', '      f(g);', '    }', '  h: I', '}'], ['3 D', '4 E', '!5 g', '7 I']),
+  // A comment that ends in the character of an operator does not take the next member into the field's value.
+  ...params('source.ts', ['class A {', '  a = 0', '', '  // Allocated lazily.', '  b(c: D) { }', '  e = 1 // f =', '  g(h: I) { }', '  j = // k.', '    l(m)', '  n(o) { }', '}'], ['4 c', '6 h', '!8 m', '9 o']),
   // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
   ...['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'].flatMap((scope): Case[] => [
     { label: `${scope}: \`functionName\` is one name`, scope, lines: ['const x = [functionName, functions.length];'],

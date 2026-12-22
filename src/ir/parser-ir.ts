@@ -130,7 +130,7 @@ export type Step = StepOp & {
 };
 type StepOp =
   | { t: 'lit'; value: string; ttype: '$keyword' | '$punct'; accSep?: true }   // match a literal by text; accSep: a container's ',' after which no `last` child may stand (assign-targets.ts)
-  | { t: 'tok'; name: string; hole?: string; lv?: true }        // lv: a counted call site of the nesting limit (DepthPlan: the hole calls, one level for the template); match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
+  | { t: 'tok'; name: string; hole?: string; tpl?: number; lv?: true }        // lv: a counted call site of the nesting limit (DepthPlan: the hole calls, one level for the template); match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
   | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: number; lv?: true }    // lv: a counted call site of the nesting limit (DepthPlan); call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
   | { t: 'ruleBp'; name: string; bp: number; acc?: number; dfix?: string; lv?: true } // lv: as rule's; call a Pratt rule at a given binding power (chain-rhs led trailing operand)
   | { t: 'star'; step: Step; guard?: number; clean?: true; leaves?: true; share?: number }                   // repeat inner 0+
@@ -2895,7 +2895,7 @@ export type StepLowering = {
   lit(lid: number): string;
   comp(lid: number): string;                     // a composed '>' literal (gtCompLit)
   tok(kid: number): string;
-  template(hole: string): string;                // an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
+  template(hole: string, tpl?: number): string;                // an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
   // The nesting limit (DepthPlan): `call` (a boolean expression, a counted call site) as one level:
   // the level entered before it (past the limit: false, the call not made) and left after it.
   level(call: string): string;
@@ -3013,7 +3013,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'tok': {
       const t = L.tok(kidOf(L.ids, s.name));
       if (s.hole === undefined) return t;
-      const c = L.template(s.hole);
+      const c = L.template(s.hole, s.tpl);
       return `(${t.includes(' && ') ? `(${t})` : t} || ${s.lv ? L.level(c) : c})`;
     }
     case 'rule': case 'ruleBp': {

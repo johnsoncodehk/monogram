@@ -597,20 +597,20 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     head.sigils.map(x => `(?:(${escapeRegex(x.text)})\\s*)?`).join('') +
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
-  // Re-tokenize the dotted-member capture (#627): each qualifier segment before a
-  // `.` is an object reference, each `.` an accessor, the trailing segment the
-  // referenced name (scoped as the last name alternative: a component in JSX).
+  // The dotted-member capture is one name, scoped as the last name alternative (a component in JSX);
+  // inside it a name before a `.` is an object reference too and the `.` an accessor (#627). The
+  // object repeats the name's scope: it is drawn as the part of the name it is.
+  const memberName = nameAlts[nameAlts.length - 1].scope;
   const memberPatterns: TmPattern[] = [
-    { match: `${identRegex}(?=\\s*${memberRe})`, name: tagObject },
+    { match: `${identRegex}(?=\\s*${memberRe})`, name: `${tagObject} ${memberName}` },
     { match: memberRe, name: tagAccessor },
-    { match: identRegex, name: nameAlts[nameAlts.length - 1].scope },
   ];
   const nameCaptures = (base: number): Record<string, TmCapture> => {
     const caps: Record<string, TmCapture> = {};
     let i = base;
     for (const x of head.sigils) caps[String(i++)] = { name: `${x.scope ?? ctxTagScope ?? 'entity.name.tag'}.${langName}` };
     if (tagPrefix) { caps[String(i++)] = { name: `${ctxTagScope ?? 'entity.name.tag'}.${tagPrefix.prefix}.${langName}` }; caps[String(i++)] = { name: `${tagPrefix.scope}.${langName}` }; }
-    if (hasMember) caps[String(i++)] = { patterns: memberPatterns };
+    if (hasMember) caps[String(i++)] = { name: memberName, patterns: memberPatterns };
     for (const a of nameAlts) caps[String(i++)] = { name: a.scope };
     return caps;
   };
@@ -5773,17 +5773,15 @@ function finishedRules(of: Grammar): TmGrammar {
   // begins with nothing an expression goes on with. An operator at the end of a line takes the next one in.
   const valueLines = facts.valueLines;
   if (repository['method-signature'] && repository['code-block'] && valueLines) {
-    // an operator that ends like a shorter one (`&&` like `&`) is read by that one's character
-    const single = valueLines.operandDue.filter(l => l.length === 1), longer = valueLines.operandDue.filter(l => l.length > 1 && !single.includes(l[l.length - 1]));
-    const due = [`[${single.map(escapeForCharClass).join('')}]`, ...longer.map(escapeRegex)];
-    const postfix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'postfix').map(o => escapeRegex(o.value)));
     const comment = commentAhead.join('|');
     repository['member-initializer'] = {
       begin: '(?<![=!<>+\\-*/%&|^~])(=)(?![=>])',
       beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
       end: `(?=[;,}])|${lineEnds(valueLines.continuers)}`,
       patterns: [
-        { begin: `(?<=${due.join('|')})${postfix.length ? `(?<!${postfix.join('|')})` : ''}(?=\\s*(?:$|${comment}))`, end: `(?!${comment})(?=\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })) },
+        // Read with its operator, never by looking back at one: a comment may end in the same character.
+        { begin: `(?:\\G|(${valueLines.operandDue.map(escapeRegex).join('|')}))(?=\\s*(?:$|${comment}))`, beginCaptures: { '1': { patterns: [{ include: '$self' }] } },
+          end: `(?!${comment})(?=\\S)`, patterns: [...facts.commentRepoKeys.map(k => ({ include: `#${k}` })), ...arrowParamIncludes] },   // parameters may be told by the start of their line
         { include: '#code-block' }, ...nestedBracketsInValue(), { include: '$self' },
       ],
     };

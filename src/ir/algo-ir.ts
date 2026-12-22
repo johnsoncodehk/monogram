@@ -113,9 +113,15 @@ export type Expr =
   | { k: 'vConst'; v: string | number | boolean | null }
   | { k: 'vAbsent' }
   | { k: 'vText'; e: Expr }
-  // `kinds`: every constant kind `kind` can be (src/shape/shape-types.ts kindsOf), for a typed printer.
+  // `kinds`: every constant kind `kind` can be (src/shape/shape2-schema.ts kindsOf), for a typed printer.
   | { k: 'mkNode'; kind: Expr; kinds: string[]; fields: { name: string; e: Expr }[]; start: Expr; end: Expr }
   | { k: 'mkRecord'; fields: { name: string; e: Expr }[] }
+  // A node looked into (`e` a variable that holds one): whether it is of `kind`; its field `f` (absent when it has none);
+  // the node itself with other `fields` and another span, taken over (nothing else reads it). `kinds`: those that can
+  // be there and have what is read; any other makes the value missing (`where`).
+  | { k: 'vIsKind'; e: Expr; kind: string }
+  | { k: 'vField'; e: Expr; f: string; kinds: string[]; where: string }
+  | { k: 'vWith'; e: Expr; fields: { name: string; e: Expr }[]; start: Expr; end: Expr; kinds: string[]; where: string }
   | { k: 'vList'; e: Expr }
   // A value list under construction (its items pushed by vPush, read once by vList). Lists of one
   // plan nest last-in first-out: each is opened, filled and closed (vList) inside the one plan step
@@ -436,6 +442,9 @@ export interface ShapeLowering {
   vText(cx: Cx, s: R): R;
   mkNode(cx: Cx, kind: R, fields: [string, R][], start: R, end: R, kinds: string[]): R;
   mkRecord(cx: Cx, fields: [string, R][]): R;
+  vIsKind(cx: Cx, e: R, kind: string): Printed;
+  vField(cx: Cx, e: R, f: string, kinds: string[], where: string): R;
+  vWith(cx: Cx, e: R, fields: [string, R][], start: R, end: R, kinds: string[], where: string): R;
   vList(cx: Cx, l: R): R;
   vNewList(cx: Cx): R;
   vPush(cx: Cx, l: string, r: R): Lines;
@@ -738,6 +747,13 @@ class Printer implements Cx {
         return this.shapeL().mkNode(this, kind, e.fields.map((f) => [f.name, this.valR(f.e)]), start, end, e.kinds);
       }
       case 'mkRecord': return this.shapeL().mkRecord(this, e.fields.map((f) => [f.name, this.valR(f.e)]));
+      case 'vIsKind': return { ...this.shapeL().vIsKind(this, this.valR(e.e), e.kind), ty: 'bool', nat: 'bool' };
+      case 'vField': return this.shapeL().vField(this, this.valR(e.e), e.f, e.kinds, e.where);
+      case 'vWith': {
+        const start = this.expr(e.start), end = this.expr(e.end);
+        if (!isNum(start.ty) || !isNum(end.ty)) throw new Error('algo-ir: vWith span of a non-number');
+        return this.shapeL().vWith(this, this.valR(e.e), e.fields.map((f) => [f.name, this.valR(f.e)]), start, end, e.kinds, e.where);
+      }
       case 'vList': {
         const l = this.expr(e.e);
         if (!isValList(l.ty)) throw new Error('algo-ir: vList of a non-value list');

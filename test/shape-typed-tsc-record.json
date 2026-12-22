@@ -1,0 +1,57 @@
+{
+ "checker.ts": {
+  "share": "3151236 of 3151236 characters of statements equal to tsc; of 1 files 1 built whole, 1 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {
+   "Type.led_dot: match has no case": 1
+  }
+ },
+ "parser.ts": {
+  "share": "536152 of 536152 characters of statements equal to tsc; of 1 files 1 built whole, 1 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {}
+ },
+ "gen-tm.ts": {
+  "share": "448230 of 448230 characters of statements equal to tsc; of 1 files 1 built whole, 1 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {}
+ },
+ "typescript.ts": {
+  "share": "62207 of 62207 characters of statements equal to tsc; of 1 files 1 built whole, 1 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {}
+ },
+ "conformance": {
+  "share": "2344443 of 2347101 characters of statements equal to tsc; of 6125 files 6093 built whole, 6084 of them equal to tsc",
+  "notCompared": {
+   "not TypeScript": 1099,
+   "tsc reports a parse error": 506,
+   "elements (.tsx, .jsx)": 301,
+   "the grammar rejects it": 50,
+   "tsc throws": 1
+  },
+  "differences": {
+   "kind VariableDeclarationList": 4,
+   "kind nothing": 3,
+   "list-length ModuleBlock": 2,
+   "kind ArrowFunction": 1,
+   "kind BarBarToken": 1,
+   "kind BinaryExpression": 1,
+   "kind Identifier": 1,
+   "span ArrowFunction": 1,
+   "span ColonToken": 1
+  },
+  "gaps": {
+   "Decl.namespace: match has no case \"a dotted name (namespace A.B {})\"": 34,
+   "DecoratorExpr.decorator: alt2.optChain": 8,
+   "Type.function_": 6,
+   "Decl.declared: field(stmt, modifiers)": 2,
+   "Expr.led_optChain: alt.template": 2,
+   "Prop.member: word.seq": 2
+  }
+ }
+}

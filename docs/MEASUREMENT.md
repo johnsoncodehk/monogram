@@ -323,9 +323,13 @@ section. monogram ÷ oxc (below 1: monogram takes less time); a cell is the lowe
 - Machines: once: EPYC 9V45, EPYC 9V74, Intel Xeon 6973P-C, Intel Xeon Platinum 8573C; fresh: EPYC 7763 x2, Intel Xeon 6973P-C,
   Intel Xeon 6975P-C; reuse: EPYC 9V74 x2, Intel Xeon Platinum 8573C x2.
 - Against `0cad5f31` in the same jobs the CST build takes 0.92 to 1.04 of the time, the typed build 0.92 to 1.04 except on `checker.ts` in
-  fresh mode: 0.67 to 0.74, at 11% fewer instructions. The rest of that step is not explained by the counts. Until it is, do not
-  read it as a property of the parser: a list that no longer crosses a size at which the allocator behaves differently would look the same,
-  and another file could lose it.
+  fresh mode: 0.67 to 0.74, at 11% fewer instructions. The rest of that step is
+  the allocator's, not the parser's (lane job 51072035590, page faults and `brk` calls): after a parse glibc gives the free top of the heap
+  back to the system when it is larger than twice the largest mapped block freed so far. On `checker.ts` that block is the token buffer, 4,892 KB, so the limit is
+  9,784 KB. `0cad5f31` gave back 9,896 KB after every parse and touched them again (2,828 page faults a parse); one list less at the end of
+  the heap brings today's parser just under the limit (149 faults). It is luck of this length: with the same text cut to 40 lengths, both parsers
+  give the memory back at 39. The two states are 4.2 to 4.8 and 6.3 to 8.4 ns per byte. Every figure in a `fresh` column of this file, monogram's and
+  oxc's, can stand on either side of such a limit; `reuse` figures cannot.
 
 Instructions per parse (`measure-profile` full scope, run 51070651473), monogram ÷ oxc:
 
@@ -460,9 +464,14 @@ agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenth
 - both decode names and strings, and keep spans; neither keeps the other tokens or the comments' text (oxc
   also lists the comments' spans).
 
-What it does not speak for: the rest of each file (union types, `switch`, templates with holes, call signatures, …:
-the shape has no term for them yet, or the typed target cannot build it), type declarations (`typescript.d.ts` is covered at 15%
-and is not measured), elements. Times are in the section above.
+The table was measured before `land/shape-tsc-cover`, on the part of each file the shape covered then; up to 3% of each part was built
+wrong (`Map` in `Map<K, V>` was a type reference around a name, a declaration after `export` had no `export` among its modifiers).
+Since that landing the shape covers all four files whole, and "covered" means built and equal to `tsc`'s node in kind, position, fields and
+order (gate `shape-typed-tsc`; per input in [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json)). `shape-inputs.ts` now
+gives the profile and the benchmark the whole file where all of it is covered, so the next run is the first on whole files.
+On the old parts the typed build of that landing executes between 0.5% fewer and 0.2% more instructions than the one before (run 51084928122).
+
+What it does not speak for: type declarations (`typescript.d.ts` is not measured) and elements. Times are in the section above.
 
 ### monogram `73afbea1` (2026-12-22)
 
