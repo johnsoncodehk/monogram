@@ -145,7 +145,7 @@
       "include": "#bigint-to-number"
     },
     {
-      "match": "(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(import)\\b)|(\\b(in|for|while|do|break|continue)\\b)|(\\b(of)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$|\\s*[({\\[\"`/\\-]))|(\\b(export)\\b)|(\\b(default|switch|case)\\b)|(\\b(yield|await|return)\\b)|(\\b(if|else)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(debugger|with)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(readonly|declare|async)\\b)|(\\b(abstract|public|private|protected|override|accessor|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(extends|implements)\\b)|(\\b(unique|out|target|meta|source)\\b)|(\\b(function|constructor)\\b)|(\\b(get|set)\\b)|(\\b(const|let|var|using)\\b)|(\\b(class)\\b)|(\\b(interface)\\b(?!\\s*(?:\\.|\\?\\.)))|(\\b(type)\\b(?!\\s*(?:\\.|\\?\\.)))|(\\b(enum)\\b)|(\\b(module|namespace)\\b(?!\\s*(?:\\.|\\?\\.)))",
+      "match": "(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(import)\\b)|(\\b(in|for|while|do|break|continue)\\b)|(\\b(of)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$|\\s*[({\\[\"`/\\-]))|(\\b(export)\\b)|(\\b(default|switch|case)\\b)|(\\b(yield|await|return)\\b)|(\\b(if|else)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(debugger|with)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(readonly|declare|async)\\b)|(\\b(abstract|public|private|protected|override|accessor|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(extends|implements)\\b)|(\\b(function|constructor)\\b)|(\\b(get|set)\\b)|(\\b(const|let|var|using)\\b)|(\\b(out|target|meta|source)\\b)|(\\b(class)\\b)|(\\b(interface)\\b(?!\\s*(?:\\.|\\?\\.)))|(\\b(type)\\b(?!\\s*(?:\\.|\\?\\.)))|(\\b(enum)\\b)|(\\b(module|namespace)\\b(?!\\s*(?:\\.|\\?\\.)))",
       "captures": {
         "1": {
           "name": "keyword.operator.expression.ts"
@@ -166,46 +166,46 @@
           "name": "keyword.operator.expression.ts"
         },
         "13": {
-          "name": "keyword.control.import.ts"
+          "name": "keyword.operator.expression.ts"
         },
         "15": {
-          "name": "keyword.control.loop.ts"
+          "name": "keyword.control.import.ts"
         },
         "17": {
           "name": "keyword.control.loop.ts"
         },
         "19": {
-          "name": "keyword.control.export.ts"
+          "name": "keyword.control.loop.ts"
         },
         "21": {
-          "name": "keyword.control.switch.ts"
+          "name": "keyword.control.export.ts"
         },
         "23": {
-          "name": "keyword.control.flow.ts"
+          "name": "keyword.control.switch.ts"
         },
         "25": {
-          "name": "keyword.control.conditional.ts"
+          "name": "keyword.control.flow.ts"
         },
         "27": {
-          "name": "keyword.control.trycatch.ts"
+          "name": "keyword.control.conditional.ts"
         },
         "29": {
-          "name": "keyword.control.ts"
+          "name": "keyword.control.trycatch.ts"
         },
         "31": {
-          "name": "keyword.control.from.ts"
+          "name": "keyword.control.ts"
         },
-        "32": {
-          "name": "storage.modifier.ts"
+        "33": {
+          "name": "keyword.control.from.ts"
         },
         "34": {
           "name": "storage.modifier.ts"
         },
         "36": {
-          "name": "keyword.other.extends.ts"
+          "name": "storage.modifier.ts"
         },
         "38": {
-          "name": "keyword.other.ts"
+          "name": "keyword.other.extends.ts"
         },
         "40": {
           "name": "storage.type.function.ts"
@@ -217,18 +217,21 @@
           "name": "storage.type.ts"
         },
         "46": {
-          "name": "storage.type.class.ts"
+          "name": "keyword.other.ts"
         },
         "48": {
-          "name": "storage.type.interface.ts"
+          "name": "storage.type.class.ts"
         },
         "50": {
-          "name": "storage.type.type.ts"
+          "name": "storage.type.interface.ts"
         },
         "52": {
-          "name": "storage.type.enum.ts"
+          "name": "storage.type.type.ts"
         },
         "54": {
+          "name": "storage.type.enum.ts"
+        },
+        "56": {
           "name": "storage.type.namespace.ts"
         }
       }
@@ -1209,18 +1212,15 @@
       },
       "patterns": [
         {
-          "match": "((?<=\\[)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s+(in)\\b)|((?<=\\[)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*:))",
+          "match": "(?:^|(?<=[\\[,]|\\.\\.\\.|\\*/))\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*\\?)?(\\s*:)",
           "captures": {
+            "1": {
+              "name": "entity.name.label.ts"
+            },
             "2": {
-              "name": "entity.name.type.ts"
+              "name": "keyword.operator.optional.ts"
             },
             "3": {
-              "name": "keyword.control.loop.ts"
-            },
-            "5": {
-              "name": "variable.parameter.ts"
-            },
-            "6": {
               "name": "keyword.operator.type.annotation.ts"
             }
           }
@@ -1336,19 +1336,97 @@
         }
       ]
     },
-    "param-bind-type-annotation": {
-      "name": "meta.type.annotation.parameter.ts",
-      "begin": "(?<=[}\\]])\\s*(\\??)\\s*(:)",
+    "type-typeof-operand": {
+      "begin": "(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(typeof)\\s+(?!(?:import)(?![$\\u200c\\u200d\\p{ID_Continue}$]))(?=(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
       "beginCaptures": {
         "1": {
-          "name": "keyword.operator.optional.ts"
-        },
-        "2": {
-          "name": "keyword.operator.type.annotation.ts"
+          "name": "keyword.operator.expression.ts"
         }
       },
-      "end": "(?=[,)]|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?!\\G)(?!\\s*\\.)",
       "patterns": [
+        {
+          "match": "(\\.)\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.ts"
+            },
+            "2": {
+              "name": "variable.other.property.ts"
+            }
+          }
+        },
+        {
+          "match": "(\\bsuper\\b)|(\\bthis\\b)",
+          "captures": {
+            "1": {
+              "name": "variable.language.super.ts"
+            },
+            "2": {
+              "name": "variable.language.this.ts"
+            }
+          }
+        },
+        {
+          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+          "name": "variable.other.readwrite.ts"
+        }
+      ]
+    },
+    "return-function-type": {
+      "begin": "(?<=:|=>)(?=\\s*(?:\\(\\s*(?:[){\\[]|\\.\\.\\.|$|(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*[:,?=)])|<|(?:abstract|new)(?![$\\u200c\\u200d\\p{ID_Continue}$])))",
+      "end": "(?<=\\))(?!\\s*=>)|(?<!\\))(?==>)|(?=[{};,)\\]])|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "begin": "(?<=\\))\\s*(=>)",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.function.arrow.ts"
+            }
+          },
+          "end": "(?==>)|(?=[{};,)\\]])|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+          "patterns": [
+            {
+              "include": "#type-object-list-spxw"
+            }
+          ]
+        },
+        {
+          "include": "#type"
+        }
+      ]
+    },
+    "type-member-key": {
+      "begin": "(?:^|(?<=[{;,]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\bstatic\\s|\\breadonly\\s|\\babstract\\s|\\boverride\\s|\\bdeclare\\s|\\basync\\s|\\baccessor\\s))\\s*(\\[)(?=\\s*(?:$|(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*:|\\s+(?:in)\\b)))",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.ts"
+        }
+      },
+      "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.ts"
+        }
+      },
+      "patterns": [
+        {
+          "match": "((?:^|(?<=\\[))\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)\\s+(in)\\b)|((?:^|(?<=\\[))\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*:))",
+          "captures": {
+            "2": {
+              "name": "entity.name.type.ts"
+            },
+            "3": {
+              "name": "keyword.control.loop.ts"
+            },
+            "5": {
+              "name": "variable.parameter.ts"
+            },
+            "6": {
+              "name": "keyword.operator.type.annotation.ts"
+            }
+          }
+        },
         {
           "include": "#type"
         }
@@ -1401,6 +1479,43 @@
         }
       ]
     },
+    "type-computed-key": {
+      "begin": "(?:^|(?<=[{;,]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\bstatic\\s|\\breadonly\\s|\\babstract\\s|\\boverride\\s|\\bdeclare\\s|\\basync\\s|\\baccessor\\s))\\s*(\\[)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.ts"
+        }
+      },
+      "end": "\\]|(?=[;)}])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.ts"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#arrow-function-params-list-ynmm"
+        }
+      ]
+    },
+    "param-bind-type-annotation": {
+      "name": "meta.type.annotation.parameter.ts",
+      "begin": "(?<=[}\\]])\\s*(\\??)\\s*(:)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.optional.ts"
+        },
+        "2": {
+          "name": "keyword.operator.type.annotation.ts"
+        }
+      },
+      "end": "(?=[,)]|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "include": "#type"
+        }
+      ]
+    },
     "bind-default": {
       "begin": "(=)(?!>)",
       "beginCaptures": {
@@ -1411,19 +1526,7 @@
       "end": "(?=[,}\\])])",
       "patterns": [
         {
-          "include": "#arrow-function-params"
-        },
-        {
-          "include": "#nested-brackets-round"
-        },
-        {
-          "include": "#nested-brackets-square"
-        },
-        {
-          "include": "#nested-brackets-curly"
-        },
-        {
-          "include": "$self"
+          "include": "#arrow-function-params-list-ynmm"
         }
       ]
     },
@@ -1633,10 +1736,7 @@
       "end": "(?=[{};,)\\]]|=>)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-object-jhvy"
-        },
-        {
-          "include": "#type"
+          "include": "#type-object-list-spxw"
         }
       ]
     },
@@ -1963,12 +2063,15 @@
     },
     "method-signature": {
       "name": "meta.method.ts",
-      "begin": "(?<![\\w$])((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
+      "begin": "(?<![\\w$])(?:(new)(?![$\\u200c\\u200d\\p{ID_Continue}$])(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\?)?\\s*(?=[<(])",
       "beginCaptures": {
         "1": {
-          "name": "entity.name.function.ts"
+          "name": "keyword.operator.expression.ts"
         },
         "2": {
+          "name": "entity.name.function.ts"
+        },
+        "3": {
           "name": "keyword.operator.optional.ts"
         }
       },
@@ -2745,7 +2848,7 @@
           "name": "keyword.operator.expression.keyof.ts"
         }
       },
-      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2760,7 +2863,7 @@
           "name": "keyword.other.extends.extends.ts"
         }
       },
-      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2769,13 +2872,13 @@
     },
     "unique-typekw": {
       "name": "meta.type.unique.ts",
-      "begin": "\\b(unique)\\b",
+      "begin": "\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$)",
       "beginCaptures": {
         "1": {
-          "name": "keyword.other.unique.ts"
+          "name": "keyword.operator.expression.unique.ts"
         }
       },
-      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2790,7 +2893,7 @@
           "name": "keyword.operator.expression.as.ts"
         }
       },
-      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2805,7 +2908,7 @@
           "name": "keyword.other.extends.implements.ts"
         }
       },
-      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2820,7 +2923,7 @@
           "name": "keyword.operator.expression.satisfies.ts"
         }
       },
-      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}\\],;>]|=(?!>)|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b|!=|&&|&=|\\*\\*|\\*=|-=|/=|<<|<=|\\|=|\\|\\||%|\\+|:|\\?|\\^)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -2829,7 +2932,7 @@
     },
     "type-annotation-var": {
       "name": "meta.type.annotation.ts",
-      "begin": "\\b(?:(const)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)|(let|var|using)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\s*:)",
+      "begin": "\\b(?:(const)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)|(let|var|using)\\s+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\s*(?:!)?\\s*:)",
       "beginCaptures": {
         "1": {
           "name": "storage.type.ts"
@@ -2865,10 +2968,7 @@
       "end": "(?=[{};,)\\]]|=>)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-object-jhvy"
-        },
-        {
-          "include": "#type"
+          "include": "#type-object-list-spxw"
         }
       ]
     },
@@ -2978,6 +3078,9 @@
           "include": "#extends-typekw"
         },
         {
+          "include": "#unique-typekw"
+        },
+        {
           "include": "#as-typekw"
         },
         {
@@ -2993,7 +3096,7 @@
           "include": "#bigint-to-number"
         },
         {
-          "match": "(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(import)\\b)|(\\b(in)\\b)|(\\b(export)\\b)|(\\b(default)\\b)|(\\b(yield)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(readonly|declare|async)\\b)|(\\b(abstract|public|private|protected|override|accessor|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(extends|implements)\\b)|(\\b(out|target|meta|source)\\b)|(\\b(function|constructor)\\b)|(\\b(class)\\b)|(\\b(module)\\b(?!\\s*(?:\\.|\\?\\.)))",
+          "match": "(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(import)\\b)|(\\b(in)\\b)|(\\b(export)\\b)|(\\b(default)\\b)|(\\b(yield)\\b)|(\\bfrom\\b(?=\\s*[\"']))|(\\b(readonly|declare|async)\\b)|(\\b(abstract|public|private|protected|override|accessor|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(extends|implements)\\b)|(\\b(function|constructor)\\b)|(\\b(out|target|meta|source)\\b)|(\\b(class)\\b)|(\\b(module)\\b(?!\\s*(?:\\.|\\?\\.)))",
           "captures": {
             "1": {
               "name": "keyword.operator.expression.ts"
@@ -3014,42 +3117,45 @@
               "name": "keyword.operator.expression.ts"
             },
             "13": {
-              "name": "keyword.control.import.ts"
+              "name": "keyword.operator.expression.ts"
             },
             "15": {
-              "name": "keyword.control.loop.ts"
+              "name": "keyword.control.import.ts"
             },
             "17": {
-              "name": "keyword.control.export.ts"
+              "name": "keyword.control.loop.ts"
             },
             "19": {
-              "name": "keyword.control.switch.ts"
+              "name": "keyword.control.export.ts"
             },
             "21": {
-              "name": "keyword.control.flow.ts"
+              "name": "keyword.control.switch.ts"
             },
             "23": {
-              "name": "keyword.control.from.ts"
+              "name": "keyword.control.flow.ts"
             },
-            "24": {
-              "name": "storage.modifier.ts"
+            "25": {
+              "name": "keyword.control.from.ts"
             },
             "26": {
               "name": "storage.modifier.ts"
             },
             "28": {
-              "name": "keyword.other.extends.ts"
+              "name": "storage.modifier.ts"
             },
             "30": {
-              "name": "keyword.other.ts"
+              "name": "keyword.other.extends.ts"
             },
             "32": {
               "name": "storage.type.function.ts"
             },
             "34": {
-              "name": "storage.type.class.ts"
+              "name": "keyword.other.ts"
             },
             "36": {
+              "name": "storage.type.class.ts"
+            },
+            "38": {
               "name": "storage.type.namespace.ts"
             }
           }
@@ -3079,6 +3185,9 @@
     },
     "type": {
       "patterns": [
+        {
+          "include": "#type-typeof-operand"
+        },
         {
           "include": "#type-operand"
         },
@@ -3142,7 +3251,7 @@
           "include": "#type-parameters"
         },
         {
-          "match": "(\\b(true|false|null|undefined)\\b)|(\\b(readonly|abstract)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))",
+          "match": "(\\b(true|false|null|undefined)\\b)|(\\b(readonly|abstract)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(typeof|new|void|as|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|((?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(?:(break|continue|do|for|in|while)|(case|default|switch)|(catch|finally|throw|try)|(const|var|let)|(debugger|with)|(else|if)|(export)|(extends|implements)|(import)|(return|await|yield)|(super)|(this)|(constructor))(?![$\\u200c\\u200d\\p{ID_Continue}$]))",
           "captures": {
             "1": {
               "name": "support.type.builtin.ts"
@@ -3170,6 +3279,48 @@
             },
             "17": {
               "name": "keyword.operator.expression.ts"
+            },
+            "19": {
+              "name": "keyword.operator.expression.ts"
+            },
+            "22": {
+              "name": "keyword.control.loop.ts"
+            },
+            "23": {
+              "name": "keyword.control.switch.ts"
+            },
+            "24": {
+              "name": "keyword.control.trycatch.ts"
+            },
+            "25": {
+              "name": "storage.type.ts"
+            },
+            "26": {
+              "name": "keyword.control.ts"
+            },
+            "27": {
+              "name": "keyword.control.conditional.ts"
+            },
+            "28": {
+              "name": "keyword.control.export.ts"
+            },
+            "29": {
+              "name": "keyword.other.extends.ts"
+            },
+            "30": {
+              "name": "keyword.control.import.ts"
+            },
+            "31": {
+              "name": "keyword.control.flow.ts"
+            },
+            "32": {
+              "name": "variable.language.super.ts"
+            },
+            "33": {
+              "name": "variable.language.this.ts"
+            },
+            "34": {
+              "name": "storage.type.function.ts"
             }
           }
         },
@@ -3177,7 +3328,7 @@
           "include": "#simple-type"
         },
         {
-          "match": "([\\|&])|(\\[\\])",
+          "match": "([\\|&])|((?<=[$\\u200c\\u200d\\p{ID_Continue}$]|[)\\]}>])\\[\\])",
           "captures": {
             "1": {
               "name": "keyword.operator.type.ts"
@@ -3306,15 +3457,18 @@
       ]
     },
     "parameter-name": {
-      "match": "(?:^|(?<=[,(]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\breadonly\\s|\\boverride\\s|\\babstract\\s|\\baccessor\\s|\\basync\\s|\\bdeclare\\s|\\bstatic\\s))\\s*+(\\.\\.\\.)?\\s*+((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\??)(?=\\s*(?:[,)=]|$|#!|/\\*\\*|///|//|/\\*))",
+      "match": "(?:^|(?<=[,(]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\breadonly\\s|\\boverride\\s|\\babstract\\s|\\baccessor\\s|\\basync\\s|\\bdeclare\\s|\\bstatic\\s))\\s*+(\\.\\.\\.)?\\s*+(?:(this)(?![$\\u200c\\u200d\\p{ID_Continue}$])|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\??)(?=\\s*(?:[,)=]|$|#!|/\\*\\*|///|//|/\\*))",
       "captures": {
         "1": {
           "name": "keyword.operator.spread.ts"
         },
         "2": {
-          "name": "variable.parameter.ts"
+          "name": "variable.language.this.ts"
         },
         "3": {
+          "name": "variable.parameter.ts"
+        },
+        "4": {
           "name": "keyword.operator.optional.ts"
         }
       }
@@ -3397,6 +3551,12 @@
           "include": "#type-object-member"
         },
         {
+          "include": "#type-member-key"
+        },
+        {
+          "include": "#type-computed-key"
+        },
+        {
           "include": "#type"
         },
         {
@@ -3427,18 +3587,21 @@
     },
     "parameter-type-annotation": {
       "name": "meta.type.annotation.parameter.ts",
-      "begin": "(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\??)(\\s*:)",
+      "begin": "(\\.\\.\\.)?\\s*(?:(this)(?![$\\u200c\\u200d\\p{ID_Continue}$])|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\??)(\\s*:)",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.spread.ts"
         },
         "2": {
-          "name": "variable.parameter.ts"
+          "name": "variable.language.this.ts"
         },
         "3": {
-          "name": "keyword.operator.optional.ts"
+          "name": "variable.parameter.ts"
         },
         "4": {
+          "name": "keyword.operator.optional.ts"
+        },
+        "5": {
           "name": "keyword.operator.type.annotation.ts"
         }
       },
@@ -3457,7 +3620,7 @@
           "name": "keyword.operator.expression.is.ts"
         }
       },
-      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|import|defer|export|from|typeof|instanceof|new|delete|void|asserts|infer)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[)}{\\],;=>]|\\b(?:keyof|is|extends|unique|as|implements|satisfies|if|else|switch|case|default|for|while|do|in|of|break|continue|return|await|yield|try|catch|finally|throw|debugger|with|defer|export|from|instanceof|delete)\\b)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type"
@@ -3589,6 +3752,25 @@
         }
       ]
     },
+    "type-object-list-spxw": {
+      "patterns": [
+        {
+          "begin": "(?<=[:|&]|=>)(?=\\s*\\{)",
+          "end": "(?<=\\})",
+          "patterns": [
+            {
+              "include": "#type-object"
+            }
+          ]
+        },
+        {
+          "include": "#return-function-type"
+        },
+        {
+          "include": "#type"
+        }
+      ]
+    },
     "type-parameters-list-qbur": {
       "patterns": [
         {
@@ -3619,6 +3801,25 @@
         }
       }
     },
+    "arrow-function-params-list-ynmm": {
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "shebang-list-ayuq": {
       "patterns": [
         {
@@ -3632,15 +3833,6 @@
         },
         {
           "include": "#blockcomment"
-        }
-      ]
-    },
-    "type-object-jhvy": {
-      "begin": "(?<=[:|&])(?=\\s*\\{)",
-      "end": "(?<=\\})",
-      "patterns": [
-        {
-          "include": "#type-object"
         }
       ]
     },

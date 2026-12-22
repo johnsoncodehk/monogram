@@ -725,6 +725,9 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       const ty = scopes.find(x => x.startsWith('support.type'));
       typeCases[w] = ty ? scopeToMonarch(ty) : identKeywordToken.get(w) ?? 'keyword';
     }
+    // every other reserved word keeps its token, no type has it for a name (`x as const`, `import('a').T`),
+    // but for the head of a declaration (as in gen-textmate's type-reserved-word)
+    for (const w of facts.reservedWords) if (!typeCases[w] && identKeywordToken.has(w) && !facts.declarations.some(d => d.keyword === w)) typeCases[w] = identKeywordToken.get(w)!;
     // a word of a type followed by a VALUE name (`typeof a.b`: tbody.valueAfter): the name, then
     // `.` name, reads as an identifier
     const valueAfter = tbody.valueAfter.filter(w => typeCases[w]);
@@ -742,6 +745,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       wsRule, ...commentRules, ...stringNestedRules, ...templateNestedRules, ...numberRules.map(stripSwitch),
       ...groups.map(([o, , st]) => [escapeRegex(o), { token: o === '<' ? 'delimiter.angle' : tok(o), next: `@${st}` }] as MonarchRule),
       ...valueAfter.length ? [[`(?:${valueAfter.map(escapeRegex).join('|')})${wordEnd}`, { cases: Object.fromEntries(valueAfter.map(w => [w, { token: typeCases[w] as string, next: '@typeValue' }])) }] as MonarchRule] : [],
+      // (a name behind a `.` is a name, whatever the word: `import('a').default`)
+      ...facts.typeLiterals.has('.') ? [[`(\\.)(\\s*)(${ident})`, [tok('.'), '', 'type.identifier']] as MonarchRule] : [],
       [ident, { cases: { ...typeCases, '@default': 'type.identifier' } }],
       { include: '@symbols' },
     ];

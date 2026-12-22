@@ -85,9 +85,9 @@
 [
   "implements" "interface" "namespace" "protected" "debugger" "readonly" "abstract" "override"
   "accessor" "default" "private" "declare" "extends" "switch" "export" "module"
-  "public" "static" "unique" "target" "source" "const" "using" "class"
-  "async" "case" "with" "from" "type" "enum" "meta" "let"
-  "var" "get" "set" "out"
+  "public" "static" "target" "source" "const" "using" "class" "async"
+  "case" "with" "from" "type" "enum" "meta" "let" "var"
+  "get" "set" "out"
 ] @keyword
 [
   "constructor" "function" "=>"
@@ -108,8 +108,8 @@
   "finally" "catch" "throw" "try"
 ] @keyword.exception
 [
-  "instanceof" "satisfies" "asserts" "typeof" "delete" "keyof" "infer" "void"
-  "new" "as" "is"
+  "instanceof" "satisfies" "asserts" "typeof" "delete" "unique" "keyof" "infer"
+  "void" "new" "as" "is"
 ] @keyword.operator
 [
   "undefined" "false" "true" "null"
