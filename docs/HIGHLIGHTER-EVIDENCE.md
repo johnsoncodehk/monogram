@@ -58,13 +58,13 @@ Share of all tokens, generated grammar, with the official grammar's in brackets 
 
 | | TypeScript | TSX | JavaScript | JSX |
 |---|---:|---:|---:|---:|
-| the name after a `.` is plain text: its scope is one no theme colours | 3.0% | 1.6% | 4.9% | 2.6% |
 | punctuation inside `${…}` and JSX `{…}` takes the colour of the string or tag around it | 0.2% (0.2%) | 4.7% (4.2%) | 0.2% (0.8%) | 7.7% (6.1%) |
 | JSX in a `.js` file: VS Code's JavaScript has elements, the generated grammar does not | | | 2.7% | |
 | code swallowed by a string or regular expression that never ends | 0.5% | | 1.5% | |
-| names: `const`s, parameters, enum members, calls with type arguments | 0.5% | 0.7% (0.2%) | 0.4% | 0.6% |
+| names: `const`s, parameters, enum members, calls with type arguments | 0.6% | 0.7% (0.2%) | 0.4% | 0.7% |
 | types drawn as values and values as types | 0.5% | 0.3% | | |
-| the text of doc comments is plain | 0.4% | 0.1% | 0.6% | 0.2% |
+
+Until 2026-12-22 the largest cause was the name after a `.`, drawn as plain text (1.6% to 4.9% of all tokens).
 
 In YAML, 170 of the 197 wrong tokens are the lines after one block scalar form (three files). In HTML the
 two grammars have three and two wrong tokens in 393 files.

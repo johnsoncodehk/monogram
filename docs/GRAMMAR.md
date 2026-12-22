@@ -463,7 +463,7 @@ The highlighter reads the same rule **shapes** the parser uses and infers most s
 structurally, with no per-rule annotation:
 
 - `foo(x)`: `foo` is `entity.name.function` (from the `$ '(' …` call form)
-- `obj.name`: `name` is `entity.other.property` (from the `$ '.' Ident` form)
+- `obj.name`: `name` is `variable.other.property` (from the `$ '.' Ident` form)
 - `'class' Ident`: `Ident` is `entity.name.type` (from declaration structure)
 - `Expr '<' Type '>' '('`: a generic call, not a comparison (from rule structure)
 

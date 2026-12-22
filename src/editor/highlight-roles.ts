@@ -204,7 +204,6 @@ export function scopeToCapture(scope: string): string | null {
     ['entity.name', '@constructor'],
     ['entity.other.attribute-name', '@attribute'],
     ['entity.other.document', '@punctuation.delimiter'],  // YAML --- / ... markers
-    ['entity.other.property', '@property'],
     ['support.type.primitive', '@type.builtin'],
     ['support.type', '@type.builtin'],
     ['support.class', '@type'],

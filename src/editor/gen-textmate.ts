@@ -1586,7 +1586,7 @@ function generateRegexInternalPatterns(): Record<string, TmPattern> {
  * whether they sit above JS, TS, or any other ECMAScript-family source. So the
  * sub-grammar is derived GENERICALLY from the `embed: 'jsdoc'` hint, not hardcoded
  * into a particular grammar: the only host-specific bit is the embedded-source scope
- * suffix (`meta.embedded.block.jsdoc`, `source.embedded.<lang>`), which is woven in
+ * suffix (`source.embedded.<lang>`), which is woven in
  * from `langName`. The `.jsdoc` scope names themselves are the host-independent
  * vocabulary the construct owns.
  *
@@ -1597,8 +1597,7 @@ function generateRegexInternalPatterns(): Record<string, TmPattern> {
  *   - jsdoctype    — `{ … }` brace type-expressions (`{string}`)
  *   - inline-tags  — `{@link …}` / `{@tutorial …}` inline references
  *
- * Returns the repository entries; the caller wires `#docblock` into the block region
- * and emits the embedded-source content marker. Patterns mirror the official grammar
+ * Returns the repository entries; the caller wires `#docblock` into the block region. Patterns mirror the official grammar
  * so the derived scopes are drop-in compatible.
  */
 function generateJsdocPatterns(langName: string): Record<string, TmPattern> {
@@ -3407,12 +3406,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         end: endDelim,
       };
       // @embed(lang) — embedded language inside the block.
-      // Mark the region with `meta.embedded.block.<lang>` (a content scope, kept
-      // even when a real sub-grammar is generated so the embedded-region marker
-      // survives). Avoid `include: source.X` since vscode-textmate skips the
-      // entire begin/end rule when an included grammar fails to resolve.
       if (tok.embed) {
-        blockEntry.contentName = `meta.embedded.block.${tok.embed}`;
         // For embeds we can DERIVE a sub-grammar for, emit one and inject it into
         // the block region instead of leaving the body a single flat token. The
         // dispatch is keyed on the language-agnostic `embed` hint, so the host
@@ -3426,6 +3420,11 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
           blockEntry.beginCaptures = { '0': { name: commentPunct } };
           blockEntry.endCaptures = { '0': { name: commentPunct } };
           blockEntry.patterns = [{ include: '#docblock' }];
+        } else {
+          // Another language: mark the body `meta.embedded.block.<lang>`, which themes reset to plain text (a
+          // doc comment's body stays the comment's: it has no such mark). Avoid `include: source.X` since
+          // vscode-textmate skips the entire begin/end rule when an included grammar fails to resolve.
+          blockEntry.contentName = `meta.embedded.block.${tok.embed}`;
         }
       }
       repository[key] = blockEntry;
@@ -5936,12 +5935,12 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         }
       }
 
-      // Property access: obj.prop → entity.other.property
+      // Property access: obj.prop → variable.other.property, the scope themes colour properties by
       repository['property-access'] = {
         match: `${propLookbehind}(\\.)\\s*(${identPattern})`,
         captures: {
           '1': { name: dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}` },
-          '2': { name: `entity.other.property.${langName}` },
+          '2': { name: `variable.other.property.${langName}` },
         },
       };
       topPatterns.push({ include: '#property-access' });
@@ -5949,15 +5948,14 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
 
     // A word after any other member-access text (`?.`: highlight-facts' memberAccessTexts, the
     // lexer's LX_MEMBER rule) is a name, never a keyword (`a?.type`, `m?.get(k)`): scoped as the
-    // name it is everywhere else after `?.` (a call's callee as a function, else a plain
-    // variable), the contract the note below keeps.
+    // name it is after a `.` (a call's callee as a function, else a property).
     const otherMembers = facts.memberAccessTexts.filter(t => t !== '.' && allLiterals.has(t));
     if (otherMembers.length) {
       const accScope = (t: string) => { const sc = getScope(scopeOverrides, t) ?? `punctuation.accessor.${langName}`; return sc.includes(langName) ? sc : `${sc}.${langName}`; };
       repository['optional-property-access'] = {
         patterns: otherMembers.flatMap(t => [
           { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})(?=\\s*\\()`, captures: { '1': { name: accScope(t) }, '2': { name: `entity.name.function.${langName}` } } },
-          { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})`, captures: { '1': { name: accScope(t) }, '2': { name: `variable.other.readwrite.${langName}` } } },
+          { match: `${propLookbehind}(${escapeRegex(t)})\\s*(${identPattern})`, captures: { '1': { name: accScope(t) }, '2': { name: `variable.other.property.${langName}` } } },
         ]),
       };
       topPatterns.push({ include: '#optional-property-access' });
@@ -5980,10 +5978,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
 
     // NOTE: no dedicated optional-chain ('?.') mint. The detector's direct-ref shape
     // requirement meant this never fired for any grammar (the expression rule's '?.'
-    // led targets an alt()); when a class-heritage '?.' led first activated it, the
-    // minted entity.other.property scope contradicted the ledger-pinned contract for
-    // `a?.b` (variable.other, matching the official grammar). '?.' punctuation comes
-    // from scopeOverrides; the name after it follows the general identifier scoping.
+    // led targets an alt()). '?.' punctuation comes from scopeOverrides; the name after it
+    // is optional-property-access's.
   }
 
   // ── 4b3. Arrow parameter detection ──

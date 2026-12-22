@@ -1155,7 +1155,6 @@
       "name": "comment.block.documentation.ts",
       "begin": "/\\*\\*(?!/)",
       "end": "\\*/",
-      "contentName": "meta.embedded.block.jsdoc",
       "beginCaptures": {
         "0": {
           "name": "punctuation.definition.comment.ts"
@@ -2211,7 +2210,7 @@
           "name": "punctuation.accessor.ts"
         },
         "2": {
-          "name": "entity.other.property.ts"
+          "name": "variable.other.property.ts"
         }
       }
     },
@@ -2235,7 +2234,7 @@
               "name": "punctuation.accessor.optional.ts"
             },
             "2": {
-              "name": "variable.other.readwrite.ts"
+              "name": "variable.other.property.ts"
             }
           }
         }

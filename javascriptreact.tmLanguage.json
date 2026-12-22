@@ -1367,7 +1367,6 @@
       "name": "comment.block.documentation.js.jsx",
       "begin": "/\\*\\*(?!/)",
       "end": "\\*/",
-      "contentName": "meta.embedded.block.jsdoc",
       "beginCaptures": {
         "0": {
           "name": "punctuation.definition.comment.js.jsx"
@@ -1995,7 +1994,7 @@
           "name": "punctuation.accessor.js.jsx"
         },
         "2": {
-          "name": "entity.other.property.js.jsx"
+          "name": "variable.other.property.js.jsx"
         }
       }
     },
@@ -2019,7 +2018,7 @@
               "name": "punctuation.accessor.optional.js.jsx"
             },
             "2": {
-              "name": "variable.other.readwrite.js.jsx"
+              "name": "variable.other.property.js.jsx"
             }
           }
         }

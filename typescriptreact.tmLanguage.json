@@ -1606,7 +1606,6 @@
       "name": "comment.block.documentation.tsx",
       "begin": "/\\*\\*(?!/)",
       "end": "\\*/",
-      "contentName": "meta.embedded.block.jsdoc",
       "beginCaptures": {
         "0": {
           "name": "punctuation.definition.comment.tsx"
@@ -2640,7 +2639,7 @@
           "name": "punctuation.accessor.tsx"
         },
         "2": {
-          "name": "entity.other.property.tsx"
+          "name": "variable.other.property.tsx"
         }
       }
     },
@@ -2664,7 +2663,7 @@
               "name": "punctuation.accessor.optional.tsx"
             },
             "2": {
-              "name": "variable.other.readwrite.tsx"
+              "name": "variable.other.property.tsx"
             }
           }
         }

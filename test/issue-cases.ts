@@ -633,7 +633,7 @@ export const tests: TestCase[] = [
     checks: [
       { text: 'as', scope: 'keyword.operator.expression' },
       { text: 'type', scope: 'entity.name.type' },
-      { text: 'z', scope: 'entity.other.property' },
+      { text: 'z', scope: 'variable.other.property' },
     ],
   },
   // #995's real repro is the `d` FORM — a paren-wrapped object literal whose `(` and `{` are on
@@ -850,7 +850,7 @@ export const multiLineTests: MultiLineTest[] = [
       { line: 0, text: 'let', scope: 'storage.type' },
       { line: 0, text: '1', scope: 'constant.numeric' },
       { line: 1, text: '<', scope: 'keyword.operator' },
-      { line: 1, text: 'two', scope: 'entity.other.property' },
+      { line: 1, text: 'two', scope: 'variable.other.property' },
     ],
   },
 
