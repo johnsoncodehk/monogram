@@ -230,10 +230,8 @@ keystroke still copies is in docs/REGIONS.md, Owed.
 What is compared: monogram's Rust parser builds a **CST** (every token is a leaf) with the
 `typescript.ts` grammar; [oxc](https://github.com/oxc-project/oxc) builds a typed **AST**. They
 are not the same product, so a ratio compares two kinds of work on the same input, both parsing
-as TypeScript. Which of the two costs more to build has NOT been measured here (an earlier
-version of this page said a CST is the cheaper one; that was an assumption: a CST keeps every
-token as a leaf, an AST drops most of them); a like-for-like figure needs a monogram parser that
-builds an AST directly, which is in progress (builders generated from a `defineShape` shape).
+as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is the next section:
+there monogram is behind.
 
 Method: [`test/bench-rust-oxc`](../test/bench-rust-oxc/run.sh) against `oxc_parser` 0.126.0:
 both parsers in one GitHub-hosted job, 9 alternating rounds, the median of the per-round time
@@ -242,6 +240,41 @@ ratios; instruction counts from [`test/bench-rust-profile`](../test/bench-rust-p
 Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across parses
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
 builder / allocator per parse.
+
+### Like for like: the typed AST against oxc's AST (2026-12-22, master `0c1b550a`)
+
+`emitParser(grammar, rustTarget, { shape })` with the tsc shape's synthesized subset
+([`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) builds a typed
+AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 50996137170, on the part of each
+input the shape covers (every outermost statement and declaration whose value it builds, whole:
+`shape-inputs.ts`); both parsers accept each input with no error:
+
+| covered input (share of the file) | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | CST ÷ oxc |
+|:--|--:|--:|--:|--:|--:|--:|
+| `checker.ts` (79.8%), reuse | 91,252,689 | 120,873,294 | 100,976,899 | 1.325 | **1.197** | 0.904 |
+| `checker.ts`, fresh | 91,564,475 | 124,933,348 | 100,924,715 | 1.364 | **1.238** | 0.907 |
+| `parser.ts` (63.9%), reuse | 13,044,245 | 16,983,354 | 14,567,572 | 1.302 | **1.166** | 0.895 |
+| `parser.ts`, fresh | 13,466,525 | 18,359,661 | 14,570,813 | 1.363 | **1.260** | 0.924 |
+| `gen-textmate.ts` (26.4%), reuse | 8,042,869 | 11,882,548 | 8,578,876 | 1.477 | **1.385** | 0.937 |
+| `gen-textmate.ts`, fresh | 8,364,015 | 13,011,923 | 8,582,138 | 1.556 | **1.516** | 0.975 |
+| `typescript.ts` (83.5%), reuse | 2,083,330 | 3,082,078 | 2,956,988 | 1.479 | **1.042** | 0.705 |
+| `typescript.ts`, fresh | 2,328,507 | 3,353,104 | 2,959,244 | 1.440 | **1.133** | 0.787 |
+
+So the parser that is ahead of oxc when it builds a CST is 4% to 39% behind it when it builds a typed AST.
+
+What the two trees hold, on the covered part of `checker.ts` (2.52 MB, 305,641 tokens): monogram
+265,427 nodes (23.2 bytes each on average) and 66,062 list words, 6.7 MB; oxc 242,147 nodes in 11.7 MB of arena. They
+agree on the constructs (both 17,965 calls, 6,090 `if` statements, 2,835 parenthesized expressions). They differ in this:
+
+- monogram's has a node per operator and `?` / `:` / `=>` token (as tsc's does); oxc keeps an enum field, and has nodes monogram
+  has not (a function's body and parameter list, a type annotation);
+- oxc decodes a number into its value; monogram keeps the text (tsc's normalized one);
+- both decode names and strings, and keep spans; neither keeps the other tokens or the comments' text (oxc
+  also lists the comments' spans).
+
+What it does not speak for: the rest of each file (union types, `switch`, templates with holes, call signatures, …:
+the shape has no term for them yet, or the typed target cannot build it), type declarations (`typescript.d.ts` is covered at 15%
+and is not measured), elements. Time was not measured.
 
 ### The default tree keeps every token (2026-11-29, `land/lossless-cst`)
 
@@ -409,6 +442,12 @@ like-for-like comparison with oxc (typed structs in arenas) is the Rust printer'
 | checker.ts, covered (tsc) | 36,260 + 25,736 | 45,216 + 5,011 | 177,232 -> 159,507 (-10.0%) | 6.15 -> 5.52 MB | 4,139,750 -> 4,288,390 (+3.6%) |
 | parser.ts, covered (tsc) | 6,103 + 4,039 | 7,388 + 969 | 29,229 -> 26,166 (-10.5%) | 0.99 -> 0.87 MB | 658,496 -> 683,626 (+3.8%) |
 | typescript.js, covered (ESTree) | 182,718 + 128,787 | 202,392 + 22,745 | 871,876 -> 868,500 (-0.4%) | 28.9 -> 27.1 MB | 19,949,949 -> 21,506,871 (+7.8%) |
+
+**VOID: the profile's `shape` row from 2026-12-20 at the latest until 2026-12-22** (+30.49% fresh, +23.88% reuse in run
+50756491828, typed build over CST build). Its input held four `yield` statements cut out of their
+generators, so both builds stopped at a syntax error part-way, and the row compared two rejected parses. The input was
+replaced, and a parse that does not accept its whole input now fails the cell. The current figures are under "Like for
+like" above. The two sections below are older, of a run whose input (expression statements only, 12% of `checker.ts`) still parsed whole.
 
 ### Rust: the first typed build (2026-11-24, measure-profile run 45308730793)
 

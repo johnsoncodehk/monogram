@@ -106,6 +106,15 @@ for (const f of files) {
   if (m > a) regress.push(`allocator calls per parse in reuse mode, ${f}: ${num(a)} → ${num(m)}`);
 }
 
+// ---- the shape rows (run.sh phase shape): `SHAPE <input> <fresh|reuse> cstA=<n> shapeA=<n> cstM=<n> shapeM=<n> [oxc=<n>]`
+const shapeLines = readFileSync(resultsFile, 'utf8').split('\n').filter((l) => /^(SHAPE|SHAPECOV) /.test(l));
+const shapeRows = shapeLines.filter((l) => / (cst|shape)[AM]=/.test(l));
+for (const l of shapeLines) if (/\bFAILED\b/.test(l)) notRun.push(l.trim());
+for (const l of shapeRows) {
+  const p = l.split(/\s+/), f = kv(l), d = pct(+(f.shapeA ?? NaN), +(f.shapeM ?? NaN));
+  if (d > IR_LIMIT) regress.push(`instructions, shape build ${p[2]}, ${p[1]}: ${fpct(d)} (${num(f.shapeA)} → ${num(f.shapeM)})`);
+}
+
 // ---- emitted sizes
 const sa = JSON.parse(readFileSync(sizesA, 'utf8')) as Record<string, Record<string, { bytes: number; sha: string }>>;
 const sm = JSON.parse(readFileSync(sizesM, 'utf8')) as Record<string, Record<string, { bytes: number; sha: string }>>;
@@ -361,13 +370,25 @@ say('### Emitted parser sizes (`emitParser`, bytes)');
 table(["grammar", "target", "A", "M", "Δ", "output A vs M", ...(rec ? ['record', 'M vs record'] : [])], sizeRows);
 if (rec) say(`The record is docs/emit-sizes.json of M; a size beyond ±${RECORD_TOLERANCE}% of it is listed as a regression above (a landing that changes the size on purpose re-records with \`node test/emit-size-record.ts --write\`).`);
 say();
-// The typed shape build against the CST build (run.sh phase shape; M only).
-const shapeLines = readFileSync(resultsFile, 'utf8').split('\n').filter((l) => /^(SHAPE|SHAPECOV|BUILT|MISSING) /.test(l));
+// The typed shape build against the CST build and, at scope full, oxc (run.sh phase shape). A build
+// that did not accept the whole input has no number (FAILED): a parse that ends early is less work, not a result.
 if (shapeLines.length) {
-  say('### Shape build (typed Rust AST, src/targets/rust-shape.ts) against the CST build, M');
-  const rows = shapeLines.filter((l) => l.startsWith('SHAPE ') && / cst=/.test(l)).map((l) => { const p = l.split(/\s+/), f = kv(l); return [p[1]!, p[2]!, f.cst ?? '?', f.shape ?? '?', f.delta ?? '?']; });
-  if (rows.length) table(['input', 'mode', 'CST build Ir', 'shape build Ir', 'Δ'], rows);
-  for (const l of shapeLines.filter((x) => !(x.startsWith('SHAPE ') && / cst=/.test(x)))) say(`- \`${l.trim()}\``);
+  say('### Shape build (typed Rust AST, src/targets/rust-shape.ts) against the CST build and oxc');
+  const cells = shapeRows.map((l) => ({ p: l.split(/\s+/), f: kv(l) }));
+  const withOxc = cells.some((c) => c.f.oxc !== undefined);
+  const over = (a: string | undefined, b: string | undefined) => fpct(pct(+(b ?? NaN), +(a ?? NaN)));
+  table(['input', 'mode', 'CST build Ir A', 'CST build Ir M', 'shape build Ir A', 'shape build Ir M', 'shape Δ A → M', 'shape M over CST M', ...(withOxc ? ['oxc Ir', 'shape M over oxc', 'CST M over oxc'] : [])],
+    cells.map(({ p, f }) => [p[1]!, p[2]!, num(f.cstA), num(f.cstM), num(f.shapeA), num(f.shapeM), over(f.shapeM, f.shapeA), over(f.shapeM, f.cstM), ...(withOxc ? [num(f.oxc), over(f.shapeM, f.oxc), over(f.cstM, f.oxc)] : [])]));
+  say();
+  const heap = readFileSync(resultsFile, 'utf8').split('\n').map((l) => /^([AM])\.cov (COUNT|SHAPECOUNT|FAULTS reuse|SHAPEREUSE) (\S+) /.exec(l) && l).filter((l): l is string => !!l);
+  const at = (v: string, what: string, f: string) => kv(heap.find((l) => l.startsWith(`${v}.cov ${what} ${f} `)) ?? '');
+  const am = (g: (v: string) => string | number | undefined) => `${num(g('A'))} / ${num(g('M'))}`;
+  table(['input', 'nodes: CST / shape (M)', 'fresh allocator calls, shape A / M', 'fresh alloc bytes, CST A / M', 'fresh alloc bytes, shape A / M', 'peak live bytes, CST A / M', 'peak live bytes, shape A / M', 'reuse allocator calls, shape A / M'],
+    [...new Set(cells.map((c) => c.p[1]!))].map((f) => [f, `${num(at('M', 'COUNT', f).final_nodes)} / ${num(at('M', 'SHAPECOUNT', f).nodes)}`,
+      am((v) => { const c = at(v, 'SHAPECOUNT', f); return +c.malloc! + +c.realloc!; }), am((v) => at(v, 'COUNT', f).alloc_bytes), am((v) => at(v, 'SHAPECOUNT', f).alloc_bytes),
+      am((v) => at(v, 'COUNT', f).peak_live_bytes), am((v) => at(v, 'SHAPECOUNT', f).peak_live_bytes), am((v) => at(v, 'SHAPEREUSE', f).allocs_per_parse)]));
+  say();
+  for (const l of shapeLines.filter((x) => !shapeRows.includes(x))) say(`- \`${l.trim()}\``);
   say();
 }
 console.log(out.join('\n'));

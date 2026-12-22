@@ -87,7 +87,7 @@ for kv in $VARIANTS; do
     done
     cat "$W/parser-$n.rs" "$H/prof-tail.rs" > "$W/mono-prof-$n/src/main.rs"
     node "$H/patch-count.ts" "$W/parser-$n.rs" "$W/parser-$n.count.rs"
-    cat "$W/parser-$n.count.rs" "$H/count-tail.rs" > "$W/mono-count-$n/src/main.rs"
+    cat "$W/parser-$n.count.rs" "$H/count-alloc.rs" "$H/count-tail.rs" > "$W/mono-count-$n/src/main.rs"
     for kind in prof count; do (cd "$W/mono-$kind-$n" && RUSTFLAGS="-A warnings" cargo build --release -q); done
     cp "$W/mono-prof-$n/src/main.rs" "$OUT/main-$n.rs"
   done
@@ -224,42 +224,73 @@ for f in $INPUTS; do
   done
 done
 
-phase shape "shape: the typed Rust AST build (src/targets/rust-shape.ts) against the CST build, on the part of checker.ts the shape covers"
-# M only (the typed target is new): the tsc expression shape's synthesized subset
-# (test/fixtures/shape-tsc-synthesized.ts), on checker.cov.ts = checker.ts's outermost expression
-# statements whose value it builds (shape-inputs.ts). Both builds are M's tree, the same engine.
-# SHAPE lines: Callgrind instructions of one parse, fresh and reuse, CST against shape; the
-# per-function breakdowns are kept in cg/M.<mode>.checker.cov.ts.top.txt.
-if [ -f "$W/src-M/test/fixtures/shape-tsc-synthesized.ts" ] && [ -f "$H/shape-tail.rs" ]; then
-  d=$W/mono-shape-M; mkdir -p "$d/src"
-  lim node --stack-size=7000 "$H/shape-inputs.ts" "$W/src-M" "$W" "$W/inputs/checker.ts" | tee -a "$R"
-  printf '[package]\nname = "mono-shape-M"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n\n[profile.release]\ndebug = true\n' > "$d/Cargo.toml"
-  cat "$W/shape.rs" "$H/shape-tail.rs" > "$d/src/main.rs"
-  sha256sum "$W/shape.rs"
-  if (cd "$d" && RUSTFLAGS="-A warnings" cargo build --release -q); then
-    sb=$d/target/release/mono-shape-M
-    f=checker.cov.ts
-    lim "$sb" --check "$f" | tee -a "$R"
-    cg_run "M.parse.$f" '*mono_prof_parse*' "$(mono prof M typescript)" --once "$f"
-    cg_run "M.parse-reuse.$f" '*mono_prof_parse_reuse*' "$(mono prof M typescript)" --once-reuse "$f"
-    cg_run "M.shape.$f" '*mono_prof_shape*' "$sb" --once "$f"
-    cg_run "M.shape-reuse.$f" '*mono_prof_shape_reuse*' "$sb" --once-reuse "$f"
-    for m in shape shape-reuse parse parse-reuse; do
-      lim node "$H/cg-self.ts" "$OUT/cg/M.$m.$f.out" 30 > "$OUT/cg/M.$m.$f.top.txt" || true
-      echo "--- top functions M.$m.$f"; cat "$OUT/cg/M.$m.$f.top.txt"
-    done
-    irof() { grep -E "^IR M\.$1\.$f " "$R" | tail -1 | awk '{print $3}'; }
-    for mode in fresh reuse; do
-      sm=; [ $mode = reuse ] && sm=-reuse
-      c=$(irof "parse$sm"); s=$(irof "shape$sm")
-      echo "SHAPE $f $mode cst=$c shape=$s delta=$(awk -v c="$c" -v s="$s" 'BEGIN { if (c > 0) printf "%+.2f%%", (s - c) * 100 / c; else print "?" }')" | tee -a "$R"
-    done
-  else
-    echo "SHAPE build FAILED" | tee -a "$R"
+phase shape "shape: the typed Rust AST build (src/targets/rust-shape.ts) against the CST build and oxc, on the part of the real inputs the shape covers"
+# The tsc shape's synthesized subset (test/fixtures/shape-tsc-synthesized.ts), on <input>.cov.ts: every
+# outermost statement and declaration of the input whose value it builds (shape-inputs.ts, written once,
+# by M). Per input and mode, Callgrind instructions of one parse: the CST build and the typed build of
+# A and of M, and at scope full oxc's, which builds a typed AST too: the like-for-like comparison.
+# SHAPE lines: `SHAPE <input> <mode> cstA= shapeA= cstM= shapeM= [oxc=]`. A build that does not accept
+# the whole input has no number: its cell is FAILED, which the summary lists as NOT RUN (it exits 1).
+# The per-function breakdowns are kept in cg/<v>.<mode>.<input>.top.txt.
+SHAPE_INPUTS="checker.ts parser.ts gen-tm.ts typescript.ts"
+(cd "$W/inputs" && lim node --stack-size=7000 "$H/shape-inputs.ts" inputs "$W/src-M" $SHAPE_INPUTS) | tee -a "$R" || echo "SHAPE inputs FAILED" | tee -a "$R"
+shape_build() { # <variant>: the profiled and the count build of its typed parser
+  local v=$1 kind d
+  lim node --stack-size=7000 "$H/shape-inputs.ts" emit "$W/src-$v" "$W/shape-$v.rs" || return 1
+  sha256sum "$W/shape-$v.rs"; cp "$W/shape-$v.rs" "$OUT/shape-$v.rs"
+  # The same source gives the same binaries: A's are M's then (most changes do not touch the typed build).
+  if [ $v = A ] && cmp -s "$W/shape-A.rs" "$W/shape-M.rs"; then
+    for kind in prof count; do d=$W/shape-$kind-A/target/release; mkdir -p "$d"; cp "$W/shape-$kind-M/target/release/shape-$kind-M" "$d/shape-$kind-A" || return 1; done
+    return 0
   fi
-else
-  echo "SHAPE skipped (M has no typed shape target)" | tee -a "$R"
-fi
+  for kind in prof count; do
+    d=$W/shape-$kind-$v; mkdir -p "$d/src"
+    printf '[package]\nname = "shape-%s-%s"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n\n[profile.release]\ndebug = %s\n' "$kind" "$v" "$([ $kind = prof ] && echo true || echo false)" > "$d/Cargo.toml"
+  done
+  cat "$W/shape-$v.rs" "$H/shape-tail.rs" > "$W/shape-prof-$v/src/main.rs"
+  cat "$W/shape-$v.rs" "$H/count-alloc.rs" "$H/shape-count-tail.rs" > "$W/shape-count-$v/src/main.rs"
+  for kind in prof count; do (cd "$W/shape-$kind-$v" && RUSTFLAGS="-A warnings" cargo build --release -q) || return 1; done
+}
+SVARIANTS=
+for v in M A; do
+  if [ ! -f "$W/src-$v/test/fixtures/shape-tsc-synthesized.ts" ]; then echo "SHAPE $v skipped (it has no typed shape target)" | tee -a "$R"
+  elif shape_build $v; then SVARIANTS="$v $SVARIANTS"
+  else echo "SHAPE build $v FAILED" | tee -a "$R"; fi
+done
+shape_cell() { # <tag> <the words its stdout starts with when the whole input was accepted> : its instructions, or FAILED
+  local n; n=$(grep -E "^IR ${1//./\\.} " "$R" | tail -1 | awk '{print $3}')
+  if [ -n "$n" ] && grep -q "^$2 " "$OUT/cg/$1.stdout"; then echo "$n"; else echo FAILED; fi
+}
+for i in $SHAPE_INPUTS; do
+  f=${i%.ts}.cov.ts; [ -f "$f" ] || continue
+  if [ $HAVE_OXC = 1 ]; then
+    lim "$OXC/oxc-check" "$f" | tee -a "$R" || true
+    cg_run "C.parse.$f" '*oxc_prof_parse*' "$OXC/oxc-once" --once "$f"
+    cg_run "C.parse-reuse.$f" '*oxc_prof_parse_reuse*' "$OXC/oxc-once" --once-reuse "$f"
+    [ $HAVE_LEX = 1 ] && cg_run "C.lex.$f" '*oxc_prof_lex*' "$OXC/oxc-lex" --once "$f"
+    [ $HAVE_OXCCOUNT = 1 ] && { lim "$OXC/oxc-count" "$f" && lim "$OXC/oxc-count" --faults reuse "$f" || echo "OXCCOUNT $f crashed"; } | tee -a "$R"
+  fi
+  for v in $SVARIANTS; do
+    b=$(mono prof $v typescript); sb=$W/shape-prof-$v/target/release/shape-prof-$v
+    cg_run "$v.parse.$f" '*mono_prof_parse*' "$b" --once "$f"
+    cg_run "$v.parse-reuse.$f" '*mono_prof_parse_reuse*' "$b" --once-reuse "$f"
+    cg_run "$v.shape.$f" '*mono_prof_shape*' "$sb" --once "$f"
+    cg_run "$v.shape-reuse.$f" '*mono_prof_shape_reuse*' "$sb" --once-reuse "$f"
+    # A cell of the CST build here is the row's, not the profile's of an input: no `<v> ACCEPT` line.
+    { lim "$(mono count $v typescript)" "$f" | grep '^COUNT ' && lim "$(mono count $v typescript)" --faults-reuse "$f" \
+      && lim "$W/shape-count-$v/target/release/shape-count-$v" "$f" && lim "$W/shape-count-$v/target/release/shape-count-$v" --reuse "$f"; } | sed "s/^/$v.cov /" | tee -a "$R" || echo "SHAPE counts $v $f FAILED" | tee -a "$R"
+  done
+  [ $HAVE_LEX = 1 ] && cg_run "M.lex.$f" '*mono_prof_lex*' "$(mono prof M typescript)" --lex-once "$f"
+  for sm in "" -reuse; do
+    cells=
+    for v in $SVARIANTS; do
+      cells="$cells cst$v=$(shape_cell "$v.parse$sm.$f" ACCEPT) shape$v=$(shape_cell "$v.shape$sm.$f" BUILT)"
+      lim node "$H/cg-self.ts" "$OUT/cg/$v.shape$sm.$f.out" 40 > "$OUT/cg/$v.shape$sm.$f.top.txt" || true
+    done
+    [ $HAVE_OXC = 1 ] && cells="$cells oxc=$(shape_cell "C.parse$sm.$f" ACCEPT)"
+    echo "SHAPE $f $([ -n "$sm" ] && echo reuse || echo fresh)$cells" | tee -a "$R"
+  done
+done
 
 phase go-ts-targets "Go and TS targets: work per parse of the same inputs (Go: Callgrind instructions; TS target: V8 block executions)"
 # So that a change which improves one target only shows as a move in one column of the summary.
