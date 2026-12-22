@@ -777,6 +777,10 @@ export function detectConditionalType(grammar: Grammar): string | null {
 
 export interface RegexLiteralInfo {
   flagsPattern: string;   // e.g., '[gimsuy]*'
+  // The whole literal, as a lookahead at its opening `/`, when the token can contain no line break: a line
+  // on which the token does not match holds no regex literal, so no region may open there. Empty for a token
+  // that can span lines, of which an engine that reads line by line sees only the first part.
+  literalAhead: string;
   preceedingKeywords: string[];  // keywords that can precede a regex literal
   precedingChars: string[];  // single-char operators/punctuation that can precede regex
   // Chars (e.g. `!`) that are AMBIGUOUS postfix/prefix ops: a regex may follow one ONLY in
@@ -907,7 +911,10 @@ export function detectRegexLiteral(grammar: Grammar): RegexLiteralInfo | null {
     }
   }
 
-  return { flagsPattern, preceedingKeywords, precedingChars, postfixAmbiguousChars, commentSecondChars, blockComments, memberAccessTexts: highlightFacts(grammar).memberAccessTexts };
+  const spansLines = patternInfo(regexToken.pattern).chars.some(([from, to]) => from <= 10 && 10 <= to);
+  const literalAhead = spansLines ? '' : `(?=${tokenPatternSource(regexToken)})`;
+
+  return { flagsPattern, literalAhead, preceedingKeywords, precedingChars, postfixAmbiguousChars, commentSecondChars, blockComments, memberAccessTexts: highlightFacts(grammar).memberAccessTexts };
 }
 
 // ── Declaration pattern detection ──

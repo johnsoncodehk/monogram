@@ -53,6 +53,7 @@ const DISPOSITION: Record<string, [string, string]> = {
   'name -> punct': ['monarch', 'an operator word as a property name (`s.is`, `x.delete`)'],
   'text -> name': ['convention', 'a Unicode 15 identifier character: vscode-oniguruma\'s Unicode tables are older than V8\'s (both read \\p{ID_Start})'],
   'text -> invalid': ['monarch', 'a non-ASCII identifier character Monarch does not read'],
+  'punct -> invalid': ['convention', 'a `/` where the grammar reads no regular expression and no division (`/<U+2028>/`, which the parser rejects): TextMate draws the operator, Monarch no token'],
   'comment -> regexp': ['convention', 'U+2028 / U+2029 end a line for the parser; TextMate is fed `\\n` lines'],
   'comment -> name': ['convention', 'as above (and a `#!` line)'],
 };

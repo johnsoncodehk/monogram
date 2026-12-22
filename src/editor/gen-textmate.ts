@@ -1410,7 +1410,7 @@ function generateRegexLiteralPatterns(
     if (commentBody) prefixCaptures['2'] = { name: `comment.block.${langName}` };
     result['regex-literal-prefix-ops'] = {
       name: `string.regexp.${langName}`,
-      begin: `${fullLookbehind}\\s*([${prefixOpClass}](?:\\s*[${prefixOpClass}])*)\\s*${commentPrefix}(/)${commentExclude}`,
+      begin: `${fullLookbehind}\\s*([${prefixOpClass}](?:\\s*[${prefixOpClass}])*)\\s*${commentPrefix}${info.literalAhead}(/)${commentExclude}`,
       beginCaptures: prefixCaptures,
       end: `(/)(${info.flagsPattern})`,
       endCaptures: {
@@ -1423,7 +1423,7 @@ function generateRegexLiteralPatterns(
 
   result['regex-literal'] = {
     name: `string.regexp.${langName}`,
-    begin: `${fullLookbehind}\\s*${commentPrefix}(/)${commentExclude}`,
+    begin: `${fullLookbehind}\\s*${commentPrefix}${info.literalAhead}(/)${commentExclude}`,
     beginCaptures,
     end: `(/)(${info.flagsPattern})`,
     endCaptures: {
@@ -1472,6 +1472,9 @@ function generateRegexInternalPatterns(): Record<string, TmPattern> {
   // groups split the escape KINDS so each endpoint escape keeps its own scope.
   const rangeStart = `(?:.|(${numericEscape})|(\\\\c[A-Z])|(\\\\.))`;
   const rangeEnd = `(?:[^\\]\\\\]|(${numericEscape})|(\\\\c[A-Z])|(\\\\.))`;
+  // The `/` that closes the literal: outside a class and an escape (each drawn by its own pattern) a `/` is
+  // nothing else, so a group still open there (`/(ab/`, a token all the same) ends with the literal.
+  const literalEnd = '(?=/)';
 
   // The character-class set `[ … ]` (and negated `[^ … ]`). A range like `a-z`
   // is highlighted whole; anything else falls through to the shared single-char
@@ -1535,7 +1538,7 @@ function generateRegexInternalPatterns(): Record<string, TmPattern> {
           '5': { name: 'meta.assertion.look-behind.regexp' },
           '6': { name: 'meta.assertion.negative-look-behind.regexp' },
         },
-        end: '(\\))',
+        end: `(\\))|${literalEnd}`,
         endCaptures: { '1': { name: 'punctuation.definition.group.regexp' } },
         patterns: [{ include: '#regexp' }],
       },
@@ -1548,7 +1551,7 @@ function generateRegexInternalPatterns(): Record<string, TmPattern> {
           '1': { name: 'punctuation.definition.group.no-capture.regexp' },
           '2': { name: 'variable.other.regexp' },
         },
-        end: '\\)',
+        end: `\\)|${literalEnd}`,
         endCaptures: { '0': { name: 'punctuation.definition.group.regexp' } },
         patterns: [{ include: '#regexp' }],
       },

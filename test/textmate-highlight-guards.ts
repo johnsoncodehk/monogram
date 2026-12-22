@@ -21,6 +21,7 @@ await loadWASM(wasmBin.buffer.slice(wasmBin.byteOffset, wasmBin.byteOffset + was
 const grammarFiles: Record<string, string> = {
   'source.ts': 'typescript.tmLanguage.json',
   'source.tsx': 'typescriptreact.tmLanguage.json',
+  'source.js': 'javascript.tmLanguage.json',
   'source.js.jsx': 'javascriptreact.tmLanguage.json',
   'text.html.basic': 'html.tmLanguage.json',
 };
@@ -198,6 +199,24 @@ const cases: Case[] = [
   { label: 'html: in a value `&ampx` / `&copy=` are text, `&amp,` a reference', scope: 'text.html.basic', lines: ['<a title="&ampx &copy=1 &amp,">'],
     checks: [{ line: 0, text: '&ampx &copy=1 ', scope: 'constant.character.entity', absent: true },
              { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
+
+  // ── A region that opens never swallows the code after it. A regular expression literal contains no line break (its
+  // token says so), so its region opens only where the whole literal stands on the line: `const a = /ab` being typed, or
+  // a `</Name>` where elements are no syntax, leaves the next line alone. A `(` the literal leaves open ends with it.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    { label: `${scope}: an unfinished regex ends with its line`, scope, lines: ['const a = /ab', 'const x = 1;'],
+      checks: [{ line: 0, text: 'ab', scope: 'string.regexp', absent: true }, { line: 1, text: 'const', scope: 'storage.type' }] },
+    { label: `${scope}: an unfinished regex after a prefix \`!\` ends with its line`, scope, lines: ['a = !/ab', 'const x = 1;'],
+      checks: [{ line: 1, text: 'const', scope: 'storage.type' }] },
+    { label: `${scope}: an unfinished regex class ends with its line`, scope, lines: ['a = /[ab/', 'const x = 1;'],
+      checks: [{ line: 1, text: 'const', scope: 'storage.type' }] },
+    { label: `${scope}: a group left open in a regex ends with the regex`, scope, lines: ['a = /(a(?=b/g; const y = 1;', 'const x = 1;'],
+      checks: [{ line: 0, text: 'g', scope: 'keyword.other.regexp' }, { line: 0, text: 'const', scope: 'storage.type' }, { line: 1, text: 'const', scope: 'storage.type' }] },
+    { label: `${scope}: a \`/\` in a class or an escape does not end a group`, scope, lines: ['a = /([/)]\\/c)/g;'],
+      checks: [{ line: 0, text: 'c', scope: 'meta.group.regexp' }, { line: 0, text: 'g', scope: 'keyword.other.regexp' }] },
+  ]),
+  { label: 'source.js: a close tag is no regex to the end of the file', scope: 'source.js', lines: ['  </Avatar>', 'const x = 1;'],
+    checks: [{ line: 1, text: 'const', scope: 'storage.type' }] },
 ];
 
 let passed = 0;
