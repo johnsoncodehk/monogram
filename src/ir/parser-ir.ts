@@ -1217,7 +1217,15 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
 // prefix operator, whose LED loop a slash operator or postfix, or whose template holes run a reader.
 // A rule outside it parses no slash, and neither does a candidate (`arm`: an rd rule's alternative, a
 // Pratt rule's NUD arm) whose steps reach none: it demands nothing (no trail hooks).
-export function slashReaders(ir: ParserIR, slash: SlashForms): { rules: Set<string>; looks: boolean[]; reads: (st: Step) => boolean; arm: (r: RdRule | PrattRule, i: number) => boolean } {
+// A fact of a whole IR, found once (by its rule list) and kept.
+const perIR = <K, T>(find: (ir: K & { rules: RuleIR[] }) => T): ((ir: K & { rules: RuleIR[] }) => T) => {
+  const kept = new WeakMap<object, { v: T }>();
+  return (ir) => { let x = kept.get(ir.rules); if (x === undefined) kept.set(ir.rules, (x = { v: find(ir) })); return x.v; };
+};
+type SlashReaders = { rules: Set<string>; looks: boolean[]; reads: (st: Step) => boolean; arm: (r: RdRule | PrattRule, i: number) => boolean };
+export const slashReaders: (ir: ArmFacts) => SlashReaders | null = perIR((ir: ArmFacts) => (ir.slash === undefined ? null : findSlashReaders(ir, ir.slash)));
+type ArmFacts = Pick<ParserIR, 'rules' | 'lookaheads' | 'slash'>;
+function findSlashReaders(ir: ArmFacts, slash: SlashForms): SlashReaders {
   const isLit = (v: string): boolean => slash.lits.includes(v);
   const ruleReads = new Set<string>(), lookReads = new Array<boolean>(ir.lookaheads.length).fill(false);
   const reads = (st: Step): boolean => (st.t === 'lit' && isLit(st.value)) || (st.t === 'altlit' && st.opts.some((o) => isLit(o.value))) || (st.t === 'sep' && isLit(st.delim))
@@ -1300,7 +1308,7 @@ export function slashCheck(ir: ParserIR, slash: SlashForms): void {
   }
   // (2) which rules and lookaheads reach a read (a least fixed point over the calls)
   const byName = new Map(ir.rules.map((r) => [r.name, r] as const));
-  const { rules: ruleReads, looks: lookReads, reads } = slashReaders(ir, slash);
+  const { rules: ruleReads, looks: lookReads, reads } = findSlashReaders(ir, slash);
   // (3) the parser demands a slash's form only where a Pratt rule reads one: its NUD at a slash (the
   // regex token is a NUD leaf) and its LED loop at the regex token (a slash operator). A literal, a
   // separator or a token step of a slash form would read it as the lexer guessed.
@@ -2773,6 +2781,8 @@ export type Forms = {
 // step they are read from (which matcher a literal takes, whether a body is guarded, what mark an
 // attempt needs in this form, whether a call has a recording form, what a recognized context does).
 export type StepLowering = {
+  // an arm's form when it won (assign-targets.ts ArmForm): the last operand's, that without its low bits (FORM_LOW), a container's
+  form: { own: string; high: string; acc: string };
   ids: LexIdPlan;
   builds: boolean;                               // a building form; else it recognizes: it keeps no list and computes no form
   records?: { rules: ReadonlySet<string>; shared: readonly boolean[] };   // a recording form: the rules and shared steps that have one (Forms.siteRules, siteShared)
@@ -2996,28 +3006,48 @@ export function dispatchWalk(d: Dispatch, ids: LexIdPlan, arm: (i: number, keyed
 // function around the statements, the checkpoint and undo, how an alternative's match is accepted
 // (`accept(i)`: a node finished for alternative i, or only `true` when recognizing; the place a
 // per-alternative construction by a shape plan would go), the candidate frame and its guard.
+/** A candidate of a longest-match list, as its frame reads it. */
+export type Cand = {
+  i: number; cond: string;                       // the candidate; its steps
+  site: number | null;                           // its candidate memo site (candMemoSites; null: none in this form)
+  slash: boolean;                                // it may read a slash (slashReaders.arm): not taken, the demands it made are undone
+  ties: boolean; marks: boolean; last: boolean;  // Dispatch.ranked (a tie is won by the one declared earlier: beats), .marked (bestMark), .final
+};
+/** The list around them: whether a tie is compared (the best one's index `bi` is kept), whether one may be tried after a
+ *  winner, whether the best's form is kept (RdRule.altForm). */
+export type CandList = { ties: boolean; moves: boolean; forms: boolean };
+/** A committed candidate (Commit): undo: its failure is undone to a checkpoint; nullable: it may match no token (then
+ *  none is matched). */
+export type CommitArm = Pick<Cand, 'i' | 'cond' | 'site' | 'slash'> & { undo: boolean; nullable: boolean };
+/** Whether candidate c, just ended at pos, beats the best so far (B: how the target names the best's end, and equality). */
+export const beats = (c: Cand, pos: string, B: { best: string; eq: string }): string => (c.ties ? `(${pos} > ${B.best} || ${pos} ${B.eq} ${B.best} && ${c.i} < bi)` : `${pos} > ${B.best}`);
+export const bestMark = (c: Cand): string => (c.marks ? ` bi = ${c.i};` : '');
+const candList = (d: Dispatch, forms: boolean): CandList => ({ ties: d.ranked.length > 0, moves: [...dispatchArms(d)].some((i) => !d.final.includes(i)), forms });
+const armForm = (f: ArmForm, S: StepLowering, pratt = false): string => (f.k === 'const' ? `${f.v}` : f.k === 'acc' ? S.form.acc : pratt ? S.form.high : S.form.own);
 export type RuleLowering = {
   steps: StepLowering;                           // the alternatives' steps
   fn(lines: string[]): string;                   // the rule's function around its statements
   noTokens: string;                              // the token list is empty (RdRule.emptyAlt)
   ind: string;                                   // a statement's indentation
   ifThen(test: string, then: string): string;    // `if test then` (no indentation)
-  accept(i: number): string;                     // the statement returning alternative i's match
+  accept(i: number, form: string | null): string;   // the statement returning alternative i's match; form: the form it sets (RdRule.altForm; null: none, or a unit arm's, set by its call)
   open(clean: boolean): string;                  // PREDICTIVE / SINGLE: the checkpoint at entry (clean: RdRule.clean, only what accept reads)
   peekOrFail: string;                            // PREDICTIVE: buffer the next token; none: no match
   armJoin: string;                               // between PREDICTIVE arms
   fail(clean: boolean): string;                  // undo to the checkpoint; no match (clean: RdRule.clean, nothing to undo)
-  openBest(d: Dispatch): string;                 // LONGEST: the checkpoint and the best so far
+  openBest(l: CandList): string;                 // LONGEST: the checkpoint and the best so far
   peekOpt: string;                               // LONGEST: buffer the next token (when a guard reads it)
-  cand(d: Dispatch, i: number, cond: string, site: number | null): string;      // the CANDIDATE frame of alternative i; site: its candidate memo site (candMemoSites), null: none in this form
+  memo?: boolean;                                // this form keeps the candidate memo (candMemoSites)
+  cand(c: Cand, form: string | null): string;    // the CANDIDATE frame of an alternative; form: the form kept with it when it is the best (null: none is kept)
   guard(g: Guard, keyed: boolean, stmt: string): string;   // the candidate's statement under its Guard
   dispatch: DispatchLowering;
-  closeBest: string;                             // LONGEST: go to the best's end; return it
+  closeBest(forms: boolean): string;             // LONGEST: go to the best's end; return it
   // COMMITTED CHOICE (RdRule.altCommit): before the frame, the buffered token's Commit switch.
   commitPeek: string;                            // buffer the next token for the switch and the frame after it
   commitSteps?: StepLowering;                    // the committed alternative's steps, where the switch runs over another receiver than the frame
   guardConds(g: Guard): string[];                // a Guard's tests of the buffered token (in the switch, where it is present)
-  commit(i: number, conds: string[], cond: string, undo: boolean, nullable: boolean, site: number | null): string;  // site: its candidate memo site (candMemoSites; null: none in this form); alternative i committed: when conds hold its steps `cond` run, its match returned (none of no token, when nullable); else no match. undo: its failure is undone to a checkpoint
+  committed(conds: string[], body: string): string;   // body when conds hold; then no match
+  commit(c: Omit<CommitArm, 'slash'>, form: string | null): string;   // a committed alternative: when its steps match, its match returned (form: as accept's; the demands of one that fails stay: the last demand at an offset decides)
   commitFail: string;                            // no match, from the switch
   commitSw: CommitLowering;
   // RECOGNIZE, THEN BUILD (RdRule.pick; markPicks), a building form's: the frame around the rule's
@@ -3052,15 +3082,20 @@ export const demandTwinCond = (t: DemandTwin, S: StepLowering): string => accCon
 // The literal ids of rule r's demand operators (none: the rule has no demand operator).
 export function demandLids(r: PrattRule, ids: LexIdPlan, D: DemandIR | undefined): number[] {
   return D ? D.ops.filter((o) => o.rule === r.name).map((o) => lidOf(ids, o.op)) : [];
-}/** An rd rule's function in the form `L` spells. */
-// ms: the rule's candidate memo sites (candMemoSites) where this form keeps the memo (the building
-// form), else null.
-export function ruleShell(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites | null = null): string {
-  if (r.emptyAlt === undefined) return L.fn(ruleBody(r, ids, L, ms));
+}
+// The facts of alternative i's candidate in form L beside the list's own (its Dispatch); the form it returns with, or keeps.
+const altArm = (r: RdRule, ir: ArmFacts, L: RuleLowering, i: number, cond: string) => ({
+  i, cond, site: L.memo ? candMemoSites(ir).of.get(r.name)?.alt[i] ?? null : null, slash: slashReaders(ir)?.arm(r, i) ?? false,
+});
+const setForm = (r: RdRule, L: RuleLowering, i: number): string | null => { const f = L.steps.builds ? r.altForm?.[i] : undefined; return f === undefined || f.k === 'unit' ? null : armForm(f, L.steps); };
+const keepForm = (r: RdRule, L: RuleLowering, i: number): string | null => (L.steps.builds && r.altForm ? armForm(r.altForm[i]!, L.steps) : null);
+/** An rd rule's function in the form `L` spells. */
+export function ruleShell(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): string {
+  if (r.emptyAlt === undefined) return L.fn(ruleBody(r, ir, ids, L));
   // RdRule.emptyAlt: with no token at all, that alternative alone (SINGLE); else the rule's choice.
   const k = r.emptyAlt;
-  const empty = [L.open(r.clean), `${L.ind}${L.ifThen(accCond(r.altForm?.[k], armConj(r.alts[k]!, L.steps), L.steps), L.accept(k))}`, L.fail(r.clean)];
-  return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ids, L, ms).join('\n')}\n${L.ind}}`]);
+  const empty = [L.open(r.clean), `${L.ind}${L.ifThen(accCond(r.altForm?.[k], armConj(r.alts[k]!, L.steps), L.steps), L.accept(k, setForm(r, L, k)))}`, L.fail(r.clean)];
+  return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ir, ids, L).join('\n')}\n${L.ind}}`]);
 }
 // ── A LONGEST list's alternatives that begin alike: the common prefix parsed once ──
 // Alternatives a..b of a LONGEST list whose steps begin with the same prefix P are, tried in turn
@@ -3163,11 +3198,8 @@ export function altShares(r: RdRule): AltShare[] {
 export type CandMemoSites = { alt: (number | null)[]; nud: (number | null)[]; led: (number | null)[] };
 const callsRule = (s: Step): boolean => s.t === 'rule' || s.t === 'ruleBp' || (s.t === 'tok' && s.hole !== undefined) || stepKids(s).some(callsRule);
 const memoSiteSteps = (steps: readonly Step[]): boolean => steps.slice(0, -1).some(callsRule);
-const CAND_MEMO = new WeakMap<object, { n: number; of: Map<string, CandMemoSites> }>();
 /** The candidate memo's sites of every rule (by name), and their count. */
-export function candMemoSites(ir: Pick<ParserIR, 'rules'>): { n: number; of: Map<string, CandMemoSites> } {
-  const old = CAND_MEMO.get(ir.rules);
-  if (old) return old;
+export const candMemoSites: (ir: Pick<ParserIR, 'rules'>) => { n: number; of: Map<string, CandMemoSites> } = perIR((ir) => {
   let n = 0;
   const of = new Map<string, CandMemoSites>();
   const id = (ok: boolean) => (ok ? n++ : null);
@@ -3188,23 +3220,14 @@ export function candMemoSites(ir: Pick<ParserIR, 'rules'>): { n: number; of: Map
       of.set(r.name, { alt, nud: [], led: [] });
       continue;
     }
-    const nud = r.nudOrder.map((a) => {
-      switch (a.kind) {
-        case 'bracket': return id(memoSiteSteps(r.nudBrackets[a.index]!.steps));
-        case 'seq': return id(memoSiteSteps(guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)));
-        case 'capped': return id(memoSiteSteps(guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)));
-        default: return null;
-      }
-    });
+    const nud = r.nudOrder.map((a) => (a.kind === 'tok' || a.kind === 'prefix' ? null : id(memoSiteSteps(nudSteps(r, a).steps))));
     const firsts = new Map<string, number>();
     for (const b of r.leds) firsts.set(b.first, (firsts.get(b.first) ?? 0) + 1);
     const led = r.leds.map((b, i) => id((firsts.get(b.first) ?? 0) > 1 && (r.ledRebind[i] ?? null) === null && memoSiteSteps(b.steps)));
     of.set(r.name, { alt: [], nud, led });
   }
-  const out = { n, of };
-  CAND_MEMO.set(ir.rules, out);
-  return out;
-}
+  return { n, of };
+});
 // A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one).
 function shareCond(g: AltShare, S: StepLowering): string {
   const I = S.inner();
@@ -3212,14 +3235,14 @@ function shareCond(g: AltShare, S: StepLowering): string {
   const tail = g.mk === null ? longest : S.inPlace('ctx', S.mk([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
   return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');
 }
-function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites | null): string[] {
+function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
   if (r.predictive) {
-    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${L.ifThen(condAt(i, steps), L.accept(i))} }`)}`;
+    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${L.ifThen(condAt(i, steps), L.accept(i, setForm(r, L, i)))} }`)}`;
     return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
-  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];
+  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0, setForm(r, L, 0)))}`, L.fail(r.clean)];
   // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
   // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
   const shares = L.steps.shaped ? [] : altShares(r);
@@ -3229,28 +3252,28 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites 
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i), ms?.alt[i] ?? null));
+  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
-  const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk, ms) : walk, L.closeBest];
-  if (r.altCommit === undefined) return [L.openBest(d), ...(needPeek ? [L.peekOpt] : []), ...frame];
+  const list = candList(d, L.steps.builds && !!r.altForm);
+  const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, ir, L, walk) : walk, L.closeBest(list.forms)];
+  if (r.altCommit === undefined) return [L.openBest(list), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
   const act = (a: CommitAct | null) => (a === null ? L.commitFail
-    : L.commit(a.arm, tests(a), condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S), !a.clean || a.nullable, a.nullable, ms?.alt[a.arm] ?? null));
+    : L.committed(tests(a), L.commit({ ...altArm(r, ir, L, a.arm, condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S)), undo: !a.clean || a.nullable, nullable: a.nullable }, setForm(r, L, a.arm))));
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
-  const rest = dispatchArms(d).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(d), ...frame];
+  const rest = dispatchArms(d).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(list), ...frame];
   return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
 }
 
 // A LONGEST frame with RdRule.pick (see markPicks): the pick function's winner built alone, or
 // (no pair live) `walk`, as before.
-function pickFrame(r: RdRule, L: RuleLowering, walk: string, ms: CandMemoSites | null): string {
+function pickFrame(r: RdRule, ir: ArmFacts, L: RuleLowering, walk: string): string {
   if (!L.pick) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
-  // The winner is the one candidate built: none is tried after it (every one is Dispatch.final) and
-  // none before it, so no tie is compared (none ranked or marked).
-  const arms = [...dispatchArms(pickDispatch(r))].sort((x, y) => x - y), d: Dispatch = { ...r.altDispatch, ranked: [], marked: [], final: arms };
-  const cases = arms.map((i) => ({ i, stmt: L.cand(d, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps), ms?.alt[i] ?? null) }));
+  // The winner is the one candidate built: none is tried after it and none before it, so no tie is compared.
+  const cases = [...dispatchArms(pickDispatch(r))].sort((x, y) => x - y).map((i) => ({ i,
+    stmt: L.cand({ ...altArm(r, ir, L, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)), ties: false, marks: false, last: true }, keepForm(r, L, i)) }));
   return L.pick.frame(cases, walk);
 }
 // The candidates a live pair leaves in the frame: those whose guard admits a token of some pair's
@@ -3379,10 +3402,10 @@ export type LedGuardLowering = {
   when(mask: number, val: number): string;       // a gated led: the context word in force passes (word & mask) === val
   ifAll(parts: string[]): string;                // the `if` before the led's block ('' when nothing gates it)
 };
-// How a NUD arm's node is capped: never; always (a capExpr arm: an assignment-level arrow); or
-// iff its trailing self operand returned capped (PrattRule's cap propagation): the engine's
-// capped flag as that operand left it.
-export type NodeCap = 'none' | 'arm' | 'tail';
+/** What a NUD arm's node leaves in the engine's state: its form; the access tail closed; the capped flag: never
+ *  ('false'), always (a capExpr arm: an assignment-level arrow) or (capKept) as the arm's trailing self operand left it. */
+export type NudState = { form: string; tail: boolean; capped: string; capKept: boolean };
+export type NudCand = Cand & NudState;
 export type PrattLowering = {
   steps: StepLowering;                           // the arms' steps
   ifAll(conds: string[], stmt: string): string;  // `if conds then stmt` as one statement (stmt alone when none)
@@ -3390,19 +3413,24 @@ export type PrattLowering = {
   lidIs(lid: number): string;                    // the buffered token's literal is lid
   capBelow(bp: number): string;                  // minBp < bp: a capped arm is a candidate
   nudGuard(g: Guard, keyed: boolean): string[];  // the conditions of a NUD candidate's Guard on the buffered token (keyed: its Dispatch key tested the first token)
-  beats(i: number, end: string): string;         // arm i, ending at end, beats the best so far
+  capped: string;                                // the engine's capped flag
+  best: { best: string; eq: string };            // the best's end and equality (beats)
   reachable(open: number, close: number): string;   // a bounded arm (PrattRule.nudBracketClose) can still win: nothing has matched, or the bracket at the frame's start does not close before the best so far ends (the cursor's closesBefore: it reads only tokens the best examined)
   leafEnd: string;                               // where a one-token arm ends
-  nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
-  nudTpl(i: number, hole: string, cooked: boolean, word: { keep: number; set: number } | null): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked), matched in the word `(word & keep) | set` (PrattRule.nudTplCtx; null: the word in force)
+  nudLeaf(c: NudCand): string;                   // a token arm (after its tests): its node as the best
+  nudTpl(c: NudCand, hole: string, cooked: boolean, word: { keep: number; set: number } | null): string;  // a token arm's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked), matched in the word `(word & keep) | set` (PrattRule.nudTplCtx; null: the word in force)
   tplCooked: string;                             // the buffered token, a template without substitutions, has a cooked value (else it is recorded as the farthest such failure)
-  nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap, site: number | null): string;  // the CANDIDATE frame of a sequence arm; site: its candidate memo site (candMemoSites), null: none
+  nudSeq(c: NudCand): string;                    // the CANDIDATE frame of a sequence arm
   // A COMMIT POINT's arm (PrattRule.nudCut), first at its key: as nudSeq, with the engine's cut flag
   // cleared before the arm and read after (the one it found put back). Set: the arm is the choice, as
   // commitSeq's (its match returned at once, its failure the NUD's failure, not kept by the
   // candidate memo: cfmEndCut); clear: nudSeq's candidate.
-  nudCut(i: number, cond: string, closesTail: boolean, cap: NodeCap, site: number | null): string;
-  nudPrefix(i: number): string;                  // the prefix-operator arm
+  nudCut(c: NudCand): string;
+  // The prefix-operator arm, a candidate or (commit) the arm the commit switch chose: the operator's leaf, the
+  // operand at its rbp; an operand that parses but is not the target the operator requires fails the whole Pratt
+  // call, whatever another arm matched.
+  prefix(c: NudCand, commit: boolean): string;
+  prefixForm: string;                            // that operator's form (prattOpTables)
   dispatch: DispatchLowering;
   led: LedGuardLowering;
   ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: number | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
@@ -3429,33 +3457,46 @@ export type PrattLowering = {
   bpOpen(label: boolean, nudBp: boolean, bp: boolean, tail: 'none' | 'read' | 'reassigned'): string; // `bp` up to the loop's buffered token (label: a led continues the loop by name; nudBp: `nud` takes the binding power; bp: `bp` takes it; tail: prattTail, whether the tail flag is declared and reassigned)
   bpClose: string;                               // `bp`'s normal return: the node is not capped (a sub-parse's capped flag, an arrow inside a call's arguments, is not its own)
   nudEnter(bp: boolean): string;                 // `nud` up to its buffered token `t` (none: no match); bp: it takes the binding power (a capped arm reads it)
-  nudOpen: string;                               // `nud`'s candidate frame, up to its candidates
+  nudOpen(l: CandList): string;                  // `nud`'s candidate frame, up to its candidates
   nudClose: string;
   nudEnd: string;                                // the end of `nud`'s function, where it has no frame (the commit switch decides every key)
   // COMMITTED CHOICE (PrattRule.nudCommit): before the frame, the buffered token's Commit switch.
   // Each commit runs its arm when conds hold and returns its node, else fails (commitFail: no
   // match, with the state the frame leaves when nothing matched).
-  commitLeaf(i: number, conds: string[]): string;                 // token arm i
-  commitSeq(i: number, conds: string[], cond: string, closesTail: boolean, cap: NodeCap, undo: boolean, nullable: boolean, site: number | null): string;  // a bracket / sequence / capped arm; site: its candidate memo site (null: none)
-  commitPrefix(i: number, conds: string[]): string;               // the prefix-operator arm
+  committed(conds: string[], body: string, returns?: boolean): string;   // returns: the body always does
+  commitLeaf(i: number, s: NudState): string;    // token arm i
+  commitSeq(c: CommitArm & NudState): string;    // a bracket / sequence / capped arm
   commitFail: string;
   commitSw: CommitLowering;
+  // SLASH FORMS: the statements that ask for the form the rule reads (slashDemands). nud: where the buffered token is a
+  // slash literal (test: that test, null where the case it stands in made it), the NUD parsed again in the regex form;
+  // led: where it is the regex token `kid`, the loop goes on in the division form. inSwitch: asked in the literals' own
+  // case of the commit switch and in the LED group of a token of no literal (prattOpRow), where a rule has them, not of
+  // every token at the head of the NUD and of the loop (inGroup: that case).
+  demand: { inSwitch: boolean; nud(test: string | null, bp: boolean): string; led(kid: number, inGroup: boolean): string };
 };
-/** A Pratt rule's functions in the form `L` spells. */
+// A commit switch whose cases on the literals `lids` begin with the statement `ask` (literals of one case stay one).
+const askingSwitch = (C: CommitLowering, lids: string[], ask: string): CommitLowering => ({ ...C, sw: (by, cases, dflt) => {
+  if (by !== 'lid') return C.sw(by, cases, dflt);
+  const at = lids.map((k) => cases.find((c) => c.keys.includes(k)));
+  const own = [...new Set(at)].map((c) => ({ keys: lids.filter((_, i) => at[i] === c), stmt: [ask, c === undefined ? dflt : c.stmt].filter((x) => x !== '').join('\n'), ends: false }));
+  return C.sw(by, [...cases.map((c) => ({ ...c, keys: c.keys.filter((k) => !lids.includes(k)) })).filter((c) => c.keys.length > 0), ...own], dflt);
+} });
+// A NUD arm of steps (not a token's or a prefix operator's): its guard, its steps after it, the binding power below
+// which alone it is a candidate (a capped arm's).
+const nudSteps = (r: PrattRule, a: NudRef & { index: number }): { g: Guard; steps: Step[]; bp?: number } => {
+  if (a.kind === 'bracket') return { g: null, steps: r.nudBrackets[a.index]!.steps };
+  const [g, steps, bp] = a.kind === 'seq' ? [r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!, a.capBp] : [r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps, r.nudCapped[a.index]!.capBp];
+  return { g, steps: guardedSteps(g, steps), bp };
+};
 // The Pratt rules a step calls at a binding power (a ruleBp step), once per IR.
-const bpCallees = new WeakMap<object, Set<string>>();
-function calledAtBp(ir: Pick<ParserIR, 'rules' | 'lookaheads'>): Set<string> {
-  let out = bpCallees.get(ir.rules);
-  if (out !== undefined) return out;
-  const found = new Set<string>();
-  const seen = new Set<Step>();
+const calledAtBp: (ir: Pick<ParserIR, 'rules' | 'lookaheads'>) => Set<string> = perIR((ir: Pick<ParserIR, 'rules' | 'lookaheads'>) => {
+  const found = new Set<string>(), seen = new Set<Step>();
   const walk = (s: Step): void => { if (seen.has(s)) return; seen.add(s); if (s.t === 'ruleBp') found.add(s.name); for (const k of stepKids(s)) walk(k); };
   for (const r of ir.rules) for (const body of ruleBodies(r)) for (const s of body) walk(s);
   for (const alt of ir.lookaheads) for (const s of alt) walk(s);
-  out = found;
-  bpCallees.set(ir.rules, out);
-  return out;
-}
+  return found;
+});
 // Only a capped arm reads the binding power in `nud` (capBelow): without one, nud takes none.
 /** How a Pratt rule's loop uses the access-tail flag: 'none' (no postfix, postfix token or tail-led
  *  test reads it: the flag is not printed, nor any store to it), 'read' (read, never reassigned),
@@ -3479,42 +3520,44 @@ export function prattTakesBp(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahe
   return nudTakesBp(r) || r.binary.length > 0 || r.postfix.length > 0 || r.prefix.length > 0 || r.ledLbp.some((l) => l !== null) || r.ledRebind.some((x) => x !== null && x !== undefined) || calledAtBp(ir).has(r.name);
 }
 
-export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>, ids: LexIdPlan, L: PrattLowering, ms: CandMemoSites | null = null): string {
+export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps' | 'slash'>, ids: LexIdPlan, L: PrattLowering): string {
   const cond = (steps: Step[]) => armConj(steps, L.steps);
   const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
-  const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
-  const d = r.nudDispatch;
+  const d = r.nudDispatch, ms = candMemoSites(ir).of.get(r.name)!;
+  // Each NUD arm's state when its node is made (NudState), and the facts of its candidate (cond '': the printer's own).
+  const states = r.nudOrder.map((a, i): NudState => {
+    const [tail, kept] = a.kind === 'bracket' ? [r.nudBracketClosesTail[a.index]!, r.nudBracketCapsFromTail[a.index]!] : a.kind === 'seq' ? [r.nudSeqClosesTail[a.index]!, r.nudSeqCapsFromTail[a.index]!] : [a.kind === 'prefix', false];
+    return { form: a.kind === 'prefix' ? L.prefixForm : armForm(r.nudForm?.[i] ?? { k: 'const', v: nudLowForm(r, i) }, L.steps, true), tail, capped: kept ? L.capped : `${a.kind === 'capped'}`, capKept: kept };
+  });
+  const arm = (i: number, cond: string) => ({ ...states[i]!, i, cond, site: ms.nud[i] ?? null, slash: slashReaders(ir)?.arm(r, i) ?? false });
+  const candAt = (i: number, cond = ''): NudCand => ({ ...arm(i, cond), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) });
   // A commit point's arm (PrattRule.nudCut; cutsFirst placed it first at its keys) is printed as its
   // CUT CANDIDATE (nudCut), and its steps, at more than one key, as its run (one shared step).
   const cutOf = new Map((r.nudCut ?? []).map((c) => [c.arm, c]));
-  const cand = (i: number, steps: Step[], tail: boolean, cap: NodeCap, site: number | null): string => {
+  const cand = (i: number, steps: Step[]): string => {
     const c = cutOf.get(i);
-    return c === undefined ? L.nudSeq(i, armCond(i, steps), tail, cap, site) : L.nudCut(i, armCond(i, c.run !== undefined ? [c.run] : steps), tail, cap, site);
+    return c === undefined ? L.nudSeq(candAt(i, armCond(i, steps))) : L.nudCut(candAt(i, armCond(i, c.run !== undefined ? [c.run] : steps)));
   };
+  const capTest = (a: NudRef & { index: number }): string[] => { const { bp } = nudSteps(r, a); return bp === undefined ? [] : [L.capBelow(bp)]; };
   const nudArm = (i: number, keyed: boolean): string => {
     const a = r.nudOrder[i]!;
     switch (a.kind) {
       case 'tok': {
         const k = r.nudToks[a.index]!;
         const tplArm = r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
-        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), ...(tplArm && r.nudTplCooked === 'all' ? [L.tplCooked] : []), L.beats(i, L.leafEnd)], L.nudLeaf(i));
-        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole!, r.nudTplCooked !== undefined, r.nudTplCtx ?? null)}`;
+        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), ...(tplArm && r.nudTplCooked === 'all' ? [L.tplCooked] : []), beats(candAt(i), L.leafEnd, L.best)], L.nudLeaf(candAt(i)));
+        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(candAt(i), r.nudTplHole!, r.nudTplCooked !== undefined, r.nudTplCtx ?? null)}`;
       }
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
         const close = r.nudBracketClose[a.index]!;
-        return L.ifAll([...(keyed ? [] : [L.lidIs(lidOf(ids, b.first))]), ...(close !== null ? [L.reachable(lidOf(ids, b.first), lidOf(ids, close))] : [])], cand(i, b.steps, r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), ms?.nud[i] ?? null));
+        return L.ifAll([...(keyed ? [] : [L.lidIs(lidOf(ids, b.first))]), ...(close !== null ? [L.reachable(lidOf(ids, b.first), lidOf(ids, close))] : [])], cand(i, b.steps));
       }
-      case 'seq': {
-        const g = r.nudSeqGuard[a.index]!;
-        return L.ifAll([...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(g, keyed)], cand(i, guardedSteps(g, r.nudSeqs[a.index]!), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), ms?.nud[i] ?? null));
+      case 'seq': case 'capped': {
+        const { g, steps } = nudSteps(r, a);
+        return L.ifAll([...capTest(a), ...L.nudGuard(g, keyed)], cand(i, steps));
       }
-      case 'capped': {
-        const c = r.nudCapped[a.index]!;
-        const g = r.nudCappedGuard[a.index]!;
-        return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], cand(i, guardedSteps(g, c.steps), false, 'arm', ms?.nud[i] ?? null));
-      }
-      case 'prefix': return L.nudPrefix(i);
+      case 'prefix': return L.prefix(candAt(i), false);
     }
   };
   const G = L.led;
@@ -3543,20 +3586,24 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     if (/\|\||\?/.test(open)) throw new Error(`re-bind: the connector of led ${i} is not a single test: ${open}`);
     return L.rebind({ open, operand: stepExpr(st[1]!, outer), sep: stepExpr(st[2]!, outer), rest: conjOf(st.slice(3), outer), sepLid: lidOf(ids, sep) });
   });
-  const { ledIdx } = prattOpRow(r, ids);
-  const leds = r.leds.length === 0 ? '' : L.ledSwitch(groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {
+  // Where the slash demands are asked (PrattLowering.demand).
+  const dm = ir.slash ? slashDemands(r, ir.slash) : null, hasLeds = r.leds.length > 0;
+  const nudLids = dm?.nud ? ir.slash!.lits.map((l) => lidOf(ids, l)) : [], ledKid = dm?.led ? kidOf(ids, ir.slash!.regex) : null;
+  const nudInSwitch = L.demand.inSwitch && nudLids.length > 0 && (r.nudCommit?.lid.length ?? 0) > 0, ledInSwitch = L.demand.inSwitch && ledKid !== null && hasLeds;
+  const { ledIdx } = prattOpRow(r, ids, L.demand.inSwitch ? ir.slash : undefined);
+  const leds = !hasLeds ? '' : L.ledSwitch([...groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {
     const lid = g.key as number;
     const leaves = exits.has(lid) && ledIf(g.members[g.members.length - 1]!.index) === '';
     return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) =>
-      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms?.led[i] ?? null)}`) };
-  }));
+      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms.led[i] ?? null)}`) };
+  }), ...(ledInSwitch ? [{ key: 0, idx: ledIdx.get(0)!, leaves: false, arms: [L.demand.led(ledKid!, true)] }] : [])]);
   const postToks = r.postfixToks.length === 0 ? ''
     : L.postfixToks(groupByPreserveOrder(r.postfixToks, (tok) => kidOf(ids, tok)).map((g) => g.key as number)) + (r.postfixTplHole !== undefined ? L.postfixTpl(r.postfixTplHole) : '');
   // A rule without postfix (binary) operators prints no postfix (binary) test: its row has no such
   // field, and a test that never passes still costs its instructions on every iteration.
   const hasBin = r.binary.length > 0, hasPost = r.postfix.length > 0;
   const nudBp = nudTakesBp(r), takesBp = prattTakesBp(r, ir);
-  const bp = [L.bpOpen(r.leds.length > 0 || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(r.leds.length > 0 || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
+  const bp = [L.bpOpen(hasLeds || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(ledKid !== null && !ledInSwitch ? [L.demand.led(ledKid, false)] : []), ...(hasLeds || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
   // The committed arm's run-time tests at a key (CommitTest): its token / literal unless the key
   // decides it, its guard's remaining tests, a capped arm's binding power.
   const tests = (t: CommitTest): string[] => {
@@ -3569,25 +3616,22 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
         return [...(t.first ? [L.kidIs(kidOf(ids, k))] : []), ...(ck ? [L.tplCooked] : [])];
       }
       case 'bracket': return t.first ? [L.lidIs(lidOf(ids, r.nudBrackets[a.index]!.first))] : [];
-      case 'seq': return [...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(commitGuard(r.nudSeqGuard[a.index]!, t), false)];
-      case 'capped': return [L.capBelow(r.nudCapped[a.index]!.capBp), ...L.nudGuard(commitGuard(r.nudCappedGuard[a.index]!, t), false)];
+      case 'seq': case 'capped': return [...capTest(a), ...L.nudGuard(commitGuard(nudSteps(r, a).g, t), false)];
       case 'prefix': if (t.first) throw new Error('prattShell: a prefix arm is decided by its key'); return [];
     }
   };
   const act = (c: CommitAct | null): string => {
     if (c === null) return L.commitFail;
-    const a = r.nudOrder[c.arm]!, undo = !c.clean || c.nullable;
+    const a = r.nudOrder[c.arm]!;
     switch (a.kind) {
-      case 'tok': return L.commitLeaf(c.arm, tests(c));
-      case 'bracket': return L.commitSeq(c.arm, tests(c), armCond(c.arm, r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'seq': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'capped': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)), false, 'arm', undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'prefix': return L.commitPrefix(c.arm, tests(c));
+      case 'tok': return L.committed(tests(c), L.commitLeaf(c.arm, states[c.arm]!), true);
+      case 'prefix': return L.committed(tests(c), L.prefix(candAt(c.arm), true));
+      default: return L.committed(tests(c), L.commitSeq({ ...arm(c.arm, armCond(c.arm, nudSteps(r, a).steps)), undo: !c.clean || c.nullable, nullable: c.nullable }));
     }
   };
-  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, L.commitSw)];
-  const frame = r.nudCommit !== undefined && dispatchArms(d).size === 0 ? [L.commitFail, L.nudEnd] : [L.nudOpen, dispatchWalk(d, ids, nudArm, L.dispatch, false), L.nudClose];
-  const nud = [L.nudEnter(nudBp), ...commit, ...frame].join('\n');
+  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, nudInSwitch ? askingSwitch(L.commitSw, nudLids.map(String), L.demand.nud(null, nudBp)) : L.commitSw)];
+  const frame = r.nudCommit !== undefined && dispatchArms(d).size === 0 ? [L.commitFail, L.nudEnd] : [L.nudOpen(candList(d, true)), dispatchWalk(d, ids, nudArm, L.dispatch, false), L.nudClose];
+  const nud = [L.nudEnter(nudBp), ...(nudLids.length > 0 && !nudInSwitch ? [L.demand.nud(nudLids.map(L.lidIs).join(' || '), nudBp)] : []), ...commit, ...frame].join('\n');
   return [L.entry(takesBp), bp, nud].join('\n');
 }
 
@@ -4540,7 +4584,9 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
  *  switch is `row >> 27`, cases 1..k, so its lowering is a dense jump table whatever the lids. */
 export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, lv: 1 << 22, opAt: 1 << 23, skip: 1 << 24, skipShift: 23, ledShift: 27, ledMax: 31 } as const;
 export type PrattOpRow = { size: number; rows: number[]; ledIdx: Map<number, number> };
-export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
+// ask: the slash forms, where the LED loop's demand (slashDemands) is a group of the row's: the last one, of the row
+// of a token of no literal, which is no operator, so the loop ends there when the demand is refused.
+export function prattOpRow(r: PrattRule, plan: LexIdPlan, ask?: SlashForms): PrattOpRow {
   const ops = prattOpTables(r, plan);
   let size = 1;
   while (size < ops.size) size <<= 1;
@@ -4560,8 +4606,9 @@ export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
     if (lead > 0) rows[lead] |= OP_ROW.lead;
   }
   const ledIdx = new Map<number, number>();
-  for (const g of groupByPreserveOrder(r.leds, (b) => lidOf(plan, b.first))) {
-    const lid = g.key as number;
+  const asks = ask !== undefined && r.leds.length > 0 && slashDemands(r, ask).led;
+  if (asks && rows[0]) throw new Error(`portable: ${r.name}: an operator row for a token of no literal`);
+  for (const lid of [...groupByPreserveOrder(r.leds, (b) => lidOf(plan, b.first)).map((g) => g.key as number), ...(asks ? [0] : [])]) {
     if (ledIdx.size === OP_ROW.ledMax) throw new Error(`portable: ${r.name}: more than ${OP_ROW.ledMax} led groups do not fit the operator row`);
     ledIdx.set(lid, ledIdx.size + 1);
     rows[lid] |= ledIdx.size << OP_ROW.ledShift;
@@ -4582,14 +4629,14 @@ export function binLeftOps(ops: PrattOpTables): Array<{ lid: number; ctx: number
     return [{ lid: b.lid, ...b.left }];
   });
 }
-/** What a Pratt rule's printers read of its forms (assign-targets.ts; without target contexts a
- *  NUD arm's is nudLowForm, a postfix token's 0, a postfix or binary node's 1), derived once. Behind
+/** What a Pratt rule's printers read of its forms (assign-targets.ts; without target contexts
+ *  a postfix token's 0, a postfix or binary node's 1), derived once. Behind
  *  the operator row's test bit: the left operand's `test` ('left': leftOps' switch, else the low bits;
  *  'demand': the low bits, else a twin number goes to the cold <rule>_demand; 'low') and the binary
  *  node's form `bin` ('leaf': binLeaf, plus keep's pass bits; 'demand': demForm for a demand
  *  operator (dem), else 1; 'one'). `lid`: the test or the form reads the operator's lid. */
 export type PrattForms = {
-  nud: ArmForm[]; post: number; tpl: { key: string; form: number };   // tpl: the interpolated-template postfix's
+  post: number; tpl: { key: string; form: number };   // tpl: the interpolated-template postfix's
   postTok(kid: number): { key: string; form: number };   // the postfix token arm a kind selects (the first declared): its node key, its form
   leftOps: Array<{ lid: number; ctx: number; acc: number }>; keep: PrattForms['leftOps'];   // keep: those whose node takes pass bits from the left operand
   dem: number[]; demForm: number; defer: number;         // DemandIR: 1 | assigned; the twin number's mask
@@ -4605,7 +4652,6 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
   };
   const leftOps = binLeftOps(prattOpTables(r, ids)), D = ir.assignTargets?.demand, dem = demandLids(r, ids, D);
   return {
-    nud: r.nudOrder.map((_, i) => r.nudForm?.[i] ?? { k: 'const', v: nudLowForm(r, i) }),
     postTok, tpl: ir.tpl ? postTok(kidOf(ids, ir.tpl.token)) : { key: 'post0', form: 0 }, post: r.postForm ?? 1,
     leftOps, keep: leftOps.filter((o) => o.acc), dem, demForm: 1 | (D?.assigned ?? 0), defer: D?.defer ?? 0,
     test: leftOps.length ? 'left' : dem.length ? 'demand' : 'low',
@@ -4615,6 +4661,21 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
     opAt: r.binary.some((b) => b.operandsAt),
   };
 }
+
+/** The binary operator's tests and its node's form, over how a target spells their parts: `refuse`, the left operand
+ *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's. */
+export type OperandSpell = {
+  is(flag: number): string;                      // the operator row's flag is set
+  low(form: string): string; left: string; right: string;   // a form's low bits (FORM_LOW); the two operands' forms
+  eq: string; ne: string;
+  test: string;                                  // the left operand fails its context or demand (PrattForms.test 'left' / 'demand')
+  keep: string; dem: string; skip: string;       // the node's pass bits from the left operand; a demand operator's form; the row's skip bit
+};
+export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string } => ({
+  refuse: `${E.is(OP_ROW.test)} && ${F.test === 'low' ? `${E.low(E.left)} ${E.ne} 0` : E.test} || ${E.is(OP_ROW.noUnary)} && ${E.low(E.left)} ${E.eq} ${FORM_UNARY}${F.opAt ? ` || ${E.is(OP_ROW.opAt)} && ${E.low(E.left)} ${E.eq} ${FORM_SKIP}` : ''}`,
+  refuseRight: F.opAt ? `${E.is(OP_ROW.opAt)} && ${E.low(E.right)} ${E.eq} ${FORM_SKIP}` : null,
+  form: `${F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | ${E.keep}` : ''}` : F.bin === 'demand' ? E.dem : '1'}${F.opAt ? ` | ${E.skip}` : ''}`,
+});
 
 /** The LED loop's exits: the literal ids of a Pratt rule's led groups (its leds by first literal)
  *  after which the loop ENDS when every arm of the group was tried and failed. The reference
@@ -5348,7 +5409,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   // The trail's hooks (RecoveryTables.slash), in the same order as the sites.
   const slash: Cell[] = [];
   if (trail && ir.slash) {
-    const sf = ir.slash, sr = slashReaders(ir, sf);
+    const sf = ir.slash, sr = slashReaders(ir)!;
     const slOf: Cell[] = Array.from({ length: n }, () => -1);
     for (const r of ir.rules) {
       if (!sr.rules.has(r.name)) continue;
