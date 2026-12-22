@@ -9,7 +9,8 @@ name: measure bench
 # job: reuse (one CstBuilder kept / one oxc Allocator reset() before each parse), fresh (a new one per
 # parse, repeated in one process) and once (one parse per process, the first, no warm-up: a command
 # that parses a file and exits). With the typescript grammar the typed AST builds of D and E (Dt, Et)
-# run too, on the part of four inputs their shape covers; with typescriptreact on jsx-corpus.tsx and gen-tm.tsx.
+# run too, on the part of four inputs their shape covers; with typescriptreact on jsx-corpus.tsx, gen-tm.tsx and
+# real.tsx.
 #
 # - workflow_dispatch: commit, baseline, grammar, mode, rounds.
 # - a pull request labelled `measure-bench`: E = its head, D = its merge base, typescript grammar,

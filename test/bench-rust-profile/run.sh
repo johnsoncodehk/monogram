@@ -102,12 +102,13 @@ fi
 OXC=$OXC_TARGET/release
 
 phase inputs "inputs (made by emit.sh)"
-# At full scope oxc-check checks the pinned list of the element parts oxc rejects (both scopes leave
-# those out of the element inputs, which this writes again as they are).
+# At full scope oxc-check checks the pinned lists of what oxc rejects (both scopes leave it out of the
+# element inputs and real.tsx, which these write again as they are).
 [ $HAVE_OXC = 0 ] || node "$H/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs" "--oxc-check=$OXC/oxc-check"
+[ $HAVE_OXC = 0 ] || node "$H/real-input.ts" "$W/inputs" "--oxc-check=$OXC/oxc-check"
 HTMLS="html-text.html html-raw.html html-dense.html"
 MAIN="checker.ts gen-tm.ts typescript.d.ts dense-semi.ts"
-ELEMENTS="jsx-corpus.tsx jsx-corpus.jsx gen-tm.tsx"
+ELEMENTS="jsx-corpus.tsx jsx-corpus.jsx gen-tm.tsx real.tsx"
 INPUTS="$MAIN typescript.js parser.ts synth2mb.ts typescript.ts nonascii.ts dense-plus.ts $ELEMENTS $HTMLS"
 (cd "$W/inputs" && wc -c $INPUTS && sha256sum $INPUTS)
 cd "$W/inputs"

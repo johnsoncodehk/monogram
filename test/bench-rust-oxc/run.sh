@@ -11,7 +11,9 @@
 # test/fixtures/shape-tsc-synthesized.ts, typescriptreact: shape-tsc-tsx.ts), <v>t = its parser that builds a typed AST, as
 # oxc does. Timed on <input>.cov.ts(x), the part of a real input the shape covers (test/bench-rust-profile/shape-inputs.ts),
 # where the CST builds and oxc run too.
-# BENCH_GRAMMAR=typescriptreact times jsx-corpus.tsx (test/bench-rust-profile/element-inputs.ts: the TSX of tsc's tests) and gen-tm.tsx.
+# BENCH_GRAMMAR=typescriptreact times jsx-corpus.tsx (test/bench-rust-profile/element-inputs.ts: the TSX of tsc's tests), gen-tm.tsx
+# and real.tsx (test/bench-rust-profile/real-input.ts: files of real React code). The typed shape builds all of real.tsx, so
+# its typed builds run on real.tsx itself and no identical real.cov.tsx is timed a second time.
 set -euo pipefail
 ROUNDS=${1:-9}
 ulimit -s 1048576   # KB: the parsers recurse per nesting level, on the main thread
@@ -110,6 +112,7 @@ git show 2632c2c:typescript.ts > "$W/inputs/typescript.ts"
 node "$H/synth2mb.ts" "$W/inputs/synth2mb.ts"
 node "$H/synth-nonascii.ts" "$W/inputs/nonascii.ts"
 INPUTS="typescript.js checker.ts synth2mb.ts typescript.d.ts parser.ts gen-tm.ts typescript.ts nonascii.ts"
+WHOLE=""   # an input the typed builds run on as it is
 if [ "$GRAMMAR" = typescriptreact ]; then
   CASES=/tmp/ts-repo/tests/cases
   if [ ! -d "$CASES" ]; then
@@ -119,8 +122,13 @@ if [ "$GRAMMAR" = typescriptreact ]; then
   fi
   node "$PF/element-inputs.ts" "$CASES" "$W/inputs"
   cp "$W/inputs/gen-tm.ts" "$W/inputs/gen-tm.tsx"   # (plain TypeScript, no element: what the element machinery costs outside elements)
-  INPUTS="jsx-corpus.tsx gen-tm.tsx"
-  [ -z "$TYPED" ] || { (cd "$W/inputs" && node --stack-size=7000 "$PF/shape-inputs.ts" inputs "$COVER" $INPUTS); INPUTS="$INPUTS jsx-corpus.cov.tsx gen-tm.cov.tsx"; }
+  node "$PF/real-input.ts" "$W/inputs" "--oxc-check=$OXC_TARGET/release/oxc-check"
+  INPUTS="jsx-corpus.tsx gen-tm.tsx real.tsx"
+  if [ -n "$TYPED" ]; then
+    (cd "$W/inputs" && node --stack-size=7000 "$PF/shape-inputs.ts" inputs "$COVER" $INPUTS)
+    INPUTS="$INPUTS jsx-corpus.cov.tsx gen-tm.cov.tsx"
+    if cmp -s "$W/inputs/real.tsx" "$W/inputs/real.cov.tsx"; then WHOLE=real.tsx; else INPUTS="$INPUTS real.cov.tsx"; fi
+  fi
 elif [ -n "$TYPED" ]; then
   (cd "$W/inputs" && node --stack-size=7000 "$PF/shape-inputs.ts" inputs "$COVER" checker.ts parser.ts gen-tm.ts typescript.ts)
   INPUTS="$INPUTS checker.cov.ts parser.cov.ts gen-tm.cov.ts typescript.cov.ts"
@@ -132,7 +140,7 @@ cd "$W/inputs"
 "${BIN[C]%/*}/oxc-check" $INPUTS | tee "$W/logs/check-C.txt"
 for v in $BUILDS; do
   for f in $INPUTS; do
-    case $v:$f in ?t:*.cov.ts|?t:*.cov.tsx) ;; ?t:*) continue;; esac   # a typed build has no value for the rest of a file
+    case $v:$f in ?t:*.cov.ts|?t:*.cov.tsx|?t:"$WHOLE") ;; ?t:*) continue;; esac   # a typed build has no value for the rest of a file
     if out=$("${BIN[$v]}" --check "$f" 2>&1); then echo "$v $out"; else echo "$v CRASH $f: $(echo "$out" | tail -2)"; fi
   done | tee "$W/logs/check-$v.txt"
 done

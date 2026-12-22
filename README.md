@@ -11,8 +11,9 @@ The aim: write one grammar, get a proven parser in each target language in the s
 the best hand-written parser for that language, plus highlighters. What is demonstrated today
 is the TypeScript / JavaScript family: there the Rust target takes less time than oxc, a leading
 hand-written parser, on every TypeScript file timed so far: 1% to 41% less when it builds a CST, and 1% to
-51% less when it builds an AST as oxc does. On code full of JSX elements it takes about as long as oxc
-with the CST and up to 22% longer with the AST ([Speed](#speed)). The other
+51% less when it builds an AST as oxc does. On React code (TSX) it takes 10% to 25% less with the CST and
+between 42% less and 1% more with the AST; only on test code that is nearly all JSX elements does the AST take
+up to 23% longer ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
 A hand-written highlighter guesses at structure with regexes: in `typeof x < y` it must guess
@@ -332,8 +333,10 @@ of 3 or more cloud machines.
 | typed AST, `parser.ts` | 0.80 to 0.85 | 0.49 to 0.59 | 0.73 to 0.78 |
 | typed AST, `typescript.ts` | 0.82 to 0.88 | 0.59 to 0.68 | 0.71 to 0.73 |
 | typed AST, `gen-textmate.ts` | 0.91 to 0.99 | 0.64 to 0.78 | 0.92 to 0.97 |
-| CST, `jsx-corpus.tsx` (element code) | 0.93 to 1.02 | 0.98 to 1.04 | 0.89 to 0.98 |
-| typed AST, `jsx-corpus.tsx` (element code) | **1.10 to 1.22** | 0.74 to 0.95 | **1.14 to 1.19** |
+| CST, `real.tsx` (139 files of five React projects) | 0.84 to 0.89 | 0.82 to 0.90 | 0.75 to 0.85 |
+| typed AST, `real.tsx` | 0.90 to 1.01 | 0.58 to 0.77 | 0.91 to 0.99 |
+| CST, `jsx-corpus.tsx` (nearly all elements) | 0.95 to 1.03 | 0.97 to 1.06 | 0.88 to 0.98 |
+| typed AST, `jsx-corpus.tsx` | **1.09 to 1.23** | 0.72 to 0.95 | **1.14 to 1.19** |
 
 - **A command that parses a file and exits** is the first column. Monogram is ahead of oxc there on every timed TypeScript file,
   with the CST and with the typed AST; the typed AST is closest on `gen-textmate.ts` (1% to 9% ahead), which is mostly
@@ -351,8 +354,11 @@ of 3 or more cloud machines.
   be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
   copies many bytes at once.
 - Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).
-- **Element code is where monogram is behind.** `jsx-corpus.tsx` is the JSX conformance code of the TypeScript compiler that both parsers accept, so
-  it has far more elements than a usual file. The typed AST takes 10% to 22% longer than oxc there, except with new buffers, where the size of the
+- **React code.** `real.tsx` is every 13th file of a pinned set of React code (shadcn/ui, excalidraw, react-spectrum, material-ui, next.js), 519 KB.
+  The CST is ahead of oxc in every run. The typed AST is ahead or level: two of the four runs with one parse per process came out 1% behind.
+  In instructions, with kept buffers, the CST executes 1% fewer than oxc and the typed AST 16% more.
+- **Dense element code is where monogram is behind.** `jsx-corpus.tsx` is the JSX conformance code of the TypeScript compiler that both parsers accept, so
+  it has far more elements than a usual file. The typed AST takes 9% to 23% longer than oxc there, except with new buffers, where the size of the
   file decides (the point above); it is read without two statements that hold `namespace A.B {}`, by both parsers. In instructions, with kept buffers:
   36% more than oxc for the typed AST, 14% more for the CST. TypeScript code without elements (`gen-textmate.ts` read as
   TSX) costs the TSX parser about 3% more instructions than the TypeScript parser.

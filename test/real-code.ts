@@ -160,6 +160,14 @@ async function fetchAll(): Promise<void> {
   for (const source of Object.keys(GIT)) await git(source);
 }
 
+/** The sources of one grammar's corpus() alone: what a job that reads one language fetches. */
+export async function fetchCorpus(lang: Lang): Promise<void> {
+  for (const source of Object.keys(CORPUS[lang])) {
+    if (source.startsWith('npm:')) await npm(source.slice(4), NPM[source.slice(4)]!, sourceDir(source));
+    else await git(source);
+  }
+}
+
 // ── the gate's sample: a few files per grammar, enough to notice a rise in seconds ────────────
 /** Sources of the sample alone: the repository of a package CORPUS takes from npm, at the same version. */
 const SAMPLE_GIT: Record<string, [repo: string, commit: string]> = { mobx: ['mobxjs/mobx', '8e70a7c8688dd2bda286833b2a1ed64bd3562a72'] };   // 7.1.8
