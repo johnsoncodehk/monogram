@@ -966,6 +966,22 @@ fn lex(src: &str) -> Vec<Tok> {
 `;
 // The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
 // the input needs (room.algo.ts).
+// The run of white space after a line break: breaks and tabs by their own test first (a file indented
+// with tabs asks for no word), then the spaces of the indentation.
+const RS_WS_RUN = `/// The end of the white space at i, line breaks included: spaces are read eight at a time.
+fn ws_run(b: &[u8], mut i: usize) -> usize {
+    loop {
+        while i < b.len() && matches!(b[i], 9..=13) { i += 1; }
+        if i >= b.len() || b[i] != 32 { return i; }
+        while let Some(w) = b.get(i..i + 8) {
+            let x = u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]) ^ 0x2020_2020_2020_2020;
+            if x != 0 { i += (x.trailing_zeros() >> 3) as usize; break; }
+            i += 8;
+        }
+        while i < b.len() && b[i] == 32 { i += 1; }
+    }
+}
+`;
 const roomRs = (): string => `${emitRoomFamily(rustLowering)}
 /// Room in v, full, for at least need more elements: done of the input's total units are read.
 #[cold]
@@ -1590,9 +1606,10 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
 `;
   // A whitespace run is consumed in one dispatch round: per byte only "is it still whitespace"
   // is asked; the round's own checks (the loop bound, the template `}` test, the byte match) run
-  // once per run. A run after a line break also takes further breaks: the flag is already set.
+  // once per run. A run after a line break also takes further breaks: the flag is already set; it
+  // is mostly indentation, so its spaces are read eight at a time (ws_run).
   const wsNlArms = nlRs ? '' : `        9 | 11 | 12 | 32 => { pos += 1; while pos < n && matches!(b[pos], 9 | 11 | 12 | 32) { pos += 1; } continue; }
-        10 | 13 => { ${nlVar} = true; pos += 1; while pos < n && matches!(b[pos], 9..=13 | 32) { pos += 1; } continue; }
+        10 | 13 => { ${nlVar} = true; pos = ws_run(b, pos + 1); continue; }
 `;
   const tplOpenByte = tpl && tlen(tpl.open) === 1 ? firstUnit(tpl.open, UNITS) : null;
   // The element lexer keeps whether the frame stack's top has work (ElScan::refresh).
@@ -1714,7 +1731,7 @@ ${uniClassRs ? `${RS_INLINE} fn ${uniClassRs}(cp: isize) -> isize { _uni_class(c
     e
 }
 ` : ''}`;
-  const rxConsts = `${RS_LEX_ERR}${ir.slash ? RS_LEX.replace('fn lex(', '#[allow(dead_code)] // (for runners)\nfn lex(') : RS_LEX}${lexUtf8Helpers}${rxBitTables}${tplLidConsts}${nlRs ? nlRs.consts : ''}`;
+  const rxConsts = `${RS_LEX_ERR}${ir.slash ? RS_LEX.replace('fn lex(', '#[allow(dead_code)] // (for runners)\nfn lex(') : RS_LEX}${nlRs ? '' : RS_WS_RUN}${lexUtf8Helpers}${rxBitTables}${tplLidConsts}${nlRs ? nlRs.consts : ''}`;
   const pavHot = rx ? rsLidAny(ids, rx.postfixAfterValue, 'lid') : 'false';
   // The span itself is the shared family's scanner; this reads which delimiter ended it.
   // (interp, end), or (false, -1) where the source ends first. The lexer scans every piece
