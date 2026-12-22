@@ -1,5 +1,5 @@
 {
-  "ts": {"tokens":11677,"wrong":10,"edits":168,"editsSpread":3},
+  "ts": {"tokens":11677,"wrong":4,"edits":168,"editsSpread":3},
   "tsx": {"tokens":12871,"wrong":8,"edits":204,"editsSpread":18},
   "js": {"tokens":10785,"wrong":7,"edits":204,"editsSpread":5},
   "jsx": {"tokens":3774,"wrong":0,"edits":132,"editsSpread":28},

@@ -330,6 +330,8 @@ const cases: Case[] = [
     ...params(scope, ['const a = {', '  b(c, d = 1) { return c; },', '  async e({ f }, [g], ...h) {},', "  *i(j) {}, set k(l) {}, 'm'(n) {}, [o](p) {},", '  get(q) {}, delete (r) {},', '};'],
       ['1 c', '1 d', '2 f', '2 g', '2 h', '3 j', '3 l', '3 n', '!3 o', '3 p', '4 q', '4 r']),
     ...params(scope, ['f({ on(a) { b(c); } }, function (d) { e(g); });'], ['0 a', '0 d', '!0 c', '!0 g']),
+    ...params(scope, ['a = {', '  1(b, c) { d; }, 0x2(e) { },', '  with(...f) { g; },', '};', 'with (h) { i; }', 'if (j) { k; }'], ['1 b', '1 c', '!1 d', '1 e', '2 f', '!2 g', '!4 h', '!5 j']),   // a method named by a number, or by a word of a statement
+    ...drawn('the word of a constructor', 'storage.type')(scope, ['class A {', '  constructor(...b) { }', '}'], ['1 constructor']),
     ...callees(scope, ['const a = {', '  b(c) {},', '  get d() { return 1; },', '};'], ['1 b', '2 d']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['export function about(a) { b; }', 'function into(c) { d; }', 'const e = { f(g) { h; } };'], ['!0 b', '!1 d', '2 h']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['a(`b) {`);', 'c;', "d(') {');", 'e;', "const f = { g(h = '(', i = `)`) { j; } };"], ['!1 c', '!3 e', '4 j']),
@@ -353,6 +355,9 @@ const cases: Case[] = [
     ...types(scope, ['let a: B | C, d: E[], f!: G;', 'let h: I = j ? k : l, m;'], ['0 B', '0 E', '0 G', '!0 d', '!1 k', '!1 l']),
     ...types(scope, ['a = {', '  b<C = any, D extends E = F>(', '    g?: H<C>,', '    ...i: J[]', '  ): K { return l; },', '  m(', '    { n }: O,', '  ) { },', '};', 'p(', '  q ? r : s,', '  { t: u },', ');'], ['1 C', '1 D', '1 E', '1 F', '2 H', '3 J', '4 K', '!4 l', '6 O', '!10 r', '!10 s', '!11 u']),   // a method of an object, and a call: no argument begins `name:`
     ...params(scope, ['a = {', '  b(', '    // c', '    g?: H,', '    ...i: J[]', '  ) { },', '  m(', '    { n }: O,', '  ) { },', '};', 'p(', '  q ? r : s,', '  { t: u },', ');'], ['3 g', '4 i', '7 n', '!11 q', '!11 r', '!12 u']),
+    ...(scope === 'source.ts' ? types(scope, ['function a() { return <B>c; }', 'throw <D<E>>f;', 'g = h < i;', "j = <K>'l';", 'm = n < o > "p";'], ['0 B', '1 D', '1 E', '!2 i', '3 K', '!4 o']) : []),   // a word that a value follows is no operand
+    ...types(scope, ['const { a, b }: { c: D } = e;', 'let [f]: [G, H] = i, j = k;', 'for (const { l } of m) { n ? { o } : p; }', 'const {', '  q', '}: R<S> = t;', 'u = v;'], ['0 D', '!0 e', '1 G', '1 H', '!1 i', '!1 k', '!2 m', '!2 p', '5 R', '5 S', '!5 t', '!6 v']),   // the type of a destructured variable
+    ...types(scope, ['a = {', '  1(b: C, d) { e; },', '};'], ['1 C']),
     ...params(scope, ['a = {', '  b: c(', "  d: 'e',", '  f: 1,', '  g(', "    h: 'i' | 'j',", '    k: 0 | 1,', '  ) { },', '};'], ['!2 d', '!3 f', '5 h', '6 k']),   // a call that is still being typed takes no key below it
     ...drawn('the word for the object itself', 'variable.language')(scope, ['class A { b(): this is C { } }', 'function d(e): e is F { }'], ['0 this', '!1 e']),
     ...drawn('constants', 'variable.other.constant')(scope, ['const // a', '  b = 1, // c', '  /* d */', '  e = f(g, h = 2),', '', '  i = 3;', 'j = 4;', 'const k = 5, // l', '  m = 6', 'n = 7'], ['1 b', '3 e', '!3 h', '5 i', '!6 j', '8 m', '!9 n']),   // the list goes on over a comment and below its keyword

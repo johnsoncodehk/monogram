@@ -309,8 +309,7 @@ function buildOperandStartClass(grammar: Grammar, identToken: TokenDecl | undefi
   // String / template delimiters (first char of any string/template token).
   for (const tok of grammar.tokens) {
     if (tok.string || tok.template) {
-      const first = tokenPatternStringDelimiters(tok)[0]?.[0];
-      if (first && !/[a-zA-Z0-9]/.test(first)) chars.add(first);
+      for (const [first] of tokenPatternStringDelimiters(tok)) if (!/[a-zA-Z0-9]/.test(first)) chars.add(first);
     }
   }
   // Grouping/opening brackets that begin a grouped type or value.
@@ -1252,6 +1251,7 @@ function generateAngleBracketPatterns(
 function generateTypeCastPattern(
   langName: string,
   operandStart: string,
+  valueWords: string[],
 ): TmPattern {
   const tpBegin = `punctuation.definition.typeparameters.begin.${langName}`;
   const tpEnd = `punctuation.definition.typeparameters.end.${langName}`;
@@ -1260,8 +1260,7 @@ function generateTypeCastPattern(
   // preceded — across bounded whitespace — by an operand-ending char: an identifier
   // char, `)`, `]`, a numeric/quote tail. This keeps `a < b > c`, `f() < g`,
   // `x] < y` as comparisons while staying compatible with TextMate 2.0 Onigmo.
-  // Casts after a keyword that ends in a letter (`return <T>x`) stay a comparison
-  // here — rare, and never a regression (they were unhighlighted before too).
+  // A word a value follows (`return <T>x`) ends no operand.
   const notAfter = notAfterValueWithOptionalWhitespace('\\w$)\\]');
   // Type-shaped inner content, scanned FLAT to the closer (no `\g<>` recursion → no Oniguruma
   // ~20-level subroutine cap, which formerly FLIPPED a cast over a d>=20 nested generic to a
@@ -1278,7 +1277,7 @@ function generateTypeCastPattern(
   const typeStart = `[[:alpha:]_$({\\[]`;
   return {
     name: `meta.cast.expr.${langName}`,
-    begin: `${notAfter}(<)(?=\\s*${typeStart}${typeContent}>\\s*${operandStart})`,
+    begin: `(?=<)${valueWords.length ? `(?:${notAfter}|(?<=${valueWords.map(w => `\\b${w}\\s`).join('|')}))` : notAfter}(<)(?=\\s*${typeStart}${typeContent}>\\s*${operandStart})`,
     beginCaptures: { '1': { name: tpBegin } },
     end: '(>)',
     endCaptures: { '1': { name: tpEnd } },
@@ -3264,7 +3263,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // the flat #comparison fallback so the inner type reaches #type-inner.
     const castTypeRule = facts.angleBracketCast;
     if (castTypeRule) {
-      repository['type-cast'] = generateTypeCastPattern(langName, operandStart);
+      repository['type-cast'] = generateTypeCastPattern(langName, operandStart, facts.regexLiteral?.preceedingKeywords ?? []);
       topPatterns.push({ include: '#type-cast' });
     }
     // Add disambiguation layers to top patterns (order matters!)
@@ -5769,7 +5768,9 @@ function finishedRules(of: Grammar): TmGrammar {
     msInner.push({ include: '#code-block' });
     msInner.push({ include: '$self' });
 
-    const notHead = members ? `(?!(?:${members.heads.map(escapeRegex).join('|')})\\b)` : '';
+    // `with(...a) {` is a member: only a word of a parameter list (`function`, `constructor`) has a `...` in its own bracket.
+    const listed = new Set(facts.directParamKeywords.map(d => d.keyword)), words = (l: boolean) => (members?.heads ?? []).filter(h => listed.has(h) === l).map(escapeRegex).join('|') || '(?!)';
+    const notHead = members ? `(?!(?:${words(true)}|(?:${words(false)})(?!\\s*\\(\\s*\\.\\.\\.))\\b)` : '';
     // (a member's name, private ones included; after a `.` a private name is a call's)
     const signatureName = nameOr(facts.signatureWords, `entity.name.function.${langName}`, members ? 2 : 1,
       `(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)`,
@@ -5813,9 +5814,11 @@ function finishedRules(of: Grammar): TmGrammar {
         const [o, c] = [escapeRegex(open), escapeRegex(close)], not = `[^${escapeForCharClass(open)}${escapeForCharClass(close)}]`;
         return token ? `${o}(?:[^${escapeForCharClass(close)}\\\\]|\\\\.)*${c}` : `${o}(?:${not}|${o}${not}*${c})*${c}`;
       });
+      const numberNames = keyTokens.filter(t => !t.string).map(t => t.name);
+      if (numberNames.length) wraps.push(`[0-9][${nameChars}.]*+`);
       // (not after a name or a closer: there `[a](b)` is a member of what is before it)
-      const wrappedName = wraps.length ? `|(?=[${[...new Set(members.wrapped.map(w => escapeForCharClass(w.open)))].join('')}])(?<![${nameChars})\\]${quotes}])(${wraps.join('|')})\\s*` : '';
-      const wrappedCapture = { patterns: [...[...new Set(members.wrapped.flatMap(w => w.token ?? []))].map(t => ({ include: `#${t.toLowerCase()}` })), ...members.wrapped.flatMap(w => w.token ? [] : nestedBracket(w.close))] };
+      const wrappedName = wraps.length ? `|(?=[${[...new Set(members.wrapped.map(w => escapeForCharClass(w.open)))].join('')}${numberNames.length ? '0-9' : ''}])(?<![${nameChars})\\]${quotes}])(${wraps.join('|')})\\s*` : '';
+      const wrappedCapture = { patterns: [...[...new Set([...members.wrapped.flatMap(w => w.token ?? []), ...numberNames])].map(t => ({ include: `#${t.toLowerCase()}` })), ...members.wrapped.flatMap(w => w.token ? [] : nestedBracket(w.close))] };
       const marks = members.before.filter(l => l.length === 1 && !isKeywordLiteral(l) && !prefix.includes(l)).map(escapeForCharClass).join('');
       repository['member-with-body'] = {
         ...repository['method-signature'],
@@ -6002,6 +6005,13 @@ function finishedRules(of: Grammar): TmGrammar {
   const bindIntroducers = [...scopeOverrides].filter(([, scopes]) => scopes.includes('storage.type'));
   if (bindIntroducers.length) {
     bindDefault();
+    // `const { a }: T = b`: only the region of the declaration's word tells this `:` from any other after a `}`.
+    const typeEnd = `(?=[;,]|=(?!>))${typeEndsAtLine()}`;
+    if (hasTypeAnnotations) repository['bind-type-annotation'] = {
+      name: `meta.type.annotation.${langName}`,
+      begin: '(?<=[}\\]])\\s*(:)', beginCaptures: { '1': { name: `keyword.operator.type.annotation.${langName}` } },
+      end: typeEnd, patterns: [{ include: '#type-inner' }],
+    };
     // `variable.other.constant` / `variable.other.readwrite` are TextMate conventions, not
     // language words; the readwrite leaf mirrors the identifier catch-all (see above).
     const constantScope = `variable.other.constant.${langName}`;
@@ -6061,8 +6071,8 @@ function finishedRules(of: Grammar): TmGrammar {
         repository[dkey] = {
           begin: `\\b(${escapeRegex(lit)})\\s+(?=[{\\[])`,
           beginCaptures: { '1': { name: kw } },
-          end: '(?<=[}\\]])',
-          patterns: [{ include: `#${flavor}-bind-object` }, { include: `#${flavor}-bind-array` }],
+          end: hasTypeAnnotations ? `(?<=[}\\]])(?!\\s*:)|${typeEnd}` : '(?<=[}\\]])',
+          patterns: [...hasTypeAnnotations ? [{ include: '#bind-type-annotation' }] : [], { include: `#${flavor}-bind-object` }, { include: `#${flavor}-bind-array` }],
         };
         topPatterns.push({ include: `#${dkey}` });
       }
