@@ -275,6 +275,8 @@ const cases: Case[] = [
     'x = f<A.B, C[]>(1);': ['f', 'A', 'B', 'C'], 'x = f<typeof a, Map<K, [A, B]>>`x`;': ['', 'K', 'A', 'B'], 'x = g.h<(a: A) => B, C & D>(1);': ['h', 'A', 'B', 'C', 'D'], "x = f<T['a']['b']>({});": ['f', 'T'],
   }).flatMap(([line, [callee, ...names]]) => [...callee ? callees(scope, [line], [`0 ${callee}`]) : [], ...typeBrackets(scope, [line], ['0 <']), ...names.length ? types(scope, [line], names.map(n => `0 ${n}`)) : []])),
   ...callees('source.ts', ['y = useState<{', '  a: B;', '}>(null);'], ['0 useState']), ...types('source.ts', ['y = useState<{', '  a: B;', '}>(null);', 'c = d;'], ['1 B', '!3 c', '!3 d']),
+  // The tag of a template is a called name too, with type arguments as without.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...callees(scope, ['x = gql<Query>`q`; y = styled.div<{ a: B }>`a ${b}`; z = o?.t<A | B>`c`;'], ['0 gql', '0 div', '0 t', '!0 styled', '!0 o']), ...callees(scope, ['y = styled.a<{', '  b: C;', '}>`d`;'], ['0 a'])]),
   ...types('source.ts', ['x = f<A.default, B>(1);'], ['0 A', '0 B']), ...types('source.ts', ['w = foo<', '  A,', 'if (b) c = d;'], ['1 A', '!2 b', '!2 c', '!2 d']),
   ...callees('source.ts', ['o?.m<A>(1);'], ['0 m']), ...callees('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['0 foo']), ...types('source.ts', ['w = a.foo<', '  A,', '  B.C', '>(x);'], ['1 A', '2 B', '2 C', '!3 x']),
   ...callees('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 foo']), ...types('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 Record', '0 K', '1 B', '!2 x']),

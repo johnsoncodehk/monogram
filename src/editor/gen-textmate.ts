@@ -1229,7 +1229,7 @@ function generateAngleBracketPatterns(
     name: relScope,
   };
 
-  return { patterns: result, callee: `<(?:${typeArgs('\\(')})` };
+  return { patterns: result, callee: `<(?:${typeArgs(confirm)})` };
 }
 
 /**
