@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
-import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, slashFormsOf } from '../grammar/grammar-analysis.ts';
+import { tokenEscapeValidPatternSource, tokenPatternToRegex } from '../grammar/token-pattern.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 import { nameRule } from '../grammar/grammar-names.ts';
@@ -50,6 +50,9 @@ export function createParser(grammar: Grammar) {
   // stream a parse with slash forms runs on once the lexer's guesses fail to lex (reslash).
   let lexTotal: ((source: string, forced?: ReadonlyMap<number, boolean>) => Token[]) | null = null;
   const tokenizeTotal = (source: string, forced?: ReadonlyMap<number, boolean>): Token[] => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced);
+  // The rules that read a type-parameter list whose tagOpen the lexer may have opened an element at, and
+  // what follows such a list in that reading (recode).
+  const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(tokenPatternToRegex(signatureStart(grammar)), 'y') : null;
   // The slash forms (grammar-analysis.ts slashFormsOf): the regex token and the slash literals.
   const slash = slashFormsOf(grammar);
   const rxName: string | null = slash?.regex ?? null;
@@ -566,6 +569,18 @@ export function createParser(grammar: Grammar) {
       log.pop();
       return false;
     }
+    // A type-parameter list just read (its node), before what follows it: where the region's text token
+    // follows and begins, past blanks and comments, with the signature's bracket, the lexer had opened an element at the
+    // list's tagOpen (only a tag's end is followed by text). The reader knows better: code is demanded
+    // there. The list's own tokens are the same in both readings.
+    function recode(list: CstNode): void {
+      const t = tokens[pos];
+      if (t === undefined || t.type !== textToken) return;
+      sigStart!.lastIndex = t.offset;
+      if (!sigStart!.test(source)) return;
+      log.push([list.offset, false]);
+      if (!adopt(lexLog(), list.offset)) log.pop();
+    }
     // Put back the demands of mark m (the log's length then).
     function undoTo(m: number): void {
       if (log.length > m) { const d = Math.min(...log.slice(m).map(([o]) => o)); log.length = m; adopt(lexLog(), d); }
@@ -733,7 +748,7 @@ export function createParser(grammar: Grammar) {
       const isLeftRec = leftRecSet.has(name);
       // Any other rule is memoized only where two candidates of one alternation enter it at one
       // position (grammar-analysis.ts reenteredRules): there the second would parse it again.
-      if (!isPratt && !isLeftRec && !reentered.has(name)) return parseNonRec(rule);
+      if (!isPratt && !isLeftRec && !reentered.has(name)) return parsePlain(rule);
 
       // Memoizable: look up by start position and the context word it
       // reads. A capped parse (parseLimit active, from the mixfix re-bind retry) is
@@ -752,7 +767,7 @@ export function createParser(grammar: Grammar) {
       let result: CstNode | null;
       if (verify) memoVerifying = true;
       try {
-        result = isPratt ? parsePratt(rule, 0) : isLeftRec ? parseLeftRec(rule) : parseNonRec(rule);
+        result = isPratt ? parsePratt(rule, 0) : isLeftRec ? parseLeftRec(rule) : parsePlain(rule);
       } finally {
         if (verify) memoVerifying = false;
       }
@@ -768,6 +783,12 @@ export function createParser(grammar: Grammar) {
         m.set(key, { node: result, end: pos, capped: isPratt && result !== null && _prattCapped });
       }
       return result;
+    }
+
+    function parsePlain(rule: RuleDecl): CstNode | null {
+      const node = parseNonRec(rule);
+      if (node !== null && listRules.has(rule.name)) recode(node);
+      return node;
     }
 
     // Non-recursive rule: try alternatives, pick longest match
