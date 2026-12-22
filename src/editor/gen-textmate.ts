@@ -7136,7 +7136,20 @@ function finishedRules(of: Grammar): TmGrammar {
   tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
     entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
+  nameBracesAsVsCode(tm);
   return tm;
+}
+
+/** `(` `)` `[` `]` get the name VS Code's grammars give them (`meta.brace.round`, `meta.brace.square`)
+ *  beside `punctuation.bracket.*`: Dracula and Night Owl have a colour for it, and without it draw the
+ *  brackets of `${f(a)}` in the colour of the string around them. Ours stays the innermost, so a
+ *  theme's or a user's rule for it still decides. */
+function nameBracesAsVsCode(node: unknown): void {
+  if (Array.isArray(node)) { node.forEach(nameBracesAsVsCode); return; }
+  if (!node || typeof node !== 'object') return;
+  const rule = node as Record<string, unknown>;
+  if (typeof rule.name === 'string') rule.name = rule.name.replace(/^punctuation\.bracket\.((?:round|square)(?:\..*)?)$/, 'meta.brace.$1 $&');
+  Object.values(rule).forEach(nameBracesAsVsCode);
 }
 
 // The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,

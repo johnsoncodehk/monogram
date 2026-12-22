@@ -1241,13 +1241,13 @@
       "begin": "\\(",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.js"
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       },
       "end": "\\)",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.js"
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       },
       "patterns": [
@@ -1266,13 +1266,13 @@
       "begin": "\\[",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.bracket.square.js"
+          "name": "meta.brace.square.js punctuation.bracket.square.js"
         }
       },
       "end": "\\]",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.square.js"
+          "name": "meta.brace.square.js punctuation.bracket.square.js"
         }
       },
       "patterns": [
@@ -2133,13 +2133,13 @@
       "begin": "(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*$)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.bracket.round.js"
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       },
       "end": "\\)",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.js"
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         }
       },
       "patterns": [
@@ -2177,12 +2177,12 @@
           "end": "\\)",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.bracket.round.js"
+              "name": "meta.brace.round.js punctuation.bracket.round.js"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "punctuation.bracket.round.js"
+              "name": "meta.brace.round.js punctuation.bracket.round.js"
             }
           },
           "patterns": [
@@ -2202,12 +2202,12 @@
           "end": "\\]",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.bracket.square.js"
+              "name": "meta.brace.square.js punctuation.bracket.square.js"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "punctuation.bracket.square.js"
+              "name": "meta.brace.square.js punctuation.bracket.square.js"
             }
           },
           "patterns": [
@@ -2831,13 +2831,13 @@
           "name": "punctuation.accessor.js"
         },
         "47": {
-          "name": "punctuation.bracket.round.js"
+          "name": "meta.brace.round.js punctuation.bracket.round.js"
         },
         "48": {
           "name": "punctuation.separator.comma.js"
         },
         "49": {
-          "name": "punctuation.bracket.square.js"
+          "name": "meta.brace.square.js punctuation.bracket.square.js"
         },
         "50": {
           "name": "punctuation.accessor.optional.js"

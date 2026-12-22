@@ -70,13 +70,13 @@ Share of all tokens, generated grammar, with the official grammar's in brackets 
 
 | | TypeScript | TSX | JavaScript | JSX |
 |---|---:|---:|---:|---:|
-| code swallowed by a string that never ends | 0.5% | | | |
 | types drawn as values and values as types | 0.3% | 0.2% | | |
 | names: parameters, enum members, calls with type arguments | 0.2% | 0.2% (0.2%) | 0.1% | 0.1% |
-| punctuation inside `${…}`, in the themes that colour a whole template as a string (GitHub, Dracula and others) | 0.1% | 0.2% | 0.1% | 0.2% |
+| punctuation inside `${…}`, in GitHub's themes, which colour a whole template as a string | | 0.1% | | |
 
 Until 2026-12-22 the largest causes were the name after a `.`, drawn as plain text (1.6% to 4.9% of all tokens),
-and JSX in `.js` files, which the JavaScript grammar did not know (with the code its text swallowed, 4% of them).
+TypeScript code swallowed by a string that never ends (0.5%), JSX in `.js` files, which the JavaScript grammar did
+not know (with the code its text swallowed, 4% of them), and the brackets inside `${…}` (0.1% to 0.2%).
 
 For a few hours on 2026-12-22 the table also counted 4% to 8% of TSX and JSX tokens, in both grammars, as
 wrong for being inside `{…}`. They were not: Light+ writes its plain black as `#000000` and, for embedded code,

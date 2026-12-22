@@ -1193,12 +1193,12 @@
       "begin": "\\(",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "end": "\\)|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
@@ -1378,13 +1378,13 @@
       "begin": "\\(",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "end": "\\)",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "patterns": [
@@ -1403,13 +1403,13 @@
       "begin": "\\[",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.bracket.square.ts"
+          "name": "meta.brace.square.ts punctuation.bracket.square.ts"
         }
       },
       "end": "\\]",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.square.ts"
+          "name": "meta.brace.square.ts punctuation.bracket.square.ts"
         }
       },
       "patterns": [
@@ -2586,13 +2586,13 @@
       "begin": "(?:^\\s*|(?<=[(\\[,=:]|[(\\[,=:]\\s|\\basync|\\basync\\s))(\\()(?=\\s*$)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "end": "\\)",
       "endCaptures": {
         "0": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         }
       },
       "patterns": [
@@ -2650,12 +2650,12 @@
           "end": "\\)",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.bracket.round.ts"
+              "name": "meta.brace.round.ts punctuation.bracket.round.ts"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "punctuation.bracket.round.ts"
+              "name": "meta.brace.round.ts punctuation.bracket.round.ts"
             }
           },
           "patterns": [
@@ -2675,12 +2675,12 @@
           "end": "\\]",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.bracket.square.ts"
+              "name": "meta.brace.square.ts punctuation.bracket.square.ts"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "punctuation.bracket.square.ts"
+              "name": "meta.brace.square.ts punctuation.bracket.square.ts"
             }
           },
           "patterns": [
@@ -3798,10 +3798,10 @@
           "name": "punctuation.separator.comma.ts"
         },
         "46": {
-          "name": "punctuation.bracket.square.ts"
+          "name": "meta.brace.square.ts punctuation.bracket.square.ts"
         },
         "47": {
-          "name": "punctuation.bracket.round.ts"
+          "name": "meta.brace.round.ts punctuation.bracket.round.ts"
         },
         "48": {
           "name": "punctuation.bracket.curly.ts"
