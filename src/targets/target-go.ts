@@ -1021,6 +1021,7 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   // (a root region has no holes and is never entered from code)
   const consts = `const lidElOpen uint16 = ${lidOf(ids, el.tagOpen)}
 const lidElClose uint16 = ${lidOf(ids, el.tagClose)}
+const (esAngle = iota; esLook; esFull)
 ${root ? `const lidElMark uint16 = ${lidOf(ids, el.closeMarker)}` : `const lidHoleOpen uint16 = ${lidOf(ids, el.holeOpen)}
 const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}${elementReadsEq(el) ? `\nconst lidEq uint16 = ${lidOf(ids, '=')}` : ''}
 `;
@@ -1072,7 +1073,7 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
 `;
   // The entry from code, in the tagOpen byte's dispatch arm (outside element frames: inside one
   // the frame step lexes every tagOpen).
-  const enter = `\t\t\ttemplateStack = append(templateStack, 6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, lidElOpen);${raw ? ' tagAt = append(tagAt, len(*acc)-1);' : ''} tagAngle = 0; pos += ${L}; continue\n`;
+  const enter = `\t\t\ttemplateStack = append(templateStack, 6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, lidElOpen);${raw ? ' tagAt = append(tagAt, len(*acc)-1);' : ''} es[esAngle] = 0; pos += ${L}; continue\n`;
   // a tagOpen that opens no tag (tagStart) is the ordinary scan's
   // (in a directive head, code inside an element frame, a tagOpen opens no element; nor in a tag
   // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
@@ -1081,7 +1082,7 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
     : !el.head ? `\t\tif ${opensTag} && operandStarts() {\n${enter}\t\t}\n`
     : `\t\tif ${opensTag} && operandStarts() {
 \t\t\top, re := ${shared.elementFn('opens')}(src, pos)
-\t\t\tif re > laEnd { laEnd = re }
+\t\t\tif re > es[esLook] { es[esLook] = re }
 \t\t\tif op == 1${sig ? ' && rxLc(lg, pos, true)' : ''} {
 ${enter}\t\t\t}
 \t\t}
@@ -1103,8 +1104,8 @@ ${enter}\t\t\t}
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
-\t\t\tlaEnd = fla${ia ? '; inertAt = fia' : ''}
+\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}es[esLook]${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
+\t\t\tes[esLook] = fla${ia ? '; inertAt = fia' : ''}
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
@@ -1113,7 +1114,7 @@ ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is p
 ` : ''}${sig ? `\t\t\t\t// text after \`<Name>\`: code where the guess or the parser's demand says so (REGIONS.md, typeParameters)
 \t\t\t\tif n3 := len(*acc) - 3; fk == ${kidOf(ids, el.text!)} && n3 >= 0 && (*acc)[n3+2].Lid == lidElClose {
 \t\t\t\t\tgv, gr := ${shared.elementFn('guess')}(src, pos)
-\t\t\t\t\tif gr > laEnd { laEnd = gr }
+\t\t\t\t\tif gr > es[esLook] { es[esLook] = gr }
 \t\t\t\t\tif (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == lidElOpen && (len(templateStack) < 2 || templateStack[len(templateStack)-2]&3 != 2) && !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1];${raw ? ' tagAt = tagAt[:len(tagAt)-1];' : ''} refresh(); continue }
 ${hasSlashSkips(ir) ? '\t\t\t\t\tif gv > 0 && sl != nil { *sl = append(*sl, int32(len(*acc))) }\n' : ''}\t\t\t\t}
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
@@ -1135,17 +1136,17 @@ ${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the ro
 \t\t\t\t\tk, na, nb := 0, 0, 0
 \t\t\t\t\tif i < last { k = int((*acc)[i].Kid); na = int((*acc)[i].Off); nb = int((*acc)[i].End) }
 ${root.raw.some((r) => r.unless) ? `\t\t\t\t\tif i < last && sb == 1 && ${root.inert ? `fr&${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j := i + 1; j <= last; j++ { cs = ${shared.elementFn('attr')}(src, cs, int((*acc)[j].Off), int((*acc)[j].End), int((*acc)[j-1].End), int((*acc)[j].Lid)) } }
-` : ''}\t\t\t\t\trw, rp, rl := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe, laEnd)
-\t\t\t\t\ttemplateStack[0] = rw; laEnd = rl; if rp != 0 { templateStack = append(templateStack, rp) }
+` : ''}\t\t\t\t\trw, rp, rl := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe, es[esLook])
+\t\t\t\t\ttemplateStack[0] = rw; es[esLook] = rl; if rp != 0 { templateStack = append(templateStack, rp) }
 \t\t\t\t}
 ` : el.rawText.length ? `\t\t\t\t// an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
-\t\t\t\tif uint16(fl) == lidElClose && (fr>>2)&3 == 1 && tagAngle == 0 {
+\t\t\t\tif uint16(fl) == lidElClose && (fr>>2)&3 == 1 && es[esAngle] == 0 {
 \t\t\t\t\tif i := tagAt[len(tagAt)-1] + 1; i < len(*acc)-1 {
-\t\t\t\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), fe, laEnd); laEnd = rl
+\t\t\t\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), fe, es[esLook]); es[esLook] = rl
 \t\t\t\t\t\tif rk != 0 && re > fe { templateStack = append(templateStack, 3) }
 \t\t\t\t\t}
 \t\t\t\t}
-` : ''}\t\t\t\trefresh(); tagAngle = fa; pos = fe; continue
+` : ''}\t\t\t\trefresh(); es[esAngle] = fa; pos = fe; continue
 \t\t\t}
 ${root?.noSelf.length ? `\t\t\t// in a raw-text open tag that ignores a self-close, the closeMarker before its tagClose is no token
 \t\t\tif (fr>>2)&3 == 1 {
@@ -1156,12 +1157,12 @@ ${root?.noSelf.length ? `\t\t\t// in a raw-text open tag that ignores a self-clo
 ` : ''}\t\t}
 ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == 3 {
 \t\t\ti := tagAt[len(tagAt)-1] + 1
-\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, laEnd); laEnd = rl
+\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, es[esLook]); es[esLook] = rl
 \t\t\temit(pos, re, uint16(rk), 0); templateStack = templateStack[:len(templateStack)-1]; refresh(); pos = re; continue
 \t\t}
 ` : ''}${root?.raw ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == ${EL_ROOT_RAW} {
 \t\t\ti := tagAt[0] + 1
-\t\t\tre, rk, rl := ${shared.elementFn('rootRaw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, laEnd); laEnd = rl
+\t\t\tre, rk, rl := ${shared.elementFn('rootRaw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, es[esLook]); es[esLook] = rl
 \t\t\temit(pos, re, uint16(rk), 0); templateStack = templateStack[:len(templateStack)-1]; refresh(); pos = re; continue
 \t\t}
 ` : ''}`;
@@ -1173,9 +1174,10 @@ ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templa
   // element entered or back on top). The work (hot, kept by every change of the
   // frame stack's top) is the outer loop's, so no plain round tests it.
   // A lexer error jumps to lexFail (goFail).
-  // full: the token count the lex stops at; one value where limit and base were two to keep through the loop
-  // (-0.6% of a TSX parse, -4.6% of plain code under the TSX grammar: Go had spilled the source pointer for them).
-  const more = `pos < n && len(*acc) < full`;
+  // es: the type-argument depth in the tag, the look end and the token count the lex stops at. An array, so that
+  // Go keeps them in memory: as variables they lived in registers through the loop, and the source pointer was
+  // reloaded and registers shuffled on every round (Callgrind: jsx-corpus.tsx +3.6%, gen-tm.tsx +4.7%).
+  const more = `pos < n && len(*acc) < es[esFull]`;
   const loop = `\tfor {
 \t\tif !(${more}) {
 \t\t\tbreak
@@ -1184,7 +1186,7 @@ ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templa
 \t\tif hot {
 ${frameStep}\t\tbound = pos + 1
 \t\t}
-\tfor pos < bound && len(*acc) < full {
+\tfor pos < bound && len(*acc) < es[esFull] {
 \t\tc := int(src[pos])
 ${p.nlWs}${pre}${cascade}
 ${p.uniIdentFallbackGo}${p.loopPanicGo}
@@ -1196,10 +1198,10 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
-` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tfull := 1 << 62
-\tif limit > 0 { full = len(*acc) + limit }
+` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tes := [3]int{tagAngle, laEnd, 1 << 62}
+\tif limit > 0 { es[esFull] = len(*acc) + limit }
 ${loop}${p.tplEof}lexFail:
-\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
+\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
 }
 ${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
 }
