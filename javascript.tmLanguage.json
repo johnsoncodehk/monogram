@@ -4,6 +4,9 @@
   "scopeName": "source.js",
   "patterns": [
     {
+      "include": "#jsx-element-in-expression"
+    },
+    {
       "include": "#shebang"
     },
     {
@@ -236,6 +239,290 @@
     }
   ],
   "repository": {
+    "nested-brackets-curly": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.bracket.curly.js"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.bracket.curly.js"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "jsx-children": {
+      "patterns": [
+        {
+          "include": "#jsx-element"
+        },
+        {
+          "include": "#jsx-expression"
+        },
+        {
+          "include": "#jsx-entities"
+        }
+      ]
+    },
+    "jsx-expression": {
+      "name": "meta.embedded.expression.js",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.js"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.js"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "jsx-string-double-quoted": {
+      "name": "string.quoted.double.js",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.js"
+        }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.js"
+        }
+      }
+    },
+    "jsx-string-single-quoted": {
+      "name": "string.quoted.single.js",
+      "begin": "'",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.js"
+        }
+      },
+      "end": "'",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.js"
+        }
+      }
+    },
+    "jsx-attributes": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives"
+        },
+        {
+          "include": "#linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "begin": "(=)(?=\\s*(?:<|$))",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.assignment.js"
+            }
+          },
+          "end": "(?<=>)|(?=\\s*(?!<|#!|/\\*\\*|///|//|/\\*)\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-xnsw"
+            }
+          ]
+        },
+        {
+          "match": "\\s*(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)(?=\\s|=|\\{|#!|/\\*\\*|///|//|/\\*|/?>|$)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.namespace.js"
+            },
+            "2": {
+              "name": "punctuation.separator.namespace.js"
+            },
+            "3": {
+              "name": "entity.other.attribute-name.js"
+            }
+          }
+        },
+        {
+          "match": "=(?=\\s*(?:\"|'|\\{))",
+          "name": "keyword.operator.assignment.js"
+        },
+        {
+          "include": "#jsx-string-double-quoted"
+        },
+        {
+          "include": "#jsx-string-single-quoted"
+        },
+        {
+          "include": "#jsx-expression"
+        }
+      ]
+    },
+    "jsx-element": {
+      "name": "meta.tag.js",
+      "begin": "(?=<\\s*(?:(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))(?:\\s|/?>|<|[^>]*/>)|>|$))",
+      "end": "(/?>)|(?=</)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.js"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives"
+        },
+        {
+          "include": "#linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "match": "(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.namespace.js"
+            },
+            "2": {
+              "name": "punctuation.separator.namespace.js"
+            },
+            "3": {
+              "patterns": [
+                {
+                  "include": "#variable-object-list-cqhz"
+                }
+              ]
+            },
+            "4": {
+              "name": "entity.name.tag.js"
+            },
+            "5": {
+              "name": "support.class.component.js"
+            }
+          }
+        },
+        {
+          "begin": "(<)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.js"
+            }
+          },
+          "end": "(?=/>)|(</)",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.js"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#shebang"
+            },
+            {
+              "include": "#jsdoc"
+            },
+            {
+              "include": "#directives"
+            },
+            {
+              "include": "#linecomment"
+            },
+            {
+              "include": "#blockcomment"
+            },
+            {
+              "begin": "(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))",
+              "beginCaptures": {
+                "1": {
+                  "name": "entity.name.tag.namespace.js"
+                },
+                "2": {
+                  "name": "punctuation.separator.namespace.js"
+                },
+                "3": {
+                  "patterns": [
+                    {
+                      "include": "#variable-object-list-cqhz"
+                    }
+                  ]
+                },
+                "4": {
+                  "name": "entity.name.tag.js"
+                },
+                "5": {
+                  "name": "support.class.component.js"
+                }
+              },
+              "end": "(?=/?>|</)",
+              "patterns": [
+                {
+                  "include": "#jsx-attributes"
+                }
+              ]
+            },
+            {
+              "begin": "(>)",
+              "beginCaptures": {
+                "1": {
+                  "name": "punctuation.definition.tag.end.js"
+                }
+              },
+              "end": "(?=</)",
+              "contentName": "meta.jsx.children.js",
+              "patterns": [
+                {
+                  "include": "#jsx-children"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "jsx-element-in-expression": {
+      "begin": "(?=\\s|<|/\\*\\*(?!/)|/\\*)(?<!\\+\\+|--|\\*/)(?:(?<=@|\\(|,|\\[|\\?|:|<|\\{|=>|\\*|=|;|-|>|\\+=|-=|\\*=|/=|%=|\\*\\*=|<<=|>>=|>>>=|&=|\\|=|\\^=|\\?\\?=|\\|\\|=|&&=|\\?\\?|\\|\\||&&|\\||\\^|&|==|!=|===|!==|<=|>=|<<|>>|>>>|\\+|/|%|\\*\\*|~|^)|(?<=\\bin|\\bof|\\binstanceof|\\btypeof|\\bdelete|\\bvoid|\\bawait|\\byield|\\bthrow|\\breturn|\\bcase|\\bdo|\\belse|\\bnew|\\bdefault)(?<!\\.in|\\?\\.in|\\.of|\\?\\.of|\\.instanceof|\\?\\.instanceof|\\.typeof|\\?\\.typeof|\\.delete|\\?\\.delete|\\.void|\\?\\.void|\\.await|\\?\\.await|\\.yield|\\?\\.yield|\\.throw|\\?\\.throw|\\.return|\\?\\.return|\\.case|\\?\\.case|\\.do|\\?\\.do|\\.else|\\?\\.else|\\.new|\\?\\.new|\\.default|\\?\\.default))(?=\\s*(?:(?:/\\*\\*(?!/)(?:(?!\\*/)[\\s\\S])*?\\*/|/\\*(?:(?!\\*/)[\\s\\S])*?\\*/)\\s*)*<\\s*(?:(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))(?:\\s|/?>|<|[^>]*/>)|>))",
+      "end": "(?!\\s*(?:(?:/\\*\\*(?!/)(?:(?!\\*/)[\\s\\S])*?\\*/|/\\*(?:(?!\\*/)[\\s\\S])*?\\*/)\\s*)*<\\s*(?:(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(:))?(?:((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\.\\s*(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)+)|((?=[a-z])(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*)|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:(?:-)(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*))(?:\\s|/?>|<|[^>]*/>)|>))",
+      "patterns": [
+        {
+          "include": "#shebang-list-xnsw"
+        }
+      ]
+    },
     "regex-literal-prefix-ops": {
       "name": "string.regexp.js",
       "begin": "(?:(?<=[=|\\^&<>+\\-*%~@(,.\\[?:{;])|(?<=\\binstanceof)(?<!\\.instanceof|\\?\\.instanceof)|(?<=\\bin)(?<!\\.in|\\?\\.in)|(?<=\\bnew)(?<!\\.new|\\?\\.new)|(?<=\\bextends)(?<!\\.extends|\\?\\.extends)|(?<=\\byield)(?<!\\.yield|\\?\\.yield)|(?<=\\belse)(?<!\\.else|\\?\\.else)|(?<=\\bdo)(?<!\\.do|\\?\\.do)|(?<=\\breturn)(?<!\\.return|\\?\\.return)|(?<=\\bthrow)(?<!\\.throw|\\?\\.throw)|(?<=\\bof)(?<!\\.of|\\?\\.of)|(?<=\\bcase)(?<!\\.case|\\?\\.case)|(?<=\\bdefault)(?<!\\.default|\\?\\.default)|(?<=\\btypeof)(?<!\\.typeof|\\?\\.typeof)|(?<=\\bvoid)(?<!\\.void|\\?\\.void)|(?<=\\bdelete)(?<!\\.delete|\\?\\.delete)|(?<=\\bawait)(?<!\\.await|\\?\\.await)|(?<=^))\\s*([!](?:\\s*[!])*)\\s*(?:((?:/\\*\\*(?!/)[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/)\\s*))?(?=/(?:[^/\\\\\\[*\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])(?:[^/\\\\\\[\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])*/(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(/)(?![*/])",
@@ -995,28 +1282,6 @@
       "name": "constant.numeric.decimal.js",
       "match": "0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\])"
     },
-    "nested-brackets-curly": {
-      "begin": "\\{",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.bracket.curly.js"
-        }
-      },
-      "end": "\\}",
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.bracket.curly.js"
-        }
-      },
-      "patterns": [
-        {
-          "include": "#nested-brackets-curly"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
     "template": {
       "name": "string.quoted.other.template.js",
       "begin": "`",
@@ -1341,7 +1606,7 @@
     },
     "function-declaration": {
       "name": "meta.function.js",
-      "begin": "\\b(function)\\s*(\\*)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+      "begin": "\\b(function)(?:\\s*(\\*)\\s*|\\s+)((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
       "beginCaptures": {
         "1": {
           "name": "storage.type.function.js"
@@ -1814,11 +2079,11 @@
           "name": "variable.other.readwrite.js"
         },
         {
-          "match": "\\b(instanceof|in|throw|of|case)\\b(?!\\s*(?:\\(|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
+          "match": "\\b(instanceof|in|throw|of|case)\\b(?!\\s*(?:\\(|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
           "name": "entity.name.function.js"
         },
         {
-          "match": "\\b(instanceof|in|throw|of|case)\\b(?!\\s*(?:\\(|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
+          "match": "\\b(instanceof|in|throw|of|case)\\b(?!\\s*(?:\\(|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
           "name": "variable.other.readwrite.js"
         },
         {
@@ -1910,11 +2175,11 @@
           "name": "variable.other.readwrite.js"
         },
         {
-          "match": "\\b(else|do)\\b(?!\\s*(?:\\(|;|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
+          "match": "\\b(else|do)\\b(?!\\s*(?:\\(|;|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
           "name": "entity.name.function.js"
         },
         {
-          "match": "\\b(else|do)\\b(?!\\s*(?:\\(|;|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
+          "match": "\\b(else|do)\\b(?!\\s*(?:\\(|;|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
           "name": "variable.other.readwrite.js"
         },
         {
@@ -1926,11 +2191,11 @@
           "name": "variable.other.readwrite.js"
         },
         {
-          "match": "\\b(default)\\b(?!\\s*(?:\\(|:|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
+          "match": "\\b(default)\\b(?!\\s*(?:\\(|:|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])(?=\\s*\\()",
           "name": "entity.name.function.js"
         },
         {
-          "match": "\\b(default)\\b(?!\\s*(?:\\(|:|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
+          "match": "\\b(default)\\b(?!\\s*(?:\\(|:|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?\\[\\]\\^{|}~])",
           "name": "variable.other.readwrite.js"
         },
         {
@@ -2147,7 +2412,7 @@
       "name": "storage.type.function.arrow.js"
     },
     "operator-overrides": {
-      "match": "(>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(\\|)|(\\^)|(&)|(<)|(>)|(\\+)|(-)|(/)|(%)|(!)|(~)",
+      "match": "(>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(-)|(<)|(>)|(\\|)|(\\^)|(&)|(\\+)|(/)|(%)|(!)|(~)",
       "captures": {
         "1": {
           "name": "keyword.operator.assignment.js"
@@ -2249,22 +2514,22 @@
           "name": "keyword.operator.assignment.js"
         },
         "34": {
-          "name": "keyword.operator.bitwise.js"
+          "name": "keyword.operator.arithmetic.js"
         },
         "35": {
-          "name": "keyword.operator.bitwise.js"
+          "name": "keyword.operator.relational.js"
         },
         "36": {
-          "name": "keyword.operator.bitwise.js"
+          "name": "keyword.operator.relational.js"
         },
         "37": {
-          "name": "keyword.operator.relational.js"
+          "name": "keyword.operator.bitwise.js"
         },
         "38": {
-          "name": "keyword.operator.relational.js"
+          "name": "keyword.operator.bitwise.js"
         },
         "39": {
-          "name": "keyword.operator.arithmetic.js"
+          "name": "keyword.operator.bitwise.js"
         },
         "40": {
           "name": "keyword.operator.arithmetic.js"
@@ -2319,6 +2584,9 @@
       "patterns": [
         {
           "include": "#code-block"
+        },
+        {
+          "include": "#jsx-element-in-expression"
         },
         {
           "include": "#shebang"
@@ -2633,6 +2901,20 @@
       "match": "\\b(super)\\b",
       "name": "variable.language.super.js"
     },
+    "jsx-entities": {
+      "match": "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.js"
+        },
+        "2": {
+          "name": "constant.character.entity.js"
+        },
+        "3": {
+          "name": "punctuation.definition.entity.js"
+        }
+      }
+    },
     "comment": {
       "patterns": [
         {
@@ -2732,6 +3014,43 @@
         },
         {
           "include": "$self"
+        }
+      ]
+    },
+    "shebang-list-xnsw": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives"
+        },
+        {
+          "include": "#linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "include": "#jsx-element"
+        }
+      ]
+    },
+    "variable-object-list-cqhz": {
+      "patterns": [
+        {
+          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
+          "name": "variable.other.object.js"
+        },
+        {
+          "include": "#punctuation-accessor"
+        },
+        {
+          "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+          "name": "support.class.component.js"
         }
       ]
     },

@@ -328,6 +328,12 @@ export function commentRepoKeys(grammar: Grammar): string[] {
   return keys;
 }
 
+/** What each comment token begins with. */
+export function commentOpeners(grammar: Grammar): string[] {
+  return grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
+    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
+}
+
 /**
  * The full-match regexes of the grammar's BLOCK-comment tokens (a `comment.block…`
  * token whose pattern has a delimited body — `/* … *​/`, `(* … *)`, whatever the
@@ -336,15 +342,16 @@ export function commentRepoKeys(grammar: Grammar): string[] {
  * begin/body/end shape — the same `isBlock` test `tokenRole` uses. The
  * token's own `pattern` IS its full match, so it can be embedded directly into a
  * lookahead to "see through" a block comment (a LINE comment can't precede
- * same-line code — it eats to EOL — so only block comments are collected here).
+ * same-line code — it eats to EOL — so only block comments are collected here). `open` matches
+ * its opener alone.
  */
-export function blockCommentMatchers(grammar: Grammar): string[] {
-  const pats: string[] = [];
+export function blockCommentMatchers(grammar: Grammar): { open: string; pattern: string }[] {
+  const pats: { open: string; pattern: string }[] = [];
   for (const tok of grammar.tokens) {
     if (tok.flags.includes('regex')) continue;
     const c = tokenRole(tok);
     const scope = c.scope;
-    if (scope.startsWith('comment.') && c.isBlock) pats.push(tokenPatternSource(tok));
+    if (scope.startsWith('comment.') && c.isBlock) pats.push({ open: tokenPatternBlockDelimiterSources(tok)?.[0] ?? escapeRegex(tokenPatternBlockDelimiters(tok)![0]), pattern: tokenPatternSource(tok) });
   }
   return pats;
 }
@@ -2591,6 +2598,9 @@ const FACTS = {
 };
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };
+
+/** The grammar the text highlighters (TextMate, Monarch) are generated from: `highlightAs`, else the grammar itself. */
+export const highlightedGrammar = (grammar: Grammar): Grammar => grammar.highlightAs ?? grammar;
 
 const factsOf = new WeakMap<Grammar, HighlightFacts>();
 

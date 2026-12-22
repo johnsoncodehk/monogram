@@ -451,6 +451,34 @@ function firstCharSetFromRange(from: string, to: string): TokenPatternFirstSet {
   return out;
 }
 
+/** Whether a match of `pattern` can start with the ASCII character `code`, or (`code` undefined) with a character
+ *  outside ASCII. Exact for a class (a negated one included, which `tokenPatternFirstCharSet` rounds up to every
+ *  character); true where it cannot tell (a pattern that can match nothing). */
+export function tokenPatternCanStartWith(pattern: TokenPattern, code: number | undefined): boolean {
+  if (typeof pattern === 'string') return pattern === '' || (code === undefined ? pattern.charCodeAt(0) > 127 : pattern.charCodeAt(0) === code);
+  switch (pattern.type) {
+    case 'anyChar': return true;
+    case 'charClass': {
+      // outside ASCII a class is read as one character: a negated class can match one, another only when it names one
+      if (code === undefined) return pattern.negate || pattern.items.some(i => (i.type === 'char' ? i.value : i.to).charCodeAt(0) > 127);
+      return pattern.negate !== pattern.items.some(i => i.type === 'char' ? i.value.charCodeAt(0) === code : i.from.charCodeAt(0) <= code && code <= i.to.charCodeAt(0));
+    }
+    case 'seq': {
+      for (const item of pattern.items) {
+        const zeroWidth = typeof item !== 'string' && (item.type === 'lookahead' || item.type === 'lookbehind' || item.type === 'anchor');
+        if (zeroWidth) continue;
+        if (tokenPatternCanStartWith(item, code)) return true;
+        if (!patternCanMatchEmpty(item)) return false;
+      }
+      return true;
+    }
+    case 'alt': return pattern.items.some(i => tokenPatternCanStartWith(i, code));
+    case 'repeat': return tokenPatternCanStartWith(pattern.body, code);
+    case 'never': return false;
+    default: return true;
+  }
+}
+
 function patternCanMatchEmpty(pattern: TokenPattern): boolean {
   if (typeof pattern === 'string') return pattern.length === 0;
   switch (pattern.type) {

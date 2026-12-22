@@ -1068,6 +1068,10 @@ export interface Grammar<R extends string = string> {
   // parse-table size; a keyword left out is lexed as the keyword where it is valid, as tree-sitter's
   // keyword extraction does. A listed word no step reads as a name is a generation error.
   treeSitterContextualNames?: string[] | 'all';
+  // The grammar the text highlighters (TextMate, Monarch) are generated from, where an editor should colour more than
+  // this grammar's parser accepts: the same name and scopeName over a wider language. Every other artifact
+  // (parsers, tree-sitter, whose queries read its own tree) is this grammar's. Absent → this grammar.
+  highlightAs?: Grammar;
   // VS Code extension `contributes` data — packaging info a consumer needs to wire the
   // generated grammars into an editor (and to make Monogram's Vue a true drop-in for
   // vuejs/language-tools' files). All DATA the grammar declares; gen emits a pasteable

@@ -9,7 +9,7 @@ export type Tok = { kid: number; lid: number; off: number; end: number; nl: bool
 export type Cst = { rule: string; children: Cst[] } | { tokenType: string; offset: number; end: number };
 // A guard that admitted a literal where what it guards then matched (and won): the gate's own
 // proof that it detects a wrong refusal is to refuse that literal there and see it reported.
-export type Found = { body?: { step: Step; lid: number }; cand?: { guard: NonNullable<Guard>; lid: number; pos: number }; commit?: { list: string; lid: number; kid: number; arm: number }; dirty?: { step: Step; i: number }; built?: { step: Step }; pair?: { guard: NonNullable<Guard>; pos: number; lid: number }; path?: { guard: NonNullable<Guard>; pos: number; lid: number } };
+export type Found = { body?: { step: Step; lid: number }; cand?: { guard: NonNullable<Guard>; lid: number; pos: number }; commit?: { list: string; lid: number; kid: number; arm: number; pos: number }; dirty?: { step: Step; i: number }; built?: { step: Step }; pair?: { guard: NonNullable<Guard>; pos: number; lid: number }; path?: { guard: NonNullable<Guard>; pos: number; lid: number } };
 export type Outcome = { accept: boolean; tree: Cst | null; checked: number; cleanChecked: number; leavesChecked: number; unsound: string[]; found: Found };
 // The mutation: one body guard (by step) or one candidate guard (by identity, at the one list start
 // `pos` where it won: refused at every token with that literal, a nested element of the same
@@ -18,7 +18,7 @@ export type Outcome = { accept: boolean; tree: Cst | null; checked: number; clea
 // Or (`clean`) one frame whose body is not clean is taken for clean: a branch (`i`) of an ordered or
 // predictive choice, or a star / opt / sep body (`i` -1). Or (`leaves`) one star / opt / sep body
 // under a full mark is taken to fail with leaves only (Step.leaves).
-export type Mutation = { step?: Step; guard?: NonNullable<Guard>; lid: number; pos?: number; commit?: { list: string; kid: number; arm: number }; clean?: { step: Step; i: number }; leaves?: Step; pair?: { guard: NonNullable<Guard>; pos: number }; path?: { guard: NonNullable<Guard>; pos: number } } | null;
+export type Mutation = { step?: Step; guard?: NonNullable<Guard>; lid: number; pos?: number; commit?: { list: string; kid: number; arm: number; pos: number }; clean?: { step: Step; i: number }; leaves?: Step; pair?: { guard: NonNullable<Guard>; pos: number }; path?: { guard: NonNullable<Guard>; pos: number } } | null;
 // Or (`pair`, `path`) one guard's pair tests (Guard.pairs) or paths (Guard.paths) refuse at the one list start where they admitted the
 // candidate that won.
 
@@ -393,20 +393,22 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
 
   // ── committed choices ──
   // The action a Commit takes at t ('frame': the frame decides), with the mutation applied: its list
-  // commits at that token to another candidate, tested by its whole guard (`all`).
+  // commits at that one position to another candidate, tested by its whole guard (`all`). At every
+  // such token, an enclosing match of the same list would fail in the check's own attempt too.
   type Act = CommitAct & { all?: true };
   function commitAct(list: string, c: Commit, t: Tok): Act | null | 'frame' {
     const lc = t.lid !== 0 ? c.lid.find((x) => x.keys.includes(ids.lids[t.lid]!)) : undefined;
     const kc = lc !== undefined ? undefined : c.kid.find((x) => x.keys.includes(ids.kids[t.kid]!));
     const act = lc !== undefined ? lc.act : kc !== undefined ? kc.act : 'frame';
     const m = mut?.commit;
-    if (m && m.list === list && t.lid === mut!.lid && t.kid === m.kid && act !== null && act !== 'frame') return { arm: m.arm, first: true, lead: [], nullable: true, clean: false, unless: [], all: true };
+    if (m && m.list === list && m.pos === pos && t.lid === mut!.lid && t.kid === m.kid && act !== null && act !== 'frame') return { arm: m.arm, first: true, lead: [], nullable: true, clean: false, unless: [], all: true };
     return act;
   }
   // A candidate's run-time tests at a key (CommitTest); `all`: its whole guard.
   const rdTest = (g: Guard, x: CommitTest & { all?: true }, t: Tok): boolean => {
     if (g === null) return true;
     if (x.all) return guardOk(g, t, false);
+    if (mut?.guard === g && t.lid === mut.lid && pos === mut.pos) return false;
     if (x.first && !inSet(g.first!.id, t)) return false;
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
     for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (v !== l.is) return false; }
@@ -414,8 +416,8 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     for (const k of x.paths ?? []) if (!pathOk(g.paths![k]!, t, g)) return false;
     return true;
   };
-  const noteCommit = (list: string, t: Tok, arm: number, n: number) => {
-    if (!checking && found.commit === undefined && t.lid !== 0 && n > 1) found.commit = { list, lid: t.lid, kid: t.kid, arm: arm === 0 ? 1 : 0 };
+  const noteCommit = (list: string, t: Tok, at: number, arm: number, n: number) => {
+    if (!checking && found.commit === undefined && t.lid !== 0 && n > 1) found.commit = { list, lid: t.lid, kid: t.kid, arm: arm === 0 ? 1 : 0, pos: at };
   };
 
   // ── rules ──
@@ -462,13 +464,19 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       const act = commitAct(rule.name, rule.altCommit, t0);
       if (act === null) { candidatesRefused(`${rule.name} (no candidate at this key)`, every, runAlt, save, -1, save); return null; }
       if (act !== 'frame' && !act.unless.some((u) => rdTest(rule.altGuard[u.arm]!, u, t0))) {
-        const i = act.arm, g = rule.altGuard[i]!;
-        let res: Sp | null = null, end = save;
-        if (rdTest(g, act, t0)) {
-          const ck = checkpoint();
-          const run = () => all(rule.alts[i]!.slice(g?.skip ?? 0), r);
-          if ((act.clean && !act.nullable ? elided(`${rule.name} (committed to ${i}, clean)`, run) : run()) && (!act.nullable || pos > save)) { res = won(); end = pos; noteCommit(rule.name, t0, i, rule.alts.length); const p = pos; pos = save; notePair(g, t0); pos = p; }
-          else { pos = save; scratch.length = sb; restore(ck); }
+        // (the unit whose tests hold: a commit with `or` has one at most. A group's members run as the
+        // frame runs them, each from the start, the longest kept and the earliest on a tie.)
+        const unit = [act, ...(act.or ?? [])].find((u) => rdTest(rule.altGuard[u.arm]!, u, t0)) ?? act, g = rule.altGuard[unit.arm]!;
+        let i = unit.arm, res: Sp | null = null, end = save;
+        if (rdTest(g, unit, t0)) {
+          let ck = checkpoint();
+          for (const j of unit.arms ?? [unit.arm]) {
+            const run = () => all(rule.alts[j]!.slice(rule.altGuard[j]?.skip ?? 0), r);
+            if ((unit.clean && !unit.nullable ? elided(`${rule.name} (committed to ${j}, clean)`, run) : run()) && pos > end) { res = won(); end = pos; i = j; ck = checkpoint(); }
+            else { scratch.length = sb; restore(ck); }
+            pos = save;
+          }
+          if (res !== null) { noteCommit(rule.name, t0, save, i, rule.alts.length); note(g, t0); }
         }
         pos = save;
         candidatesRefused(`${rule.name} (committed to ${i})`, every.filter((j) => res === null || j !== i), runAlt, end, res ? i : -1, save);
@@ -729,7 +737,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
               cp = a.kind === 'capped' || capped && (a.kind === 'bracket' ? r.nudBracketCapsFromTail[a.index]! : a.kind === 'seq' && r.nudSeqCapsFromTail[a.index]!);
             }
           }
-          if (res === null) { pos = save; scratch.length = sb; restore(ck); } else { end = pos; noteCommit(r.name, t, i, r.nudOrder.length); }
+          if (res === null) { pos = save; scratch.length = sb; restore(ck); } else { end = pos; noteCommit(r.name, t, save, i, r.nudOrder.length); }
         }
         pos = save; capped = false;
         candidatesRefused(`${r.name} NUD (committed to ${i})`, arms.filter((j) => res === null || j !== i), runArm, end, res ? i : -1, save);

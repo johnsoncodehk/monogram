@@ -88,7 +88,7 @@ the grammar.
 A token-stream grammar can contain markup elements whose children are text (JSX) or code. The
 grammar declares the region as data, `elements` (`ElementRegion` in [`src/grammar/types.ts`](../src/grammar/types.ts)).
 The design, its frame encoding, its relex rules and what is planned are in
-[`docs/REGIONS.md`](REGIONS.md). [`javascriptreact.ts`](../javascriptreact.ts) declares JSX's in `withJsx`:
+[`docs/REGIONS.md`](REGIONS.md). [`jsx.ts`](../jsx.ts) declares JSX's in `withJsx`:
 
 ```ts
 elements: {

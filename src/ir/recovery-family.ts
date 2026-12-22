@@ -155,6 +155,14 @@ const rejectDiagOf = (cooked: boolean, txt: boolean, slash: number, diag = diagO
   params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : []), { name: 'deep', ty: 'int' }, ...(slash < 0 ? [] : [{ name: 'conf', ty: 'int' as const }])],
   ret: ['rec_Diag'],
   body: [
+    // `deep` is the token count where nothing follows: the first entry past the nesting limit began at the end of the
+    // text (openers and nothing after them), or an undone demand put the slash of a conflict into the last token
+    // (relexWin maps `deep` to the first token at or past the offset). The error is then after the last token.
+    { k: 'if', c: bin('ge', v('deep'), { k: 'len', e: v('toks') }), then: [
+      { k: 'let', name: 'last', ty: 'int', init: tok(bin('sub', { k: 'len', e: v('toks') }, n(1)), 'end') },
+      ...(slash < 0 ? [] : [{ k: 'if', c: bin('eq', v('conf'), n(1)), then: [ret(diag(n(DK_FORM), v('last'), v('last'), n(-1), n(-1)))] } as Stmt]),
+      ret(diag(n(DK_DEEP), v('last'), v('last'), n(-1), n(-1))),
+    ] },
     // a slash read in two forms (conf 1, deep its token): the error is the slash's one character, whatever token holds it
     ...(slash < 0 ? [] : [{ k: 'if', c: bin('eq', v('conf'), n(1)), then: [ret(diag(n(DK_FORM), tok(v('deep'), 'off'), bin('add', tok(v('deep'), 'off'), n(1)), n(-1), n(-1)))] } as Stmt]),
     // past the nesting limit (deep: the token where the first entry past it began; -1: never)

@@ -54,6 +54,13 @@ const params = (scope: string, lines: string[], names: string[]): Case[] => [{ l
   checks: names.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: 'variable.parameter', absent: not === '!' }; }) }];
 
 const cases: Case[] = [
+  // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
+  ...['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'].flatMap((scope): Case[] => [
+    { label: `${scope}: \`functionName\` is one name`, scope, lines: ['const x = [functionName, functions.length];'],
+      checks: [{ line: 0, text: 'functionName', scope: 'variable.' }, { line: 0, text: 'functions', scope: 'variable.' }, { line: 0, text: 'length', scope: 'meta.function.', absent: true }] },
+    { label: `${scope}: \`function*g\` declares g`, scope, lines: ['function*g() {}'],
+      checks: [{ line: 0, text: 'function', scope: 'storage.type.function' }, { line: 0, text: 'g', scope: 'entity.name.function' }] },
+  ]),
   // ── #2: a regex after a PREFIX `!` (`= !/re/`, `return !/re/`, `&& !/re/`, `! /re/`).
   // PR #13 emitted `s*` instead of `\s*` (a lone `\s` in a JS template literal collapses to
   // `s`), so the `(` of these forms lost regex highlighting whenever whitespace preceded `!`.
@@ -131,6 +138,22 @@ const cases: Case[] = [
   { label: '#3 tsx multi-line generic CALL is NOT arrow params', scope: 'source.tsx',
     lines: ['const r = useMemo<Foo>(', '  fn,', ')'],
     checks: [{ line: 0, text: '(', scope: 'meta.parameters.arrow', absent: true }] },
+  // A generic arrow whose `<` ends its line: the first line of content decides (a type parameter, or nothing opened).
+  ...(['source.ts', 'source.tsx'] as const).flatMap((scope) => [
+    { label: `${scope}: \`<⏎T extends …⏎>(⏎x: T\` is a generic arrow`, scope,
+      lines: ['const f = <', '  // note', '  T extends { a: string; b: () => void } | "s",', '  const U = Map<T, number>,', '>(', '  x: T,', '): U => x;', 'const y = 1;'],
+      checks: [{ line: 0, text: '<', scope: 'punctuation.definition.typeparameters.begin' }, { line: 1, text: '// note', scope: 'comment.line' },
+               { line: 2, text: 'T', scope: 'entity.name.type' }, { line: 2, text: 'extends', scope: 'keyword' }, { line: 3, text: 'const', scope: 'storage' },
+               { line: 3, text: 'U', scope: 'entity.name.type' }, { line: 4, text: '>', scope: 'punctuation.definition.typeparameters.end' },
+               { line: 5, text: 'x', scope: 'variable.parameter' }, { line: 5, text: 'T', scope: 'entity.name.type' },
+               { line: 6, text: 'U', scope: 'entity.name.type' }, { line: 7, text: 'const', scope: 'storage.type' }, { line: 7, text: 'y', scope: 'meta.', absent: true }] },
+    { label: `${scope}: \`async <⏎T,⏎>\` is a generic arrow`, scope, lines: ['const f = async <', '  T,', '>(x: T) => x;'],
+      checks: [{ line: 1, text: 'T', scope: 'entity.name.type' }, { line: 2, text: 'x', scope: 'variable.parameter' }] },
+    { label: `${scope}: \`<\` being typed takes nothing of the next line`, scope, lines: ['const f = <', 'const y = 1;', 'foo(<', '  a, b);', 'const z = 1;'],
+      checks: [{ line: 1, text: 'const', scope: 'meta.', absent: true }, { line: 1, text: '1', scope: 'constant.numeric' }, { line: 4, text: 'const', scope: 'meta.', absent: true }] },
+    { label: `${scope}: \`a <⏎b, c\` is a comparison`, scope, lines: ['f(a <', '  b, c);'],
+      checks: [{ line: 0, text: '<', scope: 'keyword.operator.relational' }, { line: 1, text: 'b', scope: 'variable' }] },
+  ]),
   { label: '#3 tsx JSX element is a tag, not arrow params', scope: 'source.tsx',
     lines: ['const e = <div>{x}</div>'],
     checks: [{ line: 0, text: 'div', scope: 'entity.name.tag' }] },

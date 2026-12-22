@@ -663,6 +663,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`  // A type-parameter signature being decided (\`<T>(x: T) => T\`): the group is lexed as code;`);
     emit(`  // the token after its closer keeps it (one of the signature's \`then\`) or rewinds to an element.`);
     emit(`  ${speculating ? 'specTok = -1; let' : 'let specTok = -1,'} specVerdict = 0, specClosedAt = -1, specParenBase = 0, specDocLex = 0, specPops = 0;`);
+    emit(`  let specUntil = 0;              // where the last kept signature's deciding token begins: no element opens before it`);
     emit(`  let specStack = [], specParens = [];`);
     // the root region's frame: the file is its children; it never pops
     if (root) emit(`  templateStack.push(2);`);
@@ -698,7 +699,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     if (el.typeParameters?.signature) {
       emit(`    if (specClosedAt >= 0 && tokN > specClosedAt) {`);
       emit(`      specClosedAt = -1;`);
-      emit(`      if (k === K_PUNCT && LX_SIG_THEN[t] !== 0) specTok = -1; else specVerdict = 2;`);
+      emit(`      if (k !== K_PUNCT || LX_SIG_THEN[t] === 0) specVerdict = 2; else if (lexForced === null) specTok = -1; else specVerdict = 3;`);
       emit(`    }`);
     }
   } else {
@@ -809,7 +810,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`  while (true) {`);
   } else emit(`  while (pos < n) {`);
   if (speculating) {
-    emit(`    if (specTok >= 0 && (specVerdict === 2 || pos >= n)) lxSpecRewind();`);
+    emit(`    if (specTok >= 0 && (specVerdict >= 2 || pos >= n)) lxSpecRewind();`);
     emit(`    if (pos >= n) break;`);
   }
   emit(`    const cc = source.charCodeAt(pos);`);
@@ -1052,8 +1053,9 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     const body = (v: 'R' | 'B', i: string) => {
       if (a.m.isRegex) {
         // A forced decision at this offset (lexForced: the parser's demand, tokenize's second
-        // argument) replaces the context rule's.
-        emit(`${i}if (lexForced === null || !lexForced.has(pos) ? !prevIsValue() : lexForced.get(pos)) {`);
+        // argument) replaces the context rule's, except while a type-parameter signature is
+        // speculated (src/ir/trail.algo.ts, "The stream").
+        emit(`${i}if (lexForced === null || ${speculating ? 'specTok >= 0 || ' : ''}!lexForced.has(pos) ? !prevIsValue() : lexForced.get(pos)) {`);
         emitMatcherTry(a.m, reOf(v), i + '  ');
         emit(`${i}}`);
       } else emitMatcherTry(a.m, reOf(v), i);
@@ -1153,7 +1155,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     // an element entered from code, outside a tag: every tagOpen (the grammar uses it only to
     // open tags), or else one where an operand may start (the regex-literal position) unless it
     // begins a type-parameter list
-    emit(`    if (${startsWithExpr('source', 'pos', el.tagOpen, 'cc')}${el.tagStart !== undefined ? ` && lxTagStart(source, pos + ${el.tagOpen.length})` : ''} && (templateStack.length === 0 || (templateStack[templateStack.length - 1] & 3) !== 2)${speculating ? ' && specTok < 0' : ''}${enterAlways ? '' : ' && lxOperandStarts() && lxOpensElement(pos)'}) {`);
+    emit(`    if (${startsWithExpr('source', 'pos', el.tagOpen, 'cc')}${el.tagStart !== undefined ? ` && lxTagStart(source, pos + ${el.tagOpen.length})` : ''} && (templateStack.length === 0 || (templateStack[templateStack.length - 1] & 3) !== 2)${speculating ? ' && specTok < 0 && pos >= specUntil' : ''}${enterAlways ? '' : ' && lxOperandStarts() && lxOpensElement(pos)'}) {`);
     emit(`      templateStack.push(6);`);
     if (el.rawText?.length) emit(`      lxTagAt[templateStack.length - 1] = tokN;`);
     emit(`      tkPush(K_PUNCT, ${puT(el.tagOpen)}, pos, pos + ${el.tagOpen.length});`);
@@ -1672,19 +1674,23 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
   }
   if (tp?.signature) {
     // The head `tagOpen Name tagClose` was an open tag: keep its three tokens, drop what the
-    // group was lexed into, restore the stacks and lex the children.
+    // group was lexed into, restore the stacks and lex the children. A kept signature (verdict 3:
+    // the parser forced slash forms, which the speculation did not read) is rewound too, and its
+    // group lexed again in those forms, as code.
     emit(`  function lxSpecRewind() {`);
-    emit(`    const s = specTok;`);
+    emit(`    const s = specTok, keep = specVerdict === 3;`);
+    emit(`    if (keep) specUntil = tkOff[tokN - 1] - srcBase;`);
     emit(`    specTok = -1; specVerdict = 0; specClosedAt = -1;`);
     emit(`    tokN = s + 3;`);
     emit(`    templateStack.length = 0; for (let i = 0; i < specStack.length; i++) templateStack.push(specStack[i]);`);
     emit(`    parenHeadStack.length = 0; for (let i = 0; i < specParens.length; i++) parenHeadStack.push(specParens[i]);`);
     emit(`    docLex.length = specDocLex; lexEmptyPops.length = specPops;`);
+    emit(`    pos = tkEnd[s + 2] - srcBase;`);
+    emit(`    pendingNl = false; extraFl = 0; tagAngle = 0;`);
+    emit(`    if (keep) return;`);
     emit(`    templateStack.push(18);`);
     emit(`    const d = templateStack.length > 255 ? 255 : templateStack.length;`);
     emit(`    tkDp[s] = d; tkDp[s + 1] = d; tkDp[s + 2] = d;`);
-    emit(`    pos = tkEnd[s + 2] - srcBase;`);
-    emit(`    pendingNl = false; extraFl = 0; tagAngle = 0;`);
     if (el.rawText?.length) emit(`    lxTagAt[templateStack.length - 1] = s; lxRawText(templateStack.length - 1);`);
     emit(`  }`);
   }

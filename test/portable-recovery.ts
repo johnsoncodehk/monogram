@@ -562,6 +562,8 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
     [nest('(', '1', ')', 145), null, []],
     [nest('(', '1', ')', 146), [146, 147, DEEP], [[0, 293, DEEP]]],
     [nest('(', '1', '', 300), [146, 147, DEEP], [[0, 300, DEEP]]],
+    // the limit is passed at the end of the text: no token is there (Go and Rust panicked reading it)
+    [nest('(', '', '', 146), [146, 146, DEEP], [[0, 146, DEEP]]],
   ],
   html: [
     [nest('<b>', 'x', '</b>', 145), null, []],

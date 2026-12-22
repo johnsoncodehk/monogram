@@ -317,7 +317,8 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
 //           each state is the session's prefix up to that edit, replayed from the start (a session of L
 //           edits costs L(L+1)/2 edits): what a rejected text leaves in the document (rows, arena) is
 //           carried into the edits after it, as in an editor.
-// The edits' offsets go as UTF-8 bytes. A runner that panics on a session fails at its first panicking prefix.
+// The edits' offsets go as UTF-8 bytes. A runner that panics on a session fails at its first panicking
+// prefix, and one that panics on a fresh parse at the edit whose text it was (freshStates).
 type NativeKind = 'total' | 'strict';
 type Mismatch = { at: number; why: string } | null;
 /** The text after each edit of a session, or null where an edit is out of range (a shrunk session). */
@@ -339,6 +340,22 @@ function nativeJson(S: Session, n = S.log.length): string {
   return JSON.stringify({ init: S.t0, batches });
 }
 const panicLine = (err: string) => (err.split('\n').find((l) => /panic/.test(l)) ?? err.trim().split('\n').pop() ?? '').trim().slice(0, 300);
+/** The runner's fresh parses of every state of the sessions in `chunk`, in order. A text that crashes the runner
+ * fails the whole call: the first such text (the shortest failing prefix of the batch ends in it) fails its session
+ * at that edit, the session leaves the chunk, and the rest run again. */
+function freshStates(r: Runner, kind: NativeKind, chunk: { S: Session; i: number; texts: string[] | null }[], out: Mismatch[]): (Total | Outcome)[] {
+  const run = (texts: string[]): (Total | Outcome)[] => (kind === 'total' ? r.total(texts) : r.batch(texts));
+  const crash = (texts: string[]): string | null => { try { run(texts); return null; } catch (e) { return panicLine(String((e as Error).message)); } };
+  for (;;) {
+    const states = chunk.flatMap((x) => x.texts!.map((text, k) => ({ x, k, text }))), texts = states.map((s) => s.text);
+    try { return texts.length ? run(texts) : []; } catch { /* which text: below */ }
+    let lo = 0, hi = texts.length;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (crash(texts.slice(0, mid)) !== null) hi = mid; else lo = mid; }
+    const { x, k, text } = states[hi - 1]!, alone = crash([text]);
+    out[x.i] = { at: k, why: `fresh ${kind} THROW ${alone ?? `${crash(texts.slice(0, hi))} (only after the texts before it in the batch)`}` };
+    chunk.splice(chunk.indexOf(x), 1);
+  }
+}
 /** Per session, the first edit after which the runner's document of that kind differs (null: none). */
 function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch[] {
   const out: Mismatch[] = sessions.map(() => null);
@@ -350,7 +367,8 @@ function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch
     while (b < live.length && (b === a || n + live[b]!.S.log.length <= 2000)) n += live[b++]!.S.log.length;
     const chunk = live.slice(a, b);
     a = b;
-    const fresh = kind === 'total' ? r.total(chunk.flatMap((x) => x.texts!)) : r.batch(chunk.flatMap((x) => x.texts!));
+    const fresh = freshStates(r, kind, chunk, out);
+    if (!chunk.length) continue;
     let j = 0;
     if (kind === 'total') {
       let got: TotalState[][];
@@ -441,7 +459,7 @@ for (const g of grammars) {
     // the first two mismatching sessions are shrunk against the same runner and printed
     for (const i of failing.slice(0, 2)) {
       const m = firsts[i]!, S = sessions[i]!;
-      console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}`);
+      console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(sessionTexts(S)![m.at])}`);
       const R = { grammar: g, mode: S.mode, seed, ...shrink((T) => nativeFirst(r, kind, [T])[0]!, { t0: S.t0, log: S.log.slice(0, m.at + 1) }, whyClass(m.why)) };
       console.log(`  REPRO ${JSON.stringify(R)}`);
       console.log(`  replay: node test/fuzz-edits.ts --targets=${r.label} --replay='${JSON.stringify(R).replace(/'/g, "'\\''")}'`);

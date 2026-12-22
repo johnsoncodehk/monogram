@@ -174,6 +174,20 @@ const cases: Case[] = [
   }),
   // the `:` after an escape is still inside the scalar: the line is one scalar, not `key: value`
   { state: 'quoted-scalar escapes', input: "- 'a'' b: c'\n  d\n", find: 'b: c', want: 'string.quoted', note: 'a `:` after an escaped quote is scalar text' },
+  // ── LONG line: over 1,000 characters Oniguruma searches each rule by itself (test/textmate-long-line.ts counts what that
+  //    costs); the line keeps the scopes a short one has, to its end.
+  ...([['description: ', '', 'string.unquoted'], ['- description: ', '', 'string.unquoted'], ['description: "', '"', 'string.quoted.double'], ["description: '", "'", 'string.quoted.single']] as const).flatMap(([open, close, want]): Case[] => {
+    const input = `${open}${'the words of a sentence, '.repeat(80)}see http://example.com/a for more${close}\nnext: 12\n`, state = 'long line';
+    return [
+      { state, input, find: 'description', want: 'entity.name.tag', note: 'the key before a value of 2,000 characters' },
+      { state, input, find: 'the words', nth: 79, want, note: 'the value, near its end' },
+      { state, input, find: 'http', want, note: 'a URL at the end of the value' },
+      { state, input, find: 'next', want: 'entity.name.tag', note: 'the key of the line after it' },
+    ];
+  }),
+  // the rules that share a start with a plain scalar keep their order: a key, a number or a constant before a plain scalar
+  ...([['12: a', '12', 'entity.name.tag'], ['true: a', 'true', 'entity.name.tag'], ['a: 12', '12', 'constant.numeric'], ['a: 12 b', '12', 'string.unquoted'], ['a: true', 'true', 'constant.language'], ['a: truer', 'truer', 'string.unquoted'], ['[12, true, a b]', '12', 'constant.numeric'], ['--- a', '---', 'entity.other.document.begin']] as const)
+    .map(([input, find, want]): Case => ({ state: 'scalar kinds', input: `${input}\n`, find, want, note: 'the scope of the scalar\'s own kind' })),
 ];
 section('witnesses', (fail) => {
   for (const c of cases) {

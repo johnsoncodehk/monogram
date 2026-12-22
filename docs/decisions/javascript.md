@@ -471,12 +471,12 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `@`: two tokens: committed to decorated (#5) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
   - `async`: two tokens: committed to asyncFunction (#2), unless asyncGenerator (#3) admits the token (then the frame) (takes a mark: it can fail after `'async'`)
   - `class`: two tokens: committed to class_ (#4) (takes a mark: it can fail after `'class'`)
-  - `function`: two tokens: committed to function_ (#0), unless generator (#1) admits the token (then the frame) (takes a mark: it can fail after `'function'`)
+  - `function`: two tokens: committed to function_ (#0), or to generator (#1), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 7 more: no candidate, the list fails
   - <Decorator>: two tokens: committed to decorated (#5) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
   - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'
   - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; class_ (#4) only before Ident; decorated (#5) only before '('|'.'|'@'|'class'|Decorator|Ident
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over function_ (#0), generator (#1), asyncFunction (#2), asyncGenerator (#3), decorated (#5)
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over asyncFunction (#2), asyncGenerator (#3), decorated (#5)
 - one token, no mark: 3 star
 - Declaration / function_: `sep(Param, ',')`: by attempt
 - Declaration / generator: `sep(Param, ',')`: by attempt
@@ -491,13 +491,13 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl (7 alternatives):
   - `@`: two tokens: committed to declaration (#0), unless decorated (#2) admits the token (then the frame)
   - `async`, `class`, `function`: two tokens: committed to declaration (#0)
-  - `export`: two tokens: committed to exportDeclaration (#1), unless exportDefault (#3), exportAll (#4), exportNamed (#5) admit the token (then the frame) (takes a mark: it can fail after `'export'`)
+  - `export`: two tokens: committed to exportDeclaration (#1), or to exportDefault (#3), or to exportAll (#4), or to exportNamed (#5), whichever the second token admits
   - `import`: two tokens: committed to importDeclaration (#6) (takes a mark: it can fail after `'import'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 7 more: no candidate, the list fails
   - <Decorator>: two tokens: committed to declaration (#0), unless decorated (#2) admits the token (then the frame)
   - two tokens (pairs): exportDeclaration (#1) at `export` only before '@'|'async'|'class'|'const'|'function'|'let'|…2; exportDefault (#3) at `export` only before 'default'; exportAll (#4) at `export` only before '*'; exportNamed (#5) at `export` only before '{'
   - two tokens (SECOND): declaration (#0) only before '('|'*'|'.'|'@'|'class'|'function'|…2; exportDeclaration (#1) only before '@'|'async'|'class'|'const'|'function'|'let'|…2; decorated (#2) only before '('|'.'|'@'|'async'|'class'|'export'|…4; exportDefault (#3) only before 'default'; exportAll (#4) only before '*'; exportNamed (#5) only before '{'; importDeclaration (#6) only before '*'|'defer'|'source'|'{'|Ident|String
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over declaration (#0), exportDeclaration (#1), decorated (#2), exportDefault (#3), exportAll (#4), exportNamed (#5)
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over declaration (#0), decorated (#2)
 - one token, no mark: 13 inline choices, 5 star, 6 opt, 1 sep
 - Decl / exportDeclaration: `alt(Declaration \| ('var'\|'let'\|'const') Binding many(('…`: one token; takes a mark: branch 1: it can fail after `('var'\|'let'\|'const')`
 - Decl / exportDeclaration: `many((',' Binding))`: one token; takes a mark: it can fail after `','`

@@ -60,7 +60,10 @@ function dropAllIncludes(node: any, key: string): void {
 // ACTUALLY paints each witness leaf, and target THAT key — so a mutation creates a real gap
 // instead of an equivalent mutant (e.g. dropping #number's ROOT include is a no-op because
 // #number is still reachable from #expression; only dropping ALL includes truly kills it).
-function buildCatalogue(tm: any, paintKey: (w: string, leaf: string) => string | null): Mutation[] {
+// A key is painted by the entry's `name`, or by a capture of a rule several tokens share (`#key-or-plain`): then in every
+// such rule, since a list includes the one it needs.
+interface Painter { key: string; capture?: string }
+function buildCatalogue(tm: any, paintKey: (w: string, leaf: string) => Painter[]): Mutation[] {
   const root = String(tm.scopeName ?? 'source');
   const lang = root.replace(/^(source|text)\./, '');
   const muts: Mutation[] = [];
@@ -70,16 +73,20 @@ function buildCatalogue(tm: any, paintKey: (w: string, leaf: string) => string |
     { witness: 'a // c', leaf: '// c', role: 'comment' },
   ];
   for (const s of sites) {
-    const key = paintKey(s.witness, s.leaf);
-    if (!key) continue;
+    const painters = paintKey(s.witness, s.leaf);
+    if (!painters.length) continue;
+    const rename = (t: any, name: string) => { for (const { key, capture } of painters) {
+      if (capture === undefined) t.repository[key] = { ...t.repository[key], name };
+      else t.repository[key].captures[capture] = { name };
+    } };
     // PRESENCE — a corpus-free structural detector must kill each of these:
     muts.push({ label: `drop ${s.role} key (all includes + entry)`, cls: 'presence', witness: s.witness, leaf: s.leaf,
-      apply: (t) => { dropAllIncludes(t, key); delete t.repository[key]; return true; } });
+      apply: (t) => { for (const { key } of painters) { dropAllIncludes(t, key); delete t.repository[key]; } return true; } });
     muts.push({ label: `neuter ${s.role} scope → bare root`, cls: 'presence', witness: s.witness, leaf: s.leaf,
-      apply: (t) => { t.repository[key] = { ...t.repository[key], name: root }; if (t.repository[key].patterns || t.repository[key].begin) { delete t.repository[key].beginCaptures; delete t.repository[key].endCaptures; t.repository[key].patterns = []; } return true; } });
+      apply: (t) => { rename(t, root); for (const { key } of painters) { const e = t.repository[key]; if (e.patterns || e.begin) { delete e.beginCaptures; delete e.endCaptures; e.patterns = []; } } return true; } });
     // CORRECTNESS — a VALID grammar that paints the WRONG role (leaf still painted, just wrong):
     muts.push({ label: `mis-scope ${s.role} → keyword (wrong role, still painted)`, cls: 'correctness', witness: s.witness, leaf: s.leaf,
-      apply: (t) => { t.repository[key] = { ...t.repository[key], name: `keyword.control.${lang}` }; return true; } });
+      apply: (t) => { rename(t, `keyword.control.${lang}`); return true; } });
   }
   // PRESENCE — a real dead key (nothing includes it) and a real dangling include:
   muts.push({ label: 'add an unreachable (dead) repo key', cls: 'presence',
@@ -145,13 +152,16 @@ async function runGrammar(name: string, module: string, scope: string): Promise<
   if (!baseTm) return [];
   // the painting-key finder: the repo key whose `name` paints a witness leaf (sampled at the
   // leaf's MIDDLE char, so a string's CONTENT scope is found, not its delimiter punctuation).
-  const paintKey = (witness: string, leaf: string): string | null => {
-    const at = witness.indexOf(leaf); if (at < 0) return null;
+  const paintKey = (witness: string, leaf: string): Painter[] => {
+    const at = witness.indexOf(leaf); if (at < 0) return [];
     const inner = scopeAt(tmTokenize(baseTm, witness), at + Math.floor(leaf.length / 2)).at(-1) ?? '';
-    if (!inner || inner === scope) return null;
-    for (const [k, v] of Object.entries(base.repository) as [string, any][]) if (v?.name === inner) return k;
-    for (const [k, v] of Object.entries(base.repository) as [string, any][]) if (typeof v?.name === 'string' && inner.startsWith(v.name + '.')) return k;
-    return null;
+    if (!inner || inner === scope) return [];
+    const entries = Object.entries(base.repository) as [string, any][];
+    const shared = entries.flatMap(([key, v]) => key.includes('-or-') ? Object.entries(v.captures ?? {}).filter(([, c]: [string, any]) => c.name === inner).map(([capture]) => ({ key, capture })) : []);
+    if (shared.length) return shared;
+    for (const [key, v] of entries) if (v?.name === inner) return [{ key }];
+    for (const [key, v] of entries) if (typeof v?.name === 'string' && inner.startsWith(v.name + '.')) return [{ key }];
+    return [];
   };
   const obligations = contentObligations(g, { ...GEN_OPTS, maxInputs: 250 });
   const rows: Row[] = [];

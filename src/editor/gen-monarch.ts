@@ -5,7 +5,7 @@ import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analy
 import { rawTextEmbed } from '../grammar/embeds.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
 import { contextualScopeRefusal, scopeToMonarch, tokenRole } from './highlight-roles.ts';
-import { highlightFacts, type TypeContext } from './highlight-facts.ts';
+import { highlightedGrammar, highlightFacts, type TypeContext } from './highlight-facts.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { info as patternInfo, type CSet } from '../grammar/lex-match-plan.ts';
@@ -94,7 +94,8 @@ const OPEN_BRACKETS = new Set(['(', '[', '{', '<']);
 // What the Monarch renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
 // generateMonarch.
 const refusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
-export function monarchRefusals(grammar: Grammar): HighlighterRefusal[] {
+export function monarchRefusals(of: Grammar): HighlighterRefusal[] {
+  const grammar = highlightedGrammar(of);
   if (!refusalsOf.has(grammar)) generateMonarch(grammar);
   return refusalsOf.get(grammar) ?? [];
 }
@@ -297,7 +298,8 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
 
 // ── Main generator ──
 
-export function generateMonarch(grammar: Grammar): MonarchLanguage {
+export function generateMonarch(of: Grammar): MonarchLanguage {
+  const grammar = highlightedGrammar(of);
   const markup = !!markupOf(grammar);
   if (markup) refusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup Monarch tokenizer reads no rule context')));
   return monacoRegexes(markup ? generateMarkupMonarch(grammar) : generateTokenMonarch(grammar));

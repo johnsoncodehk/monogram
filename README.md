@@ -79,8 +79,6 @@ tested. What to expect:
   grammar over its own for the same scope. So it also applies wherever that scope is embedded
   (code fences in Markdown, `<script>` in HTML), and replacing `source.yaml` affects every
   language that uses it.
-- The built-in JavaScript grammar also highlights JSX in `.js` files; this one does not (set
-  the file's language to JavaScript JSX).
 - With semantic highlighting on, a language service paints over the grammar. Set
   `"editor.semanticHighlighting.enabled": false` to see the grammar alone.
 - The extension also brings a language configuration (comments, brackets, indentation, Enter
@@ -280,10 +278,10 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Statements spoiled by an earlier one: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 1.56% vs 0.27% | 209 vs 4 of 32,199 |
-| JavaScript | 93.6% · 64.2% | 2.77% vs 0.88% | 3 vs 0 of 12,596 |
+| TypeScript | 99.1% · 76.4% | 1.55% vs 0.27% | 208 vs 4 of 32,199 |
+| JavaScript | 93.6% · 64.2% | 2.75% vs 0.88% | 0 vs 0 of 12,596 |
 | JSX | 100.0% · 52.5% | 8.05% vs 6.08% | 0 vs 0 of 3,126 |
-| TSX | 97.5% · 65.7% | 5.49% vs 4.35% | 41 vs 0 of 16,595 |
+| TSX | 97.5% · 65.7% | 5.48% vs 4.35% | 41 vs 0 of 16,595 |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
 <!-- coverage:end -->
@@ -501,7 +499,7 @@ whether the tag opener is also an operator in the grammar.
 From that one file the lexer tokenizes elements, and the generated TextMate grammar highlights
 tags, attributes, holes, code or text children, raw bodies in their embedded language, comments
 in text, directives and dynamic tags. JSX and TSX are declared this way
-([`javascriptreact.ts`](javascriptreact.ts)); two fixtures exercise the rest
+([`jsx.ts`](jsx.ts)); two fixtures exercise the rest
 ([`test/fixtures/elementdialect.ts`](test/fixtures/elementdialect.ts),
 [`test/fixtures/textdialect.ts`](test/fixtures/textdialect.ts)). The model, what a lexer-local
 region cannot decide, and the generators' limits with a witness each:

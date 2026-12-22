@@ -11,6 +11,8 @@ import {
   tokenBlockPatternSource,
   tokenPatternBlockDelimiterSources,
   tokenPatternBlockDelimiters,
+  tokenPatternCanStartWith,
+  tokenPatternEqualsPattern,
   tokenPatternIdentifierExtraChars,
   tokenPatternLeadingSource,
   tokenPatternLiteralPrefix,
@@ -22,7 +24,7 @@ import {
 } from '../grammar/token-pattern.ts';
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
-import { type ContextualPattern, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
+import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
   name?: string;
@@ -407,6 +409,8 @@ function notAfterValueWithOptionalWhitespace(valueCharClass: string, maxWhitespa
  *     would BROADEN this regex; the curated tail stays literal on purpose.
  */
 interface JsxDisambigDelims {
+  /** The word(s) between a type parameter and its constraint (`extends`). */
+  constraintKeywords: string[];
   topTypeParam: string;    // "is a type-param list" body: top-level comma OR constraint keyword
   arrowEndConfirm: string; // DEPTH-INDEPENDENT "…> ( arrow-params" end-confirm (no `\g<>`)
 }
@@ -477,7 +481,7 @@ function jsxDisambigDelims(grammar: Grammar, identRegex: string, separator: stri
   // mis-rejected (a known false-negative, see the doc comment above).
   const closeGuard = closeTok ? `(?:(?!${escapeRegex(closeTok)})[^${escapeForCharClass(close)}])` : `[^${escapeForCharClass(close)}]`;
   const arrowEndConfirm = `${closeGuard}*(?:${escapeRegex(close)}${closeGuard}*)*?${escapeRegex(close)}\\s*${arrowParamShape}`;
-  return { topTypeParam, arrowEndConfirm };
+  return { topTypeParam, arrowEndConfirm, constraintKeywords };
 }
 
 /**
@@ -503,7 +507,7 @@ function byScopeLiterals(overrides: Map<string, string[]>): Map<string, string[]
   return byScope;
 }
 
-function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockCommentPats: string[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
+function generateElementPatterns(langName: string, identRegex: string, view: RegionView, grammar: Grammar, disambig: JsxDisambigDelims | null, commentKeys: string[] = [], blockComments: { open: string; pattern: string }[] = [], codeBrackets: (close: string) => { include: string }[] = () => []): Record<string, TmPattern> {
   const result: Record<string, TmPattern> = {};
   const K = (s: string) => `${view.name}-${s}`;
   const region = view.region;
@@ -641,11 +645,14 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // comments — an element may legally follow a `/* … */` on the same line
   // (#754; tsc/ScriptKind.TSX parses `= /**/ <X/>` as a JsxSelfClosingElement).
   // The block-comment regexes are DERIVED from the grammar (blockCommentMatchers).
-  const leadComments = blockCommentPats.length
-    ? `(?:(?:${blockCommentPats.join('|')})\\s*)*`
+  const leadComments = blockComments.length
+    ? `(?:(?:${blockComments.map(c => c.pattern).join('|')})\\s*)*`
     : '';
   const leadSkip = `\\s*${leadComments}`;
-  const exprStartLA = (tagBody: string) => `${exprBehind}(?=${leadSkip}${notArrowTypeParams}${tagBody})`;
+  // What may stand first is asked for before the lookbehind, a long list of alternatives: nearly every position
+  // fails there (without it, a 4,000-character minified line spent more in this lookbehind than in all other rules).
+  const startsTag = `(?=${['\\s', o, ...blockComments.map(c => c.open)].join('|')})`;
+  const exprStartLA = (tagBody: string) => `${exprBehind && startsTag}${exprBehind}(?=${leadSkip}${notArrowTypeParams}${tagBody})`;
   const exprEndLA = (tagBody: string) => `(?!${leadSkip}${tagBody})`;
 
   // ── text patterns: scope-only patterns inside the children's text run (`highlight.text`) ──
@@ -820,11 +827,9 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // a literal's or token's scope: its `contextualScopes` entry within its rule, else its own declared scope, else `role`
   const itemScope = (text: string, rule: string, declared: string | undefined, role: string): string =>
     `${plan.contextual.find(e => ('token' in e ? e.token : e.literal) === text && e.within.includes(rule))?.scope ?? declared ?? role}.${langName}`;
-  const commentOpeners = grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
-    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
   const anyOf = (texts: string[]) => texts.map(escapeRegex).join('|');
   const word = (t: string) => /\w/.test(t[0]);
-  const afterName = `(?=\\s|${[...plan.afterName, ...commentOpeners].map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|$)`;
+  const afterName = `(?=\\s|${[...plan.afterName, ...commentOpeners(grammar)].map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|$)`;
   const literalScope = (t: string): string => {
     const lit = plan.literals.find(l => l.text === t);
     const declared = getScope(grammar.scopeOverrides, t);
@@ -842,7 +847,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     attrPatterns.push({
       begin: `${word(lit) ? '\\s*' : ''}(${word(lit) ? boundedKeyword(lit) : escapeRegex(lit)})(?=\\s*(?:${starts}${word(lit) ? '' : '|$'}))`,
       beginCaptures: { '1': { name: literalScope(lit) } },
-      end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners.map(escapeRegex)].join('|')})\\S)`].join('|'),
+      end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners(grammar).map(escapeRegex)].join('|')})\\S)`].join('|'),
       patterns: [...commentIncludes, ...element ? elementIncludes : [], ...code ? [{ include: '$self' }] : []],
     });
   }
@@ -2939,10 +2944,61 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
   }
 }
 
+// A token that is another token with a condition after it (YAML: a mapping key is a plain scalar followed by `:`) becomes
+// one rule with it. As two rules, the first reads the text, does not find what must follow and fails; Oniguruma then looks
+// for it from the next character, and so on to the end of the line, where the second rule had matched at the first
+// character all along. On a line over 1,000 characters, where vscode-oniguruma searches each rule by itself, that costs the
+// square of the line. As one rule, `(key)|(plain)`, the search ends at the first character either matches at.
+// The rule holds, in the order of the list and each in its own capture with its own scope, the two tokens and every token
+// between them that can start where the second can (they are tried before it); it stands where the first stood. The rules
+// between that start with other characters stay where they are; where one is not known to, the list keeps its rules.
+// Its key names its tokens in order: `key-or-num-or-plain`.
+function joinConditionedTokens(grammar: Grammar, repository: Record<string, TmPattern>, topPatterns: { include: string }[], leadsOf: Map<string, string>): void {
+  const tokenOf = new Map(grammar.tokens.map(t => [t.name.toLowerCase(), t]));
+  const flat = (key: string) => { const r = repository[key]; return r?.match !== undefined && r.name !== undefined && r.captures === undefined && tokenOf.has(key); };
+  const starts = (key: string, code: number | undefined): boolean => {
+    const leads = leadsOf.get(key), tok = tokenOf.get(key);
+    return leads !== undefined ? code !== undefined && leads.includes(String.fromCharCode(code)) : tok === undefined || tokenPatternCanStartWith(tok.pattern, code) || (tok.blockPattern !== undefined && tokenPatternCanStartWith(tok.blockPattern, code));
+  };
+  const codes = [undefined, ...Array.from({ length: 128 }, (_, i) => i)];
+  const meet = (a: string, b: string) => codes.some(c => starts(a, c) && starts(b, c));
+  const pairs = grammar.tokens.flatMap(a => {
+    const body = tokenPatternPrefixBeforeTrailingLookahead(a)?.body;
+    return body === undefined ? [] : grammar.tokens.filter(b => b !== a && tokenPatternEqualsPattern(b, body)).map(b => [a.name.toLowerCase(), b.name.toLowerCase()] as const);
+  }).filter(([a, b]) => flat(a) && flat(b) && repository[a].match!.startsWith(repository[b].match!));
+  if (!pairs.length) return;
+  const replaced = new Set<string>();
+  const visit = (x: unknown): void => {
+    if (Array.isArray(x)) { x.forEach(visit); return; }
+    if (!x || typeof x !== 'object') return;
+    Object.values(x).forEach(visit);
+    const o = x as { patterns?: { include?: string }[] };
+    if (Array.isArray(o.patterns)) join(o.patterns);
+  };
+  const join = (list: { include?: string }[]): void => {
+    for (const [a, b] of pairs) {
+      const at = list.findIndex(p => p.include === `#${a}`), end = list.findIndex(p => p.include === `#${b}`);
+      if (at < 0 || end < at) continue;
+      const between = list.slice(at, end + 1).map(p => p.include?.slice(1) ?? ''), members = between.filter(k => k === a || k === b || (flat(k) && meet(k, b)));
+      if (between.some((k, i) => !members.includes(k) && between.slice(i).some(m => members.includes(m) && meet(k, m)))) continue;
+      const key = members.join('-or-');
+      repository[key] ??= { match: members.map(m => `(${repository[m].match})`).join('|'), captures: Object.fromEntries(members.map((m, i) => [String(i + 1), { name: repository[m].name! }])) };
+      list.splice(at, end + 1 - at, { include: `#${key}` }, ...between.filter(k => !members.includes(k)).map(k => ({ include: `#${k}` })));
+      members.forEach(m => replaced.add(m));
+    }
+  };
+  visit(Object.values(repository));
+  join(topPatterns);
+  // a token's own rule that no list includes any more
+  const left = JSON.stringify([repository, topPatterns]);
+  for (const k of replaced) if (!left.includes(`"#${k}"`)) delete repository[k];
+}
+
 // What the TextMate renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
 // generateTmLanguage.
 const tmRefusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
-export function textmateRefusals(grammar: Grammar): HighlighterRefusal[] {
+export function textmateRefusals(of: Grammar): HighlighterRefusal[] {
+  const grammar = highlightedGrammar(of);
   if (!tmRefusalsOf.has(grammar)) generateTmLanguage(grammar);
   return tmRefusalsOf.get(grammar) ?? [];
 }
@@ -2973,7 +3029,8 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
   return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
 }
 
-export function generateTmLanguage(grammar: Grammar): TmGrammar {
+export function generateTmLanguage(of: Grammar): TmGrammar {
+  const grammar = highlightedGrammar(of);
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
   // (typescript / …). Themes key on `keyword.control.ts`, not `…​.typescript`, so this
@@ -3342,9 +3399,13 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       // from the token's body (the 3-part `delim content delim`, after the key-sep lookahead is split
       // off); all derived from the token.
       const { delim, escape } = tokenPatternQuoteDelimAndEscape({ pattern: tokenPatternPrefixBeforeTrailingLookahead(tok)!.body })!;
+      // The quote is not one an escape holds (`\"`, `''`): that one is inside a scalar. The scanner looks for this rule over the
+      // whole rest of a line, and a value of embedded JSON has an escaped quote every few characters, each of which would
+      // read on to the scalar's end.
+      const escapeLead = /^(?:\\.|[^\\[(])/.exec(escape)?.[0];
       const region: TmPattern = {
         name: `${scope}.${langName}`,
-        begin: `${escapeRegex(delim)}(?=${tokenPatternSource(tok).slice(escapeRegex(delim).length)})`,
+        begin: `${escapeLead ? `(?<!${escapeLead})` : ''}${escapeRegex(delim)}(?=${tokenPatternSource(tok).slice(escapeRegex(delim).length)})`,
         beginCaptures: { '0': { name: `punctuation.definition.string.begin.${langName}` } },
         end: escapeRegex(delim),
         endCaptures: { '0': { name: `punctuation.definition.string.end.${langName}` } },
@@ -4260,6 +4321,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // clean directives and ABOVE the plain scalars (scopeOrder 6.5) so it only catches what they left and
   // beats the stray-scalar mis-scope. Highlight-only — the parser still rejects the line. The `^` anchor
   // pins it to a line-start `%` (an indented `%` mid-line — e.g. a `key: %v` value — stays a scalar).
+  const leadsOf = new Map<string, string>();   // a rule that is not a token's: the characters it can start with
   const directiveToks = grammar.tokens.filter(t => /(^|\.)keyword\.other\.directive(\.|$)/.test(t.scope ?? ''));
   if (directiveToks.length) {
     const lead = directiveToks.map(t => tokenPatternLeadingSource(t)).find((s): s is string => !!s);
@@ -4269,6 +4331,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         match: `^[ \\t]*(${escapeRegex(indicator)}[^\\n]*?)[\\t ]*$`,
         captures: { '1': { name: `keyword.other.directive.${langName}` } },
       };
+      leadsOf.set('directive-malformed', ` \t${indicator}`);
       topPatterns.push({ include: '#directive-malformed' });
     }
   }
@@ -5167,11 +5230,35 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         // TextMate-2.0/Onigmo clean. The children carry the two metas (meta.type.parameters /
         // meta.parameters.arrow); the wrapper is unnamed. Same trigger position (and -7 rank)
         // as the old top-level #arrow-type-parameters, so all angle-bracket precedence holds.
+        //
+        // A `<` that ends its line (how a formatter breaks a long list) tells nothing by itself; the first line of
+        // content decides: a type parameter there (its name, then a comma, a constraint, or a default whose line ends with a
+        // comma) opens the list, anything else ends both regions
+        // before that line, which is then drawn as if they had never opened.
+        const typeParamWords = [...allTypeParamKws].filter(k => /^\w/.test(k) && !angleDisambig.constraintKeywords.includes(k));
+        const separator = escapeRegex(angleBracket.separator);
+        const lineTypeParam = `${typeParamWords.length ? `(?:(?:${typeParamWords.map(boundedKeyword).join('|')})\\s+)*` : ''}${identPattern}\\s*(?:${[
+          separator,
+          ...angleDisambig.constraintKeywords.map(k => `${boundedKeyword(k)}(?!\\s*[=>/])`),
+          `=[^=>].*${separator}\\s*$`,
+        ].join('|')})`;
+        const stop = facts.allLiterals.has(';') ? '|(?=;)' : '';   // an unfinished list
+        repository['arrow-type-parameters-lines'] = {
+          begin: '(<)(?=\\s*$)',
+          beginCaptures: { '1': { name: `punctuation.definition.typeparameters.begin.${langName}` } },
+          end: `(>)|^(?!\\s*(?:$|${lineTypeParam}${commentOpeners(grammar).map(t => `|${escapeRegex(t)}`).join('')}))${stop}`,
+          endCaptures: { '1': { name: `punctuation.definition.typeparameters.end.${langName}` } },
+          patterns: [
+            ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+            { begin: `^(?=\\s*${lineTypeParam})`, end: `(?=>)${stop}`, contentName: `meta.type.parameters.${langName}`, patterns: tpInner },
+          ],
+        };
         repository['generic-arrow-function'] = {
-          begin: `${arrowPos}(?=<${topComma}${arrowEndConfirm})`,
-          end: '(?<=\\))',
+          begin: `${arrowPos}(?=<(?:${topComma}${arrowEndConfirm}|\\s*$))`,
+          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\()${stop}`,
           patterns: [
             { include: '#arrow-type-parameters' },
+            { include: '#arrow-type-parameters-lines' },
             { include: '#arrow-function-params-generic' },
           ],
         };
@@ -5279,13 +5366,14 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       }
 
       // Build begin regex: keyword [midLiterals?] name
-      // e.g., function* → \\b(function)\\s*(\\*)?\\s*(identPattern)
+      // e.g., function* → \\b(function)(?:\\s*(\\*)\\s*|\\s+)(identPattern)
       let beginRegex: string;
       const captures: Record<string, { name: string }> = {};
       let nameCapIdx: number;
       if (decl.midLiterals.length > 0) {
         const midAlt = decl.midLiterals.map(escapeRegex).join('|');
-        beginRegex = `\\b(${escapeRegex(decl.keyword)})\\s*(${midAlt})?\\s*(${identPattern})`;
+        // a literal or white space parts the keyword from the name: `functionName` is one name
+        beginRegex = `\\b(${escapeRegex(decl.keyword)})(?:\\s*(${midAlt})\\s*|\\s+)(${identPattern})`;
         captures['1'] = { name: `${decl.keywordScope}.${langName}` };
         // capture 2 = mid literal (e.g., * for generator functions)
         if (decl.midLiterals.length === 1) {
@@ -6898,6 +6986,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // top-level `patterns` (orderedPatterns / $self) are left untouched, so standalone
   // tokenization is unchanged — `#expression` is inert unless something includes it.
   if (grammar.expressionRule) deriveExpressionEntry(grammar, orderedPatterns, repository);
+
+  joinConditionedTokens(grammar, repository, orderedPatterns, leadsOf);
 
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」): rename Monogram's structural keys to the
   // official names a drop-in must expose, and rewrite all references — in the repository AND the

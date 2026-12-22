@@ -319,7 +319,7 @@
         "identifier"
       ],
       [
-        "(?:instanceof|in|throw|of|case)(?![\\w$])(?!\\s*(?:\\(|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:instanceof|in|throw|of|case)(?![\\w$])(?!\\s*(?:\\(|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -367,7 +367,7 @@
         "identifier"
       ],
       [
-        "(?:else|do)(?![\\w$])(?!\\s*(?:\\(|;|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:else|do)(?![\\w$])(?!\\s*(?:\\(|;|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -375,7 +375,7 @@
         "identifier"
       ],
       [
-        "(?:default)(?![\\w$])(?!\\s*(?:\\(|:|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
+        "(?:default)(?![\\w$])(?!\\s*(?:\\(|:|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -518,6 +518,20 @@
         }
       ],
       [
+        "/>",
+        {
+          "token": "variable",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        "</",
+        {
+          "token": "variable",
+          "switchTo": "@value"
+        }
+      ],
+      [
         "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         {
           "token": "annotation",
@@ -533,6 +547,13 @@
       ],
       [
         "(?:super|target|meta|source|from|as|class|try|finally|async|import|defer|function|get|set|accessor|var|let|const|using|if|for|while|switch|constructor|catch|with|export|static)(?![\\w$])(?=\\s*/)",
+        {
+          "token": "identifier",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        "(?:super|new|target|meta|source|from|as|class|try|finally|extends|async|import|defer|function|get|set|accessor|var|let|const|using|if|for|while|switch|constructor|catch|with|export|static)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
           "switchTo": "@value"
@@ -864,14 +885,631 @@
         }
       ],
       [
-        ">>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|<<|>>|\\*\\*|\\+\\+|--|\\*|=|\\||\\^|&|<|>|\\+|-|%|!|~",
+        ">>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|<<|>>|\\*\\*|\\+\\+|--|\\*|=|-|<|>|\\||\\^|&|\\+|%|!|~",
         {
           "token": "operator",
           "switchTo": "@root"
         }
       ]
     ],
+    "jsx_hole": [
+      [
+        "\\}",
+        {
+          "token": "delimiter.bracket",
+          "next": "@pop"
+        }
+      ],
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@string_dquoteN"
+        }
+      ],
+      [
+        "'",
+        {
+          "token": "string",
+          "next": "@string_squoteN"
+        }
+      ],
+      [
+        "`",
+        {
+          "token": "string",
+          "next": "@templateN"
+        }
+      ],
+      [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "next": "@jsx_open"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@bracketCounting"
+        }
+      ],
+      {
+        "include": "@interpExprBody"
+      }
+    ],
+    "jsx_str_dquote": [
+      [
+        "[^\"]+",
+        "string"
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@pop"
+        }
+      ]
+    ],
+    "jsx_str_squote": [
+      [
+        "[^']+",
+        "string"
+      ],
+      [
+        "'",
+        {
+          "token": "string",
+          "next": "@pop"
+        }
+      ]
+    ],
+    "jsx_open": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_children"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "tag",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?=\\s*\\.)",
+        "identifier"
+      ],
+      [
+        "\\.",
+        "delimiter"
+      ],
+      [
+        "(?=[a-z])(?:@ident)(?:-(?:@ident))*",
+        {
+          "token": "tag",
+          "switchTo": "@jsx_tag"
+        }
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        {
+          "token": "type.identifier",
+          "switchTo": "@jsx_tag"
+        }
+      ],
+      [
+        "",
+        {
+          "token": "",
+          "switchTo": "@jsx_tag"
+        }
+      ]
+    ],
+    "jsx_tag": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        "=(?=\\s*<)",
+        {
+          "token": "delimiter",
+          "next": "@jsx_eqel"
+        }
+      ],
+      [
+        "=",
+        "delimiter"
+      ],
+      [
+        "/>",
+        {
+          "token": "delimiter.tag",
+          "next": "@pop"
+        }
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_children"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "attribute.name",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        "attribute.name"
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@jsx_str_dquote"
+        }
+      ],
+      [
+        "'",
+        {
+          "token": "string",
+          "next": "@jsx_str_squote"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@jsx_hole"
+        }
+      ]
+    ],
+    "jsx_children": [
+      [
+        "</",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_close"
+        }
+      ],
+      [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "next": "@jsx_open"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@jsx_hole"
+        }
+      ],
+      [
+        "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;)",
+        [
+          "delimiter",
+          "constant",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:(?!&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);)[^{<>}])+",
+        ""
+      ]
+    ],
+    "jsx_close": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "tag",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?=\\s*\\.)",
+        "identifier"
+      ],
+      [
+        "\\.",
+        "delimiter"
+      ],
+      [
+        "(?=[a-z])(?:@ident)(?:-(?:@ident))*",
+        "tag"
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        "type.identifier"
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "next": "@pop"
+        }
+      ]
+    ],
+    "jsx_openT": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_childrenT"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "tag",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?=\\s*\\.)",
+        "identifier"
+      ],
+      [
+        "\\.",
+        "delimiter"
+      ],
+      [
+        "(?=[a-z])(?:@ident)(?:-(?:@ident))*",
+        {
+          "token": "tag",
+          "switchTo": "@jsx_tagT"
+        }
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        {
+          "token": "type.identifier",
+          "switchTo": "@jsx_tagT"
+        }
+      ],
+      [
+        "",
+        {
+          "token": "",
+          "switchTo": "@jsx_tagT"
+        }
+      ]
+    ],
+    "jsx_tagT": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        "=(?=\\s*<)",
+        {
+          "token": "delimiter",
+          "next": "@jsx_eqel"
+        }
+      ],
+      [
+        "=",
+        "delimiter"
+      ],
+      [
+        "/>",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@value"
+        }
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_childrenT"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "attribute.name",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        "attribute.name"
+      ],
+      [
+        "\"",
+        {
+          "token": "string",
+          "next": "@jsx_str_dquote"
+        }
+      ],
+      [
+        "'",
+        {
+          "token": "string",
+          "next": "@jsx_str_squote"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@jsx_hole"
+        }
+      ]
+    ],
+    "jsx_childrenT": [
+      [
+        "</",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_closeT"
+        }
+      ],
+      [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "next": "@jsx_open"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@jsx_hole"
+        }
+      ],
+      [
+        "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;)",
+        [
+          "delimiter",
+          "constant",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:(?!&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);)[^{<>}])+",
+        ""
+      ]
+    ],
+    "jsx_closeT": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "/\\*\\*(?!/)",
+        {
+          "token": "comment",
+          "next": "@comment_slashstarstar"
+        }
+      ],
+      [
+        "///.*$",
+        "comment"
+      ],
+      [
+        "//.*$",
+        "comment"
+      ],
+      [
+        "/\\*",
+        {
+          "token": "comment",
+          "next": "@comment_slashstar"
+        }
+      ],
+      [
+        "((?:@ident))(:)",
+        [
+          "tag",
+          "delimiter"
+        ]
+      ],
+      [
+        "(?:@ident)(?=\\s*\\.)",
+        "identifier"
+      ],
+      [
+        "\\.",
+        "delimiter"
+      ],
+      [
+        "(?=[a-z])(?:@ident)(?:-(?:@ident))*",
+        "tag"
+      ],
+      [
+        "(?:@ident)(?:-(?:@ident))*",
+        "type.identifier"
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@value"
+        }
+      ]
+    ],
+    "jsx_eqel": [
+      [
+        "[ \\t\\r\\n]+",
+        "white"
+      ],
+      [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_open"
+        }
+      ]
+    ],
     "root": [
+      [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "switchTo": "@jsx_openT"
+        }
+      ],
       {
         "include": "@exprBody"
       },
@@ -897,6 +1535,13 @@
     ],
     "interpExprBody": [
       [
+        "<",
+        {
+          "token": "delimiter.tag",
+          "next": "@jsx_open"
+        }
+      ],
+      [
         "0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\])",
         "number.hex"
       ],
@@ -919,6 +1564,14 @@
       [
         "0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\])",
         "number"
+      ],
+      [
+        "/>",
+        "variable"
+      ],
+      [
+        "</",
+        "variable"
       ],
       [
         "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
@@ -1040,7 +1693,7 @@
         "delimiter.bracket"
       ],
       [
-        ">>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|<<|>>|\\*\\*|\\+\\+|--|\\*|=|\\||\\^|&|<|>|\\+|-|%|!|~",
+        ">>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|<<|>>|\\*\\*|\\+\\+|--|\\*|=|-|<|>|\\||\\^|&|\\+|%|!|~",
         "operator"
       ]
     ]

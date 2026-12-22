@@ -222,8 +222,10 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escTotal = recovery ? `if (total) { e = -2 - e; err = { kind: 1, off: pos, end: e }; ${ext}${push}pos = e; continue; } ` : '';
   const escErr = identLike.has(name) ? ` if (e < -1) { ${escTotal}${tsFail('1', 'pos', '-2 - e')} }` : '';
   const scan = `{ let e = ${shared.scanner(name)}(src, pos); if (e >= 0) { ${ext}${slashRecTs(ir, name)}${push}pos = e; continue; }${escErr} }`;
-  // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt).
-  return rxTok !== undefined && name === rxTok ? `    if (${ir.slash ? 'rxAt(pos, !prevIsValue())' : '!prevIsValue()'}) ${scan}` : `    ${scan}`;
+  // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt),
+  // except while a type-parameter signature is speculated (trail.algo.ts, "The stream").
+  const demanded = ir.elements?.signature ? '(specTok < 0 ? rxAt(pos, !prevIsValue()) : !prevIsValue())' : 'rxAt(pos, !prevIsValue())';
+  return rxTok !== undefined && name === rxTok ? `    if (${ir.slash ? demanded : '!prevIsValue()'}) ${scan}` : `    ${scan}`;
 }
 
 function buildLexCandidates(
@@ -2550,7 +2552,8 @@ export const tsTarget = defineParserTarget({
       try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
-    return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : ''));
+    TRAIL_VERIFY = opts.recovery === 'verify';
+    try { return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '')); } finally { TRAIL_VERIFY = false; }
   },
 });
 
@@ -2704,6 +2707,8 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // siteEnd: a parse that demanded a slash form (_mt !== null) recorded rows over a stream the document's
 // lists are not: the next edit adopts none of them.
 // _sl / _slOf: the slash tokens' indices of the last lexAll (or made by slLen) and the tokens they index (cursor.algo.ts slAt).
+// Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
+let TRAIL_VERIFY = false;
 function trailRuntimeTs(ir: ParserIR, recovery: boolean): string {
   const cap = hasRebind(ir), tf = tplCookedUsed(ir);
   return `${recovery ? `let _tot = false, _gid = 0;
@@ -2817,7 +2822,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering)}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;

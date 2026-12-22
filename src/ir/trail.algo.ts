@@ -10,16 +10,24 @@
    window relex, relexWin) and maps every index the parse keeps outside its frames (mapIdx); the
    caches whose entries are positions in the old stream are dropped.
 
+   The stream before a slash does not depend on a demand at it: the parse holds tokens it has read as
+   indices (leaves, nodes, frames), which no relex maps. A lexer decides a token from the text before
+   it and from what it looks at after it; the one look ahead that lexes (a type-parameter signature's
+   group, lexed to decide its tagOpen: lex-family.ts EL_SPECULATE) therefore reads every slash by the
+   context rule, never by the log, in each lexer (the interpreter's too).
+
    A longest-match candidate's MARK is the log's length at its start (the loop's baseline: what it
    opened with, or what its live best kept). A candidate that is not taken is undone to its mark
    (undo); one that succeeds keeps the demands below its end (the slashes it consumed) and undoes the
    rest, and where it reads a slash the best consumed in another form, the text is a CONFLICT: a
    syntax error at that slash (settle). */
-import { type bool, type idx, type int, type toks } from './algo-ts-prelude.ts';
+import { type bool, type idx, type int, type toks, $when } from './algo-ts-prelude.ts';
 
 /* Generation-time input. `empty`: a candidate's end asks whether the log is empty instead of whether it grew
-   past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest. */
-declare const $: { empty: bool };
+   past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest.
+   `verify` (the gates' emission, EmitOptions.recovery 'verify'): every re-lex is checked to have left
+   the tokens before its slash as they were (relexAt). */
+declare const $: { empty: bool; verify: bool };
 
 declare let pos: idx;
 declare let toks: toks;
@@ -52,6 +60,10 @@ declare function back(sp: idx): void;
 // @method
 export declare function lgConflict(o: int): void;
 
+/* `verify`: a re-lex around offset o changed a token before it: the run stops there, loudly. */
+// @method
+export declare function lgMoved(o: int): void;
+
 /* The form the lexer gives the slash at offset o: the last demand there, else d (the context rule's). */
 // @rare @method @reads
 export function rxAt(o: int, d: bool): bool {
@@ -83,12 +95,24 @@ export function relexAt(o: int): bool {
   let a: int = tkOff(pos);
   let b: int = tkOff(maxLook);
   let c: int = tkOff(peekEnd);
+  let i: idx = $when($.verify, lgBefore(o));
   let [p, s] = relexWin(o);
+  if ($.verify) {
+    if (p < i || p < lgBefore(o)) lgMoved(o);
+  }
   if (p + s >= n0 && p + s >= toks.length) return false;
   pos = mapIdx(pos, a, p, s, n0);
   maxLook = mapIdx(maxLook, b, p, s, n0);
   peekEnd = mapIdx(peekEnd, c, p, s, n0);
   return true;
+}
+
+/* The count of tokens that begin before offset o. */
+// @rare @method @reads
+export function lgBefore(o: int): idx {
+  let k: idx = 0;
+  while (k < toks.length && toks[k].off < o) k = k + 1;
+  return k;
 }
 
 // @rare @method

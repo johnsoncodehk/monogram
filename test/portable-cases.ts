@@ -1613,6 +1613,9 @@ export const CASES: Case[] = [
       // again at the `<`. The bracket check of the arrow head after it has to know the slashes in that head (its guessed
       // regex `/ b(1), c = (3 /` hides a bracket), not the one read ahead inside the element, which is no token.
       '<b>(1,1,1,1,1,1,1/2)</b>; (p = {} / b(1), c = (3 / 1)) => p;',
+      // a slash after `}` in a group the lexer lexes ahead: an element (its guessed regex hides the group's `)`; the
+      // parser's division must not make the group a signature), and a signature whose two slashes are demanded in turn
+      'x = <li>({{} / 2}): one</li>;', 'let f: <T>(x: { [{} / (1) + {} / ((2) / 3)]: any }) => T;', 'let f: { <T>(x: { [{} / 2 / 3]: any }): T };',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top
       'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;',
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',

@@ -13,7 +13,7 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
 - **Element regions** (`ElementRegion`, grammar field `elements`, `src/grammar/types.ts`): elements entered
   from code, with text or code children, holes, close / self-close tokens that exist only inside
   an element, and TypeScript's type-parameter vetoes. JSX / TSX declare one (`withJsx` in
-  `javascriptreact.ts`); so does the dialect fixture `test/fixtures/elementdialect.ts`.
+  `jsx.ts`); so does the dialect fixture `test/fixtures/elementdialect.ts`.
 - **Tag tokens** (`tagTokens`): tokens lexed only inside a tag (JSX's attribute string, no escapes).
 - **Code children**: without a `text` token, children are lexed by the ordinary scan.
 - **Derived entry**: how code enters a region is a fact of the grammar
@@ -258,6 +258,8 @@ two behaviours on a toy where they differ (an element right after a value).
   tsc knows it is in a type; a lexer cannot. For a head `<Name>(`, the lexer lexes the `( … )`
   group as code; if the token after `)` is one of `then` (`=>`, `:`) it keeps those tokens,
   otherwise, or on a lex error inside the group (in every lexing mode), it rewinds to an element.
+  While it reads ahead, a slash is read by the lexer's context rule, never in a form the parser has
+  demanded: a demand at a slash cannot change a token before it, which the parse holds as an index.
   The rewind is bounded by one bracket group and is deterministic.
 
 ## Directives
