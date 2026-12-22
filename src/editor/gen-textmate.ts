@@ -6205,6 +6205,18 @@ function finishedRules(of: Grammar): TmGrammar {
       ...always.includes('(') ? [{ match: `${keywordAlternation(words)}(?=\\s*\\()`, name: `entity.name.function.${langName}` }] : [],
       { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` },
     ]);
+    // A word that a `:` follows as a clause and as a key alike (`default:`): a key where its line shows
+    // it (clauseKeys). What stands before the word is asked after the word is read, so that no other word
+    // pays for it. Only a word that begins its line needs the text ahead: a long minified line is then not
+    // read again at each of its clauses.
+    const clause = facts.clauseKeys;
+    for (const w of clause?.words ?? []) {
+      const word = escapeRegex(w), after = (before: string[]) => before.map(b => b + word).join('|');
+      kwNamePats.push({
+        match: `${keywordAlternation([w])}(?=\\s*${clause!.colon})(?:(?<=${after(clause!.inList)})${clause!.inBody.length ? `(?<!${after(clause!.inBody)})` : ''}|(?<!\\S${word})${clause!.ahead})`,
+        name: `variable.other.readwrite.${langName}`,
+      });
+    }
     if (kwNamePats.length) {
       repository['keyword-as-name'] = { patterns: kwNamePats };
       topPatterns.push({ include: '#keyword-as-name' });

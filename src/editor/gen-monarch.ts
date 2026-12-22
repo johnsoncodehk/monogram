@@ -905,6 +905,10 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     if (!ws.length) return [];
     return [[`(?:${ws.map(escapeRegex).join('|')})${wordEnd}(?=\\s*${ahead})`, 'identifier'] as MonarchRule];
   });
+  // A word that a `:` follows as a clause and as a key alike is a key where what follows it on its line
+  // shows it (highlight-facts' clauseKeys; what stands before the word, Monarch cannot see).
+  const clause = highlightFacts(grammar).clauseKeys;
+  if (clause) kwNameRules.push([`(?:${clause.words.map(escapeRegex).join('|')})${wordEnd}${clause.ahead}`, 'identifier']);
   const modeChars = [...regexToken ? ['/'] : [], ...angle || view ? ['<'] : []];
   const kwNameModeRules: MonarchRule[] = modeChars.flatMap(c => {
     const ws = kwNames.filter(k => k.always.includes(c)).flatMap(k => k.words.filter(w => identKeywordToken.has(w)));

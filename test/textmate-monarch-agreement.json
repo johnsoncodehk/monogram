@@ -6,7 +6,7 @@
   "classes": {
    "type -> name": 2783,
    "keyword -> punct": 79,
-   "name -> keyword": 17,
+   "name -> keyword": 18,
    "text -> punct": 1,
    "regexp -> punct": 2,
    "name -> punct": 9

@@ -2467,6 +2467,71 @@ export function typeBody(grammar: Grammar): TypeBody | null {
   return { continuers: longestFirstOf(cont), unguarded: longestFirstOf([...unguarded].filter(l => cont.has(l))), starts: longestFirstOf(starts), valueAfter: [...valueAfter].sort() };
 }
 
+/** A keyword that a `:` follows both where it is the keyword (`default:` of a switch) and where it is
+ *  a key (`{ default: 1 }`), told apart by what its own line shows:
+ *  - `inList`, what stands before a key: the separator or the opening bracket of a list of keyed
+ *    elements. No clause can stand after either, but for a bracket that opens the body the keyword
+ *    stands in: `inBody` (`) {` of `switch (x) {`).
+ *  - `ahead`, what follows a key that begins its line, where nothing before it tells: its value and the
+ *    separator end the line, or the value begins with a literal, or with an object whose first key is
+ *    there. A statement can be written so and does nothing. An object opened at the end of the line
+ *    (`default: {`) may be a block, so there the word stays the keyword.
+ *  All but `words` are patterns for Oniguruma and for JavaScript, those before the word of a fixed length each. */
+export interface ClauseKeys { words: string[]; colon: string; inList: string[]; inBody: string[]; ahead: string }
+export function clauseKeys(grammar: Grammar): ClauseKeys | null {
+  const { identToken, statementStartKeywords: starts, expressionKeywords, reservedWords } = highlightFacts(grammar);
+  if (!identToken) return null;
+  const g = armGraph(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const preds: number[][] = g.node.map(() => []);
+  g.follow.forEach((ns, q) => { for (const n of ns) preds[n].push(q); });
+  const holds = (e: RuleExpr, name: string): boolean => e.type === 'ref' ? e.name === name : e.type === 'alt' || e.type === 'seq' ? e.items.some(x => holds(x, name)) : (e.type === 'group' || e.type === 'quantifier') && holds(e.body, name);
+  const isName = (e: RuleExpr) => e.type === 'ref' && (e.name === identToken.name || (byName.has(e.name) && holds(byName.get(e.name)!, identToken.name)));
+  const isValue = (e: RuleExpr) => e.type === 'ref' && analyzeGrammar(grammar).prattRules.has(e.name);
+  // the lists in braces whose elements are `name colon expression`, by colon
+  const lists = findWindows(g, [isLit('{'), e => e.type === 'sep']).map(([, s]) => g.node[s] as RuleExpr & { type: 'sep' });
+  const keyed = (colon: string) => lists.filter(l => l.element.type === 'ref' && findWindows(g, [isName, isLit(colon), isValue], r => g.rootKind[r] === 'rule' && grammar.rules[g.ruleIndex[r]].name === (l.element as { name: string }).name, true).length);
+  const words = new Set<string>(), separators = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
+  for (const [w, c] of findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), e => e.type === 'literal' && !isKeywordLiteral(e.value)])) {
+    const colon = (g.node[c] as { value: string }).value, root = g.root[w];
+    if (g.rootKind[root] !== 'rule' || !g.first[root].includes(w)) continue;
+    // the brackets of the bodies the clause stands in
+    const rule = grammar.rules[g.ruleIndex[root]].name;
+    const opened = g.node.flatMap((e, p) => e.type === 'ref' && e.name === rule ? openedBefore(p) : []);
+    const found = opened.length ? keyed(colon) : [];
+    if (!found.length) continue;
+    words.add((g.node[w] as { value: string }).value); colons.add(colon);
+    for (const l of found) separators.add(l.delimiter);
+    for (const o of opened) for (const q of preds[o]) { const x = g.node[q]; if (x.type === 'literal') bodies.add(x.value); }
+  }
+  if (!words.size) return null;
+  const any = (xs: Iterable<string>) => [...xs].map(escapeRegex).join('|'), one = (xs: Set<string>) => xs.size > 1 ? `(?:${any(xs)})` : any(xs);
+  const c = one(colons), sep = one(separators);
+  const quotes = grammar.tokens.filter(t => t.string || t.template).flatMap(t => t.template ? [t.template.open] : tokenPatternStringDelimiters(t));
+  const constants = [...grammar.scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x.startsWith('constant.language'))).map(([k]) => k);
+  const spaced = (before: string[]) => [...before, ...before.map(b => `${b}\\s`)];
+  const statement = [...starts].filter(k => reservedWords.has(k) && !expressionKeywords.has(k));
+  const wholeWord = (ks: string[]) => ks.length ? [`(?:${ks.join('|')})\\b`] : [];
+  const literal = [...[...new Set(quotes)].map(escapeRegex), '-?[0-9]', ...wholeWord(constants), `\\{\\s*\\w+\\s*${c}`];
+  const noValue = [...wholeWord(statement), ...commentOpeners(grammar).map(escapeRegex)];
+  return {
+    words: [...words],
+    colon: c,
+    inList: spaced([...[...separators].map(escapeRegex), '\\{']),
+    inBody: spaced([...bodies].map(escapeRegex).flatMap(b => [`${b}\\{`, `${b} \\{`])),
+    ahead: `(?=\\s*${c}(?:\\s*(?:${literal.join('|')})|${noValue.length ? `(?!\\s*(?:${noValue.join('|')}))` : ''}.*${sep}\\s*(?:${['$', ...commentOpeners(grammar).map(escapeRegex)].join('|')})))`,
+  };
+  function openedBefore(from: number): number[] {
+    const out: number[] = [], seen = new Set<number>(), stack = [from];
+    while (stack.length) for (const q of preds[stack.pop()!]) {
+      if (seen.has(q)) continue;
+      seen.add(q);
+      const e = g.node[q];
+      if (e.type !== 'literal') stack.push(q); else if (e.value === '{') out.push(q);
+    }
+    return out;
+  }
+}
+
 /** The type positions of a grammar, and the keywords that open one (see TypeContext). */
 export interface TypeContexts {
   sites: TypeContext[];
@@ -2819,6 +2884,7 @@ const FACTS = {
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
+  clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */
   varDeclarationKeywords: (g: Grammar) => {

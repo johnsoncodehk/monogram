@@ -397,6 +397,10 @@
       [
         "(?:static)(?![\\w$])(?=\\s*(?:[!%&()+,\\-:;<=>?@\\]\\^|}]|\\.(?![0123456789])|/(?![*/])))",
         "identifier"
+      ],
+      [
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "identifier"
       ]
     ],
     "member": [

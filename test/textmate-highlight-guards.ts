@@ -57,6 +57,13 @@ const names = drawn('names', 'variable.other.readwrite');
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
+  // `default:` is a key where its line shows one, and a switch's clause everywhere else.
+  ...['source.ts', 'source.js'].map((scope): Case => {
+    const keys = ['x = { default: 1 };', 'x = { a: 1, default: b };', '  default: b,', "  default: 'medium'", '  default: -1', '  default: { a: 1 }'];
+    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: {', '  default: // a, b,'];
+    return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
+      checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
+  }),
   // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
   ...['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'].flatMap((scope): Case[] => [
     { label: `${scope}: \`functionName\` is one name`, scope, lines: ['const x = [functionName, functions.length];'],
