@@ -46,6 +46,7 @@ const startByteEq = (posExpr: string, s: string): string =>
 // A longest-match candidate's Guard (parser-ir.ts guardTests) over the buffered token t.
 const guardCond = (g: Guard, t: string, keyed: boolean, recv = 'self'): string[] => guardTests(g, keyed, {
   inSet: (set) => `in_token_set(${set}, &${t})`, second: (set) => `${recv}.${rsLib('second_in')}(${set})`,
+  nth: (n, set) => `${recv}.${rsLib('nth_in')}(${n}, ${set})`,
   ctxWords: (bits) => `(${recv}.${rsLib('ctx')} & ${bits} != 0 && in_ctx_words(${recv}.ctx, &${t}))`,
   pair: (when, second) => `${recv}.${rsLib('pair_in')}(${when}, &${t}, ${second})`,
 });
@@ -3734,6 +3735,13 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     ${RS_INLINE}
     fn second_in(&mut self, k: usize) -> bool {
         let i = self.pos + 1;
+        if i + 1 > self.max_look { self.max_look = i + 1; }
+        i < self.toks.len() && in_token_set(k, &self.toks[i])
+    }
+` : ''}${rsNeed('nth_in') ? `    /// Whether the token n after the current one is in token set k (Guard.paths).
+    ${RS_INLINE}
+    fn nth_in(&mut self, n: usize, k: usize) -> bool {
+        let i = self.pos + n;
         if i + 1 > self.max_look { self.max_look = i + 1; }
         i < self.toks.len() && in_token_set(k, &self.toks[i])
     }

@@ -10,6 +10,7 @@
 //   • by ONE token: a predictive switch, a committed choice (Commit: the token leaves one
 //     candidate), a candidate or a repetition body guarded by its FIRST set;
 //   • by TWO tokens: a candidate's SECOND set or its pairs (Guard.second, Guard.pairs);
+//   • by up to FOUR tokens: a candidate's paths (Guard.paths, token-paths.ts);
 //   • by ATTEMPT: an ordered choice tries its branches in order, a repetition without a guard tries
 //     its body at every iteration;
 //   • by LONGEST MATCH in a candidate frame: the keys at which the frame is still entered, and the
@@ -28,8 +29,9 @@
 // Nothing here is written per rule: every line comes from the plan.
 import {
   portableIR, buildLexIdPlan, literalKinds, measureBlocked,
-  type ParserIR, type Step, type Guard, type PrattRule, type Commit, type CommitAct, type CommitCase, type Dispatch, type TokenSet, type LeadTest,
+  type ParserIR, type Step, type Guard, type PrattRule, type Commit, type CommitAct, type CommitCase, type Dispatch, type TokenSet, type LeadTest, type GuardSet,
 } from './parser-ir.ts';
+import type { PathNode } from './token-paths.ts';
 import type { Grammar } from '../grammar/types.ts';
 
 // ── rendering ──
@@ -117,6 +119,8 @@ const dispatchArms = (d: Dispatch): Set<number> => new Set(d.sections.flatMap((s
 const commitActs = (c: Commit | undefined): CommitAct[] => (c ? [...c.lid, ...c.kid].flatMap((x) => (x.act !== null && x.act !== 'frame' ? [x.act] : [])) : []);
 // A test only the token after the first decides: a SECOND set, or a pair at one of the case's keys.
 const twoToken = (l: LM, t: { arm: number; pairs?: number[] }) => (l.cands[t.arm]!.guard?.second ?? null) !== null || (t.pairs?.length ?? 0) > 0;
+// A path, spelled: `then` after each token that goes on, `/` between the ways.
+const pathText = (n: PathNode<GuardSet>): string => [...(n.accept === null ? [] : [setText(n.accept, 7)]), ...n.deep.map((d) => `${d.when === null ? 'it' : setText(d.when, 7)} then ${d.then.deep.length + (d.then.accept === null ? 0 : 1) > 1 ? `(${pathText(d.then)})` : pathText(d.then)}`)].join(' / ');
 
 // One token of the stream, as the plan's tests see it: its literal (null: none any test reads) and its kind.
 export type Cls = { lit: string | null; kind: string };
@@ -137,7 +141,7 @@ function admission(ir: ParserIR) {
   };
   const lead = (x: Cand, c: Cls) => { const r = (x.guard?.lead ?? []).map((l) => leadAt(l, c)); return r.includes('no') ? 'no' : r.includes('maybe') ? 'maybe' : 'yes'; };
   const firstHolds = (x: Cand, c: Cls) => x.first === null || inSet(x.first, c);
-  const pairAt = (x: Cand, c: Cls) => (x.guard?.pairs ?? []).some((p) => inSet(p.when, c));
+  const pairAt = (x: Cand, c: Cls) => [...(x.guard?.pairs ?? []), ...(x.guard?.paths ?? [])].some((p) => p.when === null || inSet(p.when, c));
   return {
     viable: (x: Cand, c: Cls) => firstHolds(x, c) && lead(x, c) !== 'no',
     certain: (x: Cand, c: Cls) => firstHolds(x, c) && lead(x, c) === 'yes' && (x.guard?.second ?? null) === null && !pairAt(x, c) && x.kind !== 'capped' && x.kind !== 'prefix',
@@ -259,6 +263,8 @@ function listSite(ir: ParserIR, l: LM, kinds: string[]): Site & { lines: string[
   const inFrame = [...dispatchArms(l.dispatch)].sort((a, b) => a - b);
   const pairs = l.cands.flatMap((x, i) => (x.guard?.pairs ?? []).map((p) => `${nm(i)} at ${list(p.when.lits.map((k) => code(k)), 4)} only before ${setText(p.second, 6)}`));
   if (pairs.length) { two = true; lines.push(`two tokens (pairs): ${pairs.join('; ')}`); }
+  const paths = l.cands.flatMap((x, i) => (x.guard?.paths ?? []).map((p) => `${nm(i)} at ${list(p.when!.lits.map((k) => code(k)), 4)} only before ${pathText(p.path)}`));
+  if (paths.length) { two = true; lines.push(`up to four tokens (paths): ${paths.join('; ')}`); }
   const seconds = l.cands.flatMap((x, i) => (x.guard?.second ? [`${nm(i)} only before ${setText(x.guard.second, 6)}`] : []));
   if (seconds.length) { two = true; lines.push(`two tokens (SECOND): ${seconds.join('; ')}`); }
   if (inFrame.length) {

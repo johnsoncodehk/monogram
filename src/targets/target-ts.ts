@@ -43,7 +43,7 @@ const tlen = (text: string): number => unitLen(text, UNITS);
 // as a pairIn helper (Rust's spelling) the V8 block count rose (typescript.d.ts +0.21%, checker.ts +0.06%:
 // each test one more function entry).
 const guardCond = (g: Guard, t: string, keyed: boolean): string[] => guardTests(g, keyed, {
-  inSet: (set) => `inSet(${set}, ${t})`, second: (set) => `secondIn(${set})`, ctxWords: () => `inCtxWords(${t})`,
+  inSet: (set) => `inSet(${set}, ${t})`, second: (set) => `secondIn(${set})`, nth: (n, set) => `nthIn(${n}, ${set})`, ctxWords: () => `inCtxWords(${t})`,
 });
 // `if (<conds>) <body>` as one statement (just the body when there is no condition).
 const ifTs = (conds: string[], body: string) => (conds.length ? `  if (${conds.join(' && ')}) ${body}` : `  ${body}`);
@@ -2635,7 +2635,12 @@ function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
   return pos + 1 < toks.length && inSet(k, toks[pos + 1]!);
-}`;
+}${ir.rules.some((r) => (r.kind === 'rd' ? r.altGuard : [...r.nudSeqGuard, ...r.nudCappedGuard]).some((g) => g?.paths)) ? `
+// Whether the token n after the current one is in set k (Guard.paths).
+function nthIn(n: number, k: number): boolean {
+  maxLook = Math.max(maxLook, pos + n + 1);
+  return pos + n < toks.length && inSet(k, toks[pos + n]!);
+}` : ''}`;
 }
 
 // A markup container's tests (parser-ir.ts MkOp) over the cursor: the register _mk is the index of

@@ -31,6 +31,7 @@ import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtCompos
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
+import { tokenPaths, type PathNode } from './token-paths.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
 
@@ -348,8 +349,15 @@ export function sameAsEarlierOutside(e: RuleExpr, earlier: readonly RuleExpr[], 
 // with lead tests and no FIRST set has `first` null: it refuses only by its lead tests.
 // `pairs`: SECOND by first token (grammar-analysis.ts exprSecondBy): where the token at the start is
 // in `when` (literals), the token after it must be in `second` (no token there refuses). Absent: none.
-export type Guard = { first: GuardSet | null; second: GuardSet | null; lead: LeadTest[]; skip: number; pairs?: Pair[] } | null;
+// `paths`: the tokens after the second (token-paths.ts): where the token at the start is one of `when`
+// (literals; null: known to be, in a commit's tests), the tokens after it must be a string of `path`'s tree. Absent: none.
+export type Guard = { first: GuardSet | null; second: GuardSet | null; lead: LeadTest[]; skip: number; pairs?: Pair[]; paths?: Path[] } | null;
 export type Pair = { when: GuardSet; second: GuardSet };
+export type Path = { when: GuardSet | null; path: PathNode<GuardSet> };
+/** The token sets a path tests. */
+export const pathSets = (n: PathNode<GuardSet>): GuardSet[] => [...(n.accept === null ? [] : [n.accept]), ...n.deep.flatMap((d) => [...(d.when === null ? [] : [d.when]), ...pathSets(d.then)])];
+const pathWithin = (n: PathNode<GuardSet>, s: GuardSet | null): boolean => s !== null && n.at === 1
+  && [...(n.accept === null ? [] : [n.accept]), ...n.deep.map((d) => d.when)].every((q) => q !== null && q.lits.every((l) => s.lits.includes(l)) && q.toks.every((k) => s.toks.includes(k)));
 /** One test of the buffered token: whether it is in ParserIR.tokenSets[set] — or, with `ctx`, a
  *  word the context in force reserves (ParserIR.ctxWords) — compared with `is`. */
 export type LeadTest = { set: number; is: boolean; ctx: number };   // ctx: an `aheadCtx` test, the word bits its context words read (ctxWordBits; 0: an `ahead` test)
@@ -392,14 +400,14 @@ export type GuardSet = TokenSet & { id: number };
 // token of the key passes it (`first`), and those of its lead tests (indices into Guard.lead) that
 // some token of the key fails or that read the context; a SECOND set and a capped arm's binding
 // power are always tested.
-export type CommitTest = { arm: number; first: boolean; lead: number[]; pairs?: number[] };
+export type CommitTest = { arm: number; first: boolean; lead: number[]; pairs?: number[]; paths?: number[] };
 export type CommitAct = CommitTest & { nullable: boolean; clean: boolean; unless: CommitTest[] };
 export type CommitCase = { keys: string[]; act: CommitAct | null | 'frame' };
 export type Commit = { lid: CommitCase[]; kid: CommitCase[] };
 /** What the commit analysis reads of one candidate: its first-token set (null: any token), its lead
  *  tests, whether it has a test only the run decides, whether its steps can match nothing / fail
  *  clean, and the kinds at which it has no commit form (an interpolated template arm). */
-export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; cut?: boolean };
+export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; paths?: TokenSet[]; cut?: boolean };
 // slashLits: the slash literals (slashFormsOf; none: []). A token carrying one is a slash whose form its
 // reader demands, so no commit act decides it: the frame does, where each candidate reads it itself.
 type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[]; slashLits: readonly string[] };
@@ -437,17 +445,18 @@ export function commitOf(cands: CommitCand[], P: CommitTables): Commit | undefin
   };
   const lead = (j: number, c: Cls) => { const r = cands[j]!.lead.map((l) => leadAt(l, c)); return r.includes('no') ? 'no' : r.includes('maybe') ? 'maybe' : 'yes'; };
   const viable = (j: number, c: Cls) => firstHolds(j, c) && lead(j, c) !== 'no';
-  // A pair test (Guard.pairs) reads the token after the first: only the run decides it, at the
-  // literals of its `when`.
-  const pairAt = (j: number, c: Cls) => (cands[j]!.pairs ?? []).some((w) => c.lit !== null && w.lits.includes(c.lit));
+  // A pair test (Guard.pairs) or a path (Guard.paths) reads the tokens after the first: only the run
+  // decides it, at the literals of its `when`.
+  const whenAt = (ws: TokenSet[] | undefined, cs: Cls[]): number[] => (ws ?? []).flatMap((w, k) => (cs.some((c) => c.lit !== null && w.lits.includes(c.lit)) ? [k] : []));
+  const pairAt = (j: number, c: Cls) => whenAt(cands[j]!.pairs, [c]).length > 0 || whenAt(cands[j]!.paths, [c]).length > 0;
   const certain = (j: number, c: Cls) => firstHolds(j, c) && lead(j, c) === 'yes' && !cands[j]!.runtime && !pairAt(j, c);
   const testAt = (j: number, cs: Cls[]): CommitTest => {
-    const pairs = (cands[j]!.pairs ?? []).flatMap((w, k) => (cs.some((c) => c.lit !== null && w.lits.includes(c.lit)) ? [k] : []));
+    const pairs = whenAt(cands[j]!.pairs, cs), paths = whenAt(cands[j]!.paths, cs);
     return {
       arm: j,
       first: !cs.every((c) => firstHolds(j, c)),
       lead: cands[j]!.lead.flatMap((l, k) => (cs.every((c) => leadAt(l, c) === 'yes') ? [] : [k])),
-      ...(pairs.length ? { pairs } : {}),
+      ...(pairs.length ? { pairs } : {}), ...(paths.length ? { paths } : {}),
     };
   };
   const actAt = (cs: Cls[]): CommitAct | null | 'frame' => {
@@ -1271,7 +1280,7 @@ export function slashCheck(ir: ParserIR, slash: SlashForms): void {
   // (1) the sets, each named by a rule that tests it
   const users = new Map<number, string>();
   const use = (id: number | undefined, who: string) => { if (id !== undefined && !users.has(id)) users.set(id, who); };
-  const useGuard = (g: Guard, who: string) => { if (g === null) return; use(g.first?.id, who); use(g.second?.id, who); g.lead.forEach((l) => use(l.set, who)); g.pairs?.forEach((x) => { use(x.when.id, who); use(x.second.id, who); }); };
+  const useGuard = (g: Guard, who: string) => { if (g === null) return; use(g.first?.id, who); use(g.second?.id, who); g.lead.forEach((l) => use(l.set, who)); g.pairs?.forEach((x) => { use(x.when.id, who); use(x.second.id, who); }); g.paths?.forEach((x) => { use(x.when?.id, who); pathSets(x.path).forEach((k) => use(k.id, who)); }); };
   const useSteps = (steps: readonly Step[], who: string) => steps.forEach(function walk(st: Step) {
     if (st.t === 'ahead' || st.t === 'aheadCtx' || st.t === 'follow') use(st.set, who);
     if ((st.t === 'star' || st.t === 'opt' || st.t === 'sep') && st.guard !== undefined) use(st.guard, who);
@@ -1350,6 +1359,8 @@ export function slashCheck(ir: ParserIR, slash: SlashForms): void {
     if (g === null) return;
     if (g.second !== null && mayLead(g.first)) throw new Error(`slash forms: ${who} tests the token after its first (${show(g.second)}), and its first may be a slash`);
     for (const x of g.pairs ?? []) if (mayLead(x.when)) throw new Error(`slash forms: ${who} tests the token after ${show(x.when)}, which holds a slash`);
+    const over = (n: PathNode<GuardSet>): void => n.deep.forEach((d) => { if (d.when !== null && mayLead(d.when)) throw new Error(`slash forms: ${who} tests the token after ${show(d.when)}, which holds a slash`); over(d.then); });
+    for (const x of g.paths ?? []) { if (mayLead(x.when)) throw new Error(`slash forms: ${who} tests the tokens after a token that may be a slash`); over(x.path); }
   };
   for (const r of ir.rules) {
     if (r.kind === 'rd') r.altGuard.forEach((g, i) => second(g, `rule ${r.name} alternative ${r.altNames[i]}`));
@@ -2412,12 +2423,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
     };
     const nullableList = (steps: Step[]): boolean => steps.every(nullableStep);
+    pathsOf();
     const P = { kinds, puncts, kindsOf, tokenSets, ctxWords, slashLits: slash?.lits ?? [] };
     for (const r of rules) {
       if (r.kind === 'rd') {
         if (r.predictive || r.alts.length < 2) continue;
         const c = commitOf(r.altGuard.map((g, i) => ({
-          first: g?.first ?? null, lead: g?.lead ?? [], runtime: g !== null && g.second !== null, ...(g?.pairs ? { pairs: g.pairs.map((x) => x.when) } : {}),
+          first: g?.first ?? null, lead: g?.lead ?? [], runtime: g !== null && g.second !== null, ...(g?.pairs ? { pairs: g.pairs.map((x) => x.when) } : {}), ...(g?.paths ? { paths: g.paths.map((x) => x.when!) } : {}),
           nullable: nullableList(guardedSteps(g, r.alts[i]!)), clean: listFailsClean(guardedSteps(g, r.alts[i]!)),
         })), P);
         if (c) { r.altCommit = c; r.altDispatch = frameDispatch(r.altDispatch, c, kindsOf, kinds); }
@@ -2432,8 +2444,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
               return { first: closedSet({ lits: [], toks: tplArm ? [k, '$templateHead'] : [k] }), lead: [], runtime: false, nullable: false, clean: true, ...(tplArm ? { frameAt: ['$templateHead'] } : {}) };
             }
             case 'bracket': { const b = r.nudBrackets[n.index]!; return { first: closedSet({ lits: [b.first], toks: [] }), lead: [], runtime: false, nullable: nullableList(b.steps), clean: listFailsClean(b.steps) }; }
-            case 'seq': { const g = r.nudSeqGuard[n.index]!; const st = guardedSteps(g, r.nudSeqs[n.index]!); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: n.capBp !== undefined || (g !== null && g.second !== null), nullable: nullableList(st), clean: listFailsClean(st) }; }
-            case 'capped': { const g = r.nudCappedGuard[n.index]!; const st = guardedSteps(g, r.nudCapped[n.index]!.steps); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: true, nullable: nullableList(st), clean: listFailsClean(st) }; }
+            case 'seq': { const g = r.nudSeqGuard[n.index]!; const st = guardedSteps(g, r.nudSeqs[n.index]!); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: n.capBp !== undefined || (g !== null && g.second !== null), ...(g?.paths ? { paths: g.paths.map((x) => x.when!) } : {}), nullable: nullableList(st), clean: listFailsClean(st) }; }
+            case 'capped': { const g = r.nudCappedGuard[n.index]!; const st = guardedSteps(g, r.nudCapped[n.index]!.steps); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: true, ...(g?.paths ? { paths: g.paths.map((x) => x.when!) } : {}), nullable: nullableList(st), clean: listFailsClean(st) }; }
             // (a level cap is tested where the arm runs, committed or not: refused, nothing else at its key admits the token)
             case 'prefix': return { first: closedSet({ lits: ops, toks: [] }), lead: [], runtime: false, nullable: false, clean: false };
           }
@@ -2444,6 +2456,56 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
   }
 
+  // TOKEN PATHS (Guard.paths, token-paths.ts): at a literal that leaves a list two candidates, the
+  // tokens after the second one refuse a candidate where they part it from the other. Only a
+  // candidate with a guard takes one, and only at a literal of its FIRST. Two of one guard take none:
+  // their common prefix is parsed once (AltShare), which needs their guards alike.
+  function pathsOf(): void {
+    const opaqueLit = (l: string) => gtComps.includes(l) || (slash?.lits.includes(l) ?? false);
+    const pathOf = tokenPaths({
+      rules: new Map(rules.map((r) => [r.name, r])), kindsOf,
+      opaque: (k) => ('lit' in k ? opaqueLit(k.lit) || [...kindsOf(k.lit)].some((x) => templateTokens.has(x)) : templateTokens.has(k.kind) || k.kind === slash?.regex),
+    });
+    // (a set holding a slash form holds them all, a template's kind its head: as the guards' other sets. The
+    // one `deep` entry at the second token is not tested where the guard's second set leaves no other token there.)
+    const accepts = (s: TokenSet): GuardSet => guardSet(closedSet({ lits: s.lits, toks: s.toks.flatMap((k) => (templateTokens.has(k) ? [k, '$templateHead'] : [k])) }));
+    const ided = (n: PathNode, second: GuardSet | null): PathNode<GuardSet> => {
+      const accept = n.accept === null ? null : accepts(n.accept);
+      const left = (w: TokenSet): boolean => second !== null && [...second.lits, ...second.toks.map((k) => KIND + k)].every((x) => [accept, w].some((q) => q !== null && (x.startsWith(KIND) ? q.toks.includes(x.slice(KIND.length)) : q.lits.includes(x))));
+      return { at: n.at, accept, deep: n.deep.map((d) => ({ when: n.deep.length === 1 && left(d.when!) ? null : guardSet(d.when!), then: ided(d.then, null) })) };
+    };
+    type C = { g: Guard; steps: Step[]; first: TokenSet | null; set?: (g: Guard) => void };
+    const list = (cs: C[]): void => {
+      const lits = [...new Set(cs.flatMap((c) => c.first?.lits ?? []))].sort();
+      const at = cs.map((): { lits: string[]; path: PathNode<GuardSet> }[] => []);
+      for (const l of lits) {
+        if (opaqueLit(l)) continue;
+        const here = cs.flatMap((c, i) => ([...kindsOf(l)].some((k) => c.first === null || c.first.lits.includes(l) || c.first.toks.includes(k)) && admitsLit(c.g, l) ? [i] : []));
+        if (here.length !== 2) continue;
+        for (const [i, j] of [[here[0]!, here[1]!], [here[1]!, here[0]!]] as const) {
+          const c = cs[i]!;
+          if (c.g === null || c.set === undefined || !c.first?.lits.includes(l) || JSON.stringify(c.g) === JSON.stringify(cs[j]!.g)) continue;
+          const p = pathOf(c.steps, cs[j]!.steps, l);
+          if (p === null) continue;
+          const path = ided(p, c.g.second), e = at[i]!.find((x) => JSON.stringify(x.path) === JSON.stringify(path));
+          if (e) e.lits.push(l); else at[i]!.push({ lits: [l], path });
+        }
+      }
+      cs.forEach((c, i) => { if (at[i]!.length) c.set!({ ...c.g!, paths: at[i]!.map((x) => ({ when: guardSet({ lits: x.lits, toks: [] }), path: x.path })) }); });
+    };
+    for (const r of rules) {
+      if (r.kind === 'rd') { if (!r.predictive && r.alts.length > 1) list(r.alts.map((steps, i) => ({ g: r.altGuard[i]!, steps, first: r.altGuard[i]?.first ?? null, set: (g) => { r.altGuard[i] = g; } }))); continue; }
+      list(r.nudOrder.map((n): C => {
+        switch (n.kind) {
+          case 'tok': { const k = r.nudToks[n.index]!; return { g: null, steps: [{ t: 'tok', name: k }], first: { lits: [], toks: [k] } }; }
+          case 'bracket': { const b = r.nudBrackets[n.index]!; return { g: null, steps: b.steps, first: { lits: [b.first], toks: [] } }; }
+          case 'seq': { const g = r.nudSeqGuard[n.index]!; return { g, steps: r.nudSeqs[n.index]!, first: g?.first ?? null, set: (x) => { r.nudSeqGuard[n.index] = x; } }; }
+          case 'capped': { const g = r.nudCappedGuard[n.index]!; return { g, steps: r.nudCapped[n.index]!.steps, first: g?.first ?? null, set: (x) => { r.nudCappedGuard[n.index] = x; } }; }
+          case 'prefix': return { g: null, steps: [], first: { lits: r.prefix.map((p) => p.op), toks: [] } };
+        }
+      }));
+    }
+  }
   planBracketChecks(rules, {
     kindsOf, gtComps, tokenSetOf, closedSet, nullable: (n) => a.nullableRules.has(n),
     first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
@@ -2866,12 +2928,20 @@ const firstTest = (f: FirstSig, L: StepLowering, choice: boolean): string => (f 
 export type GuardLowering = {
   inSet(set: number): string;                    // the buffered token is in ParserIR.tokenSets[set]
   second(set: number): string;                   // the token after it is
+  nth(n: number, set: number): string;           // the token n after it is (n > 1)
+  path?(test: string): string;                   // a path's whole test out of line (absent: in place)
   ctxWords(bits: number): string;                // the buffered token is an operator word of the context in force (bits: LeadTest.ctx)
   pair?(when: number, second: number): string;   // Guard.pairs as one helper's call (absent: the two tests in place)
+};
+const pathTest = (n: PathNode<GuardSet>, L: GuardLowering): string => {
+  const is = (s: GuardSet) => (n.at === 1 ? L.second(s.id) : L.nth(n.at, s.id));
+  const ways = [...(n.accept === null ? [] : [is(n.accept)]), ...n.deep.map((d) => (d.when === null ? pathTest(d.then, L) : `${is(d.when)} && ${pathTest(d.then, L)}`))];
+  return ways.length === 1 ? ways[0]! : `(${ways.join(' || ')})`;
 };
 export const guardTests = (g: Guard, keyed: boolean, L: GuardLowering): string[] => (g === null ? [] : [
   ...(keyed || g.first === null ? [] : [L.inSet(g.first.id)]), ...(g.second === null ? [] : [L.second(g.second.id)]),
   ...g.lead.map((l) => `${l.is ? '' : '!'}${l.ctx ? `(${L.inSet(l.set)} || ${L.ctxWords(l.ctx)})` : L.inSet(l.set)}`),
+  ...(g.paths ?? []).map((x) => { const t = pathTest(x.path, L), c = L.path ? L.path(t) : t; return x.when === null ? c : `(!${L.inSet(x.when.id)} || ${c})`; }),
   ...(g.pairs ?? []).map((x) => (L.pair ? L.pair(x.when.id, x.second.id) : `(!${L.inSet(x.when.id)} || ${L.second(x.second.id)})`))]);
 const conjOf = (steps: Step[], L: StepLowering): string => (steps.length ? steps.map((x) => stepExpr(x, L)).join(' && ') : 'true');
 /** An arm's own sequence as its accept site's condition (its records taken, when it has any). */
@@ -3252,7 +3322,7 @@ function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): str
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
+  const arm = (i: number, keyed: boolean) => L.guard(frameGuard(r.altGuard[i]!, r.altCommit, i), keyed, L.cand({ ...altArm(r, ir, L, i, armCond(i)), ties: d.ranked.includes(i), marks: d.marked.includes(i), last: d.final.includes(i) }, keepForm(r, L, i)));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
   const list = candList(d, L.steps.builds && !!r.altForm);
@@ -3325,9 +3395,19 @@ export function blockBody(s: string): string | null {
   }
   return depth === 0 ? s.slice(2, -2) : null;
 }
-/** The tests a run still makes of a candidate's Guard at a key (CommitTest). */
+/** The tests a run still makes of a candidate's Guard at a key (CommitTest). A path is tested only at a
+ *  literal of its `when` (commitOf's whenAt), so there that is known; and the second set is not tested
+ *  before a path that admits none but its tokens there. */
 export const commitGuard = (g: Guard, t: CommitTest): Guard =>
-  (g === null ? null : { first: t.first ? g.first : null, second: g.second, lead: t.lead.map((k) => g.lead[k]!), skip: g.skip, ...(t.pairs ? { pairs: t.pairs.map((k) => g.pairs![k]!) } : {}) });
+  (g === null ? null : { first: t.first ? g.first : null, second: t.paths?.some((k) => pathWithin(g.paths![k]!.path, g.second)) ? null : g.second, lead: t.lead.map((k) => g.lead[k]!), skip: g.skip, ...(t.pairs ? { pairs: t.pairs.map((k) => g.pairs![k]!) } : {}), ...(t.paths ? { paths: t.paths.map((k) => ({ when: null, path: g.paths![k]!.path })) } : {}) });
+/** A candidate's Guard in the frame a Commit's switch leads to: without the paths the switch has tested
+ *  there (at each literal of the path's `when`, it goes to the frame only where this candidate admits the token). */
+const frameGuard = (g: Guard, c: Commit | undefined, i: number): Guard => {
+  const tested = (l: string) => { const a = c?.lid.find((x) => x.keys.includes(l))?.act; return a != null && a !== 'frame' && a.unless.length === 1 && a.unless[0]!.arm === i; };
+  if (!g?.paths) return g;
+  const { paths, ...rest } = g, left = paths.filter((x) => x.when === null || !x.when.lits.every(tested));
+  return left.length ? { ...rest, paths: left } : rest;
+};
 /** A Commit's switch: act(a) commits (or, null, fails); tests(t) are a candidate's run-time tests,
  *  each `unless` candidate's refusal a condition of its commit. */
 // A commit by what it runs (its arm and its own tests): the cases that run the same are one printing.
@@ -3555,7 +3635,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       }
       case 'seq': case 'capped': {
         const { g, steps } = nudSteps(r, a);
-        return L.ifAll([...capTest(a), ...L.nudGuard(g, keyed)], cand(i, steps));
+        return L.ifAll([...capTest(a), ...L.nudGuard(frameGuard(g, r.nudCommit, i), keyed)], cand(i, steps));
       }
       case 'prefix': return L.prefix(candAt(i), false);
     }

@@ -141,7 +141,7 @@ for (const [g, inputs] of GRAMMARS) {
   const run = engine(ir);
   let n = 0, accepted = 0, checks = 0, cleanChecks = 0, leavesChecks = 0, drift = 0, bad = 0;
   type Proof = { at: string; tokens: Tok[]; text: string; m: Mutation };
-  const proof: { body?: Proof; cand?: Proof; commit?: Proof; clean?: Proof; leaves?: Proof; pair?: Proof } = {};
+  const proof: { body?: Proof; cand?: Proof; commit?: Proof; clean?: Proof; leaves?: Proof; pair?: Proof; path?: Proof } = {};
   for (const input of inputs) {
     const text = typeof input === 'string' ? readFileSync(input, 'utf8') : input.text;
     let tokens: Tok[];
@@ -160,6 +160,7 @@ for (const [g, inputs] of GRAMMARS) {
     if (!proof.body && got.found.body) proof.body = { at: name, tokens, text, m: { step: got.found.body.step, lid: got.found.body.lid } };
     if (!proof.cand && got.found.cand) proof.cand = { at: name, tokens, text, m: { guard: got.found.cand.guard, lid: got.found.cand.lid, pos: got.found.cand.pos } };
     if (!proof.pair && got.found.pair) proof.pair = { at: name, tokens, text, m: { lid: got.found.pair.lid, pair: { guard: got.found.pair.guard, pos: got.found.pair.pos } } };
+    if (!proof.path && got.found.path) proof.path = { at: name, tokens, text, m: { lid: got.found.path.lid, path: { guard: got.found.path.guard, pos: got.found.path.pos } } };
     if (!proof.clean && got.found.dirty) proof.clean = { at: name, tokens, text, m: { lid: 0, clean: got.found.dirty } };
     if (!proof.leaves && got.found.built) proof.leaves = { at: name, tokens, text, m: { lid: 0, leaves: got.found.built.step } };
     if (!proof.commit && got.found.commit) { const c = got.found.commit; proof.commit = { at: name, tokens, text, m: { lid: c.lid, commit: { list: c.list, kid: c.kid, arm: c.arm } } }; }
@@ -167,15 +168,16 @@ for (const [g, inputs] of GRAMMARS) {
   // The mutation proof: a body guard, then a candidate guard, made to refuse a literal it admitted
   // where its body / candidate matched; the gate must report it on that input.
   const ids = buildLexIdPlan(ir);
-  const what = { body: 'guarded body matched from a literal', cand: 'guarded candidate matched from a literal', commit: 'committed choice matched from a literal', clean: 'branch or repetition body failed dirty', leaves: 'repetition body under a full mark failed with a node built', pair: 'candidate admitted by a pair test won' } as const;
-  for (const kind of ['body', 'cand', 'commit', 'clean', 'leaves', 'pair'] as const) {
+  const what = { body: 'guarded body matched from a literal', cand: 'guarded candidate matched from a literal', commit: 'committed choice matched from a literal', clean: 'branch or repetition body failed dirty', leaves: 'repetition body under a full mark failed with a node built', pair: 'candidate admitted by a pair test won', path: 'candidate admitted by a path won' } as const;
+  for (const kind of ['body', 'cand', 'commit', 'clean', 'leaves', 'pair', 'path'] as const) {
     const p = proof[kind];
-    // A grammar whose plan has no pair (Guard.pairs) has none to mutate.
+    // A grammar whose plan has no pair (Guard.pairs) or path (Guard.paths) has none to mutate.
     if (!p && kind === 'pair' && !ir.rules.some((r) => r.kind === 'rd' && r.altGuard.some((g) => g?.pairs))) continue;
+    if (!p && kind === 'path' && !ir.rules.some((r) => (r.kind === 'rd' ? r.altGuard : [...r.nudSeqGuard, ...r.nudCappedGuard]).some((g) => g?.paths))) continue;
     if (!p && kind === 'leaves') { console.log(`  ${g}: no ${what[kind]} (the leaves-only mark's proof is required once over the run)`); continue; }
     if (!p) { console.log(`  FAIL ${g}: no ${what[kind]}: the mutation proof has nothing to mutate`); failures++; continue; }
     const caught = engine(ir, p.m)(p.tokens, p.text).unsound.length;
-    const did = kind === 'pair' ? `the pair tests that admitted ${JSON.stringify(ids.lids[p.m!.lid])} in ${p.at} made to refuse the second token` : kind === 'leaves' ? `the ${p.m!.leaves!.t} body that failed with a node built in ${p.at} taken to fail with leaves only` : kind === 'clean' ? `${p.m!.clean!.i < 0 ? `the ${p.m!.clean!.step.t} body` : `branch ${p.m!.clean!.i} of a choice`} that failed dirty in ${p.at} taken for clean`
+    const did = kind === 'path' ? `the path that admitted ${JSON.stringify(ids.lids[p.m!.lid])} in ${p.at} made to refuse the tokens after it` : kind === 'pair' ? `the pair tests that admitted ${JSON.stringify(ids.lids[p.m!.lid])} in ${p.at} made to refuse the second token` : kind === 'leaves' ? `the ${p.m!.leaves!.t} body that failed with a node built in ${p.at} taken to fail with leaves only` : kind === 'clean' ? `${p.m!.clean!.i < 0 ? `the ${p.m!.clean!.step.t} body` : `branch ${p.m!.clean!.i} of a choice`} that failed dirty in ${p.at} taken for clean`
       : kind === 'commit' ? `the ${p.m!.commit!.list} list that committed at ${JSON.stringify(ids.lids[p.m!.lid])} in ${p.at} made to commit to its candidate ${p.m!.commit!.arm}`
       : `the ${kind === 'body' ? 'body guard' : 'candidate guard'} that admitted ${JSON.stringify(ids.lids[p.m!.lid])} in ${p.at} made to refuse it`;
     console.log(`  ${g}: mutation: ${did}: ${caught} unsound ${kind === 'clean' || kind === 'leaves' ? 'elided mark(s)' : 'refusal(s)'} reported`);

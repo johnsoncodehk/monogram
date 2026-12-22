@@ -31,8 +31,16 @@ const tlen = (text: string): number => unitLen(text, UNITS);
 // A longest-match candidate's Guard (parser-ir.ts guardTests) over the buffered token t. Guard.pairs
 // in place, not as a helper (Rust's pair_in): it is over Go's inline budget (go build -gcflags=-m:
 // not inlinable), so each test would become a call.
+// A path (Guard.paths) is a method of its own: in place it put typescriptreact's nud_Expr over 5,000 nodes, where
+// Go inlines nothing above cost 20 (memoOpenGo below: measured +2.2% of a parse of gen-tm.tsx).
+const pathGo = (test: string): string => {
+  const f = goPathFns.get(test) ?? { name: `path${goPathFns.size}`, text: '' };
+  f.text = `func (p *cursor) ${f.name}() bool { return ${test} }\n`;
+  goPathFns.set(test, f);
+  return `p.${f.name}()`;
+};
 const guardCond = (g: Guard, t: string, keyed: boolean): string[] => guardTests(g, keyed, {
-  inSet: (set) => `${goLib('inTokenSet')}(${set}, ${t})`, second: (set) => `p.${goLib('secondIn')}(${set})`,
+  inSet: (set) => `${goLib('inTokenSet')}(${set}, ${t})`, second: (set) => `p.${goLib('secondIn')}(${set})`, nth: (n, set) => `p.${goLib('nthIn')}(${n}, ${set})`, path: pathGo,
   ctxWords: (bits) => `(p.ctx&${bits} != 0 && ${goLib('inCtxWords')}(p.ctx, ${t}))`,
 });
 // `if <conds> <body>` as one statement line (just the body when there is no condition).
@@ -405,7 +413,7 @@ ${goLibFn(`accS${w}`, `func (p *${recv}) accS() bool { p.acc &^= (p.acc >> 1) & 
 let goLibUses = new Set<string>();
 const GO_LIB_DEPS: Record<string, string[]> = {
   sepByR: ['matchLitR'], sepByCR: ['matchLitR'], altLitR: ['matchLitR'], nllBlockedW: ['headLeafTextW'],
-  follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], closeAt: ['bmAt', 'bmScan'], closesBefore: ['bmAt', 'bmScan'], bmScan: ['bmAt', 'bmPut', 'bmNoneOk', 'bmNoneSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], matchComp: ['gtOp'],
+  follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], closeAt: ['bmAt', 'bmScan'], closesBefore: ['bmAt', 'bmScan'], bmScan: ['bmAt', 'bmPut', 'bmNoneOk', 'bmNoneSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], nthIn: ['inTokenSet'], matchComp: ['gtOp'],
   star: ['reset'], starIn: ['ahead', 'reset'], starInL: ['ahead'], starInC: ['ahead'], opt: ['reset'],
   sepBy: ['reset', 'matchLit'], sepByL: ['matchLit'], sepByC: ['matchLit'], altLit: ['matchLit'],
   starInW: ['ahead'], starInLW: ['ahead'], starInCW: ['ahead'],
@@ -1664,7 +1672,7 @@ func (p *cursor) deep(w int) bool {
 ${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo: \`(p.dec() || p.deep(1))\` then
 // the call, then leave; a Pratt rule's sites call lvOutGo's methods instead).
 func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
-`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values(), ...goCmFns.values()].map((f) => f.text).join('')}`;
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values(), ...goCmFns.values(), ...goPathFns.values()].map((f) => f.text).join('')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
@@ -1690,6 +1698,7 @@ const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(
 // made and the result is the failure's.
 let goLvFns = new Map<string, { name: string; text: string }>();
 let goCmFns = new Map<string, { name: string; text: string }>();
+let goPathFns = new Map<string, { name: string; text: string }>();
 type LvTyGo = 'bool' | 'int32' | '(spanned, bool)';
 const failGo = (ty: LvTyGo): string => (ty === 'bool' ? 'false' : ty === 'int32' ? '-1' : 'spanned{}, false');
 const lvOutGo = (recv: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string => {
@@ -1792,6 +1801,8 @@ ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek();
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
 `)}${goLibFn('secondIn', `// secondIn: whether the token after the current one is in tokenSets[k] (a candidate's SECOND guard).
 func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
+`)}${goLibFn('nthIn', `// nthIn: whether the token n after the current one is in tokenSets[k] (Guard.paths).
+func (p *cursor) nthIn(n int, k int) bool { i := p.pos + n; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
 `)}${goLibFn('followIn', `// followIn: whether token i is in tokenSets[k] (the bracket check's follow, cursor.algo.ts).
 func (p *cursor) followIn(k int, i int) bool { return inTokenSet(k, &p.toks[i]) }
 `)}${goLibFn('bmOpen', `// bmOpen: the bracket matches' cells opened over the tokens (cursor.algo.ts bmAt): the ones the last
@@ -4824,7 +4835,7 @@ export const goTarget = defineParserTarget({
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
-    goLibUses = new Set(); goLvFns = new Map(); goCmFns = new Map();
+    goLibUses = new Set(); goLvFns = new Map(); goCmFns = new Map(); goPathFns = new Map();
     const lexText = opts.recovery ? goTotalParam(goSlashParam(ir, lexer(ir, ids, shared, true))) : goSlashParam(ir, lexer(ir, ids, shared, false));
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);

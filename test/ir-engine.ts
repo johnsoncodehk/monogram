@@ -3,12 +3,13 @@
 // code), with the checks guard-refused makes at every refusal and every elided mark. Its own module
 // so that test/decision-report.ts runs the same engine to observe which longest-match lists TIE
 // (two candidates end at the same token: declaration order decides) on real inputs.
-import { buildLexIdPlan, buildArenaIdPlan, isFirstGuardable, type ParserIR, type Step, type Guard, type RdRule, type PrattRule, type Dispatch, type FirstSig, type Commit, type CommitAct, type CommitTest } from '../src/ir/parser-ir.ts';
+import { buildLexIdPlan, buildArenaIdPlan, isFirstGuardable, type ParserIR, type Step, type Guard, type RdRule, type PrattRule, type Dispatch, type FirstSig, type Commit, type CommitAct, type CommitTest, type Path } from '../src/ir/parser-ir.ts';
+import type { PathNode } from '../src/ir/token-paths.ts';
 export type Tok = { kid: number; lid: number; off: number; end: number; nl: boolean };
 export type Cst = { rule: string; children: Cst[] } | { tokenType: string; offset: number; end: number };
 // A guard that admitted a literal where what it guards then matched (and won): the gate's own
 // proof that it detects a wrong refusal is to refuse that literal there and see it reported.
-export type Found = { body?: { step: Step; lid: number }; cand?: { guard: NonNullable<Guard>; lid: number; pos: number }; commit?: { list: string; lid: number; kid: number; arm: number }; dirty?: { step: Step; i: number }; built?: { step: Step }; pair?: { guard: NonNullable<Guard>; pos: number; lid: number } };
+export type Found = { body?: { step: Step; lid: number }; cand?: { guard: NonNullable<Guard>; lid: number; pos: number }; commit?: { list: string; lid: number; kid: number; arm: number }; dirty?: { step: Step; i: number }; built?: { step: Step }; pair?: { guard: NonNullable<Guard>; pos: number; lid: number }; path?: { guard: NonNullable<Guard>; pos: number; lid: number } };
 export type Outcome = { accept: boolean; tree: Cst | null; checked: number; cleanChecked: number; leavesChecked: number; unsound: string[]; found: Found };
 // The mutation: one body guard (by step) or one candidate guard (by identity, at the one list start
 // `pos` where it won: refused at every token with that literal, a nested element of the same
@@ -17,8 +18,8 @@ export type Outcome = { accept: boolean; tree: Cst | null; checked: number; clea
 // Or (`clean`) one frame whose body is not clean is taken for clean: a branch (`i`) of an ordered or
 // predictive choice, or a star / opt / sep body (`i` -1). Or (`leaves`) one star / opt / sep body
 // under a full mark is taken to fail with leaves only (Step.leaves).
-export type Mutation = { step?: Step; guard?: NonNullable<Guard>; lid: number; pos?: number; commit?: { list: string; kid: number; arm: number }; clean?: { step: Step; i: number }; leaves?: Step; pair?: { guard: NonNullable<Guard>; pos: number } } | null;
-// Or (`pair`) one guard's pair tests (Guard.pairs) refuse at the one list start where they admitted the
+export type Mutation = { step?: Step; guard?: NonNullable<Guard>; lid: number; pos?: number; commit?: { list: string; kid: number; arm: number }; clean?: { step: Step; i: number }; leaves?: Step; pair?: { guard: NonNullable<Guard>; pos: number }; path?: { guard: NonNullable<Guard>; pos: number } } | null;
+// Or (`pair`, `path`) one guard's pair tests (Guard.pairs) or paths (Guard.paths) refuse at the one list start where they admitted the
 // candidate that won.
 
 // ── The engine ──
@@ -346,6 +347,14 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     || (!(mut?.pair && mut.pair.guard === g && mut.pair.pos === pos) && pos + 1 < toks.length && inSet(x.second.id, toks[pos + 1]!));
   // A winner admitted by one of its pair tests (its first token in the pair's `when`): noted for the mutation proof.
   const notePair = (g: Guard, t: Tok | null) => { if (g !== null && g.pairs && !checking && found.pair === undefined && t !== null && g.pairs.some((x) => inSet(x.when.id, t))) found.pair = { guard: g, pos, lid: t.lid }; };
+  // A path (Guard.paths, token-paths.ts): where the first token is in `when`, the tokens after it are a string of its tree.
+  const pathHolds = (n: PathNode<{ id: number }>): boolean => {
+    const u = toks[pos + n.at];
+    return u !== undefined && ((n.accept !== null && inSet(n.accept.id, u)) || n.deep.some((d) => (d.when === null || inSet(d.when.id, u)) && pathHolds(d.then)));
+  };
+  const onPath = (x: Path, t: Tok | null): boolean => t !== null && (x.when === null || inSet(x.when.id, t));
+  const pathOk = (x: Path, t: Tok | null, g?: Guard) => !onPath(x, t) || (!(mut?.path && mut.path.guard === g && mut.path.pos === pos) && pathHolds(x.path));
+  const notePath = (g: Guard, t: Tok | null) => { if (g?.paths && !checking && found.path === undefined && t !== null && g.paths.some((x) => onPath(x, t))) found.path = { guard: g, pos, lid: t.lid }; };
   const guardOk = (g: Guard, t: Tok | null, keyed: boolean): boolean => {
     if (g === null) return true;
     if (mut?.guard === g && t !== null && t.lid === mut.lid && pos === mut.pos) return false;
@@ -353,6 +362,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
     for (const l of g.lead) { if (t === null) return false; const x = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (x !== l.is) return false; }
     for (const x of g.pairs ?? []) if (!pairOk(x, t, g)) return false;
+    for (const x of g.paths ?? []) if (!pathOk(x, t, g)) return false;
     return true;
   };
   // The candidates a Dispatch reaches for token t, in trying order, each with whether it was keyed.
@@ -369,7 +379,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   }
   // A guarded candidate that won its list from a literal (the list's winner, not a best that a
   // later candidate beat: refusing that one changes nothing) is noted for the mutation proof.
-  const note = (g: Guard, t: Tok | null) => { notePair(g, t); if (g !== null && !checking && found.cand === undefined && t !== null && t.lid !== 0) found.cand = { guard: g, lid: t.lid, pos }; };
+  const note = (g: Guard, t: Tok | null) => { notePair(g, t); notePath(g, t); if (g !== null && !checking && found.cand === undefined && t !== null && t.lid !== 0) found.cand = { guard: g, lid: t.lid, pos }; };
   // The longest-match candidates the guards refused (or the Dispatch never reached) at a list's
   // start: each, attempted unguarded from the list's start state, must not have won.
   function candidatesRefused(where: string, refused: number[], run: (i: number) => boolean, bestPos: number, bi: number, save: number) {
@@ -401,6 +411,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
     for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (v !== l.is) return false; }
     for (const k of x.pairs ?? []) if (!pairOk(g.pairs![k]!, t, g)) return false;
+    for (const k of x.paths ?? []) if (!pathOk(g.paths![k]!, t, g)) return false;
     return true;
   };
   const noteCommit = (list: string, t: Tok, arm: number, n: number) => {

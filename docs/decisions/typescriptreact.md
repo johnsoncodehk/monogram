@@ -218,6 +218,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - <Regex>: one token: committed to regex (#10)
   - <PrivateField>: one token: committed to privateField (#25)
+  - up to four tokens (paths): arrow (#19) at `<` only before 'const'|'in'|'out'|'private'|'protected'|'public'|'readonly' / Ident then (','|'='|'extends' / '>' then '(') / '>' then '('
   - two tokens (SECOND): jSXElement (#0) only before '>'|Ident; asyncArrow (#18) only before '('|'<'; arrow (#19) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#20) only before Ident; arrowIdentifier (#21) only before '=>'
   - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over jSXElement (#0), ident (#6), template (#9), prefixOp (#11), newDotTarget (#12), construct (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
