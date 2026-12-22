@@ -283,6 +283,66 @@ const cases: Case[] = [
   ]),
   { label: 'source.js: a close tag is no regex to the end of the file', scope: 'source.js', lines: ['  </Avatar>', 'const x = 1;'],
     checks: [{ line: 1, text: 'const', scope: 'storage.type' }] },
+
+  // ── A type ends at a line break unless the next line goes on with it (`|`, `&`, `.`, `=>`, a conditional's `?` / `:`) or
+  // the type is still due (`x: A |`); inside a comment, a template or a bracket nothing ends. The line after each of these
+  // begins a new statement: `next` is a function there, in no region of a type or declaration above it.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['an overload without a `;`', ['export function f(a: X): Lambda']],
+    ['an overload that returns a union without a `;`', ['export function f(a: X):', '  | A', '  | B']],
+    ['`as const` without a `;`', ['const a = [1] as const', '']],
+    ['`as T` without a `;`', ['const a = b as T']],
+    ['`satisfies T` without a `;`', ['const a = b satisfies T']],
+    ['an annotated variable without a `;`', ['let a: A.B']],
+    ['a type alias without a `;`', ['type A = B']],
+    ['a comment with a fenced code block in an object type', ['type A = {', '\t/**', '\tthe.items, one by one: `B<1>`', '\tis what a value`s type', '\t@example', '\t*/', '\ta?: boolean;', '};']],
+    ['a cast to an object type with a method, on one line', ['f(a as { new(): B });']],
+    ['a template type', ['type A<B> = B extends `${infer C}.${string}` ? `a${C}` : never;']],
+    ['a constraint of an inferred type in a template', ['type A<B> = B extends `-${infer C extends number}` ? C : `${B}` extends `c` ? B : C;']],
+    ['a template type that is returned', ['declare function f(a: B): `a${string}` | `b${string}`;']],
+    ['a comment with a backtick in a list of type parameters', ['export type A<', '\tB,', '\t/** doc `x` a\'s */', '\tC extends string | number,', '> = B;']],
+    ['a method in an object type in a type parameter\'s constraint', ['type A<', '  C extends', '    | { new(a: any): B<any> }', '    | D,', '> = C;']],
+    ['`type as` over several lines, `type` a name', ['f({ a: type as', '  | A', '  | B })']],
+    ['an object type being typed', ['type A = {']],
+    ['a type argument list being typed', ['type A = B<']],
+    ['a type parameter list being typed', ['type A<B']],
+    ['a tuple type being typed', ['let a: [B']],
+    ['a mapped type being typed', ['type A = {[K in']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: ${label} leaves the next statement alone`, scope, lines: [...lines, 'export function next() {}'],
+    checks: [{ line: lines.length, text: 'next', scope: 'entity.name.function' }, { line: lines.length, text: 'export', scope: 'keyword.control' },
+      { line: lines.length, text: 'export', scope: 'meta.', absent: true }],
+  }))),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['interface A {', '}'], ['type A = {', '};'], ['class A {', '}'],
+  ] as const).map(([open, close]) => ({
+    label: `${scope}: a member without a \`;\` ends with its type (\`${open}\`)`, scope, lines: [open, '  a: B', '  b: C', '  c(): D', '  d: (x: E) => F', '  e?: G', close],
+    checks: [2, 4, 5].map(line => ({ line, text: 'bde'[line === 2 ? 0 : line - 3]!, scope: 'variable.object.property' })).concat({ line: 3, text: 'c', scope: 'entity.name.function' }),
+  }))),
+  // … and these lines go on with the type: `T` is one.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ['a union', ['type A =', '  | B', '  | T']],
+    ['a union of an annotation', ['let a: B', '  | T;']],
+    ['a union of a cast', ['a = b as', '  | B', '  | T;']],
+    ['a union in a return type', ['function f():', '  | B', '  | T {']],
+    ['an operator that ends the line', ['type A = B &', '  // why', '  T;']],
+    ['a type on its own line', ['type A =', '  T;']],
+    ['a comment between the members of a union', ['type A =', '  /** one */', '  | B', '  /* two', '  lines */', '  | T']],
+    ['a conditional type', ['type A<B> = B extends C', '  ? D', '  : B extends E', '    ? F', '    : T;']],
+    ['a conditional type with its operators at the line ends', ['type A<B> = B extends C ?', '  D :', '  T;']],
+    ['a conditional type whose `extends` ends the line', ['type A<B> = B extends', '  C<D> ? D', '  : T;']],
+    ['a function type', ['type A = (', '  a: B,', ')', '  => T;']],
+    ['a tail after an object type', ['type A = {', '  a: B;', '} & T;']],
+    ['a mapped type', ['type A = {', '  [K in B]:', '    T;', '};']],
+    ['the body of an alias after its type parameters', ['type A<', '  B extends C,', '> =', '  T;']],
+    ['a member\'s type on its own line', ['type A = {', '  a:', '    T;', '};']],
+    ['a hole of a template type', ['type A = `a${T}`;']],
+    ['a constraint after other type parameters', ['type A<', '  B,', '  const C', '  , D = B,', '  E extends T,', '> = B;']],
+    ['a constraint on its own lines', ['type A<', '  B,', '  C extends', '    | D', '    | T,', '> = B;']],
+    ['a parameter\'s type over several lines', ['function f(', '  a:', '    | B', '    | T,', ') {}']],
+  ] as [string, string[]][]).map(([label, lines]) => ({
+    label: `${scope}: ${label} is a type to its end`, scope, lines, checks: [{ line: lines.map(l => /\bT\b/.test(l)).lastIndexOf(true), text: 'T', scope: 'entity.name.type' }],
+  }))),
 ];
 
 let passed = 0;

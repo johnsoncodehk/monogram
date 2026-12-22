@@ -1572,7 +1572,7 @@
           "name": "storage.type.function.js"
         }
       },
-      "end": "(?<=\\})|(?=[;}])",
+      "end": "(?<=\\})|(?=[;}])|^(?=\\s*(?!\\(|\\{|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"
@@ -1590,7 +1590,7 @@
           "name": "keyword.operator.optional.js"
         }
       },
-      "end": "(?<=\\})|(?=[;\\}])",
+      "end": "(?<=\\})|(?=[;\\}])|^(?=\\s*(?!\\(|\\{|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"

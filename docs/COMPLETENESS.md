@@ -260,16 +260,16 @@ Written by `npm run gen` (`node test/textmate-completeness.ts --gen`); CI's arti
 
 | Grammar | Tokens | Keyword literals | Repo keys (reachable) | Leaf cross-check (corpus) |
 |---|---:|---:|---:|---:|
-| typescript | 11/11 | 75/75 | 125/125 | 89/89 |
+| typescript | 11/11 | 75/75 | 127/127 | 89/89 |
 | javascript | 12/12 | 52/52 | 90/90 | 49/49 |
-| typescriptreact | 15/15 | 75/75 | 135/135 | 101/101 |
+| typescriptreact | 15/15 | 75/75 | 137/137 | 101/101 |
 | javascriptreact | 16/16 | 52/52 | 90/90 | 67/67 |
 | html | 10/10 | 0/0 | 40/40 | 320/320 |
 | yaml | 19/19 | 0/0 | 54/54 | 1541/1541 |
 | xml | 20/20 | 0/0 | 18/18 | 178/178 |
-| **total** | **103/103** | **254/254** | **552/552** | **2345/2345** |
+| **total** | **103/103** | **254/254** | **556/556** | **2345/2345** |
 
-**Decidable completeness: 909/909 = 100.00%** (token discharge 103/103 · keyword-literal discharge 254/254 · repository reachability 552/552) — a structural check on the emitted artifact, no corpus. Leaf cross-check (corpus, redundant): 2345/2345. **0 open completeness gaps.**
+**Decidable completeness: 913/913 = 100.00%** (token discharge 103/103 · keyword-literal discharge 254/254 · repository reachability 556/556) — a structural check on the emitted artifact, no corpus. Leaf cross-check (corpus, redundant): 2345/2345. **0 open completeness gaps.**
 
 <!-- COMPLETENESS-LEDGER:END -->
 

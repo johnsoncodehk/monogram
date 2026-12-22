@@ -35,7 +35,7 @@ const LANGS: Record<Lang, { scope: string; suffix: string; generated: string; of
   yaml: { scope: 'source.yaml', suffix: '.yaml', generated: 'yaml.tmLanguage.json', official: 'yaml' },
 };
 // Both HTML grammars embed the official JavaScript and CSS ones: the HTML row compares the HTML grammars.
-const EMBEDS: Record<string, string> = {
+let EMBEDS: Record<string, string> = {
   'source.js': 'JavaScript', 'source.css': 'css', 'source.yaml.1.0': 'yaml-1.0', 'source.yaml.1.1': 'yaml-1.1', 'source.yaml.1.2': 'yaml-1.2', 'source.yaml.1.3': 'yaml-1.3', 'source.yaml.embedded': 'yaml-embedded',
 };
 async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar> {
@@ -309,6 +309,8 @@ const RECORD = 'test/style-record.json';
 type Rec = Record<string, { tokens: number; wrong: number; statementsOpen: number; edits: number; editsSpread: number }>;
 const GATE_EDITS = 12, EDITS = 12;   // per file
 async function gate(write: boolean): Promise<number> {
+  // the sample is fetched without the embedded grammars: a full --fetch on this machine must not change its counts
+  EMBEDS = {};
   let failed = checkPlaces();
   const old: Rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {}, now: Rec = {}, line: string[] = [];
   for (const lang of Object.keys(LANGS) as Lang[]) {

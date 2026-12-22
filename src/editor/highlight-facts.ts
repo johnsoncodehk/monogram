@@ -12,7 +12,7 @@
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
 import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
 import { compileTokenizer, lexSpecOf } from '../interpreter/lexer.ts';
@@ -330,8 +330,8 @@ export function commentRepoKeys(grammar: Grammar): string[] {
 
 /** What each comment token begins with. */
 export function commentOpeners(grammar: Grammar): string[] {
-  return grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
-    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
+  return [...new Set(grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
+    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x))];
 }
 
 /**
@@ -2515,6 +2515,73 @@ export function typeContexts(grammar: Grammar): TypeContexts {
   return { sites: out, openerWords: [...opens].map(([word, w]) => ({ word, elsewhere: longestFirstOf(w.after), ambiguous: w.ambiguous })) };
 }
 
+// ── Types and line breaks ──
+
+/** What a line break after a type means (see typeLines). */
+export interface TypeLines {
+  /** The literals a COMPLETE type goes on with on the next line. A line that begins with anything
+   *  else begins something new: the grammar reads every other continuation of a type (`[`, `<`,
+   *  `!`, `extends`) on the type's own line only, and what begins a type (a name, a string, `(`,
+   *  `{`, `keyof`) follows a complete type nowhere. */
+  continuers: string[];
+  /** The literals after which a type is still due, so a line break after one says nothing: the
+   *  operators (`|`, `=>`, `keyof` …) and what opens a type position (`:`, `=`, `as` …). */
+  operandDue: string[];
+  /** The words that begin a statement and no type. */
+  statementWords: string[];
+}
+
+/** typeLines: see TypeLines. Null without `@type` rules. */
+export function typeLines(grammar: Grammar): TypeLines | null {
+  const { typeRuleNames: types, typeBody: body, typeContexts: { sites }, statementStartKeywords } = highlightFacts(grammar);
+  if (!body) return null;
+  const g = armGraph(grammar);
+  const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const continuers = new Set<string>();
+  // a left-recursive arm of a type rule whose connector needs no `sameLine`
+  for (const name of types) {
+    const rule = byName.get(name)!;
+    for (const arm of rule.type === 'alt' ? rule.items : [rule]) {
+      const items = arm.type === 'seq' ? arm.items : [arm];
+      const self = items.findIndex(x => !zeroWidthItem(x)), x = items[self];
+      if (!(x?.type === 'ref' && types.has(x.name))) continue;
+      const lit = items[self + 1];
+      if (lit?.type === 'literal') continuers.add(lit.value);
+    }
+  }
+  const closers = new Set(Object.values(OPEN_CLOSE));
+  const due = new Map<string, boolean>();
+  // the items that may stand right after position p
+  const after = (p: number): number[] => {
+    const out: number[] = [], seen = new Set<number>();
+    const visit = (q: number): void => {
+      if (seen.has(q)) return;
+      seen.add(q);
+      if (zeroWidthItem(g.node[q])) g.follow[q].forEach(visit); else out.push(q);
+    };
+    g.follow[p].forEach(visit);
+    return out;
+  };
+  const lit = (q: number): string | null => { const x = g.node[q]; return x.type === 'literal' ? x.value : null; };
+  const isType = (q: number): boolean => { const x = g.node[q]; return x.type === 'ref' && types.has(x.name); };
+  g.node.forEach((e, p) => {
+    if (e.type !== 'literal' || !types.has(grammar.rules[g.ruleIndex[g.root[p]]].name)) return;
+    if (closers.has(e.value)) {
+      // the `=>` of `( … ) => T`: brackets that are no type yet
+      for (const q of after(p)) if (lit(q) && !isKeywordLiteral(lit(q)!) && !body.continuers.includes(lit(q)!) && after(q).some(isType)) continuers.add(lit(q)!);
+    } else if (!OPEN_CLOSE[e.value]) {
+      due.set(e.value, due.get(e.value) !== false && !g.isLast[p] && !after(p).some(q => closers.has(lit(q) ?? '')));
+    }
+  });
+  for (const c of sites) if (c.opener && !OPEN_CLOSE[c.opener] && due.get(c.opener) !== false) due.set(c.opener, true);
+  const first = firstLiterals(byName.get(findEntryRule(grammar)!)!, byName);
+  return {
+    continuers: longestFirstOf(continuers),
+    operandDue: longestFirstOf([...due].filter(([, d]) => d).map(([l]) => l)),
+    statementWords: longestFirstOf([...statementStartKeywords].filter(w => first.has(w))),
+  };
+}
+
 // ── The facts object ──
 
 // One entry per fact: how it is computed from the grammar. A fact that needs another reads it
@@ -2541,6 +2608,7 @@ const FACTS = {
   angleBracketCast: (g: Grammar) => detectAngleBracketCast(g),
   arrowParamDelims: (g: Grammar) => arrowParamDelims(g),
   commentRepoKeys: (g: Grammar) => commentRepoKeys(g),
+  commentOpeners: (g: Grammar) => commentOpeners(g),
   blockCommentMatchers: (g: Grammar) => blockCommentMatchers(g),
   regexLiteral: (g: Grammar) => detectRegexLiteral(g),
   calleeToken: (g: Grammar) => findCalleeToken(g),
@@ -2595,6 +2663,7 @@ const FACTS = {
   },
   typeBody: (g: Grammar) => typeBody(g),
   typeContexts: (g: Grammar) => typeContexts(g),
+  typeLines: (g: Grammar) => typeLines(g),
 };
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };
