@@ -350,6 +350,34 @@ Instructions per parse (`measure-profile` full scope, run 51096220595; the CST b
 
 The typed build's counts are under "Like for like".
 
+### TSX: time in three modes, and instructions (2026-12-22, `3c0920bc`)
+
+The first times on TSX, and the first typed AST of it. `measure-bench` runs 51158935715, 51158957699, 51158977664 and 51158994371 with the grammar
+`typescriptreact`, 9 alternating rounds each; oxc parses the same text as TSX. monogram ÷ oxc, lowest and highest of the machines' medians.
+
+| input | build | once | fresh | reuse |
+|:--|:--|--:|--:|--:|
+| `jsx-corpus.tsx`, whole | CST | 0.931 to 1.021 | 0.978 to 1.043 | 0.888 to 0.978 |
+| `jsx-corpus.tsx`, the part with a typed AST | CST | 0.995 to 1.096 | 0.929 to 1.056 | 0.932 to 1.034 |
+| the same | typed AST | 1.102 to 1.217 | 0.736 to 0.945 | 1.140 to 1.185 |
+| `gen-tm.tsx`, whole | CST | 0.846 to 0.885 | 0.872 to 0.907 | 0.722 to 0.799 |
+| the same | typed AST | 0.952 to 1.021 | 0.662 to 0.804 | 0.926 to 0.979 |
+
+- `jsx-corpus.tsx` is the element code of the compiler's JSX conformance tests that both parsers accept. The part with a typed AST leaves out two
+  statements that hold `namespace A.B {}` and, with them, the comments between statements: 79% of the bytes. The CST's ratios are higher on that part; that comments
+  cost monogram less than oxc is the likely reason, not measured.
+- `gen-tm.tsx` is `gen-textmate.ts` under another name: TypeScript without elements, read by the TSX parser.
+- Machines: once: EPYC 7763 x2, EPYC 9V74, Intel Xeon 6973P-C; fresh: EPYC 7763 x2, EPYC 9V74, Intel Xeon Platinum 8573C; reuse: EPYC 7763, EPYC 9V74,
+  Intel Xeon 6975P-C, Intel Xeon Platinum 8573C.
+- The low `fresh` figures of the typed AST depend on the file's exact size, as explained above; `reuse` does not.
+
+Instructions (`measure-profile` full scope, run 51159012513), monogram ÷ oxc, the part with a typed AST:
+
+| input | CST, reuse | typed AST, reuse | CST, fresh | typed AST, fresh |
+|:--|--:|--:|--:|--:|
+| `jsx-corpus.tsx` | 1.191 | 1.364 | 1.213 | 1.460 |
+| `gen-tm.tsx` | 0.901 | 1.089 | 0.916 | 1.154 |
+
 ### The typed AST's nodes in one storage (2026-12-22, `land/typed-one-arena`)
 
 Until this landing the typed AST had a growing list per node kind, about 200 of them. Now every node is a run of 32-bit words (start, end, the
