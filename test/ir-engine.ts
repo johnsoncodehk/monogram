@@ -209,7 +209,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       // A commit point (Step 'cut'): zero-width and true; this engine runs no commit (as before cuts were steps).
       case 'cut': return true;
       // A type-parameter list's demand (Step 'recode'): true; this engine reads the tokens as they are lexed.
-      case 'recode': return true;
+      case 'recode': case 'retag': return true;
       // The bracket check (cursor.algo.ts follow): the token after the matching close is in the set.
       case 'follow': {
         const o = lidOf(s.open), c = lidOf(s.close);

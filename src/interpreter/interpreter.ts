@@ -52,7 +52,10 @@ export function createParser(grammar: Grammar) {
   const tokenizeTotal = (source: string, forced?: ReadonlyMap<number, boolean>): Token[] => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced);
   // The rules that read a type-parameter list whose tagOpen the lexer may have opened an element at, and
   // what follows such a list in that reading (recode).
-  const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(tokenPatternToRegex(signatureStart(grammar)), 'y') : null;
+  const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(tokenPatternToRegex(signatureStart(grammar.tokens, grammar.elements!.typeParameters!.signature!)), 'y') : null;
+  // An element arm with children, where the lexer may have read a list at its tagOpen (retag).
+  const isTagArm = (e: RuleExpr): boolean => sigStart !== null && e.type === 'seq' && e.items[0]?.type === 'literal' && e.items[0].value === grammar.elements!.tagOpen && e.items.some((it) => it.type === 'ref' && it.name === grammar.elements!.closeTag);
+  const tagArms = new Set(grammar.rules.flatMap((r) => (r.body.type === 'alt' ? r.body.items : [r.body]).filter(isTagArm)));
   // The slash forms (grammar-analysis.ts slashFormsOf): the regex token and the slash literals.
   const slash = slashFormsOf(grammar);
   const rxName: string | null = slash?.regex ?? null;
@@ -570,7 +573,7 @@ export function createParser(grammar: Grammar) {
       return false;
     }
     // A type-parameter list just read (its node), before what follows it: where the region's text token
-    // follows and begins, past blanks and comments, with the signature's bracket, the lexer had opened an element at the
+    // follows and begins a signature, the lexer had opened an element at the
     // list's tagOpen (only a tag's end is followed by text). The reader knows better: code is demanded
     // there. The list's own tokens are the same in both readings.
     function recode(list: CstNode): void {
@@ -580,6 +583,14 @@ export function createParser(grammar: Grammar) {
       if (!sigStart!.test(source)) return;
       log.push([list.offset, false]);
       if (!adopt(lexLog(), list.offset)) log.pop();
+    }
+    // An element arm at token i: `<Name>` followed by the signature's bracket is a tag the lexer guessed to be a
+    // type-parameter list (in an element text follows a tag's end): an element is demanded there.
+    function retag(i: number): void {
+      const el = grammar.elements!, at = (j: number, v: string): boolean => tokens[j]?.type === '' && tokens[j].text === v;
+      if (!at(i, el.tagOpen) || !at(i + 2, el.tagClose) || !at(i + 3, el.typeParameters!.signature!.open)) return;
+      log.push([tokens[i].offset, true]);
+      if (!adopt(lexLog(), tokens[i].offset)) log.pop();
     }
     // Put back the demands of mark m (the log's length then).
     function undoTo(m: number): void {
@@ -807,6 +818,7 @@ export function createParser(grammar: Grammar) {
       // OTHER elements it reproduces the plain sequence match byte-for-byte.
       const run = (alt: RuleExpr): CstNode | null => {
         pos = saved;
+        if (tagArms.has(alt)) retag(saved);
         const children = (markupContainer && alt === markupContainer.arm)
           ? matchMarkupContainer()
           : matchExpr(alt);

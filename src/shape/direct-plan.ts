@@ -26,7 +26,7 @@ export type Capture =
   | { c: 'list'; at: number; mark: number; delim: string; items: Item[] }
   | { c: 'ctx'; keep: number; set: number; body: Capture[] };
 
-const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'recode']);
+const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'recode', 'retag']);
 const isLeaf = (s: Step): boolean => s.t === 'lit' || s.t === 'tok';
 
 /** The steps as captures, the first numbered `from`; null: a step this form has no capture for. */

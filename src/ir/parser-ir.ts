@@ -150,7 +150,8 @@ type StepOp =
   | { t: 'mk'; steps: Step[]; close?: number }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
   | { t: 'mkTest'; op: MkOp }                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
   | { t: 'follow'; open: string; close: string; set: number }   // zero-width, before an `open` step: the token after its closing bracket is in tokenSets[set] (BRACKET CHECK)
-  | { t: 'recode'; text: string; open: string; close: string }  // zero-width, always true, after a type-parameter list's tagClose: where the region's text token follows and a signature begins in it, the lexer opened an element at the list's tagOpen: code is demanded there (trail.algo.ts recode)
+  | { t: 'recode'; text: string; open: string; close: string }  // zero-width, always true, after a type-parameter list's tagClose: where the region's text token follows and can begin a signature, the lexer read an element at the list's tagOpen: code is demanded there (trail.algo.ts recode)
+  | { t: 'retag'; open: string; sig: string }                   // zero-width, always true, after an element's start tag: where the signature's bracket `sig` follows the tag `<Name>`, the lexer read a type-parameter list there: an element is demanded at its tagOpen (trail.algo.ts retag)
   | { t: 'cut'; test: Step; ahead: Step[] };                   // zero-width, always true: a COMMIT POINT (RuleExpr.cutAhead) of the arm it stands in; where `test` (the positive `ahead` / `look` step of `ahead`, the point's items: not run) holds, it marks the arm committed (the engine's cut flag, which the arm's cut candidate reads: prattShell)
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name (the register is its index); always true.
@@ -1266,7 +1267,7 @@ function findSlashReaders(ir: ArmFacts, slash: SlashForms): SlashReaders {
   const reads = (st: Step): boolean => (st.t === 'lit' && isLit(st.value)) || (st.t === 'altlit' && st.opts.some((o) => isLit(o.value))) || (st.t === 'sep' && isLit(st.delim))
     || (st.t === 'tok' && (st.name === slash.regex || (st.hole !== undefined && ruleReads.has(st.hole))))
     || ((st.t === 'rule' || st.t === 'ruleBp') && ruleReads.has(st.name)) || (st.t === 'look' && lookReads[st.id]!)
-    || st.t === 'recode' || (st.t === 'cut' && reads(st.test)) || stepKids(st).some(reads);
+    || st.t === 'recode' || st.t === 'retag' || (st.t === 'cut' && reads(st.test)) || stepKids(st).some(reads);
   const prattReads = (r: PrattRule): boolean => r.nudToks.includes(slash.regex) || r.postfixToks.includes(slash.regex)
     || r.prefix.some((p) => isLit(p.op)) || r.binary.some((b) => isLit(b.op)) || r.postfix.some((p) => isLit(p.op))
     || [r.nudTplHole, r.postfixTplHole].some((h) => h !== undefined && ruleReads.has(h));
@@ -1471,7 +1472,7 @@ export type ElementPlan = {
   head: TokenPattern | null;  // after tagOpen: a type-parameter list, never an element
   // `tagOpen Name tagClose (`: decided by lexing the group as code; kept when its closer is
   // followed by one of `then`.
-  signature: string | null;   // the bracket a type-parameter list's signature begins with: where the text token after the list holds it next (lex-family.ts EL_SIG_FN), the list's reader demands code at its tagOpen (Step 'recode')
+  signature: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern } | null;   // a type-parameter list's signature (ElementRegion.typeParameters), which the lexer guesses at (lex-family.ts EL_GUESS_FN) and the parser demands (Step 'recode')
 };
 
 // A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
@@ -1542,7 +1543,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     };
   }
   let signature: ElementPlan['signature'] = null;
-  if (tp?.signature) signature = tp.signature.open;
+  if (tp?.signature) signature = tp.signature;
   const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
   let root: ElementPlan['root'] = null;
   const afterEq: string[] = [];
@@ -2054,6 +2055,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const items = r.body.type === 'alt' ? r.body.items : [r.body];
     const altNames = items.map((e) => names!.armOf.get(e)!.name);
     const alts = items.map((e) => (markupArm !== null && e === markupArm.arm ? markupArmSteps(markupArm, stepOf, named) : altSteps(e)));
+    // (an element arm with children: its closeTag after the start tag's tagClose)
+    if (typeLists.size > 0) for (const [i, alt] of alts.entries()) {
+      const el = grammar.elements!, k = alt.findIndex((x) => x.t === 'lit' && x.value === el.tagClose), first = alt[0]!;
+      if (first.t === 'lit' && first.value === el.tagOpen && k > 1 && alt.slice(k).some((x) => x.t === 'tok' && x.name === el.closeTag)) alts[i] = [...alt.slice(0, k + 1), { t: 'retag', open: el.tagOpen, sig: el.typeParameters!.signature!.open }, ...alt.slice(k + 1)];
+    }
     if (typeLists.has(r.name)) for (const alt of alts) alt.push({ t: 'recode', text: grammar.elements!.text!, open: grammar.elements!.tagOpen, close: grammar.elements!.tagClose });
     // A single alternative is no candidate (ruleShell SINGLE): it has no guard to take tests over.
     const altGuards = items.map((e, i) => altGuard(e, items.slice(0, i)));
@@ -2139,7 +2145,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       case 'seq': return seqFirst(s.steps);
       case 'ctx': case 'mk': return seqFirst(s.steps);
       case 'sameLine': return seqFirst(steps.slice(1));   // a test of the gap before the token: what follows it begins the body where it holds
-      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'recode': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'recode': case 'retag': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -2259,7 +2265,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
-  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'follow' || s.t === 'recode' || s.t === 'cut';
+  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'follow' || s.t === 'recode' || s.t === 'retag' || s.t === 'cut';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
@@ -2915,6 +2921,7 @@ export type StepLowering = {
   adjacent(): string;                // the cursor's `adjacent()` test (cursor.algo.ts), spelled for this form's receiver
   follow(open: number, close: number, set: number): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
   recode(text: number, open: number, close: number): string;   // the trail's `recode(text, open, close)` (trail.algo.ts), spelled for this form's receiver
+  retag(sig: number, open: number): string;    // the trail's `retag(sig, open)`
   cutAt(test: string): string;                 // a commit point (a `cut` step): the cursor's `cutAt(test)` (cursor.algo.ts), spelled for this form's receiver: true, and the cut flag set where test holds
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   goalWhen(mask: number, val: number): string;   // the goal word passes (word & mask) === val ("The goal word"; printed only for a grammar with a goal-only parameter)
@@ -3039,6 +3046,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'mkTest': return L.mkTest(s.op);
     case 'follow': return L.follow(lidOf(L.ids, s.open), lidOf(L.ids, s.close), s.set);
     case 'recode': return L.recode(kidOf(L.ids, s.text), lidOf(L.ids, s.open), lidOf(L.ids, s.close));
+    case 'retag': return L.retag(lidOf(L.ids, s.sig), lidOf(L.ids, s.open));
     case 'cut': return L.cutAt(stepExpr(s.test, L));
     case 'assignTarget':
       if (!L.builds) throw new Error('portable: an assignTarget() step in a recognized body');
@@ -5238,7 +5246,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_RECODE = 27;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_RECODE = 27, REC_S_RETAG = 28;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -5379,6 +5387,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
       case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);
       case 'follow': return emit([REC_S_FOLLOW, lid(s.open), lid(s.close), s.set]);
       case 'recode': return emit([REC_S_RECODE, kidOf(ids, s.text), lid(s.open), lid(s.close)]);
+      case 'retag': return emit([REC_S_RETAG, lid(s.sig), lid(s.open)]);
       case 'cut': return emit([REC_S_CUT, ref(step(s.test))]);
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }

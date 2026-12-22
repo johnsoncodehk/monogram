@@ -190,9 +190,12 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 // The record of a slash token (cursor.algo.ts slAt): its index, where the grammar's bracket checks ask
 // them (hasSlashSkips) and the token is the regex token or a slash literal (ParserIR.slash).
 const slashRecTs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? 'sl?.push(toks.length); ' : '');
+// The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
+const sigRecTs = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
+  ? `if (prevLid === ${lidOf(ids, ir.elements.tagClose)} && toks.length > 2 && toks[toks.length - 2].kid === ${kidOf(ids, ir.identToken!)} && toks[toks.length - 3].lid === ${lidOf(ids, ir.elements.tagOpen)}) sl?.push(toks.length); ` : '');
 // Whether token t is a slash token (the regex token or a slash literal), or a text token a signature begins in: the
 // parser may read what follows its tag's end as code (trail.algo.ts recode), whose brackets no check has seen.
-const slashToksTs = (ir: ParserIR, ids: LexIdPlan, sigFn: string): string => [`t.kid === ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid === ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid === ${kidOf(ids, ir.elements.text!)} && ${sigFn}(_src, t.off)`] : [])].join(' || ');
+const slashToksTs = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string => [`t.kid === ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid === ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid === ${kidOf(ids, ir.elements.text!)} && ${guessFn}(_src, t.off) > 0`, `t.lid === ${lidOf(ids, ir.elements.signature.open)} && i > 2 && toks[i - 1]!.lid === ${lidOf(ids, ir.elements.tagClose)} && toks[i - 2]!.kid === ${kidOf(ids, ir.identToken!)} && toks[i - 3]!.lid === ${lidOf(ids, ir.elements.tagOpen)}`] : [])].join(' || ');
 // A grammar whose lexer records its slash tokens: lexFrom takes the list (before toks; a relex window
 // passes none), and lexAll passes a new one, kept with the tokens it indexes (_sl, _slOf), which the engine reads (slAt, slLen).
 function slashLexTs(ir: ParserIR, text: string): string {
@@ -392,7 +395,15 @@ ${dirs ? `        // a directive opener: its frame (or a code block's hole) is p
         if (fe === pos) { templateStack.push(fp);${raw ? ' if ((fp & 3) === 2) tagAt.push(-1);' : ''} refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `        // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
         if (fk < 0) { if (lexHasLineTerm(src, pos, fe)) pendingNl = true;${root ? ' templateStack[templateStack.length - 1] = ft;' : ''} pos = fe; continue; }
-` : ''}${sig && hasSlashSkips(ir) ? `        if (fk === ${kidOf(ids, el.text!)} && ${shared.elementFn('sig')}(src, pos)) sl?.push(toks.length);
+` : ''}${sig ? `        // text after a tag's end: where a parameter list can begin in it, the parser may read it as code
+        // (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
+        // or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+        if (fk === ${kidOf(ids, el.text!)} && toks.length > 2 && toks[toks.length - 1].lid === LID_EL_CLOSE) {
+          ${tsTake(['gv', 'gr'], shared.elementFn('guess'), 'src, pos')} const n3 = toks.length - 3;
+          if (gr > laEnd) laEnd = gr;
+          if (toks[n3 + 1].kid === ${kidOf(ids, ir.identToken!)} && toks[n3].lid === LID_EL_OPEN && (templateStack.length < 2 || (templateStack[templateStack.length - 2] & 3) !== 2) && !rxAt(toks[n3].off, gv < 2)) { templateStack.pop(); refresh(); continue; }
+          ${hasSlashSkips(ir) ? 'if (gv > 0) sl?.push(toks.length);' : ''}
+        }
 ` : ''}        emit(pos, fe, fk, fl);
 ${raw ? `        // each element frame's current tag: the index of its tagOpen token (the name is the next)
         if (fl === LID_EL_OPEN) { if (fp === 6) tagAt.push(toks.length - 1); else if (((fr >> 2) & 3) === 0) tagAt[tagAt.length - 1] = toks.length - 1; }
@@ -522,7 +533,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos + ${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
+    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${sigRecTs(ir, ids, p)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const rxBitTables = rx ? `${tsFlagTable('_divT', lidFlagTable(ids, rx.divisionTexts))}
 ${tsFlagTable('_divK', kidFlagTable(ids, rx.divisionTypes))}
@@ -925,6 +936,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `const t = peek(); return t !== null && (t.fl & ${flag}) === 0;`)}()`,
     adjacent: () => 'adjacent()',
     follow: (open, close, set) => `follow(${open}, ${close}, ${set})`,
+    retag: (sig, open) => `retag(${sig}, ${open})`,
     recode: (text, open, close) => `recode(${text}, ${open}, ${close})`,
     cutAt: (x) => `cutAt(${x})`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
@@ -2544,7 +2556,7 @@ function _matchComp(lid: number): boolean {
 }
 
 // The `ahead` test: whether the next token is in tokenSets[k] (see tokenSetBits), compared with `is`.
-function tokenSetRuntime(ir: ParserIR, ids: LexIdPlan, sigFn: string): string {
+function tokenSetRuntime(ir: ParserIR, ids: LexIdPlan, guessFn: string): string {
   const b = tokenSetBits(ids, ir.tokenSets);
   return `const _SET_WIDTH = ${b.width};
 const _SET_KID = ${b.kidBase};
@@ -2582,7 +2594,7 @@ function bmPut(i: number, v: number): void {
   _bm[i] = v;
 }
 function bmNoneOk(): boolean { return toks.length <= _bmNone; }
-function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }${hasSlashSkips(ir) ? `\nfunction slAt(k: number): number { return _sl[k]!; }\nfunction slLen(): number { if (toks !== _slOf) { _sl = []; for (let i = 0; i < toks.length; i++) { const t = toks[i]!; if (${slashToksTs(ir, ids, sigFn)}) _sl.push(i); } _slOf = toks; } return _sl.length; }` : ''}
+function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }${hasSlashSkips(ir) ? `\nfunction slAt(k: number): number { return _sl[k]!; }\nfunction slLen(): number { if (toks !== _slOf) { _sl = []; for (let i = 0; i < toks.length; i++) { const t = toks[i]!; if (${slashToksTs(ir, ids, guessFn)}) _sl.push(i); } _slOf = toks; } return _sl.length; }` : ''}
 ` : ''}// Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
@@ -2658,7 +2670,7 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // _sl / _slOf: the slash tokens' indices of the last lexAll (or made by slLen) and the tokens they index (cursor.algo.ts slAt).
 // Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
 let TRAIL_VERIFY = false;
-function trailRuntimeTs(ir: ParserIR, recovery: boolean, sigFn: string): string {
+function trailRuntimeTs(ir: ParserIR, recovery: boolean, guessFn: string): string {
   const cap = hasRebind(ir), tf = tplCookedUsed(ir);
   return `${recovery ? `let _tot = false, _gid = 0;
 const _lgi: number[] = [];
@@ -2672,7 +2684,7 @@ function lgAt(k: number): number { return _lg[k]!; }
 function lgSet(k: number, v: number): void { _lg[k] = v;${recovery ? ' _lgi[k] = ++_gid;' : ''} }
 function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); }
 function lgCut(n: number): void { _lg.length = n; }${ir.elements?.signature ? `
-function lgSig(o: number): boolean { return ${sigFn}(_src, o); }` : ''}
+function lgSig(o: number): number { return ${guessFn}(_src, o); }` : ''}
 let relexWin_r1 = 0;
 function relexWin(o: number): number {${recovery ? `
   // (the failure registers are token indices: mapped by the offset they stood at)
@@ -2772,7 +2784,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('sig'))}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, !!ir.elements?.signature)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, !!ir.elements?.signature)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2787,7 +2799,7 @@ function tplCooked(t: Tok, lead: number): boolean {
   const q = tplEsc(t.off + lead);
 ${recovery ? '  if (q >= 0 && pos > _tf) { _tf = pos; _tq = q; }\n' : ''}  return q < 0;
 }
-` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids, shared.elementFn('sig'))}
+` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids, shared.elementFn('guess'))}
 ${ir.container ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
 ${engineRuntime(ir, ids, recovery)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no

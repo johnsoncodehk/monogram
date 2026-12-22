@@ -1324,12 +1324,19 @@ export const JS_WS: TokenPattern = { type: 'charClass', negate: false, items: [
   { type: 'range', from: '\t', to: '\r' }, ...[' ', '\u00a0', '\u1680'].map((value) => ({ type: 'char' as const, value })),
   ...Array.from({ length: 11 }, (_, i) => ({ type: 'char' as const, value: String.fromCharCode(0x2000 + i) })), ...['\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'].map((value) => ({ type: 'char' as const, value })),
 ] };
-// What a signature's bracket begins with after its type-parameter list, in the text: blanks and the grammar's
-// skip tokens (comments), then the bracket.
-export function signatureStart(grammar: Pick<Grammar, 'tokens' | 'elements'>): TokenPattern {
-  const skips = grammar.tokens.filter((t) => t.flags.includes('skip')).map((t) => t.pattern);
-  return { type: 'seq', items: [{ type: 'repeat', body: { type: 'alt', items: [JS_WS, ...skips] }, min: 0, greedy: true }, grammar.elements!.typeParameters!.signature!.open] };
+// Code trivia as a pattern: blanks and the grammar's skip tokens (comments).
+export const triviaPattern = (tokens: readonly TokenDecl[]): TokenPattern =>
+  ({ type: 'repeat', body: { type: 'alt', items: [JS_WS, ...tokens.filter((t) => t.flags.includes('skip')).map((t) => t.pattern)] }, min: 0, greedy: true });
+// What a signature begins with after its type-parameter list, in the text: its bracket and what a parameter list
+// can begin with, code trivia before each.
+export function signatureStart(tokens: readonly TokenDecl[], sig: { open: string; begin: TokenPattern }): TokenPattern {
+  return { type: 'seq', items: [triviaPattern(tokens), sig.open, triviaPattern(tokens), sig.begin] };
 }
+// The units the lexers' guess at a signature reads for its closer (lex-family.ts EL_GUESS_FN): a bound, so that a
+// text of n such heads costs O(n).
+export const SIGNATURE_LOOK = 256;
+// What can follow a signature's closer where none of its `then` does (`{ <T>(x: T); }`).
+export const SIGNATURE_ENDS = ';,}';
 // The rules that read a type-parameter list where the region has a signature (ElementRegion.typeParameters):
 // every arm is `tagOpen … tagClose` and no element arm (it references neither the close-tag nor the
 // self-close token). The lexer opens an element at such a list's tagOpen where an operand may start and no

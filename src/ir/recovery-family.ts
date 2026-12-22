@@ -19,7 +19,7 @@ import { type Expr, type Fn, type Lowering, type EngineField, type Num, type Rec
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_S_RECODE, REC_S_CUT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
+import { REC_S_RETAG, REC_S_RECODE, REC_S_CUT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
 // missing diagnostic's expected text has a part that is source text, its range in the source (-1: none). Only a
@@ -674,6 +674,7 @@ const TRAIL_EXTERNS: Fn[] = [
   pext('ended', [['t', 'int']]),
   pext('undo', [['t', 'int']]),
   pext('demand', [['rx', 'int']], ['bool']),
+  pext('retag', [['sig', 'lid'], ['open', 'lid']], ['bool']),
   pext('recode', [['text', 'int'], ['open', 'lid'], ['close', 'lid']], ['bool']),
   // The text offset token i begins at (past the last: a value above every offset; before the first: -1; a re-bind's cut list is read
   // whole), and the first token that begins at or after offset o. The state of the log of demands (0: empty): two
@@ -1129,8 +1130,8 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // test's windows are dropped: a commit point does not narrow the arm's language (where its test fails
   // the arm goes on), so a repair inside the tokens it read leaves a text the arm still derives: `() {}`,
   // the arrow supplies its `=>` before the `{` the test read)
-  // (after a type-parameter list, the `recode` step: true)
-  ...(recode ? [op(REC_S_RECODE, [ret(call('recode', S1, S2, S3))])] : []),
+  // (after a type-parameter list, the `recode` step, after a start tag the `retag` step: true)
+  ...(recode ? [op(REC_S_RECODE, [ret(call('recode', S1, S2, S3))]), op(REC_S_RETAG, [ret(call('retag', S1, S2))])] : []),
   ...(cuts ? [op(REC_S_CUT, [
     let_('wl', RM_LEN),
     let_('fr', eq(call('riRepN', rm(RM_CUTF), v('wl')), n(0)), 'bool'),

@@ -18,7 +18,7 @@
 import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, inertPlanOf, type CodeElementRegion, type InertPlan } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral, punctNotBeforeOf } from '../grammar/grammar-utils.ts';
-import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
+import { type Directives, SIGNATURE_ENDS, SIGNATURE_LOOK, directivesOf, signatureStart, triviaPattern, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
@@ -496,6 +496,10 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`function lxIdCont(c) { return ${unitIn('c', idc)}; }`);
     }
     const tp = el.typeParameters;
+    if (tp?.signature) {
+      const re = (p: TokenPattern) => `new RegExp(${J(`(?:${tokenPatternSource({ pattern: p })})`)}, 'y')`, sg = tp.signature;
+      emit(`const LX_SIG = ${re(signatureStart(spec.tokens, sg))}, LX_TRIVIA = ${re(triviaPattern(spec.tokens))}, LX_SIG_SURE = ${re(sg.certain)};`);
+    }
     if (tp?.head) emit(`const LX_TP_HEAD = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tp.head })})`)}, 'y');`);
   }
   if (indent?.blockScalar) {
@@ -1621,6 +1625,23 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`    return true;`);
     emit(`  }`);
   }
+  if (tp?.signature) {
+    // The guess at the text after `<Name>` (lex-family.ts EL_GUESS_FN, the same steps): whether it is code.
+    const sg = tp.signature;
+    emit(`  function lxSigGuess(p) {`);
+    emit(`    LX_SIG.lastIndex = p; if (!LX_SIG.test(source)) return false;`);
+    emit(`    LX_TRIVIA.lastIndex = p; const q = p + LX_TRIVIA.exec(source)[0].length;`);
+    emit(`    let d = 0, i = q, to = -1;`);
+    emit(`    for (const end = Math.min(n, q + ${SIGNATURE_LOOK}); i < end && to < 0; i++) { if (source.startsWith(${J(el.tagOpen + el.closeMarker)}, i)) return false; if (source[i] === ${J(sg.open)}) d++; else if (source[i] === ${J(sg.close)} && --d === 0) to = i + 1; }`);
+    emit(`    if (to >= 0) {`);
+    emit(`      while (to < n && /\\s/.test(source[to])) to++;`);
+    emit(`      if (${sg.then.map((t) => `source.startsWith(${J(t)}, to)`).join(' || ')}) return true;`);
+    emit(`      if (to < n && !${J(SIGNATURE_ENDS)}.includes(source[to])) return false;`);
+    emit(`    }`);
+    emit(`    LX_TRIVIA.lastIndex = q + ${sg.open.length}; LX_SIG_SURE.lastIndex = q + ${sg.open.length} + LX_TRIVIA.exec(source)[0].length;`);
+    emit(`    return LX_SIG_SURE.test(source);`);
+    emit(`  }`);
+  }
   if (c.textTokens.length || c.dirs) {
     // Inside a text run (q past its first unit): whether a text token or a directive opener
     // starts at q, so the run stops before it. Its match is taken at the next run's start, which
@@ -1895,6 +1916,15 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`            templateStack.push(LX_DIR_OPEN[d][1] === 2 ? 1 : 14 | ((parenHeadStack.length + 1) << 4));`);
     emit(`            continue;`);
     emit(`          }`);
+    emit(`        }`);
+  }
+  if (el.typeParameters?.signature) {
+    // The text of `<Name>` opened from code: where the guess (or the parser's demand) reads a type-parameter
+    // list there, the element's frame goes and the text is code; its three tokens are the same in both.
+    emit(`        if (sub === 0 && tkK[tokN - 1] === K_PUNCT && tkEnd[tokN - 1] === pos + srcBase && tokN >= 3 && tkT[tokN - 1] === ${c.tOf!(el.tagClose)} && tkT[tokN - 3] === ${c.tOf!(el.tagOpen)} && tkK[tokN - 3] === K_PUNCT && tkK[tokN - 2] === ${c.kOf(c.tokens!.find((t) => t.identifier)!.name)}`);
+    emit(`          && (top === 0 || (templateStack[top - 1] & 3) !== 2)) {`);
+    emit(`          const o = tkOff[tokN - 3] - srcBase;`);
+    emit(`          if (lexForced !== null && lexForced.has(o) ? !lexForced.get(o) : lxSigGuess(pos)) { templateStack.pop(); continue; }`);
     emit(`        }`);
   }
   if (el.text !== undefined && el.tagStart === undefined && !c.textTokens.length && !D) {

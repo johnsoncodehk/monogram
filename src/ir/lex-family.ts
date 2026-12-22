@@ -22,7 +22,7 @@
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
 import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
-import { JS_WS } from '../grammar/grammar-analysis.ts';
+import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -942,7 +942,7 @@ export function templateLiterals(ir: Pick<ParserIR, 'tpl'>, lits: readonly strin
 // entered from code pushes 6 (an element frame in an open tag).
 export const EL_FRAME_FN = 'lexElFrame';
 export const EL_OPENS_FN = 'lexElOpens';
-export const EL_SIG_FN = 'lexElSig';
+export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw';
 export const EL_TAG_START_FN = 'lexElTagStart';
 export const EL_TEXT_STOP_FN = 'lexElTextStop';
@@ -1377,9 +1377,42 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ name: EL_RAW_FN, doc: 'The raw body after an open tag named s[a, b) that ended at p: (end, kid, look), kid 0 when it has none.', params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }, { name: 'p', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int', 'int'], body });
   }
   if (e.signature) {
-    // Whether a signature begins at p, where a type-parameter list ended: its bracket, after code trivia.
-    fns.push({ name: EL_SIG_FN, doc: 'Whether the bracket of a signature is next at p, after code trivia.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['bool'], body: [
-      { k: 'letCall', names: ['q', '_'], call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x('p'), I(0)] } } as Stmt, ret(hasAt('q', e.signature)),
+    // THE GUESS at the text s[p..] after a tag `<Name>` opened from code (interpreter lexer.ts lxSigGuess): 0 no
+    // parameter list can begin there; 1 one can, but it is taken for text; 2 it is taken for a signature, 3 the same with neither its closer nor a
+    // close tag in the rest of the text (no element can stand there). And how far that was read. It reads a bounded stretch, and a wrong guess costs a demand (trail.algo.ts), never a reading.
+    const sg = e.signature, L1 = litLen(sg.open), W1 = I(sg.open.charCodeAt(0)), W2 = I(sg.close.charCodeAt(0));
+    if (sg.open.length !== 1 || sg.close.length !== 1) throw new Error('portable: elements.typeParameters.signature: brackets of one unit only');
+    const rd = b.readEnd({ kind: 'pattern', name: 'ElSure', pattern: sg.certain, skip: false }), rb = b.readEnd({ kind: 'pattern', name: 'ElBegin', pattern: sg.begin, skip: false });
+    fns.push(rd, rb);
+    const triv = (names: [string, string], at: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(at), x(look)] } });
+    const more = (r: Ex): Stmt => if_(gt(r, 're'), [set('re', r)]);
+    fns.push({ name: EL_GUESS_FN, doc: 'What the text from p, after a tag `<Name>` opened from code, is taken for: 0 text (no parameter list can begin\nthere), 1 text, 2 a signature, 3 one with neither its closer nor a\nclose tag up to the end of the text; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
+      triv(['q', 're'], 'p', I(0)),
+      more(add('q', L1)),
+      if_(not(hasAt('q', sg.open)), [retN(I(0), 're')]),
+      triv(['a', 'l2'], add('q', L1), 're'),
+      set('re', 'l2'),
+      let_('r0', call(rb.name, 'a')), more('r0'),
+      if_(lt(call(b.exact(sg.begin), 'a'), I(0)), [retN(I(0), 're')]),
+      let_('i', 'q'), let_('d', I(0)), let_('to', I(-1)), let_('end', add('q', I(SIGNATURE_LOOK))),
+      if_(gt('end', len('s')), [set('end', len('s'))]),
+      while_(and(lt('i', 'end'), lt('to', I(0))), [
+        let_('c', code('i')),
+        if_(hasAt('i', e.tagOpen + e.closeMarker), [retN(I(1), 're')]),
+        if_(eq('c', W1), [set('d', add('d', I(1)))]),
+        if_(eq('c', W2), [set('d', sub('d', I(1))), if_(eq('d', I(0)), [set('to', add('i', I(1)))])]),
+        set('i', add('i', I(1))),
+      ]),
+      more(add('i', I((e.tagOpen + e.closeMarker).length))),
+      if_(ge('to', I(0)), [
+        set('to', call(ws, 'to')),
+        more(add('to', I(1 + Math.max(...sg.then.map((t) => t.length))))),
+        if_(any(sg.then.map((t) => hasAt('to', t))), [retN(I(2), 're')]),
+        if_(and(lt('to', len('s')), not(any([...SIGNATURE_ENDS].map((ch) => eq(code('to'), I(ch.charCodeAt(0))))))), [retN(I(1), 're')]),
+      ]),
+      let_('r1', call(rd.name, 'a')), more('r1'),
+      if_(ge(call(b.exact(sg.certain), 'a'), I(0)), [if_(and(lt('to', I(0)), ge('i', len('s'))), [retN(I(3), 're')]), retN(I(2), 're')]),
+      retN(I(1), 're'),
     ] });
   }
   return fns;
