@@ -929,7 +929,7 @@ const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!:
 // The arm argument of a finish (`shared`: a group's candidate, whose winning suffix _lw says: longest).
 const armTs = (rule: string, key: string, shared = false): string => (ARMS ? `, ${ARMS.of(rule, key)}${shared ? ' + _lw' : ''}` : '');
 const finRTs = (rule: string, key: string, b: string, save: string, shared = false): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save}${armTs(rule, key, shared)})`);
-const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b}${armTs(rule, key)})`);
+const finPTs = (rule: string, key: string, b: string, leaf = false): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b}${leaf && ARMS && ARMS.leaf(rule, key) !== null ? `, ${ARMS.leaf(rule, key)} + t.kid` : armTs(rule, key)})`);   // leaf: a token arm, over the token t
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   // The entry rule's recording form of an entry group: the building form, its own repetition's body a site.
   if (entry) {
@@ -1235,7 +1235,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     dispatch: dispatchTsL('t'),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node (the
     // one slot at b), form, tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitTs(conds, `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${fm(i)}; _tail = false; return true; }`, NUD_FAIL_TS, true),
+    commitLeaf: (i, conds) => commitTs(conds, `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b', true)}; _form = ${fm(i)}; _tail = false; return true; }`, NUD_FAIL_TS, true),
     commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitTs(conds, `{ const s = pos, b = _n;${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${i}`, 'b', 's')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; }${undo ? ' back(s); _n = b;' : ''} }`, NUD_FAIL_TS),
     commitPrefix: (i, conds) => commitTs(conds, `{ const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined${preCapTs(r)}) {

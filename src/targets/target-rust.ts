@@ -20,7 +20,7 @@ import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUAN
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
-import { ARM_SHIFT, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
+import { ARM_SHIFT, leafWord, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, ST_LW, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
@@ -1989,6 +1989,8 @@ let SHAPE_RS: RsShape | null = null;
 let ARMS_RS: NodeArms | null = null;
 const A_RS = (on: string, off = ''): string => (ARMS_RS ? on : off);
 const LW_RS = (ir: ParserIR): boolean => ARMS_RS !== null && hasAltShares(ir);
+// ... a token arm's, over the token t.
+const leafAid = (rule: string, key: string, rid: number): number | string => { const w = SHAPE_RS ? null : leafWord(ARMS_RS, rule, key, rid); return w === null ? aid(rule, key, rid) : `${w} + ((t.kid as u32) << ${ARM_SHIFT})`; };
 const aid = (rule: string, key: string, rid: number, shared = false): number | string => {
   if (SHAPE_RS) return SHAPE_RS.plan.armId(rule, key);
   const w = nodeWord(ARMS_RS, rule, key, rid);
@@ -2581,7 +2583,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     beats: (i, end) => beatsRs(d, end, i),
     reachable: (o, c) => `(best_pos <= save + 1 || !self.${rsLib('closes_before')}(${o}, ${c}, best_pos))`,
     leafEnd: 'save + 1',
-    nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
+    nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(leafAid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
             ${slArm(i) ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)}; self.ctx = _c;
@@ -2613,7 +2615,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     dispatch: dispatchRsL('t', false),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`, nudFailRs, true),
+    commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(leafAid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`, nudFailRs, true),
     // A 'tail' cap leaves the flag as the trailing operand set it.
     commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.name, `nud${i}`, rid), memoCondRs(site, cond), undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`, false, slArm(i)), nudFailRs),
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {

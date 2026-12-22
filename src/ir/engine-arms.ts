@@ -5,7 +5,7 @@
 // decision through this one numbering. An rd rule's engine arm i is its alternative i; a Pratt rule
 // has one per NUD arm, led and postfix token, one for its binary operators and one for its postfix
 // ones. Several engine arms may name one grammar arm (the prefix form, printed once more per level cap).
-import type { ParserIR, RuleIR } from './parser-ir.ts';
+import { buildLexIdPlan, type ParserIR, type RuleIR } from './parser-ir.ts';
 
 /** One engine arm: the rule, the engine's key for it, the grammar arm (NO_ARM: none maps it). */
 export type EngineArm = { id: number; rule: string; key: string; arm: string };
@@ -35,8 +35,12 @@ export function engineArms(ir: Pick<ParserIR, 'rules'>): { arms: EngineArm[]; id
 }
 
 // ── The arm a node carries (emit option `checks`) ──
-// A node's arm is its engine arm's id + 1; 0 is no arm: a template's node, total parsing's repair
-// nodes, and the scope's entry wrapped over the tokens a repair left.
+// 0 is no arm: a template's node, total parsing's repair nodes, and the scope's entry wrapped over the
+// tokens a repair left. The others are engine arms, numbered from 1 with holes: the token arms of a
+// Pratt rule stand in a block of their own, each at its token's kind, so that such an arm is a constant
+// plus the kind of the token at hand (leaf). The token arms of a rule are printed as ONE body their
+// kinds share; a constant per arm would print it once per kind, which costs the Go parser more than
+// the arm itself (the NUD function grows past the size over which Go inlines nothing).
 //
 // The Go and Rust engines and the recovery family hand a node's rule over as an integer. With the
 // option that integer is the node's WORD, rule | arm << 16, in the same argument (no argument more at
@@ -49,14 +53,31 @@ export type NodeArms = {
   of(rule: string, key: string): number;
   /** The node word of the site `key` of `rule`, whose rule id is `rid`. */
   word(rule: string, key: string, rid: number): number;
-  /** Per arm (0: none): its rule and grammar arm. */
+  /** Per token arm of a Pratt rule (site `key`): what to add to the token's kind id for its arm; null: a constant (of). */
+  leaf(rule: string, key: string): number | null;
+  /** Per arm (0, and a number no arm has: rule ''): its rule and grammar arm. */
   names: { rule: string; arm: string }[];
 };
-export function nodeArms(ir: Pick<ParserIR, 'rules'>): NodeArms {
-  const { arms, idOf } = engineArms(ir);
-  if (arms.length >= 1 << 15) throw new Error(`checks: ${arms.length} engine arms do not fit a node's word (a signed 32-bit table cell: 15 bits)`);
-  const of = (rule: string, key: string): number => idOf(rule, key) + 1;
-  return { of, word: (rule, key, rid) => rid + of(rule, key) * 2 ** ARM_SHIFT, names: [{ rule: '', arm: NO_ARM }, ...arms.map(({ rule, arm }) => ({ rule, arm }))] };
+export function nodeArms(ir: ParserIR): NodeArms {
+  const { arms } = engineArms(ir), { kids } = buildLexIdPlan(ir);
+  const at = new Map<string, number>(), leafAt = new Map<string, number>();
+  let next = 1;
+  for (const r of ir.rules) {
+    if (r.kind !== 'pratt') continue;
+    const toks = r.nudOrder.flatMap((a, i) => (a.kind === 'tok' ? [{ key: `nud${i}`, kid: kids.indexOf(r.nudToks[a.index]!) }] : []));
+    // (a kind with two arms, or none of its own, tells no arm: such a rule's are constants)
+    if (toks.length < 2 || toks.some((t) => t.kid <= 0) || new Set(toks.map((t) => t.kid)).size < toks.length) continue;
+    for (const { key, kid } of toks) { at.set(`${r.name}|${key}`, next + kid); leafAt.set(`${r.name}|${key}`, next); }
+    next += kids.length;
+  }
+  for (const { rule, key } of arms) if (!at.has(`${rule}|${key}`)) at.set(`${rule}|${key}`, next++);
+  if (next > 1 << 15) throw new Error(`checks: ${next} arm numbers do not fit a node's word (a signed 32-bit table cell: 15 bits)`);
+  const names = Array.from({ length: next }, () => ({ rule: '', arm: NO_ARM }));
+  for (const { rule, key, arm } of arms) names[at.get(`${rule}|${key}`)!] = { rule, arm };
+  const of = (rule: string, key: string): number => { const a = at.get(`${rule}|${key}`); if (a === undefined) throw new Error(`no engine arm ${rule} ${key}`); return a; };
+  return { of, word: (rule, key, rid) => rid + of(rule, key) * 2 ** ARM_SHIFT, leaf: (rule, key) => leafAt.get(`${rule}|${key}`) ?? null, names };
 }
 /** The word of `rid`'s node at a site, or (no arms: the option off) the rule id alone. */
 export const nodeWord = (arms: NodeArms | null, rule: string, key: string, rid: number): number => (arms ? arms.word(rule, key, rid) : rid);
+/** At a token arm's site: the word less its token's kind (kind << ARM_SHIFT is to be added), or null where it is a constant (nodeWord). */
+export const leafWord = (arms: NodeArms | null, rule: string, key: string, rid: number): number | null => { const l = arms?.leaf(rule, key) ?? null; return l === null ? null : rid + l * 2 ** ARM_SHIFT; };

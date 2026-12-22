@@ -17,7 +17,7 @@ import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementT
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
-import { ARM_SHIFT, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
+import { ARM_SHIFT, leafWord, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, ST_LW, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
@@ -2134,6 +2134,8 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
     `${E.found}bestPos = p.pos;${markGo(d, i)} bf, bt, bc = ${form}, ${tail}, ${capped}; ${E.ckptMove}`;
   const lost = E.drop();
   const word = (key: string) => nodeWord(ARMS, r.name, key, rid);
+  // (a token arm's, over the token t)
+  const leafW = (key: string): number | string => { const w = leafWord(ARMS, r.name, key, rid); return w === null ? word(key) : `${w}+uint32(t.Kid)<<${ARM_SHIFT}`; };
   const fin = (key: string) => E.fin(word(key), 'sb', E.off('left'), E.tokStart('left'));
   const B = goPrattBase(r, ids, E.leftLeaf);
   const fail = () => `{ return p.${E.lib('nudNone')}() }`;
@@ -2159,7 +2161,7 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
     ...B,
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); ${E.leaf(E.kidTt, 't')}; p.pos++; n := ${E.fin(word(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; p.form = ${T.fm(i)}; p.tail = false; return ${E.ok('n')} }`, fail, true),
+    commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); ${E.leaf(E.kidTt, 't')}; p.pos++; n := ${E.fin(leafW(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; p.form = ${T.fm(i)}; p.tail = false; return ${E.ok('n')} }`, fail, true),
     commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(E.recv, cond, undo ? E.undo(false) : null, nullable, (sb, save) => E.fin(word(`nud${i}`), sb, `p.offAt(${save})`, save), (n) => ok(i, n, tail, capped), site, SLASH_ARM_GO(r, i)), fail),
     commitPrefix: (i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\t${sl ? 'lm := len(p.lg); ' : ''}save := p.pos; sb := len(p.scratch); ${E.ckpt}
@@ -2182,7 +2184,7 @@ ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn
     ...(ledDemand === null ? {} : { ledSwitch: (cases) => B.ledSwitch([...cases, { key: 0, idx: ledDemandIdx(r, ids), arms: [ledTest, 'row = 0'], leaves: false }]) }),
     steps: goSteps(ids, E.w, E.recv, E, ar, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
-    nudLeaf: (i) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(word(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
+    nudLeaf: (i) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(leafW(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {${SLASH_ARM_GO(r, i) ? ' lm := len(p.lg)' : ''}
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
