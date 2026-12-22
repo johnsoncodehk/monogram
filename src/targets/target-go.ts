@@ -16,6 +16,7 @@ import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementT
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
+import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
@@ -766,6 +767,65 @@ const lidCallGo = (lits: string[], text: string): string => (lits.length === 0 ?
 
 // Whether a skipped token's text holds a line terminator (LF, CR, U+2028, U+2029): byte searches,
 // no decode.
+// The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
+// the input needs (room.algo.ts).
+const goRoom = (): string => `${emitRoomFamily(goLoweringFor('', ''))}
+// grown is s, full, with room for at least need more elements: \`done\` of the input's \`total\` units are read (most: roomFor).
+//go:noinline
+func grown[T any](s []T, need, done, total, most int) []T {
+	g := make([]T, len(s), max(roomFor(len(s), done, total, most), len(s)+need))
+	copy(g, s)
+	return g
+}
+// nodeRoom makes room for one more node of need kids.
+//go:noinline
+func nodeRoom(nodes *[]Node, kids *[]int32, need, done, total int) {
+	if len(*nodes) == cap(*nodes) { *nodes = grown(*nodes, 1, done, total, 8) }
+	if need > cap(*kids)-len(*kids) { *kids = grown(*kids, need, done, total, 8) }
+}
+`;
+// lexInto over a lexFrom whose state is \`state\` (name, Go type or '' for a stack of lexStacks, start). A kept
+// buffer is lexed into in one call: it fits as a rule, and \`append\` grows it where it does not. A fresh one is
+// lexed in parts of its room (lexFrom's limit), each made by the density of the part before (grown). The
+// limit is lexFrom's own test: a test of the room inside its loop cost every token of every parse
+// (+2.5% of a parse), at the append itself the emit's inlining (+12%).
+const lexIntoGo = (state: [name: string, type: string, start: string][]): string => {
+  const own = state.filter(([, t]) => t !== ''), stacks = state.filter(([, t]) => t === '');
+  const v = ([n, t]: [string, string, string]): string => (t === '' ? `stk.${n}` : n);
+  return `func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
+// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
+// likewise the stacks in stk. A fresh buffer is lexed in parts of its room, each made by the
+// density of the part before.
+func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
+\tout := buf[:0]
+\tvar err *lexErr
+\tpos, nl, limit := 0, false, 0
+${[...new Set(own.map(([, t, x]) => `${t}${x ? ` = ${x}` : ''}`))].map((t) => `\tvar ${own.filter(([, u, x]) => `${u}${x ? ` = ${x}` : ''}` === t).map(([n]) => n).join(', ')} ${t}\n`).join('')}${stacks.map(([n]) => `\tstk.${n} = stk.${n}[:0]\n`).join('')}\tfor {
+\t\tif cap(buf) == 0 {
+\t\t\tif len(out) == cap(out) { out = grown(out, 1, pos, len(src), 2) }
+\t\t\tlimit = cap(out) - len(out)
+\t\t}
+\t\tpos, nl, ${state.map((x) => `${v(x)}, `).join('')}err = lexFrom(src, pos, nl, ${state.map((x) => `${v(x)}, `).join('')}&out, limit)
+\t\tif err != nil || pos >= len(src) { return out, err }
+\t}
+}`;
+};
+const RX_STATE_GO: [string, string, string][] = [['pl', 'uint16', ''], ['pk', 'uint16', ''], ['bl', 'uint16', ''], ['hp', 'bool', ''], ['hp2', 'bool', ''], ['parenHead', '', ''], ['lc', 'bool', ''], ['lb', 'bool', '']];
+// A node over the scratch entries from sb, in two parts. First its slot n and the place k of its kids,
+// with room for both made before anything else is live (a call later in the function costs a spill of
+// every value it crosses). Then the kids by an element loop (a node has about two; a call to copy them
+// cost more than they do) and the record field by field into its slot.
+const nodeSlotGo = (nodes: string, kids: string, count: string, at: string): string => `\tn, k := len(${nodes}), len(${kids})
+\tif n == cap(${nodes}) || ${count} > cap(${kids})-k { nodeRoom(&${nodes}, &${kids}, ${count}, ${at}) }
+`;
+const putNodeGo = (nodes: string, kids: string, tokStart: string, tokEnd: string): string => `\tto := ${kids}[:k+len(s)]
+\t${kids} = to
+\tto = to[k:]; to = to[:len(s)] // (its length is s's: no bounds test per kid)
+\tfor i := range to { to[i] = s[i] }
+\t${nodes} = ${nodes}[:n+1]
+\tnd := &${nodes}[n]
+\tnd.RuleId, nd.KidStart, nd.KidCount, nd.Offset, nd.End, nd.TokStart, nd.TokEnd = ruleId, uint32(k), uint32(len(s)), off, end, ${tokStart}, ${tokEnd}
+`;
 const GO_HAS_LINE_TERM = `// lexHasLineTerm is whether s holds a line terminator (LF, CR, U+2028, U+2029).
 func lexHasLineTerm(s string) bool {
 \treturn strings.IndexByte(s, '\\n') >= 0 || strings.IndexByte(s, '\\r') >= 0 || strings.Contains(s, "\\u2028") || strings.Contains(s, "\\u2029")
@@ -847,9 +907,9 @@ function goSlashParam(ir: ParserIR, text: string): string {
   if (!ir.slash) return text;
   const sk = hasSlashSkips(ir);
   const from = /(func lexFrom\([^)]*)acc \*\[\]Tok, limit int\)/;
-  const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([^\n]*= lexFrom\([^\n]*)&out, 0\)/;
+  const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([\s\S]*?= lexFrom\([^\n]*)&out, limit\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('go: a lexer with slash forms needs lexFrom and a lexInto that calls it (goSlashParam)');
-  return `${text.replace(from, `$1lg *[]int, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lg, ${sk ? '&stk.sl, ' : ''}&out, 0)`)}
+  return `${text.replace(from, `$1lg *[]int, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lg, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
 // rxLc: the slash at offset o in the log's form, else d (trail.algo.ts rxAt).
 func rxLc(lg *[]int, o int, d bool) bool { if lg == nil || len(*lg) == 0 { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
 }
@@ -869,7 +929,8 @@ const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
 // false), so every other call is the default module's: its strict entries lex as it does.
 function goTotalParam(text: string): string {
   const from = /(func lexFrom\([^)]*limit int)\) (\([^)]*\)) \{\n/;
-  const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?= lexFrom\([\s\S]*?, 0)\)/;
+  // (a total lex goes on after an error, its last one the result: in one call, not in parts)
+  const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?if cap\(buf\) == 0)( \{\n[\s\S]*?= lexFrom\([\s\S]*?, limit)\)/;
   // (a lexer whose loop is lexInto's own: lexInto takes the flag)
   const loopInto = /(func lexInto\(src string, buf \[\]Tok, [a-z_]+ \*lexStacks)\) (\(\[\]Tok, \*lexErr\)) \{\n/;
   if (!from.test(text)) {
@@ -877,7 +938,7 @@ function goTotalParam(text: string): string {
     return text.replace(loopInto, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n');
   }
   if (!into.test(text)) throw new Error('go: no lexInto to give `total`');
-  return text.replace(from, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n').replace(into, '$1, total ...bool) $2, total...)');
+  return text.replace(from, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n').replace(into, '$1, total ...bool) $2 && len(total) == 0$3, total...)');
 }
 
 function buildLexCandidates(
@@ -970,8 +1031,6 @@ ${sig ? `${p.goBoolArr('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   const rxParams = rx ? 'prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, ' : '';
   const rxRet = rx ? 'uint16, uint16, uint16, bool, bool, []bool, bool, bool, ' : '';
   const rxNames = rx ? 'prevLid, prevKid, bpLid, hasPrev, hasPrev2, parenHead, lastClose, lastBang, ' : '';
-  const rxInit = rx ? '0, 0, 0, false, false, stk.parenHead[:0], false, false, ' : '';
-  const rxBlank = rx ? '_, _, _, _, _, stk.parenHead, _, _, ' : '';
   // hot: whether the loop head has work (an element or raw frame on top of the frame stack${sig ? ', or a
   // signature undecided' : ''}), kept by every change of the stack's top${sig ? ' and of the speculation' : ''}; elEndAt: the token
   // count after the token that ended an element (that token is a value).
@@ -1178,15 +1237,7 @@ ${root ? `\t// the root frame, at the bottom of the stack: the file is its child
 ${loop}${p.tplEof}lexFail:
 ${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\tvar err *lexErr
-\t_, _, ${rxBlank}stk.templateStack, _, _, _, _${raw ? (root ? ', stk.tagAt' : ', _') : ''}${ia ? ', _' : ''}, err = lexFrom(src, 0, false, ${rxInit}stk.templateStack[:0], false, 0, 0, 0, ${raw ? (root ? 'stk.tagAt[:0], ' : 'nil, ') : ''}${ia ? '-1, ' : ''}&out, 0)
-\treturn out, err
-}`;
+${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ['su', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
 }
 
 function renderLexByteDispatchGo(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, heads: Map<number, string> = new Map()): string {
@@ -1493,7 +1544,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n' : ''].join('');
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
-${goLexErr()}`;
+${goRoom()}${goLexErr()}`;
   if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery, shared.relexTakes(ir));
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
@@ -1507,15 +1558,7 @@ ${loopBody}
 lexFail:
 \treturn pos, pendingNl, prevLid, prevKid, bpLid, hasPrev, hasPrev2, parenHead, lastClose, lastBang, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\tvar err *lexErr
-\t_, _, _, _, _, _, _, stk.parenHead, _, _, err = lexFrom(src, 0, false, 0, 0, 0, false, false, stk.parenHead[:0], false, false, &out, 0)
-\treturn out, err
-}`;
+${lexIntoGo(RX_STATE_GO)}`;
   }
   if (tplOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, templateStack []int, acc *[]Tok, limit int) (int, bool, []int, *lexErr) {
@@ -1528,15 +1571,7 @@ ${loopBody}
 ${tplEof(false)}lexFail:
 \treturn pos, pendingNl, templateStack, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\tvar err *lexErr
-\t_, _, stk.templateStack, err = lexFrom(src, 0, false, stk.templateStack[:0], &out, 0)
-\treturn out, err
-}`;
+${lexIntoGo([['templateStack', '', '']])}`;
   }
   if (rxTpl) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, templateStack []int, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, []int, *lexErr) {
@@ -1549,15 +1584,7 @@ ${loopBody}
 ${tplEof(false)}lexFail:
 \treturn pos, pendingNl, prevLid, prevKid, bpLid, hasPrev, hasPrev2, parenHead, lastClose, lastBang, templateStack, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\tvar err *lexErr
-\t_, _, _, _, _, _, _, stk.parenHead, _, _, stk.templateStack, err = lexFrom(src, 0, false, 0, 0, 0, false, false, stk.parenHead[:0], false, false, stk.templateStack[:0], &out, 0)
-\treturn out, err
-}`;
+${lexIntoGo([...RX_STATE_GO, ['templateStack', '', '']])}`;
   }
   if (rxOrTpl) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
@@ -1588,14 +1615,7 @@ ${loopBody}
 lexFail:
 \treturn pos, pendingNl, flowDepth, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\t_, _, _, err := lexFrom(src, 0, false, 0, &out, 0)
-\treturn out, err
-}`;
+${lexIntoGo([['fd', 'int', '']])}`;
   }
   return `${idTables}${lexStacks}${lexGoHelpers}${scans}func lexFrom(src string, pos int, pendingNl bool, acc *[]Tok, limit int) (int, bool, *lexErr) {
 \tn := len(src)
@@ -1607,14 +1627,7 @@ ${loopBody}
 lexFail:
 \treturn pos, pendingNl, err
 }
-func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
-// likewise the stacks in stk.
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\tout := buf[:0]
-\t_, _, err := lexFrom(src, 0, false, &out, 0)
-\treturn out, err
-}`;
+${lexIntoGo([])}`;
 }
 
 // The operator row of a Pratt rule (parser-ir prattOpRow) at the lid in \`lid\`: the index masked
@@ -2913,8 +2926,9 @@ func newDocCst(src string, b *CstBuilder${G(', g Goal')}) *Doc {
 	toks := d.tk
 	// A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
 	// relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
-${ir.slash ? '' : '\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }\n'}	// The arena grows as the parse fills it, as in ParseWith and in every target: a node or kid count
-	// estimated from the token count is neither a fit nor a bound (6183a29, PR #126).
+${ir.slash ? '' : '\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }\n'}	// The arena grows as the parse fills it, as in ParseWith and in every edit: a reservation before
+	// the parse, from the token count alone, is neither a fit nor a bound (6183a29, PR #126); the
+	// growth measures how many nodes a token of this text makes (grown).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
 ${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(src))\n' : ''}${ir.slash ? `	d.e.lxBad${hasSlashSkips(ir) ? ', d.e.slOk' : ''} = err != nil${hasSlashSkips(ir) ? ', true // (the opening lex records its slash tokens; an edit keeps no list: slLen makes one where asked)' : ''}
 ` : ''}	d.root = d.e.parse(src, toks)
@@ -3468,9 +3482,9 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
   // The span of a built-in builder's node (an arena of Nodes) from its first and last children,
   // read in place as SpanOf of each would read it; only an operator leaf at a '>' (leafEnd) needs a call.
   const gtLeaf = ids.gtComps.length ? `; if tt == ${ttIdOf(ar, '$operator')} && ${goLeadIs(ids, 't.Lid', true)} { end = leafEnd(toks, ti, tt) }` : '';
-  const kidsSpanGo = `\tif nn > sb {
-\t\tif first := s[sb]; first < 0 { ti, _ := decodeLeaf(first); off = toks[ti].Off } else { off = b.Nodes[first].Offset }
-\t\tif last := s[nn-1]; last < 0 { ${gtLeaf ? 'ti, tt' : 'ti, _'} := decodeLeaf(last); t := &toks[ti]; end = t.End${gtLeaf} } else { end = b.Nodes[last].End }
+  const kidsSpanGo = `\tif len(s) > 0 {
+\t\tif first := s[0]; first < 0 { ti, _ := decodeLeaf(first); off = toks[ti].Off } else { off = b.Nodes[first].Offset }
+\t\tif last := s[len(s)-1]; last < 0 { ${gtLeaf ? 'ti, tt' : 'ti, _'} := decodeLeaf(last); t := &toks[ti]; end = t.End${gtLeaf} } else { end = b.Nodes[last].End }
 \t}
 `;
   return `// ─── Builder API (additive; CST parse() / Doc above are unchanged) ───────────
@@ -3535,23 +3549,15 @@ func (b *CstBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32
 }
 // Finish is a byte-twin of native finish (always creates a node, present=true).
 func (b *CstBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
-\ts := *scratch
-\tnn := len(s)
-\tkidStart := len(b.Kids)
+${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', 'int(tokEnd), len(toks)')}\ts := (*scratch)[sb:]
 \toff, end := fallbackOff, fallbackOff
-${kidsSpanGo}\tb.Kids = append(b.Kids, s[sb:nn]...)
-\t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-\treturn int32(len(b.Nodes) - 1), off, true
+${kidsSpanGo}${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = (*scratch)[:sb]
+\treturn int32(n), off, true
 }
 
 func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
-\tnn := len(*scratch)
-\tkidStart := len(b.Kids)
-\tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
-\t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-\t*scratch = append(*scratch, int32(len(b.Nodes)-1))
+${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
+${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = append((*scratch)[:sb], int32(n))
 }
 func (b *CstBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
 \treturn cstKidOffEnd(b.Nodes, toks, h)
@@ -3612,23 +3618,19 @@ func dropsOf(b Builder) [256]bool {
 // Finish wraps the scratch entries [sb:] as one node, the spans read in place and Node's collapse inline, decided
 // before the spans are read.
 func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
-\ts := *scratch
-\tnn := len(s)
-\tswitch nn - sb {
+\ts := (*scratch)[sb:]
+\tswitch len(s) {
 \tcase 0:
 \t\t// The root keeps its node with no child: an accepted parse always has a root (ParseWith).
 \t\tif ruleId != ${entryRid} { return 0, fallbackOff, false }
 \tcase 1:
 \t\t// Collapsed to its one child: only the child's start is read (no end, no node).
-\t\t*scratch = s[:sb]
-\t\tif h := s[sb]; h < 0 { ti, _ := decodeLeaf(h); return h, toks[ti].Off, true } else { return h, b.Nodes[h].Offset, true }
+\t\t*scratch = (*scratch)[:sb]
+\t\tif h := s[0]; h < 0 { ti, _ := decodeLeaf(h); return h, toks[ti].Off, true } else { return h, b.Nodes[h].Offset, true }
 \t}
-\toff, end := fallbackOff, fallbackOff
-${kidsSpanGo}\tkidStart := len(b.Kids)
-\tb.Kids = append(b.Kids, s[sb:nn]...)
-\t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-\treturn int32(len(b.Nodes) - 1), off, true
+${nodeSlotGo('b.Nodes', 'b.Kids', 'len(s)', 'int(tokEnd), len(toks)')}\toff, end := fallbackOff, fallbackOff
+${kidsSpanGo}${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = (*scratch)[:sb]
+\treturn int32(n), off, true
 }
 func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
 \tnn := len(*scratch)
@@ -3636,11 +3638,8 @@ func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, to
 \tif count == 1 { return }
 \t// The root keeps its node with no child: an accepted parse always has a root (ParseWith).
 \tif count == 0 && ruleId != ${entryRid} { *scratch = (*scratch)[:sb]; return }
-\tkidStart := len(b.Kids)
-\tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
-\t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(count), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-\t*scratch = append(*scratch, int32(len(b.Nodes)-1))
+${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
+${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = append((*scratch)[:sb], int32(n))
 }
 func (b *SlimBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
 \tif h < 0 {
@@ -5009,12 +5008,11 @@ ${engineRuntime}
 // Wrap the scratch entries [sb:] as one node's children (flattened into kids); truncate scratch.
 // tokStart is the parse-consumption start (entry pos / leftmost operand), tokEnd is pos at finish.
 func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
-\tnn := len(p.scratch)
-\tkidStart := len(p.kids)
+${nodeSlotGo('p.nodes', 'p.kids', 'len(p.scratch)-sb', 'p.pos, len(p.toks)')}\ts := p.scratch[sb:]
 \toff, end := uint32(fallbackOff), uint32(fallbackOff)
-\tif nn > sb {
-\t\tfirst := p.scratch[sb]
-\t\tlast := p.scratch[nn-1]
+\tif len(s) > 0 {
+\t\tfirst := s[0]
+\t\tlast := s[len(s)-1]
 \t\tif first < 0 {
 \t\t\tti, _ := decodeLeaf(first)
 \t\t\toff = uint32(p.toks[ti].Off)
@@ -5028,10 +5026,8 @@ func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
 \t\t\tend = p.nodes[last].End
 \t\t}
 \t}
-\tp.kids = append(p.kids, p.scratch[sb:nn]...)
-\tp.scratch = p.scratch[:sb]
-\tp.nodes = append(p.nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: uint32(tokStart), TokEnd: uint32(p.pos)})
-\treturn int32(len(p.nodes) - 1)
+${putNodeGo('p.nodes', 'p.kids', 'uint32(tokStart)', 'uint32(p.pos)')}\tp.scratch = p.scratch[:sb]
+\treturn int32(n)
 }
 ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
 \ti := p.pos

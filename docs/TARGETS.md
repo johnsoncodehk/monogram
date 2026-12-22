@@ -427,6 +427,9 @@ Cost model:
 - A fresh builder per parse allocates content-sized buffers each time, and above the
   allocator's large-allocation threshold (glibc: mmap, up to 32 MB) those are faulted in
   again on every parse.
+  In Rust and Go a buffer over 1024 elements grows by what the rest of the input needs at the
+  density read so far (`src/ir/room.algo.ts`), tokens at most to twice their room and nodes to
+  eight times, so what a parse leaves allocated for them is within about a tenth of what they take.
 
 The CLI shape `test/portable-targets.ts` runs (stdin → CST JSON) is a *harness* wrapper,
 `target.emitRunner()`, written next to the library by the gate; it is not part of the parser.

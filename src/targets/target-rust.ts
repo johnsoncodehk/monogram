@@ -19,6 +19,7 @@ import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUAN
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
+import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
@@ -951,6 +952,24 @@ fn lex(src: &str) -> Vec<Tok> {
     match lex_all(src) { (toks, None) => toks, (_, Some(e)) => panic!("{}", lex_error(src, e).msg) }
 }
 `;
+// The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
+// the input needs (room.algo.ts).
+const roomRs = (): string => `${emitRoomFamily(rustLowering)}
+/// Room in v, full, for at least need more elements: done of the input's total units are read.
+#[cold]
+#[inline(never)]
+fn grow<T>(v: &mut Vec<T>, need: usize, done: usize, total: usize, most: isize) {
+    let n = v.len();
+    v.reserve_exact((room_for(n as isize, done as isize, total as isize, most) as usize - n).max(need));
+}
+/// x appended to v; done, total and most as in grow.
+${RS_INLINE}
+fn put<T>(v: &mut Vec<T>, x: T, done: usize, total: usize, most: isize) {
+    let n = v.len();
+    if n == v.capacity() { grow(v, 1, done, total, most); }
+    unsafe { v.as_mut_ptr().add(n).write(x); v.set_len(n + 1); }
+}
+`;
 const RS_LEX_FN = `fn lex_all<'a>(src: &'a str) -> (Vec<Tok>, Option<LexErr>) {
     let mut toks = Vec::new();
     let err = lex_into(src, &mut toks, &mut LexStacks::default());
@@ -964,7 +983,7 @@ const rsUnexpected = (at: string, recovery = false, stateful = false): string =>
   ? `        if total {
             ${at} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize });
             let w = src[pos..].chars().next().map_or(1, |ch| ch.len_utf8());
-            ${stateful ? 'st.emit(pos, pos + w, 0, 0);' : 'toks.push(mk_tok(pos, pos + w, pending_nl, 0, 0)); pending_nl = false;'} pos += w; continue;
+            ${stateful ? 'st.emit(pos, pos + w, 0, 0);' : 'put(toks, mk_tok(pos, pos + w, pending_nl, 0, 0), pos, n, 2); pending_nl = false;'} pos += w; continue;
         }
 ` : '') + `        ${rsFail(at, '0', 'pos as isize', 'pos as isize')}`;
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
@@ -977,7 +996,7 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
       ? `st.emit(pos, e, ${kid}, ${lid}); `
-      : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
+      : `put(toks, mk_tok(pos, e, pending_nl, ${kid}, ${lid}), pos, n, 2); pending_nl = false; `;
   const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); ${slashRecRs(ir, t.name)}${push}pos = e; continue; } }`;
   return `        ${scan}`;
 }
@@ -1052,7 +1071,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
       ? `st.emit(pos, e, ${kid}, ${lid}); `
-      : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
+      : `put(toks, mk_tok(pos, e, pending_nl, ${kid}, ${lid}), pos, n, 2); pending_nl = false; `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   // (Markup mode extends none: MarkupPlan takes an identifier only with an attribute-name token, which takes every unit beyond ASCII in a tag.)
@@ -1205,7 +1224,7 @@ ${root.voids ? `            if kid == ${kidOf(ids, root.tagName)} && (rf >> 2) &
 ` : ''}${rx ? `        if lid == _LID_LPAREN { let (has_prev2, bp_lid) = self.prev2(); let (_, prev_kid, prev_lid) = self.prev(); let is_member = has_prev2 && ${rsFlag('_MEM', 'bp_lid')}; self.paren_head.push(!is_member && prev_kid == _KID_IDENT && ${rsFlag('_PHK', 'prev_lid')}); }
         else if lid == _LID_RPAREN { self.last_close = self.paren_head.pop().unwrap_or(false); }
         if ${p.pavHot} { self.last_bang = self.prev_is_value(); }
-` : ''}        self.acc.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false;${rx ? ' self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;' : ''}
+` : ''}        put(self.acc, mk_tok(off, end, self.pending_nl, kid, lid), off, self.total, 2); self.pending_nl = false;${rx ? ' self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;' : ''}
     }
     /// The frame stack's top changed: whether the loop head has work (an element or raw frame on
     /// top${sig ? ', or a signature undecided' : ''}), and to which token count the previous token is a
@@ -1270,7 +1289,7 @@ impl Spec {
     }
 }
 ` : '';
-  const struct = `struct ElScan<'a> { ${root ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${specFields}}
+  const struct = `struct ElScan<'a> { ${root ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${specFields}}
 impl<'a> ElScan<'a> {
 ${methods}}
 ${spec}`;
@@ -1388,7 +1407,7 @@ ${p.uniIdentOrPanic}
     let n = b.len();
     let base = acc.len();
     // el_end_at: the token count after the token that ended an element (-1: none)
-    let mut st = ElScan { ${root ? 'src, ' : ''}acc, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${specInit}};
+    let mut st = ElScan { ${root ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${specInit}};
 ${root ? `    // the root frame, at the bottom of the stack: the file is its children
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();
@@ -1516,6 +1535,7 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Opti
 /// Appends the lexer's list r to toks as tokens (from its first token, or after the resumed one); its error.
 fn ind_toks(r: &[isize], toks: &mut Vec<Tok>, from: usize) -> Option<LexErr> {
     let n = r.len();
+    if toks.is_empty() { toks.reserve_exact((r[n - 1] as usize).saturating_sub(from)); }
     for i in from..r[n - 1] as usize {
         let kf = r[4 * i + 2];
         toks.push(Tok { off: r[4 * i] as u32, end: r[4 * i + 1] as u32, kid: (kf >> 3) as u16, lid: r[4 * i + 3] as u16, nl: kf & 1 != 0, fl: (kf & ${TOK_COMMENT | TOK_FLOW}) as u8 });
@@ -1549,7 +1569,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const identTok0 = ir.tokens.find((t) => t.name === ir.identToken);
   const identLid0 = identTok0 ? lidCall(shared.tokenLiterals(ir, identTok0, ids.lids.slice(1)), '&b[pos..e]') : 'lid_of(&b[pos..e])';
   const nonAsciiColdCall = `        let (e, k) = _lex_non_ascii(src, pos);
-        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `toks.push(mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0})); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${recovery ? `if total { let e = pos + src[pos..].chars().next().map_or(1, |ch| ch.len_utf8()); ${errAt} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); ${stateful ? 'st.emit(pos, e, 0, 0);' : 'toks.push(mk_tok(pos, e, pending_nl, 0, 0)); pending_nl = false;'} pos = e; continue; } ` : ''}${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
+        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `put(toks, mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0}), pos, n, 2); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${recovery ? `if total { let e = pos + src[pos..].chars().next().map_or(1, |ch| ch.len_utf8()); ${errAt} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); ${stateful ? 'st.emit(pos, e, 0, 0);' : 'put(toks, mk_tok(pos, e, pending_nl, 0, 0), pos, n, 2); pending_nl = false;'} pos = e; continue; } ` : ''}${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
         pos = e; continue;
 `;
   const nonAsciiWsCheck = nlRs ? '' : `        if c >= 0xC2 { if let Some((ch, w)) = _char_at(src, pos) { if _is_js_ws(ch) { if ch == '\\u{2028}' || ch == '\\u{2029}' { ${nlVar} = true; } pos += w; continue; } } }
@@ -1605,7 +1625,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `(pos + ${tlen(p)}) as isize`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${stateful ? `st.emit(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `toks.push(mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)})); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
+    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${stateful ? `st.emit(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
@@ -1635,7 +1655,7 @@ const _LID_INTERP_CLOSE: u16 = ${lidOf(ids, tpl.interpClose)};
   // Unicode ID_Start fallback (mirrors lexer uniIdentReY) before unmatched-byte panic.
   const uniIdentEmit = stateful
     ? `st.emit(pos, e, ${identKid}, ${identLid});`
-    : `toks.push(mk_tok(pos, e, pending_nl, ${identKid}, ${identLid})); pending_nl = false;`;
+    : `put(toks, mk_tok(pos, e, pending_nl, ${identKid}, ${identLid}), pos, n, 2); pending_nl = false;`;
   const uniIdentOrPanic = identName && !nonAsciiCold
     ? `        if c >= 0x80 { if let Some(e) = _scan_uni_ident(b, pos) { ${uniIdentEmit} pos = e; continue; } }
 ${rsUnexpected(errAt, recovery, stateful)}`
@@ -1698,7 +1718,7 @@ fn _tpl_esc(s: &str, at: isize) -> isize {
     if q < -1 { -2 - q } else { -1 }
 }
 ` : ''}` : '';
-  const fields = ['toks: Vec<Tok>', 'pending_nl: bool',
+  const fields = ['toks: Vec<Tok>', 'n: usize', 'pending_nl: bool',
     rx ? 'base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool' : '',
     tpl ? 'template_stack: Vec<i64>' : '',
     nlRs ? nlRs.fields : ''].filter(Boolean).join(', ');
@@ -1738,11 +1758,11 @@ ${inlAlways}    fn prev_is_value(&self) -> bool {
 impl LexState {
 ${prevIsValue}${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
 ${emitHooks}
-        self.toks.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false;${emitTail}
+        put(&mut self.toks, mk_tok(off, end, self.pending_nl, kid, lid), off, self.n, 2); self.pending_nl = false;${emitTail}
     }
 }
 ` : '';
-  const rxScanImpl = rxOnly ? `struct RxScan<'a> { acc: &'a mut Vec<Tok>, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool }
+  const rxScanImpl = rxOnly ? `struct RxScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool }
 impl<'a> RxScan<'a> {
 ${inlAlways}    /// The previous token: (present, kid, lid). The tokens are their own record: the last one this
     /// lex recorded, else the one before it began (prev0).
@@ -1767,19 +1787,19 @@ ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         if lid == _LID_LPAREN { let (has_prev2, bp_lid) = self.prev2(); let (_, prev_kid, prev_lid) = self.prev(); let is_member = has_prev2 && ${rsFlag('_MEM', 'bp_lid')}; self.paren_head.push(!is_member && prev_kid == _KID_IDENT && ${rsFlag('_PHK', 'prev_lid')}); }
         else if lid == _LID_RPAREN { self.last_close = self.paren_head.pop().unwrap_or(false); }
         if ${pavHot} { self.last_bang = self.prev_is_value(); }
-        self.acc.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false; self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;
+        put(self.acc, mk_tok(off, end, self.pending_nl, kid, lid), off, self.total, 2); self.pending_nl = false; self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;
     }
 }
 ` : '';
-  const tplScanImpl = tplOnly ? `struct TplScan<'a> { acc: &'a mut Vec<Tok>, pending_nl: bool, template_stack: Vec<i64> }
+  const tplScanImpl = tplOnly ? `struct TplScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, template_stack: Vec<i64> }
 impl<'a> TplScan<'a> {
 ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         if !self.template_stack.is_empty() { if lid == _LID_BRACE_OPEN { *self.template_stack.last_mut().unwrap() += 1; } else if lid == _LID_INTERP_CLOSE { *self.template_stack.last_mut().unwrap() -= 1; } }
-        self.acc.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false;
+        put(self.acc, mk_tok(off, end, self.pending_nl, kid, lid), off, self.total, 2); self.pending_nl = false;
     }
 }
 ` : '';
-  const rxTplScanImpl = rxTpl ? `struct RxTplScan<'a> { acc: &'a mut Vec<Tok>, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool, template_stack: Vec<i64> }
+  const rxTplScanImpl = rxTpl ? `struct RxTplScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool, template_stack: Vec<i64> }
 impl<'a> RxTplScan<'a> {
 ${inlAlways}    /// The previous token: (present, kid, lid). The tokens are their own record: the last one this
     /// lex recorded, else the one before it began (prev0).
@@ -1805,7 +1825,7 @@ ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         else if lid == _LID_RPAREN { self.last_close = self.paren_head.pop().unwrap_or(false); }
         if ${pavHot} { self.last_bang = self.prev_is_value(); }
         if !self.template_stack.is_empty() { if lid == _LID_BRACE_OPEN { *self.template_stack.last_mut().unwrap() += 1; } else if lid == _LID_INTERP_CLOSE { *self.template_stack.last_mut().unwrap() -= 1; } }
-        self.acc.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false; self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;
+        put(self.acc, mk_tok(off, end, self.pending_nl, kid, lid), off, self.total, 2); self.pending_nl = false; self.lid2 = self.lid1; self.kid1 = kid; self.lid1 = lid;
     }
 }
 ` : '';
@@ -1820,10 +1840,10 @@ ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
   const lexStacks = `/// The lexer's transient stacks (bracket heads, template depths), kept across lexes by a reused builder.
 #[derive(Default)]
 struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
-`;
+${roomRs()}`;
   const stkParam = stkFields.length ? 'stk' : '_stk';
   const takeStk = (f: string) => `{ let mut v = std::mem::take(&mut stk.${f}); v.clear(); v }`;
-  const initFields = ['toks: Vec::new()', 'pending_nl: false',
+  const initFields = ['toks: Vec::new()', 'n', 'pending_nl: false',
     rx ? `base: 0, prev0: (false, 0, 0), bp0: (false, 0), kid1: 0, lid1: 0, lid2: 0, paren_head: ${takeStk('paren_head')}, last_close: false, last_bang: false` : '',
     tpl ? `template_stack: ${takeStk('template_stack')}` : '',
     nlRs ? nlRs.init : ''].filter(Boolean).join(', ');
@@ -1848,7 +1868,7 @@ ${uniIdentOrPanic}`;
     let n = b.len();
     let base = acc.len();
     let mut err: Option<LexErr> = None;
-    let mut st = RxScan { acc, pending_nl, base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), kid1: prev_kid, lid1: prev_lid, lid2: bp_lid, paren_head, last_close, last_bang };
+    let mut st = RxScan { acc, total: if pos == 0 { n } else { 0 }, pending_nl, base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), kid1: prev_kid, lid1: prev_lid, lid2: bp_lid, paren_head, last_close, last_bang };
     while pos < n && (limit == 0 || st.acc.len() - base < limit) {
 ${rxLoopBody}
     }
@@ -1870,7 +1890,7 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, ${stkParam}: &mut LexStacks) 
     let n = b.len();
     let base = acc.len();
     let mut err: Option<LexErr> = None;
-    let mut st = TplScan { acc, pending_nl, template_stack };
+    let mut st = TplScan { acc, total: if pos == 0 { n } else { 0 }, pending_nl, template_stack };
     while pos < n && (limit == 0 || st.acc.len() - base < limit) {
 ${loopBody}
     }
@@ -1891,7 +1911,7 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, ${stkParam}: &mut LexStacks) 
     let n = b.len();
     let base = acc.len();
     let mut err: Option<LexErr> = None;
-    let mut st = RxTplScan { acc, pending_nl, base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), kid1: prev_kid, lid1: prev_lid, lid2: bp_lid, paren_head, last_close, last_bang, template_stack };
+    let mut st = RxTplScan { acc, total: if pos == 0 { n } else { 0 }, pending_nl, base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), kid1: prev_kid, lid1: prev_lid, lid2: bp_lid, paren_head, last_close, last_bang, template_stack };
     while pos < n && (limit == 0 || st.acc.len() - base < limit) {
 ${loopBody}
     }
@@ -1927,7 +1947,7 @@ ${tplEof}    *out = st.toks;${rx ? '\n    stk.paren_head = st.paren_head;' : ''}
   if (newlineOnly) {
     // (each push on its own: a total lex's identifier branch puts a second push on the line)
     const rustNlScan = (s: string) => s
-      .replace(/toks\.push\(mk_tok\(pos, ([^,]+), pending_nl, ([^,]+), (.+?)\)\); ?/g, 'st.push_tok(pos, $1, $2, $3); ')
+      .replace(/put\(toks, mk_tok\(pos, ([^,]+), pending_nl, ([^,]+), (.+?)\), pos, n, 2\); ?/g, 'st.push_tok(pos, $1, $2, $3); ')
       .replace(/pending_nl/g, 'st.pending_nl');
     const nlUniIdentOrPanic = identName
       ? rustNlScan(uniIdentOrPanic)
@@ -1935,11 +1955,11 @@ ${tplEof}    *out = st.toks;${rx ? '\n    stk.paren_head = st.paren_head;' : ''}
     const nlLoopBody = `        let c = b[pos] as u32;
 ${nlRs!.wsFrom}${rustNlScan(cascade)}
 ${nlUniIdentOrPanic}`;
-    return `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}${tplFn}struct NlScan<'a> { acc: &'a mut Vec<Tok>, pending_nl: bool, flow_depth: i64 }
+    return `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}${tplFn}struct NlScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, flow_depth: i64 }
 impl<'a> NlScan<'a> {
     fn push_tok(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
 ${nlRs!.hooksFrom.replace(/flow_depth/g, 'self.flow_depth')}
-        self.acc.push(mk_tok(off, end, self.pending_nl, kid, lid)); self.pending_nl = false;
+        put(self.acc, mk_tok(off, end, self.pending_nl, kid, lid), off, self.total, 2); self.pending_nl = false;
     }
 }
 ${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, flow_depth: i64, acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, i64, Option<LexErr>) {
@@ -1947,7 +1967,7 @@ ${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, 
     let n = b.len();
     let base = acc.len();
     let mut err: Option<LexErr> = None;
-    let mut st = NlScan { acc, pending_nl, flow_depth };
+    let mut st = NlScan { acc, total: if pos == 0 { n } else { 0 }, pending_nl, flow_depth };
     while pos < n && (limit == 0 || st.acc.len() - base < limit) {
 ${nlLoopBody}
     }
@@ -1966,7 +1986,7 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, ${stkParam}: &mut LexStacks) 
     let base = acc.len();
     let mut err: Option<LexErr> = None;
     while pos < n && (limit == 0 || acc.len() - base < limit) {
-${loopBody.replace(/pending_nl/g, 'pending_nl').replace(/toks\.push/g, 'acc.push')}
+${loopBody.replace(/pending_nl/g, 'pending_nl').replace(/put\(toks/g, 'put(acc')}
     }
     (pos, pending_nl, err)
 }
@@ -3356,9 +3376,9 @@ ${sitesRs() ? sitesRuntimeRs(ir, shared) : ''}/// A node's children appended to 
 /// printed at each finish, never a call (a generic \`extend\` is inlined or called at LLVM's choice,
 /// which made each finish site's cost depend on the size of the function holding it).
 ${RS_INLINE}
-fn copy_kids(kids: &mut Vec<i32>, s: &[i32]) {
-    kids.reserve(s.len());
+fn copy_kids(kids: &mut Vec<i32>, s: &[i32], done: usize, total: usize) {
     let n = kids.len();
+    if s.len() > kids.capacity() - n { grow(kids, s.len(), done, total, 8); }
     unsafe {
         let p = kids.as_mut_ptr().add(n);
         for i in 0..s.len() { p.add(i).write(*s.get_unchecked(i)); }
@@ -3468,18 +3488,18 @@ ${api ? `    ${RS_INLINE}
         } else {
             (fallback_off, fallback_off)
         };
-        copy_kids(&mut self.kids, &scratch[sb..nn]);
+        copy_kids(&mut self.kids, &scratch[sb..nn], tok_end as usize, toks.len());
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset, end, tok_start, tok_end, ext: 0 });
+        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset, end, tok_start, tok_end, ext: 0 }, tok_end as usize, toks.len(), 8);
         ((self.nodes.len() - 1) as i32, offset, true)
     }
     ${RS_INLINE}
     fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16, off: u32, end: u32, tok_start: u32, tok_end: u32) {
         let nn = scratch.len();
         let kid_start = self.kids.len();
-        copy_kids(&mut self.kids, &scratch[sb..nn]);
+        copy_kids(&mut self.kids, &scratch[sb..nn], 0, 0);
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset: off, end, tok_start, tok_end, ext: 0 });
+        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset: off, end, tok_start, tok_end, ext: 0 }, 0, 0, 8);
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
@@ -3583,9 +3603,9 @@ impl Builder for SlimBuilder {
         // The root keeps its node with no child: an accepted parse always has a root (parse_with).
         if count == 0 && rule_id != ${ruleIdOf(ar, ir.entry)} { scratch.truncate(sb); return; }
         let kid_start = self.kids.len();
-        copy_kids(&mut self.kids, &scratch[sb..nn]);
+        copy_kids(&mut self.kids, &scratch[sb..nn], 0, 0);
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: count as u32, offset: off, end, tok_start, tok_end, ext: 0 });
+        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: count as u32, offset: off, end, tok_start, tok_end, ext: 0 }, 0, 0, 8);
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
