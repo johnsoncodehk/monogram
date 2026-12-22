@@ -171,7 +171,7 @@
       "include": "#scope-storage-type-function-arrow"
     },
     {
-      "include": "#scope-constant-language-boolean-true-to-scope-support-variable"
+      "include": "#constant-words-to-scope-support-variable"
     },
     {
       "include": "#method-call-to-property-access"
@@ -2533,7 +2533,7 @@
           "include": "#scope-storage-type-function-arrow"
         },
         {
-          "include": "#scope-constant-language-boolean-true-to-scope-support-variable"
+          "include": "#constant-words-to-scope-support-variable"
         },
         {
           "include": "#method-call-to-property-access"
@@ -2715,7 +2715,7 @@
     "boolean-literal": {
       "patterns": [
         {
-          "match": "(\\b(true)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]true|[^\\s,\\{]\\strue))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]true|[^\\s\\w,\\{]\\strue)))|(\\b(false)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]false|[^\\s,\\{]\\sfalse))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]false|[^\\s\\w,\\{]\\sfalse)))",
+          "match": "(\\b(?=(?:true)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(true))(?!\\s*\\())|(\\b(?=(?:false)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(false))(?!\\s*\\())",
           "captures": {
             "1": {
               "name": "constant.language.boolean.true.js.jsx"
@@ -3010,34 +3010,34 @@
         }
       }
     },
-    "scope-constant-language-boolean-true-to-scope-support-variable": {
-      "match": "(\\b(true)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]true|[^\\s,\\{]\\strue))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]true|[^\\s\\w,\\{]\\strue)))|(\\b(false)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]false|[^\\s,\\{]\\sfalse))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]false|[^\\s\\w,\\{]\\sfalse)))|(\\b(null|undefined)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]null|[^\\s,\\{]\\snull|[^\\s,\\{]undefined|[^\\s,\\{]\\sundefined))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]null|[^\\s\\w,\\{]\\snull|[^\\s\\w,\\{]undefined|[^\\s\\w,\\{]\\sundefined)))|(\\b(NaN|Infinity)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]NaN|[^\\s,\\{]\\sNaN|[^\\s,\\{]Infinity|[^\\s,\\{]\\sInfinity))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]NaN|[^\\s\\w,\\{]\\sNaN|[^\\s\\w,\\{]Infinity|[^\\s\\w,\\{]\\sInfinity)))|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(arguments)\\b(?!\\s*[:(])(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]arguments|[^\\s\\w,\\{]\\sarguments)))|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))|(\\b(console|window|document|process|module|exports|global|globalThis)\\b)",
+    "constant-words-to-scope-support-variable": {
+      "match": "(?:\\b(?=(?:true|false|null|undefined|NaN|Infinity)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(true)|(false)|(null|undefined)|(NaN|Infinity))(?!\\s*\\())|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(?=(?:arguments)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(arguments))(?!\\s*[:(]))|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))|(\\b(console|window|document|process|module|exports|global|globalThis)\\b)",
       "captures": {
         "1": {
           "name": "constant.language.boolean.true.js.jsx"
         },
-        "3": {
+        "2": {
           "name": "constant.language.boolean.false.js.jsx"
         },
-        "5": {
+        "3": {
           "name": "constant.language.null.js.jsx"
         },
-        "7": {
+        "4": {
           "name": "constant.language.numeric.js.jsx"
         },
-        "9": {
+        "5": {
           "name": "variable.language.this.js.jsx"
         },
-        "11": {
+        "7": {
           "name": "variable.language.super.js.jsx"
         },
-        "13": {
+        "9": {
           "name": "variable.language.arguments.js.jsx"
         },
-        "15": {
+        "11": {
           "name": "support.class.js.jsx"
         },
-        "17": {
+        "13": {
           "name": "support.variable.js.jsx"
         }
       }

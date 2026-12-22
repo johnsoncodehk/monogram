@@ -252,7 +252,7 @@
       "include": "#scope-storage-type-function-arrow"
     },
     {
-      "include": "#scope-constant-language-boolean-true-to-scope-support-class"
+      "include": "#constant-words-to-scope-support-class"
     },
     {
       "include": "#method-call-to-property-access"
@@ -3374,7 +3374,7 @@
           "include": "#scope-storage-type-function-arrow"
         },
         {
-          "include": "#scope-constant-language-boolean-true-to-scope-support-class"
+          "include": "#constant-words-to-scope-support-class"
         },
         {
           "include": "#method-call-to-property-access"
@@ -3461,7 +3461,7 @@
           "include": "#type-parameters"
         },
         {
-          "match": "(\\b(true|false|null|undefined)\\b)|(\\b(readonly|abstract)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(NaN|Infinity)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]NaN|[^\\s,\\{]\\sNaN|[^\\s,\\{]Infinity|[^\\s,\\{]\\sInfinity))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]NaN|[^\\s\\w,\\{]\\sNaN|[^\\s\\w,\\{]Infinity|[^\\s\\w,\\{]\\sInfinity)))|(?:(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(?:(import)|(new))(?![$\\u200c\\u200d\\p{ID_Continue}$]))|(\\b(typeof|new|void|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(?:(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(?:(break|continue|do|for|while)|(case|default|switch)|(catch|finally|throw|try)|(const|var|let)|(debugger)|(else|if)|(export)|(extends|implements)|(in)|(return|await|yield)|(super)|(this)|(with)|(as)|(constructor))(?![$\\u200c\\u200d\\p{ID_Continue}$]))",
+          "match": "(\\b(true|false|null|undefined)\\b)|(\\b(readonly|abstract)\\b)|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(?=(?:NaN|Infinity)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(NaN|Infinity))(?!\\s*\\())|(?:(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(?:(import)|(new))(?![$\\u200c\\u200d\\p{ID_Continue}$]))|(\\b(typeof|new|void|instanceof|delete)\\b)|(\\b(keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(is)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(\\b(satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"`({\\[\\-]|\\s*$))|(?:(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))(?:(break|continue|do|for|while)|(case|default|switch)|(catch|finally|throw|try)|(const|var|let)|(debugger)|(else|if)|(export)|(extends|implements)|(in)|(return|await|yield)|(super)|(this)|(with)|(as)|(constructor))(?![$\\u200c\\u200d\\p{ID_Continue}$]))",
           "captures": {
             "1": {
               "name": "support.type.builtin.ts"
@@ -3887,7 +3887,7 @@
     "boolean-literal": {
       "patterns": [
         {
-          "match": "(\\b(true)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]true|[^\\s,\\{]\\strue))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]true|[^\\s\\w,\\{]\\strue)))|(\\b(false)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]false|[^\\s,\\{]\\sfalse))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]false|[^\\s\\w,\\{]\\sfalse)))",
+          "match": "(\\b(?=(?:true)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(true))(?!\\s*\\())|(\\b(?=(?:false)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(false))(?!\\s*\\())",
           "captures": {
             "1": {
               "name": "constant.language.boolean.true.ts"
@@ -4347,40 +4347,40 @@
         }
       }
     },
-    "scope-constant-language-boolean-true-to-scope-support-class": {
-      "match": "(\\b(true)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]true|[^\\s,\\{]\\strue))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]true|[^\\s\\w,\\{]\\strue)))|(\\b(false)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]false|[^\\s,\\{]\\sfalse))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]false|[^\\s\\w,\\{]\\sfalse)))|(\\b(null|undefined)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]null|[^\\s,\\{]\\snull|[^\\s,\\{]undefined|[^\\s,\\{]\\sundefined))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]null|[^\\s\\w,\\{]\\snull|[^\\s\\w,\\{]undefined|[^\\s\\w,\\{]\\sundefined)))|(\\b(NaN|Infinity)\\b(?!\\s*\\()(?:(?!:\\s*\\S)|(?<=[^\\s,\\{]NaN|[^\\s,\\{]\\sNaN|[^\\s,\\{]Infinity|[^\\s,\\{]\\sInfinity))(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]NaN|[^\\s\\w,\\{]\\sNaN|[^\\s\\w,\\{]Infinity|[^\\s\\w,\\{]\\sInfinity)))|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|console|window|document|process|exports|globalThis)\\b)|(\\b(require)\\b)|(\\b(arguments)\\b(?!\\s*[:(])(?:(?!\\s*=(?![=>]))|(?<=[^\\s\\w,\\{]arguments|[^\\s\\w,\\{]\\sarguments)))|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
+    "constant-words-to-scope-support-class": {
+      "match": "(?:\\b(?=(?:true|false|null|undefined|NaN|Infinity)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?:(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))|(?!\\w++(?::\\s*\\S|\\s*=(?![=>]))))(?:(true)|(false)|(null|undefined)|(NaN|Infinity))(?!\\s*\\())|(\\b(void|string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|console|window|document|process|exports|globalThis)\\b)|(\\b(require)\\b)|(\\b(?=(?:arguments)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(arguments))(?!\\s*[:(]))|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
       "captures": {
         "1": {
           "name": "constant.language.boolean.true.ts"
         },
-        "3": {
+        "2": {
           "name": "constant.language.boolean.false.ts"
         },
-        "5": {
+        "3": {
           "name": "constant.language.null.ts"
         },
-        "7": {
+        "4": {
           "name": "constant.language.numeric.ts"
         },
-        "9": {
+        "5": {
           "name": "support.type.primitive.ts"
         },
-        "11": {
+        "7": {
           "name": "variable.language.this.ts"
         },
-        "13": {
+        "9": {
           "name": "variable.language.super.ts"
         },
-        "15": {
+        "11": {
           "name": "support.variable.ts"
         },
-        "17": {
+        "13": {
           "name": "support.function.ts"
         },
-        "19": {
+        "15": {
           "name": "variable.language.arguments.ts"
         },
-        "21": {
+        "17": {
           "name": "support.class.ts"
         }
       }

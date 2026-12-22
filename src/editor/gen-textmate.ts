@@ -3151,19 +3151,24 @@ function finishedRules(of: Grammar): TmGrammar {
     size: words ? 2 : 1,
   });
   // A constant's word (`undefined`, `NaN`), or a name the rules do not know (`arguments`), is a member's name
-  // like any other where one is declared: `NaN() {}`, `{ NaN: 1 }`, and the field `NaN = 1`. Asked after the
-  // word is read, so that no other word pays for it.
+  // like any other where one is declared: `NaN() {}`, `{ NaN: 1 }`, and the field `NaN = 1`.
   // - Before a `(` always: none of them is called.
   // - A key's `:` touches it, and a value stands behind it on the line; what stands before a key is a list's
   //   separator or bracket, or the line's indentation (`a ? NaN: 1`, `case NaN: f()` have more).
   // - A field's `=` is told by what stands before too; there a modifier may (`static NaN = 1`).
-  const constantAbstain = (scope: string, words: string[]): string => {
-    const keys = facts.clauseKeys, builtin = words.every(w => facts.builtinNames.has(w));
-    if (!keys || !(builtin || scope.startsWith('constant.language'))) return '';
-    const behind = (before: string[]) => before.flatMap(b => words.flatMap(w => [`${b}${escapeRegex(w)}`, `${b}\\s${escapeRegex(w)}`])).join('|');
-    const list = keys.inList.filter(b => !b.endsWith('\\s')).join('');
-    const field = `(?:(?!\\s*=(?![=>]))|(?<=${behind([`[^\\s\\w${list}]`])}))`;
-    return builtin ? `(?!\\s*[${keys.colon}(])${field}` : `(?!\\s*\\()(?:(?!${keys.colon}\\s*\\S)|(?<=${behind([`[^\\s${list}]`])}))${field}`;
+  // Once a rule of its own reads every key of an object literal ahead of this one, the key's part can go.
+  // The words are looked for first, so that no other word pays for the rest, and that stands once for all of
+  // them. `\s` and `\w` stand in no class: there each writes out its Unicode ranges, which made this one
+  // question a fifth of what the JavaScript grammar costs to compile.
+  const constantAbstains = (scope: string, words: string[]): boolean =>
+    !!facts.clauseKeys && words.every(w => /^\w+$/.test(w)) && (scope.startsWith('constant.language') || words.every(w => facts.builtinNames.has(w)));
+  const constantMatch = (groups: string[][]): string => {
+    const keys = facts.clauseKeys!, builtin = groups.flat().every(w => facts.builtinNames.has(w)), words = groups.map(g => g.join('|'));
+    const list = `[${keys.inList.filter(b => !b.endsWith('\\s')).join('')}]`;
+    const inNoList = `(?<=\\S|\\S\\s)(?<!${list}|${list}\\s)`, noModifier = '(?<!\\w\\s)', assigned = '\\s*=(?![=>])';
+    const free = builtin ? `(?:${inNoList}${noModifier}|(?!\\w++${assigned}))`
+      : `(?:${inNoList}(?:${noModifier}|(?!\\w++${assigned}))|(?!\\w++(?:${keys.colon}\\s*\\S|${assigned})))`;
+    return `\\b(?=(?:${words.join('|')})\\b)${free}(?:${words.map(w => `(${w})`).join('|')})(?!\\s*${builtin ? `[${keys.colon}(]` : '\\('})`;
   };
   // the name of a class's member, private ones included (`#a`)
   const memberName = `${facts.privateFields ? '#?' : ''}${identPattern}`;
@@ -6630,6 +6635,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // the SAME patterns: each contextual operator's, and the flat group that holds an operator of a
     // type (`typeof x`).
     const operatorExprIncludeKeys: string[] = [];
+    const constants: { scope: string; words: string[] }[] = [];   // the constants that may be a member's name: one rule
     const typeOperatorGroup = (kws: string[]) => kws.some(k => facts.typeBody?.valueAfter.includes(k));
     for (const [scope, kws] of keywordGroups) {
       // `*.const` is a binding MARKER subtype (drives the const-binding rule), not a
@@ -6724,7 +6730,8 @@ function finishedRules(of: Grammar): TmGrammar {
         const isBuiltinClass = scope === 'support.class' || scope.startsWith('support.class.');
         const valueAbstain = isBuiltinClass && valuePosOpeners.length > 0
           ? `(?!\\s*(?:${valuePosOpeners.join('|')}))`
-          : constantAbstain(scope, kws);
+          : '';
+        const flatMatch = (words: string[]) => (!valueAbstain && constantAbstains(scope, kws) ? constantMatch([words]) : `${keywordAlternation(words)}${valueAbstain}`);
         // Literals the lexer gives another named token: one pattern per such token, ranked just
         // ahead of that token's pattern (see lexedByToken).
         const byToken = new Map<string, string[]>();
@@ -6736,15 +6743,22 @@ function finishedRules(of: Grammar): TmGrammar {
         }
         if (flat.length > 0) {
           repository[key] = {
-            match: `${keywordAlternation(flat)}${valueAbstain}`,
+            match: flatMatch(flat),
             name: `${scope}.${langName}`,
           };
-          topPatterns.push({ include: `#${key}` });
+          if (scope.startsWith('constant.language') && constantAbstains(scope, kws)) {
+            if (!constants.length) topPatterns.push({ include: '#constant-words' });
+            constants.push({ scope, words: flat });
+            // (its own rule stays for a type, which reads a constant that is no literal type by it, see
+            // supportConstIncludes, and for the names other grammars include it by)
+            const inType = hasTypeAnnotations && flat.some(w => !facts.typeContextKeywords.has(w));
+            if (!inType && !Object.values(grammar.canonicalRepoNames ?? {}).flat().includes(key)) delete repository[key];
+          } else topPatterns.push({ include: `#${key}` });
           if (isOperatorExpr) operatorExprIncludeKeys.push(key);
         }
         for (const [tk, lits] of byToken) {
           const bkey = `${key}-${tk}`;
-          repository[bkey] = { match: `${keywordAlternation(lits)}${valueAbstain}`, name: `${scope}.${langName}` };
+          repository[bkey] = { match: flatMatch(lits), name: `${scope}.${langName}` };
           topPatterns.push({ include: `#${bkey}` });
           keywordBeforeToken.set(bkey, tk);
           if (isOperatorExpr) operatorExprIncludeKeys.push(bkey);
@@ -6799,6 +6813,11 @@ function finishedRules(of: Grammar): TmGrammar {
         if (contextualOps.has(kw)) operatorExprIncludeKeys.push(ckey);
       }
     }
+
+    if (constants.length) repository['constant-words'] = {
+      match: constantMatch(constants.map(c => c.words)),
+      captures: Object.fromEntries(constants.map((c, i) => [String(i + 1), { name: `${c.scope}.${langName}` }])),
+    };
 
     // Inject type-related support patterns into type annotation contexts so
     // primitives (`string`, `number`, `void`) keep their specific scope in types.
@@ -7261,7 +7280,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // it claims a `%`-led line the clean tokens left, beating the stray-scalar mis-scope it exists to fix.
     if (key === 'directive-malformed') return 6.5;
     if (scope.includes('storage.') || scope.includes('keyword.other')) return 6;
-    if (scope.includes('constant.language')) return 7;
+    if (scope.includes('constant.language') || key === 'constant-words') return 7;
     if (scope.includes('variable.language')) return 7.5;
     if (scope.includes('support.')) return 7.5;
     if (key === 'operator-overrides') return 8;
