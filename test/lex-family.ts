@@ -447,6 +447,28 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
         }
       }
     }
+    // The guess at a signature (EL_GUESS_FN): an insertion at or past the read it reports never changes it (a
+    // document re-lexes a token from the read bounds alone: a bound too small keeps a guess the text no longer gives).
+    if (e.signature) {
+      const { EL_GUESS_FN } = await import('../src/ir/lex-family.ts');
+      const fg = join(dir, `el${mod++}.ts`);
+      writeFileSync(fg, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${EL_GUESS_FN}, ${EL_GUESS_FN}_r1 };\n`);
+      const gm = await import(pathToFileURL(fg).href) as Record<string, unknown>;
+      const guess = (t: string): [number, number] => { const v = (gm[EL_GUESS_FN] as (s: string, p: number) => number)(t, 0); return [v, gm[`${EL_GUESS_FN}_r1`] as number]; };
+      const PARTS = ['(', ')', 'x', ':', '...', '=>', ' ', '</', '<', ';', '/*', '*/'], texts: string[] = [];
+      const grow = (t: string, d: number): void => { texts.push(t); if (d < 4) for (const q of PARTS) grow(t + q, d + 1); };
+      grow('(', 0); grow(' (x: ', 1); grow('/**/(', 2); grow('(x)', 1);
+      const seen = new Set<number>();
+      for (const t of texts) {
+        const [v, re] = guess(t);
+        decided++; seen.add(v);
+        for (let at = re; at <= t.length; at++) for (const tail of ['x', ' ', '(', ')', '/', ':', '=>', '</']) {
+          const u = t.slice(0, at) + tail + t.slice(at);
+          if (guess(u)[0] !== v) { fail(`${g.name}: ${EL_GUESS_FN}(${JSON.stringify(t)}) = ${v} read to ${re}, but ${JSON.stringify(u)} gives ${guess(u)[0]}`); break; }
+        }
+      }
+      if (seen.size !== 4) fail(`${g.name}: ${EL_GUESS_FN} gave only ${[...seen].join(', ')} of its 4 values on these texts`);
+    }
     if (!opens.length) continue;
     const tp = g.elements!.typeParameters!;
     const head = tp.head ? new RegExp(`(?:${tokenPatternToRegex(tp.head)})`, 'y') : null;

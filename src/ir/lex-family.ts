@@ -1386,7 +1386,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push(rd, rb);
     const triv = (names: [string, string], at: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(at), x(look)] } });
     const more = (r: Ex): Stmt => if_(gt(r, 're'), [set('re', r)]);
-    fns.push({ name: EL_GUESS_FN, doc: 'What the text from p, after a tag `<Name>` opened from code, is taken for: 0 text (no parameter list can begin\nthere), 1 text, 2 a signature, 3 one with neither its closer nor a\nclose tag up to the end of the text; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
+    fns.push({ name: EL_GUESS_FN, doc: 'What the text at p after a tag `<Name>` is taken for: 0 text (no parameter list can begin there), 1 text, 2 a\nsignature, 3 one that nothing in the rest of the text closes; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
       triv(['q', 're'], 'p', I(0)),
       more(add('q', L1)),
       if_(not(hasAt('q', sg.open)), [retN(I(0), 're')]),
@@ -1398,7 +1398,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       if_(gt('end', len('s')), [set('end', len('s'))]),
       while_(and(lt('i', 'end'), lt('to', I(0))), [
         let_('c', code('i')),
-        if_(hasAt('i', e.tagOpen + e.closeMarker), [retN(I(1), 're')]),
+        if_(hasAt('i', e.tagOpen + e.closeMarker), [more(add('i', I((e.tagOpen + e.closeMarker).length))), retN(I(1), 're')]),
         if_(eq('c', W1), [set('d', add('d', I(1)))]),
         if_(eq('c', W2), [set('d', sub('d', I(1))), if_(eq('d', I(0)), [set('to', add('i', I(1)))])]),
         set('i', add('i', I(1))),

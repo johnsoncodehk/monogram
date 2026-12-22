@@ -92,7 +92,8 @@ export function demand(rx: int): bool {
 }
 
 /* What the text at offset o, after a tag `<Name>`, is taken for (lex-family.ts EL_GUESS_FN): 0 no parameter
-   list can begin there; 3 a signature, and no close tag stands in the rest of the text. */
+   list can begin there; 3 a signature, and no close tag stands in the rest of the text. The tokens that begin
+   before the end of that read are examined (maxLook): the entries that rest on the answer end with them. */
 // @method @reads
 export declare function lgSig(o: int): int;
 
@@ -124,8 +125,7 @@ export function demandAt(o: int, form: int): void {
 
 /* After an element's start tag (Step 'retag'): true. Where the signature's bracket (literal `sig`) follows
    the tag `<Name>`, the lexer read a type-parameter list there (an element's text would be a text token):
-   an element is demanded at the tagOpen, except where no close tag follows to the end of the text, which
-   is then examined: no element can stand there, and in broken text such demands are many. */
+   an element is demanded at the tagOpen, except where no close tag follows to the end of the text: no element can stand there, and in broken text such demands are many. */
 // @inline @method
 export function retag(sig: lid, open: lid): bool {
   if (pos < toks.length && toks[pos].lid === sig) retagAt(open);
@@ -134,10 +134,7 @@ export function retag(sig: lid, open: lid): bool {
 // @rare @method
 export function retagAt(open: lid): void {
   if (pos < 3 || toks[pos - 3].lid !== open) return;
-  if (lgSig(toks[pos - 1].end) === 3) {
-    maxLook = toks.length + 1;
-    return;
-  }
+  if (lgSig(toks[pos - 1].end) === 3) return;
   demandAt(toks[pos - 3].off, 1);
 }
 

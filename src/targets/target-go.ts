@@ -1099,6 +1099,8 @@ ${enter}\t\t\t}
   if (tpl) { place(tpl.interpClose, p.tplCloseTest); place(tpl.open, p.tplOpenTest); }
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
   const inName = elementInnerName(el, ids, 'len(*acc)', (i, f) => `(*acc)[len(*acc)-${i}].${f[0]!.toUpperCase() + f.slice(1)}`);
+  // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
+  // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
 \t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
@@ -1108,9 +1110,7 @@ ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is p
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `\t\t\t\t// a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
 \t\t\t\tif fk < 0 { if lexHasLineTerm(src[pos:fe]) { pendingNl = true };${root ? ' templateStack[len(templateStack)-1] = ft;' : ''} pos = fe; continue }
-` : ''}${sig ? `\t\t\t\t// text after a tag's end: where a parameter list can begin in it, the parser may read it as code
-\t\t\t\t// (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
-\t\t\t\t// or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+` : ''}${sig ? `\t\t\t\t// text after \`<Name>\`: code where the guess or the parser's demand says so (REGIONS.md, typeParameters)
 \t\t\t\tif n3 := len(*acc) - 3; fk == ${kidOf(ids, el.text!)} && n3 >= 0 && (*acc)[n3+2].Lid == lidElClose {
 \t\t\t\t\tgv, gr := ${shared.elementFn('guess')}(src, pos)
 \t\t\t\t\tif gr > laEnd { laEnd = gr }
@@ -1738,7 +1738,7 @@ func (p *cursor) lgAt(k int) int { return p.lg[k] }
 func (p *cursor) lgSet(k, v int) { p.lg[k] = v${recovery ? '; p.gid++; p.lgi[k] = p.gid' : ''} }
 func (p *cursor) lgPush(v int) { if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
 func (p *cursor) lgCut(n int) { p.lg = p.lg[:n] }
-${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, _ := ${EL_GUESS_FN}(p.tx, o); return v }\n` : ''}func (p *cursor) relexWin(o int) (int, int) {
+${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, re := ${EL_GUESS_FN}(p.tx, o); k := p.pos; for k < len(p.toks) && int(p.toks[k].Off) < re { k++ }; if k >= p.maxLook { p.maxLook = k + 1 }; return v }\n` : ''}func (p *cursor) relexWin(o int) (int, int) {
 ${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tcut := p.cc >= 0; if cut { p.toks = p.cf }\n' : ''}\tu := p.toks
 \tstk := lexStacks{lg: p.lg}
 \tt, err := lexInto(p.tx, nil, &stk${recovery ? ', p.tot' : ''})
@@ -1758,7 +1758,7 @@ func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false
 func (p *cursor) lexEnd() bool { p.settle(0, 0);${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 // The other recorded tokens (sigRecGo; a text token a signature can begin in), where the list is made from the tokens.
-const sigToksGo = (ir: ParserIR, ids: LexIdPlan): string[] => { const e = ir.elements; return e?.signature ? [`t.Kid == ${kidOf(ids, e.text!)} && p.lgSig(int(t.Off)) > 0`, `t.Lid == ${lidOf(ids, e.signature.open)} && i > 2 && p.toks[i-1].Lid == ${lidOf(ids, e.tagClose)} && p.toks[i-2].Kid == ${kidOf(ids, ir.identToken!)} && p.toks[i-3].Lid == ${lidOf(ids, e.tagOpen)}`] : []; };
+const sigToksGo = (ir: ParserIR, ids: LexIdPlan): string[] => { const e = ir.elements; return e?.signature ? [`t.Kid == ${kidOf(ids, e.text!)} && func() bool { v, _ := ${EL_GUESS_FN}(p.tx, int(t.Off)); return v > 0 }()`, `t.Lid == ${lidOf(ids, e.signature.open)} && i > 2 && p.toks[i-1].Lid == ${lidOf(ids, e.tagClose)} && p.toks[i-2].Kid == ${kidOf(ids, ir.identToken!)} && p.toks[i-3].Lid == ${lidOf(ids, e.tagOpen)}`] : []; };
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;

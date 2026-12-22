@@ -1294,6 +1294,8 @@ ${enter}            }
   if (tpl) { if (p.closeByte !== null) place(tpl.interpClose, p.tplCloseTest); else pre += p.tplCloseTest; pre += p.tplOpenPreCheck; }
   const cascade = renderLexByteDispatchRust(p.lexCodes, p.lexFirsts, '        ', p.specialArms, p.nonAscii, null, heads);
   const inName = elementInnerName(el, ids, 'st.acc.len()', (i, f) => `st.acc[st.acc.len() - ${i}].${f}`);
+  // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
+  // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2 {
 ${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
 ` : ''}${inName !== null ? `            let in_name = ${inName};
@@ -1304,9 +1306,7 @@ ${dirs ? `                // a directive opener: its frame (or a code block's ho
                 if fe as usize == pos { st.template_stack.push(fp as i64);${raw ? ' if fp & 3 == 2 { st.tag_at.push(-1); }' : ''} st.refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `                // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
                 if fk < 0 { if _lx_has_line_term(&b[pos..fe as usize]) { st.pending_nl = true; }${root ? ' *st.template_stack.last_mut().unwrap() = ft as i64;' : ''} pos = fe as usize; continue; }
-` : ''}${sig ? `                // text after a tag's end: where a parameter list can begin in it, the parser may read it as code
-                // (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
-                // or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+` : ''}${sig ? `                // text after \`<Name>\`: code where the guess or the parser's demand says so (REGIONS.md, typeParameters)
                 if fk == ${kidOf(ids, el.text!)} && st.acc.len() > 2 && st.acc[st.acc.len() - 1].lid == _LID_EL_CLOSE {
                     let (gv, gr) = ${shared.elementFn('guess')}(src, pos as isize);
                     if gr > st.la_end { st.la_end = gr; }
@@ -2440,7 +2440,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
     fn lg_set(&mut self, k: isize, v: isize) { self.tr.lg[k as usize] = v;${recovery ? ' self.tr.gid += 1; self.tr.lgi[k as usize] = self.tr.gid;' : ''} }
     fn lg_push(&mut self, v: isize) { self.tr.any = true;${sitesRs() ? ' self.st.adopt = false;' : ''}${recovery ? ' self.tr.gid += 1; self.tr.lgi.truncate(self.tr.lg.len()); self.tr.lgi.push(self.tr.gid);' : ''} self.tr.lg.push(v); }
     fn lg_cut(&mut self, n: isize) { self.tr.lg.truncate(n as usize); }
-${ir.elements?.signature ? `    fn lg_sig(&self, o: isize) -> isize { ${snake(EL_GUESS_FN)}(self.src, o).0 }\n` : ''}    #[cold] #[inline(never)]
+${ir.elements?.signature ? `    fn lg_sig(&mut self, o: isize) -> isize { let (v, re) = ${snake(EL_GUESS_FN)}(self.src, o); let k = self.pos + self.toks[self.pos..].iter().take_while(|t| (t.off as isize) < re).count(); if k >= self.max_look { self.max_look = k + 1; } v }\n` : ''}    #[cold] #[inline(never)]
     fn relex_win(&mut self, _o: isize) -> (usize, usize) {
 ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)${tf ? ', self.en_off(self.tf)' : ''}); // (token indices: mapped by offset)
 ` : ''}${rb ? `        let c = self.tr.cc;

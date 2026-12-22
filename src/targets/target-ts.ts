@@ -386,6 +386,8 @@ ${enter}      }
   if (tpl) { place(tpl.interpClose, p.tplCloseTest); place(tpl.open, p.tplOpenTest); }
   const cascade = renderLexByteDispatchTS(p.lexCodes, p.lexFirsts, '    ', heads);
   const inName = elementInnerName(el, ids, 'toks.length', (i, f) => `toks[toks.length - ${i}].${f}`);
+  // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
+  // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   const frameStep = `    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 2) {
       const fr = templateStack[templateStack.length - 1];
       ${tsTake(['fe', 'fk', 'fl', 'ft', 'fp', 'fa', 'fla', ...(ia ? ['fia'] : [])], shared.elementFn('frame'), `src, pos, fr, tagAngle, ${elementReadsEq(el) ? 'toks.length > 0 && toks[toks.length - 1].lid === LID_EQ, ' : ''}${inName !== null ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', parenHead.length' : ''}`)}
@@ -395,9 +397,7 @@ ${dirs ? `        // a directive opener: its frame (or a code block's hole) is p
         if (fe === pos) { templateStack.push(fp);${raw ? ' if ((fp & 3) === 2) tagAt.push(-1);' : ''} refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `        // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
         if (fk < 0) { if (lexHasLineTerm(src, pos, fe)) pendingNl = true;${root ? ' templateStack[templateStack.length - 1] = ft;' : ''} pos = fe; continue; }
-` : ''}${sig ? `        // text after a tag's end: where a parameter list can begin in it, the parser may read it as code
-        // (recorded with the slash tokens), and after \`<Name>\` opened from code it is code where the guess
-        // or the parser's demand says so: the element's frame goes, its three tokens are the same in both
+` : ''}${sig ? `        // text after \`<Name>\`: code where the guess or the parser's demand says so (REGIONS.md, typeParameters)
         if (fk === ${kidOf(ids, el.text!)} && toks.length > 2 && toks[toks.length - 1].lid === LID_EL_CLOSE) {
           ${tsTake(['gv', 'gr'], shared.elementFn('guess'), 'src, pos')} const n3 = toks.length - 3;
           if (gr > laEnd) laEnd = gr;
@@ -2684,7 +2684,7 @@ function lgAt(k: number): number { return _lg[k]!; }
 function lgSet(k: number, v: number): void { _lg[k] = v;${recovery ? ' _lgi[k] = ++_gid;' : ''} }
 function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); }
 function lgCut(n: number): void { _lg.length = n; }${ir.elements?.signature ? `
-function lgSig(o: number): number { return ${guessFn}(_src, o); }` : ''}
+function lgSig(o: number): number { ${tsTake(['v', 're'], guessFn, '_src, o')} let k = pos; while (k < toks.length && toks[k]!.off < re) k++; if (k >= maxLook) maxLook = k + 1; return v; }` : ''}
 let relexWin_r1 = 0;
 function relexWin(o: number): number {${recovery ? `
   // (the failure registers are token indices: mapped by the offset they stood at)
