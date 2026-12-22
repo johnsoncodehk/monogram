@@ -1544,7 +1544,8 @@ function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
         if self.pos + 1 >= self.toks.len() { return true; }
         let (u, o) = (self.toks[self.pos + 1], self.toks[self.mk]);
         !((${isName}) && ${fn('trigger')}(self.src, o.off as isize, o.end as isize, u.off as isize, u.end as isize))`)
-    + f('same', `let (o, t) = (self.toks[self.mk], self.toks[self.pos - 1]); ${fn('same')}(self.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize)`)
+    + (m.back && rsNeed('mk_same') ? `    ${RS_INLINE}\n    fn mk_text(&self, i: usize, j: usize) -> bool { let (o, t, s) = (self.toks[i], self.toks[j], self.src.as_bytes()); s[o.off as usize..o.end as usize] == s[t.off as usize..t.end as usize] }\n${rsCursorFns((c) => c === 'mkNames', true)}` : '')
+    + f('same', m.back ? `self.${rsLib('mk_names')}(self.mk, ${lidOf(ids, m.back.open)}, ${kidOf(ids, m.back.close)})` : `let (o, t) = (self.toks[self.mk], self.toks[self.pos - 1]); ${fn('same')}(self.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize)`)
     + f('optional', `let o = self.toks[self.mk]; ${fn('optional')}(self.src, o.off as isize, o.end as isize)`);
 }
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
@@ -5137,7 +5138,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
 ${markCellsRs()}}
 `}/// The interpreter's state (recovery-family.ts ENGINE_FIELDS) over p, the plan's decoded table, the memo of
 /// interpreted rule entries (ri_memo), and the binary operator it last read.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<isize>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'opens: Vec<isize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: isize, scanned: isize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<isize>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container && !ir.container.back ? 'opens: Vec<isize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: isize, scanned: isize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -5203,8 +5204,8 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
         lid_of(self.p.head_leaf_text(&f).as_bytes()) as isize
     }
 ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }
-    fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
-` : ''}${hasRebind(ir) ? `    // The re-bind's capped operand, interpreted (rebind-family.ts).
+${ir.container.back ? '' : `    fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
+`}` : ''}${hasRebind(ir) ? `    // The re-bind's capped operand, interpreted (rebind-family.ts).
 ${ir.slash ? `    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let c = self.p.cap_open(i); let ok = self.ri_rb_step(led, 1, d); self.p.cap_close(c); ok }` : '    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.p.toks.split_off(i as usize); let ok = self.ri_rb_step(led, 1, d); self.p.toks.append(&mut tail); ok }'}
 ` : ''}}
 
@@ -5227,7 +5228,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     ${ir.slash ? 'lex_tr(p, &mut g.lex, src, false);   // (with slash forms the tokens before a lex error are parsed, as parse_with does)' : 'if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }'}
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
+    let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: Vec::new(), ${ir.container && !ir.container.back ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth)${ir.slash ? ' && rv.p.lex_end()' : ''} && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps as usize;
     if !ok { return (None, steps); }
@@ -5637,7 +5638,7 @@ ${ir.slash ? `    // (it demands slash forms as the strict run does, from the to
     p.capped = false; p.form = 0; p.tail = false; p.ctx = ${G(`p.gw & ${GOAL_CTX_RS}`, '0')};
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     mo.clear();
-    let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
+    let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container && !ir.container.back ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     rv.ri_total();
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }

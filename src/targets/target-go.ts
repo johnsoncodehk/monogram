@@ -1960,7 +1960,7 @@ function markupRuntimeGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
 \tif p.pos+1 >= len(p.toks) { return true }
 \tu, o := &p.toks[p.pos+1], &p.toks[p.mk]
 \treturn !((${isName}) && ${shared.markupFn('trigger')}(p.src, int(o.Off), int(o.End), int(u.Off), int(u.End)))`,
-    mkSame: `o, t := &p.toks[p.mk], &p.toks[p.pos-1]; return ${shared.markupFn('same')}(p.src, int(o.Off), int(o.End), int(t.Off), int(t.End))`,
+    mkSame: m.back ? `return p.mkNames(p.mk, ${lidOf(ids, m.back.open)}, ${kidOf(ids, m.back.close)})` : `o, t := &p.toks[p.mk], &p.toks[p.pos-1]; return ${shared.markupFn('same')}(p.src, int(o.Off), int(o.End), int(t.Off), int(t.End))`,
     mkOptional: `o := &p.toks[p.mk]; return ${shared.markupFn('optional')}(p.src, int(o.Off), int(o.End))`,
   })[op]!;
   let out = '';
@@ -1968,6 +1968,7 @@ function markupRuntimeGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
     if (!goNeed(`${op}@${recv}`)) continue;
     // A recognizer printed on the cursor alone (Forms.cursorOnly) has no text to read the names in.
     if (recv === 'cursor') throw new Error('goTarget: a markup container in a cursor-only recognizer (the cursor holds no text)');
+    if (op === 'mkSame' && m.back) out += `func (p *${recv}) mkText(i, j int) bool { o, t := &p.toks[i], &p.toks[j]; return p.src[o.Off:o.End] == p.src[t.Off:t.End] }\n${emitCursorFamily(goLoweringFor('p', recv), (f) => f === 'mkNames')}\n`;
     out += `func (p *${recv}) ${op}() bool {\n\t${body(op)}\n}\n`;
   }
   return out;
@@ -4217,7 +4218,7 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // memo of interpreted rule entries (riMemo), and the binary operator it last read.
 type ${RV} struct {
 	p *${PT}
-	marks, rm, mo, tabrt${ir.container ? ', opens' : ''} []int
+	marks, rm, mo, tabrt${ir.container && !ir.container.back ? ', opens' : ''} []int
 	finOff, opN, steps, scanned int
 	opEnd uint32
 }
@@ -4306,8 +4307,8 @@ ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 ${mkOpsOf(ir.container).map((o) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${MK_OPS.indexOf(o)}:\n\t\treturn rv.p.${goLibAs(`${f}@${PT}`, f)}()\n`; }).join('')}\t}
 \treturn false
 }
-func (rv *${RV}) enMkIs(a, b int) bool { o, t := &rv.p.toks[a], &rv.p.toks[b]; return ${shared.markupFn('same')}(rv.p.src, int(o.Off), int(o.End), int(t.Off), int(t.End)) }
-` : ''}${hasRebind(ir) ? `// The re-bind's capped operand, interpreted (rebind-family.ts).
+${ir.container.back ? '' : `func (rv *${RV}) enMkIs(a, b int) bool { o, t := &rv.p.toks[a], &rv.p.toks[b]; return ${shared.markupFn('same')}(rv.p.src, int(o.Off), int(o.End), int(t.Off), int(t.End)) }
+`}` : ''}${hasRebind(ir) ? `// The re-bind's capped operand, interpreted (rebind-family.ts).
 ${ir.slash ? `func (rv *${RV}) riRbCapped(led, i, d int) bool { full, c, r := rv.p.capOpen(i); ok := rv.riRbStep(led, 1, d); rv.p.capClose(full, c, r); return ok }` : `func (rv *${RV}) riRbCapped(led, i, d int) bool { full := rv.p.toks; rv.p.toks = full[:i]; ok := rv.riRbStep(led, 1, d); rv.p.toks = full; return ok }`}
 ` : ''}${E ? `
 // recoverE is a total document's recovering parse of p's tokens, in the arena of its strict run (the table

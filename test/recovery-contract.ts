@@ -8,6 +8,8 @@
 //   and, in a markup grammar (a container arm), for a whole missing end tag (`expected '</i>'`); a
 //   tag that does not parse is one `$error` in its element's place (inside an element the content
 //   rule's node over it, at the top level a bare `$error`), and so is an end tag naming no open element;
+//   an end tag's wrong name in an element region entered from code is one `$error` over the name, but
+//   says what stood there to be written (`expected '</a>'`), and P10 writes it in its place;
 //   P10 repair validity: each `$missing` replaced by its literal (or a sample token of its kind)
 //   between the tokens it stands between, each `$error` span blanked (its white space kept, so no
 //   token's line-break flag moves), the strict parser accepts the text.
@@ -92,11 +94,23 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   const covered = (t: Tok) => leaves.some((l) => l.offset <= t.off && t.end <= l.end);
   const lost = toks.filter((t) => !covered(t));
   if (lost.length) bad.push(`P4: token ${JSON.stringify(lost[0]!.text)} at ${lost[0]!.off} is no leaf — ${at(src)}`);
+  // The repair of an end tag's NAME (recovery-family.ts riEndName; an element region entered from code): it stands right
+  // after the token that opens the end tag, and its diagnostic spells the end tag (`expected '</a>'`): an `$error` over
+  // the wrong name, or a `$missing` for no name. What stands for it: the name, and the end tag's last character (its
+  // tagClose) where none is after it. Undefined: another repair.
+  const endName = (r: Node, msg: string): string | undefined => {
+    const open = leafBefore.get(r), lit = /^expected '([\s\S]*)'$/.exec(msg)?.[1];
+    const text = open && src.slice(open.offset, open.end);
+    // (that token is a mark such as `</`, no word: `in` before a missing `interface` is another repair)
+    if (!text || text.length < 2 || /[\w$]/.test(text) || !lit?.startsWith(text) || lit.length < text.length + 2) return undefined;
+    const rest = lit.slice(text.length), next = toks.find((t) => t.off >= r.end);
+    return next?.text === rest.slice(-1) ? rest.slice(0, -1) : rest;
+  };
   // P5
   if (reps.length !== errors.length) bad.push(`P5: ${reps.length} repair nodes, ${errors.length} diagnostics — ${at(src)}`);
   else reps.forEach((r, i) => {
     const [o, e, msg] = errors[i]!;
-    const want = r.rule === '$missing' ? 'expected ' : 'unexpected ';
+    const want = r.rule === '$missing' || endName(r, msg) !== undefined ? 'expected ' : 'unexpected ';
     if (o !== r.offset || e !== r.end || !msg.startsWith(want)) bad.push(`P5: ${r.rule} [${r.offset}, ${r.end}) has the diagnostic ${JSON.stringify(errors[i])} — ${at(src)}`);
   });
   // P10
@@ -116,6 +130,8 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   const nMiss = reps.filter((r) => r.rule === '$missing').length;
   for (let i = reps.length - 1; i >= 0; i--) {
     const r = reps[i]!;
+    const name = endName(r, errors[i]?.[2] ?? '');
+    if (name !== undefined) { text = `${text.slice(0, r.offset)} ${name} ${text.slice(r.end)}`; continue; }
     if (r.rule === '$error') { text = text.slice(0, r.offset) + text.slice(r.offset, r.end).replace(/\S/g, ' ') + text.slice(r.end); continue; }
     const msg = errors[i]?.[2] ?? '';
     const lit = /^expected '([\s\S]*)'$/.exec(msg);
