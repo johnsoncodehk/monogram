@@ -235,6 +235,9 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'this.pattern = 1;', 'pattern', 'entity.other.property', false],                      // no theme has a colour for it: plain text
   ['ts', '/** A named one. */', 'named', 'comment.block.documentation', true],
   ['ts', '/** A named one. */', 'named', 'comment.block.documentation meta.embedded.block.jsdoc', false],   // reset to plain text
+  ['js', '/** @param {number} [size=1] a size */', '1]', 'comment.block.documentation variable.other source.embedded', true],   // a default value is code
+  ['js', '/** @param {number} [size=1] a size */', 'a size', 'comment.block.documentation variable.other source.embedded', false],   // and the text after it is not
+  ['js', '/** @param {number} [size=1] a size */', '1]', 'string.quoted.double', false],       // and it stands in the comment
   ['ts', '/// <reference path="a.d.ts" />', '=', 'comment.line.triple-slash.directive meta.tag keyword.operator.assignment', true],
   ['ts', 'if (a) out.add(1);', 'out', 'variable.other.object', true],
   ['ts', 'if (a) out.add(1);', 'out', 'storage.modifier', false],                              // a name, not the modifier

@@ -117,6 +117,7 @@ export const REGIONS: Record<string, RegExp> = {
 };
 /** Regions whose inside is another language or a tag, drawn by its own rules: only being there counts. */
 export const EMBEDDED: Record<string, RegExp> = {
+  'comment.code': /^comment/,                                                   // the default value in `@param {T} [name=value]`: an expression
   'html.script': /^(source\.|text\.)/,
   'html.style': /^source\.css/,
   'attribute.script': /^(string|source\.js|punctuation\.definition\.string)/,
@@ -234,7 +235,9 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
       if (text.startsWith('//', p) || (p === 0 && text.startsWith('#!'))) { end = text.indexOf('\n', p); if (end < 0) end = to; parent = 'line'; }
       else if (text.startsWith('/*', p)) { end = text.indexOf('*/', p + 2) + 2; parent = text.startsWith('/**', p) ? 'doc' : 'block'; }
       if (!parent) { p++; continue; }
-      out.push({ start: p, end: Math.min(end, to), role: 'comment', parent });
+      end = Math.min(end, to);
+      for (const [a, e] of parent === 'doc' ? docDefaults(text, p, end) : []) { out.push({ start: p, end: a, role: 'comment', parent }, { start: a, end: e, role: 'comment.code', parent }); p = e; }
+      out.push({ start: p, end, role: 'comment', parent });
       p = end;
     }
   };
@@ -258,6 +261,21 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
     else add(t.start, t.end, t.cat === 'punct' ? punctuationRole(n, base) : base);
   }
   comments(prev, text.length);
+  return out;
+}
+/** The default values of a doc comment: `value` in `@param {T} [name=value]`, up to the `]` that closes it on its line. */
+function docDefaults(text: string, start: number, end: number): [start: number, end: number][] {
+  const out: [number, number][] = [], comment = text.slice(start, end);
+  for (const m of comment.matchAll(/@\w+[ \t]+(?:\{(?:[^{}\n]|\{[^{}\n]*\})*\}[ \t]*)?\[[ \t]*[\w$.[\]]+[ \t]*=[ \t]*(?=[^\s\]])/g)) {
+    const from = m.index + m[0].length;
+    for (let p = from, depth = 0, quote = ''; p < comment.length && comment[p] !== '\n'; p++) {
+      const c = comment[p]!;
+      if (quote) { if (c === quote) quote = ''; }
+      else if (/["'`]/.test(c)) quote = c;
+      else if (/[[({]/.test(c)) depth++;
+      else if (/[\])}]/.test(c) && depth-- === 0) { out.push([start + from, start + p]); break; }
+    }
+  }
   return out;
 }
 function withEntities(text: string, start: number, end: number, role: string, add: (start: number, end: number, role: string) => void): void {
