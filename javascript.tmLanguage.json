@@ -1216,44 +1216,64 @@
       "match": "0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\])"
     },
     "template": {
-      "name": "string.quoted.other.template.js",
-      "begin": "`",
+      "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.template.begin.js"
+        "1": {
+          "name": "string.quoted.other.template.js punctuation.definition.string.template.begin.js"
+        },
+        "2": {
+          "name": "string.quoted.other.template.js"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.string.template.end.js"
+          "name": "string.quoted.other.template.js punctuation.definition.string.template.end.js"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "constant.character.escape.js"
+          "name": "string.quoted.other.template.js constant.character.escape.js"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.definition.template-expression.begin.js"
+              "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.begin.js"
             }
           },
-          "end": "\\}",
+          "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.template-expression.end.js"
+            "1": {
+              "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.end.js"
+            },
+            "2": {
+              "name": "string.quoted.other.template.js"
             }
           },
-          "name": "meta.embedded.expression.js",
+          "contentName": "meta.embedded.expression.js",
           "patterns": [
             {
               "include": "#nested-brackets-curly"
             },
             {
               "include": "$self"
+            }
+          ]
+        },
+        {
+          "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
+          "name": "string.quoted.other.template.js"
+        },
+        {
+          "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
+          "end": "(?=`|\\$\\{)",
+          "name": "string.quoted.other.template.js",
+          "patterns": [
+            {
+              "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
+              "name": "constant.character.escape.js"
             }
           ]
         }

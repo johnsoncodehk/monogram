@@ -3372,6 +3372,7 @@ function finishedRules(of: Grammar): TmGrammar {
   }).filter((x): x is { include: string } => !!x);
 
   const literalLiteralKeys: string[] = [];
+  const templateKeys = new Set<string>();
   const literalTokenNames = new Set<string>();
   const rememberLiteralKey = (scope: string, repoKey: string, tokName?: string) => {
     if (scope.startsWith('string.') || scope.startsWith('constant.numeric')) {
@@ -3398,16 +3399,36 @@ function finishedRules(of: Grammar): TmGrammar {
         { match: tmplEscape, name: `constant.character.escape.${langName}` },
       ];
       if (tok.template) {
-        tmplPatterns.push({
-          begin: escapeRegex(tok.template.interpOpen),
-          beginCaptures: { '0': { name: `punctuation.definition.template-expression.begin.${langName}` } },
-          end: escapeRegex(tok.template.interpClose),
-          endCaptures: { '0': { name: `punctuation.definition.template-expression.end.${langName}` } },
-          name: `meta.embedded.expression.${langName}`,
-          patterns: [...nestedBracket(tok.template.interpClose), { include: '$self' }],
-        });
-      }
-      repository[key] = {
+        // A hole is code: it stands in no string, so the string's scope is on each piece of the text (the quotes, the
+        // escapes and the hole's own signs with it) and not on the region. (A theme that gives `string` a colour and
+        // `meta.embedded` none would draw the hole's signs as text.)
+        const { interpOpen, interpClose } = tok.template, text = `${scope}.${langName}`, code = `meta.embedded.expression.${langName}`;
+        const opener = escapeRegex(interpOpen), stops = [...new Set([tok.template.open[0], '\\', interpOpen[0]])].map(escapeForCharClass).join('');
+        const run = `(?:[^${stops}]++|(?!${opener})${escapeRegex(interpOpen[0])})++`, escape: TmPattern = { match: tmplEscape, name: `constant.character.escape.${langName}` };
+        repository[key] = {
+          // (the opening quote and the end of a hole take the text behind them along: a match of its own costs a scan)
+          begin: `(${tmplDelimChar})(${run})?+`,
+          beginCaptures: { '1': { name: `${text} punctuation.definition.string.template.begin.${langName}` }, '2': { name: text } },
+          end: tmplDelimChar,
+          endCaptures: { '0': { name: `${text} punctuation.definition.string.template.end.${langName}` } },
+          patterns: [
+            { match: tmplEscape, name: `${text} constant.character.escape.${langName}` },
+            {
+              begin: opener,
+              beginCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.begin.${langName}` } },
+              end: `(${escapeRegex(interpClose)})(${run})?+`,
+              endCaptures: { '1': { name: `${text} ${code} punctuation.definition.template-expression.end.${langName}` }, '2': { name: text } },
+              contentName: code,
+              patterns: [...nestedBracket(interpClose), { include: '$self' }],
+            },
+            // (a text that ends in its line behind an escape, or a `\\` that begins none; one that goes on below is a region, so that no
+            // line of it is asked for twice)
+            { match: `${run}(?=[${stops}])|\\\\`, name: text },
+            { begin: run, end: `(?=${tmplDelimChar}|${opener})`, name: text, patterns: [escape] },
+          ],
+        };
+        templateKeys.add(key);
+      } else repository[key] = {
         name: `${scope}.${langName}`,
         begin: tmplDelimChar,
         beginCaptures: { '0': { name: `punctuation.definition.string.template.begin.${langName}` } },
@@ -7493,7 +7514,7 @@ function finishedRules(of: Grammar): TmGrammar {
     if (key === 'object-key') return 0.98;
     // its name may be a string: read with the list after it, ahead of the string alone
     if (key === 'member-with-body') return 0.99;
-    if (scope.startsWith('string.')) return 1;
+    if (scope.startsWith('string.') || templateKeys.has(key)) return 1;
     if ((entry?.captures?.['2']?.name ?? scope).includes('entity.name.function.decorator')) return 1.5;   // its mark is its first capture
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     // A keyword word that is a name there beats every region a keyword opens (1.9, 2) and every

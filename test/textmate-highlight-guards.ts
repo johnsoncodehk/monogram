@@ -406,6 +406,8 @@ const cases: Case[] = [
     // A word of a type is a value where what stands before it takes one, and a type in one.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('words of types', 'support.type.primitive')(scope, ['f(symbol); a.b(any, c); d(e, object);', 'if (number) {}', 'return string;', 'a = !never && unknown;', 'let bigint = a;', 'for (const b in object) {}', 'c = d as string;', 'type A = number', '  | symbol', '  | (any);'],
       ['!0 symbol', '!0 any', '!0 object', '!1 number', '!2 string', '!3 never', '!3 unknown', '!4 bigint', '!5 object', '6 string', '7 number', '8 symbol', '9 any']) : []),
+    // A template's hole is code and stands in no string: the string's scope is on the text, its quotes and the hole's signs.
+    ...drawn('texts', 'string.quoted.other.template')(scope, ['a = `b $c \\q ${d.e(`f${g}h`)} i', 'j` + k;', 'l = `m${{ n: 1 }}`;'], ['0 `', '0 b $c ', '0 q ', '0 ${', '!0 d', '!0 .', '!0 e', '!0 (', '0 f', '!0 g', '0 h', '!0 )', '0  i', '1 j', '!1 k', '!2 {', '!2 n', '0 }']),
     // (and by its type: a variable's, a parameter's, a member's)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
       ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),

@@ -1136,38 +1136,43 @@
       ]
     },
     "template": {
-      "name": "string.quoted.other.template.ts",
-      "begin": "`",
+      "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.template.begin.ts"
+        "1": {
+          "name": "string.quoted.other.template.ts punctuation.definition.string.template.begin.ts"
+        },
+        "2": {
+          "name": "string.quoted.other.template.ts"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.string.template.end.ts"
+          "name": "string.quoted.other.template.ts punctuation.definition.string.template.end.ts"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "constant.character.escape.ts"
+          "name": "string.quoted.other.template.ts constant.character.escape.ts"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.definition.template-expression.begin.ts"
+              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.begin.ts"
             }
           },
-          "end": "\\}",
+          "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.template-expression.end.ts"
+            "1": {
+              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.end.ts"
+            },
+            "2": {
+              "name": "string.quoted.other.template.ts"
             }
           },
-          "name": "meta.embedded.expression.ts",
+          "contentName": "meta.embedded.expression.ts",
           "patterns": [
             {
               "include": "#nested-brackets-curly"
@@ -1176,6 +1181,13 @@
               "include": "$self"
             }
           ]
+        },
+        {
+          "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
+          "name": "string.quoted.other.template.ts"
+        },
+        {
+          "include": "#quoted-template-uxuc"
         }
       ]
     },
@@ -1296,43 +1308,55 @@
       }
     },
     "type-template": {
-      "name": "string.quoted.other.template.ts",
-      "begin": "`",
+      "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.template.begin.ts"
+        "1": {
+          "name": "string.quoted.other.template.ts punctuation.definition.string.template.begin.ts"
+        },
+        "2": {
+          "name": "string.quoted.other.template.ts"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.string.template.end.ts"
+          "name": "string.quoted.other.template.ts punctuation.definition.string.template.end.ts"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "constant.character.escape.ts"
+          "name": "string.quoted.other.template.ts constant.character.escape.ts"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "punctuation.definition.template-expression.begin.ts"
+              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.begin.ts"
             }
           },
-          "end": "\\}",
+          "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
-            "0": {
-              "name": "punctuation.definition.template-expression.end.ts"
+            "1": {
+              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.end.ts"
+            },
+            "2": {
+              "name": "string.quoted.other.template.ts"
             }
           },
-          "name": "meta.embedded.expression.ts",
+          "contentName": "meta.embedded.expression.ts",
           "patterns": [
             {
               "include": "#type"
             }
           ]
+        },
+        {
+          "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
+          "name": "string.quoted.other.template.ts"
+        },
+        {
+          "include": "#quoted-template-uxuc"
         }
       ]
     },
@@ -4553,6 +4577,17 @@
         },
         {
           "include": "#nested-brackets-square"
+        }
+      ]
+    },
+    "quoted-template-uxuc": {
+      "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
+      "end": "(?=`|\\$\\{)",
+      "name": "string.quoted.other.template.ts",
+      "patterns": [
+        {
+          "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
+          "name": "constant.character.escape.ts"
         }
       ]
     },
