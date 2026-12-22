@@ -157,7 +157,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar, def.trail === true);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rt.arms);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
@@ -198,6 +198,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     shared,
     emitParser: (grammar, opts = {}) => {
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
+      if (opts.checks && opts.shape) throw new Error('portable: a shape-building parser has no nodes to check (emit options `shape` and `checks` together)');
       return def.emitParser(grammar, shared, opts);
     },
   };

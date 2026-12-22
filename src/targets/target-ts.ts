@@ -10,7 +10,8 @@ import { emitTrailFamily } from '../ir/trail-family.ts';
 import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, slashDemands, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, FORM_SKIP, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, ST_LW, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { nodeArms, type NodeArms } from '../ir/engine-arms.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -873,6 +874,12 @@ const SUFFIX: Record<Mode, string> = { w: 'W', r: 'R', s: 'S' };
 // The shape being emitted (emit option `shape`, src/shape/shape-plan.ts), for the length of one
 // emitParser call; null: the CST builder, and every printed byte as without the option.
 let SHAPE: ShapePlan | null = null;
+// The arm of every finish site (emit option `checks`, src/ir/engine-arms.ts), for the length of one
+// emitParser call; null: nodes carry no arm, and every printed byte is as without the option.
+let ARMS: NodeArms | null = null;
+const A_TS = (s: string): string => (ARMS ? s : '');
+// Whether a group sharing a prefix says which suffix won (_lw): nodes carry arms and a rule has a group.
+const LW_TS = (ir: ParserIR): boolean => ARMS !== null && hasAltShares(ir);
 // Whether the library being printed has reuse sites (parser-ir.ts SitePlan). A shape build prints
 // none: a row holds a slot's span and handle, not its tag, arity and synthesized attributes, and
 // _iter inserts a slot under the ones above it.
@@ -925,8 +932,10 @@ const rsCheck = (rule: string, val: string, stop: string): string => {
 // step that takes it is an expression of the same function, and a `var` is the one declaration an
 // expression's function can get from a statement after it).
 const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!: number; _Q${k} = _q${k}; `).join('');
-const finRTs = (rule: string, key: string, b: string, save: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
-const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b})`);
+// The arm argument of a finish (`shared`: a group's candidate, whose winning suffix _lw says: longest).
+const armTs = (rule: string, key: string, shared = false): string => (ARMS ? `, ${ARMS.of(rule, key)}${shared ? ' + _lw' : ''}` : '');
+const finRTs = (rule: string, key: string, b: string, save: string, shared = false): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save}${armTs(rule, key, shared)})`);
+const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b}${armTs(rule, key)})`);
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   // The entry rule's recording form of an entry group: the building form, its own repetition's body a site.
   if (entry) {
@@ -1002,12 +1011,15 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? 'const _ft = peek(); ' : ''}${t}`).join(' ')}${total ? '' : ' return false;'}`,
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is dropped.
-    longest: (branches) => m === 'w'
+    longest: (branches) => {
+      // (with node arms, which suffix won: kept beside its end, and left in _lw for the group's finish)
+      const w0 = A_TS(', w = 0'), wj = (j: number) => A_TS(` w = ${j};`), w1 = A_TS(' _lw = w;');
+      return m === 'w'
       ? rec
       // Recording: the winner's rows move down over the rows of the suffix it beat, as its slots do (tested on the rows themselves).
-      ? `const p = pos, c = _n, ct = _tn; let e = -1; ${branches.map((b) => `{ const d = _n, tm = _tn; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } _rowsDown(ct, tm); e = pos; } else { _n = d; _tn = tm; } back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
-      : `const p = pos, c = _n; let e = -1; ${branches.map((b) => `{ const d = _n; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } e = pos; } else _n = d; back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
-      : `const p = pos; let e = -1; ${branches.map((b) => `if (${b} && pos > e) e = pos; back(p);`).join(' ')} if (e < 0) return false; pos = e; return true;`,
+      ? `const p = pos, c = _n, ct = _tn; let e = -1${w0}; ${branches.map((b, j) => `{ const d = _n, tm = _tn; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } _rowsDown(ct, tm); e = pos;${wj(j)} } else { _n = d; _tn = tm; } back(p); }`).join(' ')} if (e < 0) return false; pos = e;${w1} return true;`
+      : `const p = pos, c = _n; let e = -1${w0}; ${branches.map((b, j) => `{ const d = _n; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } e = pos;${wj(j)} } else _n = d; back(p); }`).join(' ')} if (e < 0) return false; pos = e;${w1} return true;`
+      : `const p = pos; let e = -1; ${branches.map((b) => `if (${b} && pos > e) e = pos; back(p);`).join(' ')} if (e < 0) return false; pos = e; return true;`; },
     predictive: (arms) => `const t = peek(); if (t === null) return false; ${arms.map((a) => `if (${firstCond(a.first, 't', ids)}) ${a.branch}`).join(' else ')} return false;`,
     // A shape's step: its slot tagged; a marked body's slots preceded by the iteration marker.
     // A call of an rd rule that reads inherited attributes sets each (restored after the call); a
@@ -1133,7 +1145,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the rows of the best it beat (candTs).
     openBest: (d) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(d)}${tf ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
-    cand: (d, i, cond, site) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`, site, SLASH_ARM(r, i)),
+    cand: (d, i, cond, site, shared) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save', shared)}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`, site, SLASH_ARM(r, i)),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
     closeBest: w ? `  pos = bestPos;${tf ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
@@ -1518,7 +1530,7 @@ ${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid
 // treeEq on validate: only when builder === cstBuilder (rust SUPPORTS_TREE_EQ analogue).
 export type Builder<H> = {
   leaf(tokenType: string, kid: number, lid: number, off: number, end: number): H | null;
-  node(rule: string, children: H[], off: number, end: number): H | H[] | null;
+  node(rule: string, children: H[], off: number, end: number${A_TS(', arm: number')}): H | H[] | null;
   /** Optional incremental shift. Missing → Doc.edit degenerates to fresh parseWith. */${SITES ? `
   // With reuse sites it moves h's subtree IN PLACE: every node handle the builder returned inside it
   // denotes the moved node afterwards; the handle it returns replaces h.` : ''}
@@ -1567,21 +1579,21 @@ function _count(c: number): number {
 }
 // The node over slots b.._n-1 replaces them as one slot at b: the builder's node, with the span
 // from the first child to the last and the first child's head.
-function _put(rule: string, b: number, off: number, end: number, tokStart: number, headOff: number, headEnd: number): void {
-  const r = _builder.node(rule, _kids(b), off, end);
+function _put(rule: string, b: number, off: number, end: number, tokStart: number, headOff: number, headEnd: number${A_TS(', arm: number')}): void {
+  const r = _builder.node(rule, _kids(b), off, end${A_TS(', arm')});
   _n = b;
   _slot(r, r === null ? 0 : Array.isArray(r) ? 2 : 1, off, end, tokStart, headOff, headEnd);
 }
 // An rd rule's node (and a template's), tried from token save: with no child, its span is empty at that token.
-function finR(rule: string, b: number, save: number): void {
-  if (_n > b) { const s = b * _SW; _put(rule, b, _sp[s]!, _sp[(_n - 1) * _SW + 1]!, save, _sp[s + 3]!, _sp[s + 4]!); return; }
+function finR(rule: string, b: number, save: number${A_TS(', arm = 0')}): void {
+  if (_n > b) { const s = b * _SW; _put(rule, b, _sp[s]!, _sp[(_n - 1) * _SW + 1]!, save, _sp[s + 3]!, _sp[s + 4]!${A_TS(', arm')}); return; }
   const off = save < toks.length ? toks[save]!.off : 0;
-  _put(rule, b, off, off, save, off, off);
+  _put(rule, b, off, off, save, off, off${A_TS(', arm')});
 }
 // A Pratt rule's node: it starts at its first child's token (with none, at offset 0 and the current token).
-function finP(rule: string, b: number): void {
-  if (_n > b) { const s = b * _SW; _put(rule, b, _sp[s]!, _sp[(_n - 1) * _SW + 1]!, _sp[s + 2]!, _sp[s + 3]!, _sp[s + 4]!); return; }
-  _put(rule, b, 0, 0, pos, 0, 0);
+function finP(rule: string, b: number${A_TS(', arm = 0')}): void {
+  if (_n > b) { const s = b * _SW; _put(rule, b, _sp[s]!, _sp[(_n - 1) * _SW + 1]!, _sp[s + 2]!, _sp[s + 3]!, _sp[s + 4]!${A_TS(', arm')}); return; }
+  _put(rule, b, 0, 0, pos, 0, 0${A_TS(', arm')});
 }
 // A longest-match candidate's node, just finished at slot c, becomes the list's best at slot b,
 // over the best it beat (if any: slot b, with c = b + 1).
@@ -1917,8 +1929,8 @@ export const cstBuilder: Builder<Cst> = {
   leaf(tokenType, _kid, _lid, off, end) {
     return { tokenType, offset: off, end };
   },
-  node(rule, children, off, end) {
-    return { rule, children, offset: off, end };
+  node(rule, children, off, end${A_TS(', arm')}) {
+    return { rule, children, offset: off, end${A_TS(', arm')} };
   },${SITES ? `
   shift(h, byteDelta, tokDelta) {
     shiftSubtree(h, byteDelta, tokDelta);
@@ -2555,7 +2567,7 @@ export const tsTarget = defineParserTarget({
   lowering: tsLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const plan0 = portableIR(grammar, FACTS), ir: ParserIR = opts.checks ? { ...plan0, arms: nodeArms(plan0) } : plan0;
     if (opts.shape) {
       if (opts.recovery) throw new Error('tsTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('tsTarget: the shape was defined on another grammar object than the one emitted');
@@ -2564,7 +2576,8 @@ export const tsTarget = defineParserTarget({
       try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
-    return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : ''));
+    ARMS = ir.arms ?? null;
+    try { return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '')); } finally { ARMS = null; }
   },
 });
 
@@ -2777,7 +2790,7 @@ export type Token = { kind: string; text: string; off: number; end: number; nl: 
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse
 // shifts them), so they are not part of it.
 export type Leaf = { tokenType: string; offset: number; end: number };
-export type Node = { rule: string; children: Cst[]; offset: number; end: number };
+${A_TS('// Node.arm: the arm of its rule the parser took (0: none), what the grammar\'s checks read it by.\n')}export type Node = { rule: string; children: Cst[]; offset: number; end: number${A_TS('; arm: number')} };
 export type Cst = Node | Leaf;
 
 ${tsLexErr(ir)}${recovery ? tsTotalParam(slashLexTs(ir, lexer(ir, ids, shared, true))) : slashLexTs(ir, lexer(ir, ids, shared, false))}
@@ -2793,7 +2806,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 let _capped = false;
-${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
+${A_TS(LW_TS(ir) ? 'let _lw = 0;   // which suffix of a group sharing a prefix won (parser-ir.ts AltShare)\n' : '')}${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
@@ -3014,7 +3027,7 @@ function enMoSet(i: number, v: number): void { _mo[i] = v; if (i >= _moN) _moN =
 function enMoLen(): number { return _moN; }
 function enMoCut(n: number): void { _moN = n; }
 function enTokN(): number { return toks.length; }
-${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
+${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off${A_TS(', 0')}); _rfinOff = off; }
 function enLookEnd(): number { return lookEnd(); }
 function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
 function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); }
@@ -3029,16 +3042,16 @@ function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
 function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _mkS = [];' : ''} }
-function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r]!, c, save); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
-function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r]!, sb); _rfinOff = _sp[sb * _SW]!; }
+function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r${A_TS(' & 65535')}]!, c, save${A_TS(', r >>> 16')}); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
+function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r${A_TS(' & 65535')}]!, sb${A_TS(', r >>> 16')}); _rfinOff = _sp[sb * _SW]!; }
 function enFinOff(): number { return _rfinOff; }
 function enOpLid(): number { _ropLid = _opLid(peek()!); return _ropLid; }
 function enLeafOpN(): void { opLeafW(peek()!, _ropLid); pos += _opN; }
 function enLeafOp(): void { leafSlotW('$operator', peek()!); pos++; }
 function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++; }
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
-function enSt(k: number): number { return ${ir.container ? `k === ${ST_MK} ? _mk : ` : ''}k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
-function enSetSt(k: number, v: number): void { ${ir.container ? `if (k === ${ST_MK}) _mk = v; else ` : ''}if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else _ctx = v; }
+function enSt(k: number): number { return ${ir.container ? `k === ${ST_MK} ? _mk : ` : ''}k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : ${LW_TS(ir) ? `k === ${ST_LW} ? _lw : ` : ''}k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
+function enSetSt(k: number, v: number): void { ${ir.container ? `if (k === ${ST_MK}) _mk = v; else ` : ''}if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; ${LW_TS(ir) ? `else if (k === ${ST_LW}) _lw = v; ` : ''}else _ctx = v; }
 ${ir.container ? `// the open containers of the interpreted frames (recovery-family.ts MARKUP_EXTERNS)
 let _mkS: number[] = [];
 function enMkPush(i: number): void { _mkS.push(i); }

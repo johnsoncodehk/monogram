@@ -20,8 +20,9 @@ import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUAN
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
+import { ARM_SHIFT, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, ST_LW, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
@@ -654,7 +655,7 @@ const memoCondRs = (site: number | null, cond: string) => (site === null ? cond 
 // sl: a candidate that may read a slash (SLASH_ARM_RS): its comparison settles it first (trail.algo.ts won), and where it
 // is not taken its demands are undone (ended), to its mark, the log's length at its start: the `sl!` macro
 // (macrosRs) around the frame's condition, so the frames have no hooked forms of their own.
-const candRs = (d: Dispatch, i: number, cond: string, rid: number, more: string, rec = false, sl = false) =>
+const candRs = (d: Dispatch, i: number, cond: string, rid: number | string, more: string, rec = false, sl = false) =>
   `{ cand!(${rsMacro(`cand${d.final.includes(i) ? '_last' : ''}${rec ? '_s' : ''}`)}self, sb, ck, ${rec ? 't0, tn, ' : ''}save, best, best_pos, ${rid}, ${sl ? `${rsMacro('sl')}!(self, best_pos, ${cond}${d.ranked.includes(i) ? `, ${beatsRs(d, 'self.pos', i)}` : ''})` : `${cond} && ${beatsRs(d, 'self.pos', i)}`}, {${more}}); }`;
 // Whether a candidate just ended beats the best (beatsRs), with the trail's settle where it may read a slash; the end
 // of one that failed.
@@ -718,7 +719,7 @@ const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', '
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
-const rsParserInit = (src: string, own: string | null = null, gw = '0'): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${SLASH_RS ? ` tr: ${own === 'self' ? 'self.tr.open()' : 'Trail::default()'},` : ''}${rsNeed('ctx') ? G(` ctx: ${gw} & ${GOAL_CTX_RS},`, ' ctx: 0,') : ''}${G(` gw: ${gw},`)}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string, own: string | null = null, gw = '0'): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${SLASH_RS ? ` tr: ${own === 'self' ? 'self.tr.open()' : 'Trail::default()'},` : ''}${rsNeed('ctx') ? G(` ctx: ${gw} & ${GOAL_CTX_RS},`, ' ctx: 0,') : ''}${G(` gw: ${gw},`)}${rsNeed('lw') ? ' lw: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // A node-valued call's result (Spanned v) appended to the child list: the one way a Pratt rule makes a node a
@@ -780,7 +781,7 @@ ${commits.join('\n')}
 };
 // A committed candidate's body in the building form: the \`commit!\` macro (as \`cand!\`: expanded in place);
 // \`set\`: the statements after its node is made (\`nud <tail> <capped>\`: a NUD arm's state, spelled by the macro).
-const commitBodyRs = (rid: number, cond: string, undo: boolean, nullable: boolean, set = '{}', rec = false, sl = false) => `commit!(self, ${rid}, ${!sl ? cond : `${rsMacro('sl_arm')}!(self, ${nullable ? `{ let q = self.pos; ${cond} && self.pos > q }` : cond})`}, ${rsMacro(nullable ? (rec ? 'undo_ne_s' : 'undo_ne') : undo ? (rec ? 'undo_s' : 'undo') : 'clean')}, ${set.startsWith('nud ') ? rsMacro('nud') + set.slice(3) : set});`;
+const commitBodyRs = (rid: number | string, cond: string, undo: boolean, nullable: boolean, set = '{}', rec = false, sl = false) => `commit!(self, ${rid}, ${!sl ? cond : `${rsMacro('sl_arm')}!(self, ${nullable ? `{ let q = self.pos; ${cond} && self.pos > q }` : cond})`}, ${rsMacro(nullable ? (rec ? 'undo_ne_s' : 'undo_ne') : undo ? (rec ? 'undo_s' : 'undo') : 'clean')}, ${set.startsWith('nud ') ? rsMacro('nud') + set.slice(3) : set});`;
 
 // '>'-led composite operators (LexIdPlan.gtComps): the lexer scans every '>' alone. gt_op reads the
 // operator at toks[i]: a lone '>' extends over each adjacent single-character punct token after it
@@ -1990,7 +1991,18 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, ${stkParam}: &mut LexStacks) 
 // shape, an accept site finishes ENGINE ARM `key` of the rule (its construct plan) in place of the
 // rule's node: the builder's \`node\` receives the arm id where the CST builder receives the rule id.
 let SHAPE_RS: RsShape | null = null;
-const aid = (rule: string, key: string, rid: number): number => (SHAPE_RS ? SHAPE_RS.plan.armId(rule, key) : rid);
+// The arm of every finish site (emit option `checks`, src/ir/engine-arms.ts), for the length of one emitParser
+// call; null: nodes carry no arm, and every printed byte is as without the option. With it a finish takes the
+// node's word (rule | arm << 16) where it takes the rule id. `shared`: a group's candidate, whose winning
+// suffix the engine's lw says (parser-ir.ts AltShare).
+let ARMS_RS: NodeArms | null = null;
+const A_RS = (on: string, off = ''): string => (ARMS_RS ? on : off);
+const LW_RS = (ir: ParserIR): boolean => ARMS_RS !== null && hasAltShares(ir);
+const aid = (rule: string, key: string, rid: number, shared = false): number | string => {
+  if (SHAPE_RS) return SHAPE_RS.plan.armId(rule, key);
+  const w = nodeWord(ARMS_RS, rule, key, rid);
+  return ARMS_RS && shared ? `${w} + (self.${rsLib('lw')} << ${ARM_SHIFT})` : w;
+};
 // An accept site's finish of node `id`. With a shape the arm is known here, so the site names it as
 // a const argument: the builder's finish_arm::<id> calls that arm's construct plan directly (no
 // dispatch on the arm at run time; rust-shape.ts).
@@ -2120,14 +2132,15 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     // best's children stay at c; a branch that beats it is moved down over them (the best's
     // drained), one that does not is reset to its mark.
     longest: (branches) => {
-      const win = 'won = true; e = p.pos;';
+      const arms = !r && ARMS_RS !== null;   // (which suffix won, left in lw for the group's finish)
+      const win = (j: number) => `won = true; e = p.pos;${arms ? ` w = ${j};` : ''}`;
       // Recording: the winner's rows move down over the rows of the suffix it beat, as its children
       // do (by rows, not by slots: the test is the table's own lengths).
       const rows = rec ? `p.st.${rsLib('rows_down')}(ct, tm); ` : '';
-      const tries = branches.map((b) => (r
-        ? `if ${b} && (!won || p.pos > e) { ${win} } p.back(p0);`
-        : `{ let m = p.${rsLib('mark')}();${rec ? ' let tm = p.st.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${rows}${win} } else { p.reset(m);${rec ? ' p.st.tn = tm;' : ''} } p.back(p0); }`));
-      return `let p0 = p.pos;${r ? '' : ` let c = p.scratch.len();${rec ? ' let ct = p.st.tn;' : ''}`} let mut won = false; let mut e = p0; ${tries.join(' ')} if won { p.pos = e; } won`;
+      const tries = branches.map((b, j) => (r
+        ? `if ${b} && (!won || p.pos > e) { ${win(j)} } p.back(p0);`
+        : `{ let m = p.${rsLib('mark')}();${rec ? ' let tm = p.st.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${rows}${win(j)} } else { p.reset(m);${rec ? ' p.st.tn = tm;' : ''} } p.back(p0); }`));
+      return `let p0 = p.pos;${r ? '' : ` let c = p.scratch.len();${rec ? ' let ct = p.st.tn;' : ''}`} let mut won = false; let mut e = p0; ${arms ? 'let mut w = 0u32; ' : ''}${tries.join(' ')} if won { p.pos = e;${arms ? ` p.${rsLib('lw')} = w;` : ''} } won`;
     },
     guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
     choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? `let _ft = ${recv}.peek(); ` : ''}${t}`).join(' ')}${total ? '' : ' false'}`,
@@ -2343,16 +2356,16 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     ...rsRuleBase(ids, 'self'),
     steps: entry ? entryStepsRs(rsSteps(ids, 'self', false, true, !FLAT_RS)) : rsSteps(ids, 'self', false, true, rec),
     fn: (lines) => `${sig}\n${lines.join('\n')}\n    }`,
-    accept: (i) => `{ ${rsAcceptRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', F.set(i))} }`,
+    accept: (i) => `{ ${rsAcceptRs(aid(r.twinOf ?? r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', F.set(i))} }`,
     open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ` let ck = self.b.checkpoint();${rec ? ' let tn = self.st.tn;' : ''}`}`,
     peekOrFail: `        let t = match self.peek() { Some(t) => t, None => return ${rsNo()} };`,
     fail: (clean) => (clean ? `        ${rsNo()}` : `        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);${rec ? ' self.st.tn = tn;' : ''}\n        ${rsNo()}`),
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the
     // rows of the best it beat (whose nodes stay in the builder, dropped from the child stack).
     openBest: (d) => `        let save = self.pos; let sb = self.scratch.len(); ${ckLetRs(d)}${rec ? ` let ${ckMutRs(d)}tn = self.st.tn; let t0 = tn;` : ''}\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(d)}${F.best}`,
-    cand: (d, i, cond, site) => candRs(d, i, memoCondRs(site, cond), aid(r.name, `alt${i}`, rid), `${markRs(d, i)}${F.keep(i)}`, rec, SLASH_ARM_RS(r, i)),
+    cand: (d, i, cond, site, shared) => candRs(d, i, memoCondRs(site, cond), aid(r.twinOf ?? r.name, `alt${i}`, rid, shared), `${markRs(d, i)}${F.keep(i)}`, rec, SLASH_ARM_RS(r, i)),
     closeBest: `        self.pos = best_pos;${F.close}\n        ${rsBestRs()}`,
-    commit: (i, conds, cond, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), memoCondRs(site, cond), undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined, rec), `return ${rsNo()};`),
+    commit: (i, conds, cond, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.twinOf ?? r.name, `alt${i}`, rid), memoCondRs(site, cond), undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined, rec), `return ${rsNo()};`),
     commitFail: `{ return ${rsNo()}; }`,
     pick: pickRs(r),
   }, ms);
@@ -3308,7 +3321,7 @@ ${api ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
     /// with an arena \`finish\` twin so monomorphization matches native parse.
     ${RS_INLINE}
     fn finish(
-        &mut self, scratch: &mut Vec<Self::H>, sb: usize, rule_id: u16,
+        &mut self, scratch: &mut Vec<Self::H>, sb: usize, rule_id: u16,${A_RS(' arm: u16,')}
         fallback_off: u32, tok_start: u32, tok_end: u32, toks: &[Tok],
     ) -> (Self::H, u32, bool) {
         let nn = scratch.len();
@@ -3319,7 +3332,7 @@ ${api ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
         } else {
             (fallback_off, fallback_off)
         };
-        self.node(scratch, sb, rule_id, offset, end, tok_start, tok_end);
+        self.node(scratch, sb, rule_id, ${A_RS('arm, ')}offset, end, tok_start, tok_end);
         let n = scratch.len() - sb;
         if n == 1 {
             (scratch.pop().unwrap(), offset, true)
@@ -3331,7 +3344,7 @@ ${api ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
             (h, offset, true)
         }
     }
-    fn node(&mut self, scratch: &mut Vec<Self::H>, sb: usize, rule_id: u16, off: u32, end: u32, tok_start: u32, tok_end: u32);
+    fn node(&mut self, scratch: &mut Vec<Self::H>, sb: usize, rule_id: u16,${A_RS(' arm: u16,')} off: u32, end: u32, tok_start: u32, tok_end: u32);
     fn span_of(&self, h: Self::H, toks: &[Tok]) -> (u32, u32);
     fn head_span(&self, h: Self::H, toks: &[Tok]) -> (u32, u32);
     /// Arena builders: (nodes.len(), kids.len()). Default no-op for pure builders.
@@ -3502,7 +3515,7 @@ ${api ? `    ${RS_INLINE}
     /// Byte-twin of Parser::finish (arena path): compute span, extend kids, push node, return id.
     ${RS_INLINE}
     fn finish(
-        &mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16,
+        &mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16,${A_RS(' arm: u16,')}
         fallback_off: u32, tok_start: u32, tok_end: u32, toks: &[Tok],
     ) -> (i32, u32, bool) {
         let nn = scratch.len();
@@ -3516,16 +3529,16 @@ ${api ? `    ${RS_INLINE}
         };
         copy_kids(&mut self.kids, &scratch[sb..nn]);
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset, end, tok_start, tok_end, ext: 0 });
+        self.nodes.push(Node { rule_id, ${A_RS('arm, ')}kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset, end, tok_start, tok_end, ext: 0 });
         ((self.nodes.len() - 1) as i32, offset, true)
     }
     ${RS_INLINE}
-    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16, off: u32, end: u32, tok_start: u32, tok_end: u32) {
+    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16,${A_RS(' arm: u16,')} off: u32, end: u32, tok_start: u32, tok_end: u32) {
         let nn = scratch.len();
         let kid_start = self.kids.len();
         copy_kids(&mut self.kids, &scratch[sb..nn]);
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset: off, end, tok_start, tok_end, ext: 0 });
+        self.nodes.push(Node { rule_id, ${A_RS('arm, ')}kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset: off, end, tok_start, tok_end, ext: 0 });
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
@@ -3622,7 +3635,7 @@ impl Builder for SlimBuilder {
         true
     }
     ${RS_INLINE}
-    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16, off: u32, end: u32, tok_start: u32, tok_end: u32) {
+    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16,${A_RS(' arm: u16,')} off: u32, end: u32, tok_start: u32, tok_end: u32) {
         let nn = scratch.len();
         let count = nn - sb;
         if count == 1 { return; }
@@ -3631,7 +3644,7 @@ impl Builder for SlimBuilder {
         let kid_start = self.kids.len();
         copy_kids(&mut self.kids, &scratch[sb..nn]);
         scratch.truncate(sb);
-        self.nodes.push(Node { rule_id, kid_start: kid_start as u32, kid_count: count as u32, offset: off, end, tok_start, tok_end, ext: 0 });
+        self.nodes.push(Node { rule_id, ${A_RS('arm, ')}kid_start: kid_start as u32, kid_count: count as u32, offset: off, end, tok_start, tok_end, ext: 0 });
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
@@ -3691,7 +3704,9 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// The goal word (Goal; parser-ir.ts ParserIR.goals).
     gw: u8,`)}${rsNeed('mk_reg') ? `
     /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
-    mk: usize,` : ''}${rsNeed('src') ? `
+    mk: usize,` : ''}${rsNeed('lw') ? `
+    /// Which suffix of a group sharing a prefix won (parser-ir.ts AltShare).
+    lw: u32,` : ''}${rsNeed('src') ? `
     src: &'a str,` : ''}${rsNeed('tpl_far') ? `
     /// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and
     /// the backslash it refused at (reject_diag reads them).
@@ -3831,9 +3846,9 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
         Some(${rsSpanned('if present { self.scratch.pop().unwrap() } else { B::dummy_h() }', '0', '0', 'present')})
     }` : ''}
     ${RS_INLINE}
-    fn finish(&mut self, rule_id: u16, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
+    fn finish(&mut self, ${A_RS('rule_arm: u32', 'rule_id: u16')}, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
         ${rsFinBind()} = self.b.finish(
-            &mut self.scratch, sb, rule_id, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks,
+            &mut self.scratch, sb, ${A_RS(`rule_arm as u16, (rule_arm >> ${ARM_SHIFT}) as u16`, 'rule_id')}, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks,
         );
         ${rsFinSpanned()}
     }
@@ -4449,7 +4464,8 @@ export const rustTarget = defineParserTarget({
   ext: 'rs',
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const plan0 = portableIR(grammar, FACTS), ir: ParserIR = opts.checks ? { ...plan0, arms: nodeArms(plan0) } : plan0;
+    ARMS_RS = ir.arms ?? null;
     ENTRY_SITES_RS = hasEntrySites(ir);
     GOALS_RS = ir.goals !== undefined; GOAL_CTX_RS = ir.goalCtx ?? 0;
     ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
@@ -4531,10 +4547,10 @@ struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl
 const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 
 // Arena node: a flat record in \`nodes\`; children are a contiguous range in \`kids\`.
-// Rule nodes only — leaf kids are negative i32 encodings in \`kids\` / \`scratch\`.
+${A_RS('// arm: the arm of the rule the parser took (0: none), what the grammar\'s checks read the node by.\n')}// Rule nodes only — leaf kids are negative i32 encodings in \`kids\` / \`scratch\`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Node { rule_id: u16, kid_start: u32, kid_count: u32, offset: u32, end: u32, tok_start: u32, tok_end: u32, ext: u32 }
+struct Node { rule_id: u16, ${A_RS('arm: u16, ')}kid_start: u32, kid_count: u32, offset: u32, end: u32, tok_start: u32, tok_end: u32, ext: u32 }
 const _: () = assert!(std::mem::size_of::<Node>() == 32);
 ${entryMetaStruct}
 ${recovery ? rsTotalParam(rsSlashParam(ir, lexer(ir, ids, shared, true))) : rsSlashParam(ir, lexer(ir, ids, shared, false))}
@@ -4792,7 +4808,7 @@ ${hasAltShares(ir) ? '    fn en_drop(&mut self, c: isize, d: isize) { self.p.scr
 ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n' : ''}    fn en_miss(&mut self, r: isize) {
         let p = &mut *self.p;
         let off = if p.pos < p.toks.len() { p.toks[p.pos].off as usize } else if p.pos > 0 { p.toks[p.pos - 1].end as usize } else { 0 };
-        let n = p.finish(r as u16, p.scratch.len(), off, p.pos);
+        let n = p.finish(r as ${A_RS('u32', 'u16')}, p.scratch.len(), off, p.pos);
         if n.present { p.scratch.push(n.h); }
         self.fin_off = off as isize;
     }
@@ -4807,13 +4823,13 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     fn en_dep_set(&mut self, b: isize, r: isize) { self.p.bud = b; self.p.room = r; }
     fn en_win(&mut self, r: isize, c: isize, save: isize, sb: isize) {
         let off = self.p.off_at(save as usize);
-        let n = self.p.finish(r as u16, c as usize, off, save as usize);
+        let n = self.p.finish(r as ${A_RS('u32', 'u16')}, c as usize, off, save as usize);
         self.p.scratch.truncate(sb as usize);
         if n.present { self.p.scratch.push(n.h); }
         self.fin_off = n.off as isize;
     }
     fn en_fin_led(&mut self, r: isize, sb: isize, off: isize, tok: isize) {
-        let n = self.p.finish(r as u16, sb as usize, off as usize, tok as usize);
+        let n = self.p.finish(r as ${A_RS('u32', 'u16')}, sb as usize, off as usize, tok as usize);
         if n.present { self.p.scratch.push(n.h); }
         self.fin_off = n.off as isize;
     }
@@ -4830,11 +4846,11 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     }
     fn en_st(&mut self, k: isize) -> isize {
         let p = &*self.p;
-        match k { ${ir.container ? `${ST_MK} => p.mk as isize, ` : ''}${ST_CAPPED} => p.capped as isize, ${ST_FORM} => p.form as isize, ${ST_TAIL} => p.tail as isize, _ => p.ctx as isize }
+        match k { ${ir.container ? `${ST_MK} => p.mk as isize, ` : ''}${LW_RS(ir) ? `${ST_LW} => p.${rsLib('lw')} as isize, ` : ''}${ST_CAPPED} => p.capped as isize, ${ST_FORM} => p.form as isize, ${ST_TAIL} => p.tail as isize, _ => p.ctx as isize }
     }
     fn en_set_st(&mut self, k: isize, v: isize) {
         let p = &mut *self.p;
-        match k { ${ir.container ? `${ST_MK} => p.mk = v as usize, ` : ''}${ST_CAPPED} => p.capped = v != 0, ${ST_FORM} => p.form = v as u8, ${ST_TAIL} => p.tail = v != 0, _ => p.ctx = v as u8 }
+        match k { ${ir.container ? `${ST_MK} => p.mk = v as usize, ` : ''}${LW_RS(ir) ? `${ST_LW} => p.${rsLib('lw')} = v as u32, ` : ''}${ST_CAPPED} => p.capped = v != 0, ${ST_FORM} => p.form = v as u8, ${ST_TAIL} => p.tail = v != 0, _ => p.ctx = v as u8 }
     }
 ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }
     // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)

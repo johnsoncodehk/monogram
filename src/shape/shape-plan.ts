@@ -49,17 +49,16 @@
 // equation at a call site that reads more than a constant or a copy.
 import { ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import type { Expr, Fn, Stmt } from '../ir/algo-ir.ts';
+import { engineArms, NO_ARM, type EngineArm } from '../ir/engine-arms.ts';
 import type { ParserIR, PrattRule, RdRule, RuleIR, ShapeInhVal, Step } from '../ir/parser-ir.ts';
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, type ArmInfo, type ScopeInfo, type Shape, type Slot } from './shape2-eval.ts';
 import { kindsOf, recordKey } from './shape-types.ts';
 import { nodeKeysOf, type CookFn, type InhEq, type Scalar, type Term, type ThreadEq } from './shape2-schema.ts';
 
-/** One engine arm: the rule, the engine's key for it, the grammar arm (null: none maps it). */
-export type EngineArm = { id: number; rule: string; key: string; arm: string };
 export type ShapePlan = {
   arms: EngineArm[];
-  /** The id of the engine arm `key` of `rule` (see armKeys). */
+  /** The id of the engine arm `key` of `rule` (src/ir/engine-arms.ts). */
   armId(rule: string, key: string): number;
   /** The construct plans (`construct<id>`), and the extern functions they call. */
   fns: Fn[];
@@ -123,21 +122,6 @@ export type Restart = {
   bin: { c: Scalar } | { fn: string }; leds: Scalar[]; right: ShapeInhVal; operand: ShapeInhVal;
 };
 
-/** The engine's key for each accept site of a rule: rd `alt<i>`; Pratt `nud<i>`, `led<i>`,
- * `post<i>` (postfix token i), `bin`, `postop`. */
-export function armKeys(r: RuleIR): { key: string; arm: string }[] {
-  if (r.kind === 'rd') return r.alts.map((_, i) => ({ key: `alt${i}`, arm: r.altNames[i]! }));
-  const out: { key: string; arm: string }[] = [];
-  r.nudOrder.forEach((_, i) => out.push({ key: `nud${i}`, arm: r.nudNames[i]! }));
-  r.leds.forEach((_, i) => out.push({ key: `led${i}`, arm: r.ledNames[i]! }));
-  r.postfixToks.forEach((_, i) => out.push({ key: `post${i}`, arm: r.postfixTokNames[i]! }));
-  // The operator sites are printed for every Pratt rule; one without operator arms (a left-recursive
-  // rule) never reaches them: no arm (NO_ARM), a plan that is never run.
-  out.push({ key: 'bin', arm: r.opNames?.binary ?? NO_ARM }); out.push({ key: 'postop', arm: r.opNames?.postfix ?? NO_ARM });
-  return out;
-}
-
-export const NO_ARM = '(no arm)';
 class Unsupported extends Error {}
 const no = (why: string): never => { throw new Unsupported(why); };
 
@@ -371,8 +355,7 @@ function armEqs(shape: Shape, rule: string, arm: string): Eqs {
 export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   // The shape's own entry forms do not print RdRule.emptyAlt (the empty entry): refused, not mis-parsed.
   if (ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined)) throw new Error(`shape: a grammar whose entry rule matches the empty input (${ir.entry}) has no shape-building parser yet`);
-  const arms: EngineArm[] = [];
-  const ids = new Map<string, number>();
+  const { arms, idOf } = engineArms(ir);
   const unsupported = new Map<number, string>();
   const cooks = new Set<CookFn>();
   const fns: Fn[] = [];
@@ -444,10 +427,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
     const strided = new Set<RuleExpr>();
     const tagsByKey = new Map<string, Numbering>();
     const sitesByKey = new Map<string, ArmSites>();
-    for (const { key, arm } of armKeys(r)) {
-      const id = arms.length;
-      arms.push({ id, rule: r.name, key, arm });
-      ids.set(`${r.name}|${key}`, id);
+    for (const { id, key, arm } of arms.filter((a) => a.rule === r.name)) {
       variantBit.push(-1); variantDefault.push(false); tops.push(null); topDefault.push(false);
       for (const sy of syn) sy.fns.push(null);
       if (arm === NO_ARM) {
@@ -568,7 +548,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   return {
     arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
-    armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
+    armId: idOf,
     ir: { ...ir, rules: newRules },
   };
 }

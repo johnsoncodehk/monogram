@@ -33,6 +33,7 @@ import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-uni
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
+import type { NodeArms } from './engine-arms.ts';
 
 // ── Intermediate representation (plain data; every Target renders THIS) ──
 
@@ -981,6 +982,8 @@ export type ParserIR = {
   /** The slash forms (grammar-analysis.ts slashFormsOf: the regex token and the punctuation literals
    *  that begin as it does): a token of one is read in the form its reader demands; absent: none. */
   slash?: SlashForms;
+  /** The arm every finished node carries (the emit option `checks`; set by the target); absent: none. */
+  arms?: NodeArms;
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
   container: ContainerPlan | null;  // null unless the grammar has a markup container arm (optional end tags)
@@ -2982,7 +2985,7 @@ export type RuleLowering = {
   fail(clean: boolean): string;                  // undo to the checkpoint; no match (clean: RdRule.clean, nothing to undo)
   openBest(d: Dispatch): string;                 // LONGEST: the checkpoint and the best so far
   peekOpt: string;                               // LONGEST: buffer the next token (when a guard reads it)
-  cand(d: Dispatch, i: number, cond: string, site: number | null): string;      // the CANDIDATE frame of alternative i; site: its candidate memo site (candMemoSites), null: none in this form
+  cand(d: Dispatch, i: number, cond: string, site: number | null, shared?: boolean): string;      // the CANDIDATE frame of alternative i; site: its candidate memo site (candMemoSites), null: none in this form; shared: it stands for a group (AltShare) from alternative i on
   guard(g: Guard, keyed: boolean, stmt: string): string;   // the candidate's statement under its Guard
   dispatch: DispatchLowering;
   closeBest: string;                             // LONGEST: go to the best's end; return it
@@ -3206,7 +3209,7 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites 
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i), ms?.alt[i] ?? null));
+  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i), ms?.alt[i] ?? null, shareAt.has(i)));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
   const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk, ms) : walk, L.closeBest];
@@ -5051,7 +5054,10 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // read of a slash form: slashReaders) or a reference to [nud, led, then per candidate in the interpreter's
 // order (sites'): 1 where the native candidate carries the hooks (slashReaders' arm)]]; nud 1: its NUD
 // demands the regex token at a slash literal, led 1: its LED loop demands division at the regex token.
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number; slash: number };
+// arms: the trailer cell of the arms' node words (ParserIR.arms; engine-arms.ts), or -1 where nodes carry none:
+// per rule id a reference to its words, an rd rule's by alternative, a Pratt rule's NUD arms as its record lists
+// them, its leds, its postfix operators', its binary operators', then its postfix tokens'.
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number; slash: number; arms: number };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:
@@ -5076,6 +5082,12 @@ export const RESERVED_RULES = ['$error', '$missing'] as const;
 export const reservedRuleIds = (ar: ArenaIdPlan): [number, number] => [ar.ruleNames.length, ar.ruleNames.length + 1];
 // The id plan of a module emitted with the option: the reserved names after the grammar's.
 export const withReservedRules = (ar: ArenaIdPlan): ArenaIdPlan => ({ ...ar, ruleNames: [...ar.ruleNames, ...RESERVED_RULES] });
+/** A Pratt rule's NUD arms (their places in nudOrder) as its record lists them: a bounded bracket arm
+ * (PrattRule.nudBracketClose) after the others, as the native walk tries it. */
+const recordNuds = (r: PrattRule): number[] => {
+  const bounded = (a: NudRef): boolean => a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
+  return [...r.nudOrder.keys()].sort((x, y) => Number(bounded(r.nudOrder[x]!)) - Number(bounded(r.nudOrder[y]!)) || x - y);
+};
 export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, trail = false): RecoveryTables {
   // Declared target contexts are not in the recovery encoding yet (the interpreter would ignore
   // their checks and accept what the parser rejects): refused by name.
@@ -5209,8 +5221,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   //                              its re-bind (PrattRule.ledRebind) or -1
   //   nPostTok kid*]
   function pratt(r: PrattRule): number {
-    const bounded = (a: NudRef): boolean => a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
-    const arms = [...r.nudOrder.filter((a) => !bounded(a)), ...r.nudOrder.filter(bounded)].map((a): Cell[] => {
+    const armOrder = recordNuds(r);
+    const arms = armOrder.map((i) => r.nudOrder[i]!).map((a): Cell[] => {
       switch (a.kind) {
         // the template cell (recovery-family.ts TPL_COOKED_ALL / TPL_COOKED_SUB): 2 / 3 for a `cooked` reference
         case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? (r.nudTplCooked === 'all' ? 2 : r.nudTplCooked === 'substituted' ? 3 : 1) : 0];
@@ -5222,7 +5234,6 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
     });
     // The commit points (with `cuts`, every Pratt record), in the arms' order: the arm's index there and
     // its row's offset in the arms' section (recovery-family.ts riNudOf runs these first).
-    const armOrder = [...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => !bounded(a)), ...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => bounded(a))].map(([, i]) => i);
     const rowAt = arms.map((_, k) => 1 + arms.slice(0, k).reduce((m, x) => m + x.length, 0));
     const cutCells = (r.nudCut ?? []).map((c) => armOrder.indexOf(c.arm)).sort((x, y) => x - y).flatMap((k) => [k, rowAt[k]!]);
     const ops = prattOpTables(r, ids);
@@ -5316,8 +5327,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   const siteOf: Cell[] = Array.from({ length: n }, () => -1);
   for (const r of ir.rules) {
     const m = ms.of.get(r.name)!;
-    const bounded = (a: NudRef): boolean => r.kind === 'pratt' && a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
-    const order = r.kind === 'rd' ? [] : [...r.nudOrder.keys()].sort((x, y) => Number(bounded(r.nudOrder[x]!)) - Number(bounded(r.nudOrder[y]!)) || x - y);
+    const order = r.kind === 'rd' ? [] : recordNuds(r);
     const xs = r.kind === 'rd' ? m.alt : [...order.map((i) => m.nud[i]!), ...m.led];
     if (xs.some((x) => x !== null)) siteOf[rid(r.name)] = ref(emit(xs.map((x) => x ?? -1)));
   }
@@ -5329,14 +5339,23 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
     const slOf: Cell[] = Array.from({ length: n }, () => -1);
     for (const r of ir.rules) {
       if (!sr.rules.has(r.name)) continue;
-      const bounded = (a: NudRef): boolean => r.kind === 'pratt' && a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
-      const order = r.kind === 'rd' ? r.alts.map((_, i) => i) : [...r.nudOrder.keys()].sort((x, y) => Number(bounded(r.nudOrder[x]!)) - Number(bounded(r.nudOrder[y]!)) || x - y);
+      const order = r.kind === 'rd' ? r.alts.map((_, i) => i) : recordNuds(r);
       const nud = r.kind === 'pratt' && r.nudToks.includes(sf.regex), led = r.kind === 'pratt' && r.binary.some((b) => sf.lits.includes(b.op));
       slOf[rid(r.name)] = ref(emit([nud ? 1 : 0, led ? 1 : 0, ...order.map((i) => (sr.arm(r, i) ? 1 : 0))]));
     }
     slash.push(ref(emit([kidOf(ids, sf.regex), sf.lits.length, ...sf.lits.map((l) => lidOf(ids, l)), ...slOf])));
   }
+  const arms: Cell[] = [];
+  if (ir.arms) {
+    const armOf: Cell[] = Array.from({ length: n }, () => -1);
+    for (const r of ir.rules) {
+      const keys = r.kind === 'rd' ? r.alts.map((_, i) => `alt${i}`)
+        : [...recordNuds(r).map((i) => `nud${i}`), ...r.leds.map((_, i) => `led${i}`), 'postop', 'bin', ...r.postfixToks.map((_, i) => `post${i}`)];
+      armOf[rid(r.name)] = ref(emit(keys.map((k) => ir.arms!.word(r.name, k, rid(r.name)))));
+    }
+    arms.push(ref(emit(armOf)));
+  }
   const head = [errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex];
-  data[2 + n] = emit([...head, ...shares, ...sites, ...slash]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, sites: sites.length ? head.length + shares.length : -1, slash: slash.length ? head.length + shares.length + sites.length : -1 };
+  data[2 + n] = emit([...head, ...shares, ...sites, ...slash, ...arms]);
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, sites: sites.length ? head.length + shares.length : -1, slash: slash.length ? head.length + shares.length + sites.length : -1, arms: arms.length ? head.length + shares.length + sites.length + slash.length : -1 };
 }

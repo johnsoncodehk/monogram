@@ -17,8 +17,9 @@ import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elemen
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
+import { ARM_SHIFT, nodeArms, nodeWord, type NodeArms } from '../ir/engine-arms.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, ST_LW, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -228,6 +229,13 @@ const lostSlGo = (lost: string, sl: boolean) => (sl ? `${lost}; p.ended(lm)` : l
 const endSlGo = (sl: boolean) => (sl ? 'p.ended(lm); p.back(save)' : 'p.back(save)');
 // The rules that reach a read of a slash form and their hooked candidates (parser-ir.ts slashReaders), set per emit.
 let SLASH_RULES_GO: Set<string> = new Set();
+// The arm of every finish site (emit option `checks`, src/ir/engine-arms.ts), for the length of one emitParser
+// call; null: nodes carry no arm, and every printed byte is as without the option. With it a finish takes the
+// node's word (rule | arm << 16) where it takes the rule id.
+let ARMS: NodeArms | null = null;
+const A_GO = (on: string, off = ''): string => (ARMS ? on : off);
+// Whether a group sharing a prefix says which suffix won (the engine's lw): nodes carry arms and a rule has a group.
+const LW_GO = (ir: ParserIR): boolean => ARMS !== null && hasAltShares(ir);
 let SLASH_ARM_GO: (r: RdRule | PrattRule, i: number) => boolean = () => false;
 // The lexer takes the parse's cursor (goSlashParam): a relex step passes none.
 let SLASH_LC_GO = false;
@@ -284,7 +292,7 @@ type GoBuild = GoEngine & {
   push: (v: string) => string;                   // a matched call's node appended to the child list (the one way a node becomes a child)
   off: (v: string) => string;                    // a node's start offset (int)
   tokStart: (v: string) => string;               // a node's first token (int)
-  fin: (rid: number, sb: string, off: string, tokStart: string) => string;   // the node over the child list from sb
+  fin: (rid: number | string, sb: string, off: string, tokStart: string) => string;   // the node over the child list from sb
   spans: boolean;                                // whether a leaf is given its span (the builder's Leaf)
   leaf: (tt: string | number, tok: string, end?: string) => string;   // the token tok at the position, a leaf of type tt
   kidTt: string;                                 // the leaf type of the token t, its kind
@@ -514,14 +522,15 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is undone to its mark.
     longest: (branches) => {
-      const win = 'won = true; e = p.pos';
+      const arms = f !== 'R' && ARMS !== null;   // (which suffix won, left in lw for the group's finish)
+      const win = (j: number) => `won = true; e = p.pos${arms ? `; w = ${j}` : ''}`;
       // Recording (the direct engine): the winner's rows move down over the rows of the suffix it
       // beat, as its children do (by rows, not by slots: the test is the table's own lengths).
       const rows = rec ? `p.${goLib('rowsDown')}(ct, tm); ` : '';
-      const tries = branches.map((b) => (f === 'R'
-        ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
-        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''} }; p.back(p0) }`));
-      return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${rec ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
+      const tries = branches.map((b, j) => (f === 'R'
+        ? `if ${b} && (!won || p.pos > e) { ${win(j)} }; p.back(p0)`
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win(j)} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''} }; p.back(p0) }`));
+      return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${rec ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${arms ? 'w := uint32(0); ' : ''}${tries.join('; ')}; if !won { return false }; p.pos = e; ${arms ? 'p.lw = w; ' : ''}return true`;
     },
     // Same-line `} else if`: newlines break Go ASI.
     predictive: (arms) => `t := p.${e.peek}(); if t == nil { return false }; ${arms.map((a) => `if ${firstCond(a.first, 't', ids)} ${a.branch}`).join(' else ')}; return false`,
@@ -2048,7 +2057,9 @@ function rdFormGo(r: RdRule) {
 // an entry group: its own repetition's body a site (E.entry); nothing below it records.
 function rdRuleGo(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, E: GoBuild, rec = false, entry = false, ms: CandMemoSites | null = null): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
-  const fin = E.fin(rid, 'sb', 'p.offAt(save)', 'save');
+  // (shared: a group's candidate, whose winning suffix lw says)
+  const word = (i: number, shared = false): number | string => { const w = nodeWord(ARMS, r.twinOf ?? r.name, `alt${i}`, rid); return ARMS && shared ? `${w} + p.lw<<${ARM_SHIFT}` : w; };
+  const fin = (i: number, shared = false) => E.fin(word(i, shared), 'sb', 'p.offAt(save)', 'save');
   const F = rdFormGo(r);
   const tn = rec && E.rows;
   const open = `\tsave := p.pos; sb := len(p.scratch); ${E.ckpt}${tn ? '; tn := p.tn' : ''}`;
@@ -2057,7 +2068,7 @@ function rdRuleGo(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, E: GoBuild, rec = 
     ...goRuleBase(ids),
     steps: entry ? E.entry(steps) : steps(tn ? 'S' : E.w),
     fn: (lines) => `func (p *${E.recv}) ${rec ? 's' : ''}parse${r.name}${E.w}() ${E.ty} {\n${lines.join('\n')}\n}`,
-    accept: (i) => `{ ${F.set(i)}return ${E.ok(fin)} }`,
+    accept: (i) => `{ ${F.set(i)}return ${E.ok(fin(i))} }`,
     open: (clean) => (clean ? '\tsave := p.pos; sb := len(p.scratch)' : open),
     peekOrFail: `\tt := p.peek(); if t == nil { return ${E.none} }`,
     fail: (clean) => (clean ? `\treturn ${E.none}` : `\tp.back(save); ${E.drop(tn)}\n\treturn ${E.none}`),
@@ -2065,10 +2076,10 @@ function rdRuleGo(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, E: GoBuild, rec = 
     // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
     openBest: (d) => `${open}${tn ? '; t0 := tn' : ''}\n\t${E.best}; bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond, site) => candGo(E.recv, d, i, cond, `best = ${fin}; ${E.found}bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${E.ckptMove}${tn ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, E.drop(tn), site, SLASH_ARM_GO(r, i)),
+    cand: (d, i, cond, site, shared) => candGo(E.recv, d, i, cond, `best = ${fin(i, shared)}; ${E.found}bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${E.ckptMove}${tn ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, E.drop(tn), site, SLASH_ARM_GO(r, i)),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn ${E.bestRet}`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(E.recv, cond, undo ? E.undo(tn) : null, nullable, (sb, save) => E.fin(rid, sb, `p.offAt(${save})`, save), (n) => `${F.set(i)}return ${E.ok(n)}`, site), `return ${E.none}`),
+    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(E.recv, cond, undo ? E.undo(tn) : null, nullable, (sb, save) => E.fin(word(i), sb, `p.offAt(${save})`, save), (n) => `${F.set(i)}return ${E.ok(n)}`, site), `return ${E.none}`),
     commitFail: `{ return ${E.none} }`,
     pick: pickGo(r),
   }, ms);
@@ -2141,7 +2152,8 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
   const won = (i: number, form: string, tail: boolean, capped: string) =>
     `${E.found}bestPos = p.pos;${markGo(d, i)} bf, bt, bc = ${form}, ${tail}, ${capped}; ${E.ckptMove}`;
   const lost = E.drop();
-  const fin = E.fin(rid, 'sb', E.off('left'), E.tokStart('left'));
+  const word = (key: string) => nodeWord(ARMS, r.name, key, rid);
+  const fin = (key: string) => E.fin(word(key), 'sb', E.off('left'), E.tokStart('left'));
   const B = goPrattBase(r, ids, E.leftLeaf);
   const fail = () => `{ return p.${E.lib('nudNone')}() }`;
   const bpFn = `bp${E.w}_${r.name}`, nudFn = `nud${E.w}_${r.name}`;
@@ -2166,14 +2178,14 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
     ...B,
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); ${E.leaf(E.kidTt, 't')}; p.pos++; n := ${E.fin(rid, 'sb', 'int(t.Off)', 'save')}; p.form = ${T.fm(i)}; p.tail = false; return ${E.ok('n')} }`, fail, true),
-    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(E.recv, cond, undo ? E.undo(false) : null, nullable, (sb, save) => E.fin(rid, sb, `p.offAt(${save})`, save), (n) => ok(i, n, tail, capped), site, SLASH_ARM_GO(r, i)), fail),
-    commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
+    commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); ${E.leaf(E.kidTt, 't')}; p.pos++; n := ${E.fin(word(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; p.form = ${T.fm(i)}; p.tail = false; return ${E.ok('n')} }`, fail, true),
+    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(E.recv, cond, undo ? E.undo(false) : null, nullable, (sb, save) => E.fin(word(`nud${i}`), sb, `p.offAt(${save})`, save), (n) => ok(i, n, tail, capped), site, SLASH_ARM_GO(r, i)), fail),
+    commitPrefix: (i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\t${sl ? 'lm := len(p.lg); ' : ''}save := p.pos; sb := len(p.scratch); ${E.ckpt}
 \t\t${E.leaf(op, 't')}; p.pos++
 ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn}(${a})`, 'pbp.rbp')}
 \t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${T.lf('p.form')} != 0 { ${endSlGo(sl)}; ${lost}; p.capped = false; return ${E.none} }
-\t\tif ${E.hit('operand', 'ook')} { ${E.push('operand')}; n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = pbp.form; p.tail = true; p.capped = false; return ${E.ok('n')} }
+\t\tif ${E.hit('operand', 'ook')} { ${E.push('operand')}; n := ${E.fin(word(`nud${i}`), 'sb', E.q.leadOff, 'save')}; p.form = pbp.form; p.tail = true; p.capped = false; return ${E.ok('n')} }
 \t\t${endSlGo(sl)}; ${lost}
 \t}`, fail),
     get commitFail() { return fail(); },
@@ -2189,30 +2201,30 @@ ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn
     ...(ledDemand === null ? {} : { ledSwitch: (cases) => B.ledSwitch([...cases, { key: 0, idx: ledDemandIdx(r, ids), arms: [ledTest, 'row = 0'], leaves: false }]) }),
     steps: goSteps(ids, E.w, E.recv, E, ar, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
-    nudLeaf: (i) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(rid, 'sb', 'int(t.Off)', 'save')}; ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
+    nudLeaf: (i) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(word(`nud${i}`), 'sb', 'int(t.Off)', 'save')}; ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {${SLASH_ARM_GO(r, i) ? ' lm := len(p.lg)' : ''}
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
 `}${lvDeclGo(E.recv, r.lv?.nudTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${ck ? 'Ck' : ''}${E.w}_${hole}()`)}
-${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsSlGo(d, i, SLASH_ARM_GO(r, i))} { ${E.push(nv)}; best = ${E.fin(rid, 'sb', E.off(nv), E.tokStart(nv))}; ${won(i, T.fm(i), false, 'false')} } else { ${lostSlGo(lost, SLASH_ARM_GO(r, i))} }
+${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsSlGo(d, i, SLASH_ARM_GO(r, i))} { ${E.push(nv)}; best = ${E.fin(word(`nud${i}`), 'sb', E.off(nv), E.tokStart(nv))}; ${won(i, T.fm(i), false, 'false')} } else { ${lostSlGo(lost, SLASH_ARM_GO(r, i))} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (i, cond, tail, capped, site) => candGo(E.recv, d, i, cond, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site, SLASH_ARM_GO(r, i)),
-    nudCut: (i, cond, tail, capped, site) => cutCandGo(E.recv, d, i, cond, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site,
-      ok(i, E.fin(rid, 'sb', 'p.offAt(save)', 'save'), tail, capped), fail(), SLASH_ARM_GO(r, i)),
+    nudSeq: (i, cond, tail, capped, site) => candGo(E.recv, d, i, cond, `best = ${E.fin(word(`nud${i}`), 'sb', 'p.offAt(save)', 'save')}; ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site, SLASH_ARM_GO(r, i)),
+    nudCut: (i, cond, tail, capped, site) => cutCandGo(E.recv, d, i, cond, `best = ${E.fin(word(`nud${i}`), 'sb', 'p.offAt(save)', 'save')}; ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site,
+      ok(i, E.fin(word(`nud${i}`), 'sb', 'p.offAt(save)', 'save'), tail, capped), fail(), SLASH_ARM_GO(r, i)),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\t${sl ? 'lm := len(p.lg); ' : ''}${E.leaf(op, 't')}; p.pos++
 ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn}(${a})`, 'pbp.rbp')}
 \t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${T.lf('p.form')} != 0 { ${endSlGo(sl)}; ${lost}; p.capped = false; return ${E.none} }
-\t\tif ${E.hit('operand', 'ook')} && ${beatsSlGo(d, i, sl)} { ${E.push('operand')}; best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(i, 'pbp.form', true, 'false')} } else { ${lostSlGo(lost, sl)} }
+\t\tif ${E.hit('operand', 'ook')} && ${beatsSlGo(d, i, sl)} { ${E.push('operand')}; best = ${E.fin(word(`nud${i}`), 'sb', E.q.leadOff, 'save')}; ${won(i, 'pbp.form', true, 'false')} } else { ${lostSlGo(lost, sl)} }
 \t\tp.back(save)
 \t}`,
-    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
+    ledArm: (i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${E.ckpt}`}
 \t\t\t${E.push('left')}
-\t\t\t${memoOpenGo(E.recv, site)}if ${memoCondGo(E.recv, site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return ${E.ok('left')} };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\t${memoOpenGo(E.recv, site)}if ${memoCondGo(E.recv, site, cond, 'ledSave')} { left = ${fin(`led${i}`)};${capsFromTail ? ` if p.capped { p.form = ${form}; return ${E.ok('left')} };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : E.drop()}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, E.recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -2220,18 +2232,18 @@ ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
 \t\t\t\tsb := len(p.scratch); ${E.push('left')}; ${E.leaf(E.kidTt, 't')}; p.pos++
-\t\t\t\tleft = ${fin}; form = ${T.postTok(k).form}; continue LedLoop
+\t\t\t\tleft = ${fin(T.postTok(k).key)}; form = ${T.postTok(k).form}; continue LedLoop
 \t\t\t}`).join('\n')}
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
 ${lvDeclGo(E.recv, r.lv?.postfixTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${E.w}_${hole}()`)}
-${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${T.tpl.form}; continue LedLoop`)}
+${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin(T.tpl.key)}; form = ${T.tpl.form}; continue LedLoop`)}
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
 \t\t\tif row&${OP_ROW.postTgt} != 0 && ${T.lf('form')} != 0 { return ${E.none} }
 \t\t\tsb := len(p.scratch); ${E.push('left')}; ${E.leaf(op, 't')}; p.pos++; tailClosed = true
-\t\t\tleft = ${fin}; form = ${T.post}; continue
+\t\t\tleft = ${fin('postop')}; form = ${T.post}; continue
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
     binary: `${goRowOpRead(r, ids, E.spans, T.lid)}
@@ -2242,7 +2254,7 @@ ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${T.tpl.form}; continu
 ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}(${a})`, 'infoRbp')}
 \t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; break }${T.opAtRight(`return ${E.none}`)}
 \t\t${E.push('rhs')}
-\t\tleft = ${fin}
+\t\tleft = ${fin('bin')}
 \t\tif p.capped { p.form = ${T.bin}; return ${E.ok('left')} }
 \t\tform = ${T.bin}${prattTail(r) === 'none' ? '' : '; tailClosed = true'}
 \t}`,
@@ -3264,8 +3276,8 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
   const pushLeafW = `func (p *${recv}) pushLeafW(ttId uint16, tokIdx, off, end uint32) {
 \tif !p.drops[uint8(ttId)] { _ = p.b.Leaf(&p.scratch, ttId, tokIdx, off, end) }
 }`;
-  const finishW = `func (p *${recv}) finishW(ruleId uint16, sb, fallbackOff, tokStart int) spanned {
-\th, off, present := p.b.Finish(&p.scratch, sb, ruleId, uint32(fallbackOff), uint32(tokStart), uint32(p.pos), p.toks)
+  const finishW = `func (p *${recv}) finishW(${A_GO('ruleArm uint32', 'ruleId uint16')}, sb, fallbackOff, tokStart int) spanned {
+\th, off, present := p.b.Finish(&p.scratch, sb, ${A_GO(`uint16(ruleArm), uint16(ruleArm>>${ARM_SHIFT})`, 'ruleId')}, uint32(fallbackOff), uint32(tokStart), uint32(p.pos), p.toks)
 \treturn spanned{h: h, off: off, tokStart: uint32(tokStart), present: present}
 }`;
   const headLeafTextW = `func (p *${recv}) headLeafTextW(f spanned) string {
@@ -3276,7 +3288,7 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
 }`;
   const structFields = `\tcursor
 \tcapped bool
-\tform uint8 // assignment-target form of the node the last nud_/bp_ call returned${targetFieldsGo(ir)}
+\tform uint8 // assignment-target form of the node the last nud_/bp_ call returned${targetFieldsGo(ir)}${LW_GO(ir) ? '\n\tlw uint32 // which suffix of a group sharing a prefix won (parser-ir.ts AltShare)' : ''}
 \ttail bool  // whether the node the last nud_ call returned closes the access tail
 \tsrc string
 \tb Builder
@@ -3544,8 +3556,8 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
 
 type Builder interface {
 \tLeaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool
-\tFinish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (h int32, off uint32, present bool)
-\tNode(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32)
+\tFinish(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (h int32, off uint32, present bool)
+\tNode(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, off, end, tokStart, tokEnd uint32)
 \tSpanOf(h int32, toks []Tok) (uint32, uint32)
 \tHeadSpan(h int32, toks []Tok) (uint32, uint32)
 \tCheckpoint() (nb, kb int)
@@ -3596,23 +3608,23 @@ func (b *CstBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32
 \treturn true
 }
 // Finish is a byte-twin of native finish (always creates a node, present=true).
-func (b *CstBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
+func (b *CstBuilder) Finish(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
 \ts := *scratch
 \tnn := len(s)
 \tkidStart := len(b.Kids)
 \toff, end := fallbackOff, fallbackOff
 ${kidsSpanGo}\tb.Kids = append(b.Kids, s[sb:nn]...)
 \t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, ${A_GO('Arm: arm, ')}KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \treturn int32(len(b.Nodes) - 1), off, true
 }
 
-func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
+func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, off, end, tokStart, tokEnd uint32) {
 \tnn := len(*scratch)
 \tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 \t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, ${A_GO('Arm: arm, ')}KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \t*scratch = append(*scratch, int32(len(b.Nodes)-1))
 }
 func (b *CstBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
@@ -3673,7 +3685,7 @@ func dropsOf(b Builder) [256]bool {
 }
 // Finish wraps the scratch entries [sb:] as one node, the spans read in place and Node's collapse inline, decided
 // before the spans are read.
-func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
+func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
 \ts := *scratch
 \tnn := len(s)
 \tswitch nn - sb {
@@ -3689,10 +3701,10 @@ func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOf
 ${kidsSpanGo}\tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, s[sb:nn]...)
 \t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, ${A_GO('Arm: arm, ')}KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \treturn int32(len(b.Nodes) - 1), off, true
 }
-func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
+func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId${A_GO(', arm')} uint16, off, end, tokStart, tokEnd uint32) {
 \tnn := len(*scratch)
 \tcount := nn - sb
 \tif count == 1 { return }
@@ -3701,7 +3713,7 @@ func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, to
 \tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 \t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(count), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, ${A_GO('Arm: arm, ')}KidStart: uint32(kidStart), KidCount: uint32(count), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \t*scratch = append(*scratch, int32(len(b.Nodes)-1))
 }
 func (b *SlimBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
@@ -4237,6 +4249,7 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
   // arena, recording and adopting rows: REC_ROWS_GO); else over the builder engine (recov: ParseTotal, any Builder).
   // Their methods differ only where the engines spell a step differently (the building forms' names and results,
   // leaf push, finish, the arena's mark and undo).
+  const RID = A_GO('uint32', 'uint16');   // a finish's rule id, or (with node arms) its node word
   const RV = E ? 'recovE' : 'recov', PT = E ? 'engine' : 'parserW', NT = E ? 'E' : '';
   const callR = (c: string): string => (E ? `rv.p.${goLib('callRule')}(${c})` : `rv.p.${goLib('callRuleW')}(${c})`);
   const nodeOff = (n: string): string => (E ? `int(rv.p.nodes[${n}].Offset)` : `int(${n}.off)`);
@@ -4402,7 +4415,7 @@ ${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the 
 	p := rv.p
 	off := 0
 	if p.pos < len(p.toks) { off = int(p.toks[p.pos].Off) } else if p.pos > 0 { off = int(p.toks[p.pos-1].End) }
-	${E ? 'p.scratch = append(p.scratch, p.finish(uint16(r), len(p.scratch), off, p.pos))' : `n := p.finishW(uint16(r), len(p.scratch), off, p.pos)
+	${E ? `p.scratch = append(p.scratch, p.finish(${RID}(r), len(p.scratch), off, p.pos))` : `n := p.finishW(${RID}(r), len(p.scratch), off, p.pos)
 	if n.present { p.scratch = append(p.scratch, n.h) }`}
 	rv.finOff = off
 }
@@ -4416,13 +4429,13 @@ func (rv *${RV}) enDepBud() int { return rv.p.bud }
 func (rv *${RV}) enDepRoom() int { return rv.p.room }
 func (rv *${RV}) enDepSet(b, r int) { rv.p.bud, rv.p.room = b, r }
 func (rv *${RV}) enWin(r, c, save, sb int) {
-	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), c, rv.p.offAt(save), save)
+	n := rv.p.${E ? 'finish' : 'finishW'}(${RID}(r), c, rv.p.offAt(save), save)
 	rv.p.scratch = rv.p.scratch[:sb]
 	${E ? 'rv.p.scratch = append(rv.p.scratch, n)' : 'if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }'}
 	rv.finOff = ${nodeOff('n')}
 }
 func (rv *${RV}) enFinLed(r, sb, off, tok int) {
-	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), sb, off, tok)
+	n := rv.p.${E ? 'finish' : 'finishW'}(${RID}(r), sb, off, tok)
 	${E ? 'rv.p.scratch = append(rv.p.scratch, n)' : 'if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }'}
 	rv.finOff = ${nodeOff('n')}
 }
@@ -4456,7 +4469,9 @@ func (rv *${RV}) enSt(k int) int {
 		if p.tail { return 1 }
 		return 0${ir.container ? `
 	case ${ST_MK}:
-		return p.mk` : ''}
+		return p.mk` : ''}${LW_GO(ir) ? `
+	case ${ST_LW}:
+		return int(p.lw)` : ''}
 	}
 	return int(p.ctx)
 }
@@ -4470,7 +4485,9 @@ func (rv *${RV}) enSetSt(k, v int) {
 	case ${ST_TAIL}:
 		p.tail = v != 0${ir.container ? `
 	case ${ST_MK}:
-		p.mk = v` : ''}
+		p.mk = v` : ''}${LW_GO(ir) ? `
+	case ${ST_LW}:
+		p.lw = uint32(v)` : ''}
 	default:
 		p.ctx = uint8(v)
 	}
@@ -5021,7 +5038,8 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const plan0 = portableIR(grammar, FACTS), ir: ParserIR = opts.checks ? { ...plan0, arms: nodeArms(plan0) } : plan0;
+    ARMS = ir.arms ?? null;
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
@@ -5095,7 +5113,7 @@ ${ir.indent ? '\tFl       uint8 // an indent grammar\'s token flags beyond Nl (i
 // Arena node: an int32 index into nodes; children are a flat range in kids (node indices or encoded leaf refs).
 type Node struct {
 \tRuleId uint16
-\tKidStart, KidCount, Offset, End, TokStart, TokEnd uint32
+${A_GO('\tArm    uint16 // the arm of the rule the parser took (0: none), what the grammar\'s checks read the node by\n')}\tKidStart, KidCount, Offset, End, TokStart, TokEnd uint32
 }
 type bp struct{ lbp, rbp int; tgt, noUnary, ok bool }
 type preOp struct{ rbp int; tgt bool; form uint8; ok bool }
@@ -5111,7 +5129,7 @@ type mark struct{ pos, sb, nb, kb int }
 type engine struct {
 \tcursor
 \tcapped bool
-\tform uint8 // assignment-target form of the node the last nud_/bp_ call returned${targetFieldsGo(ir)}
+\tform uint8 // assignment-target form of the node the last nud_/bp_ call returned${targetFieldsGo(ir)}${LW_GO(ir) ? '\n\tlw uint32 // which suffix of a group sharing a prefix won (parser-ir.ts AltShare)' : ''}
 \ttail bool  // whether the node the last nud_ call returned closes the access tail
 \tsrc string
 \tnodes []Node
@@ -5198,7 +5216,7 @@ ${cursor}
 ${engineRuntime}
 // Wrap the scratch entries [sb:] as one node's children (flattened into kids); truncate scratch.
 // tokStart is the parse-consumption start (entry pos / leftmost operand), tokEnd is pos at finish.
-func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
+func (p *engine) finish(${A_GO('ruleArm uint32', 'ruleId uint16')}, sb, fallbackOff, tokStart int) int32 {
 \tnn := len(p.scratch)
 \tkidStart := len(p.kids)
 \toff, end := uint32(fallbackOff), uint32(fallbackOff)
@@ -5220,7 +5238,7 @@ func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
 \t}
 \tp.kids = append(p.kids, p.scratch[sb:nn]...)
 \tp.scratch = p.scratch[:sb]
-\tp.nodes = append(p.nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: uint32(tokStart), TokEnd: uint32(p.pos)})
+\tp.nodes = append(p.nodes, Node{${A_GO(`RuleId: uint16(ruleArm), Arm: uint16(ruleArm >> ${ARM_SHIFT})`, 'RuleId: ruleId')}, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: uint32(tokStart), TokEnd: uint32(p.pos)})
 \treturn int32(len(p.nodes) - 1)
 }
 ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
