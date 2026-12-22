@@ -3402,7 +3402,10 @@ export type PrattLowering = {
   // commitSeq's (its match returned at once, its failure the NUD's failure, not kept by the
   // candidate memo: cfmEndCut); clear: nudSeq's candidate.
   nudCut(i: number, cond: string, closesTail: boolean, cap: NodeCap, site: number | null): string;
-  nudPrefix(i: number): string;                  // the prefix-operator arm
+  // The prefix-operator arm, a candidate or (commit) the arm the commit switch chose: the operator's leaf, the
+  // operand at its rbp; an operand that parses but is not the target the operator requires fails the whole Pratt
+  // call, whatever another arm matched.
+  prefix(i: number, commit: boolean): string;
   dispatch: DispatchLowering;
   led: LedGuardLowering;
   ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: number | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
@@ -3435,12 +3438,25 @@ export type PrattLowering = {
   // COMMITTED CHOICE (PrattRule.nudCommit): before the frame, the buffered token's Commit switch.
   // Each commit runs its arm when conds hold and returns its node, else fails (commitFail: no
   // match, with the state the frame leaves when nothing matched).
-  commitLeaf(i: number, conds: string[]): string;                 // token arm i
-  commitSeq(i: number, conds: string[], cond: string, closesTail: boolean, cap: NodeCap, undo: boolean, nullable: boolean, site: number | null): string;  // a bracket / sequence / capped arm; site: its candidate memo site (null: none)
-  commitPrefix(i: number, conds: string[]): string;               // the prefix-operator arm
+  committed(conds: string[], body: string, returns?: boolean): string;   // returns: the body always does
+  commitLeaf(i: number): string;                 // token arm i
+  commitSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap, undo: boolean, nullable: boolean, site: number | null): string;  // a bracket / sequence / capped arm; site: its candidate memo site (null: none)
   commitFail: string;
   commitSw: CommitLowering;
+  // SLASH FORMS: the statements that ask for the form the rule reads (slashDemands). nud: where the buffered token is a
+  // slash literal (test: that test, null where the case it stands in made it), the NUD parsed again in the regex form;
+  // led: where it is the regex token `kid`, the loop goes on in the division form. inSwitch: asked in the literals' own
+  // case of the commit switch and in the LED group of a token of no literal (prattOpRow), where a rule has them, not of
+  // every token at the head of the NUD and of the loop (inGroup: that case).
+  demand: { inSwitch: boolean; nud(test: string | null, bp: boolean): string; led(kid: number, inGroup: boolean): string };
 };
+// A commit switch whose cases on the literals `lids` begin with the statement `ask` (literals of one case stay one).
+const askingSwitch = (C: CommitLowering, lids: string[], ask: string): CommitLowering => ({ ...C, sw: (by, cases, dflt) => {
+  if (by !== 'lid') return C.sw(by, cases, dflt);
+  const at = lids.map((k) => cases.find((c) => c.keys.includes(k)));
+  const own = [...new Set(at)].map((c) => ({ keys: lids.filter((_, i) => at[i] === c), stmt: [ask, c === undefined ? dflt : c.stmt].filter((x) => x !== '').join('\n'), ends: false }));
+  return C.sw(by, [...cases.map((c) => ({ ...c, keys: c.keys.filter((k) => !lids.includes(k)) })).filter((c) => c.keys.length > 0), ...own], dflt);
+} });
 /** A Pratt rule's functions in the form `L` spells. */
 // The Pratt rules a step calls at a binding power (a ruleBp step), once per IR.
 const bpCallees = new WeakMap<object, Set<string>>();
@@ -3479,7 +3495,7 @@ export function prattTakesBp(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahe
   return nudTakesBp(r) || r.binary.length > 0 || r.postfix.length > 0 || r.prefix.length > 0 || r.ledLbp.some((l) => l !== null) || r.ledRebind.some((x) => x !== null && x !== undefined) || calledAtBp(ir).has(r.name);
 }
 
-export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>, ids: LexIdPlan, L: PrattLowering, ms: CandMemoSites | null = null): string {
+export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps' | 'slash'>, ids: LexIdPlan, L: PrattLowering, ms: CandMemoSites | null = null): string {
   const cond = (steps: Step[]) => armConj(steps, L.steps);
   const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
   const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
@@ -3514,7 +3530,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
         const g = r.nudCappedGuard[a.index]!;
         return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], cand(i, guardedSteps(g, c.steps), false, 'arm', ms?.nud[i] ?? null));
       }
-      case 'prefix': return L.nudPrefix(i);
+      case 'prefix': return L.prefix(i, false);
     }
   };
   const G = L.led;
@@ -3543,20 +3559,24 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     if (/\|\||\?/.test(open)) throw new Error(`re-bind: the connector of led ${i} is not a single test: ${open}`);
     return L.rebind({ open, operand: stepExpr(st[1]!, outer), sep: stepExpr(st[2]!, outer), rest: conjOf(st.slice(3), outer), sepLid: lidOf(ids, sep) });
   });
-  const { ledIdx } = prattOpRow(r, ids);
-  const leds = r.leds.length === 0 ? '' : L.ledSwitch(groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {
+  // Where the slash demands are asked (PrattLowering.demand).
+  const dm = ir.slash ? slashDemands(r, ir.slash) : null, hasLeds = r.leds.length > 0;
+  const nudLids = dm?.nud ? ir.slash!.lits.map((l) => lidOf(ids, l)) : [], ledKid = dm?.led ? kidOf(ids, ir.slash!.regex) : null;
+  const nudInSwitch = L.demand.inSwitch && nudLids.length > 0 && (r.nudCommit?.lid.length ?? 0) > 0, ledInSwitch = L.demand.inSwitch && ledKid !== null && hasLeds;
+  const { ledIdx } = prattOpRow(r, ids, L.demand.inSwitch ? ir.slash : undefined);
+  const leds = !hasLeds ? '' : L.ledSwitch([...groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {
     const lid = g.key as number;
     const leaves = exits.has(lid) && ledIf(g.members[g.members.length - 1]!.index) === '';
     return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) =>
       `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms?.led[i] ?? null)}`) };
-  }));
+  }), ...(ledInSwitch ? [{ key: 0, idx: ledIdx.get(0)!, leaves: false, arms: [L.demand.led(ledKid!, true)] }] : [])]);
   const postToks = r.postfixToks.length === 0 ? ''
     : L.postfixToks(groupByPreserveOrder(r.postfixToks, (tok) => kidOf(ids, tok)).map((g) => g.key as number)) + (r.postfixTplHole !== undefined ? L.postfixTpl(r.postfixTplHole) : '');
   // A rule without postfix (binary) operators prints no postfix (binary) test: its row has no such
   // field, and a test that never passes still costs its instructions on every iteration.
   const hasBin = r.binary.length > 0, hasPost = r.postfix.length > 0;
   const nudBp = nudTakesBp(r), takesBp = prattTakesBp(r, ir);
-  const bp = [L.bpOpen(r.leds.length > 0 || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(r.leds.length > 0 || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
+  const bp = [L.bpOpen(hasLeds || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(ledKid !== null && !ledInSwitch ? [L.demand.led(ledKid, false)] : []), ...(hasLeds || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
   // The committed arm's run-time tests at a key (CommitTest): its token / literal unless the key
   // decides it, its guard's remaining tests, a capped arm's binding power.
   const tests = (t: CommitTest): string[] => {
@@ -3574,20 +3594,21 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       case 'prefix': if (t.first) throw new Error('prattShell: a prefix arm is decided by its key'); return [];
     }
   };
+  const seq = (c: CommitAct, cond: string, tail: boolean, cap: NodeCap): string => L.committed(tests(c), L.commitSeq(c.arm, cond, tail, cap, !c.clean || c.nullable, c.nullable, ms?.nud[c.arm] ?? null));
   const act = (c: CommitAct | null): string => {
     if (c === null) return L.commitFail;
-    const a = r.nudOrder[c.arm]!, undo = !c.clean || c.nullable;
+    const a = r.nudOrder[c.arm]!;
     switch (a.kind) {
-      case 'tok': return L.commitLeaf(c.arm, tests(c));
-      case 'bracket': return L.commitSeq(c.arm, tests(c), armCond(c.arm, r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'seq': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'capped': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)), false, 'arm', undo, c.nullable, ms?.nud[c.arm] ?? null);
-      case 'prefix': return L.commitPrefix(c.arm, tests(c));
+      case 'tok': return L.committed(tests(c), L.commitLeaf(c.arm), true);
+      case 'bracket': return seq(c, armCond(c.arm, r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!));
+      case 'seq': return seq(c, armCond(c.arm, guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!));
+      case 'capped': return seq(c, armCond(c.arm, guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)), false, 'arm');
+      case 'prefix': return L.committed(tests(c), L.prefix(c.arm, true));
     }
   };
-  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, L.commitSw)];
+  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, nudInSwitch ? askingSwitch(L.commitSw, nudLids.map(String), L.demand.nud(null, nudBp)) : L.commitSw)];
   const frame = r.nudCommit !== undefined && dispatchArms(d).size === 0 ? [L.commitFail, L.nudEnd] : [L.nudOpen, dispatchWalk(d, ids, nudArm, L.dispatch, false), L.nudClose];
-  const nud = [L.nudEnter(nudBp), ...commit, ...frame].join('\n');
+  const nud = [L.nudEnter(nudBp), ...(nudLids.length > 0 && !nudInSwitch ? [L.demand.nud(nudLids.map(L.lidIs).join(' || '), nudBp)] : []), ...commit, ...frame].join('\n');
   return [L.entry(takesBp), bp, nud].join('\n');
 }
 
@@ -4540,7 +4561,9 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
  *  switch is `row >> 27`, cases 1..k, so its lowering is a dense jump table whatever the lids. */
 export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, lv: 1 << 22, opAt: 1 << 23, skip: 1 << 24, skipShift: 23, ledShift: 27, ledMax: 31 } as const;
 export type PrattOpRow = { size: number; rows: number[]; ledIdx: Map<number, number> };
-export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
+// ask: the slash forms, where the LED loop's demand (slashDemands) is a group of the row's: the last one, of the row
+// of a token of no literal, which is no operator, so the loop ends there when the demand is refused.
+export function prattOpRow(r: PrattRule, plan: LexIdPlan, ask?: SlashForms): PrattOpRow {
   const ops = prattOpTables(r, plan);
   let size = 1;
   while (size < ops.size) size <<= 1;
@@ -4560,8 +4583,9 @@ export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
     if (lead > 0) rows[lead] |= OP_ROW.lead;
   }
   const ledIdx = new Map<number, number>();
-  for (const g of groupByPreserveOrder(r.leds, (b) => lidOf(plan, b.first))) {
-    const lid = g.key as number;
+  const asks = ask !== undefined && r.leds.length > 0 && slashDemands(r, ask).led;
+  if (asks && rows[0]) throw new Error(`portable: ${r.name}: an operator row for a token of no literal`);
+  for (const lid of [...groupByPreserveOrder(r.leds, (b) => lidOf(plan, b.first)).map((g) => g.key as number), ...(asks ? [0] : [])]) {
     if (ledIdx.size === OP_ROW.ledMax) throw new Error(`portable: ${r.name}: more than ${OP_ROW.ledMax} led groups do not fit the operator row`);
     ledIdx.set(lid, ledIdx.size + 1);
     rows[lid] |= ledIdx.size << OP_ROW.ledShift;
@@ -4615,6 +4639,21 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
     opAt: r.binary.some((b) => b.operandsAt),
   };
 }
+
+/** The binary operator's tests and its node's form, over how a target spells their parts: `refuse`, the left operand
+ *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's. */
+export type OperandSpell = {
+  is(flag: number): string;                      // the operator row's flag is set
+  low(form: string): string; left: string; right: string;   // a form's low bits (FORM_LOW); the two operands' forms
+  eq: string; ne: string;
+  test: string;                                  // the left operand fails its context or demand (PrattForms.test 'left' / 'demand')
+  keep: string; dem: string; skip: string;       // the node's pass bits from the left operand; a demand operator's form; the row's skip bit
+};
+export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string } => ({
+  refuse: `${E.is(OP_ROW.test)} && ${F.test === 'low' ? `${E.low(E.left)} ${E.ne} 0` : E.test} || ${E.is(OP_ROW.noUnary)} && ${E.low(E.left)} ${E.eq} ${FORM_UNARY}${F.opAt ? ` || ${E.is(OP_ROW.opAt)} && ${E.low(E.left)} ${E.eq} ${FORM_SKIP}` : ''}`,
+  refuseRight: F.opAt ? `${E.is(OP_ROW.opAt)} && ${E.low(E.right)} ${E.eq} ${FORM_SKIP}` : null,
+  form: `${F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | ${E.keep}` : ''}` : F.bin === 'demand' ? E.dem : '1'}${F.opAt ? ` | ${E.skip}` : ''}`,
+});
 
 /** The LED loop's exits: the literal ids of a Pratt rule's led groups (its leds by first literal)
  *  after which the loop ENDS when every arm of the group was tried and failed. The reference

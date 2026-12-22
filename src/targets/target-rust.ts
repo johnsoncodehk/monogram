@@ -14,9 +14,9 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { candMemoSites, type CandMemoSites, hasSlashSkips, slashReaders, slashDemands, nudTakesBp, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, hasSlashSkips, slashReaders, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, FORM_SKIP, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -651,9 +651,8 @@ const candRs = (d: Dispatch, i: number, cond: string, rid: number, more: string,
 // of one that failed.
 const beatsSlRs = (d: Dispatch, i: number, sl: boolean) => (sl ? `self.won(${beatsRs(d, 'self.pos', i)}, best_pos, lm)` : beatsRs(d, 'self.pos', i));
 const endSlRs = (sl: boolean) => (sl ? 'self.ended(lm); ' : '');
-// The rules that reach a read of a slash form and their hooked candidates (parser-ir.ts slashReaders), set per
+// The candidates that reach a read of a slash form (parser-ir.ts slashReaders), hooked, set per
 // emission; whether the grammar has slash forms.
-let SLASH_RULES_RS: Set<string> = new Set();
 let SLASH_ARM_RS: (r: RdRule | PrattRule, i: number) => boolean = () => false;
 let SLASH_RS = false;
 // `ck` moves past a winner only where a later candidate may be tried (Dispatch.final: else the
@@ -2508,23 +2507,21 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const ops = prattOpTables(r, ids);
   // The operator row (parser-ir prattOpRow): one load per LED iteration, the index masked to the
   // table's power-of-two length (in range by construction: no bounds check).
-  const row = prattOpRow(r, ids);
-  if (ir.slash && r.leds.length > 0 && SLASH_RULES_RS.has(r.name) && slashDemands(r, ir.slash).led) {
-    // (its other fields 0: no operator, so the loop ends there as before)
-    if (row.rows[0]) throw new Error(`rust: rule ${r.name} has an operator row for a token of no literal`);
-    row.rows[0] = ledDemandIdx(r, ids) * 2 ** OP_ROW.ledShift;
-  }
+  const row = prattOpRow(r, ids, ir.slash);
   const rowAt = (lid: string) => `Self::${r.name}_ROW[(${lid} as usize) & ${row.size - 1}]`;
   // Each arm's form, the postfix and binary nodes' (parser-ir prattForms); lf masks the low bits.
   const F = prattForms(r, ir, ids), fm = (i: number) => armFormRs(F.nud[i]!, true);
   const lf = (f: string) => lowRs(ir, f);
   // The operators a target context reads are a `match` behind the table's test bit; a demand
   // operator's left operand with a twin number goes to the cold demand_<rule> (demandFnsRs; p0 its mark).
-  const tgtDem = F.test === 'left' ? `match op_lid { ${F.leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`
-    : F.test === 'demand' ? `(${lf('form')} != 0 || (form & ${F.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))` : `${lf('form')} != 0`;
-  const binF0 = F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | (if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })` : ''}` : F.bin === 'demand' ? `(if tgt && (${F.dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${F.demForm} } else { 1 })` : '1';
-  // With an operandsAt operator (prattForms opAt) a skipped operator's node is FORM_SKIP (the row's skip bit).
-  const binF = F.opAt ? `${binF0} | ((row >> ${OP_ROW.skipShift}) & 2) as u8` : binF0;
+  const B = binaryForms(F, {
+    is: (flag) => (flag === OP_ROW.test ? 'tgt' : flag === OP_ROW.noUnary ? 'no_unary' : `row & ${flag} != 0`), low: lf, left: 'form', right: 'self.form', eq: '==', ne: '!=',
+    test: F.test === 'left' ? `match op_lid { ${F.leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`
+      : `(${lf('form')} != 0 || (form & ${F.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))`,
+    keep: `(if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })`,
+    dem: `(if tgt && (${F.dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${F.demForm} } else { 1 })`,
+    skip: `((row >> ${OP_ROW.skipShift}) & 2) as u8`,
+  });
   // A gated prefix operator (`await`, PrattRule.prefix's `when`) is one only where the context word
   // passes: a guard on its own arm, so no other operator's lookup reads the word.
   const preArms = ops.pre.map((p) => `${p.lid}${p.when ? ` if ctx & ${p.when.mask} == ${p.when.val}` : ''} => Some((${p.rbp}, ${p.tgt}, ${p.form}))`).join(', ');
@@ -2534,17 +2531,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const won = (i: number, form: string, tail: boolean, capped: boolean) =>
     `best_pos = self.pos;${markRs(d, i)} bf = ${form}; bt = ${tail}; bc = ${capped};${ckPastRs(d, i)}`;
   // Slash forms (trail.algo.ts), as the Go target's: a rule that reaches a read hooks its NUD arms that may read one, the
-  // candidates and the committed ones, so a NUD that fails leaves the log as it was; one whose NUD takes the regex token
-  // demands it at a slash literal, in that literal's case of the commit switch (before the switch where a rule has
-  // none), one with a slash operator demands division at the regex token, in the LED group the row of a token of no
-  // literal names (at the loop's head where a rule has no LED switch).
-  const sl = SLASH_RULES_RS.has(r.name), slArm = (i: number) => SLASH_ARM_RS(r, i);
-  const dm = sl ? slashDemands(r, ir.slash!) : null;
-  const slashLids = dm?.nud ? ir.slash!.lits.map((l) => String(lidOf(ids, l))) : [];
-  const nudTest = `if self.demand(1) { let lm = self.lg_len() - 1; let n = self.${r.name}_nud(${nudTakesBp(r) ? 'min_bp' : ''}); if ${SHAPE_RS !== null ? '!n' : 'n.is_none()'} { self.undo(lm); } return n; }`;
-  const ledTest = dm?.led ? `if t.kid == ${kidOf(ids, ir.slash!.regex)} && self.demand(0) { continue; }` : null;
-  const NUD_DEMAND = '/*nud demand*/';
-  let nudPlaced = false;
+  // candidates and the committed ones, so a NUD that fails leaves the log as it was.
+  const slArm = (i: number) => SLASH_ARM_RS(r, i);
   const lost = lostRs;
   // How the bp frame holds its left operand. The CST build: `left`, the node returned by the NUD or the
   // last led, pushed by each arm that takes it. The typed build (rsRuleTy): the left stays on the
@@ -2584,48 +2572,40 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
             if h { if ok { ${slArm(i) ? 'self.won(true, best_pos, lm); ' : ''}${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', `self.form = ${fm(i)}; self.tail = ${tail};${cap === 'tail' ? '' : ` self.capped = ${capRs(cap)};`} `)} } ${endSlRs(slArm(i))}self.back(save); ${lostRs} ${nudFailRs()} }
             ${slArm(i) ? `let ok = ok && ${beatsSlRs(d, i, true)}; if !ok { self.ended(lm); }
             ` : ''}${candRs(d, i, 'ok', aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`)} }`,
-    // An operand that parses but is not the target the operator requires fails the whole Pratt
-    // call, whatever another arm matched.
-    nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {
-            ${slArm(i) ? 'let lm = self.lg_len(); ' : ''}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `let ok = ${lvBpRs(r.lv?.prefix, r.name, 'pbp')};
-            if ok && ptgt && ${lf('self.form')} != 0 { ${endSlRs(slArm(i))}self.back(save); ${lost} self.capped = false; return false; }
-            if ok && ${beatsSlRs(d, i, slArm(i))} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} ${endSlRs(slArm(i))}}` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
-                Some(_) if ptgt && ${lf('self.form')} != 0 => { ${endSlRs(slArm(i))}self.back(save); ${lost} self.capped = false; return None; }
-                Some(operand) if ${beatsSlRs(d, i, slArm(i))} => { ${pushRs('operand')} best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
-                _ => { ${lost} ${endSlRs(slArm(i))}}
-            }`}
-            self.back(save);
-        }`,
+    prefix: (i, commit) => {
+      const undo = `${endSlRs(slArm(i))}self.back(save); ${lost}`, call = lvBpRs(r.lv?.prefix, r.name, 'pbp');
+      const refuse = `{ ${undo} self.capped = false; return ${T ? 'false' : 'None'}; }`, fin = () => finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save');
+      const win = () => `best = Some(${fin()}); ${won(i, 'pform', true, false)}`, lose = `{ ${lost} ${endSlRs(slArm(i))}}`, state = 'self.form = pform; self.tail = true; self.capped = false; ';
+      return `${commit ? '' : '        '}if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {
+            ${slArm(i) ? 'let lm = self.lg_len(); ' : ''}${commit ? 'let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();\n            ' : ''}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
+            ${T ? commit ? `if ${call} {
+                if ptgt && ${lf('self.form')} != 0 ${refuse}
+                ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', state)}
+            }
+            ${undo}` : `let ok = ${call};
+            if ok && ptgt && ${lf('self.form')} != 0 ${refuse}
+            if ok && ${beatsSlRs(d, i, slArm(i))} { ${win()} } else ${lose}` : `match ${call} {
+                Some(_) if ptgt && ${lf('self.form')} != 0 => ${refuse}
+                Some(operand)${commit ? '' : ` if ${beatsSlRs(d, i, slArm(i))}`} => { ${pushRs('operand')} ${commit ? `let n = ${fin()}; ${state}return Some(n);` : win()} }
+                ${commit ? `None => { ${undo} }` : `_ => ${lose}`}
+            }`}${commit ? '' : '\n            self.back(save);'}
+        }`; },
     dispatch: dispatchRsL('t', false),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`, nudFailRs, true),
+    committed: (conds, body, returns) => commitRs(conds, body, nudFailRs, returns),
+    commitLeaf: (i) => `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`,
     // A 'tail' cap leaves the flag as the trailing operand set it.
-    commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.name, `nud${i}`, rid), memoCondRs(site, cond), undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`, false, slArm(i)), nudFailRs),
-    commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {
-            ${slArm(i) ? 'let lm = self.lg_len(); ' : ''}let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
-            self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `if ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
-                if ptgt && ${lf('self.form')} != 0 { ${endSlRs(slArm(i))}self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return false; }
-                ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', 'self.form = pform; self.tail = true; self.capped = false; ')}
-            }
-            ${endSlRs(slArm(i))}self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
-                Some(_) if ptgt && ${lf('self.form')} != 0 => { ${endSlRs(slArm(i))}self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
-                Some(operand) => { ${pushRs('operand')} let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
-                None => { ${endSlRs(slArm(i))}self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
-            }`}
-        }`, nudFailRs),
+    commitSeq: (i, cond, tail, cap, undo, nullable, site) => commitBodyRs(aid(r.name, `nud${i}`, rid), memoCondRs(site, cond), undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`, false, slArm(i)),
     get commitFail() { return nudFailRs(); },
     nudEnd: '    }',
-    commitSw: slashLids.length === 0 ? commitSwRs : { ...commitSwRs, sw: (by, cases, dflt) => {
-      if (by !== 'lid') return commitSwRs.sw(by, cases, dflt);
-      nudPlaced = true;
-      // (the slash literals of one case stay one case)
-      const at = slashLids.map((k) => cases.find((c) => c.keys.includes(k)));
-      const own = [...new Set(at)].map((c) => ({ keys: slashLids.filter((_, i) => at[i] === c), stmt: [nudTest, c === undefined ? dflt : c.stmt].filter((x) => x !== '').join('\n'), ends: false }));
-      return commitSwRs.sw(by, [...cases.map((c) => ({ ...c, keys: c.keys.filter((k) => !slashLids.includes(k)) })).filter((c) => c.keys.length > 0), ...own], dflt);
-    } },
+    commitSw: commitSwRs,
+    // (in the switches, as the Go target's)
+    demand: {
+      inSwitch: true,
+      nud: (test, bp) => { const ask = `if self.demand(1) { let lm = self.lg_len() - 1; let n = self.${r.name}_nud(${bp ? 'min_bp' : ''}); if ${T ? '!n' : 'n.is_none()'} { self.undo(lm); } return n; }`; return test === null ? ask : `        if ${test} { ${ask} }`; },
+      led: (kid, inGroup) => `${inGroup ? '' : '            '}if t.kid == ${kid} && self.demand(0) { continue; }`,
+    },
     led: {
       tailOpen: '!tail_closed',
       lbpAbove: (lbp) => `${lbp} > min_bp`,
@@ -2648,7 +2628,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     opRow: `            let row = ${rowAt('t.lid')};`,
     // on the row's dense led index (cases 1..k): a jump table whatever the lids
     ledSwitch: (cases) => `            match row >> ${OP_ROW.ledShift} {
-${[...cases, ...(ledTest === null ? [] : [{ idx: ledDemandIdx(r, ids), arms: [ledTest] }])].map((c) => `                ${c.idx} => {\n${c.arms.map((a) => `                ${a}`).join('\n')}\n                }`).join('\n')}
+${cases.map((c) => `                ${c.idx} => {\n${c.arms.map((a) => `                ${a}`).join('\n')}\n                }`).join('\n')}
                 _ => {}
             }`,
     postfixToks: (kids) => `            match t.kid {
@@ -2665,17 +2645,17 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : `let s
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
             if lbp <= min_bp { break; }
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
-            if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2${F.opAt ? ` || row & ${OP_ROW.opAt} != 0 && ${lf('form')} == ${FORM_SKIP}` : ''} { ${noneRet} }
+            if ${B.refuse} { ${noneRet} }
             let led_save = self.pos;
             ${T ? 'let lt = self.scratch.len();' : `let sb = self.scratch.len(); ${pushRs('left')}`}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
             ${T ? `if !${lvBinRs(r.lv?.binary, r.name)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
-            ${pushRs('rhs')}`}${F.opAt ? `
-            if row & ${OP_ROW.opAt} != 0 && ${lf('self.form')} == ${FORM_SKIP} { self.back(led_save); ${T ? noneRet : 'self.scratch.truncate(sb); return None;'} }` : ''}
+            ${pushRs('rhs')}`}${B.refuseRight ? `
+            if ${B.refuseRight} { self.back(led_save); ${T ? noneRet : 'self.scratch.truncate(sb); return None;'} }` : ''}
             ${fin}
-            if self.capped { self.form = ${binF}; return ${ret}; }
-            form = ${binF};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}
+            if self.capped { self.form = ${B.form}; return ${ret}; }
+            form = ${B.form};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}
         }`; },
     entry: (bp) => `    fn parse_${r.name}(&mut self) -> ${rsRuleTy()} {
         self.${r.name}_bp(${bp ? '0' : ''})
@@ -2692,14 +2672,14 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
         if self.capped { return ${ret}; }${tail === 'none' ? '' : `
         let ${tail === 'reassigned' ? 'mut ' : ''}tail_closed = self.tail;`}
         loop {
-            let t = match self.peek() { Some(t) => t, None => break };${ledTest !== null && r.leds.length === 0 ? `\n            ${ledTest}` : ''}`,
+            let t = match self.peek() { Some(t) => t, None => break };`,
     bpClose: `        self.capped = false;
         self.form = form;
         ${ret}
     }${lvBpFnRs(r)}`,
     nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {
         self.capped = false;
-        ${rsPeekOrFail()}${slashLids.length === 0 ? '' : NUD_DEMAND}`,
+        ${rsPeekOrFail()}`,
     nudOpen: `        let save = self.pos; let sb = self.scratch.len(); ${ckLetRs(d)}
         let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(d)}
         let (mut bf, mut bt, mut bc) = (0u8, false, false);`,
@@ -2711,15 +2691,8 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
         ${rsBestRs()}
     }`,
   };
-  const text = prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
-  return slashLids.length === 0 ? text : text.replace(NUD_DEMAND, nudPlaced ? '' : `\n        if ${slashLids.map((l) => `t.lid == ${l}`).join(' || ')} { ${nudTest} }`);
+  return prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
 }
-// The LED switch's case that asks the slash demand: one past the rule's own groups.
-const ledDemandIdx = (r: PrattRule, ids: LexIdPlan): number => {
-  const k = prattOpRow(r, ids).ledIdx.size + 1;
-  if (k > OP_ROW.ledMax) throw new Error(`rust: rule ${r.name} has no LED group left for the slash demand`);
-  return k;
-};
 
 
 function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
@@ -4491,7 +4464,7 @@ pub fn trivia(src: &str, a: usize, b: usize) -> Vec<isize> { lex_trivia(src, a a
 
 function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
     const ar = buildArenaIdPlan(ir, ids);
-    { const sr = ir.slash ? slashReaders(ir, ir.slash) : null; SLASH_RS = sr !== null; SLASH_RULES_RS = sr?.rules ?? new Set(); SLASH_ARM_RS = sr?.arm ?? (() => false); }
+    { const sr = ir.slash ? slashReaders(ir, ir.slash) : null; SLASH_RS = sr !== null; SLASH_ARM_RS = sr?.arm ?? (() => false); }
     const shapeB = ir.sites?.entry?.multi === true;
     // EntryMeta: what Builder::entry_meta returns, for a grammar with an entry group; nothing reads it
     // in a grammar without one. The Builder trait's validate_entries / entry_meta are part of the
