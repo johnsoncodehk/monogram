@@ -182,6 +182,7 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
     const fn = isFunction(p.initializer) || isFunctionType(p.type), constant = !!(p.parent.flags & ts.NodeFlags.Const);
     return constant ? (fn ? 'const.fn' : 'const.decl') : fn ? 'variable.fn' : /^[A-Z][A-Z0-9_]+$/.test(text) ? 'variable.caps' : 'variable.decl';
   }
+  if (ts.isBindingElement(p) && p.initializer === n) return valueRole(n);                  // `{ a = B }`: the default, not the name
   if (ts.isBindingElement(p) && p.name === n) {
     let r: ts.Node = p; while (ts.isBindingElement(r) || ts.isObjectBindingPattern(r) || ts.isArrayBindingPattern(r)) r = r.parent;
     return ts.isParameter(r) ? 'parameter' : !ts.isVariableDeclaration(r) || ts.isCatchClause(r.parent) ? 'variable.catch' : r.parent.flags & ts.NodeFlags.Const ? 'const.decl' : 'variable.decl';

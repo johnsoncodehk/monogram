@@ -396,7 +396,14 @@ const cases: Case[] = [
     // (the parameters of an exported function, and one with a name of the library's)
     ...params(scope, ['export default ({', '  a,', '  b = 1,', '}) => c;', 'd.then(document => document.e);'], ['1 a', '2 b', '4 document']),
     // (a declared constant is no member)
-    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '1 c']) : []),
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '!1 c']) : []),
+    // A name that is given a function is drawn as a function's: a variable, a member, a parameter by its default. One
+    // with a look of its own keeps it, and a value in brackets is no function.
+    ...drawn('names of functions', 'entity.name.function')(scope, ['a = () => 1;', 'b.c = function () {};', 'class D { e = async f => f; }', 'function g(h = () => 1, i = (j), k) {}', 'module.exports = function () {};', 'l.m = (n) + 1;', 'o = async (', 'p = ({'],
+      ['0 a', '1 c', '!1 b', '2 e', '3 h', '!3 i', '!3 k', '!4 exports', '!5 m', '6 o', '7 p']),
+    // (and by its type: a variable's, a parameter's, a member's)
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
+      ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),
     // A name in capitals is a constant where it is used, not where it is listed, declared or a key.
     ...drawn('names in capitals', 'variable.other.constant')(scope, ['a = MAX_A + B.MIN_B?.C;', 'f(D, E, [F], G ? H : I);', "import { J, K, L } from 'm';", 'n = { O, P, Q: R };', 'class S {', '  static T = `${U}`;', '}', 'let V = aB, Bc = W1;', 'switch (X) { case Y.Z: }'],
       ['0 MAX_A', '0 B', '0 MIN_B', '0 C', '1 D', '1 E', '1 F', '1 G', '1 H', '1 I', '!2 J', '!2 K', '!2 L', '!3 O', '!3 Q', '3 R', '!5 T', '5 U', '!7 V', '!7 aB', '!7 Bc', '7 W1', '8 X', '8 Y', '8 Z']),
@@ -498,7 +505,7 @@ const cases: Case[] = [
     ['interface A {', '}'], ['type A = {', '};'], ['class A {', '}'],
   ] as const).map(([open, close]) => ({
     label: `${scope}: a member without a \`;\` ends with its type (\`${open}\`)`, scope, lines: [open, '  a: B', '  b: C', '  c(): D', '  d: (x: E) => F', '  e?: G', close],
-    checks: [2, 4, 5].map(line => ({ line, text: 'bde'[line === 2 ? 0 : line - 3]!, scope: 'variable.object.property' })).concat({ line: 3, text: 'c', scope: 'entity.name.function' }),
+    checks: ([[2, 'b', 'variable.object.property'], [3, 'c', 'entity.name.function'], [4, 'd', 'entity.name.function'], [5, 'e', 'variable.object.property']] as const).map(([line, text, scope]) => ({ line, text, scope })),
   }))),
   // ── A word in a type is what the grammar reads there: a reserved word a keyword, the operand of `typeof` a
   // value, `new` and `this` in the place of a name themselves, a tuple's label and a member's key no type.
