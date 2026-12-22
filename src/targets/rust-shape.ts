@@ -138,6 +138,16 @@ const RS_COOKS: Record<string, string> = {
         }
         W_FALSE
     }`,
+  tsJsxBlankText: `fn cook_ts_jsx_blank_text(&mut self, s: &str) -> W {
+        let mut line = false;
+        for c in s.chars() { match c {
+            '\\n' | '\\r' | '\\u{2028}' | '\\u{2029}' => line = true,
+            '\\t' | '\\u{b}' | '\\u{c}' | ' ' | '\\u{85}' | '\\u{a0}' | '\\u{1680}' | '\\u{2000}'..='\\u{200b}' | '\\u{202f}' | '\\u{205f}' | '\\u{3000}' | '\\u{feff}' => {}
+            _ => return W_FALSE,
+        } }
+        if line { W_TRUE } else { W_FALSE }
+    }`,
+  stringBody: `fn cook_string_body(&mut self, s: &str) -> W { self.w_text(&s[1..s.len() - 1]) }`,
   privateName: `fn cook_private_name(&mut self, s: &str) -> W { self.cook_identifier_name(&s[1..]) }`,
   tsTemplateText: `fn cook_ts_template_text(&mut self, s: &str) -> W {
         let body = template_body(s);

@@ -53,14 +53,14 @@ interface Case { label: string; scope: string; lines: string[]; checks: Check[];
 const drawn = (what: string, wanted: string) => (scope: string, lines: string[], texts: string[]): Case[] => [{ label: `${scope}: ${what} of ${JSON.stringify(lines[0])}`, scope, lines,
   checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
 const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
-const names = drawn('names', 'variable.other.readwrite');
+const names = drawn('names', 'variable.other.readwrite'), keys = drawn('keys', 'meta.object-literal.key');
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
   // `default:` is a key where its line shows one, and a switch's clause everywhere else.
   ...['source.ts', 'source.js'].map((scope): Case => {
     const keys = ['x = { default: 1 };', 'x = { a: 1, default: b };', '  default: b,', "  default: 'medium'", '  default: -1', '  default: { a: 1 }'];
-    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: {', '  default: // a, b,'];
+    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: // a, b,', '  default: {'];   // (that brace last: what stands below it is another matter)
     return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
       checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
   }),
@@ -304,7 +304,10 @@ const cases: Case[] = [
   ...params('source.ts', ['interface A {', '  [key: string]: T;', '  "k"(data: U): V;', '}'], ['1 key', '!1 string', '!1 T', '2 data']),
   ...params('source.ts', ['function isT(x: unknown, y: U): x is T {}', 'const f = (z: unknown): z is T => true;', 'let is = 1, u: is;'], ['0 x', '1 z', '!0 T', '!2 is', '!2 u']),
   ...params('source.tsx', ['x = React.memo(', '  ({', '    enabled,', '  }: P) => enabled);'], ['2 enabled']),
+  ...params('source.tsx', ['x = forwardRef(', '  (', '    {', '      a,', '    }: B,', '    ref,', '  ) => 1);'], ['5 ref']),
   ...params('source.tsx', ['x = (', '  <a b={c}>', '    text, more', '  </a>', ');'], ['!1 c', '!2     text, more']),
+  ...params('source.tsx', ['function x() {', '  return (', '    // d', '    <a b={c}>', '    text, more', '    </a>', '  );', '}'], ['!3 c', '!4     text, more']),
+  ...params('source.tsx', ['function x() {', '  return (', '    /* d */ <a b={c}>', '    text, more', '    </a>', '  );', '}'], ['!2 c', '!3     text, more']),
 
   // ── Type arguments of a call: whatever the type rule can hold between `<` and the `>` a `(` or a template follows.
   // Where the list goes on over lines, the first line decides when it ends at a `<` or in a bracket opened there.
@@ -327,6 +330,8 @@ const cases: Case[] = [
     ...params(scope, ['const a = {', '  b(c, d = 1) { return c; },', '  async e({ f }, [g], ...h) {},', "  *i(j) {}, set k(l) {}, 'm'(n) {}, [o](p) {},", '  get(q) {}, delete (r) {},', '};'],
       ['1 c', '1 d', '2 f', '2 g', '2 h', '3 j', '3 l', '3 n', '!3 o', '3 p', '4 q', '4 r']),
     ...params(scope, ['f({ on(a) { b(c); } }, function (d) { e(g); });'], ['0 a', '0 d', '!0 c', '!0 g']),
+    ...params(scope, ['a = {', '  1(b, c) { d; }, 0x2(e) { },', '  with(...f) { g; },', '};', 'with (h) { i; }', 'if (j) { k; }'], ['1 b', '1 c', '!1 d', '1 e', '2 f', '!2 g', '!4 h', '!5 j']),   // a method named by a number, or by a word of a statement
+    ...drawn('the word of a constructor', 'storage.type')(scope, ['class A {', '  constructor(...b) { }', '}'], ['1 constructor']),
     ...callees(scope, ['const a = {', '  b(c) {},', '  get d() { return 1; },', '};'], ['1 b', '2 d']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['export function about(a) { b; }', 'function into(c) { d; }', 'const e = { f(g) { h; } };'], ['!0 b', '!1 d', '2 h']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['a(`b) {`);', 'c;', "d(') {');", 'e;', "const f = { g(h = '(', i = `)`) { j; } };"], ['!1 c', '!3 e', '4 j']),
@@ -336,12 +341,33 @@ const cases: Case[] = [
     ...params(scope, ['if (a) { b } else if (c) { d }', 'switch (e) { case 1: { f(g) } }', 'while (h) { i }', 'const j = k ?', '  l(m) : { n: o };', 'class A extends B(p) { }'], ['!0 a', '!0 c', '!1 e', '!1 g', '!2 h', '!4 m', '!5 p']),
   ]),
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('built-in types', 'support.type')(scope, ['const a = { string: 1, number: string.b, c: any() }; if (number < 1 || symbol === d) { }'], ['!0 string', '!0 number', '!0 any', '!0 symbol']),
+    ...drawn('built-in types', 'support.type')(scope, ['let a: string, b: number; // c', 'let d = <', '  any', '>(e as unknown || f);', 'type H = {', '  i: string', '  j: K extends any ? never : object;', '};'], ['0 string', '0 number', '2 any', '3 unknown', '5 string', '6 any', '6 never', '6 object']),
+    ...types(scope, ['class A {', '  a!: B;', '  static #c!: D<E>;', '  f = g!; h: I;', '}'], ['1 B', '2 D', '2 E', '!3 g', '3 I']),
+    ...types(scope, ['type A = {', '  (b: C): D<E>;', '  <F>(g: H): I<J>[];', '  [K in L]-?: M<N>;', '  o(p): Q<R>;', '};'], ['1 D', '2 I', '3 M', '!4 o', '4 Q']),
+    ...types(scope, ['class A {', '  a = new Map<string, {', '    b: C;', '  }>();', '  d: E;', '}', 'if (f < g && {', '  h: i }.h) j;'], ['2 C', '4 E', '!7 i']),   // the list stays open over the bracket, and the class body with it
+    ...types(scope, ['function a() {', '  return (', '    b: C,', '    d: E,', '  ) => 1;', '  return (', '    f', '      ? g : h', '  );', '}'], ['2 C', '3 E', '!7 h']),
+    ...names(scope, ['function a() {', '  return (', '    /* b */ (c).d &&', '    // e', '    f', '  );', '  return (', '    // g', '    h,', '  ) => 1;', '}'], ['2 c', '4 f', '!8 h']),   // code after a comment is code, a parameter below one a parameter
+    ...types(scope, ['function a(b: c): b is { d: E } {', '  return f ? g : h;', '}', 'declare function i(j: k): asserts j is {', '  l: M;', '} & N;'], ['0 E', '!1 h', '4 M', '5 N']),
+    ...types(scope, ['type A<', '  B extends C = D extends E[]', '    ? F', '    : G,', '  H = I,', '> = J;'], ['2 F', '3 G', '4 I', '5 J']),   // a type's branches begin their lines
+    ...types(scope, ['a = function <B>(', '  this: C[],', ') { }'], ['0 B', '1 C']),
+    ...types(scope, ['a(b<C, D>, e);', 'f = new g<H>;', 'i = new j<K /* l */, M>();', 'n(o<p, q>r);', 's = t<u>.5;', 'v<w /* x */, y>z;'], ['0 C', '0 D', '1 H', '2 K', '2 M', '!3 p', '!3 q', '!4 u', '!5 w']),   // nothing compares with a `,` or a `;`
+    ...types(scope, ['let a: B | C, d: E[], f!: G;', 'let h: I = j ? k : l, m;'], ['0 B', '0 E', '0 G', '!0 d', '!1 k', '!1 l']),
+    ...types(scope, ['a = {', '  b<C = any, D extends E = F>(', '    g?: H<C>,', '    ...i: J[]', '  ): K { return l; },', '  m(', '    { n }: O,', '  ) { },', '};', 'p(', '  q ? r : s,', '  { t: u },', ');'], ['1 C', '1 D', '1 E', '1 F', '2 H', '3 J', '4 K', '!4 l', '6 O', '!10 r', '!10 s', '!11 u']),   // a method of an object, and a call: no argument begins `name:`
+    ...params(scope, ['a = {', '  b(', '    // c', '    g?: H,', '    ...i: J[]', '  ) { },', '  m(', '    { n }: O,', '  ) { },', '};', 'p(', '  q ? r : s,', '  { t: u },', ');'], ['3 g', '4 i', '7 n', '!11 q', '!11 r', '!12 u']),
+    ...(scope === 'source.ts' ? types(scope, ['function a() { return <B>c; }', 'throw <D<E>>f;', 'g = h < i;', "j = <K>'l';", 'm = n < o > "p";'], ['0 B', '1 D', '1 E', '!2 i', '3 K', '!4 o']) : []),   // a word that a value follows is no operand
+    ...types(scope, ['const { a, b }: { c: D } = e;', 'let [f]: [G, H] = i, j = k;', 'for (const { l } of m) { n ? { o } : p; }', 'const {', '  q', '}: R<S> = t;', 'u = v;'], ['0 D', '!0 e', '1 G', '1 H', '!1 i', '!1 k', '!2 m', '!2 p', '5 R', '5 S', '!5 t', '!6 v']),   // the type of a destructured variable
+    ...types(scope, ['a = {', '  1(b: C, d) { e; },', '};'], ['1 C']),
+    ...params(scope, ['a = {', '  b: c(', "  d: 'e',", '  f: 1,', '  g(', "    h: 'i' | 'j',", '    k: 0 | 1,', '  ) { },', '};'], ['!2 d', '!3 f', '5 h', '6 k']),   // a call that is still being typed takes no key below it
+    ...drawn('the word for the object itself', 'variable.language')(scope, ['class A { b(): this is C { } }', 'function d(e): e is F { }'], ['0 this', '!1 e']),
+    ...drawn('constants', 'variable.other.constant')(scope, ['const // a', '  b = 1, // c', '  /* d */', '  e = f(g, h = 2),', '', '  i = 3;', 'j = 4;', 'const k = 5, // l', '  m = 6', 'n = 7'], ['1 b', '3 e', '!3 h', '5 i', '!6 j', '8 m', '!9 n']),   // the list goes on over a comment and below its keyword
     ...drawn('the words before a member', 'storage.modifier')(scope, ['abstract class A {', '  public abstract b(c: D): E;', '  public static async f(g: H): Promise<I> { j; }', '  protected static override k(', '    l: M) { n; }', '}'], ['1 public', '1 abstract', '2 public', '2 static', '2 async', '3 protected', '3 static', '3 override']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['a = new class extends B<C>() {', '  d(e: { f: G }): H<I, { j: K }>;', '  l: M;', '  n(): H<I, { j: K }> | H<L, { m: O }> {', '    p;', '  }', '};'], ['1 H', '!2 l', '3 H', '4 p']),
     ...params(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '  m(n): { o: P } {},', '};', 'switch (q) { case r(s): { t } }'], ['1 c', '2 i', '3 n', '!5 s']),
     ...types(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '};'], ['1 D', '1 E', '1 F', '2 H', '2 J', '2 L']),
   ]),
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...params(scope, ['a(accessor => accessor.g(b)).find(window => c); const d = async => 1; get => { e; };'], ['0 accessor', '0 window', '0 async', '0 get']),
     ...names(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
     ...names(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
     ...names(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
@@ -353,6 +379,59 @@ const cases: Case[] = [
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => names(scope, ['if (a) out.add(b); c(out, 1);'], ['0 out'])),
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...names(scope, ['a = accessor', 'b = public', 'c()'], ['0 accessor', '1 public']),
     ...drawn('the modifiers', 'storage.modifier')(scope, ['class A {', '  public static b = 1;', '  protected @c() d;', '  private abstract override [e]: F;', '}'], ['1 public', '1 static', '2 protected', '3 private', '3 abstract', '3 override'])]),
+  // ── The key of an object and its `:` have a scope of their own, told by what stands before the key on its line.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...keys(scope, ['a = {', '  b: 1,', "  'c': 2,", '  3: d,', '  [e.f]: 4,', '  default: 5,', '  g:', '    h,', '  i: () => j,', '};'], ['1 b', '1 :', '2 c', '2 :', '3 3', '3 :', '4 [', '4 ]', '4 :', '5 default', '5 :', '6 g', '6 :', '8 i', '8 :']),
+    ...keys(scope, ['a = { b: 1 };', 'f({c: d});', "return { ...e, 'g': 1 };", '({ h: i } = j);', 'k = { l:', 'm();'], ['0 :', '1 :', '2 :', '3 :', '4 :', '!5 m']),
+    ...names(scope, ['a = { b: 1, [c]: 2 };', 'f({'], ['0 b', '0 c']), ...callees(scope, ['a = { b: () => c, d: function () {} };'], ['0 b', '0 d']),
+    // (a conditional, its branch on a line of its own too)
+    ...keys(scope, ['a = b ? c : d;', 'a = b ?', '  c : d;', 'a = b ?', "  'c' : d;", 'a = b ?', '  { c: d }', '  : e;', 'a = b ? f(', '  c) : d;', 'a = { b: c ?', '  d : e, f };'], ['!0 :', '!2 :', '!4 :', '6 :', '!7 :', '!9 :', '10 :', '!11 :']),
+    // (a clause's word before a function without a name)
+    ...callees(scope, ['a = {', '  default: function () {},', '  default: b => c,', '};', 'switch (a) {', '  default: function b() {}', '}'], ['1 default', '2 default', '!5 default']),
+    // (the attributes of an import have VS Code's look: the key's scope without the `:`; the strings and numbers of a pattern are no keys)
+    ...keys(scope, ["import a from 'b' with { type: 'c' };"], ['0 type', '!0 :']),
+    ...keys(scope, ["const { 'a': b, 1: c } = d;", 'e = ({', "  'f': g,", '}) => h;'], ['!0 a', '!0 1', '!0 :', '!2 :']),
+    // (members whose head is not there, as while one types above them: a line that ends as a statement does is no object's)
+    ...keys(scope, ['  a: b;', "  'c': d | 'e;';", '  f: \';\',', '  g: { h: i },'], ['!0 :', '!1 :', '2 :', '3 g']),
+    // (the parameters of an exported function, and one with a name of the library's)
+    ...params(scope, ['export default ({', '  a,', '  b = 1,', '}) => c;', 'd.then(document => document.e);'], ['1 a', '2 b', '4 document']),
+    // (a declared constant is no member)
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '!1 c']) : []),
+    // (the first word below the brace of an object, though a block may follow `default:` on a line of its own)
+    ...keys(scope, ['a = {', '  b: {', '    default: {', '    },', '  }', '};', 'return {', '  // c', '', '  default: {', 'switch (d) {', '  default: {', '  }', '}', 'if (e) {', '  default: {'], ['2 default', '2 :', '9 default', '!11 default', '!15 default']),
+    // A name that is given a function is drawn as a function's: a variable, a member, a parameter by its default. One
+    // with a look of its own keeps it, and a value in brackets is no function.
+    ...drawn('names of functions', 'entity.name.function')(scope, ['a = () => 1;', 'b.c = function () {};', 'class D { e = async f => f; }', 'function g(h = () => 1, i = (j), k) {}', 'module.exports = function () {};', 'l.m = (n) + 1;', 'o = async (', 'p = ({'],
+      ['0 a', '1 c', '!1 b', '2 e', '3 h', '!3 i', '!3 k', '!4 exports', '!5 m', '6 o', '7 p']),
+    // A word of a type is a value where what stands before it takes one, and a type in one.
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('words of types', 'support.type.primitive')(scope, ['f(symbol); a.b(any, c); d(e, object);', 'if (number) {}', 'return string;', 'a = !never && unknown;', 'let bigint = a;', 'for (const b in object) {}', 'c = d as string;', 'type A = number', '  | symbol', '  | (any);'],
+      ['!0 symbol', '!0 any', '!0 object', '!1 number', '!2 string', '!3 never', '!3 unknown', '!4 bigint', '!5 object', '6 string', '7 number', '8 symbol', '9 any']) : []),
+    // (and by its type: a variable's, a parameter's, a member's)
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
+      ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),
+    // A name in capitals is a constant where it is used, not where it is listed, declared or a key.
+    ...drawn('names in capitals', 'variable.other.constant')(scope, ['a = MAX_A + B.MIN_B?.C;', 'f(D, E, [F], G ? H : I);', "import { J, K, L } from 'm';", 'n = { O, P, Q: R };', 'class S {', '  static T = `${U}`;', '}', 'let V = aB, Bc = W1;', 'switch (X) { case Y.Z: }'],
+      ['0 MAX_A', '0 B', '0 MIN_B', '0 C', '1 D', '1 E', '1 F', '1 G', '1 H', '1 I', '!2 J', '!2 K', '!2 L', '!3 O', '!3 Q', '3 R', '!5 T', '5 U', '!7 V', '!7 aB', '!7 Bc', '7 W1', '8 X', '8 Y', '8 Z']),
+    // (a clause, a label, a pattern of a declaration)
+    ...keys(scope, ['switch (a) {', '  case b:', "  case 'c': d();", '  default:', '  case B.e: f();', '}', 'outer: for (;;) {}', 'const { a: b } = c;', 'function f({ a: b }) {}'], ['!1 :', '!2 :', '!3 :', '!4 :', '!6 :', '!7 :', '!8 :']),
+  ]),
+  // (`<T>(` is an element in TSX)
+  ...([['source.ts', '<T>'], ['source.tsx', '<T,>']] as const).flatMap(([scope, T]) => ([
+    // (a member with a type, of a class without a name too, and of an object type)
+    ['class A {', "  b: C = 'd';", '  readonly e: F;', '  [g]: H;', '  [i: string]: J;', "  'k': L;", '}'],
+    ['a = class {', "  b: C = 'd';", '  [e]: F;', '};'], ['a = new class extends B {', '  c: D;', '};'], ['export default class {', '  a: B;', '}'],
+    ['type A = {', '  b: C,', '  [d: string]: E;', '};'], ['let a: {', '  b: C,', '  d: E', '};'], ['interface A { b: C, d: E }'],
+    // (its head not there, as while a type above it is typed: a line that ends as a statement does)
+    ['b: C;', '  static readonly d?: { e: F } | G[];', '  h: (i: J) => K; // l'],
+    // (parameters on lines of their own)
+    ['a = (', '  b: string,', '  c: D,', ') => b;'], [`a = async ${T}(`, '  b: T,', '  c: D,', ') => b;'],
+    ['a(b, (', '  c: D,', '  e: F,', ') => c);'], [`a(async ${T}(`, '  b: T,', ') => b);'], ['function a(', '  b: C,', '  d: E,', ') {}'],
+    ['let a: B, c: D, e: F;'],
+    ['a = function <T>(', '  b: T,', '  c: D,', ') {};'], ['a = {(', '  // b', '  c: D,', ') => e};'],
+  ]).flatMap(lines => {
+    const at = lines.flatMap((l, i) => [...l.matchAll(/(?<=: )[A-Z]/g)].map(m => `${i} ${m[0]}`));
+    return [...keys(scope, lines, lines.flatMap((l, i) => l.includes(':') ? [`!${i} :`] : [])), ...types(scope, lines, at)];
+  })),
   // ── A member access at the start of a line, after a string or a `}` is one as after a name.
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
     ...callees(scope, ['x = z', '  .object({ a: 1 })', '  .catch(b)', '  ?.finally(c); d = "e".in(f); g = {}.new(h);'], ['1 object', '2 catch', '3 finally', '3 in', '3 new']),
@@ -431,7 +510,7 @@ const cases: Case[] = [
     ['interface A {', '}'], ['type A = {', '};'], ['class A {', '}'],
   ] as const).map(([open, close]) => ({
     label: `${scope}: a member without a \`;\` ends with its type (\`${open}\`)`, scope, lines: [open, '  a: B', '  b: C', '  c(): D', '  d: (x: E) => F', '  e?: G', close],
-    checks: [2, 4, 5].map(line => ({ line, text: 'bde'[line === 2 ? 0 : line - 3]!, scope: 'variable.object.property' })).concat({ line: 3, text: 'c', scope: 'entity.name.function' }),
+    checks: ([[2, 'b', 'variable.object.property'], [3, 'c', 'entity.name.function'], [4, 'd', 'entity.name.function'], [5, 'e', 'variable.object.property']] as const).map(([line, text, scope]) => ({ line, text, scope })),
   }))),
   // ── A word in a type is what the grammar reads there: a reserved word a keyword, the operand of `typeof` a
   // value, `new` and `this` in the place of a name themselves, a tuple's label and a member's key no type.

@@ -142,7 +142,11 @@ const identStart = altPattern(idStart, uEsc);
 const identPart = altPattern(idCont, uEsc);
 const numericTailGuard = notFollowedBy(oneOf(range('0', '9'), range('A', 'Z'), range('a', 'z'), '_', '$', '\\'));
 const digits = seq(plus(digit), star(seq('_', plus(digit))));
-const Ident        = token(seq(identStart, star(identPart)), { identifier: true });
+// (a name in capitals is drawn as a constant wherever it is read, as VS Code's grammars draw it)
+const Ident        = token(seq(identStart, star(identPart)), {
+  identifier: true,
+  spelled: { pattern: seq(range('A', 'Z'), star(oneOf(range('A', 'Z'), digit, '_', '$'))), scope: 'variable.other.constant' },
+});
 // Numeric tokens end with `(?![0-9A-Za-z_$\\])`: the spec rule that a numeric literal
 // may not be immediately followed by an IdentifierStart or DecimalDigit. Without it,
 // `0b2`/`0B1102110`/`0o81010` would munch a valid prefix (`0b1`, `0B110`) and leave the

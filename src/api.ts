@@ -55,6 +55,10 @@ interface TokenOptions {
   // (`\p{…}` allowed), which the lexer's fallback for characters beyond the ASCII pattern uses.
   // Absent: ECMAScript's (`$`, `_`, ZWNJ / ZWJ, ID_Start / ID_Continue). See IdentifierClasses.
   identifierClasses?: { start: string; continue: string };
+  // Highlight-only, on the identifier token: names that are spelled in a way that says what they are, and the
+  // scope they carry where they are used as a value (`MAX_SIZE`, a constant by its writer's convention). A
+  // member of something has the scope with `.property` after it. See TokenDecl.spelled.
+  spelled?: { pattern: TokenPattern; scope: string };
   // A template-literal token: the engine tokenizes its `interpOpen … interpClose` holes. The rule
   // that parses a hole belongs to each REFERENCE of the token, not to the token (TypeScript's
   // template-literal type and its template-literal expression share one token): a bare reference
@@ -926,6 +930,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       embed: tok.opts.embed,
       identifier: tok.opts.identifier,
       identifierPrefix: tok.opts.identifierPrefix,
+      ...(tok.opts.spelled ? { spelled: tok.opts.spelled } : {}),
       ...(tok.opts.identifierClasses ? { identifierClasses: { ...tok.opts.identifierClasses } } : {}),
       template: tok.opts.template,
       regexContext: tok.opts.regexContext && {

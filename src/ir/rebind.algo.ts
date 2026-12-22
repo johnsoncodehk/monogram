@@ -52,7 +52,7 @@ export declare function rbmClear(): void;
 // @method
 export declare function rbCtx(): int;
 
-/* The candidate memo's (candmemo.algo.ts): a capped operand opens (what the close puts back) and
+/* The failure memo's (candmemo.algo.ts): a capped operand opens (what the close puts back) and
    closes: the memo reads and keeps nothing under a cap. */
 // @method
 export declare function cfmCapOpen(): int;

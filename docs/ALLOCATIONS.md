@@ -46,7 +46,7 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | ts | html | html-raw.html | parseWith | 971 | 271 | 2,628 | 2.71 | 9.70 | 95,492 | 98.3 | 352.4 | 1,513 | 46,244 | 49,248 |
 | ts | html | html-dense.html | parse | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
 | ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
-| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 68 | 0.00 | 0.00 | 3,452,624 | 81.7 | 121.5 | 3 | 1,812,356 | 1,640,268 |
+| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 72 | 0.00 | 0.00 | 3,456,848 | 81.8 | 121.6 | 3 | 1,812,356 | 1,644,492 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,428 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | acorn.js | slim-reuse | 42,251 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,194 | 50 | 0.00 | 0.01 | 974,544 | 71.3 | 135.5 | 3 | 538,024 | 436,520 |
@@ -58,13 +58,13 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 55 | 0.00 | 0.00 | 1,649,232 | 83.6 | 130.9 | 3 | 850,224 | 799,008 |
 | go | typescript | _tsserver.js ×4 | reuse | 19,728 | 12,597 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 69 | 0.00 | 0.00 | 4,525,776 | 107.6 | 141.3 | 3 | 1,988,456 | 2,537,320 |
+| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 75 | 0.00 | 0.00 | 4,535,888 | 107.9 | 141.6 | 3 | 1,988,456 | 2,547,432 |
 | go | javascript | acorn.js | reuse | 42,051 | 32,029 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | acorn.js | slim-reuse | 42,051 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 45 | 0.01 | 0.01 | 457,056 | 92.7 | 133.2 | 3 | 221,712 | 235,344 |
+| go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 47 | 0.01 | 0.01 | 458,464 | 93.0 | 133.6 | 3 | 221,712 | 236,752 |
 | go | javascript | _tsserver.js | reuse | 4,928 | 3,432 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js | slim-reuse | 4,928 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,725 | 55 | 0.00 | 0.00 | 1,694,608 | 86.0 | 123.5 | 3 | 896,440 | 798,168 |
+| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,725 | 57 | 0.00 | 0.00 | 1,696,016 | 86.0 | 123.6 | 3 | 896,440 | 799,576 |
 | go | javascript | _tsserver.js ×4 | reuse | 19,712 | 13,725 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-text.html | fresh | 64,920 | 25,853 | 51 | 0.00 | 0.00 | 3,749,584 | 57.8 | 145.0 | 3 | 2,257,500 | 1,492,084 |
@@ -117,15 +117,17 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | object | `{ pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, paren...` | 1 | 1 | 0.00 | 60 | 0.0% | 0 |
 | array | `[toks, lexFrom(src, N, false, N, N, N, false, false, [], false, fal...` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 
-## Where: go target, fresh, typescript grammar, acorn.js (top 8 of 8 sites by bytes)
+## Where: go target, fresh, typescript grammar, acorn.js (top 10 of 10 sites by bytes)
 
 | site (innermost function in the parser package) | allocations | bytes | share |
 |:--|--:|--:|--:|
-| `grown[...]` | 39 | 3,217,760 | 93.2% |
+| `grown[...]` | 39 | 3,217,760 | 93.1% |
 | `(*cursor).bmGrow` | 1 | 172,032 | 5.0% |
 | `(*cursor).bmPut` | 14 | 49,792 | 1.4% |
 | `(*engine).matchLit` | 7 | 7,344 | 0.2% |
 | `(*engine).pushLeaf` | 2 | 5,440 | 0.2% |
+| `(*cursor).cfmRPut` | 2 | 3,456 | 0.1% |
+| `(*cursor).cfmBGrow` | 2 | 768 | 0.0% |
 | `(*engine).matchTok` | 1 | 128 | 0.0% |
 | `lexFrom` | 3 | 112 | 0.0% |
 | `lexFrom.func2` | 1 | 16 | 0.0% |

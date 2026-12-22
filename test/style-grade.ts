@@ -259,6 +259,9 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'const limit = 1;', 'limit', 'variable.other.readwrite', false],                      // it is not read-write
   ['ts', 'const run = () => 1;', 'run', 'entity.name.function', true],
   ['ts', 'const run = () => 1;', 'run', 'variable.other.constant', true],
+  ['ts', 'let { width = MIN } = a;', 'MIN', 'variable.other.constant', true],                 // the default of a name is a value, not the name declared
+  ['ts', 'let { width = MIN } = a;', 'MIN', 'entity.name.function', false],
+  ['ts', 'let { width = MIN } = a;', 'width', 'variable.other.constant', false],
   ['ts', 'interface A { size: number }', 'size', 'variable.object.property', true],
   ['ts', 'interface A { size: number }', 'size', 'entity.name.function', false],
   ['ts', 'type A = B<string>;', 'B', 'entity.name.type', true],

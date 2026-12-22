@@ -304,6 +304,11 @@ treatments from the spec; neither is a term the author writes:
   The class arms put it around their `base` child unless that is one already (`onKind`). A method named `constructor` (the identifier, or a string with that value) is tsc's
   Constructor: synthesized `constructorName` on MemberName. A modifier word is its keyword token
   (`match` on the word's text), and `modifiers` is absent when it would be empty.
+- **Elements** (TSX: [`test/fixtures/shape-tsc-tsx.ts`](../test/fixtures/shape-tsc-tsx.ts), over `typescriptreact.ts`: the shape of
+  TypeScript plus the element rules). A name with hyphens (`data-id`) is several tokens in the grammar and one Identifier in tsc:
+  `text('name', 'more')` is the text from the start of one child to the end of another. JsxAttributes without an attribute is an
+  empty node at the end of the token before it (`{ after: X }`). A JsxText starts where its text does (tsc's `pos`; `getStart()` would skip
+  its leading blanks). `<a.b-c>` is a name by the JSX specification, and its AST is built; tsc rejects the text.
 - **Types.** A TypeReference's name is an EntityName: `A.B<T>` is built from the TypeReference `A`, whose name the
   parent reads (`field`; over a `typeof`, the TypeQuery with its type arguments). A union / intersection is
   right-nested in the grammar and flat in tsc: the parent takes over the members of its right operand.
@@ -328,6 +333,15 @@ treatments from the spec; neither is a term the author writes:
   ExportDeclaration (NamedExports, NamespaceExport, `isTypeOnly`), ExportAssignment (`export =`,
   `export default x`), NamespaceExportDeclaration, ImportAttributes. The `export` / `declare` /
   prefix arms are pass-through; they hand `modifiers` down.
+
+### Arms that begin alike
+
+Two arms of a rule can begin with the same steps: `<a b={…}/>` and `<a b={…}></a>`. A generated parser reads that start
+once (`AltShare`, `src/ir/parser-ir.ts`), also when it builds a shape: the arm whose end matched is noted, and its node
+is built from what the start and the end left. Read once per arm instead, the start would be read twice at each level
+where it nests in itself (2^depth). What the parser does while it reads the start (slot tags, iteration markers,
+inherited attributes, thread states) must be the same for every arm of the group; where a shape makes it differ, the
+emitter refuses the shape and names the rule and the arms (`shapeShares`).
 
 ### What a generated parser must have at hand, per operator (the parser-emit table)
 
@@ -356,6 +370,6 @@ treatments from the spec; neither is a term the author writes:
 | [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (shape vs reference parser) | The ESTree shape against acorn on node_modules, and the tsc shape against tsc on 20 conformance folders (`TSC_FOLDERS`, single-file cases), recorded per folder in `test/shape2-oracle-record.json`: top-level statements 28,975 identical of 29,028 compared of 34,353; whole files 2,425 identical of 2,437 compared of 3,928. It fails on a regression against the record, never on a difference. |
 | [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (built boards) | The TypeScript shape-building parser ≡ the evaluator, per expression statement, top-level statement and file, on node_modules (ESTree) and conformance/expressions (tsc). What the tsc board does NOT reach: every class / function declaration and import (the `modifiers` nodes attribute is not built yet, so they are outside what the plans build), and templates; the witnesses the corpus misses are in [`test/fixtures/shape-built-witnesses.ts`](../test/fixtures/shape-built-witnesses.ts) (a class expression's heritage clause). |
 | [`test/shape-typed-rust.ts`](../test/shape-typed-rust.ts) | The typed Rust AST ≡ the evaluator: namedcalc, string and number attributes read across operators, a losing candidate, and the tsc expression shape's synthesized subset (every inherited attribute at its default: [`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) on conformance/expressions files (whole files: most hold a type annotation, which the shape does not map, so they compare as missing on both sides). |
-| [`test/shape-typed-tsc.ts`](../test/shape-typed-tsc.ts) | The typed AST of TypeScript ≡ `tsc`'s tree (kinds, positions, fields, the order of the children) on `checker.ts`, `parser.ts`, `gen-tm.ts`, `typescript.ts` and the whole conformance corpus, the parts of a file with several each on its own; and what has no typed AST is exactly the list [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) (`--write` records it) |
+| [`test/shape-typed-tsc.ts`](../test/shape-typed-tsc.ts) | The typed AST of TypeScript and of TSX ≡ `tsc`'s tree (kinds, positions, fields, the order of the children) on `checker.ts`, `parser.ts`, `gen-tm.ts`, `typescript.ts`, `jsx-corpus.tsx` (the element input of the profile) and the whole conformance corpus, the parts of a file with several each on its own; and what has no typed AST is exactly the list [`shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) (`--write` records it) |
 
 It runs under `npm run check` (see [`docs/TESTING.md`](TESTING.md)).

@@ -7,13 +7,13 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
-import { candMemoSites, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
-import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
+import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import { cookTable } from '../shape/shape-cook.ts';
@@ -95,12 +95,14 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 // go onto the child stack above the best so far (slot `c`); `win` finishes them into one slot
 // there and `_keep(b, c)` moves it down to the list's slot `b`, over the best it beat; one that
 // loses drops back to `c`.
-// A memo site (parser-ir.ts candMemoSites; the building form only): the candidate runs unless its
-// failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
+// A failure-memo site (parser-ir.ts planFailMemo; the building form only): the attempt runs unless its
+// failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd): in place
+// where the frame has the start in a local, else a function of its own (memoFnTs). `km`: the demand log's length at the start.
 // The memo's run-time part is printed where a site or a re-bind (which closes it under a cap) reads it.
-const cfmOnTs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
-const memoCondTs = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && cfmEnd(${site}, ${start}, ml, ${cond})`);
-const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ml = cfmIn(${site});`);
+let SLASH_TS = false;   // the grammar has slash forms (a demand log)
+const memoCondTs = (site: number | null, cond: string, start: string, end = 'cfmEnd') => (site === null ? cond : `ml >= 0 && ${end}(${site}, ${start}, ${SLASH_TS ? 'km' : '0'}, ml, ${cond})`);
+const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ${SLASH_TS ? 'km = _lg.length, ' : ''}ml = cfmIn(${site});`);
+const memoFnTs = (ids: LexIdPlan, site: number, cond: string) => `${lift(ids, `const s = pos;${memoOpenTs(site)} return ${memoCondTs(site, cond, 's')};`)}()`;
 const candTs = (c: Cand, m: Mode, win: string) => m === 'r'
   ? `{ if (${c.cond} && pos > bestPos) bestPos = pos; back(save); }`
   : m === 's'
@@ -888,7 +890,8 @@ const rsCheck = (rule: string, val: string, stop: string): string => {
 const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!: number; _Q${k} = _q${k}; `).join('');
 /** A shape-building parser's argument of matchTemplateW: the arm that builds the template with holes (-1: none reads it). */
 const tplArgTs = (tpl: number | undefined): string => (SHAPE ? `, ${tpl ?? -1}` : '');
-const finRTs = (rule: string, key: string, b: string, save: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
+// won: a group's arms (parser-ir.ts AltShare), of which _won names the one that matched.
+const finRTs = (rule: string, key: string, b: string, save: string, won?: number[]): string => (SHAPE && won ? `finS(${SHAPE.armId(rule, 'alt0')} + _won, ${b}, ${save})` : SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
 const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b})`);
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   // The entry rule's recording form of an entry group: the building form, its own repetition's body a site.
@@ -915,7 +918,8 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     comp: (lid) => `_matchComp(${lid})`,
     tok: (kid) => `matchTok${S}(${kid})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (hole, tpl) => (m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W${tplArgTs(tpl)}))` : `matchTemplateW(parse${hole}W${tplArgTs(tpl)})`),
+    template: (hole, site, tpl) => (m === 'r' ? `_drop(_n, matchTemplateW(${site}, parse${hole}W${tplArgTs(tpl)}))` : `matchTemplateW(${site}, parse${hole}W${tplArgTs(tpl)})`),
+    ...(m === 'w' && !rec ? { fmemo: (id: number, cond: string) => memoFnTs(ids, id, cond) } : {}),
     level: levelTs,
     rule: (name, r) => `parse${name}${r ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
@@ -976,8 +980,9 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
       if (s.threadInit) core = `_ipop(${s.threadInit.k}, _ipush(${s.threadInit.k}, ${iv(s.threadInit.v)}), ${core})`;
       const tagged = s.tag !== undefined ? `(${core} && _tag(${s.tag}))` : core;
       const rec = (x: string) => (s.rec !== undefined ? `(${x} && (_q${s.rec} = _n, true))` : x);
-      if (s.mark === undefined) return rec(tagged);
-      return rec(s.thread ? `_iterT(${s.mark}, ${fn(tagged)}, ${s.thread.next}, ${s.thread.k})` : `_iter(${s.mark}, ${fn(tagged)})`);
+      const won = (x: string) => (s.won !== undefined ? `(${x} && (_won = ${s.won}, true))` : x);
+      if (s.mark === undefined) return won(rec(tagged));
+      return won(rec(s.thread ? `_iterT(${s.mark}, ${fn(tagged)}, ${s.thread.next}, ${s.thread.k})` : `_iter(${s.mark}, ${fn(tagged)})`));
     } } : {}),
   };
   return L;
@@ -1087,15 +1092,15 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     openBest: (l) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(l)}${l.forms ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
     memo: m === 'w',
-    cand: (c, form) => candTs(c, m, `${finRTs(r.twinOf ?? r.name, `alt${c.i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
+    cand: (c, form) => candTs(c, m, `${finRTs(r.twinOf ?? r.name, `alt${c.i}`, 'c', 'save', c.won)}; _keep(b, c); bestPos = pos;${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
     closeBest: (forms) => w ? `  pos = bestPos;${forms ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
     commitPeek: '  const _ft = peek();',
     guardConds: (g) => guardCond(g, '_ft', false),
     committed: (conds, body) => commitTs(conds, body, 'return false;'),
-    commit: ({ i, cond, undo, nullable, site }, form) => (w
-      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(form)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
+    commit: ({ i, cond, undo, nullable, site, won }, form) => (w
+      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's', won)};${setForm(form)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
@@ -1169,11 +1174,11 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (c) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(c, leafFin(c))} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (c, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${backTs(c)}(save); }`,
+    nudTpl: (c, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${backTs(c)}(save); }`,
     nudSeq: (c) => candTs(c, 'w', won(c, seqFin(c))),
     // (first at its key: its slot c is the list's b, as a committed arm's; parser-ir.ts cutsFirst)
     // (with the trail: the committed arm that matched is settled and kept, its mark popped: won(true, ..))
-    nudCut: (c) => `{ const c = ${markTs(c)}, pc = cutHit; cutHit = false;${memoOpenTs(c.site)} const ok = ${c.site === null ? c.cond : `ml >= 0 && cfmEndCut(${c.site}, save, ml, ${c.cond})`}; const h = cutHit; cutHit = pc;
+    nudCut: (c) => `{ const c = ${markTs(c)}, pc = cutHit; cutHit = false;${memoOpenTs(c.site)} const ok = ${memoCondTs(c.site, c.cond, 'save', 'cfmEndCut')}; const h = cutHit; cutHit = pc;
     if (h) { if (ok) { ${c.slash ? 'won(true, bestPos, _mks.pop()!); ' : ''}${seqFin(c)};${setNud(c)} return true; } ${backTs(c)}(save); _n = b; return nudNone(); }
     if (ok && ${beatsTs(c)}) { ${won(c, seqFin(c))} } else _n = c; ${backTs(c)}(save); }`,
     prefixForm: `${r.name}_PRE_FORM[t.lid]!`,
@@ -1228,8 +1233,8 @@ ${kids.map((k) => `      case ${k}:
         if (!tailClosed) { leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, F.postTok(k).key, 'b')}; form = ${F.postTok(k).form}; continue ledLoop; }
         break;`).join('\n')}
     }`,
-    postfixTpl: (hole) => `
-    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
+    postfixTpl: (hole, site) => `
+    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(${site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.nl' : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
@@ -1441,7 +1446,11 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string 
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
 // ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
 // Matched, the template node is one slot at the height it found; else the stack is back there.
-function matchTemplateW(interp: () => boolean${SHAPE ? ', tpl: number' : ''}${ck ? ', ck = false' : ''}): boolean {
+// site: the template's failure-memo site (parser-ir.ts tplSite).
+function matchTemplateW(site: number, interp: () => boolean${SHAPE ? ', tpl: number' : ''}${ck ? ', ck = false' : ''}): boolean {
+  const s = pos; const ${SLASH_TS ? 'km = _lg.length, ' : ''}ml = cfmIn(site); return ml >= 0 && cfmEnd(site, s, ${SLASH_TS ? 'km' : '0'}, ml, templateW(interp${SHAPE ? ', tpl' : ''}${ck ? ', ck' : ''}));
+}
+function templateW(interp: () => boolean${SHAPE ? ', tpl: number' : ''}${ck ? ', ck: boolean' : ''}): boolean {
   const t = peek();
   if (t === null || t.kid !== ${kidOf(ids, '$templateHead')}${ck ? ` || ck && !tplCooked(t, ${tlen(ir.tpl!.open)})` : ''}) return false;
   const save = pos, c = _n;
@@ -1928,7 +1937,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;' : ''}
   lookReset();
-  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -2726,7 +2735,7 @@ function kpLex(): number { const u = toks; toks = lexAll(_src, true)[0]; let q =
 function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i; while (q < toks.length && q - i < t.length && tok_eq(toks[q]!, t[q - i]!)) q++; return q; }
 function kpNow(): void { _kl = _lg.slice(); }
 function kpCut(): void { _kp.shift(); }
-${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
+${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
 let _lxBad = false, _lxE: LexErr | null = null;
 function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }
 function lxThrow<T>(r: T): T { if (_lxE !== null) throw lexError(_src, _lxE); return r; }
@@ -2741,6 +2750,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
+    SLASH_TS = ir.slash !== undefined;
     GOALS = ir.goals !== undefined;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI;
@@ -2788,26 +2798,26 @@ let _busy = false;
 // next parse's first rbLed opens a new memo epoch)
 function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
-// in each, -1 none) and the records (7 int32 each), both grown with the records (never with the text)
-// and kept for the next parse; opened per token list (runW, parseInterpreted), not per public call.
-let cfmHi = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''};
+${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
+// in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
+// (never with the text) and kept for the next parse; opened per parse run (runW, parseInterpreted, the recovering parse
+// where it goes on over other tokens), not per re-lex: a record's key holds the demand log.
+let cfmHi = 0, cfmFar = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''}${ir.slash ? ', cfmLn = 0, cfmLs = 0' : ''};
 let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
 function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
 function cfmBPut(s: number, r: number): void { _cfb[s & (_cfb.length - 1)] = r; }
 function cfmBLen(): number { return _cfb.length; }
 function cfmBGrow(): void { _cfb = new Int32Array(Math.max(64, 2 * _cfb.length)).fill(-1); }
-function cfmRGet(r: number, f: number): number { return _cfr[7 * r + f]!; }
+function cfmRGet(r: number, f: number): number { return _cfr[${cfmCells(ir)} * r + f]!; }
 function cfmRPut(r: number, f: number, v: number): void {
-  const at = 7 * r + f;
-  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, 7 * 32)); g.set(_cfr); _cfr = g; }
+  const at = ${cfmCells(ir)} * r + f;
+  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, ${cfmCells(ir)} * 32)); g.set(_cfr); _cfr = g; }
   _cfr[at] = v;
 }
-function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
-function cfmBud(): number { return _bud; }
+function cfmBud(): number { return _bud; }${ir.container ? '\nfunction cfmMk(): number { return _mk; }' : ''}
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2874,13 +2884,14 @@ const recRowsTs = (ir: ParserIR): RecRows => (REC_ROWS ? { iter: ENTRY_SITES && 
 function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
   // The native dispatch (recovery-family.ts nativeCases): a switch, or a table of the functions
-  // that `use` calls as f (a hole: undefined).
+  // that `use` calls as f (a hole: undefined). A template's case is a call with its site: a closure there.
   const nc = nativeCases(ir, ar);
   const disp = <X>(on: string, cases: [number, X][], fn: (x: X) => string, use: (f: string) => string) => {
     const none = `\n  throw new Error('recovery: no native function ' + ${on});`;
     return shorterDispatch(cases, fn, (cs) => `switch (${on}) {${cs.map(([k, c]) => ` case ${k}: return ${use(c)};`).join('')} }${none}`,
       (slots) => ({ body: `const f = [${slots.map((x) => x ?? '').join(', ')}][${on}];\n  if (f !== undefined) return ${use('f')};${none}` })).body;
   };
+  const tplDisp = (cases: [number, string][], ck: boolean) => disp('hole', cases, (h) => `() => matchTemplateW(${tplSite(ir, h, ck)}, parse${h}W${ck ? ', true' : ''})`, (f) => (f === 'f' ? 'f()' : f.slice('() => '.length)));
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
@@ -2911,10 +2922,10 @@ function enShared(i: number): boolean {
   ${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
 }
 function enTpl(hole: number): boolean {
-  ${disp('hole', nc.tpl, (h) => `parse${h}W`, (f) => `matchTemplateW(${f})`)}
+  ${tplDisp(nc.tpl, false)}
 }
 ${tplCookedUsed(ir) ? `function enTplCk(hole: number): boolean {
-  ${disp('hole', nc.tpl.filter(([, h]) => tplCookedHoles(ir).includes(h)), (h) => `parse${h}W`, (f) => `matchTemplateW(${f}, true)`)}
+  ${tplDisp(nc.tpl.filter(([, h]) => tplCookedHoles(ir).includes(h)), true)}
 }
 function enTplEsc(): number {
   const t = toks[pos];
@@ -2977,7 +2988,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   toks = ts;`}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;' : ''}
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _marks = [];
@@ -3094,7 +3105,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
 ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
   const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
   // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
-  if (toks !== ts) { toks = ts; toksNew(); } _tot = true; kpEnd();
+  if (toks !== ts) { toks = ts; toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} } _tot = true; kpEnd();
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
@@ -3362,7 +3373,7 @@ function vDropLast(x: any, c: boolean): any { return c && x.length > 0 ? x.slice
 // arm (shapeArms[id]) and span; a missing one as its ShapeMissing.
 let _built: ((id: number, off: number, end: number, v: any) => void) | null = null;
 export function observeBuilt(f: ((id: number, off: number, end: number, v: any) => void) | null): void { _built = f; }
-let _tg: number[] = [];
+let _tg: number[] = [];${plan.ir.rules.some((r) => r.kind === 'rd' && r.shares) ? '\n// Of the arms that share their start, the one whose end matched last (parser-ir.ts AltShare).\nlet _won = 0;' : ''}
 let _ar: number[] = [];
 // The slot the step just left gets tag t.
 function _tag(t: number): boolean { _tg[_n - 1] = t; return true; }

@@ -7,7 +7,7 @@
 #   emitted/<v>/rust/<grammar>.rs       the strict Rust parser (test/bench-rust-oxc/emit.ts)
 #   emitted/<v>/targets/<grammar>/      the strict TS and Go parsers (test/bench-targets/emit.ts)
 #   emitted/<v>/edit/<grammar>/         the three targets with total parsing (test/bench-targets/edit-emit.ts)
-#   emitted/<v>/shape.rs                the typed Rust AST build (shape-inputs.ts emit)
+#   emitted/<v>/shape-<grammar>.rs      the typed Rust AST build of TypeScript and of TSX (shape-inputs.ts emit)
 #   emitted/<v>/emit-sizes.json         test/emit-sizes.ts of that tree
 #   inputs/                             inputs.sh
 # These two directories are all that the measurements depend on besides the harness itself: when
@@ -42,7 +42,8 @@ emit_job() { # <variant> <rust|targets|edit|shape|sizes> <grammar, or ->
     targets) node "$REPO/test/bench-targets/emit.ts" "$t" "$e/targets/$g" "$g";;
     edit) node "$REPO/test/bench-targets/edit-emit.ts" "$t" "$e/edit/$g" "$g" || { rm -rf "$e/edit/$g"; touch "$e/FAILED.edit-$g"; };;
     # (a tree older than the shape target has no file and no failure: run.sh says so)
-    shape) [ ! -f "$t/test/fixtures/shape-tsc-synthesized.ts" ] || node --stack-size=7000 "$REPO/test/bench-rust-profile/shape-inputs.ts" emit "$t" "$e/shape.rs" || { rm -f "$e/shape.rs"; touch "$e/FAILED.shape"; };;
+    shape) local d=ts x=synthesized; [ "$g" = typescript ] || { d=tsx; x=tsx; }
+      [ ! -f "$t/test/fixtures/shape-tsc-$x.ts" ] || node --stack-size=7000 "$REPO/test/bench-rust-profile/shape-inputs.ts" emit "$t" "$e/shape-$g.rs" $d || { rm -f "$e/shape-$g.rs"; touch "$e/FAILED.shape-$g"; };;
     sizes) node "$REPO/test/emit-sizes.ts" "$t" > "$e/emit-sizes.json";;
   esac
 }
@@ -54,7 +55,7 @@ mkdir -p "$W/emitted/A/rust" "$W/emitted/M/rust"
   for v in A M; do
     for g in $(cut -f2 "$W/inputs/sessions.tsv" | sort -u); do echo "$v edit $g"; done
     for g in typescript typescriptreact javascriptreact html; do echo "$v targets $g"; echo "$v rust $g"; done
-    echo "$v shape -"
+    echo "$v shape typescript"; echo "$v shape typescriptreact"
   done
 } | xargs -P "$(nproc)" -L 1 bash -c 'set -euo pipefail; emit_job "$@"' _
 step "emitted: done after"

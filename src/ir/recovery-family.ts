@@ -19,7 +19,7 @@ import { type Expr, type Fn, type Lowering, type EngineField, type Num, type Rec
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_S_RETAG, REC_S_RECODE, REC_S_CUT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
+import { REC_S_RETAG, REC_S_RECODE, REC_S_CUT, REC_S_KEPT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
 // missing diagnostic's expected text has a part that is source text, its range in the source (-1: none). Only a
@@ -247,9 +247,10 @@ const markFns = (rows: boolean, slash: boolean, arena: boolean): Fn[] => {
       pushE('marks', v('q'), v('sb'), RM_LEN, ...(rows ? [int(eng('tn'))] : []), ...(arena ? [v('nb'), v('kb')] : []), ...(slash ? [call('lgLen')] : [])),
       ret(sub(lenE('marks'), n(size))),
     ]),
-    // Everything since mark k undone (the mark kept): the demands first, whose undoing re-lexes the text back.
+    // Everything since mark k undone (the mark kept): the demands first, whose undoing re-lexes the text back. In a strict
+    // run they stay for the attempt around to undo, as natively: the log is part of a kept failure's key (candmemo.algo.ts).
     method('enReset', [['k', 'int']], [], [
-      ...(slash ? [if_(gt(call('lgLen'), m(size - 1)), [run('undo', m(size - 1))])] : []),
+      ...(slash ? [if_(and(ne(rm(RM_REC), n(0)), gt(call('lgLen'), m(size - 1))), [run('undo', m(size - 1))])] : []),
       run('rbReset', m(0), m(1), ...(arena ? [m(nb), m(nb + 1)] : [n(0), n(0)])),
       rmCut(m(MK_RM)),
       ...(rows ? [setE('tn', m(MK_TN))] : []),
@@ -740,7 +741,7 @@ const measureAt = (whole: boolean, emptyEntry: boolean): Stmt[] => {
 // whole, as before.
 // (a single or predictive frame, `one`: its native form has no candidate, so none carries the hooks)
 const slMkRd = (slash: number): Stmt[] => (slash < 0 ? [] : [let_('lgm', n(-1)), if_(not(v('one')), [set('lgm', call('riSl', v('r'), v('i')))])]);
-const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean, shares: number, sites: number, slash: number): Fn => {
+const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean, shares: number, slash: number): Fn => {
   // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
   // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
@@ -757,7 +758,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('c', call('enSh')),
     let_('k', call('enMark')),
     ...slMkRd(slash),
-    let_('ok', candList(sites, v('i'), lst), 'bool'),
+    let_('ok', call('riList', lst, v('d')), 'bool'),
     ...tail,
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), fls, fls, ...slArg(slash), v('best')),
     if_(v('one'), [brk]),
@@ -768,7 +769,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     ...slMkRd(slash),
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
-    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', candList(sites, v('i'), lst)), ...tail])]),
+    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', lst, v('d'))), ...tail])]),
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), fls, fls, ...slArg(slash), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
@@ -841,29 +842,24 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     ret(gt(fld(v('best'), 'won'), n(0))),
   ]);
 };
-// The candidate memo (candmemo.algo.ts; parser-ir.ts candMemoSites), with `sites` (RecoveryTables.sites,
-// -1: none): rule r's candidate j's site (-1: none), and that candidate's steps l run under it (riCm), as the
-// native building form runs its site: a failure kept for the run fails at once with its extent folded,
+// The failure memo (candmemo.algo.ts; parser-ir.ts planFailMemo): an attempt's steps under their site (REC_S_KEPT: its
+// id, whether they are a cut candidate's arm, the steps), as the
+// native building form runs the site: a failure kept for the run fails at once with its extent folded,
 // so the interpreted frames take the native frames' hits and offer the builder the same leaves (one
-// store: an interpreted frame and a native one at the same token and context word read one record).
-// Only in a strict run: recovering, a repair can change what a candidate does (RM_REC).
-const riSiteOf = (sites: number): Fn => method('riSite', [['r', 'int'], ['j', 'int']], ['int'], [
-  let_('a', R(add(R(TR(sites)), v('r')))),
-  if_(lt(v('a'), n(0)), [ret(n(-1))]),
-  ret(T(add(v('a'), v('j')))),
-]);
-const riCm = method('riCm', [['r', 'int'], ['j', 'int'], ['l', 'int'], ['d', 'int']], ['bool'], [
-  let_('k', call('riSite', v('r'), v('j'))),
-  if_(or(lt(v('k'), n(0)), ne(rmAt(n(RM_REC)), n(0))), [ret(call('riList', v('l'), v('d')))]),
-  let_('s', POS),
-  let_('ml', call('cfmIn', v('k'))),
+// store: an interpreted frame and a native one in one state read one record).
+// Only in a strict run: recovering, a repair can change what an attempt does (RM_REC).
+const keptOp = (cuts: boolean, slash: boolean): Stmt => op(REC_S_KEPT, [
+  setE('steps', sub(eng('steps'), n(1))),   // (no step of the grammar)
+  if_(ne(rm(RM_REC), n(0)), [ret(call('riList', S3R, v('d')))]),
+  let_('ks', POS),
+  let_('km', slash ? call('lgLen') : n(0)),
+  let_('ml', call('cfmIn', S1)),
   if_(lt(v('ml'), n(0)), [ret(fls)]),
-  let_('ok', call('riList', v('l'), v('d')), 'bool'),
-  ret(call('cfmEnd', v('k'), v('s'), v('ml'), v('ok'))),
+  let_('ok', call('riList', S3R, v('d')), 'bool'),
+  ...(cuts ? [if_(eq(S2, n(1)), [ret(call('cfmEndCut', S1, v('ks'), v('km'), v('ml'), v('ok')))])] : []),
+  ret(call('cfmEnd', S1, v('ks'), v('km'), v('ml'), v('ok'))),
 ]);
-const CFM_EXTERNS: Fn[] = [pext('cfmIn', [['k', 'int']], ['int']), pext('cfmEnd', [['k', 'int'], ['s', 'int'], ['ml', 'int'], ['ok', 'bool']], ['bool'])];
-// A candidate's steps l: under its memo site (rule r's candidate j) where the plan has sites.
-const candList = (sites: number, j: Expr, l: Expr): Expr => (sites < 0 ? call('riList', l, v('d')) : call('riCm', v('r'), j, l, v('d')));
+const CFM_EXTERNS = (cuts: boolean): Fn[] => [pext('cfmIn', [['k', 'int']], ['int']), ...['cfmEnd', ...(cuts ? ['cfmEndCut'] : [])].map((f) => pext(f, [['k', 'int'], ['s', 'int'], ['m', 'int'], ['ml', 'int'], ['ok', 'bool']], ['bool']))];
 // refuted (a grammar with slash forms and follow steps): the bracket check of the list's `follow` step refuses the
 // candidate on the tokens as they are, and it runs only because a slash token inside the brackets may read in another
 // form (cursor.algo.ts follow). Where a step after it fails with those tokens unchanged (the log's state g0: the
@@ -971,7 +967,7 @@ const tagCall = (mk: MkIds): Stmt[] => [
   if_(eq(v('tc'), n(2)), [ret(fls)]),
   ret(v('ok')),
 ];
-const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean, goalWhen: boolean, recode: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
+const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean, goalWhen: boolean, kept: boolean, slash: boolean, recode: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   bump('steps'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
@@ -1147,6 +1143,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // A `when` test: the context word in force passes (word & mask) === val (wordIs).
   op(REC_S_WHEN, [ret(wordIs('ctx', S1, S2))]),
   ...(goalWhen ? [op(REC_S_GWHEN, [ret(wordIs('gw', S1, S2))])] : []),
+  ...(kept ? [keptOp(cuts, slash)] : []),
   // A `ctx` body: in the word (word & keep) | set (setWord), the one in force put back after.
   op(REC_S_CTX, [
     let_('c0', int(eng('ctx'))),
@@ -1396,12 +1393,12 @@ const ST_LETS = [let_('f0', eng('capped'), 'bool'), let_('f1', int(eng('form')))
 // own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
 // NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
 // its left operand: enFinLed), so the entry leaves one node.
-// A bracket, sequence or capped arm of a NUD record (riNud), its row at x and its index i (the candidate memo's key): its guard,
+// A bracket, sequence or capped arm of a NUD record (riNud), its row at x and its index i (the failure memo's key): its guard,
 // then its run as a candidate (riCand). With cuts, pre: a cut arm run before the arms' loop, the
 // engine's cut flag cleared before the run and read after (the one found put back); the result is
 // whether it was set (the arm is the choice).
-const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sites: number, cuts: boolean, slash: number): Fn => {
-  const f = method('riNudArm', [['r', 'int'], ['x', 'int'], ...(sites < 0 && slash < 0 ? [] : [['i', 'int'] as [string, Ty0]]), ['minBp', 'int'], ['d', 'int'], ['lid', 'int'], ['save', 'int'], ['sb', 'int'], ...(cuts ? [['pre', 'bool'] as [string, Ty0]] : [])], ['bool'], [
+const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, cuts: boolean, slash: number): Fn => {
+  const f = method('riNudArm', [['r', 'int'], ['x', 'int'], ...(slash < 0 ? [] : [['i', 'int'] as [string, Ty0]]), ['minBp', 'int'], ['d', 'int'], ['lid', 'int'], ['save', 'int'], ['sb', 'int'], ...(cuts ? [['pre', 'bool'] as [string, Ty0]] : [])], ['bool'], [
     let_('tag', T(v('x'))),
     // A bracket arm (its first literal), a sequence arm (its guard; with cappedSeq its cap) or a
     // capped arm (its cap and guard): its steps from the cell after; the bracket and sequence
@@ -1431,7 +1428,7 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
       // (with the memory's length when it began: a cut it reaches past a repair of its own that it keeps commits
       // nothing, as the strict parse does not reach it there)
       ...(cuts ? [let_('cfl', fls, 'bool'), let_('cf0', n(0)), if_(v('pre'), [set('cfl', eng('cutHit')), setE('cutHit', fls), set('cf0', rm(RM_CUTF)), rmSet(n(RM_CUTF), RM_LEN)])] : []),
-      let_('ok', candList(sites, v('i'), atR(v('x'), 2)), 'bool'),
+      let_('ok', call('riList', atR(v('x'), 2), v('d')), 'bool'),
       ...(cuts ? [let_('chit', fls, 'bool'), if_(v('pre'), [set('chit', eng('cutHit')), setE('cutHit', v('cfl')), rmSet(n(RM_CUTF), v('cf0'))])] : []),
       let_('tl', fls, 'bool'),
       let_('cp', tru, 'bool'),
@@ -1455,7 +1452,7 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
 // engine's cut flag cleared (`cutHit`) and read after (the one found put back): set, the arm is
 // the choice, the only candidate (its failure the NUD's, its repairs made inside it); clear, it is an
 // ordinary candidate, and the arms' loop skips it (`cy`: the next cut cell).
-const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, sites: number, cuts: boolean, preCaps: boolean, slash: number): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
+const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, cuts: boolean, preCaps: boolean, slash: number): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   setE('capped', fls),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
@@ -1468,7 +1465,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
     let_('cy', add(sec(P_CUT), n(1))),
     let_('ci', n(0)),
     while_(and(not(v('cut')), ge(v('kid'), n(0)), lt(v('ci'), T(sec(P_CUT)))), [
-      if_(call('riNudArm', v('r'), add(sec(P_ARMS), at(v('cy'), 1)), ...(sites < 0 && slash < 0 ? [] : [at(v('cy'), 0)]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), tru, v('best')), [set('cut', tru)]),
+      if_(call('riNudArm', v('r'), add(sec(P_ARMS), at(v('cy'), 1)), ...(slash < 0 ? [] : [at(v('cy'), 0)]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), tru, v('best')), [set('cut', tru)]),
       inc('cy', n(2)),
       inc('ci'),
     ]),
@@ -1535,7 +1532,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         ...(cappedSeq ? [if_(eq(v('tag'), n(REC_N_SEQ)), [set('w', n(6))])] : []),
         ...(unaryNud ? [if_(ne(v('tag'), n(REC_N_CAPPED)), [inc('w', n(1))])] : []),
         // (its result, whether a cut was reached, read only before the loop)
-        if_(and(...(cuts ? [not(v('sk'))] : []), call('riNudArm', v('r'), v('x'), ...(sites < 0 && slash < 0 ? [] : [v('i')]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), ...(cuts ? [fls] : []), v('best'))), []),
+        if_(and(...(cuts ? [not(v('sk'))] : []), call('riNudArm', v('r'), v('x'), ...(slash < 0 ? [] : [v('i')]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), ...(cuts ? [fls] : []), v('best'))), []),
         inc('x', v('w')),
       ]),
     ]),
@@ -1599,7 +1596,7 @@ const ledWon: Stmt[] = [
 // operator, else FORM_NOT_TARGET; PrattLowering.binary).
 // (slash: a rule that reaches a read of a slash form puts the log back when its NUD fails, and demands
 // division at the regex token where its LED loop reads: riSlLed)
-const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, slash: number): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+const riBpOf = (rebind: boolean, whole: boolean, opAt: boolean, slash: number): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   let_('start', POS),
   let_('sb', call('enSh')),
   ...(slash < 0 ? [] : [let_('lm', call('lgLen'))]),
@@ -1624,8 +1621,8 @@ const riBpOf = (rebind: boolean, whole: boolean, sites: number, opAt: boolean, s
         let_('k', call('enMark')),
         // A led with a re-bind (at(x, 9): its L2) runs its connector, then its match and its re-bind as one walk (riRbLed).
         let_('won', fls, 'bool'),
-        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', and(call('riRbStep', v('x'), n(0), v('d')), call('riRbLed', v('x'), at(v('x'), 9), v('d'))))], [set('won', candList(sites, add(T(sec(P_ARMS)), v('j')), atR(v('x'), 1)))])]
-          : [set('won', candList(sites, add(T(sec(P_ARMS)), v('j')), atR(v('x'), 1)))]),
+        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', and(call('riRbStep', v('x'), n(0), v('d')), call('riRbLed', v('x'), at(v('x'), 9), v('d'))))], [set('won', call('riList', atR(v('x'), 1), v('d')))])]
+          : [set('won', call('riList', atR(v('x'), 1), v('d')))]),
         if_(v('won'), [run('enUnmark', v('k'))], [undo('k')]),
         if_(v('won'), ledWon),
       ]),
@@ -2857,11 +2854,11 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, arena = true): Fn[] {
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, arena = true): Fn[] {
   // (the tag repairs keep token indices ahead of the position; an indent grammar's total lex can stop)
   const root = markup !== null && markup.back < 0 ? markup : null;
   if (slash >= 0 && (root !== null || flags)) throw new Error('recovery: a grammar with slash forms and a root region\'s markup container or indentation is not supported');
-  return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(root !== null), riMoKeepOf(root !== null), riMoReplayOf(root !== null, slash), riMemoOf(verify, root !== null, measure, slash), ...(verify ? [riMoCheckOf(root !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites, slash), riListOf(slash >= 0 && follow), ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen, recode), ...(root ? [riMkNameOf(root), riMkIsEndOf(root), riMkOpenIs, riMkPastOf(slash), riMkLast, riMkEndOk, riMkEnd, riMkExtOf(root), riMkTagOk, riMkTagDo] : markup ? [riMkPastOf(slash), riEndName, riMkKid] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, sites, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, sites, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites, opAt, slash),
+  return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(root !== null), riMoKeepOf(root !== null), riMoReplayOf(root !== null, slash), riMemoOf(verify, root !== null, measure, slash), ...(verify ? [riMoCheckOf(root !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, slash), riListOf(slash >= 0 && follow), ...(kept ? CFM_EXTERNS(cuts) : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen, kept, slash >= 0, recode), ...(root ? [riMkNameOf(root), riMkIsEndOf(root), riMkOpenIs, riMkPastOf(slash), riMkLast, riMkEndOk, riMkEnd, riMkExtOf(root), riMkTagOk, riMkTagDo] : markup ? [riMkPastOf(slash), riEndName, riMkKid] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, opAt, slash),
     riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0).filter((f) => f.name !== 'rbMark' && f.name !== 'rbReset').map((f): Fn => ({ ...f, of: 'parse' })), ...RB_EXTERNS_INTERP] : [])];
 }
@@ -2869,6 +2866,6 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, sites, cuts, preCaps, opAt, goalWhen, slash, rows, recode, !L.noArena), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true, ENGINE_FIELDS);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, kept, cuts, preCaps, opAt, goalWhen, slash, rows, recode, !L.noArena), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true, ENGINE_FIELDS);
 }

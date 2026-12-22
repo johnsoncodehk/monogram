@@ -2,10 +2,10 @@
  "typescript": {
   "files": 42,
   "chars": 1595141,
-  "agree": 98.79,
+  "agree": 98.78,
   "classes": {
-   "type -> name": 2783,
-   "name -> keyword": 26,
+   "name -> keyword": 49,
+   "type -> name": 2781,
    "text -> punct": 1,
    "regexp -> punct": 2
   },
@@ -47,17 +47,17 @@
  "javascript": {
   "files": 1205,
   "chars": 1738281,
-  "agree": 99.18,
+  "agree": 99.19,
   "classes": {
-   "type -> name": 285,
+   "type -> name": 284,
    "comment -> invalid": 5,
    "comment -> punct": 12,
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 49,
-   "type -> keyword": 7,
-   "text -> punct": 9,
+   "name -> keyword": 42,
+   "type -> keyword": 1,
+   "text -> punct": 3,
    "text -> invalid": 5,
    "text -> name": 4349,
    "keyword -> punct": 6,

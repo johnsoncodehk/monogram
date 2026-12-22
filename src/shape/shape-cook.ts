@@ -127,6 +127,8 @@ export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined>
     tsBigIntText: (raw) => raw.replace(/_/g, ''),
     // A VALID `\u{…}` escape (tsc's TokenFlags.ExtendedUnicodeEscape) in a string or a template part.
     hasExtendedUnicodeEscape: (raw) => raw.includes('\\') && (scanEscapes(raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : templateBody(raw)).flags & 8) !== 0,
+    // tsc's scanJsxToken: blank (isWhiteSpaceLike) with a line break; blanks on one line are text (React keeps them).
+    tsJsxBlankText: (raw) => /^[\t\v\f \x85\xa0\u1680\u2000-\u200b\u202f\u205f\u3000\ufeff\n\r\u2028\u2029]*$/.test(raw) && /[\n\r\u2028\u2029]/.test(raw),
     identifierName: unescapeCodePoints,
     stringValue,
     numberValue,

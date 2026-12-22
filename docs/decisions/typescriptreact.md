@@ -11,9 +11,9 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 7 | 4 | 0 | 14 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 521 | 228 | 0 | 293 | 0 | 281 |
+| inline choice | 523 | 230 | 0 | 293 | 0 | 283 |
 | star | 160 | 158 | 0 | 2 | 0 | 61 |
-| opt | 319 | 285 | 0 | 34 | 0 | 137 |
+| opt | 319 | 285 | 0 | 34 | 0 | 135 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
@@ -1330,10 +1330,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `<`: two tokens: committed to selfClosing (#0) and element (#1) (one prefix), or to fragment (#2), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
   - two tokens (SECOND): selfClosing (#0) only before Ident; element (#1) only before Ident; fragment (#2) only before '>'
-- one token, no mark: 4 star
-- JSXElement / selfClosing: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
+- one token, no mark: 4 star, 2 opt
+- JSXElement / selfClosing: `alt('<' sep(Type, ',') '>')`: one token; takes a mark: branch 0: it can fail after `'<'`
 - JSXElement / selfClosing: `sep(Type, ',')`: by attempt
-- JSXElement / element: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
+- JSXElement / element: `alt('<' sep(Type, ',') '>')`: one token; takes a mark: branch 0: it can fail after `'<'`
 - JSXElement / element: `sep(Type, ',')`: by attempt
 
 ### Program

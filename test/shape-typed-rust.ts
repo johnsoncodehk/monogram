@@ -13,8 +13,8 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
-import { c, child, cook, node, syn, text } from '../src/shape/shape2-schema.ts';
-import { token, rule, defineGrammar, many, plus, oneOf, range, arm, field } from '../src/api.ts';
+import { absent, c, child, cook, fold, iff, node, present, syn, text, v } from '../src/shape/shape2-schema.ts';
+import { alt, token, rule, defineGrammar, many, many1, opt, plus, oneOf, range, arm, field } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
 import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -42,7 +42,7 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
   srcs.forEach((src, i) => {
     const line = out[i] ?? '';
     // A lex error panics in parse_with (the interpreter throws it too): a rejection.
-    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(utf16Offsets(JSON.parse(line.slice(2)), src)))}` : line.slice(0, 1);
+    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(utf16Offsets(JSON.parse(line.split('\t')[1]!), src)))}` : line.slice(0, 1);
     const w = want(shape, src);
     rows++; kinds.set(`${name} ${got.slice(0, 1)}`, (kinds.get(`${name} ${got.slice(0, 1)}`) ?? 0) + 1);
     if (got !== w) { failures++; if (quiet && failures > 20) return; console.error(`✗ ${name} ${JSON.stringify(src).slice(0, 200)}:\n    ${got[0] === 'A' && w[0] === 'A' ? firstDiff(JSON.parse(got.slice(2)), JSON.parse(w.slice(2))) : `rust ${line.slice(0, 300)}\n    eval ${w.slice(0, 300)}`}`); }
@@ -102,6 +102,34 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
     S: { short: node('Short', { head: child('head') }), long: node('Long', { head: child('head') }) },
     P: { program: node('P', { body: child('stmt') }) },
   } }), ['x! y', 'x y! z', '']);
+}
+
+// What an arm built from locals (src/shape/direct-plan.ts) reads of a list: its first element's start, its last one's end, whether it is
+// there, also of a one-or-more list, of a list inside an iteration, and of one an attempt matched before it failed and put its tokens back
+// (`x - a - b;`: the `!` is missing, so the marks are read again as plain ones); and two arms that begin alike, each with its own node.
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const N = rule(() => [arm('name', field('head', ID), many('.', field('member', ID), many('+', field('more', ID))))]);
+  const S = rule(() => [
+    arm('short', '<', field('name', N), many(field('at', N)), ';'),
+    arm('long', '<', field('name', N), many(field('at', N)), '>', many(field('kid', N)), '/', field('last', N), ';'),
+    arm('marks', field('word', ID), opt(many1('-', field('mark', ID)), '!'), many('-', field('late', ID)), ';'),
+  ]);
+  const D = rule(() => [arm('dashes', '(', alt([many1('-', field('dash', ID)), '-'], '+'), ';'), arm('stmt', field('stmt', S))]);
+  const P = rule(() => [arm('program', many(field('stmt', D)))]);
+  const g = defineGrammar({ name: 'listreads', tokens: { WS, ID }, rules: { N, S, D, P }, entry: P });
+  const ats = iff(present('at'), node('Ats', { of: child('at') }, { from: 'at', to: 'at' }), absent);
+  const dot = (to: string) => node('Dot', { of: v('acc'), name: text('member', to) }, { from: 'acc', to });
+  check('listreads', defineShape(g, { name: 'listreads-ast', rules: {
+    N: { name: fold('member', node('Id', { name: text('head') }, { from: 'head', to: 'head' }), 'acc', iff(present('more'), dot('more'), dot('member'))) },
+    S: {
+      short: node('Short', { name: child('name'), ats }), long: node('Long', { name: child('name'), ats, kids: child('kid'), last: child('last') }),
+      marks: node('Marks', { marks: iff(present('mark'), text('word', 'mark'), absent), late: iff(present('late'), c(true), absent) }),
+    },
+    D: { dashes: node('Dashes', {}), stmt: child('stmt') },
+    P: { program: node('P', { body: child('stmt') }) },
+  } }), ['<a;', '<a b c.d;', '<a.b+c+d.e f;', '<a>/b;', '<a.b c d>e f.g/h.i+j;', '<a b>c;', 'x;', 'x - a!;', 'x - a - b! - c - d;', 'x - a - b;', 'x - a - b!- ;', '( - a -;', '( - a - b -;', '( -;', '( +;', '<a <b;', '']);
 }
 
 // Names that are Rust keywords, in the grammar (a token, rules and arms named `type`, `loop`, `match`,

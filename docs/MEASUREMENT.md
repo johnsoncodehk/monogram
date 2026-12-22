@@ -350,6 +350,57 @@ Instructions per parse (`measure-profile` full scope, run 51096220595; the CST b
 
 The typed build's counts are under "Like for like".
 
+### TSX: time in three modes, and instructions (2026-12-22, `3c0920bc`)
+
+The first times on TSX, and the first typed AST of it. `measure-bench` runs 51158935715, 51158957699, 51158977664 and 51158994371 with the grammar
+`typescriptreact`, 9 alternating rounds each; oxc parses the same text as TSX. monogram ÷ oxc, lowest and highest of the machines' medians.
+
+| input | build | once | fresh | reuse |
+|:--|:--|--:|--:|--:|
+| `jsx-corpus.tsx`, whole | CST | 0.931 to 1.021 | 0.978 to 1.043 | 0.888 to 0.978 |
+| `jsx-corpus.tsx`, the part with a typed AST | CST | 0.995 to 1.096 | 0.929 to 1.056 | 0.932 to 1.034 |
+| the same | typed AST | 1.102 to 1.217 | 0.736 to 0.945 | 1.140 to 1.185 |
+| `gen-tm.tsx`, whole | CST | 0.846 to 0.885 | 0.872 to 0.907 | 0.722 to 0.799 |
+| the same | typed AST | 0.952 to 1.021 | 0.662 to 0.804 | 0.926 to 0.979 |
+
+- `jsx-corpus.tsx` is the element code of the compiler's JSX conformance tests that both parsers accept. The part with a typed AST leaves out two
+  statements that hold `namespace A.B {}` and, with them, the comments between statements: 79% of the bytes. The CST's ratios are higher on that part; that comments
+  cost monogram less than oxc is the likely reason, not measured.
+- `gen-tm.tsx` is `gen-textmate.ts` under another name: TypeScript without elements, read by the TSX parser.
+- Machines: once: EPYC 7763 x2, EPYC 9V74, Intel Xeon 6973P-C; fresh: EPYC 7763 x2, EPYC 9V74, Intel Xeon Platinum 8573C; reuse: EPYC 7763, EPYC 9V74,
+  Intel Xeon 6975P-C, Intel Xeon Platinum 8573C.
+- The low `fresh` figures of the typed AST depend on the file's exact size, as explained above; `reuse` does not.
+
+Instructions (`measure-profile` full scope, run 51159012513), monogram ÷ oxc, the part with a typed AST:
+
+| input | CST, reuse | typed AST, reuse | CST, fresh | typed AST, fresh |
+|:--|--:|--:|--:|--:|
+| `jsx-corpus.tsx` | 1.191 | 1.364 | 1.213 | 1.460 |
+| `gen-tm.tsx` | 0.901 | 1.089 | 0.916 | 1.154 |
+
+### Real React code (2026-12-22, `fa66139f`, the parser of `f5c99d25`)
+
+`real.tsx` is 139 files, 519 KB, of the pinned TSX corpus: of the files that hold an element, in name order, every 13th
+([`real-input.ts`](../test/bench-rust-profile/real-input.ts) has the rule and the hash). It has 26.7 elements per 1,000 tokens (the whole corpus of
+1,850 files: 25.7) and 8.5% of its bytes in comments (8.0%). tsc, oxc and monogram accept all 139 files, and all their statements have a typed AST.
+Some of shadcn/ui's components occur in several similar versions in it; how much that narrows the sample was not measured.
+
+`measure-bench` runs 51172640397, 51173966492, 51173979966 and 51173997786, `typescriptreact`, 9 alternating rounds each. monogram ÷ oxc, lowest and
+highest of the runs' medians:
+
+| input | build | once | fresh | reuse |
+|:--|:--|--:|--:|--:|
+| `real.tsx` | CST | 0.835 to 0.889 | 0.816 to 0.897 | 0.746 to 0.847 |
+| `real.tsx` | typed AST | 0.897 to 1.014 | 0.581 to 0.772 | 0.906 to 0.991 |
+| `jsx-corpus.tsx`, whole | CST | 0.948 to 1.026 | 0.974 to 1.064 | 0.879 to 0.975 |
+| `jsx-corpus.tsx`, the part with a typed AST | typed AST | 1.093 to 1.234 | 0.717 to 0.945 | 1.138 to 1.185 |
+| `gen-tm.tsx`, the part with a typed AST | typed AST | 0.950 to 1.002 | 0.659 to 0.832 | 0.925 to 0.980 |
+
+- Machines: once: Intel Xeon Platinum 8573C x2, EPYC 9V45, EPYC 9V74; fresh: EPYC 9V45 x2, Intel Xeon 6973P-C, EPYC 7763; reuse: EPYC 7763 x2, Intel
+  Xeon Platinum 8573C, Intel Xeon 6975P-C. With `once` both runs on the 8573C are the ones above 1 for the typed AST of `real.tsx`.
+- Instructions (`measure-profile` full scope, run 51174015326), monogram ÷ oxc: CST 0.987 with kept buffers and 0.999 with new ones; typed AST 1.162
+  and 1.231. As on the other inputs monogram needs less time per instruction than oxc.
+
 ### The typed AST's nodes in one storage (2026-12-22, `land/typed-one-arena`)
 
 Until this landing the typed AST had a growing list per node kind, about 200 of them. Now every node is a run of 32-bit words (start, end, the

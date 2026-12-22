@@ -67,8 +67,9 @@ export type Term =
    * the child repeats; absent when an optional child is missing). Pass-through (P6) is an arm
    * whose term is just `child`. */
   | { t: 'child'; name: string }
-  /** The source text of a named single child, or of the arm when `name` is omitted. */
-  | { t: 'text'; name?: string }
+  /** The source text of a named single child, or of the arm when `name` is omitted; with `to`, the text from the start of `name`
+   * to the end of `to`, as a span `{ from, to }` reads them (a name the grammar reads in several tokens: JSX's `data-id`). */
+  | { t: 'text'; name?: string; to?: string }
   /** A closed leaf cooking function (COOK_FNS) applied to a named leaf's text (some are absent
    * for some spellings: `tsNumericLiteralFlags` of a literal tsc flags nothing on). */
   | { t: 'cook'; fn: CookFn; name: string }
@@ -197,6 +198,7 @@ export const COOK_FNS = [
   'templateRaw',      // the TRV: the body as written, CR / CRLF as LF (ESTree `raw`)
   'tsTemplateText',   // tsc's `text`: the TV, but an invalid escape keeps its backslash and the characters after it stay ordinary text
   'tsTemplateRawText', // tsc's `rawText`: the body exactly as written (CR / CRLF kept)
+  'tsJsxBlankText',   // tsc's containsOnlyTriviaWhiteSpaces of a JSX text: whether it is blank and holds a line break
   'tsTemplateFlags',  // tsc's templateFlags (TokenFlags of the body's escapes: ExtendedUnicodeEscape 8, UnicodeEscape 1024, ContainsInvalidEscape 2048, HexEscape 4096), absent when none
 ] as const;
 export type CookFn = (typeof COOK_FNS)[number];
@@ -289,7 +291,7 @@ export const child = (name: string): Term => ({ t: 'child', name });
  * Where the scope (the arm, or the branch) has it more than once: which of how many, so a grammar that adds or drops one is an
  * error where the shape is defined, never another literal read. */
 export const literal = (value: string, i = 1, of = 1): string => `'${value}'${of === 1 ? '' : ` ${i} of ${of}`}`;
-export const text = (name?: string): Term => (name === undefined ? { t: 'text' } : { t: 'text', name });
+export const text = (name?: string, to?: string): Term => ({ t: 'text', ...(name === undefined ? {} : { name }), ...(to === undefined ? {} : { to }) });
 export const cook = (fn: CookFn, name: string): Term => ({ t: 'cook', fn, name });
 export const present = (name: string): Term => ({ t: 'present', name });
 export const armOf = (name: string): Term => ({ t: 'armOf', name });

@@ -20,7 +20,7 @@
 // then the TypeScript target. Which form runs is the arm's: one in `directArms` is built from captures at every
 // site that captures, else from slots.
 import type { Expr, Fn, Param, Stmt } from '../ir/algo-ir.ts';
-import { isFirstGuardable, type FirstSig, type RuleIR, type Step } from '../ir/parser-ir.ts';
+import { isFirstGuardable, stepKey, type FirstSig, type RuleIR, type Step } from '../ir/parser-ir.ts';
 
 /** What a step that takes one token or one rule's value matches, and the tag its slot would carry (-1: none). A
  * template (its holes make it a node) is a value too: its matcher's slot, taken off the stack at once. */
@@ -35,20 +35,22 @@ export type Capture =
   | { c: 'opt'; guard: number | null; clean: boolean; leaves: boolean; body: Capture[] }
   // predictive: the branch the next token starts is the only one tried; total: with none taken the step matches.
   | { c: 'alt'; branches: Branch[]; predictive: boolean; total: boolean }
-  | { c: 'list'; n: number; guard: number | null; clean: boolean; leaves: boolean; delim: string | null; body: Capture[] }
-  | { c: 'ctx'; keep: number; set: number; body: Capture[] };
+  // some: one iteration at least, or the step does not match.
+  | { c: 'list'; n: number; some: boolean; guard: number | null; clean: boolean; leaves: boolean; delim: string | null; body: Capture[] }
+  | { c: 'ctx'; keep: number; set: number; body: Capture[] }
+  | { c: 'mk'; body: Capture[] };
 
 // The captures of one optional's or one branch's steps: there together or not at all, apart from the groups inside.
 type Group = { up: Group | null; rivals: Group[] };
 // Slots before a position, counted from a base (the scope's first slot, or a record): `least` when some may be absent.
 type Place = { base: string; o: number; least: boolean };
 type Cap = { n: number; ord: number; items: Item[]; group: Group; at: Place[] };
-type List = { n: number; ord: number; mark: number | null; at: Place[]; body: Scope; group: Group };
+type List = { n: number; ord: number; some: boolean; mark: number | null; at: Place[]; body: Scope; group: Group };
 /** What is read together: the arm's captures, or one iteration's. */
 type Scope = { caps: Cap[]; lists: List[]; root: Group };
 export type Captured = { caps: Capture[]; scope: Scope; first: number };
 
-const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'recode', 'retag']);
+const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'mkTest', 'recode', 'retag']);
 const isLeaf = (s: Step): boolean => s.t === 'lit' || (s.t === 'tok' && s.hole === undefined);
 export const leafItems = (xs: Item[]): boolean => isLeaf(xs[0]!.step);
 
@@ -70,6 +72,8 @@ const mayBeEmpty = (steps: Step[], empty: Set<string>): boolean => steps.every((
     default: return true;
   }
 });
+// A one-or-more repetition (x x*, parser-ir.ts): its x*.
+const someOf = (s: Step): Extract<Step, { t: 'star' }> | null => { const [x, more] = s.t === 'seq' && s.steps.length === 2 ? s.steps : []; return more?.t === 'star' && stepKey(more.step) === stepKey(x!) ? more : null; };
 /** The steps as captures, after the `first` children before them (empty: emptyRules); null: a step this form has no capture for. */
 export function captureSteps(steps: Step[], first: number, empty: Set<string>): Captured | null {
   if (first === 0 && mayBeEmpty(steps, empty)) return null;
@@ -113,20 +117,21 @@ export function captureSteps(steps: Step[], first: number, empty: Set<string>): 
       if (s.mark !== undefined && s !== ss[0]) return null;
       if (ZERO.has(s.t)) out.push({ c: 'test', step: s });
       else if (s.t === 'ctx') { const b = seq(s.steps, scope, group, at); if (b === null) return null; at = b.at; out.push({ c: 'ctx', keep: s.keep, set: s.set, body: b.out }); }
-      else if (s.t === 'seq') { const b = seq(s.steps, scope, group, at); if (b === null) return null; at = b.at; out.push(...b.out); }
+      else if (s.t === 'mk') { const b = seq(s.steps, scope, group, at); if (b === null) return null; at = b.at; out.push({ c: 'mk', body: b.out }); }
+      else if (s.t === 'seq' && someOf(s) === null) { const b = seq(s.steps, scope, group, at); if (b === null) return null; at = b.at; out.push(...b.out); }
       else if (s.t === 'opt') {
         const b = seq(s.steps, scope, none(group), at);
         if (b === null) return null;
         at = joined([at, b.at]);
         out.push({ c: 'opt', guard: s.guard ?? null, clean: s.clean === true, leaves: s.leaves === true, body: b.out });
-      } else if (s.t === 'star' || s.t === 'sep') {
-        const el = s.t === 'star' ? s.step : s.elem;
-        if (s.t === 'sep' && (s.accSep || !s.clean)) return null;
+      } else if (s.t === 'star' || s.t === 'sep' || s.t === 'seq') {
+        const some = s.t === 'seq', r = s.t === 'seq' ? someOf(s)! : s, el = r.t === 'star' ? r.step : r.elem;
+        if (r.t === 'sep' && (r.accSep || !r.clean)) return null;
         const body: Scope = { caps: [], lists: [], root: { up: null, rivals: [] } }, k = lists++;
         const b = seq([el], body, body.root, [{ base: '', o: 0, least: false }]);
         if (b === null) return null;
-        scope.lists.push({ n: k, ord: ord++, mark: el.mark ?? null, at, body, group });
-        out.push({ c: 'list', n: k, guard: s.guard ?? null, clean: s.clean === true, leaves: s.leaves === true, delim: s.t === 'sep' ? s.delim : null, body: b.out });
+        scope.lists.push({ n: k, ord: ord++, some, mark: el.mark ?? null, at, body, group });
+        out.push({ c: 'list', n: k, some, guard: r.guard ?? null, clean: r.clean === true, leaves: r.leaves === true, delim: r.t === 'sep' ? r.delim : null, body: b.out });
         at = at.map((p) => ({ ...p, least: true }));
       } else {
         const xs = items(s);
@@ -174,16 +179,18 @@ function laid(ss: Stmt[], lists: Map<number, ListPlan>): Stmt[] {
 }
 
 /** Where a parameter comes from: capture `at`'s value word, span start / end, tag (-1: absent) or synthesized
- * attribute k, the name of the arm that built it; list `at`'s words on the list stack (from lo, to hi), its last element's end, its first missing
- * element (vAbsent: none). */
-export type Source = { f: 'val' | 'off' | 'end' | 'tag' | 'arm' | 'lo' | 'hi' | 'lend' | 'miss'; at: number } | { f: 'syn'; at: number; k: number };
+ * attribute k, the name of the arm that built it; list `at`'s words on the list stack (from lo, to hi), its first element's start, its last
+ * element's end (0: it has none), its first missing element (vAbsent: none). */
+export type Source = { f: 'val' | 'off' | 'end' | 'tag' | 'arm' | 'lo' | 'hi' | 'loff' | 'lend' | 'miss'; at: number } | { f: 'syn'; at: number; k: number };
 /** The words one iteration of a list leaves: the element's, computed from its captures (miss: it may be a missing
  * value), then those of its captures the plan's other loops read. */
 export type ListPlan = { elem: { fn: Fn; from: Source[]; miss: boolean } | null; words: Source[] };
 /** What a node is made of where its arm's steps end: the plan ((its sources in order, off, end) to the node's value) and
- * its synthesized attributes: a constant, a capture's, or a function of the captures. */
-export type DirectEnd = { fn: Fn; from: Source[]; syn: DirectSyn[] };
+ * its synthesized attributes: a constant, a capture's, or a function of the captures. arm: the engine arm it is a node of. */
+export type DirectEnd = { arm: number; fn: Fn; from: Source[]; syn: DirectSyn[] };
 export type DirectPlan = {
+  /** Several: a group of arms that begin alike (parser-ir.ts AltShare), each arm's node made where its own steps end. */
+  arms: number[];
   caps: Capture[];
   /** By list number; a list of which the plan reads only whether it is empty leaves one word an iteration too. */
   lists: Map<number, ListPlan>;
@@ -201,10 +208,10 @@ export const DIRECT_EXTERNS: Fn[] = ([
 ] as [string, [string, string][], string | null][]).map(([name, ps, ret]) => ({ name, doc: '', params: ps.map(([n, ty]) => ({ name: n, ty: ty as never })), ret: ret === null ? [] : [ret as never], body: [], extern: true, method: true, reads: true }));
 
 // A slot index of the plan: a position; the slot a search by tag finds, one of these captures' with a tag of lo..hi
-// (`only`: none it left out stands before it, the search from the end: after it) or a list's element; the arm's last
-// slot; an iteration's marker, the marker after it; a bound of a search.
-type Ix = { x: 'at'; scope: Scope; base: string; o: number } | { x: 'caps'; caps: Cap[]; lo: number; hi: number; only: boolean } | { x: 'list'; list: List; cap: Cap; last: boolean }
-  | { x: 'last'; scope: Scope } | { x: 'mark'; list: List } | { x: 'next' } | { x: 'bound'; scope: Scope };
+// (`only`: none it left out stands before it, the search from the end: after it; lists: or these lists' elements, for a test alone) or a list's element; the arm's last
+// slot, or the one `back` before it; an iteration's marker, the marker after it; a bound of a search.
+type Ix = { x: 'at'; scope: Scope; base: string; o: number } | { x: 'caps'; caps: Cap[]; lists: List[]; lo: number; hi: number; only: boolean } | { x: 'list'; list: List; cap: Cap; last: boolean }
+  | { x: 'last'; scope: Scope; back: number } | { x: 'mark'; list: List } | { x: 'next' } | { x: 'bound'; scope: Scope };
 type Env = Map<string, Ix>;
 class Slots extends Error {}
 const slots = (why: string): never => { throw new Slots(why); };
@@ -233,13 +240,14 @@ class Direct {
 
   private param(scope: Scope, s: Source): Expr {
     // (c<capture>_, l<list>_: apart from the names a slot plan gives its locals)
-    const name = `${s.f === 'lo' || s.f === 'hi' || s.f === 'lend' || s.f === 'miss' ? 'l' : 'c'}${s.at}_${s.f}${s.f === 'syn' ? s.k : ''}`;
+    const name = `${OF_LIST.has(s.f) ? 'l' : 'c'}${s.at}_${s.f}${s.f === 'syn' ? s.k : ''}`;
     if (this.el !== null && this.el.scope === scope) {
       if ('from' in this.el) { this.el.from.set(name, s); return v(name); }
+      if (s.f === 'lo' || s.f === 'hi' || s.f === 'miss') return slots('the words of a list inside a list, after its iteration');
       let j = this.el.words.findIndex((x) => JSON.stringify(x) === JSON.stringify(s));
       if (j < 0) j = this.el.words.push(s) - 1;
       const at = bin('add', v(this.el.i), call('word', { k: 'int', v: this.el.n }, { k: 'int', v: j }));
-      return call(s.f === 'off' || s.f === 'end' ? 'lsPos' : s.f === 'tag' ? 'lsTag' : 'lsVal', at);
+      return call(TY[s.f] === 'pos' ? 'lsPos' : s.f === 'tag' ? 'lsTag' : 'lsVal', at);
     }
     if (scope !== this.top || (this.el !== null && 'from' in this.el)) return slots('a list element that reads outside it');
     this.used.set(name, s);
@@ -264,13 +272,17 @@ class Direct {
     const past = (at: Place[]): boolean => p?.x === 'at' && at.some((q) => q.base === p.base && q.o > p.o);
     const all = scope.caps.filter((c) => has(c) && !past(c.at));
     const within = (g: Group | null, c: Cap): boolean => g !== null && (g === c.group || within(g.up, c));
-    const caps = all.filter((c, i) => !all.some((d, j) => d !== c && within(c.group, d) && (c.group !== d.group || (last ? j > i : j < i))));
-    const held = scope.lists.filter((l) => hasIn(l.body) && !past(l.at)), lists = held.filter((l) => !caps.some((c) => within(l.group, c)));
+    // (each iteration of the list has one)
+    const each = (l: List): boolean => l.body.caps.some((c) => c.group === l.body.root && c.items.every((x) => x.tag >= lo && x.tag <= hi));
+    const inside = (g: Group, l: List): boolean => g === l.group || (g.up !== null && inside(g.up, l));
+    const held = scope.lists.filter((l) => hasIn(l.body) && !past(l.at)), sure = held.filter((l) => l.some && each(l));
+    const caps = all.filter((c, i) => !all.some((d, j) => d !== c && within(c.group, d) && (c.group !== d.group || (last ? j > i : j < i))) && !sure.some((l) => inside(c.group, l)));
+    const lists = held.filter((l) => !caps.some((c) => within(l.group, c)) && !sure.some((m) => m !== l && inside(l.group, m)));
     const only = [...all, ...held].every((x) => { const c = caps.find((d) => d !== x && within(x.group, d)); return c === undefined || (last ? x.ord < c.ord : x.ord > c.ord); });
-    if (lists.length === 0) return { x: 'caps', caps: last ? caps.reverse() : caps, lo, hi, only };
+    if (lists.length === 0) return { x: 'caps', caps: last ? caps.reverse() : caps, lists, lo, hi, only };
     // (the elements: one capture each iteration has, and its last)
     const { body } = lists[0]!, cap = body.caps[body.caps.length - 1]!;
-    if (caps.length > 0 || lists.length > 1 || body.lists.length > 0 || cap.group !== body.root || !cap.items.every((x) => x.tag >= lo && x.tag <= hi) || body.caps.filter(has).length > 1) return slots('a search over a list and more');
+    if (caps.length > 0 || lists.length > 1 || body.lists.length > 0 || cap.group !== body.root || !cap.items.every((x) => x.tag >= lo && x.tag <= hi) || body.caps.filter(has).length > 1) return lists.every(each) ? { x: 'caps', caps, lists, lo, hi, only: false } : slots('a search over a list and more');
     return { x: 'list', list: lists[0]!, cap, last };
   }
   private isIx(e: Expr, env: Env): boolean {
@@ -283,7 +295,7 @@ class Direct {
       if (a.x === 'at') return { ...a, o: a.o + by };
       if (a.x === 'mark') return by === 1 ? { x: 'at', scope: a.list.body, base: '', o: 0 } : { x: 'next' };
     }
-    if (e.k === 'bin' && e.op === 'sub' && int(e.b) === 1) { const a = this.ix(e.a, env); if (a.x === 'bound') return { x: 'last', scope: a.scope }; }
+    if (e.k === 'bin' && e.op === 'sub') { const a = this.ix(e.a, env), back = int(e.b) - 1; if (a.x === 'bound') return { x: 'last', scope: a.scope, back }; }
     if (e.k === 'call') switch (e.fn) {
       case 'slotTop': return { x: 'bound', scope: this.top };
       case 'slotRec': return { x: 'at', scope: this.top, base: `q${int(e.args[0]!)}`, o: 0 };
@@ -301,8 +313,8 @@ class Direct {
   private at(a: Ix): Cap {
     const caps = a.x === 'last' ? [] : a.x === 'caps' && a.only ? a.caps : a.x === 'at' ? a.scope.caps.filter((c) => c.at.some((q) => q.base === a.base && q.o === a.o && !q.least)) : slots('a read of no slot');
     if (a.x === 'last') {
-      const x = [...a.scope.caps, ...a.scope.lists].filter((y) => !this.out(y.group)).sort((p, q) => q.ord - p.ord)[0]!;
-      return 'items' in x && this.inn(x.group) ? x : slots('a read of a last slot that may be absent');
+      const xs = [...a.scope.caps, ...a.scope.lists].filter((y) => !this.out(y.group)).sort((p, q) => q.ord - p.ord).slice(0, a.back + 1), x = xs[a.back];
+      return x !== undefined && 'items' in x && xs.every((y) => 'items' in y && this.inn(y.group)) ? x : slots('a read of a last slot that may be absent');
     }
     const left = caps.filter((c) => !this.out(c.group)), sure = left.filter((c) => this.inn(c.group));
     return (sure.length === 1 ? sure[0] : undefined) ?? slots(left.length ? 'a read of a slot that may be absent' : 'a read of no capture');
@@ -312,7 +324,7 @@ class Direct {
     if (e.k === 'call') {
       const read = (f: 'val' | 'off' | 'end', i: Expr): Expr => {
         const a = this.ix(i, env);
-        if (a.x === 'list') return f === 'end' && a.last ? this.param(this.listScope(a.list), { f: 'lend', at: a.list.n }) : slots('a read of a list\'s first element');
+        if (a.x === 'list') return (f === 'end' ? a.last : f === 'off' && !a.last && a.cap === a.list.body.caps[0]) ? this.param(this.listScope(a.list), { f: f === 'end' ? 'lend' : 'loff', at: a.list.n }) : slots('a read of a list\'s element');
         // (the plan reads only a slot that is there: of the captures it may be, the first present one's)
         const of = (c: Cap): Expr => this.param(this.scopeOf(c), { f, at: c.n });
         const cs = a.x === 'caps' && a.only ? a.caps.filter((c) => !this.out(c.group)) : [];
@@ -337,7 +349,7 @@ class Direct {
     return mapExpr(e, (x) => this.ex(x, env));
   }
   private listOf(fn: string, l: List): Expr & { k: 'call' } { return call(fn, ...this.range(l), call('stride', { k: 'int', v: l.n })); }
-  private listScope(l: List): Scope { return this.top.lists.includes(l) ? this.top : slots('a list inside a list'); }
+  private listScope(l: List): Scope { return this.top.lists.includes(l) ? this.top : this.el !== null && this.el.scope.lists.includes(l) ? this.el.scope : slots('a list inside a list'); }
   private range(l: List): [Expr, Expr] {
     if (!this.lists.has(l.n)) this.lists.set(l.n, { elem: null, words: [] });
     const s = this.listScope(l);
@@ -348,20 +360,24 @@ class Direct {
     if (c.k === 'bin' && c.op === 'ge' && c.a.k === 'var' && c.b.k === 'int' && c.b.v === 0 && env.has(c.a.name)) {
       const a = env.get(c.a.name)!;
       if (a.x === 'at') return { s: true };
-      if (a.x === 'list') { const [lo, hi] = this.range(a.list); return { c: bin('lt', lo, hi) }; }
+      if (a.x === 'list' && !a.list.some && this.listScope(a.list) === this.top) { const [lo, hi] = this.range(a.list); return { c: bin('lt', lo, hi) }; }
+      if (a.x === 'list') return this.cond(c, new Map([[c.a.name, { x: 'caps', caps: [], lists: [a.list], lo: 0, hi: 0, only: false }]]));
       if (a.x !== 'caps') return slots('a test of a bound');
       const within = (t: number): boolean => t >= a.lo && t <= a.hi;
       const caps = a.caps.filter((x) => !this.out(x.group) && this.may(x).some(within));
-      if (caps.length === 0) return { s: false };
-      if (caps.some((x) => this.inn(x.group) && this.may(x).every(within))) return { s: true };
+      const lists = a.lists.filter((l) => !this.out(l.group));
+      if (caps.length + lists.length === 0) return { s: false };
+      if (lists.some((l) => l.some && this.inn(l.group)) || caps.some((x) => this.inn(x.group) && this.may(x).every(within))) return { s: true };
       const tests = caps.flatMap((x) => this.may(x).filter(within).map((t) => bin('eq', this.param(this.scopeOf(x), { f: 'tag', at: x.n }), { k: 'int', v: t })));
+      for (const l of lists) tests.push(bin('gt', this.param(this.listScope(l), { f: 'lend', at: l.n }), { k: 'int', v: 0 }));
       const then = new Map<Group, boolean>(), els = new Map<Group, boolean>(), tThen = new Map<Cap, number[]>(), tElse = new Map<Cap, number[]>();
       // Where it holds one of them is there, and so what is around all of them; where not, none is.
       const around = (g: Group | null): Group[] => (g === null ? [] : [g, ...around(g.up)]);
-      const common = around(caps[0]!.group).find((g) => caps.every((x) => around(x.group).includes(g)));
+      const found = [...caps, ...lists], common = around(found[0]!.group).find((g) => found.every((x) => around(x.group).includes(g)));
       if (common) this.set(then, common);
-      if (caps.length === 1) tThen.set(caps[0]!, this.may(caps[0]!).filter(within));
+      if (caps.length === 1 && lists.length === 0) tThen.set(caps[0]!, this.may(caps[0]!).filter(within));
       for (const x of caps) if (this.may(x).every(within)) els.set(x.group, false); else tElse.set(x, this.may(x).filter((t) => !within(t)));
+      for (const l of lists) if (l.some) els.set(l.group, false);
       return { c: tests.reduce((p, q) => bin('or', p, q)), then: [then, tThen], else: [els, tElse] };
     }
     if (c.k === 'not') { const d = this.cond(c.e, env); return 's' in d ? { s: !d.s } : { c: { k: 'not', e: d.c }, then: d.else, else: d.then }; }
@@ -421,7 +437,7 @@ class Direct {
       const r = t !== null ? this.tagged(this.top, t, t, false) : a;
       const at = r.x === 'at' ? r.scope.lists.find((l) => l.at.some((q) => q.base === r.base && q.o === r.o && !q.least)) : r.x === 'list' ? r.list : undefined;
       if (at === undefined || s.body.length !== 2 || (r.x === 'at' && at.body.caps.length !== 1)) return slots('a loop over more than a list');
-      list = at; from = r.x === 'list' ? { x: 'caps', caps: [r.cap], lo: -Infinity, hi: Infinity, only: true } : { x: 'at', scope: list.body, base: '', o: 0 };
+      list = at; from = r.x === 'list' ? { x: 'caps', caps: [r.cap], lists: [], lo: -Infinity, hi: Infinity, only: true } : { x: 'at', scope: list.body, base: '', o: 0 };
       head = t !== null ? (b as Extract<Stmt, { k: 'if' }>).then : [b];
     }
     this.listScope(list);
@@ -447,7 +463,6 @@ class Direct {
         this.used.clear(); for (const [k, x] of used) this.used.set(k, x);
       }
     }
-    if (list.body.lists.length > 0) return slots('a list inside a list');
     const w = { scope: list.body, n: list.n, words: was?.words ?? [], i };
     this.lists.set(list.n, { elem: was?.elem ?? null, words: w.words });
     const [lo, hi] = this.range(list);
@@ -469,7 +484,8 @@ class Direct {
   }
   synParam(n: number, k: number): Expr { return this.param(this.top, { f: 'syn', at: n, k }); }
 }
-const TY: Record<Source['f'], Param['ty']> = { val: 'val_any', off: 'pos', end: 'pos', tag: 'int', arm: 'val_any', syn: 'val_any', lo: 'idx', hi: 'idx', lend: 'pos', miss: 'val_any' };
+const OF_LIST = new Set<Source['f']>(['lo', 'hi', 'loff', 'lend', 'miss']);
+const TY: Record<Source['f'], Param['ty']> = { val: 'val_any', off: 'pos', end: 'pos', tag: 'int', arm: 'val_any', syn: 'val_any', lo: 'idx', hi: 'idx', loff: 'pos', lend: 'pos', miss: 'val_any' };
 const fnOf = (name: string, from: Map<string, Source>, body: Stmt[], more: Param[]): Fn => {
   const params = [...[...from].map(([n, s]): Param => ({ name: n, ty: TY[s.f] })), ...more];
   return {
@@ -571,17 +587,19 @@ function renamed(body: Stmt[]): Stmt[] {
   return go(body);
 }
 
-/** The direct plan of engine arm `id` over its captures `c`; `plan`, `syn`: its slot plan and synthesized
- * attributes' (null: the default). null: it needs its slots (`why` is told the reason). */
-export function directPlan(id: number, c: Captured | null, plan: Fn, syn: { fn: Fn | null; dflt: unknown }[], why: (reason: string) => void = () => {}): DirectPlan | null {
+/** An engine arm and its slot plan, with its synthesized attributes' (fn null: the default). */
+export type ArmPlan = { id: number; plan: Fn; syn: { fn: Fn | null; dflt: unknown }[] };
+/** The direct plan of an engine arm over its captures `c`, or of a group of arms: `c` then ends with the alternation of
+ * what follows their common start, a branch per arm. null: it needs its slots (`why` is told the reason). */
+export function directPlan(arms: ArmPlan[], c: Captured | null, why: (reason: string) => void = () => {}): DirectPlan | null {
   if (c === null) { why('a step with no capture'); return null; }
-  const lists = new Map<number, ListPlan>(), ends: DirectPlan['ends'] = new Map();
-  const end = (at: Capture[] | Branch[], known: [Group, boolean][]): void => {
-    const name = ends.size === 0 ? `${id}` : `${id}_${ends.size}`;
-    const d = new Direct(c, id, lists, known, (k) => own(k));
+  const lists = new Map<number, ListPlan>(), ends: DirectPlan['ends'] = new Map(), first = arms[0]!.id;
+  const end = ({ id, plan, syn }: ArmPlan, at: Capture[] | Branch[], known: [Group, boolean][]): void => {
+    const name = ends.size === 0 ? `${first}` : `${first}_${ends.size}`;
+    const d = new Direct(c, first, lists, known, (k) => own(k));
     const syns = syn.map((a, k): DirectSyn => {
       if (a.fn === null) return typeof a.dflt === 'boolean' ? { c: a.dflt } : slots('an attribute that is no bool');
-      const s = new Direct(c, id, new Map(), known, () => slots('an attribute of an attribute')), b = s.plan(a.fn.body), r = b[0];
+      const s = new Direct(c, first, new Map(), known, () => slots('an attribute of an attribute')), b = s.plan(a.fn.body), r = b[0];
       const e = b.length === 1 && r!.k === 'return' ? r!.es[0]! : null;
       if (e?.k === 'vConst' && typeof e.v === 'boolean') return { c: e.v };
       const src = e?.k === 'var' ? s.used.get(e.name) : undefined;
@@ -590,24 +608,26 @@ export function directPlan(id: number, c: Captured | null, plan: Fn, syn: { fn: 
     });
     const own = (k: number): Expr => { const a = syns[k]!; return 'c' in a ? { k: 'vConst', v: a.c } : 'at' in a ? d.synParam(a.at, a.k) : slots('its own computed attribute'); };
     const body = d.plan(plan.body);
-    ends.set(at, { fn: fnOf(`direct${name}`, d.used, body, [{ name: 'off', ty: 'pos' }, { name: 'end', ty: 'pos' }]), from: [...d.used.values()], syn: syns });
+    ends.set(at, { arm: id, fn: fnOf(`direct${name}`, d.used, body, [{ name: 'off', ty: 'pos' }, { name: 'end', ty: 'pos' }]), from: [...d.used.values()], syn: syns });
   };
-  const walk = (cs: Capture[], known: [Group, boolean][]): void => {
+  // of: whose steps they are (several: their alternation is still to come).
+  const walk = (of: ArmPlan[], cs: Capture[], known: [Group, boolean][]): void => {
     const x = cs[cs.length - 1];
-    if (x?.c === 'ctx') return walk(x.body, known);
-    if (x?.c !== 'alt' || !splits(x)) return end(cs, known);
-    for (const b of x.branches) walk(b.body, [...known, [b.group, true]]);
-    if (x.total) end(x.branches, [...known, ...x.branches.map((b): [Group, boolean] => [b.group, false])]);
+    if (x?.c === 'ctx' || x?.c === 'mk') return walk(of, x.body, known);
+    if (of.length > 1 && (x?.c !== 'alt' || x.branches.length !== of.length)) return slots('arms that do not each have a branch');
+    if (x?.c !== 'alt' || (of.length === 1 && !splits(x))) return end(of[0]!, cs, known);
+    x.branches.forEach((b, i) => walk(of.length === 1 ? of : [of[i]!], b.body, [...known, [b.group, true]]));
+    if (x.total) end(of[0]!, x.branches, [...known, ...x.branches.map((b): [Group, boolean] => [b.group, false])]);
   };
   try {
-    walk(c.caps, []);
+    walk(arms, c.caps, []);
     for (const e of ends.values()) e.fn.body = laid(e.fn.body, lists);
-    return { caps: c.caps, lists, ends };
+    return { arms: arms.map((a) => a.id), caps: c.caps, lists, ends };
   } catch (e) {
     if (e instanceof Slots) { why(e.message); return null; }
     throw e;
   }
 }
 /** The captures of steps, those inside their optionals and alternations too (not a list's: they are its iterations'). */
-export const inside = (cs: Capture[]): Capture[] => cs.flatMap((c) => [c, ...(c.c === 'alt' ? c.branches.flatMap((b) => inside(b.body)) : c.c === 'opt' || c.c === 'ctx' ? inside(c.body) : [])]);
+export const inside = (cs: Capture[]): Capture[] => cs.flatMap((c) => [c, ...(c.c === 'alt' ? c.branches.flatMap((b) => inside(b.body)) : c.c === 'opt' || c.c === 'ctx' || c.c === 'mk' ? inside(c.body) : [])]);
 const splits = (a: Extract<Capture, { c: 'alt' }>): boolean => a.branches.some((b) => { const xs = inside(b.body); return xs.some((x) => x.c === 'list') || xs.filter((x) => x.c === 'one' && x.items[0]!.tag >= 0).length > 1; });

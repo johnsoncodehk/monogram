@@ -1,7 +1,7 @@
 // The profile's `shape` rows (run.sh, phase shape). Two uses:
-//   node shape-inputs.ts emit <tree> <out.rs>        the typed Rust shape-building parser
-//     (src/targets/rust-shape.ts) of the tsc shape's synthesized subset
-//     (test/fixtures/shape-tsc-synthesized.ts), emitted by <tree>;
+//   node shape-inputs.ts emit <tree> <out.rs> [tsx]  the typed Rust shape-building parser
+//     (src/targets/rust-shape.ts) of the tsc shape of TypeScript (test/fixtures/shape-tsc-synthesized.ts),
+//     or of TSX (test/fixtures/shape-tsc-tsx.ts), emitted by <tree>;
 //   node shape-inputs.ts inputs <tree> <input>...    for each input <dir>/<name>.<ext> its COVERED part
 //     <dir>/<name>.cov.<ext>, what both builds and oxc are measured on: the whole input where the shape builds all of it.
 // The covered part of any other: every outermost statement or declaration (a value of the rules Stmt / Decl) whose
@@ -22,19 +22,26 @@ if ((mode !== 'emit' && mode !== 'inputs') || !tree0 || rest.length === 0) throw
 const tree = resolve(tree0);
 const imp = (p: string) => import(pathToFileURL(join(tree, p)).href);
 const { emitParser } = await imp('src/targets/target.ts');
-const shape = (await imp('test/fixtures/shape-tsc-synthesized.ts')).default;
+const shapeOf = async (tsx: boolean) => (await imp(`test/fixtures/shape-tsc-${tsx ? 'tsx' : 'synthesized'}.ts`)).default;
 if (mode === 'emit') {
+  const shape = await shapeOf(rest[1] === 'tsx');
   const { rustTarget } = await imp('src/targets/target-rust.ts');
   writeFileSync(rest[0]!, emitParser(shape.source, rustTarget, { shape }));
 } else {
   const { tsTarget } = await imp('src/targets/target-ts.ts');
-  const load = async (opts: object, name: string) => {
-    const mod = resolve(`${rest[0]!}.${name}.mts`);
-    writeFileSync(mod, emitParser(shape.source, tsTarget, opts));
-    try { return await import(pathToFileURL(mod).href); } finally { rmSync(mod); }
+  const parsers = new Map<boolean, Promise<{ cst: any; m: any }>>();
+  const load = async (tsx: boolean) => {
+    const shape = await shapeOf(tsx), mod = async (opts: object, name: string) => {
+      const file = resolve(`${rest[0]!}.${name}.mts`);
+      writeFileSync(file, emitParser(shape.source, tsTarget, opts));
+      try { return await import(pathToFileURL(file).href); } finally { rmSync(file); }
+    };
+    return { cst: await mod({}, `cst${tsx ? 'x' : ''}`), m: await mod({ shape }, `shape${tsx ? 'x' : ''}`) };
   };
-  const cst = await load({}, 'cst'), m = await load({ shape }, 'shape');
   for (const input of rest) {
+    const tsx = input.endsWith('.tsx');
+    if (!parsers.has(tsx)) parsers.set(tsx, load(tsx));
+    const { cst, m } = await parsers.get(tsx)!;
     const src = readFileSync(input, 'utf8'), built = builtOf(m, src);
     if (built === null) throw new Error(`${input}: the shape-building parser rejects it`);
     const whole = built.root !== undefined, keep = whole ? [{ off: 0, end: src.length, value: built.root }] : built.units, text = whole ? src : coveredText(src, keep);

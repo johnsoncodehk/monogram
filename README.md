@@ -11,8 +11,9 @@ The aim: write one grammar, get a proven parser in each target language in the s
 the best hand-written parser for that language, plus highlighters. What is demonstrated today
 is the TypeScript / JavaScript family: there the Rust target takes less time than oxc, a leading
 hand-written parser, on every TypeScript file timed so far: 1% to 41% less when it builds a CST, and 1% to
-51% less when it builds an AST as oxc does. On TSX and JSX it is still behind, by the count of
-instructions ([Speed](#speed)). The other
+51% less when it builds an AST as oxc does. On React code (TSX) it takes 10% to 25% less with the CST and
+between 42% less and 1% more with the AST; only on test code that is nearly all JSX elements does the AST take
+up to 23% longer ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
 A hand-written highlighter guesses at structure with regexes: in `typeof x < y` it must guess
@@ -283,10 +284,10 @@ grammar draws more tokens wrong than VS Code's own today, for TSX fewer, for Jav
 <!-- coverage:start -->
 | Grammar | Parser: agree · covered | Tokens drawn wrong: Monogram vs official | Regions that did not end: Monogram vs official |
 |---|---|---|---|
-| TypeScript | 99.1% · 76.4% | 0.07% vs 0.09% | 1 vs 53, looked for at 283,683 places |
-| JavaScript | 93.6% · 64.2% | 0.02% vs 0.03% | 0 vs 6, looked for at 101,135 places |
+| TypeScript | 99.1% · 76.4% | 0.04% vs 0.09% | 1 vs 53, looked for at 283,683 places |
+| JavaScript | 93.6% · 64.2% | 0.01% vs 0.03% | 0 vs 6, looked for at 101,135 places |
 | JSX | 100.0% · 52.5% | 0.03% vs 0.07% | 0 vs 0, looked for at 14,657 places |
-| TSX | 98.3% · 65.7% | 0.09% vs 0.23% | 10 vs 25, looked for at 94,755 places |
+| TSX | 98.3% · 65.7% | 0.07% vs 0.23% | 10 vs 25, looked for at 94,755 places |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.03% vs 0.00% | not counted |
 <!-- coverage:end -->
@@ -332,8 +333,12 @@ of 3 or more cloud machines.
 | typed AST, `parser.ts` | 0.80 to 0.85 | 0.49 to 0.59 | 0.73 to 0.78 |
 | typed AST, `typescript.ts` | 0.82 to 0.88 | 0.59 to 0.68 | 0.71 to 0.73 |
 | typed AST, `gen-textmate.ts` | 0.91 to 0.99 | 0.64 to 0.78 | 0.92 to 0.97 |
+| CST, `real.tsx` (139 files of five React projects) | 0.84 to 0.89 | 0.82 to 0.90 | 0.75 to 0.85 |
+| typed AST, `real.tsx` | 0.90 to 1.01 | 0.58 to 0.77 | 0.91 to 0.99 |
+| CST, `jsx-corpus.tsx` (nearly all elements) | 0.95 to 1.03 | 0.97 to 1.06 | 0.88 to 0.98 |
+| typed AST, `jsx-corpus.tsx` | **1.09 to 1.23** | 0.72 to 0.95 | **1.14 to 1.19** |
 
-- **A command that parses a file and exits** is the first column. Monogram is ahead of oxc there on every timed file,
+- **A command that parses a file and exits** is the first column. Monogram is ahead of oxc there on every timed TypeScript file,
   with the CST and with the typed AST; the typed AST is closest on `gen-textmate.ts` (1% to 9% ahead), which is mostly
   strings and object literals. Monogram stands less well in this column than in the last one because it
   touches more new memory than oxc does. The start of the process itself is not in the figure.
@@ -341,17 +346,22 @@ of 3 or more cloud machines.
   memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls on the
   good side; cut to 24 lengths, it was on the bad side at 17 of them. So do not expect the low figures of this column from another file.
   With kept buffers the effect is gone.
-- The typed AST covers each of these four files whole, every node equal to the TypeScript compiler's. On the compiler's own
-  conformance tests it covers 99.9% of the text; elements (TSX) are not covered yet ([what is missing](docs/SHAPE.md#classes)).
+- The typed AST covers each of the four TypeScript files whole, every node equal to the TypeScript compiler's. On the compiler's own
+  conformance tests it covers 99.9% of the text, TypeScript and TSX; `namespace A.B {}` is not covered yet ([what is missing](docs/SHAPE.md#classes)).
 - Instructions, which do not depend on the machine, with kept buffers: for the CST monogram executes 16% fewer than oxc on
   `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 13%, 12% and 11% fewer
   on `checker.ts`, `parser.ts` and `typescript.ts`, and 6% more on `gen-textmate.ts`. With new buffers the counts cannot
   be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
   copies many bytes at once.
 - Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).
-- On element code it is the other way round: on TSX and JSX conformance code that both parsers
-  accept, monogram executes 14% and 8% more instructions than oxc with a kept builder, 17% more on both with a new one.
-  Time was not measured on these files.
+- **React code.** `real.tsx` is every 13th file of a pinned set of React code (shadcn/ui, excalidraw, react-spectrum, material-ui, next.js), 519 KB.
+  The CST is ahead of oxc in every run. The typed AST is ahead or level: two of the four runs with one parse per process came out 1% behind.
+  In instructions, with kept buffers, the CST executes 1% fewer than oxc and the typed AST 16% more.
+- **Dense element code is where monogram is behind.** `jsx-corpus.tsx` is the JSX conformance code of the TypeScript compiler that both parsers accept, so
+  it has far more elements than a usual file. The typed AST takes 9% to 23% longer than oxc there, except with new buffers, where the size of the
+  file decides (the point above); it is read without two statements that hold `namespace A.B {}`, by both parsers. In instructions, with kept buffers:
+  36% more than oxc for the typed AST, 14% more for the CST. TypeScript code without elements (`gen-textmate.ts` read as
+  TSX) costs the TSX parser about 3% more instructions than the TypeScript parser.
 - Every pull request that touches the parser is measured against its merge base on every
   target: Rust and Go instruction counts (Callgrind), TypeScript and JavaScript block-execution
   counts, allocator calls and page faults. A change that moves one target only is listed as

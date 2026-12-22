@@ -93,7 +93,7 @@ const lookupVar = (s: SScope, n: string): VType | undefined => s.vars.get(n) ?? 
 
 const COOK_TY: Record<string, Partial<VType>> = {
   numberValue: { num: true }, tsNumericLiteralFlags: { num: true, absent: true }, tsTemplateFlags: { num: true, absent: true },
-  hasExtendedUnicodeEscape: { bool: true }, templateCooked: { str: true, nul: true },
+  hasExtendedUnicodeEscape: { bool: true }, tsJsxBlankText: { bool: true }, templateCooked: { str: true, nul: true },
 };
 
 /** Derive `shape`'s types. `missingArms`: "rule.arm" of arms a printer builds no value for

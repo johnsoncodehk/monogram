@@ -7,10 +7,13 @@
 #           for), D = origin/master at run time if it moved past B, C = oxc (test/oxc-parse-bench).
 # BENCH_BASE=<commit> with BENCH_EXTRA=<commit>: only D = BENCH_BASE, E = BENCH_EXTRA and C (the
 # on-demand workflow .github/workflows/measure-bench.yml uses this).
-# Typed builds: for every variant <v> whose tree has the tsc shape's synthesized subset
-# (test/fixtures/shape-tsc-synthesized.ts), <v>t = its parser that builds a typed AST, as oxc does. Timed
-# on <input>.cov.ts, the part of a real input the shape covers (test/bench-rust-profile/shape-inputs.ts),
-# where the CST builds and oxc run too. Typescript grammar only.
+# Typed builds: for every variant <v> whose tree has the tsc shape of the grammar (typescript:
+# test/fixtures/shape-tsc-synthesized.ts, typescriptreact: shape-tsc-tsx.ts), <v>t = its parser that builds a typed AST, as
+# oxc does. Timed on <input>.cov.ts(x), the part of a real input the shape covers (test/bench-rust-profile/shape-inputs.ts),
+# where the CST builds and oxc run too.
+# BENCH_GRAMMAR=typescriptreact times jsx-corpus.tsx (test/bench-rust-profile/element-inputs.ts: the TSX of tsc's tests), gen-tm.tsx
+# and real.tsx (test/bench-rust-profile/real-input.ts: files of real React code). The typed shape builds all of real.tsx, so
+# its typed builds run on real.tsx itself and no identical real.cov.tsx is timed a second time.
 set -euo pipefail
 ROUNDS=${1:-9}
 ulimit -s 1048576   # KB: the parsers recurse per nesting level, on the main thread
@@ -71,8 +74,10 @@ for kv in $VARIANTS; do
   sed "s/@NAME@/mono-bench-$v/" "$H/mono-Cargo.toml" > "$d/Cargo.toml"
   cat "$W/parser-$v.rs" "$H/bench-cst.rs" "$H/bench-tail.rs" > "$d/src/main.rs"
   sha256sum "$W/parser-$v.rs"
-  if [ "$GRAMMAR" != typescript ] || [ ! -f "$W/src-$v/test/fixtures/shape-tsc-synthesized.ts" ]; then echo "$v: no typed build (not the typescript grammar, or this tree has no typed shape)"; continue; fi
-  node --stack-size=7000 "$PF/shape-inputs.ts" emit "$W/src-$v" "$W/parser-${v}t.rs"
+  case $GRAMMAR in typescript) SHAPE=synthesized; X=ts;; *) SHAPE=tsx; X=tsx;; esac
+  case $GRAMMAR in typescript|typescriptreact) ;; *) echo "$v: no typed build of $GRAMMAR"; continue;; esac
+  [ -f "$W/src-$v/test/fixtures/shape-tsc-$SHAPE.ts" ] || { echo "$v: no typed build (this tree has no typed shape of $GRAMMAR)"; continue; }
+  node --stack-size=7000 "$PF/shape-inputs.ts" emit "$W/src-$v" "$W/parser-${v}t.rs" $X
   d=$W/mono-${v}t; mkdir -p "$d/src"
   sed "s/@NAME@/mono-bench-${v}t/" "$H/mono-Cargo.toml" > "$d/Cargo.toml"
   cat "$W/parser-${v}t.rs" "$H/bench-typed.rs" "$H/bench-tail.rs" > "$d/src/main.rs"
@@ -107,7 +112,24 @@ git show 2632c2c:typescript.ts > "$W/inputs/typescript.ts"
 node "$H/synth2mb.ts" "$W/inputs/synth2mb.ts"
 node "$H/synth-nonascii.ts" "$W/inputs/nonascii.ts"
 INPUTS="typescript.js checker.ts synth2mb.ts typescript.d.ts parser.ts gen-tm.ts typescript.ts nonascii.ts"
-if [ -n "$TYPED" ]; then
+WHOLE=""   # an input the typed builds run on as it is
+if [ "$GRAMMAR" = typescriptreact ]; then
+  CASES=/tmp/ts-repo/tests/cases
+  if [ ! -d "$CASES" ]; then
+    mkdir -p /tmp/ts-repo; git -C /tmp/ts-repo init -q; git -C /tmp/ts-repo remote add origin https://github.com/microsoft/TypeScript
+    git -C /tmp/ts-repo sparse-checkout set --no-cone tests/cases/
+    git -C /tmp/ts-repo fetch -q --depth 1 --filter=blob:none origin "$TS_REPO_SHA"; git -C /tmp/ts-repo checkout -q FETCH_HEAD
+  fi
+  node "$PF/element-inputs.ts" "$CASES" "$W/inputs"
+  cp "$W/inputs/gen-tm.ts" "$W/inputs/gen-tm.tsx"   # (plain TypeScript, no element: what the element machinery costs outside elements)
+  node "$PF/real-input.ts" "$W/inputs" "--oxc-check=$OXC_TARGET/release/oxc-check"
+  INPUTS="jsx-corpus.tsx gen-tm.tsx real.tsx"
+  if [ -n "$TYPED" ]; then
+    (cd "$W/inputs" && node --stack-size=7000 "$PF/shape-inputs.ts" inputs "$COVER" $INPUTS)
+    INPUTS="$INPUTS jsx-corpus.cov.tsx gen-tm.cov.tsx"
+    if cmp -s "$W/inputs/real.tsx" "$W/inputs/real.cov.tsx"; then WHOLE=real.tsx; else INPUTS="$INPUTS real.cov.tsx"; fi
+  fi
+elif [ -n "$TYPED" ]; then
   (cd "$W/inputs" && node --stack-size=7000 "$PF/shape-inputs.ts" inputs "$COVER" checker.ts parser.ts gen-tm.ts typescript.ts)
   INPUTS="$INPUTS checker.cov.ts parser.cov.ts gen-tm.cov.ts typescript.cov.ts"
 fi
@@ -118,7 +140,7 @@ cd "$W/inputs"
 "${BIN[C]%/*}/oxc-check" $INPUTS | tee "$W/logs/check-C.txt"
 for v in $BUILDS; do
   for f in $INPUTS; do
-    case $v:$f in ?t:*.cov.ts) ;; ?t:*) continue;; esac   # a typed build has no value for the rest of a file
+    case $v:$f in ?t:*.cov.ts|?t:*.cov.tsx|?t:"$WHOLE") ;; ?t:*) continue;; esac   # a typed build has no value for the rest of a file
     if out=$("${BIN[$v]}" --check "$f" 2>&1); then echo "$v $out"; else echo "$v CRASH $f: $(echo "$out" | tail -2)"; fi
   done | tee "$W/logs/check-$v.txt"
 done
