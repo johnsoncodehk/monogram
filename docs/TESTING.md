@@ -146,6 +146,13 @@ Three tiers for three moments, each a subset of the next, all selected by the sa
 | inner | `node test/check.ts --changed` | every affected gate not of tier `ci`, whole | before pushing a `land/**` branch |
 | CI | `node test/check.ts --job=<name>` per job of `CI_JOBS` in parallel, then `--aggregate` (every push of `land/**`, master) | every gate, the `ci` tier included, whole, each in exactly one job (the `test` job fails otherwise); plus the other jobs (tree-sitter, engine parity over the full corpus, the artifacts' drift) | the truth |
 
+A push to master does not run the gates a second time on a commit that already has a green CI run:
+the landing queue checks a batch on `land/q-batch` and fast-forwards master to that same commit. The
+`reuse` job of `ci.yml` finds that run (`test/ci-green-run.sh`: the same commit, a push, green, every
+gate's result there and passed) and the `test` job reads its results and names it; the other jobs run
+as ever. Anything less (a refreshed README on top, an equal tree under another commit, a red run
+beside the green one, an API error) runs the gates. The nightly run and a run by hand always do.
+
 A red quick run is a real failure of the change (fix it before going on); a green quick run is
 NOT a green `--changed`, and a green `--changed` is not a green CI. The quick tier is not asked to
 catch everything: it is the part of `--changed` that fits in seconds.

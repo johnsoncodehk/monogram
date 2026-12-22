@@ -28,6 +28,9 @@ jobs:
   # missing here leaves its gates unrun, which the `test` job below fails.
   gates:
     name: gates (${{ matrix.job }})
+    # `reuse` (below) is skipped except on a push to master; if it fails, the gates run.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -96,12 +99,14 @@ jobs:
           git -C /tmp/test262 checkout -q FETCH_HEAD
 
       # conformance/xml reads the W3C XML conformance suite (test/xmlts.sha256 states the archive); without it the gate fails.
-      - id: xmlts
+      - &xmlts-cache
+        id: xmlts
         uses: actions/cache@v4
         with:
           path: /tmp/xmlts20130923.tar.gz
           key: xmlts-${{ hashFiles('test/xmlts.sha256') }}
-      - name: Unpack the pinned W3C XML conformance suite
+      - &xmlts-unpack
+        name: Unpack the pinned W3C XML conformance suite
         run: |
           set -euo pipefail
           [ -f /tmp/xmlts20130923.tar.gz ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 https://www.w3.org/XML/Test/xmlts20130923.tar.gz -o /tmp/xmlts20130923.tar.gz
@@ -138,12 +143,46 @@ jobs:
           path: /tmp/gate-output
           retention-days: 1
 
+  # A push to master whose commit already has a green run of this workflow (the queue checks a batch
+  # on land/q-batch, then fast-forwards master to that same commit) relies on it: `run` is that
+  # run's id and the `gates` jobs do not run again. Empty, for any reason, means they run
+  # (test/ci-green-run.sh says what counts). Only the gates: they read nothing but the commit. The other
+  # jobs run on master as ever: they compare with the previous master, and they save the caches that
+  # every branch restores (a branch reads its own caches and master's, no other branch's).
+  # Schedule and workflow_dispatch never rely on another run.
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The one cache the gates save: filled here, since on master they may not run.
+      - *xmlts-cache
+      - *xmlts-unpack
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(test/ci-green-run.sh "$GITHUB_SHA" "$GITHUB_RUN_ID")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # The one result of the gates: every gate's line and the total (`N/N gates pass`), from the jobs'
-  # results; fails unless every gate of check.ts ran in exactly one job and passed.
+  # results; fails unless every gate of check.ts ran in exactly one job and passed. When the gates did
+  # not run (`reuse`), the results are those of the run it named, read in the same way.
   test:
-    needs: gates
+    needs: [reuse, gates]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
@@ -154,6 +193,13 @@ jobs:
           pattern: gate-output-*
           merge-multiple: true
           path: /tmp/gate-output
+          run-id: ${{ needs.reuse.outputs.run || github.run_id }}
+          github-token: ${{ needs.reuse.outputs.run && github.token }}
+      - if: needs.reuse.outputs.run != ''
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.reuse.outputs.run }}
+        run: |
+          echo "The gates did not run again. Their results below are those of a green run of this same commit ($GITHUB_SHA): $RUN" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Test
         run: node test/check.ts --aggregate=/tmp/gate-output
       - if: always()
