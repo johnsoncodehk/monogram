@@ -2,7 +2,7 @@
 // grammars they are measured beside and the themes that decide what a token looks like. All of it is
 // DATA fetched to CACHE: nothing fetched is ever run.
 //   node test/real-code.ts --fetch           everything (the readme-bench workflow; about 1 GB)
-//   node test/real-code.ts --fetch=sample    the themes and the gate's small sample (about 5 MB); CI's
+//   node test/real-code.ts --fetch=sample    the themes, the grammars HTML embeds and the gate's small sample (about 5 MB); CI's
 //                                            gates job and test/check.ts do it once before the gates start
 // Every source is pinned by package version or commit, so the same revision of this repository always
 // measures the same files. Moving a pin moves the README's numbers: do it on its own.
@@ -143,14 +143,19 @@ const git = (source: string) => once(sourceDir(source), async (tmp) => {
 });
 const themes = () => npm('tm-themes', TM_THEMES, `${CACHE}/themes-${TM_THEMES}`);
 
+const officials = async (names: string[]): Promise<void> => {
+  for (const name of names) await file(`https://raw.githubusercontent.com/microsoft/vscode/${VSCODE}/extensions/${OFFICIAL[name]}/syntaxes/${name}.tmLanguage.json`, officialPath(name));
+};
+
 export async function fetchSample(): Promise<void> {
   await themes();
+  await officials(['JavaScript', 'css']);   // what the HTML grammar embeds
   const files = Object.values(SAMPLE).flat();
   for (let i = 0; i < files.length; i += 8) await Promise.all(files.slice(i, i + 8).map((f) => file(sampleUrl(f), samplePath(f))));
 }
 async function fetchAll(): Promise<void> {
   await fetchSample();
-  for (const [name, ext] of Object.entries(OFFICIAL)) await file(`https://raw.githubusercontent.com/microsoft/vscode/${VSCODE}/extensions/${ext}/syntaxes/${name}.tmLanguage.json`, officialPath(name));
+  await officials(Object.keys(OFFICIAL));
   for (const [name, version] of Object.entries(NPM)) await npm(name, version, sourceDir(`npm:${name}`));
   for (const source of Object.keys(GIT)) await git(source);
 }

@@ -37,6 +37,10 @@ carries the records.
     grammars. Plain punctuation is never wrong; punctuation in a string's colour is.
   - It is counted when it is wrong in VS Code's default dark or light theme, or in at least four of
     ten themes (Monokai, Solarized, GitHub, One Dark, Dracula, Night Owl and Catppuccin beside the two).
+  - Dark Modern and Light Modern, the themes VS Code starts with, are not among the ten. They take their token
+    colours from Dark+ and Light+ but have another colour for plain text, so in them the plain text inside
+    `${…}` and JSX `{…}` differs from the plain text outside (`#D4D4D4` and `#CCCCCC`; `#000000` and `#3B3B3B`).
+    That comes from the theme, and VS Code's own grammars get it as the generated ones do.
   - Not covered: the colours VS Code's language service adds later (semantic highlighting), and files
     the official parser rejects.
 - **Statements spoiled by an earlier one**: top-level statements that start a line and are drawn
@@ -62,13 +66,17 @@ Share of all tokens, generated grammar, with the official grammar's in brackets 
 
 | | TypeScript | TSX | JavaScript | JSX |
 |---|---:|---:|---:|---:|
-| punctuation inside `${…}` and JSX `{…}` takes the colour of the string or tag around it | 0.2% (0.2%) | 4.7% (4.2%) | 1.0% (0.8%) | 7.7% (6.1%) |
+| punctuation inside `${…}`, in the themes that colour a whole template as a string (GitHub, Dracula and others) | 0.1% | 0.2% | 0.1% | 0.2% |
 | code swallowed by a string that never ends | 0.5% | | | |
-| names: `const`s, parameters, enum members, calls with type arguments | 0.6% | 0.7% (0.2%) | 0.4% | 0.7% |
-| types drawn as values and values as types | 0.5% | 0.3% | | |
+| names: `const`s, parameters, enum members, calls with type arguments | 0.4% | 0.4% (0.2%) | 0.3% | 0.2% |
+| types drawn as values and values as types | 0.3% | 0.2% | | |
 
 Until 2026-12-22 the largest causes were the name after a `.`, drawn as plain text (1.6% to 4.9% of all tokens),
 and JSX in `.js` files, which the JavaScript grammar did not know (with the code its text swallowed, 4% of them).
+
+For a few hours on 2026-12-22 the table also counted 4% to 8% of TSX and JSX tokens, in both grammars, as
+wrong for being inside `{…}`. They were not: Light+ writes its plain black as `#000000` and, for embedded code,
+as `#000000ff`, and the measure compared the text. It now compares the colours.
 
 In YAML, 170 of the 197 wrong tokens are the lines after one block scalar form (three files). In HTML the
 two grammars have three and two wrong tokens in 393 files.
