@@ -57,6 +57,19 @@ const names = drawn('names', 'variable.other.readwrite');
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
+  // `default:` is a key where its line shows one, and a switch's clause everywhere else.
+  ...['source.ts', 'source.js'].map((scope): Case => {
+    const keys = ['x = { default: 1 };', 'x = { a: 1, default: b };', '  default: b,', "  default: 'medium'", '  default: -1', '  default: { a: 1 }'];
+    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: {', '  default: // a, b,'];
+    return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
+      checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
+  }),
+  // A class field's value is an expression, and what follows it a member again, with a `;` or without.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => [
+    ...drawn('the statement keywords in a field', 'keyword.control')(scope, ['class A {', '  a = () => { if (b) c(d); };', '  e = async (f) => {', '    for (const g of h) {}', '  }', '  i = function () { while (j) {} }', '}'], ['1 if', '3 for', '5 while']),
+    ...params(scope, ['class A {', '  a = b(this, c);', '  d = e', '    .f(g)', '  h(i) { }', '  j =', '    k(l)', '  m(n) { }', '}'], ['!1 this', '!1 c', '!3 g', '4 i', '!6 l', '7 n']),
+  ]),
+  ...params('source.ts', ['class A {', '  a = b((', '    c: D,', '  ): E => {', '    return f(g);', '  });', '  h: I = (', '    j: K,', '  ) => {}', '  l(m: N) { }', '}'], ['2 c', '!4 g', '7 j', '9 m']),
   // A name that begins with a declaration keyword is a name; the keyword still takes `function*g` without a space.
   ...['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'].flatMap((scope): Case[] => [
     { label: `${scope}: \`functionName\` is one name`, scope, lines: ['const x = [functionName, functions.length];'],
