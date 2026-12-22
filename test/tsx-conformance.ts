@@ -95,6 +95,16 @@ const validTsx: string[] = [
   `let t: new <T>() => T;`,
   `const g = <T extends>(x)</T>;`,
   `const h = <T,>(x: T) => <p>{x}'s</p>;`,
+  // `<Name>` before a `(`: an element or a type-parameter list, as the parser reads it, whichever the lexer guessed
+  `const a = <li>(1): one</li>;`,
+  `const a = [<li>(a: b), c</li>, <li>(a) =&gt; b</li>];`,
+  `const a = c ? (d) : <li>(e)</li>;`,
+  `interface I { <T>(x: T); <U>(x); }`,
+  `type F = <T>() => <U>(x: U) => T;`,
+  `let f: (g: <T>(x: T) => T) => void;`,
+  // comments in a type-parameter list and after it
+  `const f = <T /* c */,>(x: T) => x;`,
+  `type F = <T /* c */>/* d */(x: T) => T;`,
   // an attribute string is the tag's own token: no escapes, may span lines (tsc's scanJsxAttributeValue)
   `let a = <a b="\\" c="d" />;`,
   `let a = <a b='\\' c='it"s' d="it's" />;`,
@@ -126,12 +136,6 @@ const tsStillWorks: [string, string][] = [
 // ── Corpus 3: known-unsupported valid TSX: where the lexer-local element region decides
 // differently from tsc, whose scanner is driven by the parser (ElementRegion in src/grammar/types.ts) ──
 const unsupported: [string, string][] = [
-  // a `<Name>` head whose `( … )` is followed by `:` reads as a type-parameter signature
-  ['needs parser context: text of an attribute-less element: a group then `:`', `const a = <li>(1): one</li>;`],
-  // a call signature without a return type: the `;` after the group is no signature end
-  ['needs parser context: call signature without a return type', `interface I { <T>(x: T); }`],
-  // the type-parameter head pattern does not skip comments
-  ['needs parser context: comment inside a type-parameter head', `const f = <T /* c */,>(x: T) => x;`],
   // an element is entered where a regex may start: after a value ended by ASI it is a comparison
   // (the same miss as `import a from "b"\n/re/.test(s)`)
   ['needs parser context (the prevIsValue class): an element after a statement ended by ASI on a value', `import a from "b"\n<h>it's</h>;`],
@@ -139,6 +143,9 @@ const unsupported: [string, string][] = [
 
 // ── Corpus 4: invalid TSX the element region must reject ──
 const invalidTsx: string[] = [
+  // an arrow function's `<T>` alone is an element in TSX (tsc isArrowFunctionInJsx): `<T,>` or `<T extends U>` is not
+  `const f = <T>(x: T) => x;`,
+  `const f = <const T>(x: T) => x;`,
   `const a = <p>a > b</p>;`,   // tsc: "Unexpected token. Did you mean `{'>'}` or `&gt;`?"
   `const b = <p>a } b</p>;`,
   `const c = <a>x;`,

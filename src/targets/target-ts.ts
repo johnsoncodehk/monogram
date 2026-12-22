@@ -401,7 +401,7 @@ ${dirs ? `        // a directive opener: its frame (or a code block's hole) is p
         if (fk === ${kidOf(ids, el.text!)} && toks.length > 2 && toks[toks.length - 1].lid === LID_EL_CLOSE) {
           ${tsTake(['gv', 'gr'], shared.elementFn('guess'), 'src, pos')} const n3 = toks.length - 3;
           if (gr > laEnd) laEnd = gr;
-          if (toks[n3 + 1].kid === ${kidOf(ids, ir.identToken!)} && toks[n3].lid === LID_EL_OPEN && (templateStack.length < 2 || (templateStack[templateStack.length - 2] & 3) !== 2) && !rxAt(toks[n3].off, gv < 2)) { templateStack.pop(); refresh(); continue; }
+          if (toks[n3 + 1].kid === ${kidOf(ids, ir.identToken!)} && toks[n3].lid === LID_EL_OPEN && (templateStack.length < 2 || (templateStack[templateStack.length - 2] & 3) !== 2) && !rxAt(toks[n3].off, gv < 2)) { templateStack.pop();${raw ? ' tagAt.pop();' : ''} refresh(); continue; }
           ${hasSlashSkips(ir) ? 'if (gv > 0) sl?.push(toks.length);' : ''}
         }
 ` : ''}        emit(pos, fe, fk, fl);

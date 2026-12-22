@@ -32,7 +32,7 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
 - The text dialect fixture `test/fixtures/textdialect.ts` (text children, `{}` holes, an
   `operand` entry, raw `<script>` and a `<style>` raw unless its body starts with `{`), with its
   rows in `test/text-dialect.ts`.
-- A lex error inside an undecided type-parameter signature is the signature's rewind verdict in
+
   every lexing mode (strict and recovering), so both passes lex one stream.
 
 - **Root region** (`entry: 'root'`): the file is the children of a frame that never pops
@@ -255,12 +255,18 @@ two behaviours on a toy where they differ (an element right after a value).
   `<T =`, `<const T,`, `<T extends U` begin type parameters; `extends=` / `extends>` /
   `extends/` are attributes.
 - `signature`: type positions (`type F = <T>(x: T) => T`, `{ <T>(x: T): T }`, `new <T>() => T`).
-  tsc knows it is in a type; a lexer cannot. For a head `<Name>(`, the lexer lexes the `( … )`
-  group as code; if the token after `)` is one of `then` (`=>`, `:`) it keeps those tokens,
-  otherwise, or on a lex error inside the group (in every lexing mode), it rewinds to an element.
-  While it reads ahead, a slash is read by the lexer's context rule, never in a form the parser has
-  demanded: a demand at a slash cannot change a token before it, which the parse holds as an index.
-  The rewind is bounded by one bracket group and is deterministic.
+  tsc knows it is in a type; a lexer cannot, so the lexer guesses and the parser decides. The lexer
+  opens an element at `<Name>`. Where the text after its `>` begins with `(`, it reads at most 256
+  units on (`lexElGuess`): the closing `)` followed by one of `then` (`=>`, `:`), or no closer and a
+  first parameter with a type (`certain`), is taken for a signature, and the text is lexed as code; a
+  close tag before the `)`, or anything else after it, is text. The three tokens `<`, `Name`, `>` are
+  the same in both readings, so nothing is lexed twice.
+  A wrong guess is repaired by the parser as a wrongly guessed slash is (`src/ir/trail.algo.ts`): after a
+  type-parameter list it demands code where text follows (step `recode`), after an element's start tag it
+  demands text where a `(` follows (step `retag`). Such a demand lexes the text again from there; the
+  guess is right on every such head of tsc's own TSX tests, so it is rare. In an expression
+  `<T>(x: T) => x` stays an error, as in tsc: that is a rule of the grammar (`noLoneName` in `jsx.ts`).
+
 
 ## Directives
 
@@ -355,15 +361,12 @@ cause is "needs parser context", not to be shaved with more lexer heuristics.
 
 | shape | witness | lexer reads | tsc reads | row |
 |---|---|---|---|---|
-| an attribute-less element whose text starts with `( … ):` or `( … ) =>` | `<li>(1): one</li>` | a type-parameter signature | text | `tsx-conformance` |
-| a call signature with type parameters and no return type | `interface I { <T>(x: T); }` | an element | a signature | `tsx-conformance` |
-| a comment inside a type-parameter head | `<T /* c */,>(x: T) => x` | an element | type parameters | `tsx-conformance` |
 | an element after a statement that ASI ends on a value (the `prevIsValue` class, as `/re/` there) | `import a from "b"`⏎`<h>it's</h>;` | a comparison | an element | `tsx-conformance` |
 | (planned) an element on the line after a value, in a grammar whose `<` is also relational | `x`⏎`<b/>` | a comparison | the evaluated dialect: an element (its line-start rule) | the dialect fixture's gate |
 
 Counts over the reachable real TSX (868 units: every `.tsx` file and `.tsx` / `.jsx`
 `@filename` section of tsc's tests, the evaluated dialect's own sources; 1,410 JSX elements):
-0, 0, 0 and 2 for the first four; the positive side of the signature rewind occurs 2 times. The
+2 for the first. The
 corpus is small: these counts show the shapes are rare in tsc's tests, not in code at large.
 (The attribute-string backslash, once a fifth row, was a missing tag-only token, not parser
 context; `tagTokens` fixed it.)
@@ -384,8 +387,7 @@ nodes. The element reading of a type-position `<T>(x: T) => T` never rejoins, so
 
 The rule is the template rule, unchanged: a window restarts at a token recorded at depth 0
 (outside every frame) and resyncs only at depth 0 on both sides; the frame stack is never
-reconstructed. Every token inside an undecided type-parameter signature, and the token that
-decides it, records one level deeper (the signature is lexer state, as a frame is).
+reconstructed.
 
 A token is also decided by what its lexer READ: its match, and the failed attempts before it at
 its start (the anchor rule, stated at the top of `src/ir/relex-family.ts`). The read bounds are the
@@ -439,9 +441,9 @@ Built from one plan (`ElementPlan`, `src/ir/parser-ir.ts`) and one family of sha
   (children: close tag, nested tag, hole, text run; tag: tag tokens, self-close, tag close with
   type-argument depth, nested element after `=`, hole), as (end, kind, literal, new top frame,
   frame to push, type-argument depth, look end);
-- the type-parameter vetoes (`lexElOpens`): the head and signature patterns matched as the
-  interpreter's regexes match them, and how far they read;
-- the raw body (`lexElRaw`) and the read end of a signature's decision (`lexElReach`);
+- the type-parameter veto (`lexElOpens`): the head pattern matched as the interpreter's regex
+  matches it, and how far it reads; the guess at a signature (`lexElGuess`);
+- the raw body (`lexElRaw`);
 - a text dialect's tests: the tag start (`lexElTagStart`, called by the printers at the entry from
   code too), the stop of a text run inside it (`lexElTextStop`: a text token, its `after` class
   permitting, or a directive opener), code trivia (`lexElTrivia`), and the opener and continuation
@@ -455,19 +457,13 @@ closer with no continuation pops with frame -2, which ends no element (the close
 `prevIsValue` treats sub-state 3 as code, and a tagOpen in a head opens no element.
 The printers place these in the dispatch loop and keep the state: the frame stack (the template
 stack, with element holes counting braces as template holes do), whether the last token ended an
-element, the type-argument depth, the look end, where a kept signature ends, and (raw text) each
+element, the type-argument depth, the look end, and (raw text) each
 element frame's tagOpen token index.
 
 Differences from the interpreter, none visible in the token stream:
-- A type-parameter signature is decided before its `tagOpen` is lexed: the lexer lexes the group
-  as code to its verdict (a lex error there is the verdict "element"), rewinds, and then lexes
-  the `tagOpen` as the verdict says. A kept signature is lexed twice; in exchange every lexer
-  step yields one token, so a Doc records the lexer state after each token as before. Rust has
-  no catchable lexer error, so its error routines return a sentinel while a signature is
-  undecided.
 - Relex: a token's depth (`relexDepth`, `src/ir/relex-family.ts`) is the frames open after it, plus
   one when it ended an element, plus one when it starts before the look end: the furthest any
-  lookahead read (the vetoes' patterns, a signature's group and the token deciding it, a tag
+  lookahead read (the veto's pattern, the guess at a signature, a tag
   token's failed attempt). Anchors and resync need depth 0, as for templates.
 - A region's own tokens carry no literal id (0), as in the interpreter: the parser matches a
   literal by its id alone, so a text `if` must never be the keyword. A Doc keeps the lexer's own
@@ -499,11 +495,11 @@ Differences from the interpreter, none visible in the token stream:
    vetoes) or `always`.
 7. A root region that never pops, with the depth counted excluding it.
 8. Unchanged: one stack; push before the opener, pop after the closer; restart and resync at
-   depth 0; a token inside an undecided signature records depth + 1; the depth record saturates
+   depth 0; the depth record saturates
    at 255. The type-parameter head veto is a READ (anchor rule (ii)), not a depth: its match
    decides the `<` and reads up to the unit after it (its trailing lookahead), `overTrigger` /
    `examinedUnits` of `head`; the portable relex checks it with the other reads.
-9. An error inside an undecided type-parameter signature is the rewind verdict in every mode.
+9. The guess at a signature is made where a text run begins, and the parser's demands override it.
 10. Directives (`elementDirectives`, derived): the opener and continuation tables (literal, word
    flag, required literal sequences), the code-block literals; the opener test (literal, word
    boundary, trivia = whitespace + skip tokens, a required sequence) in the children at a run's
@@ -1014,8 +1010,7 @@ compaction renumbers the same way.
   that drops nodes tests it, or the path is removed.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
-  `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
-  refused (the signature's rewind does not restore the raw-text tag records), and so is a
+  `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a
   grammar that declares both elements and `newline` mode.
 - A tag's name position: `<p\u00a0a>` (parse5: one tag named `p\u00a0a`; here `p` and an attribute)
   and `</\u00a0p>` (parse5: a comment; here a close tag) come from the Name pattern and the

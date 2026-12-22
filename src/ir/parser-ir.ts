@@ -1524,8 +1524,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
   let directives: ElementPlan['directives'] = null;
   if (dir && (dir.openers.length || dir.continuations.length || dir.blocks.length)) {
     if (dir.refused.length) throw new Error(`portable: element directives refused: ${dir.refused.map((r) => `${r.arm} (${r.reason})`).join('; ')}`);
-    // The paren-head stack (the regex context's) gives a head's depth; the speculation's rewind
-    // does not restore directive frames' records.
+    // The paren-head stack (the regex context's) gives a head's depth.
     if (!grammar.tokens.some((t) => t.regexContext)) throw new Error('portable: element directives need the regex context (its paren-head stack is a head\'s depth)');
     if (tp?.signature) throw new Error('portable: element directives with typeParameters.signature are out of scope');
     const ident = grammar.tokens.find((t) => t.name === identToken);

@@ -1311,7 +1311,7 @@ ${dirs ? `                // a directive opener: its frame (or a code block's ho
                     let (gv, gr) = ${shared.elementFn('guess')}(src, pos as isize);
                     if gr > st.la_end { st.la_end = gr; }
                     let (n3, below) = (st.acc.len() - 3, st.template_stack.len().wrapping_sub(2));
-                    if st.acc[n3 + 1].kid == _KID_IDENT && st.acc[n3].lid == _LID_EL_OPEN && st.template_stack.get(below).map_or(true, |&t| t & 3 != 2) && !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop(); st.refresh(); continue; }
+                    if st.acc[n3 + 1].kid == _KID_IDENT && st.acc[n3].lid == _LID_EL_OPEN && st.template_stack.get(below).map_or(true, |&t| t & 3 != 2) && !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''} st.refresh(); continue; }
 ${hasSlashSkips(ir) ? '                    if gv > 0 { if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } }\n' : ''}                }
 ` : ''}                st.emit(pos, fe as usize, fk as u16, fl as u16);
 ${raw ? `                // each element frame's current tag: the index of its tagOpen token (the name is the next)

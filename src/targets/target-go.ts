@@ -1114,7 +1114,7 @@ ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is p
 \t\t\t\tif n3 := len(*acc) - 3; fk == ${kidOf(ids, el.text!)} && n3 >= 0 && (*acc)[n3+2].Lid == lidElClose {
 \t\t\t\t\tgv, gr := ${shared.elementFn('guess')}(src, pos)
 \t\t\t\t\tif gr > laEnd { laEnd = gr }
-\t\t\t\t\tif (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == lidElOpen && (len(templateStack) < 2 || templateStack[len(templateStack)-2]&3 != 2) && !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1]; refresh(); continue }
+\t\t\t\t\tif (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == lidElOpen && (len(templateStack) < 2 || templateStack[len(templateStack)-2]&3 != 2) && !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1];${raw ? ' tagAt = tagAt[:len(tagAt)-1];' : ''} refresh(); continue }
 ${hasSlashSkips(ir) ? '\t\t\t\t\tif gv > 0 && sl != nil { *sl = append(*sl, int32(len(*acc))) }\n' : ''}\t\t\t\t}
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
 ${raw ? `\t\t\t\t// each element frame's current tag: the index of its tagOpen token (the name is the next)
