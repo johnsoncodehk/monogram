@@ -5441,34 +5441,22 @@ function finishedRules(of: Grammar): TmGrammar {
         // the `storage.type.enum` keyword → `entity.name.type.enum` name remap).
         // Keyed on the scope subtype, not the word "enum", so any grammar that
         // scopes its enum keyword `storage.type.enum` gets enum-member coloring for
-        // free. A member is an identifier in member position — right after the `{`
-        // or a `,` and immediately before `=` / `,` / `}` — which excludes any
-        // identifier appearing in a member's initializer value (after `=`).
+        // free. A member's value is a region of its own, over as many lines as it takes, so that every
+        // name outside one is a member: at a line's start too, and a word such as `default`.
         const isEnum = /(^|\.)enum$/.test(decl.keywordScope);
         if (isEnum) {
           if (!repository['enum-body']) {
             repository['enum-member'] = {
-              match: `(?<=[{,])\\s*(${identPattern})(?=\\s*[=,}])`,
+              match: `(${identPattern})(?=\\s*(?:[=,}]|$${commentOpeners(grammar).map(c => `|${escapeRegex(c)}`).join('')}))`,
               captures: { '1': { name: `variable.other.enummember.${langName}` } },
             };
-            // enum-body is the same `{ … }` bracket region; only its body differs (members are
-            // NAMES via #enum-member, not statements). CALLER predicate: a brace-bodied decl
-            // whose keyword scope ends in `.enum`.
-            //
-            // A member INITIALIZER may itself contain a nested `{…}` (an object literal,
-            // `A = { x: 1 }`). Like every brace region (see #code-block / #declaration-body),
-            // the body must consume an inner balanced `{…}` as a UNIT, or the inner `}` matches
-            // this region's `end: \}` and prematurely closes the enum body — leaking the
-            // following members out of enum scope (`B` reads as a plain variable, not an
-            // enummember). The nested brace is NOT another enum body but an ordinary
-            // expression-context block, so the balancing recurse target is `#code-block`
-            // (a self-balancing `{}` with no member-name scoping), listed FIRST so an inner
-            // `{` opens it before `#enum-member`/`$self` can mis-handle the brace. `#code-block`
-            // is emitted unconditionally above whenever any declaration exists, so it is always
-            // present here.
+            repository['enum-value'] = {
+              begin: '(=)', beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
+              end: '(?=[,;}])', patterns: [...[')', ']', '}'].flatMap(nestedBracket), { include: '$self' }],
+            };
             repository['enum-body'] = emitBracketRegion({
               openLit: '\\{', closeLit: '\\}', beginCapName: blockCapName, endCapName: blockCapName,
-              bodyPatterns: [{ include: '#code-block' }, { include: '#enum-member' }, { include: '$self' }],
+              bodyPatterns: [{ include: '#enum-value' }, { include: '#enum-member' }, { include: '$self' }],
             });
           }
           innerPatterns.push({ include: '#enum-body' });
