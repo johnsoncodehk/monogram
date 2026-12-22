@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
+import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
 import { absent, c, child, cook, fold, iff, node, present, syn, text, v } from '../src/shape/shape2-schema.ts';
@@ -130,6 +131,21 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
     D: { dashes: node('Dashes', {}), stmt: child('stmt') },
     P: { program: node('P', { body: child('stmt') }) },
   } }), ['<a;', '<a b c.d;', '<a.b+c+d.e f;', '<a>/b;', '<a.b c d>e f.g/h.i+j;', '<a b>c;', 'x;', 'x - a!;', 'x - a - b! - c - d;', 'x - a - b;', 'x - a - b!- ;', '( - a -;', '( - a - b -;', '( -;', '( +;', '<a <b;', '']);
+}
+
+// The nesting limit (parser-ir.ts DepthPlan): the typed parser prints a step that several arms share in place, where the CST
+// parser calls one function; a call that counts a level there counts none here unless every place is marked, and a deep text
+// overflows the stack (`(` a thousand deep aborted the typed TypeScript parser). Accepted at the limit, rejected one deeper.
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const E: ReturnType<typeof rule> = rule(() => [arm('name', field('head', ID), opt('(', field('of', E), ')')), arm('minus', '-', field('head', ID), opt('(', field('of', E), ')'))]);
+  const shape = defineShape(defineGrammar({ name: 'nestlimit', tokens: { WS, ID }, rules: { E }, entry: E }), { name: 'nestlimit-ast', rules: { E: {
+    name: node('Name', { of: iff(present('of'), child('of'), absent) }), minus: node('Minus', { of: iff(present('of'), child('of'), absent) }) } } });
+  const nest = (d: number): string => `${'-a('.repeat(d)}a${')'.repeat(d)}`;   // (through the second arm: the first one's step is the function's own)
+  const got = typedRustLines('nestlimit', shape, [DEPTH_LIMIT, DEPTH_LIMIT + 1, 3 * DEPTH_LIMIT].map(nest)).map((l) => l.slice(0, 1)).join('');
+  rows += 3; kinds.set('nestlimit', 3);
+  if (got !== 'ARR') { failures++; console.error(`✗ nestlimit: ${DEPTH_LIMIT}, ${DEPTH_LIMIT + 1} and ${3 * DEPTH_LIMIT} levels give ${got}, expected ARR (accepted, rejected, rejected)`); }
 }
 
 // Names that are Rust keywords, in the grammar (a token, rules and arms named `type`, `loop`, `match`,

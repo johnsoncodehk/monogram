@@ -1175,6 +1175,12 @@ export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], de
     for (const [u] of added.reverse()) adj.get(u)!.pop();
     s.mark(); counted++;
   }
+  // A shared body's counted calls are marked in every place the body stands in too, for a printer that writes the steps
+  // in place (the typed parser; shareSteps: a reader that does not know Step.share still reads the step it marks).
+  type Marked = Step & { lv?: true; share?: number };
+  const mirror = (from: Marked, to: Marked): void => { if (from.lv) to.lv = true; const ks = stepKids(to); stepKids(from).forEach((k, i) => mirror(k, ks[i]!)); };
+  const settle = (s: Marked): void => { const b = s.share === undefined ? s : shared[s.share]!; if (b !== s) mirror(b, s); stepKids(s).forEach(settle); };
+  for (const b of [...all.flatMap(ruleBodies), ...(demand?.twins ?? []).map((t) => t.steps), ...lookaheads, ...shared.map((x) => [x])]) b.forEach(settle);
   // The check, independent of the choice: the uncounted calls form no cycle (a depth-first search).
   const uncounted = new Map<string, string[]>();
   for (const [u, vs] of adj) uncounted.set(u, [...vs]);
