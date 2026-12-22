@@ -584,22 +584,13 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
 
 // What this gate finds wrong and nobody has fixed yet, exactly: the gate fails when a number falls as when it rises, so an
 // entry goes with its cause. Found when typescriptreact first ran here (land/recovery-gate-complete); on the lists of that
-// day's master it was 555, 550 + 5.
+// day's master it was 555, 550 + 5 (the 5: `x << <a/>` was rejected, no longer).
 // - leaves: the recovery interpreter, run without repairs, offers the builder more leaves than the native parse (verdict and
 //   tree are the same): it tries the arrow `<T>(…) =>` at an element, which the native parse rules out by up to four tokens
 //   (Guard.paths; the recovery tables do not carry it). Work, no wrong result.
-// - P10: the strict parser rejects the repaired text. The repairs are right, the parser is not: each text holds a `<<`, which
-//   TSX lexes as two `<`, and at the second one an element opens: `x << <a/>;` and `x << / /> y;` are valid and rejected.
 const KNOWN_FAILING: Record<string, { what: string; is: RegExp; record: number | string[] }[]> = {
   typescriptreact: [
-    { what: 'leaves', is: /^interpreter \(depth 125\): \d+ leaves offered, the native parse \d+ — /, record: 596 },
-    { what: 'P10', is: /^P10: the repaired text is rejected: /, record: [
-      "for ( let << < aa ; ; ) { }",
-      "for ( let <<=aa ; ; ) { }  <<= aa ( this ) { }",
-      "return < ?. aa <</ /> ;",
-      "enum <<aa { < aa , <<=aa , <<= aa }",
-      "for /* c */ ( let << < aa ; ; ) { }",
-    ] },
+    { what: 'leaves', is: /^interpreter \(depth 125\): \d+ leaves offered, the native parse \d+ — /, record: 462 },
   ],
 };
 // The repairs of inputs read by hand, for every runner: [input, its diagnostics [offset, end, message]].
