@@ -3136,7 +3136,7 @@ function finishedRules(of: Grammar): TmGrammar {
   const identPattern = identToken ? unicodeWidenIdentPattern(tokenPatternSource(identToken), grammar) : '[a-zA-Z_]\\w*';
 
   // Contextual operator keywords (e.g. `as`/`keyof`/`is`/`satisfies`/`infer`):
-  // keyword.operator.expression words that double as identifiers, so they are a
+  // operators (highlight-facts) that double as identifiers, so they are a
   // keyword ONLY in operator position — followed by whitespace then an operand.
   const contextualOps = facts.contextualOperatorKeywords;
   const operandStart = buildOperandStartClass(grammar, identToken);
@@ -3167,6 +3167,7 @@ function finishedRules(of: Grammar): TmGrammar {
   // operand opener (brackets / string-template delimiters / `-` / a regex `/`). It
   // still falls through to `variable` before `=`,`;`,`,`,`)`,`.`,`:` (`const of=1`,
   // an `of` binding name / iterable). Derived from the grammar — no hardcoded chars.
+  const loopConnectors = facts.loopConnectorKeywords;
   const loopConnOpeners = facts.loopConnectorOpeners;
   const loopConnClass = [...loopConnOpeners].map(escapeForCharClass).join('');
   const ctxLoopGuard = loopConnClass
@@ -6513,7 +6514,7 @@ function finishedRules(of: Grammar): TmGrammar {
     //      right before a string → `(?=\s*["'])` lookahead. `const from = 1`,
     //      `from()` fall through to identifier scoping. Keyed on the adjacency.
     //   2. Contextual OPERATOR keywords (`as`/`keyof`/`is`/`satisfies`/`infer`):
-    //      keyword.operator.expression words that aren't always-reserved, so they
+    //      operators the grammar doesn't always reserve (highlight-facts), so they
     //      double as identifiers. Keyword only in operator position (followed by
     //      `\s+` + an operand) → `ctxOpGuard`; `const as = 1`, `as()`, `as.x` fall
     //      through to `variable`. Reserved operator words (`typeof`, `new`, `void`,
@@ -6521,37 +6522,25 @@ function finishedRules(of: Grammar): TmGrammar {
     // Both are structural + agnostic: keyed on adjacency / the not()-reserved set,
     // never on a specific word.
     const alwaysBeforeString = facts.alwaysBeforeString;
-    // Track scope-group keys that carry keyword.operator.expression matches, so
-    // the type-inner injection below can re-include the SAME patterns (the flat
-    // group and the per-word contextual-operator guards alike).
+    // The keys of the operators a type may hold, so the type-inner injection below can re-include
+    // the SAME patterns: each contextual operator's, and the flat group that holds an operator of a
+    // type (`typeof x`).
     const operatorExprIncludeKeys: string[] = [];
+    const typeOperatorGroup = (kws: string[]) => kws.some(k => facts.typeBody?.valueAfter.includes(k));
     for (const [scope, kws] of keywordGroups) {
       // `*.const` is a binding MARKER subtype (drives the const-binding rule), not a
       // keyword color — the keyword is already emitted by its primary scope group, so
       // skip a dead duplicate pattern here.
       if (/(^|\.)const$/.test(scope)) continue;
       const key = `scope-${scope.replace(/\./g, '-')}`;
-      const isOperatorExpr = scope.startsWith('keyword.operator.expression');
-      // A loop-connector keyword that the grammar proves is also a valid identifier
-      // (NOT in any not()-reserved set — e.g. `of`, the for-of connector) is a
-      // contextual keyword: it is the keyword ONLY in operator position (a value
-      // ahead, `x of xs`), an identifier everywhere else (`const of = 1`, an `of`
-      // binding name / iterable). Reserved loop words (`for`/`while`/`do`/`in`) stay
-      // in the unconditional flat match. Scoped to keyword.control.LOOP on purpose:
-      // other control keywords (`await`/`yield`/`return`) are real operators the
-      // official grammar always keywords, even with no operand on the same line.
-      // Same operand lookahead as the contextual-OPERATOR keywords; same reserved-
-      // word test (collectReservedWords).
-      const isContextualCtrl = scope.startsWith('keyword.control.loop');
+      const isOperatorExpr = typeOperatorGroup(kws);
       // Words always placed immediately before the string token (`from`) → string lookahead.
       // Contextual operator keywords (`as`/`keyof`/…) → operand lookahead.
       // Everything else → unconditional flat match.
       const beforeStringKws = kws.filter(k => alwaysBeforeString(k));
-      const ctxOpKws = (isOperatorExpr || isContextualCtrl)
-        // (A literal the lexer gives a non-identifier token can never be an identifier, so it is
-        // never contextual: `@each` is a keyword wherever it lexes.)
-        ? kws.filter(k => (contextualOps.has(k) || (isContextualCtrl && !reservedWordsForCtx.has(k) && !lexedByToken(k))) && !alwaysBeforeString(k))
-        : [];
+      // A loop connector the grammar doesn't reserve (`of`) → the same, and an iterable with no
+      // space before it. (Reserved words stay in the flat match, whatever follows: `await`, `for`.)
+      const ctxOpKws = kws.filter(k => (contextualOps.has(k) || loopConnectors.has(k)) && !alwaysBeforeString(k));
       const ctxOpSet = new Set(ctxOpKws);
       // Accessibility-style modifiers that double as identifiers (`public x` vs
       // `var public = 1`): scoped only in modifier position, via a member-start
@@ -6693,15 +6682,14 @@ function finishedRules(of: Grammar): TmGrammar {
       // scoping (variable.other). Operator keywords (`as`/`keyof`/…) require the
       // whitespace-separated operand of `ctxOpGuard`; a loop connector (`of`) also
       // accepts a no-space non-identifier iterable opener via `ctxLoopGuard`.
-      const guard = isContextualCtrl ? ctxLoopGuard : ctxOpGuard;
       for (const kw of ctxOpKws) {
         const ckey = `${key}-${kw.replace(/[^a-z0-9]/gi, '')}`;
         repository[ckey] = {
-          match: `${keywordAlternation([kw])}${guard}`,
+          match: `${keywordAlternation([kw])}${loopConnectors.has(kw) ? ctxLoopGuard : ctxOpGuard}`,
           name: `${scope}.${langName}`,
         };
         topPatterns.push({ include: `#${ckey}` });
-        if (isOperatorExpr) operatorExprIncludeKeys.push(ckey);
+        if (contextualOps.has(kw)) operatorExprIncludeKeys.push(ckey);
       }
     }
 
@@ -6715,9 +6703,9 @@ function finishedRules(of: Grammar): TmGrammar {
     if (hasTypeAnnotations) {
       // Order matters: TM matches first pattern that matches, so more specific
       // type scopes (support.type.primitive) must come before broader ones
-      // (keyword.operator.expression) to give `void` the right scope in types.
+      // (the operators') to give `void` the right scope in types.
       // support.type / constant.language map 1:1 to a flat scope-include; the
-      // keyword.operator.expression scope is split across operatorExprIncludeKeys
+      // operators are split across operatorExprIncludeKeys
       // (the flat reserved group + each contextual-operator guard), all injected
       // LAST so a contextual operator keeps keyword scope in type position
       // (`keyof T`, `p is T`, `infer U`) yet a bare type name still reaches
@@ -6816,8 +6804,8 @@ function finishedRules(of: Grammar): TmGrammar {
       // (`import('a').T`, `x as const`). One pattern, a group per scope; not after a `.` (`A.default`),
       // and not a word that heads a declaration: it stands in no type, but in `export { a as enum }`,
       // which a cast's rule reads.
-      const inTypes = new Set([...supportConstIncludes, ...typeStorageMods.keys(), ...[...keywordGroups.keys()].filter(k => k.startsWith('keyword.operator.expression'))]
-        .flatMap(k => keywordGroups.get(k) ?? []).concat(typeBuiltinLiterals));
+      const inTypes = new Set([...supportConstIncludes, ...typeStorageMods.keys(), ...[...keywordGroups].filter(([, kws]) => typeOperatorGroup(kws)).map(([k]) => k)]
+        .flatMap(k => keywordGroups.get(k) ?? []).concat(typeBuiltinLiterals, [...contextualOps]));
       const byScope = new Map<string, string[]>();
       for (const w of facts.reservedWords) {
         const scope = getScope(scopeOverrides, w);
