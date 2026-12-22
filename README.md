@@ -282,7 +282,7 @@ grammars are worse than VS Code's own today, for YAML slightly worse, for HTML t
 | TypeScript | 99.1% · 76.4% | 1.84% vs 0.27% | 201 vs 4 of 32,199 |
 | JavaScript | 93.6% · 64.2% | 2.87% vs 0.88% | 3 vs 0 of 12,596 |
 | JSX | 100.0% · 52.5% | 8.48% vs 6.08% | 0 vs 0 of 3,126 |
-| TSX | 97.5% · 65.7% | 5.93% vs 4.35% | 42 vs 0 of 16,595 |
+| TSX | 97.5% · 65.7% | 5.91% vs 4.35% | 42 vs 0 of 16,595 |
 | HTML | 95.3% · 49.3% | 0.00% vs 0.00% | not counted |
 | YAML | 100.0% · 73.9% | 0.22% vs 0.00% | not counted |
 <!-- coverage:end -->
