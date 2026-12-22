@@ -1723,6 +1723,9 @@
       },
       "patterns": [
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1770,7 +1773,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-list-ynmm"
+          "include": "#arrow-function-params-below-list-yzei"
         }
       ]
     },
@@ -1802,7 +1805,7 @@
       "end": "(?=[,}\\])])",
       "patterns": [
         {
-          "include": "#arrow-function-params-list-ynmm"
+          "include": "#arrow-function-params-below-list-yzei"
         }
       ]
     },
@@ -1923,6 +1926,9 @@
           "include": "#param-bind-array"
         },
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1976,7 +1982,7 @@
       },
       "patterns": [
         {
-          "include": "#member-initializer-object"
+          "include": "#member-initializer"
         },
         {
           "include": "#declaration-body"
@@ -2415,17 +2421,44 @@
         }
       ]
     },
-    "member-initializer-object": {
-      "begin": "(?<![=!<>+\\-*/%&|^~])(=)(?![=>])(?=\\s*\\{)",
+    "member-initializer": {
+      "begin": "(?<![=!<>+\\-*/%&|^~])(=)(?![=>])",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.assignment.tsx"
         }
       },
-      "end": "(?<=\\})",
+      "end": "(?=[;,}])|^(?=\\s*(?!>>>=|!==|&&=|\\*\\*=|<<=|===|>>=|>>>(?![=])|\\?\\?=|\\|\\|=|!=(?![=])|%=|&&(?![=])|&=|\\*\\*(?![=])|\\*=|\\+=|-=|/=|<<(?![=])|<=|==(?![=])|=>|>=|>>(?![=>])|\\?\\.|\\?\\?(?![=])|\\^=|\\|=|\\|\\|(?![=])|%(?![=])|&(?![=&])|\\(|\\*(?![=*])|\\+(?![=+])|,|-(?![=\\-])|\\.(?![.])|/(?![=])|:|<(?![<=])|=(?![>=])|>(?![>=])|\\?(?![.?])|\\[|\\^(?![=])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
+          "begin": "(?<=[%&*+\\-.=@\\^|]|=>|\\?\\?)(?<!\\+\\+|--)(?=\\s*(?:$|#!|//|/\\*))",
+          "end": "(?!#!|//|/\\*)(?=\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-ayuq"
+            }
+          ]
+        },
+        {
           "include": "#code-block"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
@@ -2683,6 +2716,9 @@
               "include": "#shebang-list-ayuq"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -2973,6 +3009,9 @@
               "include": "#parameter-list"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -4063,6 +4102,22 @@
         }
       ]
     },
+    "shebang-list-ayuq": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        }
+      ]
+    },
     "object-property-dwlc": {
       "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
       "captures": {
@@ -4093,8 +4148,11 @@
         }
       ]
     },
-    "arrow-function-params-list-ynmm": {
+    "arrow-function-params-below-list-yzei": {
       "patterns": [
+        {
+          "include": "#arrow-function-params-below"
+        },
         {
           "include": "#arrow-function-params"
         },
@@ -4109,22 +4167,6 @@
         },
         {
           "include": "$self"
-        }
-      ]
-    },
-    "shebang-list-ayuq": {
-      "patterns": [
-        {
-          "include": "#shebang"
-        },
-        {
-          "include": "#jsdoc"
-        },
-        {
-          "include": "#directives-to-linecomment"
-        },
-        {
-          "include": "#blockcomment"
         }
       ]
     },

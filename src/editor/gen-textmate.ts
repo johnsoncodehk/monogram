@@ -3250,7 +3250,7 @@ function finishedRules(of: Grammar): TmGrammar {
   // the bracket the rules write with that closer) becomes a region nested in itself, listed before
   // `$self`; no pair, no region.
   const nestedBracketKeys = new Map<string, string>();
-  const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params' }] : [];
+  const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params-below' }, { include: '#arrow-function-params' }] : [];
   const nestedBracket = (close: string): { include: string }[] => {
     let key = nestedBracketKeys.get(close);
     if (!key) {
@@ -5762,33 +5762,32 @@ function finishedRules(of: Grammar): TmGrammar {
       bodyPatterns.splice(bodyPatterns.findIndex(p => 'include' in p && p.include === '#member-type-annotation'), 0, { include: '#index-signature-param' });
     }
 
-    // Class-field INITIALIZER object literal (`foo = { … }`). Inside a declaration
-    // body the `{ … }` after a field's `=` would otherwise be consumed by the
-    // self-recursive #declaration-body block — which carries #member-type-annotation —
-    // so an object-literal key (`{ a: PropTypes.number }`) is mis-read as a member
-    // type annotation (key → variable.object.property, value → entity.name.type). A
-    // field initializer is an EXPRESSION, not a class body: this region opens on the
-    // member `=` (a lone assignment — the compound-operator lookbehind/ahead keep it
-    // off `==`/`=>`/`>=`/`+=`) when an object `{` follows, and routes the `{ … }`
-    // through #code-block (the self-recursive block that includes `$self` but NOT the
-    // class-member patterns), so the object literal's keys/values read as plain
-    // expression tokens exactly as a top-level `const x = { … }` does. Emitted only
-    // when both the member-annotation regime (the source of the leak) and #code-block
-    // exist, and keyed on the grammar's `{`/`=` — agnostic, no TS-specific names.
-    if (repository['member-type-annotation'] && repository['code-block']) {
-      const asgnScope = getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment';
-      repository['member-initializer-object'] = {
-        begin: `(?<![=!<>+\\-*/%&|^~])(=)(?![=>])(?=\\s*\\{)`,
-        beginCaptures: { '1': { name: `${asgnScope}.${langName}` } },
-        end: '(?<=\\})',
-        patterns: [{ include: '#code-block' }],
-      };
-      // Front of the body patterns: its `=`-anchored begin sits one position LEFT of
-      // the bare `\{` self-recursion and of `$self`'s `=` operator match, so leftmost-
-      // match makes it claim `= {` first; a non-object initializer (`= bar`) lacks the
-      // `{` lookahead and is untouched.
-      repository['declaration-body'].patterns!.unshift({ include: '#member-initializer-object' });
-    }
+  }
+
+  // ── 3f. A class field's value ──
+  // `a = f(this)`, `a = () => { if (b) {} }`: an expression in a body whose own patterns read `f(` and `if (`
+  // as a method's head and `b: c` as a member with a type. The value is a region with the patterns of an
+  // expression, each bracket in it a region, so that a line or a `,` inside one does not end it. It ends
+  // where the member does: at a `;`, a `,` (an enum's), the body's `}`, or, without a `;`, at a line that
+  // begins with nothing an expression goes on with. An operator at the end of a line takes the next one in.
+  const valueLines = facts.valueLines;
+  if (repository['method-signature'] && repository['code-block'] && valueLines) {
+    // an operator that ends like a shorter one (`&&` like `&`) is read by that one's character
+    const single = valueLines.operandDue.filter(l => l.length === 1), longer = valueLines.operandDue.filter(l => l.length > 1 && !single.includes(l[l.length - 1]));
+    const due = [`[${single.map(escapeForCharClass).join('')}]`, ...longer.map(escapeRegex)];
+    const postfix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'postfix').map(o => escapeRegex(o.value)));
+    const comment = commentAhead.join('|');
+    repository['member-initializer'] = {
+      begin: '(?<![=!<>+\\-*/%&|^~])(=)(?![=>])',
+      beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
+      end: `(?=[;,}])|${lineEnds(valueLines.continuers)}`,
+      patterns: [
+        { begin: `(?<=${due.join('|')})${postfix.length ? `(?<!${postfix.join('|')})` : ''}(?=\\s*(?:$|${comment}))`, end: `(?!${comment})(?=\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })) },
+        { include: '#code-block' }, ...nestedBracketsInValue(), { include: '$self' },
+      ],
+    };
+    // Ahead of the body itself: `= {` begins left of the `{`.
+    repository['declaration-body'].patterns!.unshift({ include: '#member-initializer' });
   }
 
   // ── 4. Contextual patterns (keyword + Ident → entity.name.*) ──

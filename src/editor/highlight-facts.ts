@@ -2806,6 +2806,42 @@ export function typeLines(grammar: Grammar): TypeLines | null {
   };
 }
 
+// ── Values and line breaks ──
+
+/** What a line break in an expression means where no `;` need end it (a class field's value). */
+export interface ValueLines {
+  /** The symbols a COMPLETE expression goes on with on the next line (`.`, `(`, `?`, `+`): a line that
+   *  begins with anything else begins something new. A word (`instanceof`) is none: a member may have it
+   *  as its name. */
+  continuers: string[];
+  /** The symbols after which an expression is still due, so that a line break after one says nothing. Left
+   *  out is what may be the end of something as well: `>` (type arguments), `/` (a regex), `!`. */
+  operandDue: string[];
+}
+/** valueLines: see ValueLines. Null for a grammar without operators. */
+export function valueLines(grammar: Grammar): ValueLines | null {
+  const { prattRules } = analyzeGrammar(grammar);
+  if (!prattRules.size) return null;
+  const g = armGraph(grammar), infix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'infix').map(o => o.value));
+  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name), symbol = (e: RuleExpr) => e.type === 'literal' && !isKeywordLiteral(e.value);
+  const text = (p: number) => (g.node[p] as { value: string }).value;
+  const continuers = new Set(infix), brackets = new Set(Object.entries(OPEN_CLOSE).flat());
+  // a left-recursive arm whose connector needs no `sameLine`; the second symbol of an arm that has two (`a ? b : c`)
+  for (const [v, l] of findWindows(g, [isValue, symbol])) {
+    const root = g.root[v];
+    if (g.rootKind[root] === 'rule' && prattRules.has(grammar.rules[g.ruleIndex[root]].name) && (g.first[root].includes(v) || hasWindow(g, [isLit(text(l)), isValue], q => q === root))) continuers.add(text(l));
+  }
+  const due = new Set(continuers);
+  for (const [l] of findWindows(g, [symbol, isValue])) due.add(text(l));
+  const ends = new Set<string>();   // an expression, then the symbol, then nothing
+  g.node.forEach((e, v) => { if (isValue(e)) for (const l of reachable(g, v, zeroWidthItem, symbol)) if (g.isLast[l] && g.rootKind[g.root[l]] === 'rule') ends.add(text(l)); });
+  if (highlightFacts(grammar).regexLiteral) ends.add('/');
+  return {
+    continuers: longestFirstOf([...continuers].filter(l => !isKeywordLiteral(l))),
+    operandDue: longestFirstOf([...due].filter(l => !isKeywordLiteral(l) && !ends.has(l) && ![...l].every(c => brackets.has(c)))),
+  };
+}
+
 // ── The facts object ──
 
 // One entry per fact: how it is computed from the grammar. A fact that needs another reads it
@@ -2897,6 +2933,7 @@ const FACTS = {
   signatureWords: (g: Grammar) => signatureWords(g),
   typeContexts: (g: Grammar) => typeContexts(g),
   typeLines: (g: Grammar) => typeLines(g),
+  valueLines: (g: Grammar) => valueLines(g),
 };
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };

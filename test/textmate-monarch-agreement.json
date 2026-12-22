@@ -41,7 +41,7 @@
  "javascript": {
   "files": 1205,
   "chars": 1738281,
-  "agree": 99.18,
+  "agree": 99.19,
   "classes": {
    "type -> name": 285,
    "comment -> invalid": 5,
@@ -49,11 +49,11 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 48,
+   "name -> keyword": 37,
    "type -> keyword": 7,
    "text -> punct": 9,
    "text -> invalid": 5,
-   "name -> punct": 2,
+   "name -> punct": 1,
    "text -> name": 4349,
    "keyword -> punct": 5,
    "keyword -> name": 1,

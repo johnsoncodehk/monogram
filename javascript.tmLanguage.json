@@ -1249,6 +1249,9 @@
       },
       "patterns": [
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1290,6 +1293,9 @@
       },
       "end": "(?=[,}\\])])",
       "patterns": [
+        {
+          "include": "#arrow-function-params-below"
+        },
         {
           "include": "#arrow-function-params"
         },
@@ -1418,6 +1424,9 @@
           "include": "#param-bind-array"
         },
         {
+          "include": "#arrow-function-params-below"
+        },
+        {
           "include": "#arrow-function-params"
         },
         {
@@ -1470,6 +1479,9 @@
         }
       },
       "patterns": [
+        {
+          "include": "#member-initializer"
+        },
         {
           "include": "#declaration-body"
         },
@@ -1594,6 +1606,47 @@
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"
+        }
+      ]
+    },
+    "member-initializer": {
+      "begin": "(?<![=!<>+\\-*/%&|^~])(=)(?![=>])",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.assignment.js"
+        }
+      },
+      "end": "(?=[;,}])|^(?=\\s*(?!>>>=|!==|&&=|\\*\\*=|<<=|===|>>=|>>>(?![=])|\\?\\?=|\\|\\|=|!=(?![=])|%=|&&(?![=])|&=|\\*\\*(?![=])|\\*=|\\+=|-=|/=|<<(?![=])|<=|==(?![=])|>=|>>(?![=>])|\\?\\.|\\?\\?(?![=])|\\^=|\\|=|\\|\\|(?![=])|%(?![=])|&(?![=&])|\\(|\\*(?![=*])|\\+(?![=+])|,|-(?![=\\-])|\\.(?![.])|/(?![=])|:|<(?![<=])|=(?![>=])|>(?![>=])|\\?(?![.?])|\\[|\\^(?![=])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "begin": "(?<=[%&*+,\\-.=?\\^|]|=>)(?<!\\+\\+|--)(?=\\s*(?:$|#!|//|/\\*))",
+          "end": "(?!#!|//|/\\*)(?=\\S)",
+          "patterns": [
+            {
+              "include": "#shebang-list-ayuq"
+            }
+          ]
+        },
+        {
+          "include": "#code-block"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
         }
       ]
     },
@@ -1848,18 +1901,12 @@
           "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
           "patterns": [
             {
-              "include": "#shebang"
-            },
-            {
-              "include": "#jsdoc"
-            },
-            {
-              "include": "#directives-to-linecomment"
-            },
-            {
-              "include": "#blockcomment"
+              "include": "#shebang-list-ayuq"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -2117,6 +2164,9 @@
               "include": "#parameter-list"
             }
           ]
+        },
+        {
+          "include": "#arrow-function-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -2643,6 +2693,22 @@
         },
         {
           "include": "#jsx-element"
+        }
+      ]
+    },
+    "shebang-list-ayuq": {
+      "patterns": [
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
         }
       ]
     },
