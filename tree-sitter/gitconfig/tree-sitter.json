@@ -1,0 +1,14 @@
+{
+  "grammars": [
+    {
+      "name": "gitconfig",
+      "scope": "source.gitconfig",
+      "path": ".",
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.0.0",
+    "license": "MIT"
+  }
+}

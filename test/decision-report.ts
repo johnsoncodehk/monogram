@@ -203,7 +203,7 @@ if (argv[0] === '--observe') {
 // this fails and someone decides: widen the measure memo's key, or accept the doubling and list it.
 async function unmeasuredGate(): Promise<number> {
   // (python has no portable plan yet: no total parsing)
-  const shipped = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'html', 'yaml', 'xml'];
+  const shipped = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'html', 'yaml', 'xml', 'gitconfig'];
   const grammars: Array<[string, Grammar]> = [];
   for (const g of shipped) grammars.push([`${g}.ts`, (await import(`${ROOT}${g}.ts`)).default]);
   for (const c of CASES) { const m = await import(new URL(c.path, new URL('./portable-cases.ts', import.meta.url)).href); grammars.push([`${c.path}${c.parts ? ` ${JSON.stringify(c.parts)}` : ''}`, c.parts ? m.textDialect(c.parts) : m.default]); }

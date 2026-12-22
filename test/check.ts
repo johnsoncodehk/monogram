@@ -123,6 +123,8 @@ const GATES: Gate[] = [
   // expat's and the W3C suite's verdicts, expat's trees; then the TextMate grammar graded by those trees
   { group: 'conformance', name: 'xml', args: ['test/xml-conformance.ts'] },
   { group: 'highlighter', name: 'xml-scopes', args: ['test/xml-scopes.ts'] },
+  { group: 'conformance', name: 'gitconfig', args: ['test/gitconfig-conformance.ts'] },
+  { group: 'highlighter', name: 'gitconfig-scopes', args: ['test/gitconfig-scopes.ts'] },
   { group: 'highlighter', name: 'textmate-guards', args: ['test/textmate-highlight-guards.ts'] },
   { group: 'highlighter', name: 'textmate-completeness', args: ['test/textmate-completeness.ts'] },
   { group: 'highlighter', name: 'textmate-mutation', args: ['test/textmate-mutation.ts'], tier: 'ci' },
@@ -155,7 +157,7 @@ const QUICK_GATES = new Set([
   'emit-parity/toy-cst', 'emit-parity/guard-refutation', 'emit-parity/guard-lead', 'emit-parity/predictive-first',
   'emit-parity/parser-ir-library', 'core/recovery', 'core/template-holes', 'core/diagnostic-labels', 'core/issue-cases',
   'core/env-spec-regressions', 'core/nullable-rules', 'core/agnostic', 'core/tag-open-entry', 'core/left-recursion',
-  'core/indent-extensions', 'core/inert-elements', 'core/text-dialect', 'conformance/js', 'conformance/js-checks', 'conformance/tsx', 'conformance/jsx', 'conformance/html', 'conformance/xml', 'highlighter/xml-scopes',
+  'core/indent-extensions', 'core/inert-elements', 'core/text-dialect', 'conformance/js', 'conformance/js-checks', 'conformance/tsx', 'conformance/jsx', 'conformance/html', 'conformance/xml', 'highlighter/xml-scopes', 'conformance/gitconfig', 'highlighter/gitconfig-scopes',
   'conformance/ts-ast-structure', 'highlighter/textmate-guards', 'highlighter/tree-sitter-assertions', 'highlighter/textmate-dialect',
   'highlighter/textmate-diagnostics', 'highlighter/angle-depth', 'highlighter/monarch-dialect', 'highlighter/raw-text-case-sites',
   'highlighter/textmate-lookahead-words', 'highlighter/textmate-long-line', 'highlighter/textmate-modifier-follow', 'highlighter/real-code-style', 'yaml/textmate-sites', 'yaml/issue12-regressions',

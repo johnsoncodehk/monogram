@@ -503,7 +503,7 @@ jobs:
       - name: Generate every derived tree-sitter grammar (parallel conflict gate)
         if: steps.changed.outputs.value == 'true'
         run: |
-          langs=(typescript typescriptreact javascript javascriptreact html yaml)
+          langs=(typescript typescriptreact javascript javascriptreact html yaml gitconfig)
           pids=()
           declare -A hit=( [typescript]='${{ steps.ts-typescript.outputs.cache-hit }}' [typescriptreact]='${{ steps.ts-typescriptreact.outputs.cache-hit }}'
                            [javascript]='${{ steps.ts-javascript.outputs.cache-hit }}' [javascriptreact]='${{ steps.ts-javascriptreact.outputs.cache-hit }}'
@@ -568,12 +568,13 @@ jobs:
       - name: Build wasm + accuracy gate (every grammar)
         if: steps.changed.outputs.value == 'true'
         run: |
-          for g in typescript typescriptreact javascript javascriptreact html yaml; do
+          for g in typescript typescriptreact javascript javascriptreact html yaml gitconfig; do
             [ -f "tree-sitter/$g/tree-sitter-$g.wasm" ] || ( cd "tree-sitter/$g" && npx tree-sitter build --wasm . )
           done
           node test/tree-sitter-bench.ts
           node test/html-tree-sitter.ts
           node test/yaml-tree-sitter.ts
+          node test/gitconfig-tree-sitter.ts
           node test/tree-sitter-queries.ts
           node test/tree-sitter-verdicts.ts
       # The wasms, for attributing a disagreement locally (delta debugging needs the built parser; the

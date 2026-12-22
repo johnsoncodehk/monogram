@@ -16,7 +16,7 @@ The suite produces **four kinds of report**, each answering a different question
 
 The CI-blocking pass/fail checks. One runner, one ✓/✗ table, one
 exit code — instead of a dozen scripts with a dozen formats. Covers: sanity / agnostic /
-issue-cases · conformance (js, tsx, jsx, html, xml, test262) · highlighter guards + RedCMD
+issue-cases · conformance (js, tsx, jsx, html, xml, gitconfig, test262) · highlighter guards + RedCMD
 diagnostics + Monarch + HTML embed/lexer · YAML issue-12 + the TextMate site checks · the
 generative **scope≡role** check (with its detector's mutation proof). `node test/check.ts <substr>`
 runs a subset (e.g. `… yaml`).

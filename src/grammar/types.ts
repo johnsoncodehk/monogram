@@ -1113,6 +1113,8 @@ export interface Injection {
  *  build a `{languages, grammars}` snippet — so the only DATA here is what isn't derivable. */
 export interface ContributesManifest {
   extensions?: string[];                       // language file extensions (e.g. ['.vue']); default ['.' + name]
+  filenames?: string[];                        // files known by their whole name (`gitconfig`)
+  filenamePatterns?: string[];                 // globs for files known by where they are (`**/.git/config`)
   // Injection grammars DERIVED from this grammar's rules (see Injection).
   injections?: Injection[];
   // scope → VS Code language id for the main grammar's embedded regions (template/script/style),

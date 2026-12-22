@@ -1,0 +1,33 @@
+{
+  "contributes": {
+    "languages": [
+      {
+        "id": "gitconfig",
+        "aliases": [
+          "Git Config"
+        ],
+        "extensions": [
+          ".gitconfig",
+          ".gitmodules"
+        ],
+        "filenames": [
+          "gitconfig"
+        ],
+        "filenamePatterns": [
+          "**/.config/git/config",
+          "**/.git/config",
+          "**/.git/config.worktree",
+          "**/.git/modules/**/config"
+        ],
+        "configuration": "./gitconfig.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gitconfig",
+        "scopeName": "source.gitconfig",
+        "path": "./gitconfig.tmLanguage.json"
+      }
+    ]
+  }
+}

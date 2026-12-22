@@ -591,7 +591,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   }
   // Every grammar's every token: the functions agree with one another.
   let rows = 0;
-  for (const n of ['javascript', 'typescript', 'javascriptreact', 'typescriptreact', 'html', 'yaml', 'xml']) {
+  for (const n of ['javascript', 'typescript', 'javascriptreact', 'typescriptreact', 'html', 'yaml', 'xml', 'gitconfig']) {
     const g = (await import(`../${n}.ts`)).default as Grammar;
     for (const d of g.tokens) {
       rows++;

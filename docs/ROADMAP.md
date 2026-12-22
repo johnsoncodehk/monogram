@@ -227,8 +227,8 @@ being moved into the shared layer first (item 1), and after that a new target is
 
 ## Also open
 
-- **More vscode#203212 bundles**: xml is done ([`xml.ts`](../xml.ts)). Next, by users helped and by how
-  honest the oracle is: git config (a documented syntax, and `git config --file` answers for it);
+- **More vscode#203212 bundles**: xml and git config are done ([`xml.ts`](../xml.ts),
+  [`gitconfig.ts`](../gitconfig.ts)). Next, by users helped and by how honest the oracle is:
   diff (a hunk header's line counts decide whether `--- x` is a removed line or a file header, and
   the engine cannot count lines); ini (no definition, only dialects, so no one oracle). The large
   ones (ruby, perl, c/c++, groovy) each need an instrumentable official parser and a corpus.

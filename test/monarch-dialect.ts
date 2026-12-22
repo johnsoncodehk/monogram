@@ -450,6 +450,24 @@ function monacoCompileProblems(lang: MonarchLanguage): string[] {
   has('the element after a DOCTYPE with a `>` and a `]` in it', '<!DOCTYPE a [<!ENTITY e "x > ]">]><bb/>', 'bb', 'tag');
 }
 
+// ── 2e. git config (the committed `gitconfig.monarch.json`): a value that runs to its line's end, or past it (gen-monarch.ts, a line run) ──
+{
+  section = 'gitconfig';
+  const mon = monOf('gitconfig.monarch.json');
+  const has = (id: string, src: string, part: string, token: string) => rows.push({ section, id, status: 'pass', check: () => {
+    const toks = tokenize(mon(), src);
+    return { ok: toks.some(t => t.text.includes(part) && t.token.startsWith(token)), saw: toks.map(t => `${JSON.stringify(t.text)}:${t.token || "''"}`).join(' ') };
+  } });
+  has('a value ends with its line', '[a]\nb = x\nccc = y', 'ccc', 'keyword');
+  has('a value with a `\\` at the end of a line goes on', '[a]\nb = x\\\n ccc = y', 'ccc', 'string');
+  has('and ends with the next line', '[a]\nb = x\\\n y\nccc = z', 'ccc', 'keyword');
+  has('quotes over two lines', '[a]\nb = "x\\\n # yyy"\nc', 'yyy', 'string');
+  has('a quoted value at the end of a line', '[a]\nb = "x"\nccc = y', 'ccc', 'keyword');
+  has('an empty value', '[a]\nb =\nccc = y', 'ccc', 'keyword');
+  has('a comment after a value', '[a]\nb = x ; yyy', 'yyy', 'comment');
+  has('an escape git does not have', '[a]\nb = x\\q y', '\\q', 'string.invalid');
+}
+
 // ── 2d. the tag-name dialect: names that are no plain identifier (region-view.ts TagHead) ──
 {
   section = 'tag names';
@@ -466,7 +484,7 @@ function monacoCompileProblems(lang: MonarchLanguage): string[] {
 }
 
 section = 'monaco-compile';
-for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json', 'xml.monarch.json'])
+for (const file of ['javascriptreact.monarch.json', 'typescriptreact.monarch.json', 'javascript.monarch.json', 'typescript.monarch.json', 'html.monarch.json', 'yaml.monarch.json', 'xml.monarch.json', 'gitconfig.monarch.json'])
   rows.push({ section, id: `${file} passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(JSON.parse(readFileSync(file, 'utf8'))); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });
 for (const [name, g] of [['elementdialect', elementDialect], ['textdialect', textDialect], ['tagdialect', tagDialect]] as const)
   rows.push({ section, id: `the ${name} Monarch passes Monaco's compile checks`, status: 'pass', check: () => { const b = monacoCompileProblems(generateMonarch(g)); return { ok: !b.length, saw: b.join('; ') || 'clean' }; } });

@@ -17,8 +17,9 @@ import {
   tokenPatternBlockDelimiters,
   tokenPatternHasStartAnchor,
   tokenPatternIdentifierExtraChars,
-  tokenPatternLiteralPrefix,
   tokenPatternSource,
+  tokenPatternLineRun,
+  tokenPatternLiteralPrefixes,
   tokenPatternStringDelimiters,
   tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
@@ -479,8 +480,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       return { rule: [anchoredSource(openRe), { token: tok, next: `@${state}` }], start: anchoredSource(openRe) };
     }
     if (tokenPatternHasStartAnchor(t)) return null;
-    const prefix = tokenPatternLiteralPrefix(t);
-    return prefix ? { rule: [`${escapeRegex(prefix)}.*$`, tok], start: escapeRegex(prefix) } : null;
+    const prefixes = tokenPatternLiteralPrefixes(t), start = prefixes.map(escapeRegex).join('|');   // `#` or `;` (git config)
+    return prefixes.length ? { rule: [`${prefixes.length > 1 ? `(?:${start})` : start}.*$`, tok], start } : null;
   };
   const commentRules: MonarchRule[] = [];
   for (const t of grammar.tokens) {
@@ -520,6 +521,28 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     const scope = tokenRole(t).scope;
     if (!t.string && !scope.startsWith('string')) continue;
     const tok = scopeToMonarch(scope);
+    const run = tokenPatternLineRun(t);
+    if (run) {
+      // A value to the end of its line, or past it where a `\` ends the line. Monarch sees no line break, so each rule
+      // has a first form that ends at `$` and leaves the value; only the `\` at the end of a line stays in it.
+      const state = `run_${delimStateSuffix(run.open)}`, leave = '@popall';
+      const body = (escape: string, content: string): MonarchRule[] => [
+        ['\\\\$', 'string.escape'],
+        [`${escape}$`, { token: 'string.escape', next: leave }], [escape, 'string.escape'],
+        ['\\\\.$', { token: 'string.invalid', next: leave }], ['\\\\.', 'string.invalid'],
+        [`${content}$`, { token: tok, next: leave }], [content, tok],
+      ];
+      const not = (chars: string[]) => `[^${[...chars, '\\'].map(escapeForCharClass).join('')}]+`;
+      tokenizer[state] = [...body(run.escape, not([...run.stops, ...run.quotes.map(q => q.delim)]))];
+      if (run.stops.length) tokenizer[state]!.push([`(?=[${run.stops.map(escapeForCharClass).join('')}])`, { token: '', next: leave }]);
+      for (const q of run.quotes) {
+        const inner = `${state}_${delimStateSuffix(q.delim)}`, d = escapeRegex(q.delim);
+        tokenizer[state]!.push([`${d}$`, { token: tok, next: leave }], [d, { token: tok, next: `@${inner}` }]);
+        tokenizer[inner] = [...body(q.escape, not([q.delim])), [`${d}$`, { token: tok, next: leave }], [d, { token: tok, next: '@pop' }]];
+      }
+      stringTopRules.push([`${escapeRegex(run.open)}\\s*$`, 'delimiter'], [escapeRegex(run.open), { token: 'delimiter', next: `@${state}` }]);
+      continue;
+    }
     for (const delim of tokenPatternStringDelimiters(t)) {
       const suffix = delimStateSuffix(delim);
       const bodyState = `string_${suffix}_body`;

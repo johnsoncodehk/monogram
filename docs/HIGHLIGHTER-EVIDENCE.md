@@ -114,6 +114,23 @@ filed bugs below are where the official grammar loses the rest of a document. Ei
 not XML (seven of Maven's tests are broken on purpose, one WPF sample lacks a closing quote) and have no
 tree to grade by.
 
+### Git config on real files
+
+The same measure for git's configuration ([`gitconfig.ts`](../gitconfig.ts),
+[`test/gitconfig-scopes.ts`](../test/gitconfig-scopes.ts)): VS Code colours these files with its ini grammar
+(textmate/ini.tmbundle). The tree is compared with what git reads from the same file, entry by entry
+([`test/gitconfig-conformance.ts`](../test/gitconfig-conformance.ts)). An unquoted value counts as right both
+as a string (ours) and plain (the ini grammar's).
+
+| Files (as of 2026-12-22) | Files | Characters | Monogram: wrong | VS Code 1.151.1: wrong | What the official one gets wrong |
+|---|---|---|---|---|---|
+| `.gitmodules` of public projects (rust, pytorch, boost, linguist, …) | 43 | 237,020 | 0 | 0 | |
+| `.gitconfig` of public dotfiles, and GitAlias/gitalias | 19 | 99,371 | 0 | 8,252 | 5,599 in quoted values and 460 in plain ones: an escaped quote ends the string, so the rest of an alias is plain, or a comment from its `;` or `#` on, or an entry's name (`--pretty=`); 2,193 in escapes, 1,558 of which it only draws as the string around them |
+| libgit2's config fixtures | 21 | 1,805 | 0 | 192 | a string left open colours the lines below; `]` in a subsection ends the header; a name without `=` is plain |
+
+One more fixture is not git configuration, for git either. `;` and `#` start a comment in the middle of a
+line in both grammars, as in git, and not in the ini dialects two of the bundle's bug reports are about.
+
 ## Every bug filed against the official grammar
 
 Take the bugs reported against each *hand-written* official grammar and ask whether the

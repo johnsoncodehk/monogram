@@ -17,6 +17,7 @@ import {
   tokenPatternLeadingSource,
   tokenPatternLiteralPrefix,
   tokenPatternPrefixBeforeTrailingLookahead,
+  tokenPatternLineRun,
   tokenPatternQuoteDelimAndEscape,
   tokenPatternSource,
   tokenPatternStringDelimiters,
@@ -2663,7 +2664,7 @@ function nameOf(grammar: Grammar): string {
 // ─────────────────────────────────────────────────────────────────────────────
 type ScopePackaging = Pick<ContributesManifest, 'embeddedLanguages' | 'tokenTypes' | 'unbalancedBracketScopes'>;
 export interface ContributesSnippet {
-  languages: { id: string; aliases?: string[]; extensions?: string[]; configuration: string }[];
+  languages: { id: string; aliases?: string[]; extensions?: string[]; filenames?: string[]; filenamePatterns?: string[]; configuration: string }[];
   grammars: ({ language?: string; scopeName: string; path: string; injectTo?: string[] } & ScopePackaging)[];
 }
 export function generateContributes(grammar: Grammar): ContributesSnippet {
@@ -2686,7 +2687,7 @@ export function generateContributes(grammar: Grammar): ContributesSnippet {
   ];
   return {
     // File extensions are declared, never guessed for a grammar with no manifest.
-    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), ...(man ? { extensions: man.extensions ?? [`.${grammarName}`] } : {}), configuration: `./${grammarName}.language-configuration.json` }],
+    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), ...(man ? { extensions: man.extensions ?? [`.${grammarName}`], ...(man.filenames ? { filenames: man.filenames } : {}), ...(man.filenamePatterns ? { filenamePatterns: man.filenamePatterns } : {}) } : {}), configuration: `./${grammarName}.language-configuration.json` }],
     grammars,
   };
 }
@@ -3323,6 +3324,31 @@ function finishedRules(of: Grammar): TmGrammar {
         end: tmplDelimChar,
         endCaptures: { '0': { name: `punctuation.definition.string.template.end.${langName}` } },
         patterns: tmplPatterns,
+      };
+      topPatterns.push({ include: `#${key}` });
+
+    } else if (tokenPatternLineRun(tok) && scope.startsWith('string.')) {
+      // A value that runs to the end of its line and past it where a `\` takes the line break: a region, since a rule's
+      // match ends with the line. The escape consumes the break, so the end (`before the break`) is not seen there.
+      const { open, stops, escape, quotes } = tokenPatternLineRun(tok)!;
+      const escapes = (source: string): TmPattern[] => [
+        { match: source, name: `constant.character.escape.${langName}` },
+        { match: '\\\\.', name: `invalid.illegal.constant.character.escape.${langName}` },
+      ];
+      const lineEnd = '\\r?\\n';
+      repository[key] = {
+        begin: escapeRegex(open),
+        beginCaptures: { '0': { name: `punctuation.separator.key-value.${langName}` } },
+        end: `(?=${stops.length ? `[${stops.map(escapeForCharClass).join('')}]|` : ''}${lineEnd})`,
+        contentName: `${scope}.${langName}`,
+        patterns: [...escapes(escape), ...quotes.map((q): TmPattern => ({
+          name: `${quoteScope(q.delim) ?? scope}.${langName}`,
+          begin: escapeRegex(q.delim),
+          beginCaptures: { '0': { name: `punctuation.definition.string.begin.${langName}` } },
+          end: `${escapeRegex(q.delim)}|(?=${lineEnd})`,
+          endCaptures: { '0': { name: `punctuation.definition.string.end.${langName}` } },
+          patterns: escapes(q.escape),
+        }))],
       };
       topPatterns.push({ include: `#${key}` });
 

@@ -15,6 +15,7 @@
 import { CTX_CASES } from './context-cases.ts';
 import { HTML_MALFORMED, HTML_WELL_FORMED } from './html-cases.ts';
 import { XML_NAMES, XML_NOT_NAMES, XML_NOT_WELL_FORMED, XML_WELL_FORMED } from './xml-cases.ts';
+import { GITCONFIG_ACCEPTED, GITCONFIG_REJECTED } from './gitconfig-cases.ts';
 import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
 
 // the sources of test/inert-cases.ts a grammar accepts, or rejects
@@ -1867,5 +1868,10 @@ export const CASES: Case[] = [
     grammar: 'xml', path: '../xml.ts',
     accept: [...XML_WELL_FORMED, ...XML_NAMES].map(([text]) => text),
     reject: [...XML_NOT_WELL_FORMED, ...XML_NOT_NAMES].map(([text]) => text),
+  },
+  {
+    grammar: 'gitconfig', path: '../gitconfig.ts',
+    accept: GITCONFIG_ACCEPTED.map(([text]) => text),
+    reject: GITCONFIG_REJECTED.map(([text]) => text),
   },
 ];
