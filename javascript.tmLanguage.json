@@ -19,6 +19,9 @@
       "include": "#blockcomment"
     },
     {
+      "include": "#member-with-body"
+    },
+    {
       "include": "#regex-literal-prefix-ops"
     },
     {
@@ -1603,19 +1606,71 @@
     },
     "method-signature": {
       "name": "meta.method.js",
-      "begin": "(?<![\\w$])(#?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])",
+      "begin": "(?:^(?>\\s*)((?:get\\s+|set\\s+|\\*\\s*|async\\s+)*)(?!(?:function|if|for|await|while|switch|catch|with|constructor)\\b)|(?<![\\w$]))((?:(?<!\\.)#)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\?)?\\s*(?=[<(])|(?=[\"'\\[])(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]\"'`])(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?=\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)*\\))*\\))*\\)\\s*\\{)",
       "beginCaptures": {
         "1": {
-          "name": "entity.name.function.js"
+          "patterns": [
+            {
+              "include": "#type-property-list-sqga"
+            }
+          ]
         },
         "2": {
+          "name": "entity.name.function.js"
+        },
+        "3": {
           "name": "keyword.operator.optional.js"
+        },
+        "4": {
+          "patterns": [
+            {
+              "include": "#string"
+            },
+            {
+              "include": "#nested-brackets-square"
+            }
+          ]
         }
       },
       "end": "(?<=\\})|(?=[;\\}])|^(?=\\s*(?!\\(|\\{|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"
+        }
+      ]
+    },
+    "member-with-body": {
+      "name": "meta.method.js",
+      "begin": "(?:(?:^|(?<=[,{]))(?>\\s*)((?:get\\s+|set\\s+|\\*\\s*|async\\s+)*)(?!(?:function|if|for|await|while|switch|catch|with|constructor)\\b)(?![0-9])(#?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*+|(?=[\"'\\[])(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]\"'`])(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*)(?=\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)*\\))*\\))*\\)\\s*\\{)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "#type-property-list-sqga"
+            }
+          ]
+        },
+        "2": {
+          "name": "entity.name.function.js"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#string"
+            },
+            {
+              "include": "#nested-brackets-square"
+            }
+          ]
+        }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#declaration-params"
+        },
+        {
+          "include": "#code-block"
         }
       ]
     },
@@ -2361,6 +2416,9 @@
           "include": "#blockcomment"
         },
         {
+          "include": "#member-with-body"
+        },
+        {
           "include": "#regex-literal-prefix-ops"
         },
         {
@@ -2736,6 +2794,29 @@
         },
         {
           "include": "#jsx-element"
+        }
+      ]
+    },
+    "type-property-list-sqga": {
+      "patterns": [
+        {
+          "match": "(\\bget\\b)|(\\bset\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.type.property.js"
+            },
+            "2": {
+              "name": "storage.type.property.js"
+            }
+          }
+        },
+        {
+          "match": "\\*",
+          "name": "keyword.operator.arithmetic.js"
+        },
+        {
+          "match": "\\basync\\b",
+          "name": "storage.modifier.js"
         }
       ]
     },

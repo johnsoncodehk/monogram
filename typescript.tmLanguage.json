@@ -28,6 +28,9 @@
       "include": "#blockcomment"
     },
     {
+      "include": "#member-with-body"
+    },
+    {
       "include": "#regex-literal-prefix-ops"
     },
     {
@@ -1724,6 +1727,9 @@
           "include": "#member-type-annotation"
         },
         {
+          "include": "#member-literal-type-annotation"
+        },
+        {
           "include": "#member-bind-type-annotation"
         },
         {
@@ -2092,22 +2098,80 @@
     },
     "method-signature": {
       "name": "meta.method.ts",
-      "begin": "(?<![\\w$])(?:(new)(?![$\\u200c\\u200d\\p{ID_Continue}$])(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)|(#?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\?)?\\s*(?=[<(])",
+      "begin": "(?:^(?>\\s*)((?:get\\s+|set\\s+|\\*\\s*|async\\s+|const\\s+|public\\s+|private\\s+|protected\\s+|abstract\\s+|readonly\\s+|override\\s+|accessor\\s+|declare\\s+|in\\s+|export\\s+|default\\s+|static\\s+)*)(?!(?:function|if|for|await|while|switch|catch|with|constructor)\\b)|(?<![\\w$]))(?:(new)(?![$\\u200c\\u200d\\p{ID_Continue}$])(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)|((?:(?<!\\.)#)?(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(\\?)?\\s*(?=[<(])|(?=[\"'\\[])(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]\"'`])(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?=(?:<(?:[^<>]|=>|<[^<>]*>)*>\\s*)?\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)*\\))*\\))*\\)(?:\\s*:\\s*(?:\\([^()]*\\)\\s*=>(?!\\s*\\{)|(?!\\s)(?:[^(){};=\\[]|\\[(?!\\s*\\{)|\\{[^{}]*\\}))(?:[^(){};=\\[]|\\[(?!\\s*\\{)|\\{[^{}]*\\})*(?<=[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}>\\])}\"'`]))?\\s*\\{)",
       "beginCaptures": {
         "1": {
-          "name": "keyword.operator.expression.ts"
+          "patterns": [
+            {
+              "include": "#type-property-list-oume"
+            }
+          ]
         },
         "2": {
-          "name": "entity.name.function.ts"
+          "name": "keyword.operator.expression.ts"
         },
         "3": {
+          "name": "entity.name.function.ts"
+        },
+        "4": {
           "name": "keyword.operator.optional.ts"
+        },
+        "5": {
+          "patterns": [
+            {
+              "include": "#string"
+            },
+            {
+              "include": "#nested-brackets-square"
+            }
+          ]
         }
       },
       "end": "(?<=\\})|(?=[;\\}])|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type-parameters-list-qbur"
+        }
+      ]
+    },
+    "member-with-body": {
+      "name": "meta.method.ts",
+      "begin": "(?:(?:^|(?<=[,{]))(?>\\s*)((?:get\\s+|set\\s+|\\*\\s*|async\\s+|const\\s+|public\\s+|private\\s+|protected\\s+|abstract\\s+|readonly\\s+|override\\s+|accessor\\s+|declare\\s+|in\\s+|export\\s+|default\\s+|static\\s+)*)(?!(?:function|if|for|await|while|switch|catch|with|constructor)\\b)(?![0-9])(#?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*+|(?=[\"'\\[])(?<![a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]\"'`])(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*)(?=(?:<(?:[^<>]|=>|<[^<>]*>)*>\\s*)?\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|\\((?:[^()\"'`]|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)*\\))*\\))*\\)(?:\\s*:\\s*(?:\\([^()]*\\)\\s*=>(?!\\s*\\{)|(?!\\s)(?:[^(){};=\\[]|\\[(?!\\s*\\{)|\\{[^{}]*\\}))(?:[^(){};=\\[]|\\[(?!\\s*\\{)|\\{[^{}]*\\})*(?<=[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}>\\])}\"'`]))?\\s*\\{)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "#type-property-list-oume"
+            }
+          ]
+        },
+        "2": {
+          "name": "entity.name.function.ts"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#string"
+            },
+            {
+              "include": "#nested-brackets-square"
+            }
+          ]
+        }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#type-parameters"
+        },
+        {
+          "include": "#declaration-params"
+        },
+        {
+          "include": "#decl-return-type"
+        },
+        {
+          "include": "#code-block"
         }
       ]
     },
@@ -2122,6 +2186,38 @@
           "name": "keyword.operator.optional.ts"
         },
         "3": {
+          "name": "keyword.operator.type.annotation.ts"
+        }
+      },
+      "end": "(?=[;},)]|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "include": "#type"
+        }
+      ]
+    },
+    "member-literal-type-annotation": {
+      "name": "meta.type.annotation.member.ts",
+      "begin": "(?:^|(?<=[{;,]))(?>\\s*)((?:get\\s+|set\\s+|\\*\\s*|async\\s+|const\\s+|public\\s+|private\\s+|protected\\s+|abstract\\s+|readonly\\s+|override\\s+|accessor\\s+|declare\\s+|in\\s+|export\\s+|default\\s+|static\\s+)*)(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\])|0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\])|0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\])|(?:0|[1-9][0-9]*(?:_[0-9]+)*)n(?![0-9A-Za-z_$\\\\])|(?:(?:0|[1-9][0-9]*(?:_[0-9]+)*)(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))|\\.[0-9]+(?:_[0-9]+)*)(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|\"(?:[^\"\\\\\\n\\r]|\\\\(?:u\\{0*(?:[0-9A-Fa-f]{1,5}|10[0-9A-Fa-f]{4})\\}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|\\r\\n|\\r(?!\\n)|[^ux\\r]))*\"|'(?:[^'\\\\\\n\\r]|\\\\(?:u\\{0*(?:[0-9A-Fa-f]{1,5}|10[0-9A-Fa-f]{4})\\}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|\\r\\n|\\r(?!\\n)|[^ux\\r]))*')\\s*(\\??)\\s*(:)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "#type-property-list-oume"
+            }
+          ]
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        "3": {
+          "name": "keyword.operator.optional.ts"
+        },
+        "4": {
           "name": "keyword.operator.type.annotation.ts"
         }
       },
@@ -3098,6 +3194,9 @@
           "include": "#blockcomment"
         },
         {
+          "include": "#member-with-body"
+        },
+        {
           "include": "#regex-literal-prefix-ops"
         },
         {
@@ -3640,6 +3739,12 @@
       },
       "patterns": [
         {
+          "include": "#member-literal-type-annotation"
+        },
+        {
+          "include": "#member-bind-type-annotation"
+        },
+        {
           "include": "#method-signature"
         },
         {
@@ -3780,6 +3885,72 @@
         },
         {
           "include": "#decl-return-type"
+        }
+      ]
+    },
+    "type-property-list-oume": {
+      "patterns": [
+        {
+          "match": "(\\bget\\b)|(\\bset\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.type.property.ts"
+            },
+            "2": {
+              "name": "storage.type.property.ts"
+            }
+          }
+        },
+        {
+          "match": "\\*",
+          "name": "keyword.operator.arithmetic.ts"
+        },
+        {
+          "match": "(\\basync\\b)|(\\bconst\\b)|(\\bpublic\\b)|(\\bprivate\\b)|(\\bprotected\\b)|(\\babstract\\b)|(\\breadonly\\b)|(\\boverride\\b)|(\\baccessor\\b)|(\\bdeclare\\b)|(\\bin\\b)|(\\bexport\\b)|(\\bdefault\\b)|(\\bstatic\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.ts"
+            },
+            "2": {
+              "name": "storage.type.ts"
+            },
+            "3": {
+              "name": "storage.modifier.ts"
+            },
+            "4": {
+              "name": "storage.modifier.ts"
+            },
+            "5": {
+              "name": "storage.modifier.ts"
+            },
+            "6": {
+              "name": "storage.modifier.ts"
+            },
+            "7": {
+              "name": "storage.modifier.ts"
+            },
+            "8": {
+              "name": "storage.modifier.ts"
+            },
+            "9": {
+              "name": "storage.modifier.ts"
+            },
+            "10": {
+              "name": "storage.modifier.ts"
+            },
+            "11": {
+              "name": "keyword.control.loop.ts"
+            },
+            "12": {
+              "name": "keyword.control.export.ts"
+            },
+            "13": {
+              "name": "keyword.control.switch.ts"
+            },
+            "14": {
+              "name": "storage.modifier.ts"
+            }
+          }
         }
       ]
     },

@@ -131,6 +131,9 @@ export function hasColonTypeAnnotation(grammar: Grammar, typeRuleNames: Set<stri
   return grammar.rules.some(r => walk(r.body));
 }
 
+/** The closing bracket of an opening one. */
+const PAIR: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+
 /**
  * Derive the CLOSE brackets that terminate a destructuring BINDING PATTERN
  * (`{ a } : T`, `[ a ] : T`), data-driven from the grammar.
@@ -148,7 +151,6 @@ export function hasColonTypeAnnotation(grammar: Grammar, typeRuleNames: Set<stri
  * generator's type-annotation derivations (`#param-type-annotation`, etc.).
  */
 export function deriveBindingCloseBrackets(grammar: Grammar, identName: string | undefined): string[] {
-  const PAIR: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
   const directRef = (expr: RuleExpr | undefined, name: string): boolean => {
     if (!expr) return false;
     if (expr.type === 'ref') return expr.name === name;
@@ -206,7 +208,43 @@ export function deriveBindingCloseBrackets(grammar: Grammar, identName: string |
  * has a `[ OPEN … CLOSE ]` alternative; the CLOSE is read off the rule, not hardcoded.
  */
 export function deriveComputedMemberCloseBrackets(grammar: Grammar, typeRuleNames: Set<string>): string[] {
-  const PAIR: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+  const memberNameRules = annotatedNameRules(grammar, typeRuleNames);
+
+  // Does a rule-expr (transitively, within this alternative) reference a non-type
+  // rule — i.e. wrap an EXPRESSION? A computed property KEY brackets an expression
+  // (`[ Expr ]`); a TUPLE type brackets types (`[ Type, … ]`). Requiring an
+  // expression ref inside the bracket pair keeps this to genuine computed keys.
+  const wrapsExpr = (expr: RuleExpr | undefined): boolean => {
+    if (!expr) return false;
+    if (expr.type === 'ref') return !typeRuleNames.has(expr.name);
+    if (expr.type === 'seq' || expr.type === 'alt') return expr.items.some(wrapsExpr);
+    if (expr.type === 'quantifier' || expr.type === 'group' || expr.type === 'sameLine') {
+      return wrapsExpr((expr as { body?: RuleExpr }).body);
+    }
+    if (expr.type === 'sep') return wrapsExpr((expr as { element: RuleExpr }).element);
+    return false;
+  };
+
+  const closes = new Set<string>();
+  for (const r of grammar.rules) {
+    if (!memberNameRules.has(r.name)) continue;
+    const alts = r.body.type === 'alt' ? r.body.items : [r.body];
+    for (const a of alts) {
+      if (a.type !== 'seq' || a.items.length < 2) continue;
+      const f = a.items[0], l = a.items[a.items.length - 1];
+      if (f.type === 'literal' && l.type === 'literal' &&
+          PAIR[(f as { value: string }).value] === (l as { value: string }).value &&
+          // the bracket must wrap an expression (computed key), not types (a tuple)
+          a.items.slice(1, -1).some(wrapsExpr)) {
+        closes.add((l as { value: string }).value);
+      }
+    }
+  }
+  return [...closes];
+}
+
+/** The rules that name a member with a type annotation: `key (?) : Type`. */
+function annotatedNameRules(grammar: Grammar, typeRuleNames: Set<string>): Set<string> {
   // Member-NAME rules: a `ref` that, within some sequence, is followed (allowing an
   // intervening optional `?`/group) by a literal `:` then a type-rule ref — the
   // `key (?) : Type` member shape. Those refs name the rules that occupy a key slot.
@@ -261,38 +299,7 @@ export function deriveComputedMemberCloseBrackets(grammar: Grammar, typeRuleName
     if (expr.type === 'sep') walk((expr as { element: RuleExpr }).element);
   };
   for (const r of grammar.rules) walk(r.body);
-
-  // Does a rule-expr (transitively, within this alternative) reference a non-type
-  // rule — i.e. wrap an EXPRESSION? A computed property KEY brackets an expression
-  // (`[ Expr ]`); a TUPLE type brackets types (`[ Type, … ]`). Requiring an
-  // expression ref inside the bracket pair keeps this to genuine computed keys.
-  const wrapsExpr = (expr: RuleExpr | undefined): boolean => {
-    if (!expr) return false;
-    if (expr.type === 'ref') return !typeRuleNames.has(expr.name);
-    if (expr.type === 'seq' || expr.type === 'alt') return expr.items.some(wrapsExpr);
-    if (expr.type === 'quantifier' || expr.type === 'group' || expr.type === 'sameLine') {
-      return wrapsExpr((expr as { body?: RuleExpr }).body);
-    }
-    if (expr.type === 'sep') return wrapsExpr((expr as { element: RuleExpr }).element);
-    return false;
-  };
-
-  const closes = new Set<string>();
-  for (const r of grammar.rules) {
-    if (!memberNameRules.has(r.name)) continue;
-    const alts = r.body.type === 'alt' ? r.body.items : [r.body];
-    for (const a of alts) {
-      if (a.type !== 'seq' || a.items.length < 2) continue;
-      const f = a.items[0], l = a.items[a.items.length - 1];
-      if (f.type === 'literal' && l.type === 'literal' &&
-          PAIR[(f as { value: string }).value] === (l as { value: string }).value &&
-          // the bracket must wrap an expression (computed key), not types (a tuple)
-          a.items.slice(1, -1).some(wrapsExpr)) {
-        closes.add((l as { value: string }).value);
-      }
-    }
-  }
-  return [...closes];
+  return memberNameRules;
 }
 
 // ── Token lookups (the role tables are in src/editor/highlight-roles.ts) ──
@@ -1740,6 +1747,77 @@ export function objectType(grammar: Grammar): boolean {
   );
 }
 
+/** The literals that may stand right before one of the positions, also where its rule begins and what is
+ *  before is the text before the rule or, for an element of a list, the list's delimiter. */
+function precedingLiterals(grammar: Grammar, positions: number[]): string[] {
+  const g = armGraph(grammar), out = new Set<string>(), seen = new Set<number>(), preds: number[][] = g.node.map(() => []);
+  g.follow.forEach((ns, q) => { for (const n of ns) preds[n].push(q); });
+  const back = (p: number): void => {
+    if (seen.has(p)) return;
+    seen.add(p);
+    for (const q of preds[p]) { const x = g.node[q]; if (x.type === 'literal') out.add(x.value); else if (x.type === 'sameLine' || x.type === 'adjacent' || x.type === 'not' || x.type === 'notLeftLeaf') back(q); }
+    const root = g.root[p];
+    if (!g.first[root].includes(p)) return;
+    g.node.forEach((x, u) => {
+      if (g.rootKind[root] === 'sep' ? x.type === 'sep' && x.element === g.body[root] : x.type === 'ref' && x.name === grammar.rules[g.ruleIndex[root]].name) {
+        if (x.type === 'sep') out.add(x.delimiter);
+        back(u);
+      }
+    });
+  };
+  positions.forEach(back);
+  return [...out];
+}
+
+/** The keys of a member with a type annotation that are one token and no identifier (`'a': T`, `1: T`):
+ *  the tokens, and the literals that may stand right before such a key, less those that may stand
+ *  between a key and its `:` (`?`, the `]` of a computed one), which say that the key is over. */
+export function literalMemberKeys(grammar: Grammar): { tokens: string[]; before: string[] } {
+  const g = armGraph(grammar), rules = annotatedNameRules(grammar, highlightFacts(grammar).typeRuleNames), tokens = new Set<string>();
+  const literal = new Set(grammar.tokens.filter(t => t.string || /(^|\.)numeric/.test(t.scope ?? '')).map(t => t.name));
+  g.node.forEach((e, p) => { if (e.type === 'ref' && literal.has(e.name) && rules.has(grammar.rules[g.ruleIndex[g.root[p]]].name) && g.isLast[p] && g.first[g.root[p]].includes(p)) tokens.add(e.name); });
+  const keys = g.node.flatMap((e, p) => e.type === 'ref' && rules.has(e.name) ? [p] : []), over = new Set(highlightFacts(grammar).computedMemberCloseBrackets);
+  for (const p of keys) for (const q of g.follow[p]) { const x = g.node[q]; if (x.type === 'literal' && g.follow[q].some(n => isLit(':')(g.node[n]))) over.add(x.value); }
+  return { tokens: [...tokens], before: precedingLiterals(grammar, keys).filter(l => !over.has(l)) };
+}
+
+/** The members that are a name, a parameter list and a body, `name(a) { … }`, in an object or a class,
+ *  as one line shows them: `body` is the text a body begins with, which no call has after its `)`;
+ *  `before` the literals that may stand right before the name of an object's (the bracket and the
+ *  delimiter of the list, and the words and marks of a member: `get`, `*`); `wrapped` the names that
+ *  are no identifier: the token of a string with its quotes, the brackets of a computed one; `heads` the words with a
+ *  bracket of their own, which with a body after it is a statement or a function (`if (a) {`); `quotes`
+ *  the quotes of the strings and templates, a bracket in which is none of the list's. Null
+ *  when the grammar has none. */
+export function bodyMembers(grammar: Grammar): { body: string; before: string[]; wrapped: { token?: string; open: string; close: string }[]; heads: string[]; quotes: string[] } | null {
+  const g = armGraph(grammar), { prattRules } = analyzeGrammar(grammar);
+  const identifiers = new Set(grammar.tokens.filter(t => t.identifier).map(t => t.name)), index = new Map(grammar.rules.map((r, i) => [r.name, i] as const));
+  const rootOf = (name: string) => g.ruleIndex.findIndex((i, root) => i === index.get(name) && g.rootKind[root] === 'rule');
+  const isName = (e: RuleExpr) => e.type === 'ref' && index.has(e.name) && !prattRules.has(e.name) && g.first[rootOf(e.name)].some(p => { const x = g.node[p]; return x.type === 'ref' && identifiers.has(x.name) && g.isLast[p]; });
+  const bodies = new Set<string>(), named = new Set<number>(), names = new Set<string>();
+  const listed = new Set(g.first.flatMap((ps, root) => (g.rootKind[root] === 'sep' ? ps.map(p => g.node[p]) : []).flatMap(e => e.type === 'ref' ? [e.name] : [])));
+  for (const [name, open] of findWindows(g, [isName, isLit('(')])) {
+    for (const close of reachable(g, open, () => true, isLit(')'))) for (const b of reachable(g, close, () => true, e => e.type === 'ref' && index.has(e.name))) {
+      const firsts = g.first[rootOf((g.node[b] as { name: string }).name)].map(p => g.node[p]);
+      if (!g.isLast[b] || firsts.length !== 1 || firsts[0].type !== 'literal') continue;
+      bodies.add(firsts[0].value); names.add((g.node[name] as { name: string }).name);
+      if (listed.has(grammar.rules[g.ruleIndex[g.root[name]]].name)) named.add(name);
+    }
+  }
+  if (bodies.size !== 1) return null;
+  const wrapped: { token?: string; open: string; close: string }[] = [];
+  for (const root of new Set([...names].map(rootOf))) for (const p of g.node.keys()) {
+    const e = g.node[p];
+    if (g.root[p] !== root || !g.isLast[p]) continue;
+    if (e.type === 'literal') for (const f of g.first[root]) { const o = g.node[f]; if (o.type === 'literal' && PAIR[o.value] === e.value) wrapped.push({ open: o.value, close: e.value }); }
+    if (e.type === 'ref') for (const t of grammar.tokens) if (t.name === e.name && t.string) for (const q of tokenPatternStringDelimiters(t)) wrapped.push({ token: t.name, open: q[0], close: q[0] });
+  }
+  const heads = new Set(findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), isLit('(')])
+    .filter(([, open]) => reachable(g, open, () => true, isLit(')')).some(c => g.follow[c].some(n => g.node[n].type === 'ref' || isLit([...bodies][0])(g.node[n])))).map(([w]) => (g.node[w] as { value: string }).value));
+  return { body: [...bodies][0], before: precedingLiterals(grammar, [...named]), wrapped, heads: [...heads],
+    quotes: [...new Set(grammar.tokens.filter(t => t.string || t.template).flatMap(t => tokenPatternStringDelimiters(t).map(q => q[0])))] };
+}
+
 /** Whether a token begins with `#` (a private name). */
 export function privateFields(grammar: Grammar): boolean {
   return grammar.tokens.some(t => tokenPatternLiteralPrefix(t)?.startsWith('#'));
@@ -2965,6 +3043,8 @@ const FACTS = {
   bracketType: (g: Grammar) => bracketType(g),
   objectType: (g: Grammar) => objectType(g),
   privateFields: (g: Grammar) => privateFields(g),
+  bodyMembers: (g: Grammar) => bodyMembers(g),
+  literalMemberKeys: (g: Grammar) => literalMemberKeys(g),
   typeLiterals: (g: Grammar) => typeLiterals(g),
   typeContextKeywords: (g: Grammar) => typeContextKeywords(g),
   statementStartKeywords: (g: Grammar) => statementStartKeywords(g),

@@ -5662,6 +5662,14 @@ function finishedRules(of: Grammar): TmGrammar {
     }
   }
 
+  // The words and marks before a member's name are read with it from the line's start, each in its own
+  // colour: looking behind for them at every character would cost more than the rest.
+  const members = facts.bodyMembers;
+  const prefix = (members?.before ?? []).filter(l => getScope(scopeOverrides, l) && !/^(punctuation|meta)/.test(getScope(scopeOverrides, l)!));
+  const prefixes = `(?>\\s*)((?:${prefix.length ? prefix.map(l => `${escapeRegex(l)}\\s${isKeywordLiteral(l) ? '+' : '*'}`).join('|') : '(?!)'})*)`;
+  // (the space is not given back: each step would ask all of it again; one group for all of the words: a repeated group keeps its last text alone, `static` of `public static`)
+  const prefixCapture = { patterns: prefix.map(l => ({ match: isKeywordLiteral(l) ? boundedKeyword(l) : escapeRegex(l), name: `${getScope(scopeOverrides, l)}.${langName}` })) };
+
   // ── 3d. Method signatures inside declaration bodies ──
   if (repository['declaration-body'] && repository['declaration-params']) {
     const msInner: (TmPattern | { include: string })[] = [];
@@ -5675,8 +5683,11 @@ function finishedRules(of: Grammar): TmGrammar {
     msInner.push({ include: '#code-block' });
     msInner.push({ include: '$self' });
 
-    const signatureName = nameOr(facts.signatureWords, `entity.name.function.${langName}`, 1,
-      `(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)`, memberName);
+    const notHead = members ? `(?!(?:${members.heads.map(escapeRegex).join('|')})\\b)` : '';
+    // (a member's name, private ones included; after a `.` a private name is a call's)
+    const signatureName = nameOr(facts.signatureWords, `entity.name.function.${langName}`, members ? 2 : 1,
+      `(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)`,
+      facts.privateFields ? `(?:(?<!\\.)#)?${identPattern}` : identPattern);
     repository['method-signature'] = {
       name: `meta.method.${langName}`,
       // An optional `?` can sit between the name and its type-params/params
@@ -5686,10 +5697,11 @@ function finishedRules(of: Grammar): TmGrammar {
       // A keyword in the place of the name (`new (a: T): U`: highlight-facts' signatureWords) keeps its
       // scope. One region reads class and interface bodies, so a line that goes on to a body (`new() {`)
       // has a method of that name; a parameter list over several lines does not tell.
-      begin: `${nameStart}${signatureName.source}(\\?)?\\s*(?=[<(])`,
+      begin: `${members ? `(?:^${prefixes}${notHead}|${nameStart})` : nameStart}${signatureName.source}(\\?)?\\s*(?=[<(])`,
       beginCaptures: {
+        ...members ? { '1': prefixCapture } : {},
         ...signatureName.captures,
-        [String(1 + signatureName.size)]: { name: `keyword.operator.optional.${langName}` },
+        [String((members ? 2 : 1) + signatureName.size)]: { name: `keyword.operator.optional.${langName}` },
       },
       end: `(?<=\\})|(?=[;\\}])${signatureEndsAtLine}`,
       patterns: msInner,
@@ -5697,6 +5709,44 @@ function finishedRules(of: Grammar): TmGrammar {
 
     const bodyPatterns = repository['declaration-body'].patterns!;
     bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#method-signature' });
+
+    // A member with a body, in an object too, where nothing around it says so: its line does when the
+    // list closes on it and the body begins there (`name(a) {`, `get [k](): T {`), for no call has that
+    // after its `)`. The name stands where a member begins (`class A extends f(b) {` is none), or is no
+    // identifier (`'a'(b) {`): that one is read with the list, so that the region is the whole member's.
+    if (members) {
+      const body = escapeRegex(members.body);
+      // (a bracket in a string is none of the list's: `f(`if (a`) + `) {`)`)
+      const quotes = members.quotes.map(escapeForCharClass).join(''), strings = members.quotes.map(q => `${escapeRegex(q)}(?:[^${escapeForCharClass(q)}\\\\]|\\\\.)*${escapeRegex(q)}`).join('|');
+      const within = (depth: number): string => `(?:[^()${quotes}]${strings && `|${strings}`}${depth ? `|\\(${within(depth - 1)}\\)` : ''})*`;
+      const nameChars = `a-zA-Z0-9_${identExtraClass(identToken)}${unicodeIdentClasses(grammar).cont && '\\x{80}-\\x{10FFFF}'}`;   // (a name for certain: the list follows)
+      // (a type as far as it tells `f(a): T {` from the end of a conditional, `f(a) : g({`, `f(a) : [{`; it ends
+      // with a name, a closer or a string: the `{` of `f(): T<A, {` is its own)
+      const typeText = `(?:[^(){};=\\[]|\\[(?!\\s*${body})|\\{[^{}]*\\})`, type = hasTypeAnnotations ? `(?:\\s*:\\s*(?:\\([^()]*\\)\\s*=>(?!\\s*${body})|(?!\\s)${typeText})${typeText}*(?<=[${nameChars}>\\])}${quotes}]))?` : '';
+      const list = `(?=${repository['declaration-type-params'] ? '(?:<(?:[^<>]|=>|<[^<>]*>)*>\\s*)?' : ''}\\(${within(2)}\\)${type}\\s*${body})`;
+      const wraps = members.wrapped.map(({ token, open, close }) => {
+        const [o, c] = [escapeRegex(open), escapeRegex(close)], not = `[^${escapeForCharClass(open)}${escapeForCharClass(close)}]`;
+        return token ? `${o}(?:[^${escapeForCharClass(close)}\\\\]|\\\\.)*${c}` : `${o}(?:${not}|${o}${not}*${c})*${c}`;
+      });
+      // (not after a name or a closer: there `[a](b)` is a member of what is before it)
+      const wrappedName = wraps.length ? `|(?=[${[...new Set(members.wrapped.map(w => escapeForCharClass(w.open)))].join('')}])(?<![${nameChars})\\]${quotes}])(${wraps.join('|')})\\s*` : '';
+      const wrappedCapture = { patterns: [...[...new Set(members.wrapped.flatMap(w => w.token ?? []))].map(t => ({ include: `#${t.toLowerCase()}` })), ...members.wrapped.flatMap(w => w.token ? [] : nestedBracket(w.close))] };
+      const marks = members.before.filter(l => l.length === 1 && !isKeywordLiteral(l) && !prefix.includes(l)).map(escapeForCharClass).join('');
+      repository['member-with-body'] = {
+        ...repository['method-signature'],
+        begin: `(?:(?:^|(?<=[${marks}]))${prefixes}${notHead}(?![0-9])(${facts.privateFields ? '#?' : ''}[${nameChars}]++)\\s*+${wrappedName})${list}`,
+        beginCaptures: { '1': prefixCapture, '2': { name: `entity.name.function.${langName}` }, ...wraps.length ? { '3': wrappedCapture } : {} },
+        end: '(?<=\\})',
+        // (its line shows the list, a type and the body, and nothing else to read)
+        patterns: msInner.filter(p => !('include' in p && p.include === '$self')),
+      };
+      topPatterns.push({ include: '#member-with-body' });
+      // A declaration's body has the rule above for its members, which begins no later and so stays the only
+      // one there; it reads these names too.
+      const own = repository['method-signature'];
+      own.begin += wrappedName && wrappedName + list;
+      if (wraps.length) own.beginCaptures![String(3 + signatureName.size)] = wrappedCapture;
+    }
 
     // A method signature can also appear inside a type-literal `{ … }` (e.g.
     // `type T = { f2(): void }`). Without this, the name `f2` falls through to
@@ -5731,6 +5781,26 @@ function finishedRules(of: Grammar): TmGrammar {
     };
     const bodyPatterns = repository['declaration-body'].patterns!;
     bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#member-type-annotation' });
+
+    // A key that is a string or a number (`'a': T`, `1?: T`), read whole where a member begins: after a
+    // string alone the `:` may be a conditional's (`a = b ? 'c' : d`).
+    const keys = facts.literalMemberKeys, keyTokens = grammar.tokens.filter(t => keys.tokens.includes(t.name));
+    if (keyTokens.length) {
+      const marks = keys.before.filter(l => l.length === 1 && !isKeywordLiteral(l) && !prefix.includes(l)).map(escapeForCharClass).join('');
+      repository['member-literal-type-annotation'] = {
+        name: `meta.type.annotation.member.${langName}`,
+        begin: `(?:^|(?<=[${marks}]))${prefixes}(${keyTokens.map(tokenPatternSource).join('|')})\\s*(\\??)\\s*(:)`,
+        beginCaptures: {
+          '1': prefixCapture,
+          '2': { patterns: [{ include: '$self' }] },
+          '3': { name: `keyword.operator.optional.${langName}` },
+          '4': { name: `keyword.operator.type.annotation.${langName}` },
+        },
+        end: `(?=[;},)]|=(?!>))${typeEndsAtLine()}`,
+        patterns: [{ include: '#type-inner' }],
+      };
+      bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#member-literal-type-annotation' });
+    }
 
     // Computed-member-key type annotation: `[ 'k' ] : T`, `[Symbol.iterator]: T`.
     // #member-type-annotation above only opens on a SIMPLE-identifier key before `:`;
@@ -5768,6 +5838,8 @@ function finishedRules(of: Grammar): TmGrammar {
       bodyPatterns.splice(bodyPatterns.findIndex(p => 'include' in p && p.include === '#member-type-annotation'), 0, { include: '#index-signature-param' });
     }
 
+    // An object type has the same keys, and the type after one is no method's name (`'a': B<C>`).
+    for (const key of ['member-bind-type-annotation', 'member-literal-type-annotation']) if (repository[key]) repository['type-object-type']?.patterns!.unshift({ include: `#${key}` });
   }
 
   // ── 3f. A class field's value ──
@@ -7131,6 +7203,8 @@ function finishedRules(of: Grammar): TmGrammar {
     // not a `-` operator). Only an indentation/plain-scalar grammar (YAML) has such a top-level
     // token; quoted strings keep rank 1, so the TS/JS/markup families are unaffected.
     if (scope.startsWith('string.unquoted')) return 8.8;
+    // its name may be a string: read with the list after it, ahead of the string alone
+    if (key === 'member-with-body') return 0.99;
     if (scope.startsWith('string.')) return 1;
     if (scope.includes('entity.name.function.decorator')) return 1.5;
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;

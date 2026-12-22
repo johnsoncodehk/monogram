@@ -306,6 +306,33 @@ const cases: Case[] = [
   }).flatMap(([line, [callee, ...names]]) => [...callee ? callees(scope, [line], [`0 ${callee}`]) : [], ...typeBrackets(scope, [line], ['0 <']), ...names.length ? types(scope, [line], names.map(n => `0 ${n}`)) : []])),
   ...callees('source.ts', ['y = useState<{', '  a: B;', '}>(null);'], ['0 useState']), ...types('source.ts', ['y = useState<{', '  a: B;', '}>(null);', 'c = d;'], ['1 B', '!3 c', '!3 d']),
   // ── A keyword word is a name where what follows it can follow a name and not the keyword.
+  // ── The type after a key that is no identifier is a type; after a conditional's string it is a value.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...['interface A {', 'class A {', 'type A = {'].flatMap(head => types(scope, [head, "  'a': B;", '  "b"?: C<D>;', "  readonly 'c': E | F;", '  [g]: H<I>;', '  1: L;', '  [k: string]: M<N>;', '  o: P;', '}'],
+      ['1 B', '2 C', '2 D', '3 E', '3 F', '4 H', '4 I', '5 L', '6 M', '6 N', '7 P'])),
+    ...types(scope, ["let a: { 'b': C; 'd'?: E<F>, [g]: H<I> };"], ['0 C', '0 E', '0 F', '0 H', '0 I']),
+    ...names(scope, ["class A { b = c ? 'd' : e; f = c ? 1 : g; }"], ['0 e', '0 g']),
+  ]),
+
+  // ── A member with a body has parameters, in an object as in a class; a call and a statement's head have none.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...params(scope, ['const a = {', '  b(c, d = 1) { return c; },', '  async e({ f }, [g], ...h) {},', "  *i(j) {}, set k(l) {}, 'm'(n) {}, [o](p) {},", '  get(q) {}, delete (r) {},', '};'],
+      ['1 c', '1 d', '2 f', '2 g', '2 h', '3 j', '3 l', '3 n', '!3 o', '3 p', '4 q', '4 r']),
+    ...params(scope, ['f({ on(a) { b(c); } }, function (d) { e(g); });'], ['0 a', '0 d', '!0 c', '!0 g']),
+    ...callees(scope, ['const a = {', '  b(c) {},', '  get d() { return 1; },', '};'], ['1 b', '2 d']),
+    ...drawn('the inside of a method', 'meta.method')(scope, ['export function about(a) { b; }', 'function into(c) { d; }', 'const e = { f(g) { h; } };'], ['!0 b', '!1 d', '2 h']),
+    ...drawn('the inside of a method', 'meta.method')(scope, ['a(`b) {`);', 'c;', "d(') {');", 'e;', "const f = { g(h = '(', i = `)`) { j; } };"], ['!1 c', '!3 e', '4 j']),
+    ...params(scope, ['class A {', '  #b(c) { this.#d(e); }', "  static 'f'(g) {}", '}'], ['1 c', '!1 e', '2 g']),
+    ...drawn('the whole of a method, its name too', 'meta.method')(scope, ["const a = { 'b'(c) {}, *[d]() {},", '  get "e"() {}, ', '  [f.g[0]](h) { i; } };'], ['0 b', '0 [', '0 d', '1 "', '2 [', '2 g', '2 i']),
+    ...drawn('the whole of a method, its name too', 'meta.method')(scope, ["class A extends B['c'](d) {", "  static 'e'(f) {}", '  *[ g ]() {}', '}'], ['!0 d', '1 e', '2 g']),
+    ...params(scope, ['if (a) { b } else if (c) { d }', 'switch (e) { case 1: { f(g) } }', 'while (h) { i }', 'const j = k ?', '  l(m) : { n: o };', 'class A extends B(p) { }'], ['!0 a', '!0 c', '!1 e', '!1 g', '!2 h', '!4 m', '!5 p']),
+  ]),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('the words before a member', 'storage.modifier')(scope, ['abstract class A {', '  public abstract b(c: D): E;', '  public static async f(g: H): Promise<I> { j; }', '  protected static override k(', '    l: M) { n; }', '}'], ['1 public', '1 abstract', '2 public', '2 static', '2 async', '3 protected', '3 static', '3 override']),
+    ...drawn('the inside of a method', 'meta.method')(scope, ['a = new class extends B<C>() {', '  d(e: { f: G }): H<I, { j: K }>;', '  l: M;', '  n(): H<I, { j: K }> | H<L, { m: O }> {', '    p;', '  }', '};'], ['!1 H', '!2 l', '3 H', '4 p']),
+    ...params(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '  m(n): { o: P } {},', '};', 'switch (q) { case r(s): { t } }'], ['1 c', '2 i', '3 n', '!5 s']),
+    ...types(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '};'], ['1 D', '1 E', '1 F', '2 H', '2 J', '2 L']),
+  ]),
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
     ...names(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
     ...names(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
