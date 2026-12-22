@@ -17,6 +17,14 @@ on:
 permissions:
   contents: read
 
+# A newer push of a `land/**` branch cancels that branch's older run: only the newest commit can be
+# landed. Every other run is a group of its own (its run id), so nothing cancels it and it cancels
+# nothing: master, pull requests, the nightly run, a run by hand, and a re-run of any run (a re-run of
+# an older commit would otherwise cancel the newer one's run).
+concurrency:
+  group: ci-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/land/') && github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 # The pinned TypeScript conformance corpus: the emit-parity breadth gates (and others) read it at /tmp/ts-repo (same pin as the readme-bench workflow).
 env:
   TS_REPO_SHA: '6fbce89821d93a5b761581d9ac540455f38e9acb'

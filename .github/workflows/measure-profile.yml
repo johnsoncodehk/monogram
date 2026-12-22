@@ -49,8 +49,10 @@ on:
 permissions:
   contents: read
 
+# One group per pull request and per pushed `land/**` branch: a newer commit cancels the measurement
+# of the older one. A run by hand and a re-run of a push are groups of their own (ci.yml).
 concurrency:
-  group: measure-profile-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name || 'push' }}
+  group: measure-profile-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_attempt == 1 && github.ref) || github.run_id }}-${{ github.event.label.name || 'push' }}
   cancel-in-progress: true
 
 # One pin for the TypeScript sources the harness downloads (same as ci.yml / readme-bench.yml).

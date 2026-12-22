@@ -153,6 +153,10 @@ gate's result there and passed) and the `test` job reads its results and names i
 as ever. Anything less (a refreshed README on top, an equal tree under another commit, a red run
 beside the green one, an API error) runs the gates. The nightly run and a run by hand always do.
 
+A newer push of a `land/**` branch cancels the older runs of that branch (CI and `measure profile`):
+read the run of the newest commit. Nothing else is cancelled by a push: not master's runs, not
+another branch's, not the nightly run, a run by hand or a re-run.
+
 A red quick run is a real failure of the change (fix it before going on); a green quick run is
 NOT a green `--changed`, and a green `--changed` is not a green CI. The quick tier is not asked to
 catch everything: it is the part of `--changed` that fits in seconds.
