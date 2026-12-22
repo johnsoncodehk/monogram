@@ -9,9 +9,10 @@ TypeScript, Go and Rust.
 
 The aim: write one grammar, get a proven parser in each target language in the same class as
 the best hand-written parser for that language, plus highlighters. What is demonstrated today
-is the TypeScript / JavaScript family: there the Rust target is near a leading hand-written
-parser, oxc: on TypeScript it takes less time when it builds a CST, and between 45% less and 9% more
-when it builds an AST as oxc does ([Speed](#speed)). The other
+is the TypeScript / JavaScript family: there the Rust target takes less time than oxc, a leading
+hand-written parser, on every TypeScript file timed so far: 1% to 41% less when it builds a CST, and 1% to
+51% less when it builds an AST as oxc does. On TSX and JSX it is still behind, by the count of
+instructions ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
 A hand-written highlighter guesses at structure with regexes: in `typeof x < y` it must guess
