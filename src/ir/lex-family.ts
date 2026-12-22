@@ -1045,10 +1045,10 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // Code trivia after a directive literal, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read recorded, as the scan matcher's).
     const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'code trivia'));
-    const blanks = intersect(info(JS_WS).first, [[0, 127]]), begins = [...new Set(skips.flatMap((k) => k.bytes))];
+    const blanks = intersect(info(JS_WS).first, [[0, 127]]).reverse(), begins = [...new Set(skips.flatMap((k) => k.bytes))];
     const body: Stmt[] = [let_('look', 'look0'), let_('p', 'p0'), let_('more', I(1)), while_(ne('more', I(0)), [
       set('more', I(0)),
-      // (the indentation of an element's children, at every tag: ASCII blanks in place, the others the class's)
+      // (the indentation of an element's children, at every tag: ASCII blanks in place, the space first; the others the class's)
       while_(lt('p', len('s')), [let_('c', code('p')), if_(not(inRanges('c', blanks)), [if_(ge('c', I(128)), [set('p', call(ws, 'p'))]), BREAK]), set('p', add('p', I(1)))]),
       if_(and(lt('p', len('s')), any(begins.map((u) => eq(code('p'), I(u))))), [
         let_('moved', I(0)),
