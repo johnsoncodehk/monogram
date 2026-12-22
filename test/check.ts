@@ -42,7 +42,7 @@ interface Gate { group: string; name: string; args: string[]; tier?: 'ci'; reads
 const PORTABLE_SHARDS = {
   edits: ['typescriptreact', 'typescript', 'javascript,javascriptreact', 'elementdialect,tagtokdialect,textdialect-tagstart,textdialect-text,textdialect,textdialect-dir'],
   corpus: ['typescript,typescriptreact,javascript,javascriptreact,yaml'],
-  recovery: ['typescript,yaml'],
+  recovery: ['typescript,yaml', 'typescriptreact,javascriptreact,xml'],
   wide: ['javascript'],
 };
 const sharded = (cls: keyof typeof PORTABLE_SHARDS, rest: string | undefined): Gate[] => [
@@ -177,9 +177,9 @@ if (QUICK_GATES.size !== GATES.filter((g) => g.quick).length) throw new Error('c
 // so a job holds no more than about 270 s of the fastest's CPU and its longest gate decides its time.
 const CI_JOBS: Record<string, string[]> = {
   // typescriptreact's edits (113 s), the longest gate, with the shards that build the same grammars
-  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/portable-targets/wide-2'],
-  // typescript's and javascript's edits, javascript's wide corpus, recovery-2, test262
-  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/wide-1', 'conformance/test262'],
+  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/wide-2'],
+  // typescript's and javascript's edits, javascript's wide corpus, recovery-3, test262
+  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-3', 'emit-parity/portable-targets/wide-1', 'conformance/test262'],
   // the small grammars, whose Go / Rust builds corpus-2 and lists share
   'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
   // gates that build their own Go / Rust programs
@@ -226,6 +226,8 @@ const rest = argv.filter((a) => a !== '--changed' && a !== '--quick' && a !== '-
 let base = 'origin/master';
 if (changedMode && rest.length && !GATES.some((g) => (g.group + ' ' + g.name).includes(rest[0]!)) && !rest[0]!.startsWith('-')) base = rest.shift()!;
 const filter = rest[0];
+// (one filter: an argument after it was ignored, and `check.ts recovery --grammars=x` ran every grammar)
+if (rest.length > 1) { console.error(`check.ts takes one filter; not understood: ${rest.slice(1).join(' ')} (a class's own options go to its file: node test/portable-recovery.ts --grammars=a,b)`); process.exit(1); }
 if (job === 'list') { console.log(JSON.stringify(JOBS)); process.exit(0); }
 if (job && !JOBS.includes(job)) { console.error(`no CI job "${job}" (CI_JOBS: ${JOBS.join(', ')})`); process.exit(1); }
 let gates = filter ? GATES.filter((g) => (g.group + ' ' + g.name).includes(filter)) : GATES;

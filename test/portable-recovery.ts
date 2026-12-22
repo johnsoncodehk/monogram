@@ -427,6 +427,14 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     const mrows = rows.filter((x): x is ContractRow => x !== null);
     if (r.lexToks && mrows.length > 0 && mrows.every((x) => x.fallbacks > 0 && x.missing === 0 && x.errors === x.fallbacks)) bad.push(`recovery: all ${mrows.length} recovered mutants are the totality fallback alone (no repair ran)`);
     if (r.lexToks) console.log(summarize(`  ${c.grammar}/${r.label} on the mutants`, rows).split('\n').map((l, j) => (j ? `    ${l}` : l)).join('\n'));
+    // What is recorded as failing (KNOWN_FAILING): taken out where it is exactly the record, else a failure of its own.
+    for (const k of r.label === 'typescript' ? KNOWN_FAILING[c.grammar] ?? [] : []) {
+      const hits = bad.filter((b) => k.is.test(b)), n = hits.length;
+      const same = typeof k.record === 'number' ? n === k.record : n === k.record.length && k.record.every((t) => hits.some((b) => b.endsWith(` — ${JSON.stringify(t)}`)));
+      console.log(`      KNOWN FAILING, ${k.what}: ${n} (recorded ${typeof k.record === 'number' ? k.record : k.record.length})`);
+      if (same) for (const b of hits) bad.splice(bad.indexOf(b), 1);
+      else bad.push(`KNOWN_FAILING ${c.grammar}, ${k.what}: ${n} now, not the record: fewer: lower or delete the entry; more: a new failure, or a case was added to its lists`);
+    }
     // The mismatches by property (the text before a message's first ':'), so a sample of ten is not
     // read as the whole: a class the samples do not show is counted here.
     if (bad.length) {
@@ -574,6 +582,26 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
   ],
 };
 
+// What this gate finds wrong and nobody has fixed yet, exactly: the gate fails when a number falls as when it rises, so an
+// entry goes with its cause. Found when typescriptreact first ran here (land/recovery-gate-complete); on the lists of that
+// day's master it was 555, 550 + 5.
+// - leaves: the recovery interpreter, run without repairs, offers the builder more leaves than the native parse (verdict and
+//   tree are the same): it tries the arrow `<T>(…) =>` at an element, which the native parse rules out by up to four tokens
+//   (Guard.paths; the recovery tables do not carry it). Work, no wrong result.
+// - P10: the strict parser rejects the repaired text. The repairs are right, the parser is not: each text holds a `<<`, which
+//   TSX lexes as two `<`, and at the second one an element opens: `x << <a/>;` and `x << / /> y;` are valid and rejected.
+const KNOWN_FAILING: Record<string, { what: string; is: RegExp; record: number | string[] }[]> = {
+  typescriptreact: [
+    { what: 'leaves', is: /^interpreter \(depth 125\): \d+ leaves offered, the native parse \d+ — /, record: 596 },
+    { what: 'P10', is: /^P10: the repaired text is rejected: /, record: [
+      "for ( let << < aa ; ; ) { }",
+      "for ( let <<=aa ; ; ) { }  <<= aa ( this ) { }",
+      "return < ?. aa <</ /> ;",
+      "enum <<aa { < aa , <<=aa , <<= aa }",
+      "for /* c */ ( let << < aa ; ; ) { }",
+    ] },
+  ],
+};
 // The repairs of inputs read by hand, for every runner: [input, its diagnostics [offset, end, message]].
 // The contract (recovery-contract.ts) measures whether a repair is valid, not whether a better one
 // was there; these pin the better one where a cheaper valid repair once won.
@@ -872,10 +900,11 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
-// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), and javascriptreact / tagtokdialect
-// (a container whose end tag names no literal of its own: riEndName, with and without slash forms), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'tagtokdialect']);
-for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
+// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), and javascriptreact /
+// typescriptreact / tagtokdialect (a container whose names are a rule's: riEndName, with and without slash forms), and xml
+// (html's repairs with names compared exactly), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'typescriptreact', 'tagtokdialect', 'xml']);
+for (const p of await prepareAll(selectedCases((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
   // The expected-fail inputs are run whatever the seeded mutants are (a new grammar literal reshuffles them).

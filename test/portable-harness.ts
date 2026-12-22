@@ -629,7 +629,16 @@ export const QUICK_GRAMMARS = ['calc', 'templatejs', 'javascript'];
 // grammars are `--changed`'s and CI's.
 const QUICK_TS_ONLY = new Set(['javascript']);
 const nativeFor = (c: Case, t: 'go' | 'rust'): boolean => !(QUICK && QUICK_TS_ONLY.has(c.grammar) && !(t === 'go' && QUICK_GO));
-export const selectedCases = (): Case[] => CASES.filter((c) => (ONLY ? ONLY.includes(c.grammar) : !QUICK || QUICK_GRAMMARS.includes(c.grammar)) && !EXCEPT?.includes(c.grammar));
+// `covers`: the grammars a class runs (all by default). A name asked for that the class does not run stops the run: the
+// class would check the others, or nothing, and pass (land/jsx-name-match took such a pass of the recovery class for JSX).
+export const selectedCases = (covers: (c: Case) => boolean = () => true): Case[] => {
+  const mine = CASES.filter(covers), lost = ONLY?.filter((g) => !mine.some((c) => c.grammar === g)) ?? [];
+  if (lost.length) {
+    console.error(`--grammars / PORTABLE_GRAMMARS: ${lost.map((g) => `${JSON.stringify(g)} ${CASES.some((c) => c.grammar === g) ? 'is not run by this class' : 'is no grammar of test/portable-cases.ts'}`).join('; ')}\n  this class runs: ${[...new Set(mine.map((c) => c.grammar))].join(', ')}`);
+    process.exit(1);
+  }
+  return mine.filter((c) => (ONLY ? ONLY.includes(c.grammar) : !QUICK || QUICK_GRAMMARS.includes(c.grammar)) && !EXCEPT?.includes(c.grammar));
+};
 
 /**
  * Every selected grammar emitted for the three targets (with total parsing, RECOVERY) and its Go

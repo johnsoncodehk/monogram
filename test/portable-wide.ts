@@ -150,6 +150,6 @@ function wideRecordCheck(): void {
 }
 
 
-for (const p of await prepareAll(selectedCases().filter((c) => ECMASCRIPT.has(c.grammar)))) wideClass(p.c, p.runners, createParser(p.grammar));
+for (const p of await prepareAll(selectedCases((c) => ECMASCRIPT.has(c.grammar)))) wideClass(p.c, p.runners, createParser(p.grammar));
 wideRecordCheck();
 finish('the wide corpora (every file of the tsc conformance corpus and test262: verdict, CST)');
