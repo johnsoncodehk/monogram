@@ -160,7 +160,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar, def.trail === true);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), rt.sites, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

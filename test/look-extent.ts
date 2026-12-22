@@ -172,7 +172,7 @@ function oracleSource(lib: string): string {
   const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ')
     // (the bracket check's cells are opened by every parse entry, runW: the oracle's own entries open them too)
     + (/\nfunction bmOpen\(/.test(lib) ? ' bmOpen();' : '')
-    // (and so is the candidate memo, candmemo-family.ts cfmOpen: what a run kept is a fact about its
+    // (and so is the failure memo, candmemo-family.ts cfmOpen: what a run kept is a fact about its
     // token list only; without it a record of the last text's run is read on this one)
     + (/\nfunction cfmOpen\(/.test(lib) ? ' cfmOpen();' : '');
   // The entries of an accepted parse, read off the root's children: they partition the tokens, so an

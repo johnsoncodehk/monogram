@@ -1,4 +1,4 @@
-// Candidate memo family: the failure memo of the candidates parser-ir.ts candMemoSites names,
+// Failure memo family: the memo of the attempts parser-ir.ts planFailMemo names,
 // authored once in candmemo.algo.ts (algo-TS) and printed as engine methods of every target (the
 // native building forms and the strict recovery interpreter share one store). This module
 // instantiates it.
@@ -7,17 +7,25 @@ import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import { hasNudCuts, hasRebind, type ParserIR } from './parser-ir.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
-// The storage accessors and the context word: each target prints them (its arrays, its field).
-export const CFM_EXTERNS: Fn[] = [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx(), CM.cfmBud()];
-export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
-  const rebind = hasRebind(ir);
-  // (the re-bind's cap: only where the grammar has a re-bind)
-  // (a commit point's candidate: only where the grammar has one)
-  return [CM.cfmOpen({ rebind }), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), ...(hasNudCuts(ir) ? [CM.cfmEndCut()] : []), CM.cfmNo({ rebind }), ...(rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...CFM_EXTERNS];
+// The cells of a record (candmemo.algo.ts "Storage"): the last ones only where the grammar has a demand log or a register.
+export const cfmCells = (ir: Pick<ParserIR, 'slash' | 'container'>): number => (ir.container ? 10 : ir.slash ? 9 : 7);
+// The storage accessors, the context word and the register: each target prints them (its arrays, its fields). The log's
+// are the trail's (trail-family.ts).
+type MemoIR = Pick<ParserIR, 'rules' | 'slash' | 'container' | 'failMemo'>;
+const cfmExterns = (ir: MemoIR): Fn[] => [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmCtx(), CM.cfmBud(), ...(ir.container ? [CM.cfmMk()] : []),
+  ...(ir.slash ? [CM.lgLen(), CM.lgAt(), CM.lgSet(), CM.lgPush(), CM.relexOff()] : [])];
+/** Whether the engine holds the memo: the grammar has a site, or a re-bind (which closes the memo under a cap). */
+export const hasFailMemo = (ir: MemoIR): boolean => ir.failMemo.n > 0 || hasRebind(ir);
+export function candMemoFns(ir: MemoIR): Fn[] {
+  const log = ir.slash !== undefined;
+  const G = { rebind: hasRebind(ir), log, mk: ir.container !== null };
+  // (the re-bind's cap: only where the grammar has a re-bind; a commit point's candidate, the log's states likewise)
+  return [CM.cfmOpen(G), CM.cfmDrop(G), CM.cfmIn(), CM.cfmHit(G), CM.cfmEnd(), ...(hasNudCuts(ir) ? [CM.cfmEndCut()] : []), CM.cfmFail(), CM.cfmNo(G), CM.cfmFull(), CM.cfmNew(),
+    ...(log ? [CM.cfmLog(), CM.cfmCut(), CM.cfmRedo()] : []), ...(G.rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...cfmExterns(ir)];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
 // The family's methods for one engine (each target prints the storage itself). `own`: methods the
 // target prints in its own spelling of the same body (a fact of its compiler, said where it does).
-export function emitCandMemoFamily(L: Lowering, ir: Pick<ParserIR, 'rules'>, own: readonly string[] = []): string {
+export function emitCandMemoFamily(L: Lowering, ir: MemoIR, own: readonly string[] = []): string {
   return printFns(L, candMemoFns(ir), [], [], [], (f) => f.method === true && !own.includes(f.name), false, CM.ENGINE_FIELDS);
 }

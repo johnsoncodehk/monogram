@@ -26,8 +26,9 @@ import { type bool, type idx, type int, type toks, $when } from './algo-ts-prelu
 /* Generation-time input. `empty`: a candidate's end asks whether the log is empty instead of whether it grew
    past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest.
    `verify` (the gates' emission, EmitOptions.recovery 'verify'): every re-lex is checked to have left
-   the tokens before its slash as they were (relexAt). */
-declare const $: { empty: bool; verify: bool };
+   the tokens before its slash as they were (relexAt).
+   `memo`: the failure memo (candmemo.algo.ts) numbers the log's states: told where entries go. */
+declare const $: { empty: bool; verify: bool; memo: bool };
 
 declare let pos: idx;
 declare let toks: toks;
@@ -98,6 +99,10 @@ export declare function lgConflict(o: int): void;
 /* `verify`: a re-lex around offset o changed a token before it: the run stops there, loudly. */
 // @method
 export declare function lgMoved(o: int): void;
+
+/* The failure memo's count of the log's entries whose state it knows, cut back to n (candmemo.algo.ts). */
+// @rare @method
+export declare function cfmCut(n: int): void;
 
 /* The form the lexer gives the slash at offset o: the last demand there, else d (the context rule's). */
 // @rare @method @reads
@@ -236,6 +241,7 @@ export function lgEdge(t: int, lo: bool): int {
 /* The demands at offset o removed from the log from entry t on. */
 // @rare @method
 export function lgDrop(t: int, o: int): void {
+  if ($.memo) cfmCut(t);
   let w: int = t;
   let k: int = t;
   let n: int = lgLen();
@@ -282,6 +288,7 @@ export function settle(best: idx, t: int): bool {
 /* The log put back to mark t: each later demand undone, last first. */
 // @rare @method
 export function undo(t: int): void {
+  if ($.memo) cfmCut(t);
   let k: int = lgLen();
   while (k > t) {
     k = k - 1;

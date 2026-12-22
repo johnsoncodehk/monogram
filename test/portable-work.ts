@@ -11,8 +11,8 @@
 // `ParseWith`, Rust `parse_with`) with a builder that forwards to the CST builder and counts the
 // nodes it is asked to build — nodes of attempts that lose included. It is taken for the
 // typescript grammar, the javascript grammar and yaml, each with its own constructs (the
-// javascript list has no type syntax). Per construct, the input is one statement nested in the construct 1
-// and DEEP times:
+// javascript list has no type syntax), and for unclosed texts (UNCLOSED) in those and a tag-name
+// fixture. Per construct, the input is one statement nested in the construct 1 and DEEP times:
 //   • nodes built per token at depth DEEP is at most GROWTH × the same at depth 1;
 //   • every target reports the same token and node counts.
 // A construct in KNOWN_GROWTH is still run: it is an existing site that grows, listed with the
@@ -145,7 +145,7 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // Where the token after `)` may begin the arrow's rest (`c ? (a = …) : 1`, the `:` may begin its
 // return type), both arms parse the contents; and a candidate that fails deep inside (a decorated
 // class expression, a computed key `{ [ … ]: 1 }` read first as a pattern, `a < (…)` read first as
-// type arguments) was parsed again at each level by the candidates around it. The CANDIDATE MEMO
+// type arguments) was parsed again at each level by the candidates around it. The FAILURE MEMO
 // (candmemo-family.ts) keeps a candidate's failure at its start for the rest of the parse, so a
 // candidate that failed there is not run again: per level the work is linear in the depth, and
 // these are measured as the re-bind chains below (MEMO_CHAINS).
@@ -155,7 +155,7 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // parses the rest of the chain again: n^2 work for n levels, where re-parsing it cost 3^n. Work per
 // token is then linear in the depth: these are measured at CHAIN_DEPTH and twice that, against
 // CHAIN_GROWTH (a quadratic doubles, an exponential multiplies by thousands).
-// The candidate memo's families (the paragraph before the re-bind's), in both ECMAScript grammars: each was exponential before it.
+// The failure memo's families (the paragraph before the re-bind's), in both ECMAScript grammars: each was exponential before it.
 const MEMO_CHAINS: Record<string, (d: number) => string> = {
   'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', 'a')};\n`,
   'decorated class expression': (d) => `x = ${wrap(d, '@d(', ') class {}', 'a')};\n`,
@@ -186,6 +186,22 @@ const TS_CHAINS: Record<string, (d: number) => string> = {
   ...TS_MEMO_CHAINS,
 };
 const TS_KNOWN_GROWTH: Record<string, string> = {};
+
+// Unclosed texts: `<open>` repeated and never closed, what an editor holds while the text is typed. The
+// innermost construct fails at the end of input, and every level's failure was found again by each
+// candidate around it: work doubled per level. The failure memo (candmemo-family.ts) keeps one
+// attempt on every cycle where that can happen (parser-ir.ts planFailMemo), so the nodes built grow no faster than the square of the depth. Counted on the rejected parse
+// at UNCLOSED_DEPTH and twice that, in total nodes (not per token: a text may end in a lex error).
+// Each row is a place the memo must cover, or a part of its key, alone: an optional or repeated body
+// (`await(`); a statement's committed alternative (`declare module`); a template and its hole (`` new a`x${ ``); a slash
+// read in two forms, so the log of demands (`{} / (`); an open element, so the element register (`<ul><li>`).
+const UNCLOSED: Record<string, [prefix: string, open: string]> = {
+  'await call': ['x = ', 'await('],
+  'template after new': ['x = ', 'new a`x${'],
+  'division after an object literal': ['x = ', '{} / (1) + {} / ('],
+};
+const TS_UNCLOSED: typeof UNCLOSED = { ...UNCLOSED, 'type arguments': ['x = ', 'f<T>('], 'ambient module': ['', 'declare module "m" {'] };
+const UNCLOSED_DEPTH = 8, UNCLOSED_GROWTH = 4.5;   // (the square of the depth is x4; without the memo's sites x254)
 
 // The javascript grammar's constructs: what is JavaScript (no type syntax), each nested in itself.
 // An `export` or a decorator nests too: the grammar reads a declaration in a function body as in a
@@ -304,10 +320,10 @@ const haveGo = have('go', 'version'), haveRust = have('rustc', '--version');
 if (!haveGo) console.log('  go: (toolchain not found — skipped)');
 if (!haveRust) console.log('  rust: (toolchain not found — skipped)');
 
-type Count = { toks: number; nodes: number } | null;   // null: the input was rejected
-// A consumer binary prints one line per input file: `<tokens>\t<nodes>`, or `reject`.
+type Count = { toks: number; nodes: number };   // toks 0: the input was rejected (its nodes: the attempts')
+const accepted = (c: Count | undefined): Count | null => (c !== undefined && c.toks > 0 ? c : null);
+// A consumer binary prints one line per input file: `<tokens>\t<nodes>` (Count).
 const readCounts = (out: string): Count[] => out.trim().split('\n').map((l) => {
-  if (l === 'reject') return null;
   const [toks, nodes] = l.split('\t').map(Number);
   return { toks: toks!, nodes: nodes! };
 });
@@ -328,7 +344,7 @@ async function measure(grammar: Parameters<typeof emitParser>[0], dir: string, i
         leaf: (tt: string, kid: number, lid: number, off: number, end: number) => m.cstBuilder.leaf(tt, kid, lid, off, end),
         node: (rule: string, children: unknown[], off: number, end: number) => { nodes++; return m.cstBuilder.node(rule, children, off, end); },
       });
-      return root === null ? null : { toks: m.tokenize(src).length, nodes };
+      return { toks: root === null ? 0 : m.tokenize(src).length, nodes };
     }));
   }
 
@@ -367,7 +383,7 @@ func main() {
 		src := string(b)
 		c := &counting{CstBuilder: &parser.CstBuilder{}}
 		if _, ok := parser.ParseWith(src, c); !ok {
-			fmt.Println("reject")
+			fmt.Printf("0\\t%d\\n", c.nodes)
 			continue
 		}
 		toks, err := parser.Tokenize(src)
@@ -418,7 +434,7 @@ fn main() {
         let mut c = Counting::default();
         match parse_with(&src, &mut c) {
             Some(_) => println!("{}\\t{}", tokenize(&src).unwrap().len(), c.nodes),
-            None => println!("reject"),
+            None => println!("0\\t{}", c.nodes),
         }
     }
 }
@@ -442,33 +458,36 @@ const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
   'block value flow sequence': (d) => 'a: ' + wrap(d, '[ ', ' ]', 'x') + '\n',
 };
 const YAML_GROWTH = 1.5;
-const GRAMMARS = [
-  { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {} as Record<string, string>, growth: YAML_GROWTH },
-  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND },
-  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS },
+const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string>; known: Record<string, string>; growth: number; chains?: Record<string, (d: number) => string>; chainBound?: Record<string, number>; unclosed?: typeof UNCLOSED }[] = [
+  { name: 'exactnames', constructs: {}, known: {}, growth: GROWTH, unclosed: { 'list items': ['', '<ul><li>'] } },
+  { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {}, growth: YAML_GROWTH },
+  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND, unclosed: TS_UNCLOSED },
+  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS, unclosed: UNCLOSED },
 ];
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
-for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {} as Record<string, number> } of GRAMMARS) {
-  const grammar = (await import(`../${name}.ts`)).default;
+for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {}, unclosed = {} } of GRAMMARS) {
+  const grammar = (await import(name === 'exactnames' ? './fixtures/exactnames.ts' : `../${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
-  const names = Object.keys(constructs), chainNames = Object.keys(chains);
+  const names = Object.keys(constructs), chainNames = Object.keys(chains), openNames = Object.keys(unclosed);
   // Two inputs per construct, in `names` order: depth 1, then depth DEEP; then two per chain, in
-  // `chainNames` order: depth CHAIN_DEPTH, then twice that.
+  // `chainNames` order: depth CHAIN_DEPTH, then twice that; then two per unclosed text, in `openNames` order:
+  // depth UNCLOSED_DEPTH, then twice that.
   const counts = await measure(grammar, gdir, [...names.flatMap((n) => [constructs[n]!(1), constructs[n]!(DEEP)]),
-    ...chainNames.flatMap((n) => [chains[n]!(CHAIN_DEPTH), chains[n]!(2 * CHAIN_DEPTH)])]);
+    ...chainNames.flatMap((n) => [chains[n]!(CHAIN_DEPTH), chains[n]!(2 * CHAIN_DEPTH)]),
+    ...openNames.flatMap((n) => { const [prefix, open] = unclosed[n]!; return [prefix + open.repeat(UNCLOSED_DEPTH), prefix + open.repeat(2 * UNCLOSED_DEPTH)]; })]);
   targets = [...counts.keys()];
   const growth = (cs: Count[], k: number) => {
-    const flat = cs[2 * k], deep = cs[2 * k + 1];
+    const flat = accepted(cs[2 * k]), deep = accepted(cs[2 * k + 1]);
     return flat && deep ? (deep.nodes / deep.toks) / (flat.nodes / flat.toks) : NaN;
   };
 
   const [ref, ...others] = [...counts];
   const [refLabel, refCounts] = ref!;
   for (const [label, cs] of others) {
-    const diff = [...names, ...chainNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : [CHAIN_DEPTH, 2 * CHAIN_DEPTH]).flatMap((d, j) => {
+    const diff = [...names, ...chainNames, ...openNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : k < names.length + chainNames.length ? [CHAIN_DEPTH, 2 * CHAIN_DEPTH] : [UNCLOSED_DEPTH, 2 * UNCLOSED_DEPTH]).flatMap((d, j) => {
       const a = refCounts[2 * k + j], b = cs[2 * k + j];
       return JSON.stringify(a) === JSON.stringify(b) ? [] : [`${n} ×${d}: ${refLabel} ${JSON.stringify(a)} vs ${label} ${JSON.stringify(b)}`];
     }));
@@ -476,7 +495,7 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   }
   for (const [label, cs] of counts) {
     names.forEach((n, k) => {
-      const flat = cs[2 * k], deep = cs[2 * k + 1];
+      const flat = accepted(cs[2 * k]), deep = accepted(cs[2 * k + 1]);
       if (flat == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth 1 and ${DEEP}`, false, flat == null ? 'depth 1 rejected' : `depth ${DEEP} rejected`); return; }
       const g = growth(cs, k);
       const detail = `nodes built per token ${(flat.nodes / flat.toks).toFixed(2)} at depth 1, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${DEEP} (×${g.toFixed(2)})`;
@@ -486,15 +505,24 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   }
   for (const [label, cs] of counts) {
     chainNames.forEach((n, c) => {
-      const k = names.length + c, half = cs[2 * k], deep = cs[2 * k + 1];
+      const k = names.length + c, half = accepted(cs[2 * k]), deep = accepted(cs[2 * k + 1]);
       if (half == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth ${CHAIN_DEPTH} and ${2 * CHAIN_DEPTH}`, false, half == null ? `depth ${CHAIN_DEPTH} rejected` : `depth ${2 * CHAIN_DEPTH} rejected`); return; }
       const g = growth(cs, k), cb = chainBound[n] ?? CHAIN_GROWTH;
       check(`${name} ${label}: ${n} — work per token at most ${cb === CHAIN_GROWTH ? 'doubles' : `×${cb}`} with the depth`, g <= cb, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${CHAIN_DEPTH}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * CHAIN_DEPTH} (×${g.toFixed(2)})`);
     });
   }
+  for (const [label, cs] of counts) {
+    openNames.forEach((n, u) => {
+      const k = names.length + chainNames.length + u, half = cs[2 * k]!, deep = cs[2 * k + 1]!;
+      check(`${name} ${label}: ${n} is rejected at depth ${UNCLOSED_DEPTH} and ${2 * UNCLOSED_DEPTH}`, half.toks === 0 && deep.toks === 0);
+      check(`${name} ${label}: ${n}, never closed — the nodes built grow no faster than the square of the depth`, deep.nodes / half.nodes <= UNCLOSED_GROWTH, `${half.nodes} nodes at depth ${UNCLOSED_DEPTH}, ${deep.nodes} at depth ${2 * UNCLOSED_DEPTH} (×${(deep.nodes / half.nodes).toFixed(2)})`);
+    });
+  }
   for (const n of Object.keys(known)) check(`${name} KNOWN_GROWTH names a construct: ${n}`, n in constructs);
   for (const n of Object.keys(chainBound)) check(`${name} a chain bound names a chain: ${n}`, n in chains);
 
+  if (openNames.length) summary.push(`${name}: ${openNames.length} unclosed texts, largest growth ×${Math.max(...openNames.map((_, u) => { const k = names.length + chainNames.length + u; return refCounts[2 * k + 1]!.nodes / refCounts[2 * k]!.nodes; })).toFixed(2)} (depth ${UNCLOSED_DEPTH} to ${2 * UNCLOSED_DEPTH})`);
+  if (!names.length) continue;
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
   summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow${chainNames.length ? `; ${chainNames.length} re-bind chains, largest growth ×${Math.max(...chainNames.map((_, c) => growth(refCounts, names.length + c))).toFixed(2)} (depth ${CHAIN_DEPTH} to ${2 * CHAIN_DEPTH})` : ''}`);
 }
