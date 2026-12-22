@@ -1139,7 +1139,7 @@
     "attribute": {
       "patterns": [
         {
-          "begin": "(?<=[\\s<\"'])(on[A-Za-z0-9_]+)(?=[=\\s/>]|$)",
+          "begin": "(?:^|(?<=[\\s<\"']))(on[A-Za-z0-9_]+)(?=[=\\s/>]|$)",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.html"
@@ -1406,7 +1406,7 @@
           ]
         },
         {
-          "begin": "(?<=[\\s<\"'])(style)(?=[=\\s/>]|$)",
+          "begin": "(?:^|(?<=[\\s<\"']))(style)(?=[=\\s/>]|$)",
           "name": "meta.attribute.style.html",
           "beginCaptures": {
             "1": {
@@ -1602,7 +1602,7 @@
           ]
         },
         {
-          "begin": "(?<=[\\s<\"'])([^\\t\\n\\f\\r />=\"'<\\x00]+)(?=[=\\s/>]|$)",
+          "begin": "(?:^|(?<=[\\s<\"']))([^\\t\\n\\f\\r />=\"'<\\x00]+)(?=[=\\s/>]|$)",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.html"

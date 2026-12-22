@@ -10,7 +10,7 @@
 // - ATTRIBUTE (a rule referenced in an element's tag, or an arm of one). Each arm splits into a
 //   HEAD (its first item and every item joined to it by `adjacent`: the parts that touch) and a TAIL
 //   (the rest: items the parser lets trivia, line breaks included, separate). The head becomes the
-//   `begin` of a region, after the attribute-start lookbehind (white space, the tag open, a host's
+//   `begin` of a region, after the attribute-start condition (white space, a line's start, the tag open, a host's
 //   attribute delimiters, or the close delimiter of a token that can end an attribute: `a="1"b`) and
 //   before a boundary lookahead (the next character can only start the tail or end the attribute).
 //   The tail is ONE item (a region keeps no order between several); the region ends before the first
@@ -568,7 +568,8 @@ class Lowering {
     const head = this.lowerSeq(items.slice(0, split), { ...ctx, head: true }, true, false);
     const tail = items.slice(split);
     const delims = host.map(cc).join('');
-    const before = `(?<=[\\s${[...new Set([el.tagOpen, ...host, ...this.attributeCloses()])].map(cc).join('')}])`;
+    // (a lookbehind sees only its own line, and the line break before a line's first character is white space: `^`)
+    const before = `(?:^|(?<=[\\s${[...new Set([el.tagOpen, ...host, ...this.attributeCloses()])].map(cc).join('')}]))`;
     const firsts = new Set<string>();
     for (const t of tail) this.first(t, ctx, firsts);
     const F = [...firsts].map(cc).join('');

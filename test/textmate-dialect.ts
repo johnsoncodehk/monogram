@@ -385,7 +385,7 @@ const attrSrc = [
   // TextMate draws them through the rule lowering (src/editor/tm-rule-lowering.ts): `#attribute` holds the lowered arms.
   rows.push({ section, id: 'TextMate draws a markup grammar whose attributes are rules (vuetpl) from its attribute rules', status: 'pass', check: () => {
     const a = JSON.stringify(generateTmLanguage(vuetpl).repository.attribute);
-    return { ok: a.includes('"begin":"(?<=[') && a.includes('entity.other.attribute-name'), saw: a.slice(0, 200) };
+    return { ok: a.includes('"begin":"(?:^|(?<=[') && a.includes('entity.other.attribute-name'), saw: a.slice(0, 200) };
   } });
   // (without its inert elements, which these two generators refuse by their own message: the next rows)
   const { inert: _inert, ...noInert } = vuetpl.elements!;
@@ -465,6 +465,7 @@ const attrSrc = [
   // Line ends (a tag over several lines): the attribute's region stays open over a line end and
   // ends at the next line's first character no tail item starts with.
   pieceRow('multi-line tag: each attribute on its own line', '<a\n  @click="x"\n  v-else\n  :b.c>', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, 'v-else→keyword.control.conditional.html.vue', `:→${B}`, `b→${N}`, `.→${S}`, `c→${N}`, '>→-']);
+  pieceRow('multi-line tag: an attribute at the start of a line', '<a\n@click="x"\nv-else\n:b.c>', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, 'v-else→keyword.control.conditional.html.vue', `:→${B}`, `b→${N}`, `.→${S}`, `c→${N}`, '>→-']);
   pieceRow('multi-line tag: `=` on the line after the name', '<a @click\n  ="x">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: the value on the line after `=`', '<a :b=\n  "x">', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.html.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
@@ -484,6 +485,13 @@ const attrSrc = [
       `<a style=${q}a:\n  b${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x));
     for (const [q, o, str] of [['"', "'", 'string.quoted.single.css'], ["'", '"', 'string.quoted.double.css']]) scopeRow(`in a ${q}…${q} style value, ${o}q${o} on the closing line is a CSS string: <a style=${q}a:\\n  ${o}q${o}${q} title="t">`, 'pass', undefined, h,
       `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str);
+    // An attribute may begin a line of its tag (no white space before it there), whatever its value's form; a line of a
+    // value is no attribute.
+    const col0 = '<div\nhidden\nclass="a"\nid=x\ntitle="p\nq=r"\nlang=\ny z>t</div>', attr = (x: string[]) => inner(x).startsWith('entity.other.attribute-name');
+    for (const [at, what] of [['hidden', 'without a value'], ['class', 'with a quoted value'], ['id', 'with an unquoted value'], ['title', 'whose value spans lines'], ['lang', 'whose value is on the next line']])
+      scopeRow(`an attribute at the start of a line, ${what}: \`${at}\``, 'pass', undefined, h, col0, at, 0, attr);
+    scopeRow('a line of a quoted value that looks like an attribute is the value', 'pass', undefined, h, col0, 'q=r', 0, x => !attr(x) && has('string.quoted.double')(x));
+    scopeRow('an unquoted value at the start of a line is the value', 'pass', undefined, h, col0, 'y z', 0, x => !attr(x));
     // A raw body no language reads: a <script> of a type no list names is `source.unknown` (VS Code's HTML grammar's name
     // for it), a <textarea> body has no `source.*` scope.
     scopeRow('the body of <script type="x"> is source.unknown', 'pass', undefined, h, '<script type="x">abc</script>', 'abc', 0, has('source.unknown'));
