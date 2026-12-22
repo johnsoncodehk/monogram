@@ -2735,8 +2735,7 @@ function relexWin(o: number): number {${recovery ? `
   // (the failure registers are token indices: mapped by the offset they stood at)
   const dpo = enOff(_deepAt)${tf ? ', tfo = enOff(_tf)' : ''};
   if (_tot) {${cap ? '\n    const cut = _cc >= 0; if (cut) toks = _cf;' : ''}
-    const u = toks; toks = lexAll(_src, true)[0];
-    let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++;
+    const q = relexKept();
     if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}
 ${cap ? '    if (cut) _cf = toks, toks = capCut();\n' : ''}    toksNew(); relexWin_r1 = 0; return q;
   }` : ''}
@@ -2748,7 +2747,21 @@ ${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  const 
   }
 ${recovery ? `  if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}\n` : ''}${hasRebind(ir) ? '  if (cut) _cf = toks, toks = capCut(), r = 0;\n' : ''}  toksNew(); relexWin_r1 = r; return q;
 }
-function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
+${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept), and the log the live list was lexed in.
+let _kp: { o: number; l: number[]; t: Tok[] }[] = [], _kl: number[] = [];
+function kpEnd(): void { _kp = []; _kl = []; }
+function kpCount(): number { return _kp.length; }
+function kpOff(e: number): number { return _kp[e]!.o; }
+function kpSum(): number { let n = 0; for (const x of _kp) n += x.t.length; return n; }
+function kpLen(e: number): number { return e < 0 ? _kl.length : _kp[e]!.l.length; }
+function kpAt(e: number, k: number): number { return e < 0 ? _kl[k]! : _kp[e]!.l[k]!; }
+function kpKeep(o: number, i: number): void { _kp.push({ o, l: _kl, t: toks.slice(i) }); }
+function kpTake(e: number, c: number): void { toks = toks.slice(0, c).concat(_kp[e]!.t); _kp.splice(e, 1); }
+function kpLex(): number { const u = toks; toks = lexAll(_src, true)[0]; let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++; return q; }
+function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i; while (q < toks.length && q - i < t.length && tok_eq(toks[q]!, t[q - i]!)) q++; return q; }
+function kpNow(): void { _kl = _lg.slice(); }
+function kpCut(): void { _kp.shift(); }
+${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
 let _lxBad = false, _lxE: LexErr | null = null;
 function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }
 function lxThrow<T>(r: T): T { if (_lxE !== null) throw lexError(_src, _lxE); return r; }
@@ -2829,7 +2842,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery)}\n${emitTrailFamily(tsLowering, undefined, false, TRAIL_VERIFY, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -3108,15 +3121,15 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
   _rwork = [0, 0, 0, 0];
-  toks = ts;${ir.slash ? ` _tot = soft;
+  toks = ts;${ir.slash ? ` _tot = soft; kpEnd();
   // The lexer diagnostics of the stream the parse ended on: lexd, or where it demanded slash forms its own.
   const lexdOf = (): Diagnostic[] => _mt === null ? lexd : lexDiagnostics(src, toks, lexFlags(src, toks));` : ''}
   const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
-  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
+${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
   const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
   // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
-  if (toks !== ts) { toks = ts; toksNew(); } _tot = true;
+  if (toks !== ts) { toks = ts; toksNew(); } _tot = true; kpEnd();
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
@@ -3138,7 +3151,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
   _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
-  ${ir.slash ? '_lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
+  ${ir.slash ? 'kpEnd(); _lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
 /** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */

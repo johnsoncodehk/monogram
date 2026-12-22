@@ -53,6 +53,41 @@ export declare function lgCut(n: int): void;
    positions in the stream (the memos, the bracket cells, the slash stretch) are dropped. */
 // @method
 export declare function relexWin(o: int): [idx, idx];
+/* THE KEPT LISTS of a total parse (relexKept): token lists the parse left, oldest first, each with the
+   log it was lexed in and only its tokens from an offset on; entry -1 is the live list, whole. How many
+   there are, how many tokens they hold together, entry e's offset, its log's length and its log's entry k. */
+// @method @reads
+export declare function kpCount(): int;
+// @method @reads
+export declare function kpSum(): int;
+// @method @reads
+export declare function kpOff(e: int): int;
+// @method @reads
+export declare function kpLen(e: int): int;
+// @method @reads
+export declare function kpAt(e: int, k: int): int;
+/* The live list's tokens from index i, which begin at or past offset o, kept as the newest entry with
+   the live list's log. */
+// @method
+export declare function kpKeep(o: int, i: idx): void;
+/* The live list is its first c tokens and then entry e's, which goes from the kept ones. */
+// @method
+export declare function kpTake(e: int, c: idx): void;
+/* The live list lexed whole in the log's forms; the count of leading tokens it shares with the one before. */
+// @method
+export declare function kpLex(): idx;
+/* The live list's tokens from index i that are the newest entry's, counted: i more. */
+// @method @reads
+export declare function kpSame(i: idx): idx;
+/* The log is the live list's. */
+// @method
+export declare function kpNow(): void;
+/* The oldest entry dropped. */
+// @method
+export declare function kpCut(): void;
+/* `verify`: the live list is what the text lexes to in the log's forms, or the run stops there. */
+// @method
+export declare function kpCheck(): void;
 /* The position moved back (cursor.algo.ts). */
 // @method
 declare function back(sp: idx): void;
@@ -105,6 +140,53 @@ export function relexAt(o: int): bool {
   maxLook = mapIdx(maxLook, b, p, s, n0);
   peekEnd = mapIdx(peekEnd, c, p, s, n0);
   return true;
+}
+
+/* The total parse's re-lex: the live list replaced by the log's; the count of leading tokens that stay.
+   A text with an error fails in many attempts, and each undoes its demands and the next makes them
+   again: the parse goes back and forth between few lists (`({} / ` 16 deep: 40,539 re-lexes, 46 lists).
+   So the lists it leaves are kept and taken again.
+   NO RESULT DEPENDS ON WHAT IS KEPT: a list is a function of the text and the log, and before an
+   offset below which two logs are the same it is the same list (the property relexAt checks), so the
+   tokens kept from there on and the live ones before it are the list the lexer would make (`verify`
+   lexes it and compares). What is dropped costs a lex. Kept: at most 64 lists, together at most twice
+   the live list's tokens and 65,536. */
+// @rare @method
+export function relexKept(): idx {
+  let d: int = kpDiff(-1);
+  if (d === 2147483647) return toks.length;
+  let i: idx = lgBefore(d);
+  let e: int = kpCount() - 1;
+  while (e >= 0 && (kpOff(e) > d || kpDiff(e) !== 2147483647)) e = e - 1;
+  kpKeep(d, i);
+  let q: idx = i;
+  if (e < 0) {
+    q = kpLex();
+  } else {
+    kpTake(e, lgBefore(kpOff(e)));
+    q = kpSame(i);
+    if ($.verify) kpCheck();
+  }
+  kpNow();
+  while (kpCount() > 64 || kpSum() > toks.length + toks.length + 65536) kpCut();
+  return q;
+}
+
+/* An offset below which the log and entry e's demand the same: the least one demanded in either from
+   the first entry on that differs; past any offset where the two logs are equal. */
+// @rare @method @reads
+export function kpDiff(e: int): int {
+  let n: int = lgLen();
+  let m: int = kpLen(e);
+  let k: int = 0;
+  while (k < n && k < m && lgAt(k) === kpAt(e, k)) k = k + 1;
+  let r: int = 2147483647;
+  while (k < n || k < m) {
+    if (k < n && lgAt(k) >> 1 < r) r = lgAt(k) >> 1;
+    if (k < m && kpAt(e, k) >> 1 < r) r = kpAt(e, k) >> 1;
+    k = k + 1;
+  }
+  return r;
 }
 
 /* The count of tokens that begin before offset o. */

@@ -547,6 +547,26 @@ const TOTAL_GROWTH = 1.5;
   }
   summary.push(`nestedentry ts total parsing: ${Object.keys(NESTED).length} shapes, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
 }
+// ── Total parsing's re-lexes (trail.algo.ts relexKept) ──
+// A demand re-lexes the text, and the attempts of a text with an error undo their demands and make them again: the
+// token lists they go between are few and kept. Where they are not found again every answer is the same and only the
+// time grows (`{} / (` 8 deep lexed the text 235 times), so no parity gate sees it: the whole lexes are counted.
+const TOTAL_LEXES = 4;   // per level of nesting
+{
+  const file = join(dir, 'total-lexes.ts');
+  const lex = 'toks = lexAll(_src, true)[0];';
+  const src = emitParser((await import('../typescript.ts')).default, tsTarget, { recovery: true });
+  if (src.split(lex).length !== 2) throw new Error('portable-work: the total parse\'s re-lex is not where the lex count expects it');
+  writeFileSync(file, `export const lexes = { n: 0 };\n${src.replace(lex, `lexes.n++; ${lex}`)}`);
+  const m = await import(file);
+  const RELEXED: Record<string, string> = { 'a division after `{}`': '({} / ', 'a division before a bracket': '{} / (' };
+  for (const [n, unit] of Object.entries(RELEXED)) for (const d of [1, DEEP]) {
+    m.lexes.n = 0;
+    const t = m.parseTotal(`x = ${unit.repeat(d)};\nlet a = 1;\n`, m.cstBuilder);
+    check(`typescript ts: ${n}, unfinished ${d} deep — total parsing lexes the text again at most ${TOTAL_LEXES} times per level`, t.errors.length > 0 && m.lexes.n <= TOTAL_LEXES * d, `${m.lexes.n} lexes, ${t.errors.length} errors`);
+  }
+  summary.push(`typescript ts total parsing: ${Object.keys(RELEXED).length} shapes of unfinished slashes, whole lexes counted to depth ${DEEP}`);
+}
 // ── Total parsing past the nesting limit (recovery-family.ts riSkip) ──
 // The skip of a DEEP region ran a strict probe from every token that can begin a top-level element, and each probe
 // descended to the limit again: work per token = one descent (145 tokens for parens, ~3,000 for an operator ladder),
