@@ -24,7 +24,7 @@ import {
 } from '../grammar/token-pattern.ts';
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
-import { type ContextualPattern, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
+import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
   name?: string;
@@ -409,6 +409,8 @@ function notAfterValueWithOptionalWhitespace(valueCharClass: string, maxWhitespa
  *     would BROADEN this regex; the curated tail stays literal on purpose.
  */
 interface JsxDisambigDelims {
+  /** The word(s) between a type parameter and its constraint (`extends`). */
+  constraintKeywords: string[];
   topTypeParam: string;    // "is a type-param list" body: top-level comma OR constraint keyword
   arrowEndConfirm: string; // DEPTH-INDEPENDENT "…> ( arrow-params" end-confirm (no `\g<>`)
 }
@@ -479,7 +481,7 @@ function jsxDisambigDelims(grammar: Grammar, identRegex: string, separator: stri
   // mis-rejected (a known false-negative, see the doc comment above).
   const closeGuard = closeTok ? `(?:(?!${escapeRegex(closeTok)})[^${escapeForCharClass(close)}])` : `[^${escapeForCharClass(close)}]`;
   const arrowEndConfirm = `${closeGuard}*(?:${escapeRegex(close)}${closeGuard}*)*?${escapeRegex(close)}\\s*${arrowParamShape}`;
-  return { topTypeParam, arrowEndConfirm };
+  return { topTypeParam, arrowEndConfirm, constraintKeywords };
 }
 
 /**
@@ -822,11 +824,9 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // a literal's or token's scope: its `contextualScopes` entry within its rule, else its own declared scope, else `role`
   const itemScope = (text: string, rule: string, declared: string | undefined, role: string): string =>
     `${plan.contextual.find(e => ('token' in e ? e.token : e.literal) === text && e.within.includes(rule))?.scope ?? declared ?? role}.${langName}`;
-  const commentOpeners = grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
-    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
   const anyOf = (texts: string[]) => texts.map(escapeRegex).join('|');
   const word = (t: string) => /\w/.test(t[0]);
-  const afterName = `(?=\\s|${[...plan.afterName, ...commentOpeners].map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|$)`;
+  const afterName = `(?=\\s|${[...plan.afterName, ...commentOpeners(grammar)].map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|$)`;
   const literalScope = (t: string): string => {
     const lit = plan.literals.find(l => l.text === t);
     const declared = getScope(grammar.scopeOverrides, t);
@@ -844,7 +844,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     attrPatterns.push({
       begin: `${word(lit) ? '\\s*' : ''}(${word(lit) ? boundedKeyword(lit) : escapeRegex(lit)})(?=\\s*(?:${starts}${word(lit) ? '' : '|$'}))`,
       beginCaptures: { '1': { name: literalScope(lit) } },
-      end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners.map(escapeRegex)].join('|')})\\S)`].join('|'),
+      end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners(grammar).map(escapeRegex)].join('|')})\\S)`].join('|'),
       patterns: [...commentIncludes, ...element ? elementIncludes : [], ...code ? [{ include: '$self' }] : []],
     });
   }
@@ -5225,11 +5225,35 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         // TextMate-2.0/Onigmo clean. The children carry the two metas (meta.type.parameters /
         // meta.parameters.arrow); the wrapper is unnamed. Same trigger position (and -7 rank)
         // as the old top-level #arrow-type-parameters, so all angle-bracket precedence holds.
+        //
+        // A `<` that ends its line (how a formatter breaks a long list) tells nothing by itself; the first line of
+        // content decides: a type parameter there (its name, then a comma, a constraint, or a default whose line ends with a
+        // comma) opens the list, anything else ends both regions
+        // before that line, which is then drawn as if they had never opened.
+        const typeParamWords = [...allTypeParamKws].filter(k => /^\w/.test(k) && !angleDisambig.constraintKeywords.includes(k));
+        const separator = escapeRegex(angleBracket.separator);
+        const lineTypeParam = `${typeParamWords.length ? `(?:(?:${typeParamWords.map(boundedKeyword).join('|')})\\s+)*` : ''}${identPattern}\\s*(?:${[
+          separator,
+          ...angleDisambig.constraintKeywords.map(k => `${boundedKeyword(k)}(?!\\s*[=>/])`),
+          `=[^=>].*${separator}\\s*$`,
+        ].join('|')})`;
+        const stop = facts.allLiterals.has(';') ? '|(?=;)' : '';   // an unfinished list
+        repository['arrow-type-parameters-lines'] = {
+          begin: '(<)(?=\\s*$)',
+          beginCaptures: { '1': { name: `punctuation.definition.typeparameters.begin.${langName}` } },
+          end: `(>)|^(?!\\s*(?:$|${lineTypeParam}${commentOpeners(grammar).map(t => `|${escapeRegex(t)}`).join('')}))${stop}`,
+          endCaptures: { '1': { name: `punctuation.definition.typeparameters.end.${langName}` } },
+          patterns: [
+            ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+            { begin: `^(?=\\s*${lineTypeParam})`, end: `(?=>)${stop}`, contentName: `meta.type.parameters.${langName}`, patterns: tpInner },
+          ],
+        };
         repository['generic-arrow-function'] = {
-          begin: `${arrowPos}(?=<${topComma}${arrowEndConfirm})`,
-          end: '(?<=\\))',
+          begin: `${arrowPos}(?=<(?:${topComma}${arrowEndConfirm}|\\s*$))`,
+          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\()${stop}`,
           patterns: [
             { include: '#arrow-type-parameters' },
+            { include: '#arrow-type-parameters-lines' },
             { include: '#arrow-function-params-generic' },
           ],
         };

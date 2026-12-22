@@ -338,6 +338,12 @@ export function commentRepoKeys(grammar: Grammar): string[] {
  * lookahead to "see through" a block comment (a LINE comment can't precede
  * same-line code — it eats to EOL — so only block comments are collected here).
  */
+/** What each comment token begins with. */
+export function commentOpeners(grammar: Grammar): string[] {
+  return grammar.tokens.filter(t => t.flags.includes('skip') && tokenRole(t).scope.startsWith('comment'))
+    .map(t => tokenPatternBlockDelimiters(t)?.[0] ?? tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x);
+}
+
 export function blockCommentMatchers(grammar: Grammar): string[] {
   const pats: string[] = [];
   for (const tok of grammar.tokens) {
