@@ -46,3 +46,18 @@ The check that the back ends tell the same story is the agreement record
 (`node test/monarch-dialect.ts --agreement`, test/textmate-monarch-agreement.json): TextMate's and
 Monarch's tokens over the same real code, every disagreement counted by class, each class with who
 is wrong by the grammar.
+
+## Finding the rule of a scope in a `*.tmLanguage.json`
+
+The engine searches every rule of a list again at each token, so match rules that stand together in
+every list that has them are one rule in the generated file: `(first)|(second)|…`, each in its own
+capture (src/editor/join-match-rules.ts). To find which part gives a scope:
+
+1. Search the file for the scope. It is the `name` of a rule, or of an entry `"n"` of `captures`.
+2. For a capture, the part is the one that starts at the n-th `(` of the pattern that is not written
+   `(?` or `\(`.
+
+A joined rule that several lists include has a key that names its ends:
+`#hexnumber-to-number` holds the rules from `hexnumber` to `number`, in the order in which they are
+tried. `generateTmRules(grammar)` (src/editor/gen-textmate.ts) gives the same grammar with every rule
+by itself under its own key; `test/textmate-completeness.ts` checks that both hold the same rules.

@@ -20,7 +20,7 @@
 //
 // Run with: node test/textmate-lookahead-words.ts
 import { token, rule, defineGrammar, alt, many, opt, not, seq, plus, star, oneOf, range } from '../src/api.ts';
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmRules } from '../src/editor/gen-textmate.ts';
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean) => { if (cond) ok++; else { fail++; console.log('  ✗', label); } };
@@ -59,7 +59,7 @@ const g = defineGrammar({
   },
   rules: { Ty, Member, Expr, Decl, Stmt, Program }, entry: Program,
 });
-const repo = generateTmLanguage(g).repository as Record<string, { match?: string }>;
+const repo = generateTmRules(g).repository as Record<string, { match?: string }>;
 // The flat keyword match of a word, and whether it abstains before a member accessor.
 const entryOf = (word: string) => Object.entries(repo).find(([, v]) => typeof v.match === 'string' && new RegExp(`\\\\b\\((?:[a-z|]*\\|)?${word}(?:\\|[a-z|]*)?\\)\\\\b`).test(v.match));
 const abstainsBeforeAccessor = (word: string) => !!entryOf(word)?.[1].match?.includes('(?!\\s*(?:\\.');

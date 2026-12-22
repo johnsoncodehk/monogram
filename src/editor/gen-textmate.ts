@@ -24,6 +24,7 @@ import {
 } from '../grammar/token-pattern.ts';
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
+import { joinMatchRules } from './join-match-rules.ts';
 import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -2925,8 +2926,7 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
       }
       for (const v of Object.values(o)) walk(v);
     };
-    walk(out.patterns);
-    for (const v of Object.values(repo)) walk(v);
+    walk(out);
     const entries = new Map(Object.entries(repo).map(([k, v]) => [JSON.stringify(v), k]));
     let best: { lines: number; bytes: number; apply: () => void } | undefined;
     const consider = (dl: number, db: number, apply: () => void) => {
@@ -3040,7 +3040,21 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
   return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
 }
 
-export function generateTmLanguage(of: Grammar): TmGrammar {
+// The TextMate grammar: `generateTmRules`, with the match rules that stand together in its lists joined into one: every run
+// of a list where the grammar then is no larger, else the rules that stand together in every list.
+export function generateTmLanguage(grammar: Grammar): TmGrammar {
+  const rules = generateTmRules(grammar), exported = new Set(Object.keys(highlightedGrammar(grammar).canonicalRepoNames ?? {}));
+  const joined = (whole: boolean) => shareRepeatedRules(joinMatchRules(rules, exported, whole)), bytes = (tm: TmGrammar) => JSON.stringify(tm).length;
+  const whole = joined(true);
+  return bytes(whole) <= bytes(rules) ? whole : joined(false);
+}
+
+// The TextMate grammar with every rule by itself, under its own key: what a check of the rules reads.
+export function generateTmRules(grammar: Grammar): TmGrammar {
+  return shareRepeatedRules(finishedRules(grammar));
+}
+
+function finishedRules(of: Grammar): TmGrammar {
   const grammar = highlightedGrammar(of);
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
@@ -3056,7 +3070,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
     const topComment = topCommentEntry(grammar);
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => e !== topComment && !e.within.every(r => lowered.has(r)))
       .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules and on a comment of the entry rule')));
-    return shareRepeatedRules(generateMarkupTm(grammar, grammarName, scopeName));
+    return generateMarkupTm(grammar, grammarName, scopeName);
   }
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
@@ -7038,7 +7052,7 @@ export function generateTmLanguage(of: Grammar): TmGrammar {
   tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
     entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
-  return shareRepeatedRules(tm);
+  return tm;
 }
 
 // The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,
