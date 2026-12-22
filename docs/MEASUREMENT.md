@@ -241,26 +241,35 @@ Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across pa
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
 builder / allocator per parse.
 
-### Like for like: the typed AST against oxc's AST (2026-12-22, master `0c1b550a`)
+### Like for like: the typed AST against oxc's AST (2026-12-22, `land/oxcast-text`)
 
 `emitParser(grammar, rustTarget, { shape })` with the tsc shape's synthesized subset
 ([`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) builds a typed
-AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 50996137170, on the part of each
+AST, as oxc does. Instructions per parse, `measure-profile` full scope, run 51007361309, on the part of each
 input the shape covers (every outermost statement and declaration whose value it builds, whole:
 `shape-inputs.ts`); both parsers accept each input with no error:
 
-| covered input (share of the file) | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | CST ÷ oxc |
-|:--|--:|--:|--:|--:|--:|--:|
-| `checker.ts` (79.8%), reuse | 91,252,689 | 120,873,294 | 100,976,899 | 1.325 | **1.197** | 0.904 |
-| `checker.ts`, fresh | 91,564,475 | 124,933,348 | 100,924,715 | 1.364 | **1.238** | 0.907 |
-| `parser.ts` (63.9%), reuse | 13,044,245 | 16,983,354 | 14,567,572 | 1.302 | **1.166** | 0.895 |
-| `parser.ts`, fresh | 13,466,525 | 18,359,661 | 14,570,813 | 1.363 | **1.260** | 0.924 |
-| `gen-textmate.ts` (26.4%), reuse | 8,042,869 | 11,882,548 | 8,578,876 | 1.477 | **1.385** | 0.937 |
-| `gen-textmate.ts`, fresh | 8,364,015 | 13,011,923 | 8,582,138 | 1.556 | **1.516** | 0.975 |
-| `typescript.ts` (83.5%), reuse | 2,083,330 | 3,082,078 | 2,956,988 | 1.479 | **1.042** | 0.705 |
-| `typescript.ts`, fresh | 2,328,507 | 3,353,104 | 2,959,244 | 1.440 | **1.133** | 0.787 |
+| covered input (share of the file) | CST build | typed build | oxc | typed ÷ CST | typed ÷ oxc | before this landing | CST ÷ oxc |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| `checker.ts` (79.8%), reuse | 91,252,689 | 109,620,327 | 100,976,899 | 1.201 | **1.086** | 1.197 | 0.904 |
+| `checker.ts`, fresh | 91,564,475 | 113,693,898 | 100,924,715 | 1.242 | **1.127** | 1.238 | 0.907 |
+| `parser.ts` (63.9%), reuse | 13,044,245 | 15,691,913 | 14,567,572 | 1.203 | **1.077** | 1.166 | 0.895 |
+| `parser.ts`, fresh | 13,466,525 | 17,031,095 | 14,570,813 | 1.265 | **1.169** | 1.260 | 0.924 |
+| `gen-textmate.ts` (26.4%), reuse | 8,042,869 | 10,555,698 | 8,578,876 | 1.312 | **1.230** | 1.385 | 0.938 |
+| `gen-textmate.ts`, fresh | 8,364,015 | 11,697,432 | 8,582,138 | 1.399 | **1.363** | 1.516 | 0.975 |
+| `typescript.ts` (83.5%), reuse | 2,083,330 | 3,024,501 | 2,956,988 | 1.452 | **1.023** | 1.042 | 0.705 |
+| `typescript.ts`, fresh | 2,328,507 | 3,302,046 | 2,959,244 | 1.418 | **1.116** | 1.133 | 0.787 |
 
-So the parser that is ahead of oxc when it builds a CST is 4% to 39% behind it when it builds a typed AST.
+So the parser that is ahead of oxc when it builds a CST is 2% to 23% behind it when it builds a typed AST (kept buffers;
+12% to 36% with new ones). The landing took 1.9% to 11.2% off the typed build. On `checker.ts`, reuse, step by step
+(runs 51001255836, 51001255544, 51003048736, 51007361309):
+
+- a `match` on an operator's or keyword's text was a list of string comparisons, and is a decision tree on its bytes; a value chosen
+  among constants is recognised by its constant: −4.7%;
+- a number, string or escape flag that needs no cooking keeps its source text: −1.9% (gen-textmate.ts −4.3%), and the allocator
+  calls of a parse with kept buffers fall from 4,751 to 22;
+- a union's kinds are numbered next to each other, so a node becomes its union's variant by one subtraction: −0.7%;
+- a node's arena grows out of line, so building a node needs no stack frame: about −2%.
 
 What the two trees hold, on the covered part of `checker.ts` (2.52 MB, 305,641 tokens): monogram
 265,427 nodes (23.2 bytes each on average) and 66,062 list words, 6.7 MB; oxc 242,147 nodes in 11.7 MB of arena. They

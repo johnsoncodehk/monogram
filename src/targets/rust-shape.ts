@@ -34,6 +34,8 @@ const J = JSON.stringify;
 const rsStr = (s: string): string => J(s).replace(/\\u([0-9a-fA-F]{4})/g, '\\u{$1}');
 
 const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'LexError', 'Doc', 'CstBuilder', 'SlimBuilder']);
+/** The bytes of a string as a Rust byte string literal (UTF-8). */
+const rsBytes = (s: string): string => `b"${[...new TextEncoder().encode(s)].map((c) => (c === 0x22 || c === 0x5c ? `\\${String.fromCharCode(c)}` : c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`)).join('')}"`;
 /** A type name in Rust (a kind, union, enum or record). */
 export const rsTy = (n: string): string => { const s = n.replace(/[^A-Za-z0-9_]/g, '_'); return RESERVED_TYPES.has(s) || /^[0-9]/.test(s) ? `${s}_` : rsIdent(s); };
 /** A field name in Rust. */
@@ -52,9 +54,10 @@ const RS_COOKS: Record<string, string> = {
             else { t.parse::<f64>().unwrap_or(f64::NAN) };
         w_num(x)
     }`,
-  tsNumericText: `fn cook_ts_numeric_text(&mut self, s: &str) -> W { let x = f64::from_bits(self.cook_number_value(s)); let t = js_num_str(x); self.w_own(t) }`,
+  tsNumericText: `fn cook_ts_numeric_text(&mut self, s: &str) -> W { if num_is_canonical(s.as_bytes()) { return self.w_text(s); } let x = f64::from_bits(self.cook_number_value(s)); let t = js_num_str(x); self.w_own(t) }`,
   tsNumericLiteralFlags: `fn cook_ts_numeric_literal_flags(&mut self, s: &str) -> W {
         let b = s.as_bytes();
+        if num_is_canonical(b) { return W_ABSENT; }
         let mut f = 0u32;
         let pre = |c: u8| b.len() > 1 && b[0] == b'0' && (b[1] | 0x20) == c;
         if pre(b'x') { f |= 64; } else if pre(b'b') { f |= 128; } else if pre(b'o') { f |= 256; }
@@ -83,7 +86,7 @@ const RS_COOKS: Record<string, string> = {
         let mut out = String::new(); let mut units: Vec<u16> = Vec::new();
         let b = body.as_bytes(); let mut i = 0;
         while i < b.len() {
-            if b[i] != b'\\\\' { flush_units(&mut out, &mut units); let c = body[i..].chars().next().unwrap(); out.push(c); i += c.len_utf8(); continue; }
+            if b[i] != b'\\\\' { flush_units(&mut out, &mut units); let e = body[i..].find('\\\\').map_or(body.len(), |j| i + j); out.push_str(&body[i..e]); i = e; continue; }
             i += 1;
             let c = body[i..].chars().next().unwrap();
             match c {
@@ -113,6 +116,7 @@ const RS_COOKS: Record<string, string> = {
         self.w_own(out)
     }`,
   hasExtendedUnicodeEscape: `fn cook_has_extended_unicode_escape(&mut self, s: &str) -> W {
+        if !s.contains('\\\\') { return W_FALSE; }
         let body = if s.starts_with('"') || s.starts_with('\\'') { &s[1..s.len() - 1] } else { let e = if s.ends_with("\${") { 2 } else { 1 }; &s[1..s.len() - e] };
         let b = body.as_bytes(); let mut i = 0;
         while i < b.len() {
@@ -136,6 +140,8 @@ fn flush_units(out: &mut String, units: &mut Vec<u16>) {
     for c in char::decode_utf16(units.iter().copied()) { out.push(c.unwrap_or('\\u{FFFD}')); }
     units.clear();
 }
+/// Whether a numeric literal is its own canonical text: a decimal integer below 10^15 without a leading zero.
+fn num_is_canonical(b: &[u8]) -> bool { b.len() <= 15 && (b[0] != b'0' || b.len() == 1) && b.iter().all(|c| c.is_ascii_digit()) }
 /// A number as JavaScript's Number.prototype.toString writes it (ECMA-262 Number::toString).
 fn js_num_str(x: f64) -> String {
     if x.is_nan() { return "NaN".into(); }
@@ -154,6 +160,17 @@ fn js_num_str(x: f64) -> String {
     if neg { format!("-{}", s) } else { s }
 }`;
 
+/** The types with their kinds numbered so that a union's kinds are consecutive where they can be (the
+ * largest union first, then its largest part), and a union's variants in that order: a value word
+ * then becomes its enum by one subtraction, not by a search over the kinds. */
+function contiguousUnions(t: ShapeTypes): ShapeTypes {
+  const sets = t.unions.map((u) => new Set(u.kinds)).sort((a, b) => b.size - a.size);
+  const inUnions = new Map(t.kinds.map((k) => [k, sets.map((x) => (!k.record && x.has(k.name) ? '0' : '1')).join('')]));
+  const kinds = [...t.kinds].sort((a, b) => (inUnions.get(a)! < inUnions.get(b)! ? -1 : inUnions.get(a)! > inUnions.get(b)! ? 1 : 0));
+  const at = new Map(kinds.map((k, i) => [k.name, i]));
+  return { ...t, kinds, unions: t.unions.map((u) => ({ ...u, kinds: [...u.kinds].sort((a, b) => at.get(a)! - at.get(b)!) })) };
+}
+
 /** Begin printing `plan` (built from `shape`) as a typed Rust parser: what it refuses, its types. */
 export function beginRsShape(plan: ShapePlan, shape: Shape, entry: string): RsShape {
   const refused: string[] = [];
@@ -167,7 +184,7 @@ export function beginRsShape(plan: ShapePlan, shape: Shape, entry: string): RsSh
   if (refused.length) throw new Error(`rustTarget: this shape-building parser is not printed yet (the typed target):\n  ${refused.join('\n  ')}`);
   const missing = new Set<string>();
   for (const [id] of plan.unsupported) missing.add(armName(id));
-  const types = shapeTypes(shape, missing);
+  const types = contiguousUnions(shapeTypes(shape, missing));
   const kindIdx = new Map<string, number>();
   types.kinds.forEach((k, i) => kindIdx.set(k.record ? k.key : k.name, i));
   const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set() };
@@ -186,6 +203,8 @@ export function setRsShape(st: RsShape | null): void { CUR = st; }
 const cur = (): RsShape => { if (!CUR) throw new Error('rust shape lowering outside a shape emission'); return CUR; };
 const kindOf = (name: string): KindDecl => cur().types.kinds[cur().kindIdx.get(name)!]!;
 const constW = (s: string): string => `(T_STRI | ${intern(cur(), s)})`;
+/** constW as an integer literal: a pattern of a `match`. */
+const strLit = (s: string): string => `0x${(0xFFFC_0000_0000_0000n + BigInt(intern(cur(), s))).toString(16).toUpperCase()}`;
 const f64Lit = (x: number): string => (Number.isInteger(x) ? `${x}.0` : String(x)).replace(/^-(.*)$/, '(-$1)');
 
 /** The ShapeLowering of the Rust target (see the header). */
@@ -198,7 +217,8 @@ export const rsShapeLowering: ShapeLowering = {
     const given = new Map(fields.map(([n, r]) => [n, r.c]));
     const mk = (k: string): string => `self.mk${cur().kindIdx.get(k)}(${[cx.coerce(start, 'u32'), cx.coerce(end, 'u32'), ...kindOf(k).fields.map((f) => given.get(f.name) ?? 'W_ABSENT')].join(', ')})`;
     if (kinds.length === 1) return cx.atom(mk(kinds[0]!), 'val_any', 'val_any');
-    return cx.atom(`{ let k: W = ${kind.c}; ${kinds.map((k) => `if k == ${constW(k)} { ${mk(k)} }`).join(' else ')} else { unreachable!() } }`, 'val_any', 'val_any');
+    // Several kinds (a `match` chose one of the constants): a match on the constant's word, which rustc joins with the choice.
+    return cx.atom(`match ${kind.c} { ${kinds.map((k) => `${strLit(k)} => ${mk(k)}`).join(', ')}, _ => unreachable!() }`, 'val_any', 'val_any');
   },
   mkRecord: (cx, fields) => {
     const key = recordKey(fields.map(([n]) => n));
@@ -214,13 +234,15 @@ export const rsShapeLowering: ShapeLowering = {
   vList: (cx, l) => cx.atom(`self.w_list(${l.c})`, 'val_any', 'val_any'),
   // Borrows the slab only: a spread pushes onto ls while it reads.
   vItems: (cx, e) => cx.atom(`w_items(&self.slab, ${e.c})`, 'vals_any', 'vals_any', { owned: false }),
-  vIs: (_cx, e, v) => (v === null ? { c: `${e.c} == W_NULL`, prec: 3 } : typeof v === 'string' ? { c: `self.w_is_str(${e.c}, ${J(v)})`, prec: 100 } : typeof v === 'number' ? { c: `${e.c} == w_num(${f64Lit(v)})`, prec: 3 } : { c: `${e.c} == ${v ? 'W_TRUE' : 'W_FALSE'}`, prec: 3 }),
+  vIs: (_cx, e, v) => (v === null ? { c: `${e.c} == W_NULL`, prec: 3 } : typeof v === 'string' ? { c: `self.w_is_str(${e.c}, ${constW(v)}, ${rsBytes(v)})`, prec: 100 } : typeof v === 'number' ? { c: `${e.c} == w_num(${f64Lit(v)})`, prec: 3 } : { c: `${e.c} == ${v ? 'W_TRUE' : 'W_FALSE'}`, prec: 3 }),
   vPresent: (_cx, e) => ({ c: `${e.c} != W_ABSENT`, prec: 3 }),
   vNeed: (cx, e) => cx.atom(`need!(${e.c})`, 'val_any', 'val_any'),
-  vMissing: (cx, where, why) => cx.atom(`(T_MISS | ${intern(cur(), `${why} arm ${where}`)})`, 'val_any', 'val_any'),
+  vMissing: (cx, where, why) => cx.atom(`(W_MISS | ${intern(cur(), `${why} arm ${where}`)})`, 'val_any', 'val_any'),
+  // Byte string patterns: rustc compiles them into one decision tree (the length, then the bytes that
+  // differ), where a `match` on a &str compares with one case after the other.
   switch: (_cx, on, cases, dflt) => [
-    `match self.w_case(${on.c}, &[${cases.map((c) => J(c.v)).join(', ')}]) {`,
-    ...cases.flatMap((c, i) => [`    ${i} => {`, ...c.body.map((l) => `        ${l}`), '    }']),
+    `match self.w_bytes(${on.c}) {`,
+    ...cases.flatMap((c) => [`    ${rsBytes(c.v)} => {`, ...c.body.map((l) => `        ${l}`), '    }']),
     '    _ => {', ...dflt.map((l) => `        ${l}`), '    }', '}',
   ],
 };
@@ -269,15 +291,17 @@ function typedDecls(st: RsShape): string {
     const name = rsTy(u.name);
     const vs = u.kinds.map((k) => ({ v: rsTy(k), ty: rsTy(k), i: st.kindIdx.get(k)! }));
     out.push(`/// One of ${u.kinds.join(' | ')}${u.missing ? ', or Missing (an arm the shape or this parser builds no value for)' : ''}.\n#[derive(Clone, Copy)]\npub enum ${name} { ${vs.map((x) => `${x.v}(Id<${x.ty}>)`).join(', ')}${u.missing ? ', Missing' : ''} }`);
-    out.push(`impl FromW for ${name} { fn from_w(_a: &Ast, w: W) -> Self { ${u.missing ? `if w & TAGM == T_MISS { return ${name}::Missing; } ` : ''}match (w >> 32) as u32 & 0xFFFF { ${vs.map((x) => `${x.i} => ${name}::${x.v}(Id(w as u32, PhantomData))`).join(', ')}, k => panic!("shape: not a ${name}: {}", sh_kind_name(k)) } } }`);
-    out.push(`impl ToW for ${name} { fn to_w(&self) -> W { match self { ${vs.map((x) => `${name}::${x.v}(id) => w_node(${x.i}, id.0 as usize)`).join(', ')}${u.missing ? `, ${name}::Missing => T_MISS` : ''} } } }`);
+    out.push(`impl FromW for ${name} { #[inline] fn from_w(_a: &Ast, w: W) -> Self { match (w >> 32) as u32 & 0xFFFF { ${vs.map((x) => `${x.i} => ${name}::${x.v}(Id(w as u32, PhantomData))`).join(', ')}, _ => ${u.missing ? `if w & TAGM == T_MISS { ${name}::Missing } else { not_a(${J(name)}, w) }` : `not_a(${J(name)}, w)`} } } }`);
+    out.push(`impl ToW for ${name} { fn to_w(&self) -> W { match self { ${vs.map((x) => `${name}::${x.v}(id) => w_node(${x.i}, id.0 as usize)`).join(', ')}${u.missing ? `, ${name}::Missing => W_MISS` : ''} } } }`);
     out.push(`impl Json for ${name} { fn json(&self, a: &Ast, out: &mut String) { match self { ${vs.map((x) => `${name}::${x.v}(id) => id.json(a, out)`).join(', ')}${u.missing ? `, ${name}::Missing => out.push_str("null")` : ''} } } }`);
   }
   for (const e of T.enums) {
     const name = rsTy(e.name);
     out.push(`/// A closed string: ${e.values.map((v) => J(v)).join(' | ')}.\n#[derive(Clone, Copy, PartialEq, Eq)]\npub enum ${name} { ${e.values.map((_, i) => `V${i}`).join(', ')} }`);
     out.push(`impl ${name} { pub fn as_str(&self) -> &'static str { match self { ${e.values.map((v, i) => `${name}::V${i} => ${J(v)}`).join(', ')} } } }`);
-    out.push(`impl FromW for ${name} { fn from_w(a: &Ast, w: W) -> Self { match a.w_str(w) { ${e.values.map((v, i) => `${J(v)} => ${name}::V${i}`).join(', ')}, s => panic!("shape: not a ${name}: {:?}", s) } } }`);
+    // A value the plan built from a constant is compared by the constant's index; one read from the source, by its text.
+    out.push(`impl FromW for ${name} { ${RS_INLINE} fn from_w(a: &Ast, w: W) -> Self { match w { ${e.values.map((v, i) => `${strLit(v)} => ${name}::V${i}`).join(', ')}, _ => ${name}::of_text(a.w_str(w)) } } }`);
+    out.push(`impl ${name} { #[inline(never)] fn of_text(s: &str) -> Self { match s { ${e.values.map((v, i) => `${J(v)} => ${name}::V${i}`).join(', ')}, s => panic!("shape: not a ${name}: {:?}", s) } } }`);
     out.push(`impl ToW for ${name} { fn to_w(&self) -> W { match self { ${e.values.map((v, i) => `${name}::V${i} => T_STRI | ${intern(st, v)}`).join(', ')} } } }`);
     out.push(`impl Json for ${name} { fn json(&self, _a: &Ast, out: &mut String) { json_str(self.as_str(), out) } }`);
   }
@@ -289,7 +313,8 @@ function typedDecls(st: RsShape): string {
     const conv = k.fields.map((f, j) => `${rsField(f.name)}: <${rsField_(f.type)}>::from_w(self, f${j})`);
     // A node built with a missing field is missing: checked only where some site may pass one (ShapePlan.mayMiss).
     const miss = st.plan.mayMiss.get(k.record ? k.key : k.name);
-    impls.push(`    #[inline(never)]\n    fn mk${i}(&mut self${k.record ? '' : ', start: u32, end: u32'}${ps.map((p) => `, ${p}`).join('')}) -> W {${k.fields.map((f, j) => (miss?.has(f.name) ? ` if f${j} & TAGM == T_MISS { return f${j}; }` : '')).join('')} let n = ${name} {${k.record ? '' : ' start, end,'} ${conv.join(', ')} }; self.a${i}.push(n); w_node(${i}, self.a${i}.len() - 1) }`);
+    const own = k.record ? [] : ['start', 'end'];
+    impls.push(`    mk!(self mk${i} mk${i}_grow a${i} ${i} (${[...own.map((p) => `${p}: u32`), ...ps].join(', ')}) [${k.fields.flatMap((f, j) => (miss?.has(f.name) ? [`f${j}`] : [])).join(' ')}] ${name} {${[...own, ...conv].map((x) => ` ${x}`).join(',')} });`);
     const body: string[] = [];
     if (k.record) body.push(`out.push_str(${rsStr('{"record":{')}); let mut first = true;`);
     else body.push(`out.push_str(${rsStr(`{${J(K.kind)}:${J(k.name)},${J(K.start)}:`)}); json_u32(n.start, out); out.push_str(${rsStr(`,${J(K.end)}:`)}); json_u32(n.end, out); let first = false;`);
@@ -333,16 +358,25 @@ const T_STRI: u64 = 0xFFFC_0000_0000_0000;
 const T_BOOL: u64 = 0xFFFD_0000_0000_0000;
 const W_ABSENT: W = 0xFFFE_0000_0000_0000;
 const T_MISS: u64 = 0xFFFF_0000_0000_0000;
+/// A missing value: its reason's constant in the low half, and no node's kind where a node has its kind.
+const W_MISS: u64 = T_MISS | 0xFFFF << 32;
 const W_FALSE: W = T_BOOL; const W_TRUE: W = T_BOOL | 1; const W_NULL: W = T_BOOL | 2;
 ${RS_INLINE} fn w_num(x: f64) -> W { if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() } }
 ${RS_INLINE} fn w_node(k: u32, id: usize) -> W { T_NODE | (k as u64) << 32 | id as u64 }
 /// A missing value propagates: the plan reading it returns it (its arm's value is missing too).
 macro_rules! need { ($e:expr) => {{ let x: W = $e; if x & TAGM == T_MISS { return x; } x }} }
+/// A kind's constructor. Missing if a field that may be (in []) is. A full arena is grown in a cold function
+/// that starts over: with no call that returns here, the common path keeps no register over one and has no frame.
+macro_rules! mk { ($self:ident $mk:ident $grow:ident $a:ident $k:literal ($($p:ident: $t:ty),*) [$($m:ident)*] $n:expr) => {
+    #[inline(never)] fn $mk(&mut $self, $($p: $t),*) -> W { $(if $m & TAGM == T_MISS { return $m; })* let i = $self.$a.len(); if i == $self.$a.capacity() { return $self.$grow($($p),*); } $self.$a.push($n); w_node($k, i) }
+    #[cold] #[inline(never)] fn $grow(&mut $self, $($p: $t),*) -> W { $self.$a.reserve(1); $self.$mk($($p),*) }
+} }
 /// The constant strings: arm names, kinds' and closed enums' values, the plans' constants, messages.
 static SH_CONST: &[&str] = &[${st.consts.map((s) => rsStr(s)).join(', ')}];
 const SH_NCONST: usize = ${st.consts.length};
 const SH_ARM_NAME: [u32; ${armNames.length}] = [${armNames.join(', ')}];
 fn sh_kind_name(k: u32) -> &'static str { [${T.kinds.map((k) => rsStr(k.name)).join(', ')}].get(k as usize).copied().unwrap_or("?") }
+#[cold] #[inline(never)] fn not_a(union: &str, w: W) -> ! { panic!("shape: not a {}: {}", union, sh_kind_name((w >> 32) as u32 & 0xFFFF)) }
 /// Set true by hand to trace every construct's slots (a debugging aid; false in every build).
 const SH_DEBUG: bool = false;
 const SH_SYN0: [W; ${nsyn}] = [${synDefault.join(', ')}];
@@ -486,8 +520,12 @@ impl<'s> Ast<'s> {
         let o = s.as_ptr() as usize - self.src.as_ptr() as usize;
         if o <= self.src.len() && s.len() < 0x1_0000 && o < 0x1_0000_0000 { T_SPAN | (o as u64) << 16 | s.len() as u64 } else { self.w_own(s.to_string()) }
     }
-    fn w_is_str(&self, w: W, s: &str) -> bool { (w & TAGM == T_SPAN || w & TAGM == T_STRI) && self.w_str(w) == s }
-    fn w_case(&self, w: W, cases: &[&str]) -> usize { let s = self.w_str(w); cases.iter().position(|c| *c == s).unwrap_or(usize::MAX) }
+    /// The bytes of the string word w (what the plans' switches match on); of a word that is no string, a text no case has.
+    ${RS_INLINE} fn w_bytes(&self, w: W) -> &[u8] {
+        if w & TAGM == T_SPAN { let o = (w >> 16) as u32 as usize; &self.src.as_bytes()[o..o + (w & 0xFFFF) as usize] } else { self.w_str(w).as_bytes() }
+    }
+    /// Whether w is the string s, whose constant's word is c.
+    ${RS_INLINE} fn w_is_str(&self, w: W, c: W, s: &[u8]) -> bool { w == c || (w & TAGM == T_SPAN || w & TAGM == T_STRI) && self.w_bytes(w) == s }
     /// The list of the items on ls from start: moved into the slab, ls cut back to start.
     fn w_list(&mut self, start: usize) -> W {
         let s = self.slab.len();
@@ -545,7 +583,7 @@ ${nsyn ? `        self.ys = SH_SYN0;
         match id { ${synArms.map((x) => `${x.id} => { ${synCalls(x.id)}}`).join(' ')} _ => {} }
 ` : ''}        match id {
 ${plan.arms.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
-            _ => T_MISS | ${tplMiss},
+            _ => W_MISS | ${tplMiss},
         }
     }
     /// construct of the arm A an accept site names: the matches fold to the arm's own calls.
@@ -555,7 +593,7 @@ ${nsyn ? `        self.ys = SH_SYN0;
         match A { ${synArms.map((x) => `${x.id} => { ${synCalls(x.id)}}`).join(' ')} _ => {} }
 ` : ''}        match A {
 ${plan.arms.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, end),`).join('\n')}
-            _ => T_MISS | ${tplMiss},
+            _ => W_MISS | ${tplMiss},
         }
     }
 ${fns.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}

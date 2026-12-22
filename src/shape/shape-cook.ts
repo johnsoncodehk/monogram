@@ -121,11 +121,12 @@ export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined>
     tsTemplateText: (raw) => scanTemplate(raw).tsText,
     tsTemplateRawText: templateBody,
     tsTemplateFlags: (raw) => scanTemplate(raw).flags || undefined,
-    tsNumericText: (raw) => String(numberValue(raw)),
+    // A decimal integer below 10^15 without a leading zero is its own canonical text.
+    tsNumericText: (raw) => (/^(?:0|[1-9][0-9]{0,14})$/.test(raw) ? raw : String(numberValue(raw))),
     tsNumericLiteralFlags,
     tsBigIntText: (raw) => raw.replace(/_/g, ''),
     // A VALID `\u{…}` escape (tsc's TokenFlags.ExtendedUnicodeEscape) in a string or a template part.
-    hasExtendedUnicodeEscape: (raw) => (scanEscapes(raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : templateBody(raw)).flags & 8) !== 0,
+    hasExtendedUnicodeEscape: (raw) => raw.includes('\\') && (scanEscapes(raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : templateBody(raw)).flags & 8) !== 0,
     identifierName: unescapeCodePoints,
     stringValue,
     numberValue,

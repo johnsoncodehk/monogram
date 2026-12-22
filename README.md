@@ -310,10 +310,10 @@ cannot express: [docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md).
   ([docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc)).
 - Those figures compare two products: monogram builds a CST there, oxc a typed AST. Like for like,
   with monogram building a typed AST too (a parser generated from a `defineShape` shape), **monogram is
-  behind oxc**: it executes 20% more instructions on the 80% of `checker.ts` the shape covers, 17% more on
-  the 64% of `parser.ts`, 39% more on the 26% of `gen-textmate.ts` and 4% more on the 84% of
-  `typescript.ts` (kept buffers, `0c1b550a`; time not measured;
-  [docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-master-0c1b550a)).
+  behind oxc**: it executes 9% more instructions on the 80% of `checker.ts` the shape covers, 8% more on
+  the 64% of `parser.ts`, 23% more on the 26% of `gen-textmate.ts` and 2% more on the 84% of
+  `typescript.ts` (kept buffers; time not measured;
+  [docs/MEASUREMENT.md](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landoxcast-text)).
   Its CST build executes 6% to 30% fewer than oxc on the same texts.
 - On monogram `bf18adc` (AMD EPYC 9V74), a parse with a kept builder takes 19% to 36% less time
   than oxc's on the eight timed inputs (22% less on the TypeScript compiler's `checker.ts`), and
