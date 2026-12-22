@@ -11,9 +11,9 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 7 | 4 | 0 | 14 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 517 | 224 | 0 | 293 | 0 | 277 |
-| star | 150 | 148 | 0 | 2 | 0 | 49 |
-| opt | 315 | 281 | 0 | 34 | 0 | 137 |
+| inline choice | 521 | 228 | 0 | 293 | 0 | 281 |
+| star | 160 | 158 | 0 | 2 | 0 | 61 |
+| opt | 319 | 285 | 0 | 34 | 0 | 137 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
@@ -938,7 +938,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl / declare: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident sameLin…`: by attempt; takes a mark: branch 0: it can fail after `Ident`
 - Decl / declare: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Decl / declare2: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / declared: `alt(Decl \| &(alt('var' \| 'let' \| 'const' \| opt(… …) 'us…`: by attempt
+- Decl / declared: `alt(!{'global'} Decl \| &(alt('var' \| 'let' \| 'const' \| …`: by attempt
 - Decl / prefixed: `alt(alt(('abstract'\|'public'\|'private'\|'protected'\|'rea…`: one token; takes a mark: branch 0: it can fail after `alt(('abstract'\|'public'\|'private'\|'pro…`
 - Decl / prefixed: `alt(('abstract'\|'public'\|'private'\|'protected'\|'readonl…`: one token; takes a mark: branch 0: it can fail after `('abstract'\|'public'\|'private'\|'protect…`
 - Decl / prefixed: `alt(('static') &{'*'\|'['\|BigInt\|BinaryNumber\|…6})`: one token; takes a mark: branch 0: it can fail after `('static')`
@@ -1282,8 +1282,19 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXTagName
 
-- one token, no mark: 1 star
-- JSXTagName: `alt('.' Ident \| ':' Ident \| sameLine '-' Ident)`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `':'`; branch 2: it can fail after `'-'`
+- one token, no mark: 2 opt
+- JSXTagName: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
 
 ### JSXAttrValue
 
@@ -1294,9 +1305,14 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - JSXAttr (2 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
-- one token, no mark: 1 star
-- JSXAttr / ident: `alt(':' Ident \| sameLine '-' Ident)`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `'-'`
-- JSXAttr / ident: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
+- one token, no mark: 2 opt
+- JSXAttr / attribute: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
 
 ### JSXContainer
 
@@ -1311,14 +1327,14 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 ### JSXElement
 
 - JSXElement (3 alternatives):
-  - `<`: two tokens: committed to lt (#0) and lt2 (#1) (one prefix), or to lt3 (#2), whichever the second token admits
+  - `<`: two tokens: committed to selfClosing (#0) and element (#1) (one prefix), or to fragment (#2), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
-  - two tokens (SECOND): lt (#0) only before Ident; lt2 (#1) only before Ident; lt3 (#2) only before '>'
+  - two tokens (SECOND): selfClosing (#0) only before Ident; element (#1) only before Ident; fragment (#2) only before '>'
 - one token, no mark: 4 star
-- JSXElement / lt: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
-- JSXElement / lt: `sep(Type, ',')`: by attempt
-- JSXElement / lt2: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
-- JSXElement / lt2: `sep(Type, ',')`: by attempt
+- JSXElement / selfClosing: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
+- JSXElement / selfClosing: `sep(Type, ',')`: by attempt
+- JSXElement / element: `opt('<' sep(Type, ',') '>')`: one token; takes a mark: it can fail after `'<'`
+- JSXElement / element: `sep(Type, ',')`: by attempt
 
 ### Program
 

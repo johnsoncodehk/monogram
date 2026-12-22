@@ -11,9 +11,9 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 20 | 5 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 112 | 49 | 0 | 63 | 0 | 59 |
-| star | 75 | 74 | 0 | 1 | 0 | 44 |
-| opt | 87 | 56 | 0 | 31 | 0 | 51 |
+| inline choice | 116 | 53 | 0 | 63 | 0 | 63 |
+| star | 85 | 84 | 0 | 1 | 0 | 56 |
+| opt | 91 | 60 | 0 | 31 | 0 | 51 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
 
 | finding | count |
@@ -609,8 +609,19 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXTagName
 
-- one token, no mark: 1 star
-- JSXTagName: `alt('.' Ident \| ':' Ident \| sameLine '-' Ident)`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `':'`; branch 2: it can fail after `'-'`
+- one token, no mark: 2 opt
+- JSXTagName: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
+- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
 
 ### JSXAttrValue
 
@@ -621,9 +632,14 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - JSXAttr (2 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
-- one token, no mark: 1 star
-- JSXAttr / ident: `alt(':' Ident \| sameLine '-' Ident)`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `'-'`
-- JSXAttr / ident: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
+- one token, no mark: 2 opt
+- JSXAttr / attribute: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
 
 ### JSXContainer
 
@@ -638,9 +654,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 ### JSXElement
 
 - JSXElement (3 alternatives):
-  - `<`: two tokens: committed to lt (#0) and lt2 (#1) (one prefix), or to lt3 (#2), whichever the second token admits
+  - `<`: two tokens: committed to selfClosing (#0) and element (#1) (one prefix), or to fragment (#2), whichever the second token admits
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 12 more: no candidate, the list fails
-  - two tokens (SECOND): lt (#0) only before Ident; lt2 (#1) only before Ident; lt3 (#2) only before '>'
+  - two tokens (SECOND): selfClosing (#0) only before Ident; element (#1) only before Ident; fragment (#2) only before '>'
 - one token, no mark: 4 star
 
 ### Program

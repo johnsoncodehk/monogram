@@ -29,7 +29,7 @@
 // rules include them only when the base has a `Type` rule (TS) and omit them for the
 // type-free JavaScript base.
 
-import { token, rule, defineGrammar, sameLine, sep, opt, many, alt, seq, plus, star, noneOf, oneOf, range, altPattern, optPattern, notFollowedBy } from './src/api.ts';
+import { token, rule, arm, field, defineGrammar, sameLine, sep, opt, many, many1, alt, seq, plus, star, noneOf, oneOf, range, altPattern, optPattern, notFollowedBy } from './src/api.ts';
 import type { Grammar, RuleDecl, TokenDecl, RuleExpr, ElementRegion } from './src/grammar/types.ts';
 
 // The element region's own tokens (see ELEMENTS below): each exists only inside an element.
@@ -98,36 +98,42 @@ function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { ru
   const Expression = rule(() => [Ident]); // stub → supplies the name "Expression" (the base's comma list)
   const spread = spreadOperand === 'Expression' ? Expression : Expr;
   const Type = rule(() => [Ident]); // stub → supplies the name "Type"
-  // A dotted / namespaced / hyphenated tag or attribute name: `Foo`, `Foo.Bar`,
-  // `svg:rect`, `data-id` (the lexer splits `data-id` into `Ident '-' Ident`).
-  const nameTail = many(alt(['.', Ident], [':', Ident], [sameLine, '-', Ident]));
-  const typeArgs = hasTypes ? [opt('<', sep(Type, ','), '>')] : [];
+  // JSXElementName: a JSXIdentifier (`Foo`, `data-id`), a JSXNamespacedName (`svg:rect`) or a JSXMemberExpression (`Foo.Bar`);
+  // the two are not mixed (`a:b.c`, `a.b:c`). The lexer splits `data-id` into `Ident '-' Ident`.
+  const name = (first: string, more: string) => [field(first, Ident), many(sameLine, '-', field(more, Ident))];
+  const namespaced = arm('namespaced', ':', ...name('local', 'localMore'));
+  const member = arm('member', many1('.', ...name('member', 'memberMore')));
+  // `Ident ('-' Ident)* rest?`, written so that ONE look at the next token ends a plain name, by far the most common one.
+  const nameThen = (...rest: Parameters<typeof alt>) => [field('name', Ident), opt(field('tail', alt(
+    arm('hyphens', many1(sameLine, '-', field('more', Ident)), opt(field('rest', alt(...rest)))),
+    arm('rest', field('rest', alt(...rest))),
+  )))];
+  const typeArgs = hasTypes ? [opt('<', sep(field('typeArgument', Type), ','), '>')] : [];
 
-  const JSXTagName = rule(() => [[Ident, nameTail]]);
+  const JSXTagName = rule(() => [arm('name', ...nameThen(namespaced, member))]);
   // An attribute name has no '.' (JSXAttributeName: JSXIdentifier or JSXNamespacedName), unlike a tag name.
-  const attrNameTail = many(alt([':', Ident], [sameLine, '-', Ident]));
   // JSXAttributeValue: a string, `{Expression}`, a JSXElement or a JSXFragment (an arm of JSXElement).
   // A container reads an Expression, a comma list (`b={c, d}`), as tsc and acorn-jsx do
   // (parseExpression); the JSX draft says AssignmentExpression, which neither parser follows.
-  const JSXAttrValue = rule(() => [JSXString, ['{', Expression, '}'], JSXElement]);
+  const JSXAttrValue = rule(() => [arm('string', field('string', JSXString)), arm('expression', '{', field('expression', Expression), '}'), arm('element', field('element', JSXElement))]);
   const JSXAttr = rule(() => [
-    ['{', '...', spread, '}'],                     // spread attribute {...expr}
-    [Ident, attrNameTail, opt('=', JSXAttrValue)], // name (= value)?
+    arm('spread', '{', '...', field('expression', spread), '}'),                     // spread attribute {...expr}
+    arm('attribute', ...nameThen(namespaced), opt('=', field('value', JSXAttrValue))), // name (= value)?
   ]);
   // A child container: `{ JSXChildExpression? }`, where JSXChildExpression is an Expression (a
   // comma list, as for an attribute value) or `...` and the dialect's spread operand
   // (JSXSpreadChild): a spread needs its operand (`{...}` has no parse), and an empty container
   // (`{}`, `{/* c */}`) takes no `...`.
-  const JSXContainer = rule(() => [['{', opt(alt(['...', spread], Expression)), '}']]);
+  const JSXContainer = rule(() => [arm('container', '{', opt(field('content', alt(arm('spread', '...', field('expression', spread)), arm('expression', field('expression', Expression))))), '}')]);
   const JSXChild = rule(() => [
-    JSXElement,
-    JSXContainer,
-    JSXText,                                       // a text run (the element region's text token)
+    arm('element', field('element', JSXElement)),
+    arm('container', field('container', JSXContainer)),
+    arm('text', field('text', JSXText)),                                       // a text run (the element region's text token)
   ]);
   const JSXElement = rule(() => [
-    ['<', JSXTagName, ...typeArgs, many(JSXAttr), JSXSelfClose],
-    ['<', JSXTagName, ...typeArgs, many(JSXAttr), '>', many(JSXChild), JSXClose, JSXTagName, '>'],
-    ['<', '>', many(JSXChild), JSXClose, '>'],      // fragment
+    arm('selfClosing', '<', field('name', JSXTagName), ...typeArgs, many(field('attribute', JSXAttr)), JSXSelfClose),
+    arm('element', '<', field('name', JSXTagName), ...typeArgs, many(field('attribute', JSXAttr)), '>', many(field('child', JSXChild)), JSXClose, field('closingName', JSXTagName), '>'),
+    arm('fragment', '<', '>', many(field('child', JSXChild)), JSXClose, '>'),      // fragment
   ]);
 
   const g = defineGrammar({

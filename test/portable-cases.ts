@@ -680,10 +680,14 @@ const SLASH_FORMS = {
 // An end tag spells its start tag's name, token by token as tsc and acorn-jsx compare them (`elements.tagName`, jsx.ts).
 const JSX_NAMES = {
   accept: ['x = <a.b></a . b>;', 'x = <a . b>t</a/*c*/.b>;', 'x = <a:b></a : b>;', 'x = <a-b.c></a-b.c>;', 'x = <this.x></this.x>;', 'x = <a\n></a\n>;', 'x = <a><a><b/></a></a>;', 'x = <if></if>;',
-    'x = <a b={<c></c>}><d>{<e.f></e.f>}</d></a>;'],
+    'x = <a b={<c></c>}><d>{<e.f></e.f>}</d></a>;',
+    // the forms of a name: hyphens in each part of `ns:name` and of `a.b.c`, blanks and comments around `:` and `.`
+    'x = <a-b:c d-e:f="g" h:i-j/>;', 'x = <a:b-c></a/**/:/**/b-c>;', 'x = <a.b-c></a . b-c>;', 'x = <this.x-y/>;', 'x = <a.b.c>t</a.b/*c*/.\nc>;', 'x = <a b : c d/>;'],
   reject: ['x = <a></b>;', 'x = <a></A>;', 'x = <a.b></a.c>;', 'x = <a.b></b>;', 'x = <a.b></a>;', 'x = <a></a.b>;', 'x = <a:b></a:c>;', 'x = <a-b></a-c>;', 'x = <this></that>;', 'x = <a></>;', 'x = <></a>;',
     'x = <a><b></a></b>;', 'x = <a><b></a>;', 'x = <a><b><c></a>;', 'x = <a><b></b>;', 'x = <a><a></a>;', 'x = <a></', 'x = <a></;', 'x = <a></b', 'x = <a>t</b>;', 'x = <><b></b></c>;', 'x = <a.b></a.>;', '</a>',
-    'x = <a><b></c></a>;', 'x = <a><b></b></>;', 'x = <a>{<b></c>}</a>;', 'x = <ab></a>;'],
+    'x = <a><b></c></a>;', 'x = <a><b></b></>;', 'x = <a>{<b></c>}</a>;', 'x = <ab></a>;',
+    // `:` and `.` are not mixed, and a name has one `:` (the JSX specification and tsc)
+    'x = <a:b.c/>;', 'x = <a.b:c/>;', 'x = <a:b:c/>;', 'x = <a:b.c></a:b.c>;', 'x = <a.b></a:b>;', 'x = <a:b></a.b>;', 'x = <t a.b/>;', 'x = <t a:b:c/>;', 'x = <t a:b.c/>;'],
 };
 export const CASES: Case[] = [
   {
