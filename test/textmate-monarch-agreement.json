@@ -6,11 +6,11 @@
   "classes": {
    "type -> name": 2833,
    "keyword -> punct": 79,
-   "name -> keyword": 24,
+   "name -> keyword": 18,
    "type -> keyword": 1,
    "text -> punct": 12,
-   "name -> punct": 12,
-   "regexp -> punct": 2
+   "regexp -> punct": 2,
+   "name -> punct": 4
   },
   "refusals": {
    "textmate": [],
@@ -50,7 +50,7 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 64,
+   "name -> keyword": 48,
    "type -> keyword": 7,
    "text -> punct": 9,
    "text -> invalid": 5,

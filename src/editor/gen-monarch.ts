@@ -887,25 +887,22 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     { cases: { ...identCasesInterp, '@default': 'identifier' } },
   ];
   // ── A keyword word where the keyword cannot stand is a name (highlight-facts'
-  // keywordFollowers): a word whose closed follower set lacks the literal after it (`set:`,
-  // `const from = 1`, `(of, x)`, `type(…)`). Keywords sharing a follower set share a rule; a
-  // following word or token decides nothing (no rule), nor does a follower that is a prefix of
-  // the literal there (the test is conservative). Tried before the identifier rule.
+  // keywordNameGroups): what comes after it can follow a name and not the keyword (`set:`,
+  // `const from = 1`, `(of, x)`, `type(…)`). Tried before the identifier rule.
   const kwNames = highlightFacts(grammar).keywordNameGroups;
   // One copy, in a state both the base states and the holes include: its action sets no mode.
   // The mode after a name matters only when the next character reads differently in the
   // expression and the value state (`/`: a regex or a division; `<`: a comparison or type
   // arguments / a tag); the base states first try, per such character, the words whose group
-  // has it among `starts` and no follower beginning with it, and switch to the value state.
-  const kwNameRules: MonarchRule[] = kwNames.flatMap(({ words, followers, starts }) => {
+  // has it among `always`, and switch to the value state.
+  const kwNameRules: MonarchRule[] = kwNames.flatMap(({ words, ahead }) => {
     const ws = words.filter(w => identKeywordToken.has(w));
     if (!ws.length) return [];
-    const f = followers.map(escapeRegex).join('|');
-    return [[`(?:${ws.map(escapeRegex).join('|')})${wordEnd}${f ? `(?!\\s*(?:${f}))` : ''}(?=\\s*[${starts.map(escapeForCharClass).join('')}])`, 'identifier'] as MonarchRule];
+    return [[`(?:${ws.map(escapeRegex).join('|')})${wordEnd}(?=\\s*${ahead})`, 'identifier'] as MonarchRule];
   });
   const modeChars = [...regexToken ? ['/'] : [], ...angle || view ? ['<'] : []];
   const kwNameModeRules: MonarchRule[] = modeChars.flatMap(c => {
-    const ws = kwNames.filter(k => k.starts.includes(c) && !k.followers.some(l => l.startsWith(c))).flatMap(k => k.words.filter(w => identKeywordToken.has(w)));
+    const ws = kwNames.filter(k => k.always.includes(c)).flatMap(k => k.words.filter(w => identKeywordToken.has(w)));
     return ws.length ? [[`(?:${ws.map(escapeRegex).join('|')})${wordEnd}(?=\\s*${escapeRegex(c)})`, toValue('identifier')] as MonarchRule] : [];
   });
   if (kwNameRules.length) tokenizer['keywordName'] = kwNameRules;

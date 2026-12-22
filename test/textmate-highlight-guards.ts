@@ -53,6 +53,7 @@ interface Case { label: string; scope: string; lines: string[]; checks: Check[];
 const drawn = (what: string, wanted: string) => (scope: string, lines: string[], texts: string[]): Case[] => [{ label: `${scope}: ${what} of ${JSON.stringify(lines[0])}`, scope, lines,
   checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
 const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
+const names = drawn('names', 'variable.other.readwrite');
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
@@ -275,6 +276,24 @@ const cases: Case[] = [
     'x = f<A.B, C[]>(1);': ['f', 'A', 'B', 'C'], 'x = f<typeof a, Map<K, [A, B]>>`x`;': ['', 'K', 'A', 'B'], 'x = g.h<(a: A) => B, C & D>(1);': ['h', 'A', 'B', 'C', 'D'], "x = f<T['a']['b']>({});": ['f', 'T'],
   }).flatMap(([line, [callee, ...names]]) => [...callee ? callees(scope, [line], [`0 ${callee}`]) : [], ...typeBrackets(scope, [line], ['0 <']), ...names.length ? types(scope, [line], names.map(n => `0 ${n}`)) : []])),
   ...callees('source.ts', ['y = useState<{', '  a: B;', '}>(null);'], ['0 useState']), ...types('source.ts', ['y = useState<{', '  a: B;', '}>(null);', 'c = d;'], ['1 B', '!3 c', '!3 d']),
+  // ── A keyword word is a name where what follows it can follow a name and not the keyword.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...names(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
+    ...names(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
+    ...names(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
+    ...drawn('the class element keyword', 'storage.modifier')(scope, ['class A { accessor b = 1; accessor [c] = 2; static d; }'], ['0 accessor', '0 static']),
+    ...drawn('the word before an operator', 'keyword.')(scope, ['switch (a) { case -1: return !b; case +c: throw -d; case ~e: f = typeof !g; h = [void -1]; }'], ['0 case', '0 return', '0 throw', '0 typeof', '0 void']),
+    ...drawn('the word before a comment', 'keyword.')(scope, ['export /* a */ class A {}', 'if /* b */ (c) d; else // e', '  f();'], ['0 export', '1 if', '1 else']),
+    ...drawn('the export keyword', 'keyword.control')(scope, ["export { default, a as b, c as default } from 'd';", 'export default a;', 'switch (a) { default: b; }'], ['0 default', '1 default', '2 default']),
+  ]),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => names(scope, ['if (a) out.add(b); c(out, 1);'], ['0 out'])),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...names(scope, ['a = accessor', 'b = public', 'c()'], ['0 accessor', '1 public']),
+    ...drawn('the modifiers', 'storage.modifier')(scope, ['class A {', '  public static b = 1;', '  protected @c() d;', '  private abstract override [e]: F;', '}'], ['1 public', '1 static', '2 protected', '3 private', '3 abstract', '3 override'])]),
+  // ── A member access at the start of a line, after a string or a `}` is one as after a name.
+  ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
+    ...callees(scope, ['x = z', '  .object({ a: 1 })', '  .catch(b)', '  ?.finally(c); d = "e".in(f); g = {}.new(h);'], ['1 object', '2 catch', '3 finally', '3 in', '3 new']),
+    ...drawn('members', 'variable.other.property')(scope, ['x = z', '  .default', '  .b; c = [.5, ...d, ...in_];'], ['1 default', '2 b', '!2 d', '!2 in_']),
+  ]),
   // The tag of a template is a called name too, with type arguments as without.
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...callees(scope, ['x = gql<Query>`q`; y = styled.div<{ a: B }>`a ${b}`; z = o?.t<A | B>`c`;'], ['0 gql', '0 div', '0 t', '!0 styled', '!0 o']), ...callees(scope, ['y = styled.a<{', '  b: C;', '}>`d`;'], ['0 a'])]),
   ...types('source.ts', ['x = f<A.default, B>(1);'], ['0 A', '0 B']), ...types('source.ts', ['w = foo<', '  A,', 'if (b) c = d;'], ['1 A', '!2 b', '!2 c', '!2 d']),

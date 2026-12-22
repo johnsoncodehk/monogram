@@ -3175,12 +3175,12 @@ function finishedRules(of: Grammar): TmGrammar {
   const contextualModifiers = facts.contextualAccessibilityModifiers;
   // Member/binding/block-start char class — the runtime mirror of the FOLLOW
   // test in findContextualAccessibilityModifiers (memberStart): identifier-start
-  // (letters + the Ident token's non-\w extras like `$`) plus `[ * # { " '` and
+  // (letters + the Ident token's non-\w extras like `$`) plus `[ * # @ { " '` and
   // a digit, with the spread `...` handled separately. Must stay in sync with
   // that predicate: a modifier is guarded iff EVERY follower begins here, so the
   // lookahead has to accept every such follower (`static {` block, `public ...`
   // rest, `public [e]` computed, `private #x`, the next modifier / member name).
-  const modifierGuard = `(?=\\s+(?:\\.\\.\\.|[[:alpha:]_${identExtraClass(identToken)}\\[*#{"'0-9]))`;
+  const modifierGuard = `(?=\\s+(?:\\.\\.\\.|[[:alpha:]_${identExtraClass(identToken)}\\[*#@{"'0-9]))`;
 
   // ── 1. Detect angle bracket ambiguity ──
   const angleBracket = facts.angleBracket;
@@ -6047,8 +6047,10 @@ function finishedRules(of: Grammar): TmGrammar {
 
   // ── 4b2. Property access detection ──
   const propAccess = facts.propertyAccess;
-  // Lookbehind for property access: derives extra ident chars from the Ident token
-  const propLookbehind = buildIdentLookbehind(identToken);
+  // A member access and a name are one wherever they stand, at the start of a line too (`.catch(…)`
+  // in a chain written over lines) and after a string or a `}`; only the end of a longer literal
+  // (`...a`) is none.
+  const propLookbehind = '(?<!\\.)';
   if (propAccess.hasDot || propAccess.hasOptionalChain) {
     if (propAccess.hasDot) {
       const dotScope = getScope(scopeOverrides,'.') ?? `punctuation.accessor.${langName}`;
@@ -6119,15 +6121,14 @@ function finishedRules(of: Grammar): TmGrammar {
     }
 
     // A keyword word where the keyword cannot stand is a name (highlight-facts' keywordNameGroups,
-    // the same fact Monarch reads): followed by a literal that none of its closed follower set
-    // begins (`{ type: … }`, `return out;`, `set('k', v)`, `const from = 1`). Scoped as the name it
-    // is (a callee as a function, else a plain variable); ranked before every keyword group.
+    // the same fact Monarch reads): what comes after it can follow a name and not the keyword
+    // (`{ type: … }`, `return out;`, `set('k', v)`, `accessor.get()`). Scoped as the name it is (a
+    // callee as a function, else a plain variable); ranked before every keyword group.
     const kwNames = facts.keywordNameGroups;
-    const kwNamePats: TmPattern[] = kwNames.flatMap(({ words, followers, starts }) => {
-      const f = followers.map(escapeRegex).join('|');
-      const base = `${keywordAlternation(words)}${f ? `(?!\\s*(?:${f}))` : ''}(?=\\s*[${starts.map(escapeForCharClass).join('')}])`;
-      return [{ match: `${base}(?=\\s*\\()`, name: `entity.name.function.${langName}` }, { match: base, name: `variable.other.readwrite.${langName}` }];
-    });
+    const kwNamePats: TmPattern[] = kwNames.flatMap(({ words, always, ahead }) => [
+      ...always.includes('(') ? [{ match: `${keywordAlternation(words)}(?=\\s*\\()`, name: `entity.name.function.${langName}` }] : [],
+      { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` },
+    ]);
     if (kwNamePats.length) {
       repository['keyword-as-name'] = { patterns: kwNamePats };
       topPatterns.push({ include: '#keyword-as-name' });
@@ -7020,6 +7021,9 @@ function finishedRules(of: Grammar): TmGrammar {
     if (scope.includes('entity.name.function.decorator')) return 1.5;
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     if (key === 'object-method-key') return 1.85;
+    // A keyword word that is a name there beats every region a keyword opens (1.9, 2) and every
+    // keyword group (3 and up): `extends:` and `new:` are keys, no heritage and no call.
+    if (key === 'keyword-as-name') return 1.87;
     if (key.endsWith('-expression') && key !== 'ternary-expression' && !key.startsWith('scope-')) return 1.9;
     if (key === 'arrow-function-params' || key === 'arrow-function-params-below') return 1.95;
     // The deferred-`(` generic-arrow param list ranks with #arrow-function-params so it
@@ -7035,8 +7039,6 @@ function finishedRules(of: Grammar): TmGrammar {
     // for the contextual-keyword-as-binding case; leftmost-match handles the region
     // one token to the right, this rank wins the position-0 tie.
     if (key === 'import-default-binding') return 2;
-    // A keyword word that is a name there (keyword-as-name) beats every keyword group (3 and up).
-    if (key === 'keyword-as-name') return 2.5;
     if (scope.includes('constant.numeric')) return 3; // stable sort preserves DSL token order
     if (scope.includes('keyword.operator') && key.startsWith('scope-')) return 4;
     if (scope.includes('keyword.control')) return 5;
