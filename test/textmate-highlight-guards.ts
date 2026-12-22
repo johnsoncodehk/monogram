@@ -143,8 +143,18 @@ const cases: Case[] = [
     checks: [{ line: 0, text: 'e', scope: 'entity.other.attribute-name' }, { line: 0, text: 'text', scope: 'meta.jsx.children' },
              { line: 0, text: 'const', scope: 'storage.type' }] }))),
   // A tag name that something but white space or the tag's end touches is a tag's when a self-close follows.
-  ...['<obj. Member />', '<b: />'].map((src) => ({ label: `tsx \`${src}\` is a tag`, scope: 'source.tsx', lines: [`x = ${src};`],
-    checks: [{ line: 0, text: src.slice(1, src.search(/[.:]/)), scope: 'entity.name.tag' }, { line: 0, text: '/>', scope: 'punctuation.definition.tag.end' }] })),
+  ...[['<obj. Member />', 'variable.other.object'], ['<obj . Member>', 'variable.other.object'], ['<b: />', 'entity.name.tag']].map(([src, first]) => ({ label: `tsx \`${src}\` is a tag`, scope: 'source.tsx', lines: [`x = ${src};`],
+    checks: [{ line: 0, text: src.match(/\w+/)![0], scope: first }, { line: 0, text: src.match(/\/?>/)![0], scope: 'punctuation.definition.tag.end' }] })),
+  // A tag name being typed (`<Foo.`) opens no tag yet: the lines after it keep their colours.
+  ...(['source.tsx', 'source.js.jsx'] as const).map(scope => ({ label: `${scope}: \`<Foo.\` being typed`, scope, lines: ['x = <Foo.', 'const y = 1'],
+    checks: [{ line: 1, text: 'const', scope: 'storage.type' }] })),
+  // An unfinished close tag does not take the next one for its own: that one closes the element around it.
+  ...(['source.tsx', 'source.js.jsx'] as const).map(scope => ({ label: `${scope}: \`<p><b>t</⏎</p>\` ends`, scope, lines: ['x = <p><b>t</', '</p>; const y = 1'],
+    checks: [{ line: 1, text: 'p', scope: 'entity.name.tag' }, { line: 1, text: 'const', scope: 'storage.type' }] })),
+  // A close tag whose parts stand on lines of their own ends its element: the code after it is code.
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => [['x = <a>t</', 'a>; const y = 1'], ['x = <a>t</a', '>; const y = 1'], ['x = <>t</', '>; const y = 1']].map((lines) => ({
+    label: `${scope}: \`${lines.join('⏎')}\``, scope, lines, checks: [{ line: 1, text: 'const', scope: 'storage.type' }, { line: 1, text: '>', scope: 'punctuation.definition.tag.end' },
+      { line: 0, text: '</', scope: 'punctuation.definition.tag.begin' }] }))),
   // ... and nowhere a value stands: after `++` (a value ending with the operator `+`), after an
   // operand and a block comment, after an identifier.
   ...(['a++ <b', 'a /**/ <b', 'a <b'] as const).map((src) => ({
@@ -264,7 +274,7 @@ for (const c of cases) {
   const dir = mkdtempSync(join(tmpdir(), 'monogram-vscode-'));
   const fail = (m: string) => { failed++; console.log(`FAIL [vscode extension] ${m}`); };
   try {
-    execFileSync(process.execPath, ['src/cli.ts', 'typescript.ts', 'typescriptreact.ts', 'javascript.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', '--vscode', dir], { stdio: 'pipe' });
+    execFileSync(process.execPath, ['src/cli.ts', 'typescript.ts', 'typescriptreact.ts', 'javascript.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', 'xml.ts', '--vscode', dir], { stdio: 'pipe' });
     const { contributes } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
     const named: string[] = [...contributes.grammars.map((g: { path: string }) => g.path), ...contributes.languages.map((l: { configuration: string }) => l.configuration)];
     for (const path of named) {

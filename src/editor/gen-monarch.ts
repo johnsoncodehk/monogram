@@ -1,5 +1,5 @@
-import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { markupOf, refuseTemplateFacts, codeRegionOf } from '../grammar/markup-view.ts';
+import type { Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { declarationWords, drawnTagName, markupOf, noScope, refuseTemplateFacts, codeRegionOf } from '../grammar/markup-view.ts';
 import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { rawTextEmbed } from '../grammar/embeds.ts';
@@ -165,12 +165,29 @@ function detectAngleBrackets(grammar: Grammar): AngleInfo | null {
 // derived from the markup config — NOT the token-stream construction below. Each rule
 // emits a single token (the type models no multi-capture action), so open/close tags
 // are split into states to keep the `<`/`>` delimiter distinct from the tag name.
+// A pattern without what it says stands before it (`precededBy`, a line's start).
+function withoutLeft(p: TokenPattern): TokenPattern {
+  const left = (x: TokenPattern): boolean => typeof x !== 'string' && (x.type === 'lookbehind' || x.type === 'anchor' && x.kind !== 'end' || x.type === 'alt' && x.items.every(left));
+  return typeof p !== 'string' && p.type === 'seq' && left(p.items[0]) ? { type: 'seq', items: p.items.slice(1) } : p;
+}
+// `open … close` over any text (`<![CDATA[ … ]]>`): its two delimiters.
+function scopedRegion(p: TokenPattern): { open: string; close: string } | undefined {
+  if (typeof p === 'string' || p.type !== 'seq' || p.items.length !== 3) return undefined;
+  const [open, body, close] = p.items;
+  return typeof open === 'string' && typeof close === 'string' && typeof body !== 'string' && body.type === 'repeat' ? { open, close } : undefined;
+}
 function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
   const m = markupOf(grammar)!;
   refuseTemplateFacts(m, 'monarch');
-  const idTok = grammar.tokens.find(t => t.identifier);
+  const idTok = drawnTagName(grammar);
   const name = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
-  const attrName = tokenPatternSource(markupAttributeNameToken(grammar, 'monarch'));
+  // (what stands before it is not Monarch's to see: a rule starts at the cursor)
+  const attrName = tokenPatternToRegex(withoutLeft(markupAttributeNameToken(grammar, 'monarch', true).pattern));
+  const textTokens = (m.textTokens ?? []).map(t => grammar.tokens.find(x => x.name === t)!).filter(t => t.scope !== undefined)
+    .map(t => ({ t, type: t.scope!.startsWith('invalid') ? 'invalid' : scopeToMonarch(t.scope!), state: `text_${t.name}`, region: scopedRegion(t.pattern) }));
+  const textRules = (names?: string[]): MonarchRule[] => textTokens.filter(x => !names || names.includes(x.t.name)).map(x => x.region
+    ? [escapeRegex(x.region.open), { token: x.type, next: `@${x.state}` }] : [tokenPatternToRegex(x.t.pattern), x.type]);
+  const valueRules = m.valueTokens ? textRules(m.valueTokens) : [];
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), sl = escapeRegex(m.closeMarker ?? '/');
   const oc = m.tagOpen;                                   // raw open char for char classes (`<` is class-safe)
   // Attribute rules shared by the normal tag state and each raw-text start tag.
@@ -187,9 +204,11 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
       ...(m.comment ? [[escapeRegex(m.comment.open), { token: 'comment', next: '@comment' }] as MonarchRule] : []),
       // a declaration (`<!DOCTYPE html>`): drawn as a tag, its body in a state of its own
       ...(m.declarations ?? []).map((d, i) => [`${escapeRegex(d.open)}(?=${tokenPatternToRegex(d.name)})`, { token: 'delimiter', next: `@declaration${i + 1}` }] as MonarchRule),
+      ...textRules(),
       [`${o}${sl}`, { token: 'delimiter', next: '@closetag' }],
       [`${o}`, { token: 'delimiter', next: '@opentag' }],
-      [`[^${oc}]+`, ''],                                   // text content (the uncoloured root)
+      // text content (the uncoloured root): up to a tag, or to what starts a text token
+      ...(textTokens.length ? [[grammar.tokens.find(t => t.name === m.textToken)!, ''], ['[\\s\\S]', '']].map(([p, k]) => [typeof p === 'string' ? p : tokenPatternSource(p as TokenDecl), k] as MonarchRule) : [[`[^${oc}]+`, ''] as MonarchRule]),
     ],
     // Just consumed `<` — the tag name decides the next state. Raw-text elements switch
     // to a body state where `<`/`>` are content, not markup.
@@ -207,12 +226,37 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
       ...attrRules,
       [`${sl}?${c}`, { token: 'delimiter', next: '@pop' }],
     ],
-    dq: [['[^"]+', 'string'], ['"', { token: 'string', next: '@pop' }]],
-    sq: [["[^']+", 'string'], ["'", { token: 'string', next: '@pop' }]],
+    dq: valueRules.length ? [...valueRules, ['[^"]', 'string'], ['"', { token: 'string', next: '@pop' }]] : [['[^"]+', 'string'], ['"', { token: 'string', next: '@pop' }]],
+    sq: valueRules.length ? [...valueRules, ["[^']", 'string'], ["'", { token: 'string', next: '@pop' }]] : [["[^']+", 'string'], ["'", { token: 'string', next: '@pop' }]],
   };
+  for (const x of textTokens) if (x.region) tokenizer[x.state] = [[escapeRegex(x.region.close), { token: x.type, next: '@pop' }], ['[\\s\\S]', x.type]];
   // a declaration's body: a quoted run a string, another run of non-blank characters an attribute name, up to its close
   const quotes = m.attributeQuotes ?? ['"', "'"], qcc = quotes.map(q => escapeRegex(q)).join('');
+  // a declaration that says what its body holds (`DeclarationBody`), as the TextMate grammar draws it
+  const bodyRules = (d: NonNullable<MarkupConfig['declarations']>[number], state: string): MonarchRule[] => {
+    const b = d.body!, close: MonarchRule = [escapeRegex(d.close), { token: 'delimiter', next: '@pop' }];
+    if (b.attributes) return [close, [`(?:${attrName})(?=\\s*(?:=|$))`, 'attribute.name'],
+      ...quotes.map(q => [`${escapeRegex(q)}(?:(?!${escapeRegex(d.close)})[^${escapeForCharClass(q)}])*${escapeRegex(q)}`, 'string'] as MonarchRule), ['=', 'delimiter'], ['[\\s\\S]', '']];
+    const held = (names: string[]): MonarchRule[] => names.flatMap((n): MonarchRule[] => {
+      if (n === m.comment?.token) return [[escapeRegex(m.comment!.open), { token: 'comment', next: '@comment' }]];
+      const j = m.declarations!.findIndex(x => x.token === n), t = grammar.tokens.find(x => x.name === n)!;
+      return j >= 0 ? [[`${escapeRegex(m.declarations![j].open)}(?=${tokenPatternToRegex(m.declarations![j].name)})`, { token: 'delimiter', next: `@declaration${j + 1}` }]]
+        : t.scope !== undefined ? [[tokenPatternToRegex(t.pattern), scopeToMonarch(t.scope)]] : [];
+    });
+    if (b.subset) tokenizer[`${state}_subset`] = [[escapeRegex(b.subset.close), { token: 'delimiter', next: '@pop' }], ...held(b.subset.tokens), ['[\\s\\S]', '']];
+    return [close,
+      ...(b.subset ? [[escapeRegex(b.subset.open), { token: 'delimiter', next: `@${state}_subset` }] as MonarchRule] : []),
+      ...quotes.map((q): MonarchRule => [escapeRegex(q), { token: 'string', next: q === '"' ? '@dq' : '@sq' }]), ...held(b.tokens ?? []),
+      ...declarationWords(b).map((w): MonarchRule => [`${escapeRegex(w)}${/\w$/.test(w) ? '(?![\\w:.-])' : ''}`, scopeToMonarch(grammar.scopeOverrides.get(w)?.[0] ?? noScope(d.token, w))]),
+      ...(b.names !== undefined ? [[name, scopeToMonarch(b.names)] as MonarchRule] : []), ['[\\s\\S]', '']];
+  };
   (m.declarations ?? []).forEach((d, i) => {
+    if (d.body) {
+      const s = typeof d.name === 'string' ? grammar.scopeOverrides.get(d.name)?.[0] : undefined;
+      tokenizer[`declaration${i + 1}`] = [[tokenPatternToRegex(d.name), { token: s ? scopeToMonarch(s) : 'tag', switchTo: `@declaration${i + 1}_body` }]];
+      tokenizer[`declaration${i + 1}_body`] = bodyRules(d, `declaration${i + 1}`);
+      return;
+    }
     tokenizer[`declaration${i + 1}`] = [[tokenPatternToRegex(d.name), { token: 'tag', switchTo: `@declaration${i + 1}_body` }]];
     tokenizer[`declaration${i + 1}_body`] = [
       ...quotes.map(q => [`${escapeRegex(q)}[^${escapeRegex(q)}${escapeRegex(d.close)}]*${escapeRegex(q)}`, 'string'] as MonarchRule),
@@ -245,7 +289,7 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
   return {
     defaultToken: '',
     tokenPostfix: `.${grammar.name}`,
-    ignoreCase: true,            // HTML tag/attribute names are case-insensitive
+    ignoreCase: !!(m.rawText || m.voidTags),   // HTML tag/attribute names are case-insensitive; XML's are not
     brackets: [],
     tokenizer,
   };

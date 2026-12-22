@@ -46,34 +46,34 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | ts | html | html-raw.html | parseWith | 971 | 271 | 2,628 | 2.71 | 9.70 | 95,492 | 98.3 | 352.4 | 1,513 | 46,244 | 49,248 |
 | ts | html | html-dense.html | parse | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
 | ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
-| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 101 | 0.00 | 0.00 | 8,794,832 | 208.2 | 309.4 | 3 | 1,925,104 | 6,869,728 |
+| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 68 | 0.00 | 0.00 | 3,452,624 | 81.7 | 121.5 | 3 | 1,812,356 | 1,640,268 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,428 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | acorn.js | slim-reuse | 42,251 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,194 | 73 | 0.01 | 0.01 | 2,061,520 | 150.9 | 286.6 | 3 | 532,472 | 1,529,048 |
+| go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,194 | 50 | 0.00 | 0.01 | 974,544 | 71.3 | 135.5 | 3 | 538,024 | 436,520 |
 | go | typescript | lib.es5.d.ts | reuse | 13,659 | 7,194 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | slim-reuse | 13,659 | 3,112 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js | fresh | 4,932 | 3,150 | 62 | 0.01 | 0.02 | 776,928 | 157.5 | 246.6 | 3 | 237,568 | 539,360 |
+| go | typescript | _tsserver.js | fresh | 4,932 | 3,150 | 45 | 0.01 | 0.01 | 446,624 | 90.6 | 141.8 | 3 | 210,248 | 236,376 |
 | go | typescript | _tsserver.js | reuse | 4,932 | 3,150 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js | slim-reuse | 4,932 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 82 | 0.00 | 0.01 | 3,912,976 | 198.3 | 310.6 | 3 | 933,868 | 2,979,108 |
+| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 55 | 0.00 | 0.00 | 1,649,232 | 83.6 | 130.9 | 3 | 850,224 | 799,008 |
 | go | typescript | _tsserver.js ×4 | reuse | 19,728 | 12,597 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 102 | 0.00 | 0.00 | 9,892,560 | 235.3 | 308.9 | 3 | 2,154,480 | 7,738,080 |
+| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 69 | 0.00 | 0.00 | 4,525,776 | 107.6 | 141.3 | 3 | 1,988,456 | 2,537,320 |
 | go | javascript | acorn.js | reuse | 42,051 | 32,029 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | acorn.js | slim-reuse | 42,051 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 62 | 0.01 | 0.02 | 776,928 | 157.7 | 226.4 | 3 | 237,568 | 539,360 |
+| go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 45 | 0.01 | 0.01 | 457,056 | 92.7 | 133.2 | 3 | 221,712 | 235,344 |
 | go | javascript | _tsserver.js | reuse | 4,928 | 3,432 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js | slim-reuse | 4,928 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,725 | 83 | 0.00 | 0.01 | 4,085,008 | 207.2 | 297.6 | 3 | 974,828 | 3,110,180 |
+| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,725 | 55 | 0.00 | 0.00 | 1,694,608 | 86.0 | 123.5 | 3 | 896,440 | 798,168 |
 | go | javascript | _tsserver.js ×4 | reuse | 19,712 | 13,725 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-text.html | fresh | 64,920 | 25,853 | 87 | 0.00 | 0.00 | 11,376,480 | 175.2 | 440.0 | 3 | 2,506,736 | 8,869,744 |
+| go | html | html-text.html | fresh | 64,920 | 25,853 | 51 | 0.00 | 0.00 | 3,749,584 | 57.8 | 145.0 | 3 | 2,257,500 | 1,492,084 |
 | go | html | html-text.html | reuse | 64,920 | 25,853 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-text.html | slim-reuse | 64,920 | 12,859 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-raw.html | fresh | 971 | 271 | 40 | 0.04 | 0.15 | 85,840 | 88.4 | 316.8 | 3 | 35,568 | 50,272 |
+| go | html | html-raw.html | fresh | 971 | 271 | 35 | 0.04 | 0.13 | 81,120 | 83.5 | 299.3 | 3 | 38,720 | 42,400 |
 | go | html | html-raw.html | reuse | 971 | 271 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-raw.html | slim-reuse | 971 | 192 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-dense.html | fresh | 155,595 | 54,925 | 95 | 0.00 | 0.00 | 26,432,736 | 169.9 | 481.3 | 3 | 5,578,748 | 20,853,988 |
+| go | html | html-dense.html | fresh | 155,595 | 54,925 | 53 | 0.00 | 0.00 | 10,114,288 | 65.0 | 184.1 | 3 | 5,187,160 | 4,927,128 |
 | go | html | html-dense.html | reuse | 155,595 | 54,925 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-dense.html | slim-reuse | 155,595 | 30,186 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 
@@ -121,14 +121,14 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 
 | site (innermost function in the parser package) | allocations | bytes | share |
 |:--|--:|--:|--:|
-| `(*engine).finish` | 47 | 5,146,736 | 58.5% |
-| `lexFrom.func2` | 26 | 3,413,248 | 38.8% |
-| `(*cursor).bmGrow` | 1 | 172,032 | 2.0% |
-| `(*cursor).bmPut` | 14 | 49,792 | 0.6% |
-| `(*engine).matchLit` | 7 | 7,344 | 0.1% |
-| `(*engine).pushLeaf` | 2 | 5,440 | 0.1% |
+| `grown[...]` | 39 | 3,217,760 | 93.2% |
+| `(*cursor).bmGrow` | 1 | 172,032 | 5.0% |
+| `(*cursor).bmPut` | 14 | 49,792 | 1.4% |
+| `(*engine).matchLit` | 7 | 7,344 | 0.2% |
+| `(*engine).pushLeaf` | 2 | 5,440 | 0.2% |
 | `(*engine).matchTok` | 1 | 128 | 0.0% |
 | `lexFrom` | 3 | 112 | 0.0% |
+| `lexFrom.func2` | 1 | 16 | 0.0% |
 
 ## Where: go target, reuse, typescript grammar, acorn.js (top 0 of 0 sites by bytes)
 

@@ -596,13 +596,16 @@ export function oneEnd(p: TokenPattern, c: Cont = ANY): boolean {
   }
 }
 
+/** Whether a class has a range that ends beyond ASCII: no single unit of a UTF-8 target decides it. */
+export const farClass = (items: TokenCharClassItem[]): boolean => items.some((it) => it.type === 'range' && !oneUnit(it.to));
+
 /** Whether every path of p consumes exactly one unit, in every target's units. */
 export function oneChar(p: TokenPattern): boolean {
   // A literal or class member beyond ASCII is more than one unit in a UTF-8 target.
   if (typeof p === 'string') return oneUnit(p);
   if (p.type === 'anyChar') return true;
-  // A negated class takes one unit.
-  if (p.type === 'charClass') return p.negate || p.items.every((it) => oneUnit(it.type === 'char' ? it.value : it.to));
+  // A negated class takes one unit, unless it has a range beyond ASCII: it then takes the character it decodes.
+  if (p.type === 'charClass') return p.negate ? !farClass(p.items) : p.items.every((it) => oneUnit(it.type === 'char' ? it.value : it.to));
   if (p.type === 'alt') return p.items.every(oneChar);
   if (p.type === 'seq') {
     const consuming = p.items.filter((it) => typeof it === 'string' ? it.length > 0 : !(it.type === 'lookahead' || it.type === 'anchor'));

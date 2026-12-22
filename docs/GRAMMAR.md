@@ -115,6 +115,12 @@ that begins a type-parameter list (tsc's own JSX lookahead for `<T,` / `<T exten
 `<T>(…)` signature, which the lexer decides by lexing the group and keeping or discarding it).
 A grammar that declares no `typeParameters` gets no such rewind.
 
+A text token that is a whole declaration (XML's `<?xml …?>`, a `<!DOCTYPE …>` with its internal subset)
+is one token to the parser. For the TextMate and Monarch grammars it can say what stands inside it:
+`declaration: { attributes, names, words, tokens, subset }` on the token, and `markup.valueTokens` for the
+tokens drawn inside a quoted attribute value (`DeclarationBody` and `MarkupFacts` in
+[`src/grammar/types.ts`](../src/grammar/types.ts)). [`xml.ts`](../xml.ts) declares all of them.
+
 A template dialect whose text may contain a bare `<` declares `tagStart`, the one-character class
 a `<` must be followed by to open a tag (`<p>1 < 2</p>` is then text); a raw-text declaration can
 carry `unlessBodyStarts`, a pattern under which the body is ordinary children instead (a

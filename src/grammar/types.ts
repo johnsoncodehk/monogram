@@ -50,7 +50,8 @@ export interface TokenDecl {
   // drawn as a tag: `open` and `close` the tag punctuation, `name` the tag name, and in the body each quoted run (the
   // region's attribute quotes) a string and each other run of non-blank characters an attribute name, all under the
   // token's scope. The markup view reads the pieces from the token's pattern (src/grammar/markup-view.ts).
-  declaration?: true;
+  // An object says what the body holds when it is not that (XML's `<?xml … ?>`, `<!ENTITY … >`): `DeclarationBody`.
+  declaration?: true | DeclarationBody;
   // ── Lexer hints (keep the engine language-agnostic; all optional) ──
   identifier?: boolean;          // THE identifier token: engine uses its name for the
                                  // Unicode-identifier fallback and regex division-after context.
@@ -74,6 +75,19 @@ export interface TokenDecl {
   // the engine stays agnostic (a grammar declaring none is unaffected). Highlight-only generators
   // ignore it (a `%`-led directive in flow is vanishingly rare and the flat TM grammar is unchanged).
   blockOnly?: boolean;
+}
+
+/** The body of a markup declaration (`TokenDecl.declaration`), highlighter data. A quoted run is a string over any number
+ *  of lines, with `markup.valueTokens` inside; the declaration's own name has the scope `scopes` gives it (`DOCTYPE`), else
+ *  the tag name's. */
+export interface DeclarationBody {
+  attributes?: true;     // the body is a tag's attributes (`<?xml version="1.0"?>`), and nothing else is drawn
+  names?: string;        // the scope of a name in the body; ABSENT: none is drawn
+  words?: string[];      // the words that are not names there, each in the scope `scopes` gives it (`SYSTEM`)
+  tokens?: string[];     // tokens drawn anywhere in the body (XML's `%name;`)
+  // A bracketed part that holds declarations of its own (a DOCTYPE's internal subset): what it holds, token by token,
+  // each drawn as it is elsewhere. A held declaration is also drawn on its own (a `.dtd` file is such a part alone).
+  subset?: { open: string; close: string; tokens: string[] };
 }
 
 /**
@@ -504,7 +518,12 @@ export interface MarkupConfig {
   rootTagNames?: NonNullable<ElementHighlight['tagName']>;
   comment?: { open: string; close: string; token: string }; // e.g. `<!--` … `-->`
   // The text tokens that are markup declarations (TokenDecl.declaration), with their pieces: `<!` + `doctype` … `>`.
-  declarations?: { token: string; open: string; name: TokenPattern; close: string; scope?: string }[];
+  // `body`: what a declaration's body holds when it is not HTML's (`DeclarationBody`).
+  // The ones a `subset` holds follow the ones the lexer reads.
+  declarations?: { token: string; open: string; name: TokenPattern; close: string; scope?: string; body?: DeclarationBody }[];
+  // The text tokens that are also read inside a quoted attribute value, drawn there as in text (XML: a reference `&a;`).
+  // Where the names of the references are a table (HTML), `entity` draws them instead.
+  valueTokens?: string[];
   // Void elements (`<br>`, `<img>`, `<meta>`, …) — no children, no close tag. The
   // lexer RETAGS an OPEN void-tag name from the identifier token to `voidNameToken`,
   // so the parser's void-element branch matches it by token type and never tries to
@@ -549,7 +568,7 @@ export interface MarkupConfig {
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'language' | 'attributeLanguage' | 'entity' | 'optionalEndTags'>;
+export type MarkupFacts = Pick<MarkupConfig, 'language' | 'attributeLanguage' | 'entity' | 'optionalEndTags' | 'valueTokens'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`

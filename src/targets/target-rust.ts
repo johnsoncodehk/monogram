@@ -1229,7 +1229,7 @@ ${inl}    fn prev_is_value(&self) -> bool {
 ${operand ? `    /// Where an operand may start (an operand element entry): not after a value, nor after a member
     /// accessor (regexContext.memberAccessTexts: a name follows it, so \`a?.<T>(x)\` opens no element).
     fn operand_starts(&self) -> bool { if self.prev_is_value() { return false; } let (has_prev, _, prev_lid) = self.prev(); !(has_prev && ${rsFlag('_MEM', 'prev_lid')}) }
-` : ''}` : ''}${inl}    fn emit(&mut self, off: usize, end: usize, ${root ? 'mut ' : ''}kid: u16, lid: u16) {
+` : ''}` : ''}${inl}    fn emit(&mut self, off: usize, end: usize, ${root?.voids ? 'mut ' : ''}kid: u16, lid: u16) {
 ${root ? `        // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends
         // it, unless it is a closeMarker; in an open tag a void name is of the void kind
         let rf = self.template_stack[0];
@@ -1305,7 +1305,7 @@ impl Spec {
     }
 }
 ` : '';
-  const struct = `struct ElScan<'a> { ${root ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${specFields}}
+  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, spec_until: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${specFields}}
 impl<'a> ElScan<'a> {
 ${methods}}
 ${spec}`;
@@ -1423,7 +1423,7 @@ ${p.uniIdentOrPanic}
     let n = b.len();
     let base = acc.len();
     // el_end_at: the token count after the token that ended an element (-1: none)
-    let mut st = ElScan { ${root ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${specInit}};
+    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${specInit}};
 ${root ? `    // the root frame, at the bottom of the stack: the file is its children
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();

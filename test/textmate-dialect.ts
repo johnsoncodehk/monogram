@@ -249,6 +249,19 @@ const attrSrc = [
   row('a name touched by a comment', 'k/*', 0, name);
   row('a sigil name touching the hole before it', 'end>t', 0, name);
   row('the code after the elements is code', 'const later', 0, s => inner(s).startsWith('storage.type'));
+  // a close tag: attributes, a comment, each part on a line of its own
+  const closeSrc = 'const z = <a>t</\na /* n */ @on(f)\n  b={v}\n>;\nconst later = <{f({r: 1})} k="v">t</{f({s: 2})}>;\nconst last = 1;', closeRow = (id: string, at: string, nth: number, want: (s: string[]) => boolean) => scopeRow(id, 'pass', undefined, g, closeSrc, at, nth, want);
+  closeRow('a close tag over lines: its name', 'a /*', 0, tag);
+  closeRow('a close tag: a comment', 'n */', 0, has('comment.block'));
+  closeRow('a close tag: an attribute with a sigil', '@on', 0, name);
+  closeRow('a close tag: an attribute on the next line', 'b={', 0, name);
+  closeRow('a close tag: the hole of its attribute', 'v}', 0, code);
+  closeRow('a close tag over lines: its end', '>;', 0, has('punctuation.definition.tag.end'));
+  closeRow('the code after a close tag over lines', 'const later', 0, s => inner(s).startsWith('storage.type'));
+  closeRow('a dynamic tag with braces in its hole: the attribute after it', 'k=', 0, name);
+  closeRow('a dynamic close tag with braces in its hole: they are code', 's: 2', 0, code);
+  closeRow('the code after a dynamic close tag', 'const last', 0, s => inner(s).startsWith('storage.type'));
+  rows.push({ section, id: 'the close-tag source parses', status: 'pass', check: () => { try { createParser(attrDialect).parse(closeSrc); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
 }
 
 // ── 2. agnostic element syntax ──

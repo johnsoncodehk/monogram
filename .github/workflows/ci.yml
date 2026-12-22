@@ -95,6 +95,20 @@ jobs:
           git -C /tmp/test262 fetch -q --depth 1 --filter=blob:none origin "$(cat test/test262.sha)"
           git -C /tmp/test262 checkout -q FETCH_HEAD
 
+      # conformance/xml reads the W3C XML conformance suite (test/xmlts.sha256 states the archive); without it the gate fails.
+      - id: xmlts
+        uses: actions/cache@v4
+        with:
+          path: /tmp/xmlts20130923.tar.gz
+          key: xmlts-${{ hashFiles('test/xmlts.sha256') }}
+      - name: Unpack the pinned W3C XML conformance suite
+        run: |
+          set -euo pipefail
+          [ -f /tmp/xmlts20130923.tar.gz ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 https://www.w3.org/XML/Test/xmlts20130923.tar.gz -o /tmp/xmlts20130923.tar.gz
+          (cd /tmp && sha256sum -c "$GITHUB_WORKSPACE/test/xmlts.sha256")
+          rm -rf /tmp/xmlts; mkdir -p /tmp/xmlts
+          tar -xzf /tmp/xmlts20130923.tar.gz -C /tmp/xmlts
+
       # Every correctness GATE through ONE runner — sanity / agnostic / conformance /
       # highlighter / yaml / the generative scope≡role check / the gap-ledger selftest
       # + --check (stale docs/KNOWN-GAPS.md fails). One ✓/✗ summary, one exit code. The comparative

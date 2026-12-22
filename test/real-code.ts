@@ -18,7 +18,7 @@ export type Lang = 'ts' | 'tsx' | 'js' | 'jsx' | 'html' | 'yaml';
 const VSCODE = '1.151.1';
 const OFFICIAL: Record<string, string> = {
   'TypeScript': 'typescript-basics', 'TypeScriptReact': 'typescript-basics', 'JavaScript': 'javascript', 'JavaScriptReact': 'javascript',
-  'html': 'html', 'css': 'css', 'yaml': 'yaml', 'yaml-1.0': 'yaml', 'yaml-1.1': 'yaml', 'yaml-1.2': 'yaml', 'yaml-1.3': 'yaml', 'yaml-embedded': 'yaml',
+  'html': 'html', 'xml': 'xml', 'css': 'css', 'yaml': 'yaml', 'yaml-1.0': 'yaml', 'yaml-1.1': 'yaml', 'yaml-1.2': 'yaml', 'yaml-1.3': 'yaml', 'yaml-embedded': 'yaml',
 };
 export const officialPath = (name: string): string => `${CACHE}/official-${VSCODE}/${name}.tmLanguage.json`;
 /** The npm package `tm-themes`: VS Code's own themes and the popular ones, as VS Code loads them. */

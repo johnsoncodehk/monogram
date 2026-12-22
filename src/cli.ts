@@ -6,6 +6,7 @@ import { treeSitterFiles } from './editor/highlighters.ts';
 import { generateCstMatch } from './shape/gen-cst-match.ts';
 import type { Grammar, RuleExpr } from './grammar/types.ts';
 import { tokenPatternSource } from './grammar/token-pattern.ts';
+import { GrammarRefused } from './grammar/grammar-analysis.ts';
 import { decisionReport } from './ir/decision-report.ts';
 
 // `--decisions` also writes <name>.decisions.md: how the generated parser decides every choice
@@ -111,10 +112,14 @@ const emit = (rel: string, content: string) => {
   writeFileSync(full, content.endsWith('\n') ? content : content + '\n');
   console.log(`→ Generated ${full}`);
 };
+// A generator that draws nothing of this grammar (GrammarRefused) is listed with its reason; the others go on.
+const refused = (write: () => void): boolean => {
+  try { write(); return false; } catch (e) { if (!(e instanceof GrammarRefused)) throw e; console.log(`  refused: ${e.message}`); return true; }
+};
 const hlInput = highlighterInput(grammar, langName);
 console.log();
 for (const hl of registeredHighlighters()) {
-  for (const f of hl.render(hlInput)) emit(f.path, f.content);
+  if (refused(() => { for (const f of hl.render(hlInput)) emit(f.path, f.content); })) continue;
   for (const r of hl.refusals(hlInput)) console.log(`  ${hl.name} refuses ${r.construct}: ${r.reason}`);
 }
 
@@ -131,6 +136,7 @@ console.log(`→ Generated ${cfgPath}`);
 // package keeps grammar.js + queries/ + src/ together). Markup grammars get a
 // purpose-built grammar with NO external tokens (v1), so no scanner.c is emitted.
 // (The highlight queries are the treesitter-highlights highlighter's, written above.)
+refused(() => {
 const treeSitter = treeSitterFiles(grammar, langName);
 emit(`tree-sitter/${langName}/grammar.js`, treeSitter.grammarJs);
 if (treeSitter.scannerC.trim()) emit(`tree-sitter/${langName}/src/scanner.c`, treeSitter.scannerC);
@@ -140,6 +146,7 @@ emit(`tree-sitter/${langName}/tree-sitter.json`, treeSitter.treeSitterJson);
 // fail on `module.exports`). Minimal — just enough to build the wasm in CI.
 emit(`tree-sitter/${langName}/package.json`,
   JSON.stringify({ name: `tree-sitter-${langName}`, version: '0.0.0', private: true }, null, 2));
+});
 
 // Per-arm CST destructurers.
 emit(`${langName}.cst-match.ts`, generateCstMatch(grammar));

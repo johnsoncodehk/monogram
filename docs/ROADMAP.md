@@ -75,8 +75,7 @@ editor test cases fail and innermost-scope agreement is 80.0%. The causes are in
   dialect's additions never reached the output. What a tag holds after its name now comes from the
   attribute rule (`attributePlan` in `src/editor/region-view.ts`; rows in
   `test/textmate-dialect.ts`). Still written in: a tag name that begins with a sigil or is a
-  keyword, a close tag that holds attributes or spans lines, and an element whose name touches a
-  comment. JSDoc has a built-in sub-grammar in the same way.
+  keyword, and an element whose name touches a comment. JSDoc has a built-in sub-grammar in the same way.
 - A token-stream grammar cannot enter a text or raw-text region for one construct. The parser's
   JSX child is `Ident | Number | String` and a few punctuators, so `<p>Don't</p>` is a parse
   error in Monogram's own TSX grammar; embeds (`source.css` in `<style>`) exist only in
@@ -223,8 +222,18 @@ being moved into the shared layer first (item 1), and after that a new target is
 
 ## Also open
 
-- **More vscode#203212 bundles**: low-effort first (ini, diff, git config, xml); the large ones
-  (ruby, perl, c/c++, groovy) each need an instrumentable official parser and a corpus.
+- **More vscode#203212 bundles**: xml is done ([`xml.ts`](../xml.ts)). Next, by users helped and by how
+  honest the oracle is: git config (a documented syntax, and `git config --file` answers for it);
+  diff (a hunk header's line counts decide whether `--- x` is a removed line or a file header, and
+  the engine cannot count lines); ini (no definition, only dialects, so no one oracle). The large
+  ones (ruby, perl, c/c++, groovy) each need an instrumentable official parser and a corpus.
+- **What `xml.ts` accepts and XML does not** (each document of the W3C suite is listed in
+  `test/xml-conformance.json`): an end tag that differs from its start tag in case only
+  (`<A></a>`: the engine compares a container's names case-folded, an HTML fact, so an exact
+  comparison has to be a declared one), two attributes of one name, and what an entity declaration
+  decides. The first two are for the static checks' term calculus, which cannot compare two texts yet.
+- **tree-sitter for a markup grammar with text tokens of its own** (XML's CDATA section): the
+  generator refuses such a grammar as a whole, and `src/cli.ts` prints the reason.
 - **Incremental lex for stateful grammars**: token-stream, markup and indent grammars re-lex a local
   window around an edit; a grammar with both a newline token and a regex context or templates re-lexes from
   the file head on every edit (`relexMode`, `src/ir/relex-family.ts`).

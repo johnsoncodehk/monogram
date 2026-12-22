@@ -110,7 +110,7 @@ export const cases: Case[] = [
   // `span` as `meta.jsx.children`. The official has no recovery; Monogram does. The lone `<` here is
   // in JSX CHILDREN, where a bare `<` is ALWAYS a tag opener (tsc rejects a stray `<` in children —
   // `<div>a < b</div>` is a parse error), so it is UNAMBIGUOUS. Monogram adds a children-only
-  // multi-line tag-open (gen-textmate's `jsx-element-multiline`): it opens on a lone `<` reaching EOL
+  // multi-line tag-open (the `$` alternative of gen-textmate's `jsx-element`): it opens on a lone `<` reaching EOL
   // (`(<)(?=\s*$)`) and recovers the name — plus attributes, type-args, children, and the matching
   // close — when they arrive on following lines. Scoped to children (never expression-start), so a
   // split comparison `a <\n b` or generic `f<\n T>` outside JSX is untouched. `span` → `entity.name.tag`.
