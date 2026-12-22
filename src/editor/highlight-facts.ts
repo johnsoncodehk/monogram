@@ -2616,6 +2616,43 @@ export function typeBody(grammar: Grammar): TypeBody | null {
   return { continuers: longestFirstOf(cont), unguarded: longestFirstOf([...unguarded].filter(l => cont.has(l))), starts: longestFirstOf(starts), valueAfter: [...valueAfter].sort() };
 }
 
+/** The keys of an object: `key colon value` as the element of a list in braces, or null.
+ *  - `before`, the text a key stands after on its line, besides nothing: the brace and the separators.
+ *  - `tokens`, the keys that are one token and no identifier (a string, a number); `computed`, the
+ *    brackets around a key that is an expression.
+ *  - `noValue`, the reserved words no value begins with: a name before a colon and one of them is a label;
+ *  - `listWords`, the words before a list of keys and values that is no object (`with { type: 'json' }`). */
+export interface ObjectKeys { colons: string[]; before: string[]; tokens: string[]; computed: { open: string; close: string }[]; noValue: string[]; listWords: string[] }
+export function objectKeys(grammar: Grammar): ObjectKeys | null {
+  const { identToken, expressionKeywords, reservedWords } = highlightFacts(grammar);
+  if (!identToken) return null;
+  const g = armGraph(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const)), { prattRules } = analyzeGrammar(grammar);
+  // the forms a name has: its rule's alternatives, or the identifier alone
+  const forms = (e: RuleExpr): RuleExpr[] => e.type === 'alt' ? e.items.flatMap(forms) : e.type === 'group' ? forms(e.body) : [e];
+  const isIdent = (e: RuleExpr) => e.type === 'ref' && e.name === identToken.name;
+  const formsOf = (e: RuleExpr) => isIdent(e) ? [e] : e.type === 'ref' && byName.has(e.name) && !prattRules.has(e.name) ? forms(byName.get(e.name)!) : [];
+  const colons = new Set<string>(), before = new Set<string>(), tokens = new Set<string>(), computed = new Map<string, { open: string; close: string }>();
+  const literal = new Set(grammar.tokens.filter(t => t.string || /(^|\.)numeric/.test(t.scope ?? '')).map(t => t.name));
+  for (const [open, list] of findWindows(g, [isLit('{'), e => e.type === 'sep'])) {
+    const { element, delimiter } = g.node[list] as RuleExpr & { type: 'sep' };
+    if (element.type !== 'ref') continue;
+    for (const [key, colon] of findWindows(g, [e => formsOf(e).some(isIdent), e => e.type === 'literal' && !isKeywordLiteral(e.value), e => e.type === 'ref' && prattRules.has(e.name)], r => g.rootKind[r] === 'rule' && grammar.rules[g.ruleIndex[r]].name === element.name)) {
+      if (g.isLast[key]) continue;   // a name that may stand alone is a variable, and what follows it its default (`{ a = 1 }`)
+      colons.add((g.node[colon] as { value: string }).value); before.add((g.node[open] as { value: string }).value); before.add(delimiter);
+      for (const f of formsOf(g.node[key])) {
+        if (f.type === 'ref' && literal.has(f.name)) tokens.add(f.name);
+        const [a, b] = f.type === 'seq' ? [f.items[0], f.items[f.items.length - 1]] : [];
+        if (a?.type === 'literal' && b?.type === 'literal' && !isKeywordLiteral(a.value) && a.value !== b.value) computed.set(a.value, { open: a.value, close: b.value });
+      }
+    }
+  }
+  // (in the order of `scopes`; an operator's word begins one: `await x`)
+  const operators = new Set(grammar.precs.flatMap(l => l.operators.map(o => o.value)));
+  const noValue = [...grammar.scopeOverrides.keys()].filter(k => reservedWords.has(k) && !expressionKeywords.has(k) && !operators.has(k));
+  const listWords = new Set(findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), isLit('{'), isIdent, e => e.type === 'literal' && colons.has(e.value)]).map(([w]) => (g.node[w] as { value: string }).value));
+  return colons.size ? { colons: [...colons], before: [...before], tokens: [...tokens], computed: [...computed.values()], noValue, listWords: [...listWords] } : null;
+}
+
 /** A keyword that a `:` follows both where it is the keyword (`default:` of a switch) and where it is
  *  a key (`{ default: 1 }`), told apart by what its own line shows:
  *  - `inList`, what stands before a key: the separator or the opening bracket of a list of keyed
@@ -2628,45 +2665,35 @@ export function typeBody(grammar: Grammar): TypeBody | null {
  *  All but `words` are patterns for Oniguruma and for JavaScript, those before the word of a fixed length each. */
 export interface ClauseKeys { words: string[]; colon: string; inList: string[]; inBody: string[]; ahead: string }
 export function clauseKeys(grammar: Grammar): ClauseKeys | null {
-  const { identToken, expressionKeywords, reservedWords } = highlightFacts(grammar);
-  if (!identToken) return null;
-  const g = armGraph(grammar), byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
+  const keys = highlightFacts(grammar).objectKeys;
+  if (!keys) return null;
+  const g = armGraph(grammar);
   const preds: number[][] = g.node.map(() => []);
   g.follow.forEach((ns, q) => { for (const n of ns) preds[n].push(q); });
-  const holds = (e: RuleExpr, name: string): boolean => e.type === 'ref' ? e.name === name : e.type === 'alt' || e.type === 'seq' ? e.items.some(x => holds(x, name)) : (e.type === 'group' || e.type === 'quantifier') && holds(e.body, name);
-  const isName = (e: RuleExpr) => e.type === 'ref' && (e.name === identToken.name || (byName.has(e.name) && holds(byName.get(e.name)!, identToken.name)));
-  const isValue = (e: RuleExpr) => e.type === 'ref' && analyzeGrammar(grammar).prattRules.has(e.name);
-  // the lists in braces whose elements are `name colon expression`, by colon
-  const lists = findWindows(g, [isLit('{'), e => e.type === 'sep']).map(([, s]) => g.node[s] as RuleExpr & { type: 'sep' });
-  const keyed = (colon: string) => lists.filter(l => l.element.type === 'ref' && findWindows(g, [isName, isLit(colon), isValue], r => g.rootKind[r] === 'rule' && grammar.rules[g.ruleIndex[r]].name === (l.element as { name: string }).name, true).length);
-  const words = new Set<string>(), separators = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
+  const words = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
   for (const [w, c] of findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), e => e.type === 'literal' && !isKeywordLiteral(e.value)])) {
     const colon = (g.node[c] as { value: string }).value, root = g.root[w];
     if (g.rootKind[root] !== 'rule' || !g.first[root].includes(w)) continue;
     // the brackets of the bodies the clause stands in
     const rule = grammar.rules[g.ruleIndex[root]].name;
     const opened = g.node.flatMap((e, p) => e.type === 'ref' && e.name === rule ? openedBefore(p) : []);
-    const found = opened.length ? keyed(colon) : [];
-    if (!found.length) continue;
+    if (!opened.length || !keys.colons.includes(colon)) continue;
     words.add((g.node[w] as { value: string }).value); colons.add(colon);
-    for (const l of found) separators.add(l.delimiter);
     for (const o of opened) for (const q of preds[o]) { const x = g.node[q]; if (x.type === 'literal') bodies.add(x.value); }
   }
   if (!words.size) return null;
   const any = (xs: Iterable<string>) => [...xs].map(escapeRegex).join('|'), one = (xs: Set<string>) => xs.size > 1 ? `(?:${any(xs)})` : any(xs);
-  const c = one(colons), sep = one(separators);
+  const c = one(colons), sep = one(new Set(keys.before.filter(b => b !== '{')));
   const quotes = grammar.tokens.filter(t => t.string || t.template).flatMap(t => t.template ? [t.template.open] : tokenPatternStringDelimiters(t));
   const constants = [...grammar.scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x.startsWith('constant.language'))).map(([k]) => k);
   const spaced = (before: string[]) => [...before, ...before.map(b => `${b}\\s`)];
-  // the reserved words no value begins with, in the order of `scopes`
-  const statement = [...grammar.scopeOverrides.keys()].filter(k => reservedWords.has(k) && !expressionKeywords.has(k));
   const wholeWord = (ks: string[]) => ks.length ? [`(?:${ks.join('|')})\\b`] : [];
   const literal = [...[...new Set(quotes)].map(escapeRegex), '-?[0-9]', ...wholeWord(constants), `\\{\\s*\\w+\\s*${c}`];
-  const noValue = [...wholeWord(statement), ...commentOpeners(grammar).map(escapeRegex)];
+  const noValue = [...wholeWord(keys.noValue), ...commentOpeners(grammar).map(escapeRegex)];
   return {
     words: [...words],
     colon: c,
-    inList: spaced([...[...separators].map(escapeRegex), '\\{']),
+    inList: spaced([...keys.before].sort((a, b) => Number(a === '{') - Number(b === '{')).map(escapeRegex)),
     inBody: spaced([...bodies].map(escapeRegex).flatMap(b => [`${b}\\{`, `${b} \\{`])),
     ahead: `(?=\\s*${c}(?:\\s*(?:${literal.join('|')})|${noValue.length ? `(?!\\s*(?:${noValue.join('|')}))` : ''}.*${sep}\\s*(?:${['$', ...commentOpeners(grammar).map(escapeRegex)].join('|')})))`,
   };
@@ -3104,6 +3131,7 @@ const FACTS = {
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
+  objectKeys: (g: Grammar) => objectKeys(g),
   clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */
@@ -3119,6 +3147,12 @@ const FACTS = {
   typeLines: (g: Grammar) => typeLines(g),
   valueLines: (g: Grammar) => valueLines(g),
   placedWords: (g: Grammar) => placedWords(g),
+  /** The words after another word and before an expression (`default` in `export default a`), no modifiers. */
+  valueWords: (g: Grammar) => {
+    const graph = armGraph(g), { prattRules } = analyzeGrammar(g), isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value);
+    return [...new Set(findWindows(graph, [isWord, isWord, e => e.type === 'ref' && prattRules.has(e.name)]).map(([, w]) => (graph.node[w] as { value: string }).value))]
+      .filter(w => highlightFacts(g).reservedWords.has(w) && !getScope(g.scopeOverrides, w)?.startsWith('storage.modifier'));
+  },
   /** The words with a `variable.language` scope that no rule writes (`arguments`): names like any other to
    *  the parser, before a `:` a key and before a `(` a method. */
   builtinNames: (g: Grammar) => new Set([...g.scopeOverrides].filter(([w, ss]) => isKeywordLiteral(w) && !highlightFacts(g).allLiterals.has(w) && ss.some(s => s.startsWith('variable.language'))).map(([w]) => w)),

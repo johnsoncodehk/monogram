@@ -214,7 +214,7 @@ const attrSrc = [
 {
   section = 'attributes';
   const { grammar: g } = await load(attrDialect);
-  const name = has('entity.other.attribute-name'), tag = (s: string[]) => inner(s).startsWith('entity.name.tag'), code = (s: string[]) => inner(s).startsWith('variable') || inner(s).startsWith('entity.name.function') || inner(s).startsWith('entity.other.property');
+  const name = has('entity.other.attribute-name'), tag = (s: string[]) => inner(s).startsWith('entity.name.tag'), code = (s: string[]) => inner(s).startsWith('variable') || inner(s).startsWith('entity.name.function') || inner(s).startsWith('entity.other.property') || inner(s).startsWith('meta.object-literal.key');
   const row = (id: string, at: string, nth: number, want: (s: string[]) => boolean) => scopeRow(id, 'pass', undefined, g, attrSrc, at, nth, want);
   rows.push({ section, id: 'the attribute dialect source parses', status: 'pass', check: () => { try { createParser(attrDialect).parse(attrSrc); return { ok: true, saw: 'parsed' }; } catch (e) { return { ok: false, saw: (e as Error).message.slice(0, 100) }; } } });
   row('a joiner of the rules (`on|click`) is in the name', '|click', 0, name);
