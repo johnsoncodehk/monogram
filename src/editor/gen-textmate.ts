@@ -11,6 +11,8 @@ import {
   tokenBlockPatternSource,
   tokenPatternBlockDelimiterSources,
   tokenPatternBlockDelimiters,
+  tokenPatternCanStartWith,
+  tokenPatternEqualsPattern,
   tokenPatternIdentifierExtraChars,
   tokenPatternLeadingSource,
   tokenPatternLiteralPrefix,
@@ -2939,6 +2941,56 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
   }
 }
 
+// A token that is another token with a condition after it (YAML: a mapping key is a plain scalar followed by `:`) becomes
+// one rule with it. As two rules, the first reads the text, does not find what must follow and fails; Oniguruma then looks
+// for it from the next character, and so on to the end of the line, where the second rule had matched at the first
+// character all along. On a line over 1,000 characters, where vscode-oniguruma searches each rule by itself, that costs the
+// square of the line. As one rule, `(key)|(plain)`, the search ends at the first character either matches at.
+// The rule holds, in the order of the list and each in its own capture with its own scope, the two tokens and every token
+// between them that can start where the second can (they are tried before it); it stands where the first stood. The rules
+// between that start with other characters stay where they are; where one is not known to, the list keeps its rules.
+// Its key names its tokens in order: `key-or-num-or-plain`.
+function joinConditionedTokens(grammar: Grammar, repository: Record<string, TmPattern>, topPatterns: { include: string }[], leadsOf: Map<string, string>): void {
+  const tokenOf = new Map(grammar.tokens.map(t => [t.name.toLowerCase(), t]));
+  const flat = (key: string) => { const r = repository[key]; return r?.match !== undefined && r.name !== undefined && r.captures === undefined && tokenOf.has(key); };
+  const starts = (key: string, code: number | undefined): boolean => {
+    const leads = leadsOf.get(key), tok = tokenOf.get(key);
+    return leads !== undefined ? code !== undefined && leads.includes(String.fromCharCode(code)) : tok === undefined || tokenPatternCanStartWith(tok.pattern, code) || (tok.blockPattern !== undefined && tokenPatternCanStartWith(tok.blockPattern, code));
+  };
+  const codes = [undefined, ...Array.from({ length: 128 }, (_, i) => i)];
+  const meet = (a: string, b: string) => codes.some(c => starts(a, c) && starts(b, c));
+  const pairs = grammar.tokens.flatMap(a => {
+    const body = tokenPatternPrefixBeforeTrailingLookahead(a)?.body;
+    return body === undefined ? [] : grammar.tokens.filter(b => b !== a && tokenPatternEqualsPattern(b, body)).map(b => [a.name.toLowerCase(), b.name.toLowerCase()] as const);
+  }).filter(([a, b]) => flat(a) && flat(b) && repository[a].match!.startsWith(repository[b].match!));
+  if (!pairs.length) return;
+  const replaced = new Set<string>();
+  const visit = (x: unknown): void => {
+    if (Array.isArray(x)) { x.forEach(visit); return; }
+    if (!x || typeof x !== 'object') return;
+    Object.values(x).forEach(visit);
+    const o = x as { patterns?: { include?: string }[] };
+    if (Array.isArray(o.patterns)) join(o.patterns);
+  };
+  const join = (list: { include?: string }[]): void => {
+    for (const [a, b] of pairs) {
+      const at = list.findIndex(p => p.include === `#${a}`), end = list.findIndex(p => p.include === `#${b}`);
+      if (at < 0 || end < at) continue;
+      const between = list.slice(at, end + 1).map(p => p.include?.slice(1) ?? ''), members = between.filter(k => k === a || k === b || (flat(k) && meet(k, b)));
+      if (between.some((k, i) => !members.includes(k) && between.slice(i).some(m => members.includes(m) && meet(k, m)))) continue;
+      const key = members.join('-or-');
+      repository[key] ??= { match: members.map(m => `(${repository[m].match})`).join('|'), captures: Object.fromEntries(members.map((m, i) => [String(i + 1), { name: repository[m].name! }])) };
+      list.splice(at, end + 1 - at, { include: `#${key}` }, ...between.filter(k => !members.includes(k)).map(k => ({ include: `#${k}` })));
+      members.forEach(m => replaced.add(m));
+    }
+  };
+  visit(Object.values(repository));
+  join(topPatterns);
+  // a token's own rule that no list includes any more
+  const left = JSON.stringify([repository, topPatterns]);
+  for (const k of replaced) if (!left.includes(`"#${k}"`)) delete repository[k];
+}
+
 // What the TextMate renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
 // generateTmLanguage.
 const tmRefusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
@@ -3342,9 +3394,13 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       // from the token's body (the 3-part `delim content delim`, after the key-sep lookahead is split
       // off); all derived from the token.
       const { delim, escape } = tokenPatternQuoteDelimAndEscape({ pattern: tokenPatternPrefixBeforeTrailingLookahead(tok)!.body })!;
+      // The quote is not one an escape holds (`\"`, `''`): that one is inside a scalar. The scanner looks for this rule over the
+      // whole rest of a line, and a value of embedded JSON has an escaped quote every few characters, each of which would
+      // read on to the scalar's end.
+      const escapeLead = /^(?:\\.|[^\\[(])/.exec(escape)?.[0];
       const region: TmPattern = {
         name: `${scope}.${langName}`,
-        begin: `${escapeRegex(delim)}(?=${tokenPatternSource(tok).slice(escapeRegex(delim).length)})`,
+        begin: `${escapeLead ? `(?<!${escapeLead})` : ''}${escapeRegex(delim)}(?=${tokenPatternSource(tok).slice(escapeRegex(delim).length)})`,
         beginCaptures: { '0': { name: `punctuation.definition.string.begin.${langName}` } },
         end: escapeRegex(delim),
         endCaptures: { '0': { name: `punctuation.definition.string.end.${langName}` } },
@@ -4260,6 +4316,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // clean directives and ABOVE the plain scalars (scopeOrder 6.5) so it only catches what they left and
   // beats the stray-scalar mis-scope. Highlight-only — the parser still rejects the line. The `^` anchor
   // pins it to a line-start `%` (an indented `%` mid-line — e.g. a `key: %v` value — stays a scalar).
+  const leadsOf = new Map<string, string>();   // a rule that is not a token's: the characters it can start with
   const directiveToks = grammar.tokens.filter(t => /(^|\.)keyword\.other\.directive(\.|$)/.test(t.scope ?? ''));
   if (directiveToks.length) {
     const lead = directiveToks.map(t => tokenPatternLeadingSource(t)).find((s): s is string => !!s);
@@ -4269,6 +4326,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
         match: `^[ \\t]*(${escapeRegex(indicator)}[^\\n]*?)[\\t ]*$`,
         captures: { '1': { name: `keyword.other.directive.${langName}` } },
       };
+      leadsOf.set('directive-malformed', ` \t${indicator}`);
       topPatterns.push({ include: '#directive-malformed' });
     }
   }
@@ -6899,6 +6957,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // top-level `patterns` (orderedPatterns / $self) are left untouched, so standalone
   // tokenization is unchanged — `#expression` is inert unless something includes it.
   if (grammar.expressionRule) deriveExpressionEntry(grammar, orderedPatterns, repository);
+
+  joinConditionedTokens(grammar, repository, orderedPatterns, leadsOf);
 
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」): rename Monogram's structural keys to the
   // official names a drop-in must expose, and rewrite all references — in the repository AND the

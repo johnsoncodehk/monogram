@@ -260,7 +260,10 @@ export function tokenCensus(g: Grammar, tmJson: TmGrammarJson): TokenCensus {
   const flatNeutered = (e: any): boolean => !e.begin && !e.patterns && (!e.name || String(e.name).split(' ').every((s: string) => s === root || !s));
   for (const t of g.tokens) {
     if (t.flags.includes('skip')) { skip++; continue; }
-    const flat = repo[t.name.toLowerCase()];
+    // a token joined with others that start alike has no entry of its own: it is one alternative of `#<name>-or-<name>…`,
+    // and its scope is that alternative's capture
+    const name = t.name.toLowerCase(), joined = (Object.entries(repo) as [string, any][]).find(([k, e]) => e.captures && k !== name && k.split('-or-').includes(name));
+    const flat = repo[name] ?? (joined && joined[1].captures[joined[0].split('-or-').indexOf(name) + 1]);
     if (flat) { if (flatNeutered(flat)) neutered.push(`${t.name}→${(flat as any).name ?? '∅'}`); else bump('flat'); continue; }
     if (t.flags.includes('regex')) { bump('regex-family'); continue; }
     if (tokenPatternIsNever(t)) { bump('engine-emitted'); continue; }

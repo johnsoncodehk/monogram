@@ -125,6 +125,7 @@ const GATES: Gate[] = [
   { group: 'highlighter', name: 'textmate-modifier-follow', args: ['test/textmate-modifier-follow.ts'] },
   // real files of every grammar: the tokens themes draw wrong, against test/style-record.json (~5 s)
   { group: 'highlighter', name: 'real-code-style', args: ['test/style-grade.ts', '--gate'] },
+  { group: 'highlighter', name: 'textmate-long-line', args: ['test/textmate-long-line.ts'] },
   { group: 'highlighter', name: 'textmate-dialect', args: ['test/textmate-dialect.ts'] },
   { group: 'highlighter', name: 'tree-sitter-assertions', args: ['test/tree-sitter-assertions.ts'] },
   { group: 'highlighter', name: 'angle-depth', args: ['test/angle-depth-probe.ts'] },
@@ -151,7 +152,7 @@ const QUICK_GATES = new Set([
   'core/indent-extensions', 'core/inert-elements', 'core/text-dialect', 'conformance/js', 'conformance/js-checks', 'conformance/tsx', 'conformance/jsx', 'conformance/html', 'conformance/xml', 'highlighter/xml-scopes',
   'conformance/ts-ast-structure', 'highlighter/textmate-guards', 'highlighter/tree-sitter-assertions', 'highlighter/textmate-dialect',
   'highlighter/textmate-diagnostics', 'highlighter/angle-depth', 'highlighter/monarch-dialect', 'highlighter/raw-text-case-sites',
-  'highlighter/textmate-lookahead-words', 'highlighter/textmate-modifier-follow', 'highlighter/real-code-style', 'yaml/textmate-sites', 'yaml/issue12-regressions',
+  'highlighter/textmate-lookahead-words', 'highlighter/textmate-long-line', 'highlighter/textmate-modifier-follow', 'highlighter/real-code-style', 'yaml/textmate-sites', 'yaml/issue12-regressions',
 ]);
 for (const g of GATES) if (QUICK_GATES.has(`${g.group}/${g.name}`)) g.quick = true;
 if (QUICK_GATES.size !== GATES.filter((g) => g.quick).length) throw new Error('check.ts: a QUICK_GATES name names no gate');
