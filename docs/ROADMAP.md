@@ -186,9 +186,10 @@ incrementality declared in the spec for representation choices only (positions, 
 nodes, parent pointers) and derived otherwise from the calculus's dependencies.
 
 **Open transition (building without slots).** A typed build passes a rule's children to the function that builds its node on a
-stack of slots. The Rust target's expression and type rules no longer do where an arm's children are at fixed places
-(`src/shape/direct-plan.ts`); two forms of a construct plan exist until every arm takes its children directly. Next: the Rust
-target's statements and declarations return their value; when that has landed, the TypeScript target moves and the slot form is deleted.
+stack of slots. The Rust target no longer does for 240 of the tsc shape's 256 arms (`src/shape/direct-plan.ts`): their optional,
+alternative and repeated parts are held in locals too. Two forms of a construct plan exist until every arm takes its children directly.
+Left in Rust: the arms the engine re-binds (`a ? b : c`), arrow functions, and the candidates of a rule that tries several arms and keeps
+the longest. Next: these, and the TypeScript target; then the slot form is deleted.
 
 **Done means:** two reference shapes, a tsc-shaped AST and ESTree, each equal node for node to
 its reference parser on the recorded corpora; specs bind by name only; the shape layer is

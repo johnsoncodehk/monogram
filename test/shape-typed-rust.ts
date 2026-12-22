@@ -156,7 +156,15 @@ check('namedcalc', calcExample, ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;',
     // identifier of the source has an escape (cookIdentSpan); backslashes in strings and regular
     // expressions do not count, one escaped identifier anywhere sends every identifier to the cook.
     const escRows = ['"a\\nb"; /x\\d/; abc;', '\\u0061bc; x.\\u{62}c; abc;', 'f("\\t", y); \\u{78}y = 1;'];
-    check('tsc-escapes', tscSyn, escRows, true);
+    // Arms built from locals (src/shape/direct-plan.ts), one statement a row, so that nothing else in the text decides it:
+    // a value the shape has not refuses the text also where nobody reads it (a modifier on an object's member: accepted
+    // once); an iteration that fails after a token puts it back (`export` as a name, not a modifier: rejected once); a
+    // node that ends inside a branch starts at its arm's first token (`a: 1` started at its colon once).
+    const armRows = ['({ readonly a: 1 });', '({ in a() {} });', '({ export: [], static: 1, get: 2 });', '({ a: 1, b() {}, get c() { return 1; }, [d]: 2, ...e, f });',
+      'for (let i = 0, j = 1; i < 2; i++, j--) {}', 'for (;;) x;', 'for (const a of b) c;', 'for (var a in b, c) d;', 'if (a, b) c; else d;', 'const a = 1, { b, ...c } = d;',
+      'class A<T> extends B<T> implements C { readonly a = 1; static b() {} constructor(private x?: D) { super(); } }', 'export abstract class B {}', 'enum E { A, B = 1 }',
+      'import a, { b as c } from "d";', 'export { a as b };', 'function f<T>(this: A, a?: B, ...c: D[]): a is B {}', 'try { a; } catch { b; } finally { c; }', 'return a, b;'];
+    check('tsc-rows', tscSyn, [...escRows, ...armRows], true);
     // The TypeScript target's shape build carries the same fact (target-ts.ts escScan): its parse()
     // on the same rows.
     const tsFile = join(TMP, 'tsc-escapes.ts');

@@ -3135,6 +3135,7 @@ export type RuleLowering = {
   ind: string;                                   // a statement's indentation
   ifThen(test: string, then: string): string;    // `if test then` (no indentation)
   accept(i: number, form: string | null): string;   // the statement returning alternative i's match; form: the form it sets (RdRule.altForm; null: none, or a unit arm's, set by its call)
+  arm?(i: number, form: string | null): string | null;   // PREDICTIVE / SINGLE: alternative i whole, its steps and its match returned (null or absent: ifThen its condition, accept)
   open(clean: boolean): string;                  // PREDICTIVE / SINGLE: the checkpoint at entry (clean: RdRule.clean, only what accept reads)
   peekOrFail: string;                            // PREDICTIVE: buffer the next token; none: no match
   armJoin: string;                               // between PREDICTIVE arms
@@ -3351,11 +3352,12 @@ function shareCond(g: AltShare, S: StepLowering): string {
 function ruleBody(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLowering): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
+  const whole = (i: number, steps: Step[]): string => L.arm?.(i, setForm(r, L, i)) ?? L.ifThen(condAt(i, steps), L.accept(i, setForm(r, L, i)));
   if (r.predictive) {
-    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${L.ifThen(condAt(i, steps), L.accept(i, setForm(r, L, i)))} }`)}`;
+    const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(firstTest(r.altFirst[i] ?? null, L.steps, false), `{ ${whole(i, steps)} }`)}`;
     return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
-  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0, setForm(r, L, 0)))}`, L.fail(r.clean)];
+  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${whole(0, r.alts[0]!)}`, L.fail(r.clean)];
   // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
   // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
   const shares = L.steps.shaped ? [] : altShares(r);

@@ -14,7 +14,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { candMemoSites, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -22,7 +22,7 @@ import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
-import type { Capture, DirectPlan, Item, Source } from '../shape/direct-plan.ts';
+import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
@@ -2375,6 +2375,7 @@ const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gi
 function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const sig = `    fn ${rec ? 's' : ''}parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
+  if (!rec && !entry && valuedRs(r, ids)) return valuedRuleRs(r, ir, ids);
   return ruleShell(r, ir, ids, {
     ...rsRuleBase('self'),
     steps: entry ? entryStepsRs(rsSteps(ids, 'self', false, true, !FLAT_RS)) : rsSteps(ids, 'self', false, true, rec),
@@ -2394,6 +2395,35 @@ function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = 
     commitFail: `{ return ${rsNo()}; }`,
     pick: pickRs(r),
   });
+}
+// A typed build's rd rule as a function that returns its value (typedPrattRs: the word and its flags), and the rule itself
+// for the callers whose plans read slots: the value in one.
+function valuedRuleRs(r: RdRule, ir: ParserIR, ids: LexIdPlan): string {
+  const id = (i: number): number => SHAPE_RS!.plan.armId(r.name, `alt${i}`), steps = rsSteps(ids, 'self', false, true, false);
+  const direct = (i: number, o: Pick<DirectSiteRs, 'skip' | 'first'>, form: string | null, undo: boolean): string | null => {
+    const d = directRs(id(i), ids);
+    return d && directArmRs(d, id(i), { ir, ids, steps, held: new Map(), ...o }, setFormRs(form), undo);
+  };
+  const L: RuleLowering = {
+    ...rsRuleBase('self'), steps,
+    fn: (lines) => `    fn parse_${r.name}(&mut self) -> bool { let at = self.pos; let (w, f) = self.${r.name}_v(); if f == 0 { return false; } let to = self.pos; self.${rsLib('put_v')}(w, f, at, to); true }
+    fn ${r.name}_v(&mut self) -> (u64, u64) {\n${lines.join('\n')}\n    }`,
+    arm: (i, form) => direct(i, { skip: 0, first: r.predictive ? 't' : null }, form, !r.clean),
+    accept: (i, form) => `{ let v = self.fin_v::<{ ${slotArmRs(id(i))} }>(sb, save); ${setFormRs(form)}return v; }`,
+    open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}`,
+    peekOrFail: '        let t = match self.peek() { Some(t) => t, None => return (0, 0) };',
+    fail: (clean) => (clean ? '        (0, 0)' : '        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);\n        (0, 0)'),
+    openBest: (l) => `        let save = self.pos; let sb = self.scratch.len(); let ${mutRs(l)}ck = self.b.checkpoint();\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(l)}${l.forms ? ' let mut bfm: u8 = 0;' : ''}`,
+    memo: true,
+    cand: (c, form) => candRs(c, id(c.i), `${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
+    closeBest: (forms) => `        self.pos = best_pos;${forms ? '\n        self.form = bfm;' : ''}\n        match best { Some(n) => self.b.value_of(n.h), None => (0, 0) }`,
+    committed: (conds, body) => commitRs(conds, body, 'return (0, 0);'),
+    commit: (c, form) => (c.site === null && !c.nullable ? direct(c.i, { skip: r.altGuard[c.i]?.skip ?? 0, first: 't' }, form, c.undo) : null)
+      ?? commitBodyRs(id(c.i), { ...c, cond: memoCondRs(c.site, c.cond) }, form === null ? undefined : `{ ${setFormRs(form)}}`, false, false, true),
+    commitFail: '{ return (0, 0); }',
+    pick: pickRs(r),
+  };
+  return ruleShell(r, ir, ids, L);
 }
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRule's nudClose).
 const nudFailRs = (): string => `return self.${rsLib('nud_none')}();`;
@@ -2565,9 +2595,11 @@ const synBitRs = (k: number): number => 2 << k;
 /** The direct plan arm id is built from, or null: it keeps its slots (also where a step's literal is a composite the parser joins). */
 function directRs(id: number, ids: LexIdPlan): DirectPlan | null {
   const d = SHAPE_RS!.plan.direct.get(id);
-  const joined = (cs: Capture[]): boolean => cs.some((c) => (c.c === 'ctx' ? joined(c.body) : (c.c === 'one' || c.c === 'list') && c.items.some((x) => x.step.t === 'lit' && gtCompLit(ids, x.step))));
+  const joined = (cs: Capture[]): boolean => cs.some((c) => (c.c === 'one' ? c.items.some((x) => x.step.t === 'lit' && gtCompLit(ids, x.step)) : c.c === 'alt' ? c.branches.some((b) => joined(b.body)) : c.c !== 'test' && joined(c.body)));
   return d === undefined || SHAPE_RS!.wide || joined(d.caps) ? null : d;
 }
+/** Whether rd rule r hands over a value (X_v) as a Pratt rule does: one of its arms is built from captures, and it never matches nothing (a value's span is its tokens'). */
+const valuedRs = (r: RdRule, ids: LexIdPlan): boolean => SHAPE_RS !== null && r.twinOf === undefined && !SHAPE_RS.plan.emptyRules.has(r.name) && r.alts.some((_, i) => directRs(SHAPE_RS!.plan.armId(r.name, `alt${i}`), ids) !== null);
 /** A capture's parts as Rust expressions. */
 type HeldRs = { v?: string; f?: string; o?: string; e?: string; t?: string };
 type DirectSiteRs = {
@@ -2577,20 +2609,36 @@ type DirectSiteRs = {
   /** The leading steps the site has tested; the first token when it is in `t` (known: and tested). */
   skip: number; first: 't' | 'known' | null;
   fail: string;
+  /** What the site puts back when `fail` runs: everything, the position (then nothing built is left there), nothing. */
+  undone: 'all' | 'pos' | 'none';
+  /** What the site does with the value (its start, and its end unless it is the last token's) and its flags: control does not come back from it, unless the arm has no steps. */
+  end: (value: (off: string, end?: string) => string, flags: string) => string;
 };
-/** Arm `id` built from its captures: the statements that run its steps (`fail` where one does not match), the value, its flags. */
-function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boolean; code: string; value: (off: string, end?: string) => string; flags: string } {
+const lsLenRs = (): string => `self.${rsLib('ls_len')}()`;
+// Back to where an attempt began: the position, the builder (ck: its checkpoint), the list stack (ls: its length).
+const undoRs3 = (pos: string, ck: string | null, ls: string | null): string => (ls !== null ? `self.${rsLib('undo_l')}((${pos}, ${ck ?? 'self.b.checkpoint()'}, ${ls}));` : ck !== null ? `self.${rsLib('undo_b')}((${pos}, ${ck}));` : `self.back(${pos});`);
+/** Arm `id` built from its captures: the statements that run its steps (`fail` where one does not match), then the site's
+ * `end` over its value and flags. `list`: it keeps words on the list stack: the site declares `ls`, the length before them, and cuts back to it
+ * where the arm fails (the value cuts back itself). */
+function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boolean; code: string } {
   SHAPE_RS!.directArms.add(id);
-  const held = new Map(o.held), reads = new Set(d.from.map((x) => (x.f === 'list' || x.f === 'miss' ? x.f : `${x.f}${x.at}`)));
-  for (const a of d.syn) if ('at' in a) reads.add(`syn${a.at}`);
-  let first = o.first, last = '', nctx = 0, behind = 0;
-  const pratt = (name: string): PrattRule | undefined => { const r = o.ir.rules.find((x) => x.name === name); return r?.kind === 'pratt' ? r : undefined; };
+  const held = new Map(o.held), key = (x: Source): string => `${x.f}${x.at}`;
+  const lists = [...d.lists.values()], ends = [...d.ends.values()];
+  const reads = new Set([...ends.flatMap((e) => [...e.from, ...e.syn.flatMap((a) => ('fn' in a ? a.from : 'at' in a ? [{ f: 'syn', at: a.at, k: a.k } as Source] : []))]), ...lists.flatMap((l) => [...(l.elem?.from ?? []), ...l.words])].map(key));
+  // first: the token the next capture begins with is held in `tk` (t: the site's; u: a branch's guard bound it, so t stays the arm's first).
+  let first = o.first, tk = 't', last = '', labels = 0;
+  // What the attempt around puts back when it fails: a branch chosen by its first token that fails with something taken undoes it itself where that is less.
+  let undone: 'all' | 'pos' | 'none' = o.undone;
+  const within = <T>(f: { clean: boolean; leaves: boolean }, x: () => T): T => { const was = undone; undone = f.clean ? 'none' : f.leaves ? 'pos' : 'all'; const r = x(); undone = was; return r; };
+  const pratt = (name: string): RuleIR | undefined => o.ir.rules.find((x) => x.name === name);
   // A rule's value and flags (0: it did not match).
   const call = (s: Item['step']): string => {
-    if (s.t !== 'rule' && s.t !== 'ruleBp') throw new Error('rust: a token has no value');
-    const p = pratt(s.name);
-    if (p === undefined) return `(if ${s.lv ? levelRs('self', `self.parse_${s.name}()`) : `self.parse_${s.name}()`} { self.${rsLib('take_v')}() } else { (0, 0) })`;
-    return lvRs(s.lv, `self.${s.name}_v(${s.t === 'ruleBp' ? s.bp : prattTakesBp(p, o.ir) ? '0' : ''})`);
+    if (s.t === 'tok') return `(if ${walkExpr({ ...s, tag: undefined }, o.steps)} { self.${rsLib('take_v')}() } else { (0, 0) })`;
+    if (s.t === 'lit') throw new Error('rust: a literal has no value');
+    const r = pratt(s.name);
+    if (r?.kind === 'pratt') return lvRs(s.lv, `self.${s.name}_v(${s.t === 'ruleBp' ? s.bp : prattTakesBp(r, o.ir) ? '0' : ''})`);
+    if (r?.kind === 'rd' && valuedRs(r, o.ids)) return lvRs(s.lv, `self.${s.name}_v()`);
+    return `(if ${s.lv ? levelRs('self', `self.parse_${s.name}()`) : `self.parse_${s.name}()`} { self.${rsLib('take_v')}() } else { (0, 0) })`;
   };
   const is = (t: string, s: Item['step']): string => (s.t === 'lit' ? `${t}.lid == ${lidOf(o.ids, s.value)}` : `${t}.kid == ${kidOf(o.ids, (s as { name: string }).name)}`);
   // The first of the rules that matches, as (value, flags, tag); none: `none`.
@@ -2598,58 +2646,164 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
     const own = `{ let (w, f) = ${call(x.step)}; if f != 0 { (w, f, ${x.tag}isize) } else { ${rest} } }`;
     return x.ahead === null ? own : `if self.${rsLib('ahead')}(${x.ahead}, true) ${own} else { ${rest} }`;
   }, none);
-  const run = (cs: Capture[], fail: string): string => cs.map((c): string => {
+  const part = (at: number, k: keyof HeldRs): string => held.get(at)?.[k] ?? (() => { throw new Error(`rust: arm ${id}: capture ${at} has no ${k}`); })();
+  const arg = (x: Source): string => {
+    switch (x.f) {
+      case 'val': return part(x.at, 'v'); case 'off': return part(x.at, 'o'); case 'end': return part(x.at, 'e'); case 'tag': return part(x.at, 't');
+      case 'syn': return `syn_word(${part(x.at, 'f')}, ${synBitRs(x.k)})`; case 'arm': return `(T_STRI | SH_ARM_NAME[(${part(x.at, 'f')} >> 16) as usize] as u64)`;
+      default: return `${x.f}${x.at}`;   // (a list's: its locals)
+    }
+  };
+  // A call of the shape builder's method (an argument that reads the parser is bound before the closure: edition 2015 captures `self` whole).
+  const plan = (name: string, args: string[], after = ''): string => {
+    const own = args.filter((x) => x.includes('self.'));
+    const c = `a.${name}(${args.map((x) => (x.includes('self.') ? `x${own.indexOf(x)}` : x)).join(', ')})`;
+    const w = `self.b.with(|a| ${after === '' ? c : `{ let w = ${c}; ${after} w }`})`;
+    return own.length ? `{ ${own.map((x, k) => `let x${k} = ${x}; `).join('')}${w} }` : w;
+  };
+  // Whether a branch's guard on the token it was taken on is all its first capture asks.
+  const onlyFirst = (cs: Capture[], g: NonNullable<FirstSig>): boolean => { const x = cs[0]; return x?.c === 'one' && leafItems(x.items) && [...g.lits, ...g.toks].length > 0 && [...g.lits].every((l) => x.items.some((i) => i.step.t === 'lit' && i.step.value === l)) && [...g.toks].every((k) => x.items.some((i) => i.step.t === 'tok' && i.step.name === k)); };
+  const leafFirst = (cs: Capture[]): boolean => cs[0]?.c === 'one' && leafItems(cs[0].items);
+  // Steps that leave nothing a plan reads, as one condition: tests and at most one token (or a choice of such).
+  const quiet = (cs: Capture[]): string | null => {
+    if (cs.some((c) => (c.c === 'one' ? !leafItems(c.items) || c.items.length > 1 || (['off', 'end', 'tag'] as const).some((f) => reads.has(`${f}${c.n}`)) : c.c !== 'test')) || cs.filter((c) => c.c === 'one').length > 1) return null;
+    return cs.map((c) => (c.c === 'one' ? eat(c.items[0]!.step) : test(c as Capture & { c: 'test' }))).join(' && ') || 'true';
+  };
+  const test = (c: Capture & { c: 'test' }): string => walkExpr({ ...c.step, rec: undefined, tag: undefined } as Step, o.steps);
+  const eat = (s: Item['step']): string => (s.t === 'lit' ? `self.${rsLib('match_lit_r')}(${lidOf(o.ids, s.value)})` : `self.${rsLib('match_tok_r')}(${kidOf(o.ids, (s as { name: string }).name)})`);
+  const take = (s: Item['step']): string => (s.t === 'lit' ? `self.${rsLib('take_lit')}(${lidOf(o.ids, s.value)})` : `self.${rsLib('take_tok')}(${kidOf(o.ids, (s as { name: string }).name)})`);
+  // Whether a list leaves words on the list stack (one no plan reads leaves none).
+  const kept = (c: Capture): boolean => c.c === 'list' && d.lists.has(c.n);
+  // decl null: the captures are locals of the statements around; else they are declared there, absent, and set here.
+  // `close`: what the steps around put back before the arm's end.
+  const run = (cs: Capture[], fail: string, decl: string[] | null, close = ''): string => [...cs.map((c): string => {
+    // What an attempt that fails puts back: nothing where it fails clean (own: its captures are locals of the attempt).
+    const marks = (k: number, f: { clean: boolean; leaves: boolean }, body: Capture[], own = false): [string, string] => {
+      if (f.clean) return ['', ''];
+      const all = inside(body), ls = all.some(kept);
+      const [at, undo] = ls ? ['at_l', 'undo_l'] : f.leaves ? [null, null] : ['at_b', 'undo_b'];
+      return [`let m${k} = ${at === null ? 'self.pos' : `self.${rsLib(at)}()`}; `,
+        `${undo === null ? `self.back(m${k});` : `self.${rsLib(undo)}(m${k});`}${own ? '' : all.map((x) => (x.c === 'one' && reads.has(`tag${x.n}`) ? ` t${x.n} = -1;` : x.c === 'list' && reads.has(`hi${x.n}`) ? ` lo${x.n} = 0; hi${x.n} = 0;` : '')).join('')} `];
+    };
+    const nested = decl ?? decls;
     switch (c.c) {
-      case 'test': last = ''; return `if !(${walkExpr(c.step, o.steps)}) { ${fail} }`;
+      case 'test': return `if !(${test(c)}) { ${fail} }`;
       case 'ctx': {
-        const k = `cx${nctx++}`;
-        return `let ${k} = self.${rsLib('ctx')}; self.ctx = ${ctxWord(c.keep, c.set, k)}; ${run(c.body, `self.ctx = ${k}; ${fail}`)} self.ctx = ${k};`;
+        const k = `cx${labels++}`;
+        return `let ${k} = self.${rsLib('ctx')}; self.ctx = ${ctxWord(c.keep, c.set, k)}; ${run(c.body, `self.ctx = ${k}; ${fail}`, decl, `self.ctx = ${k}; ${close}`)}${over([c]) ? '' : ` self.ctx = ${k};`}`;
       }
       case 'one': {
-        // (at -1: behind the list, where no plan reads it)
-        const n = c.at < 0 ? `z${behind++}` : c.at, h: HeldRs = {}, wants = (...fs: Source['f'][]): boolean => fs.some((f) => reads.has(`${f}${c.at}`));
-        if (c.at >= 0) held.set(c.at, h);
-        if (c.items[0]!.step.t === 'lit' || c.items[0]!.step.t === 'tok') {
-          const c0 = `c${n}`, was = first;
-          first = null;
-          last = `${c0}.end`;
-          Object.assign(h, { o: `${c0}.off`, e: `${c0}.end`, t: `t${n}` });
-          const test = (t: string): string => c.items.map((x) => is(t, x.step)).join(' || ');
-          const tag = wants('tag') ? ` let t${n} = ${c.items.reduceRight((rest, x, i) => (i === c.items.length - 1 ? `${x.tag}isize` : `if ${is(c0, x.step)} { ${x.tag} } else { ${rest} }`), '')};` : '';
-          if (was === 'known') return `let ${c0} = t; self.pos += 1;${tag}`;
-          if (was === 't') return `let ${c0} = t; if !(${test(c0)}) { ${fail} } self.pos += 1;${tag}`;
-          return `let ${c0} = match self.peek() { Some(t) if ${test('t')} => t, _ => { ${fail} } }; self.pos += 1;${tag}`;
+        const n = c.n, h: HeldRs = {}, wants = (f: Source['f']): boolean => reads.has(`${f}${n}`), was = first;
+        const put = (f: string, x: string, ty: string, init: string): string => { if (decl === null) return ` let ${f}${n} = ${x};`; decl.push(`${f}${n} = ${init}${ty}`); return ` ${f}${n} = ${x};`; };
+        held.set(n, h);
+        first = null;
+        if (leafItems(c.items)) {
+          const isOne = (t: string): string => c.items.map((x) => is(t, x.step)).join(' || ');
+          const tagOf = (t: string): string => (c.items.every((x) => x.tag === c.items[0]!.tag) ? `${c.items[0]!.tag}isize` : c.items.reduceRight((rest, x, i) => (i === c.items.length - 1 ? `${x.tag}isize` : `if ${is(t, x.step)} { ${x.tag} } else { ${rest} }`), ''));
+          const only = c.items.length === 1 ? c.items[0]!.step : null, unread = !wants('off') && !wants('end') && !wants('tag');
+          if (decl === null) {
+            const c0 = `c${n}`, tag = wants('tag') ? ` let t${n} = ${tagOf(c0)};` : '';
+            last = `${c0}.end`;
+            Object.assign(h, { o: `${c0}.off`, e: `${c0}.end`, t: `t${n}` });
+            if (was === 'known') return `let ${c0} = ${tk}; self.pos += 1;${tag}`;
+            if (was === 't') return `let ${c0} = ${tk}; if !(${isOne(c0)}) { ${fail} } self.pos += 1;${tag}`;
+            if (only !== null && unread) { last = ''; return `if !${eat(only)} { ${fail} }`; }
+            if (only !== null) return `let ${c0} = match ${take(only)} { Some(t) => t, _ => { ${fail} } };${tag}`;
+            return `let ${c0} = match self.peek() { Some(t) if ${isOne('t')} => t, _ => { ${fail} } }; self.pos += 1;${tag}`;
+          }
+          last = '';
+          Object.assign(h, { o: `o${n}`, e: `e${n}`, t: `t${n}` });
+          const v = was !== null ? tk : 't', set = `${wants('off') ? put('o', `${v}.off`, 'u32', '0') : ''}${wants('end') ? put('e', `${v}.end`, 'u32', '0') : ''}${wants('tag') ? put('t', tagOf(v), 'isize', '-1') : ''}`;
+          return was !== null ? `${was === 't' ? `if !(${isOne(v)}) { ${fail} }` : ''}${set} self.pos += 1;` : only !== null && unread ? `if !${eat(only)} { ${fail} }` : only !== null ? `match ${take(only)} { Some(t) => {${set} } _ => { ${fail} } }`
+            : `match self.peek() { Some(t) if ${isOne('t')} => {${set} } _ => { ${fail} } } self.pos += 1;`;
         }
-        first = null; last = '';
+        last = '';
         Object.assign(h, { v: `v${n}`, f: `f${n}`, t: `t${n}`, o: `o${n}`, e: `e${n}` });
-        const one = c.items.length === 1 && c.items[0]!.ahead === null;
-        return `${wants('off') ? `let o${n} = self.toks[self.pos].off; ` : ''}${one ? `let (${wants('val') ? '' : '_'}v${n}, f${n}) = ${call(c.items[0]!.step)}; if f${n} == 0 { ${fail} }`
-          : `let (${wants('val') ? '' : '_'}v${n}, ${wants('syn') ? '' : '_'}f${n}, ${wants('tag') ? '' : '_'}t${n}) = ${tried(c.items, fail)};`}${wants('end') ? ` let e${n} = self.toks[self.pos - 1].end;` : ''}`;
+        const one = c.items.length === 1 && c.items[0]!.ahead === null, flags = wants('syn') || wants('arm');
+        const at = wants('off') ? `let q${n} = self.pos; ` : '', off = wants('off') ? put('o', `self.toks[q${n}].off`, 'u32', '0') : '', end = wants('end') ? put('e', 'self.toks[self.pos - 1].end', 'u32', '0') : '';
+        if (decl === null) return `${at}${one ? `let (${wants('val') ? '' : '_'}v${n}, f${n}) = ${call(c.items[0]!.step)}; if f${n} == 0 { ${fail} }${wants('tag') ? ` let t${n} = ${c.items[0]!.tag}isize;` : ''}`
+          : `let (${wants('val') ? '' : '_'}v${n}, ${flags ? '' : '_'}f${n}, ${wants('tag') ? '' : '_'}t${n}) = ${tried(c.items, fail)};`}${off}${end}`;
+        const [res, g] = one ? [`let (w, f) = ${call(c.items[0]!.step)}; if f == 0 { ${fail} }`, `${c.items[0]!.tag}`] : [`let (w, ${flags ? '' : '_'}f, ${wants('tag') ? '' : '_'}g) = ${tried(c.items, fail)};`, 'g'];
+        const set = `${wants('val') ? put('v', 'w', 'u64', '0') : ''}${flags ? put('f', 'f', 'u64', '0') : ''}${wants('tag') ? put('t', g, 'isize', '-1') : ''}`;
+        return `${at}${set.includes('= w;') ? res : res.replace('let (w,', 'let (_w,')}${set}${off}${end}`;
+      }
+      case 'opt': {
+        const k = labels++, [mark, undo] = marks(k, c, c.body);
+        first = null;
+        const body = within(c, () => run(c.body, c.clean ? `break 'o${k};` : `break 'o${k} false;`, nested));
+        first = null; last = '';
+        const tries = c.clean ? `'o${k}: { ${body} }` : `${mark}if !'o${k}: { ${body} true } { ${undo}}`;
+        return c.guard === null || leafFirst(c.body) ? `{ ${tries} }` : `if self.${rsLib('ahead')}(${c.guard}, true) { ${tries} }`;
+      }
+      case 'alt': {
+        const k = labels++, was = first, split = over([c]), seen = tk, firsts = c.branches.some((b) => b.first !== null), conds = c.predictive || c.total ? null : c.branches.map((b) => quiet(b.body));
+        if (conds?.every((x) => x !== null) && c.branches.every((b) => b.clean)) { first = null; last = ''; return `if !(${conds.join(' || ')}) { ${fail} }`; }
+        const tries = c.branches.map((b, i) => {
+          // (a chosen branch that fails: the attempt around puts back what it took, or it does)
+          const alone = !c.predictive || !(b.clean || undone === 'all'), out = alone ? `break 'b${k}_${i};` : fail, [mark, undo] = alone ? marks(labels++, b, b.body, split) : ['', ''];
+          first = b.first === null ? null : onlyFirst(b.body, b.first) ? 'known' : 't';
+          tk = 'u';
+          const saved = decls, own: string[] = [];
+          if (split) decls = own;
+          const steps = alone ? within(b, () => run(b.body, out, split ? decl : nested, close)) : run(b.body, out, split ? decl : nested, close), body = split ? `${declared(own)}${steps}` : `${steps} break 'a${k};`;
+          decls = saved;
+          const t = alone ? `${mark}'b${k}_${i}: { ${body} } ${undo}${c.predictive ? fail : ''}` : body;
+          if (b.first !== null) return `if let Some(u) = ft${k} { if ${[...b.first.lits.map((l) => `u.lid == ${lidOf(o.ids, l)}`), ...b.first.toks.map((x) => `u.kid == ${kidOf(o.ids, x)}`)].join(' || ')} { ${t}} }`;
+          return b.set === null || leafFirst(b.body) ? (mark === '' ? t : `{ ${t}}`) : `if self.${rsLib('ahead')}(${b.set}, true) { ${t}}`;
+        });
+        first = null; last = '';
+        const rest = !c.total ? fail : split ? `${close}${finish(d.ends.get(c.branches)!)}` : '';
+        return `${split ? '' : `'a${k}: `}{ ${firsts ? `let ft${k} = ${was !== null ? `Some(${seen})` : 'self.peek()'}; ` : ''}${tries.join(' ')} ${rest} }`;
       }
       case 'list': {
+        const n = c.n, l = d.lists.get(n), own: string[] = [], inner = inside(c.body).some(kept), sep = c.delim !== null;
+        const [mark, undo] = marks(labels++, c, c.body, true), i = labels++;
+        const wants = (f: Source['f']): boolean => reads.has(`${f}${n}`);
+        const put = (f: string, x: string): string => { if (decl === null) return `let ${f}${n} = ${x}; `; decl.push(`${f}${n} = 0usize`); return `${f}${n} = ${x}; `; };
+        if (wants('lend')) nested.push(`lend${n} = 0u32`);
+        if (wants('miss')) nested.push(`miss${n} = 0u64`);
+        first = null;
+        const saved = decls;
+        decls = own;
+        const body = within(c, () => run(c.body, c.clean ? `break 'l${i};` : `break 'i${i} false;`, null));
+        decls = saved;
         first = null; last = '';
-        const el = d.elem!, tag = el.from.some((x) => x.f === 'tag'), arg = (x: Source): string => (x.f === 'val' ? 'w' : x.f === 'tag' ? 'g' : (() => { throw new Error('rust: a list element read beyond its value and tag'); })());
-        return `loop { let (w, _f, ${tag ? '' : '_'}g) = ${tried(c.items, 'break')}; let w = self.b.with(|a| a.direct_elem${id}(${el.from.map(arg).join(', ')}));${el.miss ? ' if miss == 0 && w & TAGM == T_MISS { miss = w; }' : ''} self.b.with(|a| a.ls.push(w)); if !self.${rsLib('match_sep')}(${lidOf(o.ids, c.delim)}) { break; } }`;
+        const word = (x: Source): string => (x.f === 'val' || x.f === 'syn' || x.f === 'arm' ? arg(x) : `${arg(x)} as u64`);
+        const words = l === undefined ? [] : [...(l.elem ? ['w'] : []), ...l.words.map(word)];
+        const elem = l?.elem ? ` let w = ${plan(l.elem.fn.name, l.elem.from.map(arg))};${wants('miss') ? ` if miss${n} == 0 && w & TAGM == T_MISS { miss${n} = w; }` : ''}` : '';
+        const push = `${wants('lend') ? ` lend${n} = self.toks[self.pos - 1].end;` : ''}${elem}${inner ? ` self.b.with(|a| a.ls.truncate(it${i}));` : ''}${l === undefined ? '' : words.length > 1 ? ` self.${rsLib('keep_n')}([${words.join(', ')}]);` : ` self.${rsLib('keep')}(${words[0] ?? '0'});`}`;
+        const each = `${inner ? `let it${i} = ${lsLenRs()}; ` : ''}${declared(own)}`;
+        const guard = c.guard === null || (leafFirst(c.body) && !sep) ? null : `self.${rsLib('ahead')}(${c.guard}, true)`;
+        const once = c.clean ? `${each}${body}${push}` : `${mark}if !'i${i}: { ${each}${body}${push} true } { ${undo}break; }`;
+        const loop = `'l${i}: loop { ${guard !== null && !sep ? `if !${guard} { break; } ` : ''}${once}${sep ? ` if !self.${rsLib('match_sep')}(${lidOf(o.ids, c.delim!)}) { break; }` : ''} }`;
+        return `${wants('lo') ? put('lo', lsLenRs()) : ''}${guard !== null && sep ? `if ${guard} { ${loop} }` : loop}${wants('hi') ? ` ${put('hi', lsLenRs()).trimEnd()}` : ''}`;
       }
     }
-  }).join(' ');
-  const run0 = run(d.caps.slice(o.skip), o.fail);
-  const part = (at: number, k: keyof HeldRs): string => held.get(at)?.[k] ?? (() => { throw new Error(`rust: arm ${id}: capture ${at} has no ${k}`); })();
-  const arg = (x: Source): string => (x.f === 'list' ? 'ls' : x.f === 'miss' ? 'miss' : x.f === 'val' ? part(x.at, 'v') : x.f === 'off' ? part(x.at, 'o') : x.f === 'end' ? part(x.at, 'e') : x.f === 'tag' ? part(x.at, 't')
-    : x.f !== 'syn' ? '' : `syn_word(${part(x.at, 'f')}, ${synBitRs(x.k)})`);
-  const flags = d.syn.reduce((n, a, k) => n | ('c' in a && a.c ? synBitRs(k) : 0), 1 | id << 16);
-  // (offsets off, end; an argument that reads the parser is bound before the closure: edition 2015 captures `self` whole)
-  const value = (off: string, end = last === '' ? 'self.toks[self.pos - 1].end' : last): string => {
-    const args = [...d.from.map(arg), off, end], own = args.filter((x) => x.includes('self.'));
-    const call = `self.b.with(|a| a.direct${id}(${args.map((x) => (x.includes('self.') ? `x${own.indexOf(x)}` : x)).join(', ')}))`;
-    return own.length ? `{ ${own.map((x, k) => `let x${k} = ${x}; `).join('')}${call} }` : call;
+  }), ...(d.ends.has(cs) ? [`${close}${finish(d.ends.get(cs)!)}`] : [])].join(' ');
+  // Whether steps end in the arm's end (each branch of their last alternation in its own).
+  const over = (cs: Capture[]): boolean => { const x = cs[cs.length - 1]; return d.ends.has(cs) || (x?.c === 'ctx' ? over(x.body) : x?.c === 'alt' && x.branches.some((b) => over(b.body))); };
+  // (the absent captures of the arm, declared before its steps)
+  let decls: string[] = [];
+  const declared = (ds: string[]): string => (ds.length === 0 ? '' : ds.length === 1 ? `let mut ${ds[0]!}; ` : `let (${ds.map((x) => `mut ${x.split(' = ')[0]!}`).join(', ')}) = (${ds.map((x) => x.split(' = ')[1]!).join(', ')}); `);
+  const list = d.lists.size > 0;
+  const finish = (e: DirectEnd): string => {
+    const value = (off: string, end = last === '' ? 'self.toks[self.pos - 1].end' : last): string => plan(e.fn.name, [...e.from.map(arg), off, end], list ? 'a.ls.truncate(ls);' : '');
+    const flags = [String(e.syn.reduce((n, a, k) => n | ('c' in a && a.c ? synBitRs(k) : 0), 1 | id << 16)), ...e.syn.flatMap((a, k) => ('at' in a ? [`${part(a.at, 'f')} & ${synBitRs(a.k)}${a.k === k ? '' : ` >> ${a.k} << ${k}`}`]
+      : 'fn' in a ? [`(${plan(a.fn.name, a.from.map(arg))} == W_TRUE) as u64 * ${synBitRs(k)}`] : []))];
+    return o.end(value, flags.map((x) => (flags.length > 1 && /[&{]/.test(x) ? `(${x})` : x)).join(' | '));
   };
+  const caps = o.skip === 0 ? d.caps : d.caps.slice(o.skip), root = d.ends.get(d.caps);
+  if (caps !== d.caps && root) d.ends.set(caps, root);
+  const top = decls, steps = run(caps, o.fail, null), run0 = `${declared(top)}${steps}`;
+  if (caps !== d.caps) d.ends.delete(caps);
   // A token nothing reads is not bound.
-  const code = run0.replace(/let (c\w+) = t; (?!if)/g, (m, c0) => (value('').includes(`${c0}.`) || run0.includes(`${c0}.`) ? m : ''));
-  return {
-    list: d.elem !== null, code, value,
-    flags: [String(flags), ...d.syn.flatMap((a, k) => ('at' in a ? [`${part(a.at, 'f')} & ${synBitRs(a.k)}${a.k === k ? '' : ` >> ${a.k} << ${k}`}`] : []))].map((x, _i, all) => (all.length > 1 && x.includes('&') ? `(${x})` : x)).join(' | '),
-  };
+  return { list, code: run0.replace(/let (c\w+) = [tu]; (?!if)/g, (m, c0) => (run0.includes(`${c0}.`) ? m : '')) };
+}
+/** A committed arm built from its captures, its value `return`ed from the rule's value function; failing, what it advanced
+ * is undone (undo: and what it built). state: what the frame leaves for the caller. */
+function directArmRs(d: DirectPlan, id: number, o: Omit<DirectSiteRs, 'fail' | 'end' | 'undone'>, state: string, undo: boolean, slash = false): string {
+  const x = directSiteRs(d, id, { ...o, fail: "break 'd;", undone: undo ? 'all' : 'pos', end: (value, flags) => `${state} return (${value(o.first === null ? 'self.toks[save].off' : 't.off')}, ${flags});` }), fails = x.code.includes("break 'd;"), body = x.code;
+  return `{ let save = self.pos;${undo ? ' let ck = self.b.checkpoint();' : ''}${slash ? ' let lm = self.lg_len();' : ''}${x.list ? ` let ls = ${lsLenRs()};` : ''} ${fails ? `'d: { ${body} }${slash ? ' self.ended(lm);' : ''} ${undoRs3('save', undo ? 'ck' : null, x.list ? 'ls' : null)}` : body} }`;
 }
 type PrattPartsRs = { F: ReturnType<typeof prattForms>; B: ReturnType<typeof binaryForms>; lf: (f: string) => string; rowAt: (lid: string) => string; won: (c: NudCand) => string; preGated: boolean; L: PrattLowering };
 /** What the typed build prints otherwise than the CST build (prattRule). */
@@ -2660,24 +2814,17 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
   const skipOf = (i: number): number => { const a = r.nudOrder[i]!; return (a.kind === 'seq' ? r.nudSeqGuard[a.index]?.skip : a.kind === 'capped' ? r.nudCappedGuard[a.index]?.skip : 0) ?? 0; };
   const put = (to: string): string => `self.${rsLib('put_v')}(lw, lf, lpos, ${to});`;
   const take = (key: string): string => `(lw, lf) = self.fin_v::<{ ${slotArmRs(id(key))} }>(lsb, lpos);`;
-  const site = (o: Partial<DirectSiteRs>): DirectSiteRs => ({ ir, ids, steps: L.steps, held: new Map(), skip: 0, first: null, fail: '', ...o });
+  const site = (o: Partial<DirectSiteRs>): DirectSiteRs => ({ ir, ids, steps: L.steps, held: new Map(), skip: 0, first: null, fail: '', undone: 'none', end: () => '', ...o });
   const left = (to: string): [number, HeldRs] => [0, { v: 'lw', f: 'lf', o: 'self.toks[lpos].off', e: `self.toks[${to} - 1].end` }];
-  // The node over the left operand becomes the left: its value reads the left, so both are set after it.
-  const over = (x: ReturnType<typeof directSiteRs>, end?: string): string => `lw = ${x.value('self.toks[lpos].off', end)}; lf = ${x.flags};`;
+  // The node over the left operand becomes the left (its attributes may read the left's value: before it is replaced).
+  const over = (after = '', to?: string): DirectSiteRs['end'] => (value, flags) => `${flags.includes('lw') ? `let nf = ${flags}; lw = ${value('self.toks[lpos].off', to)}; lf = nf;` : `lw = ${value('self.toks[lpos].off', to)}; lf = ${flags};`}${after}`;
   // An operator form (its children held by the loop), or its slots: the left put, the operator's leaf and the right operand after it.
   const operator = (key: string, to: string, end: string, rest: Map<number, HeldRs>, slots: string): string => {
     const d = directRs(id(key), ids);
     if (d === null) return `let lsb = self.scratch.len(); ${put(to)} ${slots} ${take(key)}`;
-    return over(directSiteRs(d, id(key), site({ held: new Map([left(to), ...rest]) })), end);
+    return directSiteRs(d, id(key), site({ held: new Map([left(to), ...rest]), end: over('', end) })).code;
   };
   const opLeaf = (end: string, at = 'self.pos'): string => `self.push_leaf(${ttIdOf(ar, '$operator')}, ${at} as u32, t.off, ${end});`;
-  // A committed NUD arm built from its captures, `return`ed; failing, what it advanced is undone.
-  const committedNud = (d: DirectPlan, i: number, state: string, slash: boolean, undo: boolean): string => {
-    const x = directSiteRs(d, id(`nud${i}`), site({ skip: skipOf(i), first: 't', fail: "break 'd;" })), fails = x.code.includes("break 'd;");
-    const body = `${x.code} ${state} return (${x.value('t.off')}, ${x.flags});`;
-    return `{ let save = self.pos;${undo ? ' let ck = self.b.checkpoint();' : ''}${slash ? ' let lm = self.lg_len();' : ''}${x.list ? listRs(d) : ''} ${fails ? `'d: { ${body} }${slash ? ' self.ended(lm);' : ''} self.back(save);${undo ? ' self.b.restore(ck);' : ''}${x.list ? ' self.b.with(|a| a.ls.truncate(ls));' : ''}` : body} }`;
-  };
-  const listRs = (d: DirectPlan): string => ` let ls = self.b.with(|a| a.ls.len());${d.elem!.miss ? ' let mut miss = 0u64;' : ''}`;
   return {
     nudTpl: (c, hole, ck, w) => {
       const call = lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`);
@@ -2695,12 +2842,12 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
       const key = `nud${c.i}`, d = commit ? directRs(id(key), ids) : null, set = `self.form = ${c.form}; self.tail = ${c.tail}; self.capped = ${c.capped};`;
       const undo = `${endSlRs(c.slash)}self.back(save); ${lostRs}`;
       const slots = `${opLeaf('t.end', 'save')} self.${rsLib('put_v')}(v1, f1, save + 1, self.pos);`;
-      const x = d && directSiteRs(d, id(key), site({ held: new Map([[0, { o: 't.off', e: 't.end' }], [1, { v: 'v1', f: 'f1' }]]) }));
+      const x = d && directSiteRs(d, id(key), site({ held: new Map([[0, { o: 't.off', e: 't.end' }], [1, { v: 'v1', f: 'f1' }]]), end: (value, flags) => `${set} return (${value('t.off')}, ${flags});` }));
       return `${commit ? '' : '        '}if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {
             ${c.slash ? 'let lm = self.lg_len(); ' : ''}${commit ? 'let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();\n            ' : ''}self.pos += 1;
             let (v1, f1) = ${operand(r.lv?.prefix, 'pbp')};
             if f1 != 0 && ptgt && ${lf('self.form')} != 0 { ${undo} self.capped = false; return (0, 0); }
-            ${x ? `if f1 != 0 { ${set} return (${x.value('t.off')}, ${x.flags}); }
+            ${x ? `if f1 != 0 { ${x.code} }
             ${undo}` : commit ? `if f1 != 0 { ${slots} let v = self.fin_v::<{ ${slotArmRs(id(key))} }>(sb, save); ${set} return v; }
             ${undo}` : `if f1 != 0 && ${beatsRs(c)} { ${slots} best = Some(${finRs(id(key), 'sb, self.off_at(save), save')}); ${won(c)} } else { ${lostRs} ${endSlRs(c.slash)}}
             self.back(save);`}
@@ -2709,12 +2856,11 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
     commitLeaf: (i, s) => {
       const d = directRs(id(`nud${i}`), ids), state = `self.form = ${s.form}; self.tail = ${s.tail};`;
       if (d === null) return `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${state} return self.fin_v::<{ ${slotArmRs(id(`nud${i}`))} }>(sb, save); }`;
-      const x = directSiteRs(d, id(`nud${i}`), site({ held: new Map([[0, { o: 't.off', e: 't.end' }]]) }));
-      return `{ self.pos += 1; ${state} return (${x.value('t.off', 't.end')}, ${x.flags}); }`;
+      return `{ self.pos += 1; ${directSiteRs(d, id(`nud${i}`), site({ held: new Map([[0, { o: 't.off', e: 't.end' }]]), end: (value, flags) => `${state} return (${value('t.off', 't.end')}, ${flags});` })).code} }`;
     },
     commitSeq: (c) => {
       const d = c.site === null && !c.nullable ? directRs(id(`nud${c.i}`), ids) : null;
-      if (d !== null) return committedNud(d, c.i, `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`}`, c.slash, c.undo);
+      if (d !== null) return directArmRs(d, id(`nud${c.i}`), site({ skip: skipOf(c.i), first: 't' }), `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`}`, c.undo, c.slash);
       return commitBodyRs(id(`nud${c.i}`), { ...c, cond: memoCondRs(c.site, c.cond) }, c.capKept ? `{ self.form = ${c.form}; self.tail = ${c.tail}; }` : c.form === '0' ? `nud ${c.tail} ${c.capped}` : `{ self.form = ${c.form}; self.tail = ${c.tail}; self.capped = ${c.capped}; }`, false, c.slash, true);
     },
     demand: { ...L.demand, nud: (test, bp) => { const ask = `if self.demand(1) { let lm = self.lg_len() - 1; let n = self.${r.name}_nud(${bp ? 'min_bp' : ''}); if n.1 == 0 { self.undo(lm); } return n; }`; return test === null ? ask : `        if ${test} { ${ask} }`; } },
@@ -2730,14 +2876,14 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
                 self.back(led_save); self.scratch.truncate(lsb);${undo}${leave}
             }`;
       // the led switch's case tested the led's first literal
-      const x = directSiteRs(d, id(key), site({ held: new Map([left('led_save')]), first: 'known', fail: "break 'd;" })), fails = x.code.includes("break 'd;");
-      const saved = fails || x.value('').includes('led_save') ? ' let led_save = self.pos;' : '';
-      const body = `${x.code} ${over(x)}${done}`;
+      const x = directSiteRs(d, id(key), site({ held: new Map([left('led_save')]), first: 'known', fail: "break 'd;", undone: clean ? 'pos' : 'all', end: over(done) })), fails = x.code.includes("break 'd;");
+      const saved = fails || x.code.includes('led_save') ? ' let led_save = self.pos;' : '';
+      const body = x.code;
       return fails ? `{
-               ${saved}${ck}${x.list ? listRs(d) : ''}
+               ${saved}${ck}${x.list ? ` let ls = ${lsLenRs()};` : ''}
                 'd: { ${body} }
                 self.back(led_save);${undo}${x.list ? ' self.b.with(|a| a.ls.truncate(ls));' : ''}${leave}
-            }` : `{${saved}${x.list ? listRs(d) : ''} ${body} }`;
+            }` : `{${saved}${x.list ? ` let ls = ${lsLenRs()};` : ''} ${body} }`;
     },
     postfixToks: (kids) => `            match t.kid {
 ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${operator(F.postTok(k).key, '(self.pos - 1)', 't.end', new Map([[1, { o: 't.off', e: 't.end' }]]), 'self.push_leaf(t.kid as u16, self.pos as u32 - 1, t.off, t.end);')} form = ${F.postTok(k).form}; continue; } }`).join('\n')}
@@ -4075,7 +4221,25 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     fn put_v(&mut self, w: u64, f: u64, at: usize, to: usize) { let h = self.b.slot_of(w, f, self.toks[at].off, self.toks[to - 1].end); self.scratch.push(h); }${rsNeed('take_v') ? `
     /// The value of the node a rule just left in a slot.
     ${RS_INLINE}
-    fn take_v(&mut self) -> (u64, u64) { match self.scratch.pop() { Some(h) => self.b.value_of(h), None => (0, 0) } }` : ''}${rsNeed('match_sep') ? `
+    fn take_v(&mut self) -> (u64, u64) { match self.scratch.pop() { Some(h) => self.b.value_of(h), None => (0, 0) } }` : ''}${rsNeed('take_lit') ? `
+    ${RS_INLINE}
+    fn take_lit(&mut self, lid: u16) -> Option<Tok> { match self.peek() { Some(t) if t.lid == lid => { self.pos += 1; Some(t) } _ => None } }` : ''}${rsNeed('take_tok') ? `
+    ${RS_INLINE}
+    fn take_tok(&mut self, kid: u16) -> Option<Tok> { match self.peek() { Some(t) if t.kid == kid => { self.pos += 1; Some(t) } _ => None } }` : ''}${rsNeed('ls_len') ? `
+    // The list stack of the arms built from their children's values: its length, words onto it, an attempt undone.
+    ${RS_INLINE}
+    fn ls_len(&mut self) -> usize { self.b.with(|a| a.ls.len()) }` : ''}${rsNeed('keep') ? `
+    ${RS_INLINE}
+    fn keep(&mut self, w: u64) { self.b.with(|a| a.ls.push(w)) }` : ''}${rsNeed('keep_n') ? `
+    ${RS_INLINE}
+    fn keep_n<const N: usize>(&mut self, ws: [u64; N]) { self.b.with(|a| a.ls.extend_from_slice(&ws)) }` : ''}${rsNeed('undo_l') ? `
+    fn undo_l(&mut self, m: (usize, (usize, usize), usize)) { self.back(m.0); self.b.restore(m.1); self.b.with(|a| a.ls.truncate(m.2)); }` : ''}${rsNeed('undo_b') ? `
+    ${RS_INLINE}
+    fn undo_b(&mut self, m: (usize, (usize, usize))) { self.back(m.0); self.b.restore(m.1); }` : ''}${rsNeed('at_l') ? `
+    ${RS_INLINE}
+    fn at_l(&mut self) -> (usize, (usize, usize), usize) { (self.pos, self.b.checkpoint(), self.b.with(|a| a.ls.len())) }` : ''}${rsNeed('at_b') ? `
+    ${RS_INLINE}
+    fn at_b(&mut self) -> (usize, (usize, usize)) { (self.pos, self.b.checkpoint()) }` : ''}${rsNeed('match_sep') ? `
     /// match_lit, the token left out of the child stack.
     ${RS_INLINE}
     fn match_sep(&mut self, lid: u16) -> bool { match self.peek() { Some(t) if t.lid == lid => { self.pos += 1; true } _ => false } }` : ''}

@@ -337,10 +337,11 @@ of 3 or more cloud machines.
   mostly strings and object literals. Monogram stands less well in this column than in the last one because it
   touches more new memory than oxc does. The start of the process itself is not in the figure.
 - The typed AST does not cover the whole language yet; the percentage is the part of the file it was measured on
-  ([what is missing](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast-2026-12-22-landtyped-expr-direct)).
+  ([what is missing](docs/MEASUREMENT.md#like-for-like-the-typed-ast-against-oxcs-ast)).
 - Instructions, which do not depend on the machine: for the CST monogram executes 10% fewer than oxc on `checker.ts`, fewer
-  on eight of the ten counted inputs, and 3% more on `typescript.d.ts`. For the typed AST, with kept buffers, as many
-  on `checker.ts`, 1% and 5% fewer on `parser.ts` and `typescript.ts`, 16% more on `gen-textmate.ts`. With new buffers the counts cannot
+  on eight of the ten counted inputs, and 3% more on `typescript.d.ts`. For the typed AST, with kept buffers, 9% fewer
+  on `checker.ts`, 10% and 7% fewer on `parser.ts` and `typescript.ts`, 6% more on `gen-textmate.ts`; the times
+  in the table are of the version before, whose typed AST took 2% to 8% more instructions. With new buffers the counts cannot
   be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
   copies many bytes at once.
 - Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).
