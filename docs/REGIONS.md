@@ -688,8 +688,15 @@ the result is the one computed over both lists; for several edits in one call it
 (a token every step kept), which may be less than a comparison of the first and the last stream
 finds (an edit and its undo in one call). With validation on, `relexEdits` copies the old list and
 checks both statements after every step and call; a document reports a failure as `streamEq` false.
-A lexer mode without a windowed relex (an indent grammar; a regex context or a template together
-with a newline token) lexes the whole text again and computes its alignment with `relexAlign` over both lists.
+An indent grammar's lexer (yaml) is not one step per token, so its window is a run of the whole lexer resumed from a kept
+token: a token's metadata says whether the lexer can be restarted after it (`td` 0) and how high the indent stack is
+there (`fd`), both fields idle in that mode and written at the document's first edit, so opening one pays nothing for them, and the stack's columns are read back from the INDENT tokens. Where a restart is
+allowed, and why no read of the edited text decided what stands before it, is derived from the grammar's indent
+plan and token patterns in one place (`src/ir/indent-family.ts`, "The lexer restarted"; `indentRelexPlan`). An edit inside
+a flow collection, after a tag directive or after an unterminated quote is relexed from the last restart point before
+it, to the end of the text where the state never becomes one again.
+A lexer mode without a windowed relex (a regex context or a template together with a newline token; an indent
+grammar whose token reads `indentRelexPlan` cannot bound) lexes the whole text again and computes its alignment with `relexAlign` over both lists.
 
 The anchor rule's reads (clause (ii)) are asked of a document's LONG READERS, not of every token before
 the edit: a token whose read passes the end of the token after it by more than one unit (a regex attempt
@@ -1011,9 +1018,11 @@ compaction renumbers the same way.
   5 with the bound tightened). A first attempt at the tighter bound (lex-match-plan.ts `ovr`,
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
-- An indent grammar (yaml) has no windowed relex and no reuse plan: every edit of a Doc relexes and reparses the whole
-  text (measured at 271 KB: an edit 237 ms, a fresh parse 213 ms). Trigger: a report of editing cost on a large YAML
-  file, or the relex window gaining indent state.
+- An indent grammar (yaml) has no reuse plan (`planSites` refuses its nested nodes): an edit relexes a window but parses the whole
+  text again. Next in the edit-cost work, right after the windowed relex.
+- A YAML document that is one flow collection (JSON-like text) holds no token the lexer can be restarted after, so an edit in it
+  relexes the whole text, as before. Exit: the flow depth and its column kept as restart state; trigger: a report of
+  editing cost on such a file.
 - A markup Doc reuses nested elements (reuse sites), but an edit still does work linear in the file: moving
   the entries after the edit in both token lists, copying the adopted rows and moving the adopted nodes of the
   tree (inside the parse), and indexing the row table. (Go and Rust no longer count the live nodes per edit: the

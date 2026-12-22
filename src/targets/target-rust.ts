@@ -23,7 +23,7 @@ import type { EmitOptions } from './target.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 
@@ -1495,20 +1495,33 @@ function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.fl), read by the flag steps (rsSteps sameLine).
 // recovery: lex_into reads `total` (rsTotalParam; lex_into_t is its copy with it true).
-function indentLexerRust(head: string, recovery: boolean): string {
+function indentLexerRust(head: string, recovery: boolean, window: boolean): string {
+  // the window's lexer of a document (relex-family.ts indFromExtern)
+  const from = (total: boolean): string => `fn ${snake(IND_FROM)}${total ? '_total' : ''}(src: &str, at: &[isize], lim: isize) -> (Vec<Tok>, Vec<isize>, Option<LexErr>) {
+    let r = ${snake(INDENT_LEX_FN)}(src, at, lim${recovery ? `, ${total}` : ''});
+    let mut toks: Vec<Tok> = Vec::new();
+    let err = ind_toks(&r, &mut toks, if at.is_empty() { 0 } else { 1 });
+    let mut tail = r.len() - ${IND_TAIL.sp};
+    if lim >= 0 { tail -= r[r.len() - ${IND_TAIL.sp}] as usize; }
+    (toks, r[tail..].to_vec(), err)
+}
+`;
   return `${head}${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = ${snake(INDENT_LEX_FN)}(src${recovery ? ', total' : ''});
+    ind_toks(&${snake(INDENT_LEX_FN)}(src, &[], -1${recovery ? ', total' : ''}), toks, 0)
+}
+/// Appends the lexer's list r to toks as tokens (from its first token, or after the resumed one); its error.
+fn ind_toks(r: &[isize], toks: &mut Vec<Tok>, from: usize) -> Option<LexErr> {
     let n = r.len();
-    for i in 0..r[n - 1] as usize {
+    for i in from..r[n - 1] as usize {
         let kf = r[4 * i + 2];
         toks.push(Tok { off: r[4 * i] as u32, end: r[4 * i + 1] as u32, kid: (kf >> 3) as u16, lid: r[4 * i + 3] as u16, nl: kf & 1 != 0, fl: (kf & ${TOK_COMMENT | TOK_FLOW}) as u8 });
     }
     if r[n - 4] >= 0 { Some(LexErr { kind: r[n - 4] as isize, off: r[n - 3] as isize, end: r[n - 2] as isize }) } else { None }
 }
-`;
+${window ? from(false) + (recovery ? from(true) : '') : ''}`;
 }
 // The lexer error messages, indent mode's (indent-family.ts INDENT_ERRORS) before the token-stream lexer's.
 const rsLexErr = (ir: ParserIR): string => (ir.indent ? RS_LEX_ERR.replace('        0 => format!', `${INDENT_ERRORS.map((x) => `        ${x.kind} => format!("${x.head}${x.quote ? " '{}'" : ''} at offset {}", ${x.quote ? '&src[off..e.end as usize], ' : ''}off),\n`).join('')}        0 => format!`) : RS_LEX_ERR);
@@ -1818,7 +1831,7 @@ struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
   const loopBody = `        let c = b[pos] as u32;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
-  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${RS_LEX}${lexUtf8Helpers}`, recovery);
+  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${RS_LEX}${lexUtf8Helpers}`, recovery, shared.relexTakes(ir));
   if (el) {
     return elementLexerRust(ir, ids, shared, {
       head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`,

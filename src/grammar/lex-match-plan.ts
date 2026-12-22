@@ -21,7 +21,7 @@ const EOF = -1;
 const TOP = 0x10ffff;
 export const ALL: CSet = [[EOF, TOP]];
 const NONE: CSet = [];
-const CHARS: CSet = [[0, TOP]];
+export const CHARS: CSet = [[0, TOP]];
 
 function norm(rs: [number, number][]): CSet {
   const s = rs.filter(([a, b]) => a <= b).sort((x, y) => x[0] - y[0]);
@@ -147,6 +147,30 @@ export function examinedUnits(p: TokenPattern): CSet {
   }
 }
 
+/** Whether a match attempt of p can read on after a unit c it read (`more`: something after p in its sequence reads).
+ *  examinedUnits is coarser: it holds a unit an attempt reads LAST too (a lookahead's `:` then a line break). */
+export function readsOnAfter(p: TokenPattern, c: number, more = false): boolean {
+  const reads = (q: TokenPattern): boolean => {
+    if (typeof q === 'string') return q.length > 0;
+    switch (q.type) {
+      case 'seq': case 'alt': return q.items.some(reads);
+      case 'repeat': case 'lookahead': return reads(q.body);
+      case 'lookbehind': case 'never': return false;
+      default: return true;
+    }
+  };
+  if (typeof p === 'string') return [...Array(p.length).keys()].some((i) => p.charCodeAt(i) === c && (more || i < p.length - 1));
+  switch (p.type) {
+    case 'anyChar': case 'charClass': return more && intersect(examinedUnits(p), [[c, c]]).length > 0;
+    case 'seq': return p.items.some((it, i) => readsOnAfter(it, c, more || p.items.slice(i + 1).some(reads)));
+    case 'alt': return p.items.some((it) => readsOnAfter(it, c, more));
+    case 'repeat': return readsOnAfter(p.body, c, more || p.max === undefined || p.max > 1);
+    // what follows a lookahead reads again from where the lookahead began, through its own items
+    case 'lookahead': return readsOnAfter(p.body, c, false);
+    case 'lookbehind': case 'anchor': case 'never': return false;
+  }
+}
+
 // n copies of a run of u units, where u may be Infinity: no copy reads nothing.
 const times = (n: number, u: number): number => (n === 0 ? 0 : n * u);
 
@@ -209,6 +233,25 @@ export function continuesAt(p: TokenPattern, c: number): CSet {
   const d = d0 === null ? null : simplify(d0);
   if (d === null || d === '') return NONE;
   return leadClean(d) && !info(d).nullable ? info(d).first : ALL;
+}
+
+/** The units at the second position of an attempt of p whose first unit is one of `firsts` after which it can read on
+ *  after a unit u (readsOnAfter). ALL when not proven. */
+export function readsOnSecond(p: TokenPattern, firsts: number[], u: number): CSet {
+  let out: CSet = NONE;
+  for (const c of firsts) {
+    if (!leadClean(p)) return ALL;
+    const d0 = deriv(p, c);
+    const d = d0 === null ? null : simplify(d0);
+    if (d === null || !readsOnAfter(d, u)) continue;
+    // the rest is a choice: only the alternatives that can read on after u count, each by its first units
+    for (const it of typeof d !== 'string' && d.type === 'alt' ? d.items : [d]) {
+      if (!readsOnAfter(it, u)) continue;
+      if (!leadClean(it) || info(it).nullable) return ALL;
+      out = union(out, info(it).first);
+    }
+  }
+  return out;
 }
 
 /** The fewest units a match of p consumes. */

@@ -4,7 +4,7 @@
 // index LEDs), and a CST→JSON printer over stdin. It is the reference rendering — its CST
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { candMemoSites, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
@@ -528,14 +528,23 @@ function tsFlagTable(name: string, flags: boolean[]): string {
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens. A token's flags beyond nl are its own field (Tok.fl), read by the flag steps (tsSteps sameLine).
 // recovery: lexAll takes `total` (default false: the strict entries lex as the default module does).
-function indentLexerTS(ids: LexIdPlan, scans: string, recovery: boolean): string {
-  return `${renderIdTablesTS(ids, true)}${scans}function lexAll(src: string${recovery ? ', total = false' : ''}): [Tok[], LexErr | null] {
-  const r = ${INDENT_LEX_FN}(src${recovery ? ', total' : ''}), n = r[r.length - 1]!;
+function indentLexerTS(ids: LexIdPlan, scans: string, recovery: boolean, window: boolean): string {
+  // the window's lexer of a document (relex-family.ts indFromExtern)
+  const from = (total: boolean): string => `
+function ${IND_FROM}${total ? 'Total' : ''}(src: string, at: number[], lim: number): [Tok[], number[], LexErr | null] {
+  const r = ${INDENT_LEX_FN}(src, at, lim${recovery ? `, ${total}` : ''});
+  const [toks, err] = indToks(r, at.length > 0 ? 1 : 0);
+  return [toks, lim < 0 ? r.slice(-${IND_TAIL.sp}) : r.slice(-${IND_TAIL.sp} - r[r.length - ${IND_TAIL.sp}]!), err];
+}`;
+  return `${renderIdTablesTS(ids, true)}${scans}// The lexer's list r as tokens (from its first token, or after the resumed one), and its error.
+function indToks(r: number[], from: number): [Tok[], LexErr | null] {
+  const n = Math.max(0, r[r.length - 1]! - from);
   const toks: Tok[] = new Array(n);
-  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = { off: r[4 * i]!, end: r[4 * i + 1]!, nl: (kf & 1) !== 0, kid: kf >> 3, lid: r[4 * i + 3]!, fl: kf & ${TOK_COMMENT | TOK_FLOW} }; }
+  for (let j = 0; j < n; j++) { const i = from + j, kf = r[4 * i + 2]!; toks[j] = { off: r[4 * i]!, end: r[4 * i + 1]!, nl: (kf & 1) !== 0, kid: kf >> 3, lid: r[4 * i + 3]!, fl: kf & ${TOK_COMMENT | TOK_FLOW} }; }
   const kind = r[r.length - 4]!;
   return [toks, kind < 0 ? null : { kind, off: r[r.length - 3]!, end: r[r.length - 2]! }];
-}`;
+}
+function lexAll(src: string${recovery ? ', total = false' : ''}): [Tok[], LexErr | null] { return indToks(${INDENT_LEX_FN}(src, [], -1${recovery ? ', total' : ''}), 0); }${window ? from(false) + (recovery ? from(true) : '') : ''}`;
 }
 // The messages of indent mode's lexer errors (indent-family.ts INDENT_ERRORS), before the token-stream lexer's.
 const tsLexErr = (ir: ParserIR): string => (ir.indent ? TS_LEX_ERR.replace("  return new Error(e.kind === 0 ?", `${INDENT_ERRORS.map((x) => `  if (e.kind === ${x.kind}) return new Error(${J(x.head)}${x.quote ? ` + " '" + src.slice(e.off, e.end) + "'"` : ''} + ' at offset ' + e.off);\n`).join('')}  return new Error(e.kind === 0 ?`) : TS_LEX_ERR);
@@ -543,7 +552,7 @@ const tsLexErr = (ir: ParserIR): string => (ir.indent ? TS_LEX_ERR.replace("  re
 function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
-  if (ir.indent) return indentLexerTS(ids, scans, recovery);
+  if (ir.indent) return indentLexerTS(ids, scans, recovery, shared.relexTakes(ir));
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
   const nl = ir.newlineCfg;

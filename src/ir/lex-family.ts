@@ -741,8 +741,8 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
   if (known) return known;
   const plan: LookPlan = { arms: [], over: [], reach: [], opens: [] };
   cache.set(ir, plan);
-  // Only the windowed relex keeps tokens before an edit.
-  if (!relexMode(ir).window) return plan;
+  // Only the windowed relex keeps tokens before an edit (an indent grammar's has a rule of its own: indentRelexPlan).
+  if (!relexMode(ir).window || ir.indent) return plan;
   const toks = scannedTokens(ir);
   const opens = total ? openTokens(ir) : [];
   plan.opens = opens.map((t) => t.name);

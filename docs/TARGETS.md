@@ -53,8 +53,8 @@ whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir
 that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
 grammar the emit option `shape` is refused. Its documents (`createDoc`, `NewDoc` / `NewDocWith`,
-`Doc::new_with`, and the recovery emission's total documents) relex the whole text on every edit
-(the indent lexer has no resume state) and keep each token's flags beyond its newline in the
+`Doc::new_with`, and the recovery emission's total documents) relex a window around an edit
+(the indent lexer is resumed after a token whose record says it can be; docs/REGIONS.md, "Relex") and keep each token's flags beyond its newline in the
 document's per-token record (`AlignMeta`, bits 16 / 32), with a bit (64) for a token the lexer gave
 no literal id (an unknown character's text can be a literal no punctuation scans: the indent plan's
 `:` in a grammar without one). The edit's alignment of the old and new streams compares those flags
@@ -83,8 +83,8 @@ Measured on a synthetic page of 5031 tokens with one error near its end (a misma
 deleted end tag, a deleted `>`): 724-1377 interpreted steps over 239-253 attempts (one per
 top-level entry, each run natively first), against 23284 interpreted steps for the strict parse
 of the corrected page; the native pass over the entries is not counted in either. The total
-document has no entry reuse for html (no reuse plan: its entries include token branches), so an
-edit relexes and reparses the whole text. Emitted size of the recovery module for html: TS
+document has no top-level entry reuse for html (its entries include token branches); an edit relexes a window and
+reuses the nested nodes it leaves alone. Emitted size of the recovery module for html: TS
 +51,123 B, Go +47,944 B, Rust +72,018 B over the default emission.
 
 Total parsing covers indent grammars (yaml). The indent lexer has a total mode

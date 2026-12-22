@@ -279,6 +279,12 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },
     { doc: '? a\n: [b,\n c]\n--- x\n...\n', ins: INDENT_INS },
+    // the windowed relex, by edits after which the text does not lex (the others: EDIT_SCENARIOS): a quoted scalar cut at a
+    // document marker was matched up to its closer after the marker (delete that one); a quote that is more of a plain scalar in a
+    // flow was read to the end of the text (type its closer there); the restart's line column (`x`'s, which `t` must pass: delete a blank before `t`)
+    { doc: 'a: "b\n---\nc: d"\ne: f\n', ins: ['"'] },
+    { doc: 'a: [b\n "c, d]\ne: f\ng: h\n', ins: ['"'] },
+    { doc: 'a:\n    b: 1\n  x: [1,\n   2] y: "s\n   t"\nz: 1\n', ins: [' '] },
   ],
   typescriptreact: [...NEST_EDIT_DOCS, ...NEST_EDIT_DOCS_TS, ...NEST_EDIT_DOCS_JSX,
     "let a = <p>It's {x} 50%</p>;\nlet b = 1;",
@@ -601,10 +607,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x\na\n  b\nc\nd', batches: [[[3, 3, '\n']]] },
     { init: Array.from({ length: 30 }, (_, i) => `k${String.fromCharCode(97 + (i % 26))}\n  v`).join('\n'), batches: [[[40, 41, 'q']]], minReused: 5 },
   ],
-  // yaml (no reuse plan: every edit relexes and re-parses the whole text): a comment that replaces
-  // white space of its length before a plain scalar's continuation (the comment flag ends the
-  // scalar), and a line break inside a flow that becomes a blank (the multi-line flow flag of the
-  // token after it).
+  // yaml (no reuse plan: every edit re-parses the whole text): a comment that replaces white space of
+  // its length before a plain scalar's continuation (the comment flag ends the scalar), and a line
+  // break inside a flow that becomes a blank (the multi-line flow flag of the token after it).
   yaml: [
     { init: 'a: b  \n  c\nd: e\n', batches: [[[5, 6, '#']]] },
     { init: 'a: b #\n  c\nd: e\n', batches: [[[5, 6, ' ']]] },
@@ -612,6 +617,24 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'a: [b,  c]\nd: e\n', batches: [[[6, 7, '\n']]] },
     { init: 'a: 1\nb:\n  - c\n  - d\n', batches: [[[9, 9, '  ']]] },
     { init: '::\n-: x\n', batches: [[[4, 4, ' ']]] },
+    // The windowed relex (src/ir/indent-family.ts "The lexer restarted"). One word of 80 entries relexes a few lines.
+    { init: 'k:\n  - a: 1\n    b: c\n'.repeat(80), batches: [[[807, 807, 'x']]], maxRelexed: 24 },
+    // Each condition of a restart, by the edit that gives another tree without it:
+    // a line scan that began at an unterminated quote passes its line feed (`it's`: the edit makes the entry nest);
+    { init: "a:\n- it's\n- foo\nb: 1\n", batches: [[[15, 15, ': x']]] },
+    // so does a quoted region's at a line feed after a backslash, and at the next one;
+    { init: 'a:\n- x "a\\\n  b\n- foo\nb: 1\n', batches: [[[20, 20, ': x']]] },
+    // a verbatim tag without its `>` was read to the end of the text;
+    { init: 'a: !<b\nc: d\ne: f\n', batches: [[[16, 16, '>']]] },
+    // a `?` waits for its `:`; a tag handle is in force; one is declared for the next document;
+    { init: '? a\n: b\nc: d\n', batches: [[[6, 6, '- ']]] },
+    { init: '%TAG !e! tag:x,2000:\n---\na: b\nc: d\n', batches: [[[33, 33, '!e!t ']]] },
+    { init: '%TAG !e! tag:x,2000:\n---\na: b\nc: d\n', batches: [[[24, 24, ' !e!t']]] },
+    // inside a flow; after a block scalar (the text's first token: no NEWLINE follows it).
+    { init: 'a: [b,\n c,\n d,\n e]\nf: g\n', batches: [[[12, 12, 'x: ']]] },
+    { init: '  |\n   b\n# x\n  d\n', batches: [[[15, 15, 'x']]] },
+    // The resync: the same token at the same stack height, under another column of the stack.
+    { init: 'a:\n    b:\n      c: 1\n      d: 2\n   e: 3\n   f: 4\n', batches: [[[3, 4, '']]] },
   ],
   calc: [
     { init: '1+2*3', batches: [[[3, 3, '4']]] },
@@ -853,6 +876,13 @@ const TOTAL_FAILED_SCAN_SESSIONS: { name: string; init: string; batches: EditBat
 ];
 // ── (end land/total-relex-failed-scan) ──
 
+// The windowed relex of an indent grammar's total document (src/ir/indent-family.ts): a quote no token closes is a token of
+// no kind whose scan read to the end of the text, so no token after it is a restart point.
+const TOTAL_INDENT_SESSIONS: { name: string; init: string; batches: EditBatch[] }[] = [
+  { name: 'a closing quote deleted and typed again two lines later', init: 'a: "b"\nc: d\ne: f\n', batches: [[[5, 6, '']], [[15, 15, '"']]] },
+  { name: 'an unknown character typed, then a line after it edited', init: 'a:\n  - b\n  - c\nd: e\nf: g\n', batches: [[[7, 7, '`']], [[21, 21, 'h']], [[7, 8, '']]] },
+];
+
 // A document opened in a goal keeps it through its edits (JavaScript's goals, docs/GRAMMAR.md "Goals"). Each row's final
 // text is read differently under its goal than with none named (the goal rejects what no goal accepts), so a document
 // that dropped its goal on an edit gives the no-goal verdict and the row fails. It was probed in TypeScript; in Go and
@@ -935,6 +965,14 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
         gate.failures += tb.length;
       }
+    }
+
+    if (c.grammar === 'yaml') {
+      const tb: string[] = [];
+      const st = totalCheck(r, TOTAL_INDENT_SESSIONS, tb, (i, k) => `${TOTAL_INDENT_SESSIONS[i]!.name}, edit ${k}`, slash);
+      totalStates.push({ label: r.label, kind: 'windowed indent relex', states: st, name: (i) => TOTAL_INDENT_SESSIONS[i]!.name });
+      for (const m of tb) console.log(`  ${c.grammar}/${r.label}: ${m}`);
+      gate.failures += tb.length;
     }
 
     // The total document: the edits that introduce, remove and edit inside each kind, and the typing trace.

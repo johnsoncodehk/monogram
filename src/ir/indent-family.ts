@@ -6,7 +6,8 @@
 //
 // `lexIndent(s) -> ints` (the recovery module's: `lexIndent(s, total)`): four ints per token (start, end, kind id * 8 + flags, literal id), then
 // a trailer of four: the error's kind (-1: none), start and end, and the token count (the list is
-// longer than 4 * count after the flow fold merged tokens). Flags: 1 a line terminator before the
+// longer than 4 * count after the flow fold merged tokens). It takes a resume record and a limit too: see
+// "The lexer restarted" below. Flags: 1 a line terminator before the
 // token, 2 a comment before it, 4 a multi-line flow collection closed before it (the parser's
 // `sameLine` step reads them: parser-ir.ts Step). A target converts the ints to its tokens.
 //
@@ -17,11 +18,12 @@
 //
 // Offsets are in the target's native string units. A column is a count of leading spaces, and a
 // difference of two offsets is used as a column only across ASCII indicators and spaces.
-import { type IndentPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lidOf } from './parser-ir.ts';
+import { type IndentPlan, type LexIdPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lexTokFirstBytes, lidOf } from './parser-ir.ts';
+import { ALL, CHARS, type CSet, readsOnAfter, readsOnSecond, subset, union } from '../grammar/lex-match-plan.ts';
 import type { TokenPattern } from '../grammar/types.ts';
 import type { Expr, Fn, Stmt } from './algo-ir.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { punctNotBeforeName } from './lex-family.ts';
+import { punctNotBeforeName, tokLook } from './lex-family.ts';
 
 export const INDENT_LEX_FN = 'lexIndent';
 // The lexer errors of indent mode (LexErr kinds; 0..4 are the token-stream lexer's): the message
@@ -349,6 +351,11 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
           ])] : []),
           if_(eq('goOn', I(1)), [
             set('pos', 'p'), ...(keepLineCol ? [set('lineCol', 'col')] : []),
+            // a window's lex ends here, before a line that holds a token, after a token it can be resumed after. (Where the test stands decides the
+            // registers the whole loop has: at a line's start it cost Go 1.0% of opening a text, at a line's end Rust 1.9%, here neither.)
+            if_(all(ge('lim', I(0)), gt('pos', 'lim'), gt(len('out'), I(0)), eq('keyCol', I(-1)), ...(ts ? [eq('declLo', 'declHi'), eq('pendLo', len('hs'))] : [])), [
+              if_(all(ge(at('out', sub(len('out'), I(4))), 'lim'), not(isOne(prevKid, [0, ...structKids]))), [BREAK]),
+            ]),
             let_('fold', I(0)),
             if_(gt('col', top), [
               ...foldLine,
@@ -597,6 +604,12 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     let_('ls', I(1)), let_('content', I(0)), ...(keepLead ? [let_('lead', I(0))] : []),
     ...(keepLineCol ? [let_('lineCol', I(0))] : []), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
     ...(ts ? [let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0))] : []),
+    // resumed after a token (relexIndAt's record): the state a lex from the start has there
+    if_(gt(len('at'), I(0)), [
+      set('pos', at('at', I(0))), set('ls', I(0)), set('content', I(1)), ...(keepLineCol ? [set('lineCol', at('at', I(1)))] : []),
+      push('out', at('at', I(2))), push('out', at('at', I(3))), push('out', shl(at('at', I(4)), I(3))), push('out', I(0)),
+      let_('ai', I(AT_HEAD + 1)), while_(lt('ai', len('at')), [...stPush(at('at', 'ai')), inc('ai')]),
+    ]),
     while_(all(lt('pos', n), ok), [
       let_('h', I(0)), let_('mstop', I(0)),
       ...lineStart(),
@@ -612,17 +625,19 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ]),
     let_('w', I(0)),
     if_(ok, [
-      while_(gt('sp', I(1)), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
+      if_(ge('pos', n), [while_(gt('sp', I(1)), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')])]),
       ...merge(),
     ]),
     ...(total ? [if_(all(ok, ge('soft', I(0))), [set('errK', I(0)), set('errOff', 'soft'), set('errEnd', 'soft')])] : []),
+    if_(ge('lim', I(0)), [let_('si', I(0)), while_(lt('si', 'sp'), [push('out', at('st', 'si')), inc('si')])]),
+    push('out', 'sp'), push('out', 'pos'),
     push('out', 'errK'), push('out', 'errOff'), push('out', 'errEnd'), push('out', 'w'),
     ret('out'),
   ];
   const main: Fn = {
     name: INDENT_LEX_FN,
-    doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (error kind or -1, start, end, token count).',
-    params: [{ name: 's', ty: 'str' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['ints'], body,
+    doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (the indent stack\'s height,\nwhere the lex stopped, error kind or -1, start, end, token count).\nat: a resume record (relexIndAt), or empty: from the start. lim: -1, or where to stop: at the first line that starts after a token from there on\nthat a lex can be resumed after; the indent stack then stands before the trailer.',
+    params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['ints'], body,
   };
   // Only the sniffs this grammar's lexer calls (a grammar without block scalars or flows calls fewer):
   // Go compiles an uncalled function; the uncalled-function check (test/portable-lists.ts goUncalled) refuses it.
@@ -636,4 +651,244 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     todo.push(...Object.values(v));
   }
   return [...sn.filter((f) => keep.has(f.name)), ...fns, main];
+}
+
+// ---- The lexer restarted (the windowed relex of an indent grammar's document: relex-family.ts) ----
+// The lexer can be restarted after a token t when everything it carries there is t itself, the indent stack and the
+// column of t's line: t is a named token (no structure token, no block scalar, no punctuation: what follows a
+// punctuation can be decided with it, a compact indicator's INDENT or a closed flow's flag), outside every flow, with
+// no `?` key column waiting for its `:`, no tag handle in force or declared, and no scan before it that failed after
+// reading past a line's end (`far`). A document's meta records it from its first edit on (relex-family.ts relexEdits;
+// opening one pays nothing for it): fd the stack's height after the token, td 0 where the lexer can be restarted after it. The stack's columns are read back from the INDENT tokens (relexIndAt): each stands at its column.
+//
+// THE READS. A token before the restart point must not depend on the edited text. What decides a token reads to the line
+// feed that ends the token's last line at most: the line scans (sniffs) stop at a line break, a pattern whose reads cannot
+// pass a line feed stops at it, a block scalar's end is decided by the first units of the line after it (so it is no
+// restart point, and a named token after it stands past those units). Two kinds of read pass a line feed:
+// - a line scan that counts no unterminated quote as an error (STARTS_BLOCK's) steps over the line feed a quoted region ends at, and
+//   every quoted region's scan over a unit after a backslash. A line without a quote or a backslash, after a line that ends in no
+//   backslash, holds every such scan at its line feed: relexIndLine finds the last such line feed before the edit, and the
+//   anchor ends at or before it;
+// - a token whose pattern can pass a line feed (a quoted scalar over several lines), unterminated or cut at a document
+//   marker, has read past the token made in its place: every token from there on has td 1 (`far`).
+// indentRelexPlan proves the pattern part from the grammar, and gives none (every edit lexes the whole text) where it cannot.
+//
+// THE RESYNC. The new lex stops after a restart point t that starts on a line after the edit. Where the old text has the same
+// token there, a restart point too, with the same stack, the old tokens after it are the new ones: a token after t reads text from t's
+// line on, which the edit left as it was, and starts on a later line than t (the lex stops at a line's start), which sets the line column anew.
+export interface IndentRelex {
+  c: IndentPlan;
+  ids: LexIdPlan;
+  // The first units of the tokens whose pattern can pass a line feed; the kinds tried after one of them that can start
+  // with one of those units; and per such kind the units at a match's end where the match can have read on.
+  units: CSet;
+  after: number[];
+  over: { kid: number; second: CSet; trig: CSet }[];
+  // the quoted scalars that can be cut at a document marker (the lexer's `cut`)
+  cut: number[];
+}
+const LF = 10;
+/** The restart plan of an indent grammar's lexer, or null: the reads of a token cannot be bounded by its line. */
+export function indentRelexPlan(ir: ParserIR): IndentRelex | null {
+  const c = ir.indent;
+  if (!c) return null;
+  const ids = buildLexIdPlan(ir);
+  const kid = (name: string): number => kidOf(ids, name);
+  const toks = ir.tokens.filter((t) => !(c.blockScalar && t.name === c.blockScalar.token));
+  // each token's scans: its pattern, and the one outside flows
+  const forms = toks.map((t): LexTok[] => { const b = c.variants[t.name]?.blockPattern; return [t, ...(b !== undefined ? [{ kind: 'pattern', name: t.name, pattern: b, skip: t.skip } as LexTok] : [])]; });
+  const passes = (t: LexTok): boolean => {
+    switch (t.kind) {
+      case 'string': case 'block': return true;
+      case 'line': return !t.stops.includes(LF);
+      case 'run': return [...t.first, ...t.cont].some(([a, b]) => a <= LF && LF <= b);
+      case 'runBail': return [...t.first, ...t.cont].some(([a, b]) => a <= LF && LF <= b) || readsOnAfter(t.pattern, LF);
+      case 'pattern': return readsOnAfter(t.pattern, LF);
+    }
+  };
+  const firsts = forms.map((fs) => fs.map(lexTokFirstBytes));
+  const plan: IndentRelex = { c, ids, units: [], after: [], over: [], cut: [] };
+  for (let i = 0; i < toks.length; i++) {
+    if (!forms[i]!.some(passes)) continue;
+    // (a skip token leaves no token to mark; a first unit beyond ASCII is not tested)
+    if (toks[i]!.skip || firsts[i]!.some((f) => f === null || f.nonAscii)) return null;
+    const mine = new Set(firsts[i]!.flatMap((f) => f!.bytes));
+    plan.units = union(plan.units, [...mine].map((b) => [b, b] as [number, number]));
+    if (ir.puncts.some((p) => mine.has(p.charCodeAt(0)))) return null;
+    for (let j = i + 1; j < toks.length; j++) {
+      if (!firsts[j]!.some((f) => f === null || f.bytes.some((b) => mine.has(b)))) continue;
+      if (toks[j]!.skip) return null;
+      if (!plan.after.includes(kid(toks[j]!.name))) plan.after.push(kid(toks[j]!.name));
+    }
+    const looks = forms[i]!.map(tokLook).filter((l) => l.over > 1 && l.trig.length > 0);
+    // (only an attempt that can read on after a line feed counts: told by the token's second unit where the pattern is known)
+    const pats = forms[i]!.map((t) => (t.kind === 'pattern' || t.kind === 'runBail' ? readsOnSecond(t.pattern, [...mine], LF) : ALL));
+    if (looks.length) plan.over.push({ kid: kid(toks[i]!.name), second: pats.reduce((a, b) => union(a, b), []), trig: looks.reduce((a: CSet, l) => union(a, l.trig), []) });
+    if (c.variants[toks[i]!.name]?.string && c.blockScalar?.documentMarkers.length) plan.cut.push(kid(toks[i]!.name));
+  }
+  return plan;
+}
+
+// The functions a document of an indent grammar calls beside the lexer (relex-family.ts relexFamily).
+export const IND_META = 'relexIndMeta', IND_AT = 'relexIndAt', IND_LINE = 'relexIndLine', IND_NEXT = 'relexIndNext', IND_FROM = 'lexIndFrom';
+const IND_COL = 'relexIndCol', IND_LINE_COL = 'relexIndLineCol';
+// A resume record: [the token's end, its line's column, the token's offset, end and kind, the indent stack...].
+const AT_HEAD = 5;
+export const IND_AT_HEAD = AT_HEAD;
+// The trailer cells after the stack, from the end of the lexer's list: the stack's height, where the lex stopped.
+export const IND_TAIL = { sp: 6, pos: 5 } as const;
+
+export function indentRelexFns(r: IndentRelex): Fn[] {
+  const { c, ids } = r;
+  const lid = (t: string): number => (ids.lids.includes(t) ? lidOf(ids, t) : 0);
+  const lids = (ts: string[]): number[] => ts.map(lid).filter((l) => l > 0);
+  const kIndent = kidOf(ids, c.indentToken), kDedent = kidOf(ids, c.dedentToken), kNewline = kidOf(ids, c.newlineToken);
+  const structural = (k: Ex): Expr => isOne(k, [kIndent, kDedent, kNewline]);
+  const metaAt = (i: Ex): Expr => ({ k: 'at', list: x('toks'), i: x(i) });
+  const mi = (m: Ex, f: 'off' | 'end' | 'kid' | 'fd'): Expr => ({ k: 'metaInt', m: x(m), f });
+  const ti = (t: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: x(t), f });
+  const unit = (i: Ex): Expr => ({ k: 'code', s: x('text'), i: x(i) });
+  const inSet = (v: Ex, cs: CSet): Expr => (subset(CHARS, cs) ? T : any(...cs.map(([a, b]) => (a === b ? eq(v, I(Math.min(a, 0x10ffff))) : all(ge(v, I(Math.max(a, 0))), le(v, I(b)))))));
+  const both = (a: Expr, b: Expr): Expr => (a === T ? b : b === T ? a : all(a, b));
+  const col: Fn = {
+    name: IND_COL, doc: 'The column of offset q of text when only spaces stand before it on its line, else -1.',
+    params: [{ name: 'text', ty: 'str' }, { name: 'q', ty: 'int' }], ret: ['int'],
+    body: [
+      let_('p', 'q'),
+      while_(all(gt('p', I(0)), eq(unit(sub('p', I(1))), I(32))), [set('p', sub('p', I(1)))]),
+      if_(any(eq('p', I(0)), isOne(unit(sub('p', I(1))), EOL)), [ret(sub('q', 'p'))]),
+      ret(I(-1)),
+    ],
+  };
+  const lineCol: Fn = {
+    name: IND_LINE_COL, doc: 'The lexer\'s line column after token b: the column of the last structure token up to b that stands at the start of a line (0: none does,\nthe text\'s first line at column 0).',
+    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'b', ty: 'int' }], ret: ['int'],
+    body: [
+      let_('j', 'b'),
+      while_(ge('j', I(0)), [
+        if_(structural(mi(metaAt('j'), 'kid')), [let_('c', call(IND_COL, 'text', mi(metaAt('j'), 'off'))), if_(ge('c', I(0)), [ret('c')])]),
+        set('j', sub('j', I(1))),
+      ]),
+      ret(I(0)),
+    ],
+  };
+  const atFn: Fn = {
+    name: IND_AT, doc: 'The resume record of the lexer after token b (a td 0 token): [its end, its line\'s column, its offset, end and kind, the indent stack...],\nthe stack read back from the INDENT tokens before it: one at a line\'s start stands at its column, one after a compact indicator at the line\'s\ncolumn and its distance from the indicator.',
+    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'b', ty: 'int' }], ret: ['ints'],
+    body: [
+      { k: 'let', name: 'out', ty: 'ints', init: { k: 'newList', ty: 'ints' } },
+      { k: 'let', name: 't', ty: 'meta', init: metaAt('b') },
+      push('out', mi('t', 'end')), push('out', call(IND_LINE_COL, 'text', 'toks', 'b')),
+      push('out', mi('t', 'off')), push('out', mi('t', 'end')), push('out', mi('t', 'kid')),
+      let_('need', sub(mi('t', 'fd'), I(1))),
+      { k: 'for', v: '_k', from: I(0), to: add('need', I(1)), body: [push('out', I(0))] },
+      let_('i', 'b'),
+      while_(all(gt('need', I(0)), ge('i', I(0))), [
+        { k: 'let', name: 'm', ty: 'meta', init: metaAt('i') },
+        if_(all(eq(mi('m', 'kid'), I(kIndent)), eq(mi('m', 'fd'), add('need', I(1)))), [
+          let_('c', call(IND_COL, 'text', mi('m', 'off'))),
+          if_(all(lt('c', I(0)), gt('i', I(0))), [set('c', add(call(IND_LINE_COL, 'text', 'toks', 'i'), sub(mi('m', 'off'), mi(metaAt(sub('i', I(1))), 'off'))))]),
+          setAt('out', add(I(AT_HEAD), 'need'), 'c'),
+          set('need', sub('need', I(1))),
+        ]),
+        set('i', sub('i', I(1))),
+      ]),
+      ret('out'),
+    ],
+  };
+  // The state of the walk: the stack's height, the flow depth, the height a `?`'s line had (kq; 0: none waits), whether a tag handle
+  // may be in force (hs) or declared for the next document (hp), and `far`. At a td 0 token all but the height are 0, so a walk
+  // from there (first: false) gives what a walk from the start gives.
+  const qLid = lid('?'), kvLid = lid(c.keyValueSep), ts = c.tagScope, fold = c.foldTokens.length ? kidOf(ids, c.foldTokens[c.foldTokens.length - 1]!) : 0;
+  const opens = lids(c.flowOpen), closes = lids(c.flowClose);
+  const kids = (ns: string[]): number[] => ns.map((n) => kidOf(ids, n)).filter((k) => k > 0);
+  const FAR = r.units.length > 0;
+  const far: Stmt[] = !FAR ? [] : [
+    ...(r.after.length ? [if_(all(isOne('k', r.after), lt(ti('t', 'off'), len('text'))), [if_(inSet(unit(ti('t', 'off')), r.units), [set('far', I(1))])])] : []),
+    ...r.over.map((o) => if_(all(eq('k', I(o.kid)), lt(ti('t', 'end'), len('text'))), [if_(both(inSet(unit(ti('t', 'end')), o.trig), inSet(unit(add(ti('t', 'off'), I(1))), o.second)), [set('far', I(1))])])),
+    // (cut at a marker: a line feed and the marker follow, and the token's end is no plain closer)
+    ...(r.cut.length ? [if_(all(isOne('k', r.cut), lt(ti('t', 'end'), len('text')), gt(sub(ti('t', 'end'), ti('t', 'off')), I(0))), [
+      let_('te', ti('t', 'end')),
+      if_(all(eq(unit('te'), I(LF)), call(MARKER_AT, 'text', add('te', I(1)))), [
+        if_(any(lt(sub('te', ti('t', 'off')), I(2)), ne(unit(sub('te', I(1))), unit(ti('t', 'off'))), isOne(unit(sub('te', I(2))), [34, 39, 92])), [set('far', I(1))]),
+      ]),
+    ])] : []),
+    // more of a plain scalar in a flow (the lexer's midScalar), merged into the scalar before it: any such unit in it
+    ...(fold && opens.length ? [if_(all(gt('flow', I(0)), eq('k', I(fold))), [
+      let_('u', ti('t', 'off')),
+      while_(lt('u', ti('t', 'end')), [if_(inSet(unit('u'), r.units), [set('far', I(1))]), inc('u')]),
+    ])] : []),
+  ];
+  const clear: Expr[] = [...(opens.length ? [eq('flow', I(0))] : []), ...(qLid ? [eq('kq', I(0))] : []), ...(ts ? [eq('hs', I(0)), eq('hp', I(0))] : []), ...(FAR ? [eq('far', I(0))] : [])];
+  const prevKid: Expr = ti({ k: 'at', list: x('tk'), i: sub('i', I(1)) }, 'kid');
+  const punct: Stmt[] = [
+    ...(opens.length ? [if_(isOne('l', opens), [inc('flow')], closes.length ? [if_(all(isOne('l', closes), gt('flow', I(0))), [set('flow', sub('flow', I(1)))])] : undefined)] : []),
+    // a `?` that leads its line: the height at the line's start (the token there, or none on the text's first line)
+    ...(qLid ? [if_(all(eq('l', I(qLid)), ...(opens.length ? [eq('flow', I(0))] : [])), [
+      if_(eq('i', I(0)), [if_('first', [set('kq', I(1))])], [
+        if_(structural(prevKid), [
+          set('kq', I(1)),
+          let_('j', sub('i', I(1))),
+          while_(ge('j', I(0)), [
+            if_(all(structural(mi({ k: 'at', list: x('meta'), i: x('j') }, 'kid')), ge(call(IND_COL, 'text', mi({ k: 'at', list: x('meta'), i: x('j') }, 'off')), I(0))), [set('kq', mi({ k: 'at', list: x('meta'), i: x('j') }, 'fd')), BREAK]),
+            set('j', sub('j', I(1))),
+          ]),
+        ]),
+      ]),
+    ]),
+    // the key / value separator that leads a line at that height takes the `?`
+    ...(kvLid ? [if_(all(eq('l', I(kvLid)), gt('kq', I(0)), eq('kq', 'sp'), gt('i', I(0))), [if_(eq(prevKid, I(kNewline)), [set('kq', I(0))])])] : [])] : []),
+    ...(FAR ? [if_(all(eq('l', I(0)), lt(ti('t', 'off'), len('text'))), [if_(inSet(unit(ti('t', 'off')), r.units), [set('far', I(1))])])] : []),
+  ];
+  const metaFn: Fn = {
+    name: IND_META, doc: 'The meta of the tokens tk of text: fd the indent stack\'s height after a token, td 0 where the lexer can be restarted after it (src/ir/indent-family.ts).\nThe walk starts at height sp0: at the text\'s first token (first), or after a td 0 token.',
+    params: [{ name: qLid || far.length ? 'text' : '_text', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'sp0', ty: 'int' }, { name: qLid ? 'first' : '_first', ty: 'bool' }], ret: ['metas'],
+    body: [
+      { k: 'let', name: 'meta', ty: 'metas', init: { k: 'newList', ty: 'metas', cap: len('tk') } },
+      let_('sp', 'sp0'), ...(opens.length ? [let_('flow', I(0))] : []), ...(qLid ? [let_('kq', I(0))] : []), ...(ts ? [let_('hs', I(0)), let_('hp', I(0))] : []), ...(FAR ? [let_('far', I(0))] : []),
+      { k: 'for', v: 'i', from: I(0), to: len('tk'), body: [
+        { k: 'let', name: 't', ty: 'tok', init: { k: 'at', list: x('tk'), i: x('i') } },
+        let_('k', ti('t', 'kid')), let_('td', I(1)),
+        ...(punct.length ? [if_(eq('k', I(0)), [let_('l', ti('t', 'lid')), ...punct])] : []),
+        if_(all(ne('k', I(0)), ne('k', I(kNewline))), [
+          if_(eq('k', I(kIndent)), [inc('sp')], [
+            if_(eq('k', I(kDedent)), [set('sp', sub('sp', I(1))), ...(qLid ? [if_(lt('sp', 'kq'), [set('kq', I(0))])] : [])], [
+              ...far,
+              ...(ts ? [
+                if_(isOne('k', kids(ts.directiveTokens)), [set('hp', I(1))]),
+                if_(isOne('k', kids(ts.activateTokens)), [set('hs', 'hp'), set('hp', I(0))]),
+                if_(isOne('k', kids(ts.resetTokens)), [set('hs', I(0)), set('hp', I(0))]),
+              ] : []),
+              if_(all(...clear, lt('sp', I(65536)), ...(c.blockScalar ? [ne('k', I(kidOf(ids, c.blockScalar.token)))] : [])), [set('td', I(0))]),
+            ]),
+          ]),
+        ]),
+        let_('fd', 'sp'), if_(gt('fd', I(65535)), [set('fd', I(65535))]),
+        push('meta', { k: 'mkMeta', off: ti('t', 'off'), end: ti('t', 'end'), kid: x('k'), nl: { k: 'tokNl', t: x('t') }, fd: x('fd'), pd: I(0), lc: F, lb: F, hd: F, td: x('td'), fl: { k: 'tokInt', t: x('t'), f: 'fl' } } as Expr),
+      ] },
+      ret('meta'),
+    ],
+  };
+  const line: Fn = {
+    name: IND_LINE, doc: 'The last line feed before `from` that no read of the lexer that decided a token before it passes: its line holds no quote and no backslash,\nand the line before ends in no backslash (src/ir/indent-family.ts); -1: none.',
+    params: [{ name: 'text', ty: 'str' }, { name: 'from', ty: 'int' }], ret: ['int'],
+    body: [
+      let_('q', I(-1)), let_('i', 'from'),
+      while_(gt('i', I(0)), [
+        set('i', sub('i', I(1))),
+        let_('c', unit('i')),
+        if_(eq('c', I(LF)), [
+          if_(ge('q', I(0)), [if_(any(eq('i', I(0)), ne(unit(sub('i', I(1))), I(92))), [ret('q')])]),
+          set('q', 'i'),
+        ], [if_(isOne('c', [34, 39, 92]), [set('q', I(-1))])]),
+      ]),
+      ret('q'),
+    ],
+  };
+  const next: Fn = {
+    name: IND_NEXT, doc: 'The start of the first line after offset p of text, -1: none.',
+    params: [{ name: 'text', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'],
+    body: [let_('i', 'p'), while_(lt('i', len('text')), [inc('i'), if_(eq(unit(sub('i', I(1))), I(LF)), [ret('i')])]), ret(I(-1))],
+  };
+  return [...(r.cut.length ? [{ name: MARKER_AT, doc: '', params: [{ name: 's', ty: 'str' as const }, { name: 'i', ty: 'int' as const }], ret: ['bool' as const], body: [], extern: true }] : []), col, lineCol, atFn, metaFn, line, next];
 }

@@ -21,7 +21,7 @@ import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE,
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
 // Go strings are indexed by UTF-8 byte: every offset and length printed here is in bytes.
@@ -900,20 +900,38 @@ function buildLexCandidates(
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.Fl), read by the flag steps (goSteps sameLine).
 // recovery: lexInto takes `total` (goTotalParam).
-function indentLexerGo(head: string, recovery: boolean): string {
+function indentLexerGo(head: string, recovery: boolean, window: boolean): string {
+  // the window's lexer of a document (relex-family.ts indFromExtern)
+  const from = (total: boolean): string => `
+func ${IND_FROM}${total ? 'Total' : ''}(src string, at []int, lim int) ([]Tok, []int, *lexErr) {
+\tr := ${INDENT_LEX_FN}(src, at, lim${recovery ? `, ${total}` : ''})
+\tfrom, tail := 0, len(r) - ${IND_TAIL.sp}
+\tif len(at) > 0 { from = 1 }
+\tif lim >= 0 { tail -= r[len(r)-${IND_TAIL.sp}] }
+\ttoks, err := indToks(r, nil, from)
+\treturn toks, r[tail:], err
+}`;
   return `${head}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
 // lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
 func lexInto(src string, buf []Tok, _ *lexStacks) ([]Tok, *lexErr) {
-\tr := ${INDENT_LEX_FN}(src${recovery ? ', total' : ''})
+\treturn indToks(${INDENT_LEX_FN}(src, nil, -1${recovery ? ', total' : ''}), buf, 0)
+}
+// indToks is the lexer's list r as tokens (from its first token, or after the resumed one) in buf[:0], or in a list of their number where
+// buf is smaller; and its error.
+func indToks(r []int, buf []Tok, from int) ([]Tok, *lexErr) {
 \tn := len(r)
-\ttoks := buf[:0]
-\tfor i := 0; i < r[n-1]; i++ {
-\t\tkf := r[4*i+2]
-\t\ttoks = append(toks, Tok{Off: uint32(r[4*i]), End: uint32(r[4*i+1]), Kid: uint16(kf >> 3), Lid: uint16(r[4*i+3]), Nl: kf&1 != 0, Fl: uint8(kf & ${TOK_COMMENT | TOK_FLOW})})
+\tm := r[n-1] - from
+\tif m < 0 { m = 0 }
+\tif cap(buf) < m { buf = make([]Tok, m) }
+\ttoks := buf[:m]
+\tfor i := range toks {
+\t\tc := r[4*(from+i):][:4:4]
+\t\tkf := c[2]
+\t\ttoks[i] = Tok{Off: uint32(c[0]), End: uint32(c[1]), Kid: uint16(kf >> 3), Lid: uint16(c[3]), Nl: kf&1 != 0, Fl: uint8(kf & ${TOK_COMMENT | TOK_FLOW})}
 \t}
 \tif r[n-4] >= 0 { return toks, &lexErr{Kind: r[n-4], Off: r[n-3], End: r[n-2]} }
 \treturn toks, nil
-}`;
+}${window ? from(false) + (recovery ? from(true) : '') : ''}`;
 }
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
@@ -1468,7 +1486,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
-  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery);
+  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery, shared.relexTakes(ir));
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {

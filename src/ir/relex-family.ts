@@ -37,7 +37,7 @@
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
 import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
-import { hardLexKinds } from './indent-family.ts';
+import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
 import { type CharSet, type Expr, type Fn, type ListTy, type Lowering, type MetaFlag, type MetaInt, type RecordDecl, type Stmt, type TokInt, type Ty, printFns } from './algo-ir.ts';
@@ -65,6 +65,8 @@ export interface RelexMode {
   // A root region: its frame stays at the bottom of the stack (the lexer pushes it on an empty one),
   // and a token's depth does not count it: the root's children are depth 0, as code outside frames.
   root: boolean;
+  // An indent grammar's restart plan (indent-family.ts indentRelexPlan): its window has a step of its own (indentRelexStepFn).
+  indent: IndentRelex | null;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
   regionKids: number[];
   // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, and the
@@ -97,8 +99,8 @@ export interface RelexMode {
 }
 
 export function relexMode(ir: ParserIR): RelexMode {
-  // An indent grammar's lexer is whole-text (indent-family.ts): no window either.
-  const window = !ir.indent && ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
+  const indent = indentRelexPlan(ir);
+  const window = ir.indent ? indent !== null : (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg;
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;
@@ -114,6 +116,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     raw: window && !!ir.elements && elementTagAt(ir.elements),
     inert: window && !!ir.elements && elementInertAt(ir.elements) ? ir.elements.root!.inert!.prefix : '',
     root: window && !!ir.elements?.root,
+    indent,
     regionKids: regionKids(ir, ids),
     tokFl: !!ir.indent,
     adjacent: hasAdjacentSteps(ir),
@@ -320,7 +323,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -373,8 +376,9 @@ const checkStreamEqFn = (m: RelexMode): Fn => ({
   params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }],
   ret: ['bool'],
   body: [
-    { k: 'letCall', names: ['fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text') },
+    { k: 'letCall', names: [m.indent ? '_' : 'fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text') },
     if_(failed('err'), [ret(F)]),
+    ...(m.indent ? [let_('fresh', 'metas', call(IND_META, 'text', 'freshTk', I(1), T))] : []),
     if_(or(ne(len('fresh'), len('meta')), ne(len('freshTk'), len('tk'))), [ret(F)]),
     for_('i', I(0), len('fresh'), [
       let_('f', 'meta', at('fresh', 'i')),
@@ -1167,6 +1171,93 @@ function windowRelexStepFn(m: RelexMode): Fn {
   };
 }
 
+// The window's lexer of an indent grammar, printed with each target's lexer: the tokens a lex of s resumed by the record `at` (empty: from
+// the start) makes up to the first one from offset lim on it can be resumed after (lim -1: to the end), the end of the lexer's list from the
+// indent stack on (IND_TAIL), and its error.
+const indFromExtern = (m: RelexMode): Fn => ({ name: nm(m, IND_FROM), doc: '', params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }], ret: ['toks', 'ints', ERR], body: [], extern: true });
+
+// windowRelexStep of an indent grammar (the restart and the resync: indent-family.ts "The lexer restarted"). A lex that finds no
+// resync at its limit is made again from the anchor to a limit four times as far: the work stays within a constant of the last one's.
+function indentRelexStepFn(m: RelexMode): Fn {
+  const FL = m.total ? ['newFlags'] : [];
+  const splice = (oIdx: Ex, err: Ex): Stmt[] => [
+    { k: 'letCall', names: ['newToks', 'newTk', 'prefix', 'suffix'], call: call('relexSplice', 'oldText', 'oldToks', 'oldTk', 'newText', 'win', 'lexed', 'rb', oIdx, 'delta') },
+    ...(m.total ? [let_('newFlags', 'ints', call('relexFlagSplice', 'newText', 'newTk', 'flags', 'rb', oIdx, len('win')))] : []),
+    ret('newToks', 'newTk', ...FL, 'relexed', 'prefix', 'suffix', err),
+  ];
+  const tail = (cell: number): Expr => at('tail', sub(len('tail'), I(cell)));
+  return {
+    name: nm(m, 'windowRelexStep'),
+    doc: 'One edit: keep the tokens before the anchor (the last token the lexer can be restarted after that no read of the edited text decided), lex on\n' +
+      'from it, and adopt the old suffix, moved, at the first such token past the edit that the old text has too, with the same state.\n' +
+      `Returns (meta, tokens${m.total ? ', the flagged tokens' : ''}, tokens relexed, the alignment, the lexer error).`,
+    params: [
+      { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas', take: true }, { name: 'oldTk', ty: 'toks', take: true },
+      ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'newText', ty: 'str' },
+      { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' },
+    ],
+    ret: [...(['metas', 'toks'] as Ty[]), ...(m.total ? ['ints' as const] : []), 'int', 'idx', 'idx', ERR],
+    body: [
+      let_('delta', 'int', sub(len('ins'), sub('end', 'start'))),
+      let_('rb', 'int', I(-1)),
+      let_('from', 'int', I(0)),
+      let_('sp0', 'int', I(1)),
+      let_('rec', 'ints', newList('ints')),
+      let_('q', 'int', call(IND_LINE, 'oldText', 'start')),
+      if_(ge('q', I(0)), [
+        // the last token that ends at or before q (token ends never decrease), then back to a restart point
+        let_('lo', 'int', I(0)),
+        let_('hi', 'int', len('oldToks')),
+        while_(lt('lo', 'hi'), [
+          let_('mid', 'int', shr(add('lo', 'hi'), I(1))),
+          if_(le(mi(at('oldToks', 'mid'), 'end'), 'q'), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
+        ]),
+        set('rb', sub('lo', I(1))),
+        while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
+        if_(ge('rb', I(0)), [
+          set('rec', call(IND_AT, 'oldText', 'oldToks', 'rb')),
+          set('from', mi(at('oldToks', 'rb'), 'end')),
+          set('sp0', mi(at('oldToks', 'rb'), 'fd')),
+        ]),
+      ]),
+      let_('relexed', 'int', I(0)),
+      let_('oldLen', 'int', len('oldToks')),
+      let_('lim', 'int', I(-1)),
+      if_(gt('oldLen', I(0)), [set('lim', call(IND_NEXT, 'newText', add('start', len('ins'))))]),
+      let_('lexed', 'toks', newList('toks')),
+      let_('win', 'metas', newList('metas')),
+      let_('err', ERR, NO_ERR),
+      let_('done', 'bool', F),
+      while_({ k: 'not', e: x('done') }, [
+        { k: 'letCall', names: ['stepToks', 'tail', 'stepErr'], call: call(nm(m, IND_FROM), 'newText', 'rec', 'lim') },
+        set('lexed', 'stepToks'),
+        set('err', 'stepErr'),
+        ...softErr(m),
+        set('win', call(IND_META, 'newText', 'lexed', 'sp0', lt('rb', I(0)))),
+        set('relexed', add('relexed', len('win'))),
+        if_(or(failed('err'), lt('lim', I(0)), ge(tail(IND_TAIL.pos), len('newText'))), [set('done', T)], [
+          let_('t', 'meta', last('win')),
+          let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(mi('t', 'off'), 'delta'), mi('t', 'kid'))),
+          if_(ge('oIdx', I(0)), [
+            let_('o', 'meta', at('oldToks', 'oIdx')),
+            if_(and(eq(mi('t', 'td'), I(0)), eq(mi('o', 'td'), I(0)), eq(mi('o', 'end'), sub(mi('t', 'end'), 'delta')), eq(mi('o', 'fd'), mi('t', 'fd'))), [
+              let_('was', 'ints', call(IND_AT, 'oldText', 'oldToks', 'oIdx')),
+              let_('same', 'bool', T),
+              for_('j', I(IND_AT_HEAD), len('was'), [if_(ne(at('was', 'j'), at('tail', sub('j', I(IND_AT_HEAD)))), [set('same', F)])]),
+              if_('same', splice('oIdx', NO_ERR)),
+            ]),
+          ]),
+          set('lim', call(IND_NEXT, 'newText', add('from', shl(sub('lim', 'from'), I(2))))),
+        ]),
+      ]),
+      if_(failed('err'), [ret('oldToks', 'oldTk', ...(m.total ? ['flags'] : []), 'relexed', I(0), I(0), 'err')]),
+      { k: 'comment', text: 'No resync: the window ran to the end of the text, and replaces every old token after the anchor.' },
+      let_('lastOld', 'int', sub('oldLen', I(1))),
+      ...splice('lastOld', NO_ERR),
+    ],
+  };
+}
+
 /** The arguments of a relexEdits call. A windowed relex TAKES the document's two lists (`toks`, `tk`: spelled as the target
  * hands a list over; the document assigns the returned ones) and its list of long readers (`look`, relexLookSplice: empty
  * in a new document, and wherever the document drops its token lists; it stays empty in a mode without reads past a token) and is told whether to check its alignment (a document with
@@ -1236,6 +1327,8 @@ function relexEditsFn(m: RelexMode): Fn {
     name: nm(m, RELEX_EDITS), doc, params, ret: retTy,
     body: [
       { k: 'run', call: call('checkEdits', 'text', 'edits') },
+      // An indent grammar's restart state is computed at the document's first edit, and marked so in `look` (which such a grammar uses for nothing else).
+      ...(m.indent ? [if_(eq(len('look'), I(0)), [set('toks', call(IND_META, 'text', 'tk', I(1), T)), push('look', I(1))])] : []),
       let_('curText', 'str', { k: 'lend', e: x('text') }),
       let_('relexed', 'int', I(0)),
       let_('oldN', 'idx', len('toks')),
@@ -1299,6 +1392,7 @@ export function relexFamilyFns(m: RelexMode): Fn[] {
 export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const fns: Fn[] = [];
   const u = new UnitSets();
+  if (m.indent) fns.push(...indentRelexFns(m.indent), indFromExtern(m));
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
@@ -1315,7 +1409,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       fns.push(readToFn(m), walkReadsFn(m), readsAnchorFn(m), lookSpliceFn(m), lookOkFn(m));
     }
     if (m.inert) fns.push(inertStartFn(m));
-    fns.push(relexSpliceFn(), windowRelexStepFn(m), checkEditsFn());
+    fns.push(relexSpliceFn(), m.indent ? indentRelexStepFn(m) : windowRelexStepFn(m), checkEditsFn());
   }
   fns.push(relexEditsFn(m));
   return { fns, sets: u.sets };
@@ -1345,7 +1439,7 @@ export function relexTotalFns(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
     lookFns.push(isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
-  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.window ? [flagSpliceFn(), flagsOkFn(), windowRelexStepFn(t)] : []), relexEditsFn(t)], sets: u.sets };
+  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t)], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
 const lexFlagExterns = (): Fn[] => [

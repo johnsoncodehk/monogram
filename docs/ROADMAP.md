@@ -51,7 +51,7 @@ Where what `jsTarget` had is now:
 |---|---|
 | Total parsing: error recovery, diagnostics with `expected …` messages, zero-width `$missing` nodes, diagnostic labels | the emit option `recovery`: `parseTotal` (TS; Go / Rust likewise), recovery family in `src/ir/recovery-family.ts` |
 | Total incremental documents (an edit of a rejected text gives a tree and diagnostics) | `createTotalDoc` (TS; Go / Rust likewise) |
-| Indent-mode grammars (`yaml.ts`) | strict and total parsing (`src/ir/indent-family.ts`); incremental and total documents on the three targets (whole-text relex per edit; `test/fixtures/indententries.ts` for a grammar whose items are reused) |
+| Indent-mode grammars (`yaml.ts`) | strict and total parsing (`src/ir/indent-family.ts`); incremental and total documents on the three targets (an edit relexes a window and parses the whole text again; `test/fixtures/indententries.ts` for a grammar whose items are reused) |
 | Markup grammars (`html.ts`) | strict and total parsing, documents |
 | Incremental editing of all six grammars, gated by `incremental-grammars` | `Doc` / total documents, the same gate |
 | The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | not ported: a CST of plain objects (TS) or builder arenas (Go, Rust); each `Doc` owns its tree |
@@ -223,10 +223,9 @@ being moved into the shared layer first (item 1), and after that a new target is
 
 - **More vscode#203212 bundles**: low-effort first (ini, diff, git config, xml); the large ones
   (ruby, perl, c/c++, groovy) each need an instrumentable official parser and a corpus.
-- **Incremental lex for stateful grammars**: token-stream grammars re-lex only a local window
-  around an edit, but indent, markup and newline grammars re-lex from the file head on every
-  edit, because their lexer carries cross-line state (indent stack, flow depth, markup mode)
-  that no token records.
+- **Incremental lex for stateful grammars**: token-stream, markup and indent grammars re-lex a local
+  window around an edit; a grammar with both a newline token and a regex context or templates re-lexes from
+  the file head on every edit (`relexMode`, `src/ir/relex-family.ts`).
 - **Highlighter long tail**: where a construct provably exceeds the TextMate model, the derived
   tree-sitter target resolves it ([HIGHLIGHTER-EVIDENCE.md](HIGHLIGHTER-EVIDENCE.md#the-ceiling-and-the-bar-for-claiming-it)).
 - **JavaScript productions still accepted against the specification** and the remaining
