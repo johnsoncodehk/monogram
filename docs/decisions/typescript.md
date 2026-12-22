@@ -11,9 +11,9 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 21 | 4 | 3 | 0 | 14 | 17 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 513 | 222 | 0 | 291 | 0 | 274 |
-| star | 143 | 141 | 0 | 2 | 0 | 49 |
-| opt | 311 | 278 | 0 | 33 | 0 | 132 |
+| inline choice | 514 | 222 | 0 | 292 | 0 | 274 |
+| star | 144 | 142 | 0 | 2 | 0 | 49 |
+| opt | 311 | 278 | 0 | 33 | 0 | 134 |
 | sep | 129 | 19 | 0 | 110 | 0 | 0 |
 
 | finding | count |
@@ -586,7 +586,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Stmt
 
-- Stmt (19 alternatives):
+- Stmt (20 alternatives):
   - `!`, `(`, `+`, `++`, `-`, `--`, `<`, `[` and 10 more: one token: committed to expr (#18) (takes a mark: it can fail after `Expr`)
   - `;`: one token: committed to empty (#13)
   - `@`, `class`, `enum`, `export`, `function`: one token: committed to decl (#17)
@@ -600,6 +600,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `debugger`: one token: committed to debugger_ (#14) (takes a mark: it can fail after `'debugger'`)
   - `do`: one token: committed to do_ (#5) (takes a mark: it can fail after `'do'`)
   - `for`: two tokens: committed to for_ (#3) (takes a mark: it can fail after `'for'`)
+  - `global`: two tokens: committed to expr (#18), unless labelled (#12), decl (#17) admit the token (then the frame) (takes a mark: it can fail after `Expr`)
   - `if`: two tokens: committed to if_ (#2) (takes a mark: it can fail after `'if'`)
   - `import`: two tokens: committed to expr (#18), unless decl (#17) admits the token (then the frame) (takes a mark: it can fail after `Expr`)
   - `interface`, `namespace`, `type`: two tokens: committed to expr (#18), unless labelled (#12), decl (#17) admit the token (then the frame) (takes a mark: it can fail after `Expr`)
@@ -619,9 +620,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <Regex> and 2 more: one token: committed to expr (#18) (takes a mark: it can fail after `Expr`)
   - <Decorator>: one token: committed to decl (#17)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#16) at `await` only before 'using'; using (#16) at `using` only before '['|'{'|Ident; decl (#17) at `abstract`, `accessor`, `override`, `private` and 3 more only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20; decl (#17) at `async` only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…16; decl (#17) at `const` only before 'enum'; decl (#17) at `import` only before '*'|'defer'|'type'|'{'|Ident|String; decl (#17) at `interface`, `namespace`, `type` only before Ident; decl (#17) at `module` only before Ident|String; decl (#17) at `static` only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20
+  - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#16) at `await` only before 'using'; using (#16) at `using` only before '['|'{'|Ident; decl (#17) at `abstract`, `accessor`, `override`, `private` and 3 more only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21; decl (#17) at `async` only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…17; decl (#17) at `const` only before 'enum'; decl (#17) at `global` only before '{'; decl (#17) at `import` only before '*'|'defer'|'type'|'{'|Ident|String; decl (#17) at `interface`, `namespace`, `type` only before Ident; decl (#17) at `module` only before Ident|String; decl (#17) at `static` only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; if_ (#2) only before '('; for_ (#3) only before '('|'await'; while_ (#4) only before '('; switch_ (#6) only before '('; try_ (#11) only before '{'; labelled (#12) only before ':'; with_ (#15) only before '('; using (#16) only before '['|'using'|'{'|Ident
-  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `declare`, the keys above where an `unless` candidate admits the token, over variable (#1), labelled (#12), using (#16), decl (#17), expr (#18)
+  - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `declare`, the keys above where an `unless` candidate admits the token, over variable (#1), labelled (#12), using (#16), decl (#17), expr (#18), declareAlone (#19)
 - one token, no mark: 1 star, 1 opt
 - Stmt / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Stmt / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
@@ -851,26 +852,27 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Decl
 
-- Decl (26 alternatives):
+- Decl (28 alternatives):
   - `@`, `abstract`, `accessor`, `override`, `private`, `protected`, `public`, `readonly` and 1 more: one token: committed to prefixed (#13) (takes a mark: it can fail after `alt((DecoratorExpr many(DecoratorExpr))…`)
   - `async`: two tokens: committed to asyncFunction (#2), unless asyncGenerator (#3), seq (#14) admit the token (then the frame) (takes a mark: it can fail after `'async'`)
   - `class`: two tokens: committed to namedClass (#6), unless anonymousClass (#7) admits the token (then the frame) (takes a mark: it can fail after `'class'`)
-  - `const`: two tokens: committed to const_ (#24) (takes a mark: it can fail after `'const'`)
+  - `const`: two tokens: committed to const_ (#26) (takes a mark: it can fail after `'const'`)
   - `declare`: two tokens: committed to declared (#12), unless declare (#9), declare2 (#10), declare3 (#11) admit the token (then the frame) (takes a mark: it can fail after `'declare'`)
   - `enum`: two tokens: committed to enum_ (#8) (takes a mark: it can fail after `'enum'`)
-  - `export`: two tokens: committed to exportAsNamespace (#17), unless exportDeclaration (#18), exportDefault (#19), exportAll (#20), exportNamed (#21) and 2 more admit the token (then the frame) (takes a mark: it can fail after `'export'`)
+  - `export`: two tokens: committed to exportAsNamespace (#19), unless exportDeclaration (#20), exportDefault (#21), exportAll (#22), exportNamed (#23) and 2 more admit the token (then the frame) (takes a mark: it can fail after `'export'`)
   - `function`: two tokens: committed to function_ (#0), or to generator (#1), whichever the second token admits
-  - `import`: two tokens: committed to importDeclaration (#25) (takes a mark: it can fail after `'import'`)
+  - `global`: two tokens: committed to global (#18) (takes a mark: it can fail after `'global'`)
+  - `import`: two tokens: committed to importDeclaration (#27) (takes a mark: it can fail after `'import'`)
   - `interface`: two tokens: committed to interface (#4) (takes a mark: it can fail after `'interface'`)
-  - `module`: two tokens: committed to module (#16) (takes a mark: it can fail after `'module'`)
+  - `module`: two tokens: committed to module (#16), unless module2 (#17) admits the token (then the frame) (takes a mark: it can fail after `'module'`)
   - `namespace`: two tokens: committed to namespace (#15) (takes a mark: it can fail after `'namespace'`)
   - `type`: two tokens: committed to type (#5) (takes a mark: it can fail after `'type'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 6 more: no candidate, the list fails
   - <Decorator>: one token: committed to prefixed (#13) (takes a mark: it can fail after `alt((DecoratorExpr many(DecoratorExpr))…`)
-  - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; asyncFunction (#2) at `async` only before 'function'; asyncGenerator (#3) at `async` only before 'function'; namedClass (#6) at `class` only before Ident; anonymousClass (#7) at `class` only before '<'|'extends'|'implements'|'{'; declare (#9) at `declare` only before 'function'; declare2 (#10) at `declare` only before 'module'; declare3 (#11) at `declare` only before 'global'
-  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; interface (#4) only before Ident; type (#5) only before Ident; namedClass (#6) only before Ident; anonymousClass (#7) only before '<'|'extends'|'implements'|'{'; enum_ (#8) only before Ident; declare (#9) only before 'function'; declare2 (#10) only before 'module'; declare3 (#11) only before 'global'; seq (#14) only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…16; namespace (#15) only before Ident; module (#16) only before Ident|String; exportAsNamespace (#17) only before 'as'; exportDeclaration (#18) only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20; exportDefault (#19) only before '@'|'default'|Decorator; exportAll (#20) only before '*'|'type'; exportNamed (#21) only before '{'; exportEquals (#22) only before '='; exportNamedType (#23) only before 'type'; const_ (#24) only before 'enum'; importDeclaration (#25) only before '*'|'defer'|'type'|'{'|Ident|String
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over asyncFunction (#2), asyncGenerator (#3), namedClass (#6), anonymousClass (#7), declare (#9), declare2 (#10) and 11 more
-- one token, no mark: 15 inline choices, 28 star, 46 opt, 5 sep
+  - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; asyncFunction (#2) at `async` only before 'function'; asyncGenerator (#3) at `async` only before 'function'; namedClass (#6) at `class` only before Ident; anonymousClass (#7) at `class` only before '<'|'extends'|'implements'|'{'; declare (#9) at `declare` only before 'function'; declare2 (#10) at `declare` only before 'module'; declare3 (#11) at `declare` only before 'global'; module2 (#17) at `module` only before String
+  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; interface (#4) only before Ident; type (#5) only before Ident; namedClass (#6) only before Ident; anonymousClass (#7) only before '<'|'extends'|'implements'|'{'; enum_ (#8) only before Ident; declare (#9) only before 'function'; declare2 (#10) only before 'module'; declare3 (#11) only before 'global'; seq (#14) only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…17; namespace (#15) only before Ident; module (#16) only before Ident|String; module2 (#17) only before String; global (#18) only before '{'; exportAsNamespace (#19) only before 'as'; exportDeclaration (#20) only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21; exportDefault (#21) only before '@'|'default'|Decorator; exportAll (#22) only before '*'|'type'; exportNamed (#23) only before '{'; exportEquals (#24) only before '='; exportNamedType (#25) only before 'type'; const_ (#26) only before 'enum'; importDeclaration (#27) only before '*'|'defer'|'type'|'{'|Ident|String
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over asyncFunction (#2), asyncGenerator (#3), namedClass (#6), anonymousClass (#7), declare (#9), declare2 (#10) and 13 more
+- one token, no mark: 15 inline choices, 29 star, 44 opt, 5 sep
 - Decl / function_: `sep(Param, ',')`: by attempt
 - Decl / function_: `opt(':' alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident…`: one token; takes a mark: it can fail after `':'`
 - Decl / function_: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident sameLin…`: by attempt; takes a mark: branch 0: it can fail after `Ident`
@@ -935,7 +937,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl / declare: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident sameLin…`: by attempt; takes a mark: branch 0: it can fail after `Ident`
 - Decl / declare: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Decl / declare2: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / declared: `alt(Decl \| Stmt)`: by attempt
+- Decl / declared: `alt(Decl \| &(alt('var' \| 'let' \| 'const' \| opt(… …) 'us…`: by attempt
 - Decl / prefixed: `alt(alt(('abstract'\|'public'\|'private'\|'protected'\|'rea…`: one token; takes a mark: branch 0: it can fail after `alt(('abstract'\|'public'\|'private'\|'pro…`
 - Decl / prefixed: `alt(('abstract'\|'public'\|'private'\|'protected'\|'readonl…`: one token; takes a mark: branch 0: it can fail after `('abstract'\|'public'\|'private'\|'protect…`
 - Decl / prefixed: `alt(('static') &{'*'\|'['\|BigInt\|BinaryNumber\|…6})`: one token; takes a mark: branch 0: it can fail after `('static')`
@@ -988,6 +990,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl / namespace: `many(('.' Ident))`: one token; takes a mark: it can fail after `'.'`
 - Decl / module: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident many(('…`: by attempt
 - Decl / module: `many(('.' Ident))`: one token; takes a mark: it can fail after `'.'`
+- Decl / module2: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Decl / exportAsNamespace: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Decl / exportDeclaration: `alt(Decl \| ('let'\|'const'\|'var') Binding many((',' Bind…`: by attempt; takes a mark: branch 1: it can fail after `('let'\|'const'\|'var')`; branch 2: it can fail after `opt('await' sameLine)`
 - Decl / exportDeclaration: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
@@ -1022,6 +1025,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl / exportDefault: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident sameLin…`: by attempt; takes a mark: branch 0: it can fail after `Ident`
 - Decl / exportDefault: `alt(Block \| !{'{'} alt(';' \| !(sameLine) \| &{'}'}))`: by attempt
 - Decl / exportDefault: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+- Decl / exportDefault: `opt('abstract' sameLine)`: one token; takes a mark: it can fail after `'abstract'`
 - Decl / exportDefault: `alt('extends' alt(!(alt(… … \| … … …)) sep(alt(… … …), '…`: one token; takes a mark: branch 0: it can fail after `'extends'`; branch 1: it can fail after `'implements'`
 - Decl / exportDefault: `alt(!(alt('{' !{'}'} \| '{' '}' (','\|'{'\|'extends'\|'impl…`: by attempt
 - Decl / exportDefault: `sep(alt(!{'extends'\|'implements'} !('{' '}' !{','\|'exte…`: by attempt
@@ -1035,6 +1039,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Decl / exportDefault: `alt(!{'extends'\|'implements'} !('{' '}' !{','\|'extends'…`: by attempt
 - Decl / exportDefault: `sep(alt(!{'extends'\|'implements'} !('{' '}' !{','\|'exte…`: by attempt
 - Decl / exportDefault: `alt(!{'extends'\|'implements'} !('{' '}' !{','\|'extends'…`: by attempt
+- Decl / exportDefault: `opt('abstract' sameLine)`: one token; takes a mark: it can fail after `'abstract'`
 - Decl / exportDefault: `alt('extends' alt(!(alt(… … \| … … …)) sep(alt(… … …), '…`: one token; takes a mark: branch 0: it can fail after `'extends'`; branch 1: it can fail after `'implements'`
 - Decl / exportDefault: `alt(!(alt('{' !{'}'} \| '{' '}' (','\|'{'\|'extends'\|'impl…`: by attempt
 - Decl / exportDefault: `sep(alt(!{'extends'\|'implements'} !('{' '}' !{','\|'exte…`: by attempt

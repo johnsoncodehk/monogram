@@ -462,10 +462,14 @@ check('tsc modifiers: the same declaration with and without wrappers differs onl
   assert.deepEqual(Object.entries(dependencies(tscExprShape)).filter(([, d]) => d.inherited.length > 0), []);
 });
 
-// A statement whose node has no modifiers cannot be given any: `declare x;` is outside the subset, never an expression
-// statement without its word.
+// A statement whose node has no modifiers cannot be given any: it is a refusal, never the node without its word. (The spec
+// here says so of a variable statement: under tsc's own, `declare` stands before nothing else that is a statement.)
 check('tsc modifiers: a node with no modifiers of its own is not given any', () => {
-  assert.throws(() => run(typescript, tscExprShape.spec, 'declare x;'), (e) => e instanceof ShapeUnmapped && e.rule.startsWith('Decl.declared') && e.arm === 'with(stmt, modifiers) of a ExpressionStatement');
+  const rules = tscExprShape.spec.rules as Record<string, Record<string, Term>>;
+  const bare = { ...tscExprShape.spec, rules: { ...rules, Stmt: { ...rules.Stmt!, variable: node('EmptyStatement', {}) } } } as typeof tscExprShape.spec;
+  assert.throws(() => run(typescript, bare, 'declare var x;'), (e) => e instanceof ShapeUnmapped && e.rule.startsWith('Decl.declared') && e.arm === 'with(stmt, modifiers) of a EmptyStatement');
+  const kinds = (v: unknown): string[] => (v as { fields: { statements: { kind: string }[] } }).fields.statements.map((x) => x.kind);
+  assert.deepEqual(kinds(run(typescript, tscExprShape.spec, 'declare x;')), ['ExpressionStatement', 'ExpressionStatement']);
 });
 
 // The loader classifies every inherited equation: RIGHT-DEPENDENT when it reads a leaf to the right

@@ -171,24 +171,24 @@
   "corpus": "conformance/internalModules",
   "view": "expression statement",
   "units": 9,
-  "compared": 1,
-  "identical": 1,
+  "compared": 9,
+  "identical": 9,
   "outOfSubset": 0
  },
  "tsc conformance/internalModules top-level statement": {
   "corpus": "conformance/internalModules",
   "view": "top-level statement",
   "units": 304,
-  "compared": 283,
-  "identical": 280,
-  "outOfSubset": 15
+  "compared": 290,
+  "identical": 290,
+  "outOfSubset": 14
  },
  "tsc conformance/internalModules file": {
   "corpus": "conformance/internalModules",
   "view": "file",
   "units": 61,
   "compared": 52,
-  "identical": 49,
+  "identical": 52,
   "outOfSubset": 9
  },
  "tsc conformance/decorators expression statement": {
@@ -339,40 +339,40 @@
   "corpus": "conformance/es6",
   "view": "expression statement",
   "units": 1003,
-  "compared": 1001,
-  "identical": 1001,
+  "compared": 1003,
+  "identical": 1003,
   "outOfSubset": 0
  },
  "tsc conformance/es6 top-level statement": {
   "corpus": "conformance/es6",
   "view": "top-level statement",
   "units": 3283,
-  "compared": 3281,
-  "identical": 3281,
-  "outOfSubset": 2
+  "compared": 3283,
+  "identical": 3283,
+  "outOfSubset": 0
  },
  "tsc conformance/es6 file": {
   "corpus": "conformance/es6",
   "view": "file",
   "units": 926,
-  "compared": 924,
-  "identical": 924,
-  "outOfSubset": 2
+  "compared": 926,
+  "identical": 926,
+  "outOfSubset": 0
  },
  "tsc conformance/externalModules expression statement": {
   "corpus": "conformance/externalModules",
   "view": "expression statement",
   "units": 8,
-  "compared": 4,
-  "identical": 4,
+  "compared": 8,
+  "identical": 8,
   "outOfSubset": 0
  },
  "tsc conformance/externalModules top-level statement": {
   "corpus": "conformance/externalModules",
   "view": "top-level statement",
   "units": 151,
-  "compared": 149,
-  "identical": 147,
+  "compared": 151,
+  "identical": 151,
   "outOfSubset": 0
  },
  "tsc conformance/externalModules file": {
@@ -380,7 +380,7 @@
   "view": "file",
   "units": 58,
   "compared": 58,
-  "identical": 56,
+  "identical": 58,
   "outOfSubset": 0
  },
  "tsc conformance/declarationEmit expression statement": {

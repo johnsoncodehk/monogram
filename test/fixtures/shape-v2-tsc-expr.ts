@@ -671,6 +671,7 @@ const interfaceOf = (own: Item[], ownPresent: Term): Term => declaration('Interf
 const aliasType: Term = match(text('type'), { intrinsic: node('IntrinsicKeyword', {}, { from: 'type', to: 'type' }) }, child('type'));
 const declareWord: Term = token('DeclareKeyword', literal('declare'));
 const moduleBlock: Term = node('ModuleBlock', { statements: child('stmt') }, { from: literal('{'), to: literal('}') });
+const globalModule: Record<string, Term> = { name: node('Identifier', { text: c('global') }, { from: literal('global'), to: literal('global') }), body: moduleBlock, flags: c('GlobalAugmentation') };
 const moduleOf = (name: Term, flags?: string): Term => declaration('ModuleDeclaration', [], c(false), { name, body: moduleBlock, ...(flags ? { flags: c(flags) } : {}) });
 /** `namespace A {}`, `module A {}`. (A dotted name, tsc's modules inside one another, is not mapped: `ident2`.) */
 const namedModule = (flags?: string): Term => iff(present('ident2'), match(c('a dotted name (namespace A.B {})'), {}), moduleOf(idOf('ident'), flags));
@@ -684,7 +685,9 @@ const DECLARATIONS: Record<string, Term> = {
     typeParameters: child('typeParams'), parameters: child('param'), type: returnType,
   }),
   declare2: declaration('ModuleDeclaration', [declareWord], c(true), { name: stringLiteral('string') }),
-  declare3: declaration('ModuleDeclaration', [declareWord], c(true), { name: node('Identifier', { text: c('global') }, { from: literal('global'), to: literal('global') }), body: moduleBlock, flags: c('GlobalAugmentation') }),
+  declare3: declaration('ModuleDeclaration', [declareWord], c(true), globalModule),
+  global: declaration('ModuleDeclaration', [], c(false), globalModule),
+  module2: declaration('ModuleDeclaration', [], c(false), { name: stringLiteral('string') }),
   namespace: namedModule('Namespace'),
   module: branch('alt', { ident: namedModule(), string: moduleOf(stringLiteral('string')) }),
   // A leading `async` word before a declaration other than a function: tsc's modifier on it.
@@ -808,7 +811,7 @@ export const tscExprShape = defineShape(typescript, {
     // The root: its statement list. The `endOfFileToken` and the root's extent over trailing
     // trivia are not produced (test/shape2-oracle.ts ROOT_NOT_COMPARED).
     Program: { decl: node('SourceFile', { statements: map('alt', branch('alt', { decl: child('decl'), stmt: child('stmt') })) }) },
-    Stmt: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: comma }) },
+    Stmt: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: comma }), declareAlone: node('ExpressionStatement', { expression: idOf('word') }) },
     // A template hole's Expression (a comma list): its one operand, or the comma BinaryExpressions.
     Expression: { expr: comma },
     // `@name` is one token: the name is its text after the `@`. An optional chain in it is not mapped.

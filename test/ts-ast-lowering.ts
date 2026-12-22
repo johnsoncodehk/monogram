@@ -586,6 +586,7 @@ function lowerStmt(n: E): Ast {
     case 'with_': return ast('WithStatement', off(n), end(n), [lowerExpr(m.object), lowerStmt(m.body)]);
     case 'decl': return lowerDecl(m.decl);
     case 'expr': return ast('ExpressionStatement', off(n), end(n), [lowerExpr(m.first)]);
+    case 'declareAlone': return ast('ExpressionStatement', off(n), end(n), [ast('Identifier', off(n), end(n))]);
     default: {
       const never_: never = m;
       throw new Unlowered(`Stmt arm ${(never_ as { arm: string }).arm}`, off(n));
