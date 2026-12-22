@@ -514,6 +514,9 @@
             "yield": "keyword",
             "implements": "keyword",
             "let": "keyword",
+            "NaN": "keyword",
+            "Infinity": "keyword",
+            "arguments": "keyword",
             "string": "keyword",
             "number": "keyword",
             "boolean": "keyword",
@@ -901,7 +904,11 @@
         "identifier"
       ],
       [
-        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|let|const|var|enum)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|let|const|var|enum)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "identifier"
+      ],
+      [
+        "(?:arguments)(?![\\w$])(?=\\s*[:(])",
         "identifier"
       ]
     ],
@@ -1449,6 +1456,18 @@
             "delete": {
               "token": "operator",
               "switchTo": "@root"
+            },
+            "NaN": {
+              "token": "keyword",
+              "switchTo": "@value"
+            },
+            "Infinity": {
+              "token": "keyword",
+              "switchTo": "@value"
+            },
+            "arguments": {
+              "token": "keyword",
+              "switchTo": "@value"
             },
             "string": {
               "token": "keyword",
@@ -2393,6 +2412,9 @@
             "constructor": "keyword",
             "require": "identifier",
             "delete": "operator",
+            "NaN": "keyword",
+            "Infinity": "keyword",
+            "arguments": "keyword",
             "string": "keyword",
             "number": "keyword",
             "boolean": "keyword",

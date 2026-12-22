@@ -399,7 +399,11 @@
         "identifier"
       ],
       [
-        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "(?:default)(?![\\w$])(?=\\s*:(?:\\s*(?:\"|'|`|-?[0-9]|(?:true|false|null|undefined|NaN|Infinity)\\b|\\{\\s*\\w+\\s*:)|(?!\\s*(?:(?:if|else|switch|case|default|for|while|do|break|continue|return|await|try|catch|finally|throw|debugger|with|export|let|const|var)\\b|#!|/\\*\\*|///|//|/\\*)).*,\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))",
+        "identifier"
+      ],
+      [
+        "(?:arguments)(?![\\w$])(?=\\s*[:(])",
         "identifier"
       ]
     ],
@@ -784,6 +788,18 @@
               "switchTo": "@root"
             },
             "undefined": {
+              "token": "keyword",
+              "switchTo": "@value"
+            },
+            "NaN": {
+              "token": "keyword",
+              "switchTo": "@value"
+            },
+            "Infinity": {
+              "token": "keyword",
+              "switchTo": "@value"
+            },
+            "arguments": {
               "token": "keyword",
               "switchTo": "@value"
             },
@@ -1646,6 +1662,9 @@
             "void": "operator",
             "delete": "operator",
             "undefined": "keyword",
+            "NaN": "keyword",
+            "Infinity": "keyword",
+            "arguments": "keyword",
             "console": "variable",
             "window": "variable",
             "document": "variable",

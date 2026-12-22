@@ -64,6 +64,19 @@ const cases: Case[] = [
     return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
       checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
   }),
+  // Names with a meaning of their own, and the same words as keys and properties.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => [
+    ...drawn('`arguments`', 'variable.language')(scope, ['a = arguments.length;', 'b = { arguments: c, arguments() {} };', 'd.arguments = e;'], ['0 arguments', '!1 arguments', '!2 arguments']),
+    ...drawn('`import.meta`', 'support.variable.property.importmeta')(scope, ['a = import.meta.b;', 'c.meta;'], ['0 meta', '!1 meta']),
+    ...drawn('the number constants', 'constant.language')(scope, ['a = b ? -Infinity : NaN;', 'c.NaN;'], ['0 Infinity', '0 NaN', '!1 NaN']),
+    // a constant's word as a member's name: a key, a field, a method
+    ...names(scope, ['a = { NaN: 1, Infinity: 2 };', 'b = {', '  undefined: 3,', '  true: 4,', '};'], ['0 NaN', '0 Infinity', '2 undefined', '3 true']),
+    ...names(scope, ['class A {', '  NaN = 1;', '  static Infinity = 2;', '  undefined = 3;', '}'], ['1 NaN', '2 Infinity', '3 undefined']),
+    ...callees(scope, ['a = {', '  NaN() {},', '  undefined() {},', '  arguments() {},', '};'], ['1 NaN', '2 undefined', '3 arguments']),
+    ...drawn('the constants before a `:` or a `=`', 'constant.language')(scope, ['a = b ? NaN : c;', 'd = b ? -Infinity: c;', 'switch (a) { case undefined: c; }', 'e = b ?', '  undefined :', '  c;', 'f = null == g;'], ['0 NaN', '1 Infinity', '2 undefined', '4 undefined', '6 null']),
+    ...callees(scope, ['class A {', '  #a(b) { if (b) this.#c(d); return this.#e; }', '}'], ['1 #a', '!1 if', '1 #c', '!1 #e']),
+  ]),
+  ...drawn('the name of the global scope', 'entity.name.type.module')('source.ts', ['declare global {', '}', 'global.a;'], ['0 global', '!2 global']),
   // A class field's value is an expression, and what follows it a member again, with a `;` or without.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [
     ...drawn('the statement keywords in a field', 'keyword.control')(scope, ['class A {', '  a = () => { if (b) c(d); };', '  e = async (f) => {', '    for (const g of h) {}', '  }', '  i = function () { while (j) {} }', '}'], ['1 if', '3 for', '5 while']),

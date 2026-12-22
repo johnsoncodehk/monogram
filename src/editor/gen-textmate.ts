@@ -3147,11 +3147,28 @@ function finishedRules(of: Grammar): TmGrammar {
   const noMember = '(?:(?<=\\.\\.\\.)|(?<!\\.))';
   // A name, or in its place one of `words` (highlight-facts' ScopedWords), which keeps its own scope:
   // the regex, and its captures from group `at` on (`size` of them).
-  const nameOr = (words: ScopedWords | undefined, nameScope: string, at: number, wordAhead = '') => ({
-    source: words ? `(?:(${words.words.map(escapeRegex).join('|')})${nameEnd}${wordAhead}|(${identPattern}))` : `(${identPattern})`,
+  const nameOr = (words: ScopedWords | undefined, nameScope: string, at: number, wordAhead = '', name = identPattern) => ({
+    source: words ? `(?:(${words.words.map(escapeRegex).join('|')})${nameEnd}${wordAhead}|(${name}))` : `(${name})`,
     captures: { ...words ? { [String(at)]: { name: `${words.scope}.${langName}` } } : {}, [String(words ? at + 1 : at)]: { name: nameScope } },
     size: words ? 2 : 1,
   });
+  // A constant's word (`undefined`, `NaN`), or a name the rules do not know (`arguments`), is a member's name
+  // like any other where one is declared: `NaN() {}`, `{ NaN: 1 }`, and the field `NaN = 1`. Asked after the
+  // word is read, so that no other word pays for it.
+  // - Before a `(` always: none of them is called.
+  // - A key's `:` touches it, and a value stands behind it on the line; what stands before a key is a list's
+  //   separator or bracket, or the line's indentation (`a ? NaN: 1`, `case NaN: f()` have more).
+  // - A field's `=` is told by what stands before too; there a modifier may (`static NaN = 1`).
+  const constantAbstain = (scope: string, words: string[]): string => {
+    const keys = facts.clauseKeys, builtin = words.every(w => facts.builtinNames.has(w));
+    if (!keys || !(builtin || scope.startsWith('constant.language'))) return '';
+    const behind = (before: string[]) => before.flatMap(b => words.flatMap(w => [`${b}${escapeRegex(w)}`, `${b}\\s${escapeRegex(w)}`])).join('|');
+    const list = keys.inList.filter(b => !b.endsWith('\\s')).join('');
+    const field = `(?:(?!\\s*=(?![=>]))|(?<=${behind([`[^\\s\\w${list}]`])}))`;
+    return builtin ? `(?!\\s*[${keys.colon}(])${field}` : `(?!\\s*\\()(?:(?!${keys.colon}\\s*\\S)|(?<=${behind([`[^\\s${list}]`])}))${field}`;
+  };
+  // the name of a class's member, private ones included (`#a`)
+  const memberName = `${facts.privateFields ? '#?' : ''}${identPattern}`;
   // Keyword iff followed by whitespace + an operand, OR at end of line (the
   // operand continues on the next line — a cast/operator split across lines,
   // e.g. `x as\n  Foo`). `const as = 1` / `as()` / `as.x` still fall through
@@ -5659,7 +5676,7 @@ function finishedRules(of: Grammar): TmGrammar {
     msInner.push({ include: '$self' });
 
     const signatureName = nameOr(facts.signatureWords, `entity.name.function.${langName}`, 1,
-      `(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)`);
+      `(?!\\?|\\s*(?:<[^<>()]*>\\s*)?\\([^()]*\\)\\s*(?::[^{};]*[^{};\\s:|&,(=<](?<!=>)\\s*)?\\{)`, memberName);
     repository['method-signature'] = {
       name: `meta.method.${langName}`,
       // An optional `?` can sit between the name and its type-params/params
@@ -6118,7 +6135,7 @@ function finishedRules(of: Grammar): TmGrammar {
       const dotScope = getScope(scopeOverrides,'.') ?? `punctuation.accessor.${langName}`;
       // Method call on property: obj.method() → entity.name.function
       repository['method-call'] = {
-        match: `${propLookbehind}(\\.)\\s*(${identPattern})${callAhead}`,
+        match: `${propLookbehind}(\\.)\\s*(${memberName})${callAhead}`,
         captures: {
           '1': { name: dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}` },
           '2': { name: `entity.name.function.${langName}` },
@@ -6154,6 +6171,18 @@ function finishedRules(of: Grammar): TmGrammar {
           };
           topPatterns.push({ include: `#${entryKey}` });
         }
+      }
+
+      // `import.meta`: a property of its own, by the name VS Code's grammars have for it. (`new` has a region
+      // of its own, which reads what follows it.)
+      const metaWords = facts.placedWords.meta.filter(m => m.symbol === '.' && !repository[`${m.keyword}-expression`]).flatMap(m => m.words.map(word => ({ keyword: m.keyword, word })));
+      if (metaWords.length) {
+        const dot = dotScope.includes(langName) ? dotScope : `${dotScope}.${langName}`;
+        repository['meta-property'] = {
+          match: metaWords.map(m => `(?<=\\b${escapeRegex(m.keyword)})(\\.)\\s*(${escapeRegex(m.word)})\\b`).join('|'),
+          captures: Object.fromEntries(metaWords.flatMap((m, i) => [[String(2 * i + 1), { name: dot }], [String(2 * i + 2), { name: `support.variable.property.${m.keyword}${m.word}.${langName}` }]])),
+        };
+        topPatterns.push({ include: '#meta-property' });
       }
 
       // Property access: obj.prop → variable.other.property, the scope themes colour properties by
@@ -6203,6 +6232,9 @@ function finishedRules(of: Grammar): TmGrammar {
         name: `variable.other.readwrite.${langName}`,
       });
     }
+    // `declare global {`: a name there, a variable everywhere else.
+    for (const { keyword, word } of facts.placedWords.blockNames)
+      kwNamePats.push({ match: `${keywordAlternation([word])}(?<=\\b${escapeRegex(keyword)}\\s${escapeRegex(word)})(?=\\s*\\{)`, name: `entity.name.type.module.${langName}` });
     if (kwNamePats.length) {
       repository['keyword-as-name'] = { patterns: kwNamePats };
       topPatterns.push({ include: '#keyword-as-name' });
@@ -6606,7 +6638,7 @@ function finishedRules(of: Grammar): TmGrammar {
         const isBuiltinClass = scope === 'support.class' || scope.startsWith('support.class.');
         const valueAbstain = isBuiltinClass && valuePosOpeners.length > 0
           ? `(?!\\s*(?:${valuePosOpeners.join('|')}))`
-          : '';
+          : constantAbstain(scope, kws);
         // Literals the lexer gives another named token: one pattern per such token, ranked just
         // ahead of that token's pattern (see lexedByToken).
         const byToken = new Map<string, string[]>();
@@ -7136,7 +7168,7 @@ function finishedRules(of: Grammar): TmGrammar {
     if (key === 'operator-overrides') return 8;
     if (scope.includes('keyword.operator') && key !== 'comparison') return 8;
     if (key === 'method-call' || key === 'optional-method-call') return 7.7;
-    if (key === 'known-property-access' || key.startsWith('known-property-access-')) return 7.75;
+    if (key === 'meta-property' || key === 'known-property-access' || key.startsWith('known-property-access-')) return 7.75;
     if (key === 'property-access' || key === 'optional-property-access') return 7.8;
     if (scope.includes('punctuation')) return 9;
     if (key === 'arrow-parameter') return 9.3;

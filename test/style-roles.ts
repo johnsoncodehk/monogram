@@ -65,7 +65,7 @@ export const STATES: Record<string, string[]> = {
   'class.heritage': [...TYPE, 'entity.other.inherited-class', 'entity.name.type.module', ...VARIABLE, ...PROPERTY],   // `extends a.B`: an expression whose value is a class
   decorator: [...VARIABLE, ...FUNCTION, ...PROPERTY, ...TYPE],                  // `@a.b`: any expression; it names a function
   'import.binding': [...VARIABLE, ...TYPE],                                     // the file does not say whether it is a type or a value
-  'meta.property': ['variable.language', ...PROPERTY, 'keyword.control', 'support.type'],   // `import.meta`, `new.target`: fixed words written as a property
+  'meta.property': [...PROPERTY, 'variable.language', 'keyword.control', 'support.type'],   // `import.meta`, `new.target`: fixed words written as a property, so the look of one is right also where a theme leaves properties plain
   'this.super': ['variable.language'],
   'constant.builtin': ['constant.language'],
   'constant.type': ['constant.language', 'support.type.builtin', 'support.type.primitive'],   // `null`, `undefined`, `true` as a type

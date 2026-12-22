@@ -2866,6 +2866,35 @@ export function valueLines(grammar: Grammar): ValueLines | null {
   };
 }
 
+// ── Words with a place of their own ──
+
+/** Words the grammar's rules put in one fixed place, where they are not what they are elsewhere. */
+export interface PlacedWords {
+  /** `import.meta`, `new.target`: a keyword, the symbol after it, and the words that end the expression there. */
+  meta: { keyword: string; symbol: string; words: string[] }[];
+  /** `declare global {`: a second word that is no reserved one, where a declaration has its name. */
+  blockNames: { keyword: string; word: string }[];
+}
+/** placedWords: see PlacedWords. */
+export function placedWords(grammar: Grammar): PlacedWords {
+  const { reservedWords } = highlightFacts(grammar), g = armGraph(grammar), text = (p: number) => (g.node[p] as { value: string }).value;
+  const isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value), isSymbol = (e: RuleExpr) => e.type === 'literal' && !isKeywordLiteral(e.value);
+  const inRule = (r: number) => g.rootKind[r] === 'rule';
+  const meta = new Map<string, PlacedWords['meta'][number]>();
+  for (const [k, s, w] of findWindows(g, [isWord, isSymbol, isWord], inRule)) {
+    const [keyword, symbol, word] = [k, s, w].map(text);
+    if (!g.isLast[w] || !reservedWords.has(keyword)) continue;
+    const at = meta.get(keyword + symbol) ?? { keyword, symbol, words: [] };
+    if (!at.words.includes(word)) at.words.push(word);
+    meta.set(keyword + symbol, at);
+  }
+  // the second word is one no scope of the grammar calls a keyword (`export type {` is none)
+  const keyworded = (w: string) => (grammar.scopeOverrides.get(w) ?? []).some(x => /^(?:keyword|storage)\b/.test(x));
+  const blockNames = findWindows(g, [isWord, isLit('{')], inRule).filter(([w]) => !reservedWords.has(text(w)) && !keyworded(text(w)))
+    .flatMap(([w]) => g.first[g.root[w]].filter(k => isWord(g.node[k]) && reachable(g, k, zeroWidthItem, e => e === g.node[w]).length > 0).map(k => ({ keyword: text(k), word: text(w) })));
+  return { meta: [...meta.values()], blockNames };
+}
+
 // ── The facts object ──
 
 // One entry per fact: how it is computed from the grammar. A fact that needs another reads it
@@ -2959,6 +2988,10 @@ const FACTS = {
   typeContexts: (g: Grammar) => typeContexts(g),
   typeLines: (g: Grammar) => typeLines(g),
   valueLines: (g: Grammar) => valueLines(g),
+  placedWords: (g: Grammar) => placedWords(g),
+  /** The words with a `variable.language` scope that no rule writes (`arguments`): names like any other to
+   *  the parser, before a `:` a key and before a `(` a method. */
+  builtinNames: (g: Grammar) => new Set([...g.scopeOverrides].filter(([w, ss]) => isKeywordLiteral(w) && !highlightFacts(g).allLiterals.has(w) && ss.some(s => s.startsWith('variable.language'))).map(([w]) => w)),
 };
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };

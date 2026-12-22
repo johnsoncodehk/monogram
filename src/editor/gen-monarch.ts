@@ -909,6 +909,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   // shows it (highlight-facts' clauseKeys; what stands before the word, Monarch cannot see).
   const clause = highlightFacts(grammar).clauseKeys;
   if (clause) kwNameRules.push([`(?:${clause.words.map(escapeRegex).join('|')})${wordEnd}${clause.ahead}`, 'identifier']);
+  const builtinNames = [...highlightFacts(grammar).builtinNames];
+  if (builtinNames.length) kwNameRules.push([`(?:${builtinNames.map(escapeRegex).join('|')})${wordEnd}(?=\\s*[:(])`, 'identifier']);
   const modeChars = [...regexToken ? ['/'] : [], ...angle || view ? ['<'] : []];
   const kwNameModeRules: MonarchRule[] = modeChars.flatMap(c => {
     const ws = kwNames.filter(k => k.always.includes(c)).flatMap(k => k.words.filter(w => identKeywordToken.has(w)));
