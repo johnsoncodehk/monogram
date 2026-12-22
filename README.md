@@ -10,7 +10,7 @@ TypeScript, Go and Rust.
 The aim: write one grammar, get a proven parser in each target language in the same class as
 the best hand-written parser for that language, plus highlighters. What is demonstrated today
 is the TypeScript / JavaScript family: there the Rust target is near a leading hand-written
-parser, oxc: on TypeScript it takes less time when it builds a CST, and between 42% less and 24% more
+parser, oxc: on TypeScript it takes less time when it builds a CST, and between 45% less and 9% more
 when it builds an AST as oxc does ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
@@ -325,33 +325,32 @@ of 3 or more cloud machines.
 
 | what monogram builds, from which file | one parse per process | many parses, new buffers each time | many parses, buffers kept |
 |:--|--:|--:|--:|
-| CST, `checker.ts` | 0.88 to 0.92 | 0.88 to 0.92 | 0.75 to 0.77 |
-| CST, all eight timed files | 0.72 to 0.95 | 0.60 to 0.98 | 0.57 to 0.91 |
-| typed AST, `checker.ts` (80% of it) | 0.95 to 0.98 | 0.58 to 0.71 | 0.81 to 0.86 |
-| typed AST, `parser.ts` (64%) | 0.95 to 1.01 | 0.58 to 0.72 | 0.80 |
-| typed AST, `typescript.ts` (84%) | 0.95 to 0.99 | 0.75 to 0.82 | 0.76 to 0.77 |
-| typed AST, `gen-textmate.ts` (26%) | 1.17 to 1.24 | 0.96 to 1.09 | 1.00 to 1.01 |
+| CST, `checker.ts` | 0.85 to 0.89 | 0.88 to 0.92 | 0.73 to 0.81 |
+| CST, all eight timed files | 0.75 to 0.93 | 0.61 to 0.94 | 0.59 to 0.84 |
+| typed AST, `checker.ts` | 0.92 to 0.94 | 0.60 to 0.62 | 0.82 to 0.93 |
+| typed AST, `parser.ts` | 0.93 to 0.98 | 0.55 to 0.57 | 0.77 to 0.83 |
+| typed AST, `typescript.ts` | 0.93 to 0.98 | 0.80 | 0.72 to 0.76 |
+| typed AST, `gen-textmate.ts` | 1.07 to 1.09 | 0.70 to 0.73 | 0.95 to 1.02 |
 
 - **A command that parses a file and exits** is the first column. Building the CST, monogram is ahead of oxc there on every
-  timed file. Building the typed AST it is level or slightly ahead on three files and 17% to 24% behind on `gen-textmate.ts`,
+  timed file. Building the typed AST it is 2% to 8% ahead on three files and 7% to 9% behind on `gen-textmate.ts`,
   which is mostly strings and object literals. Monogram stands less well in this column than in the last one because it
   touches more new memory than oxc does. The start of the process itself is not in the figure.
 - **The middle column depends on the exact size of the file.** With new buffers for each parse, the system's allocator either keeps the freed
   memory or gives it back and has to fetch it again, and a parse of the second kind takes about 1.5 times as long. The typed AST of `checker.ts` falls just on the
-  good side: cut to 40 other lengths, it was on the bad side at 39 of them. So do not expect 0.58 to 0.71 from another file.
+  good side: cut to 40 other lengths, it was on the bad side at 39 of them. So do not expect the low figures of this column from another file.
   With kept buffers the effect is gone.
-- The typed AST covers each of these four files whole now, every node equal to the TypeScript compiler's. The times are from before
-  that: the percentage is the part of the file they were measured on. On the compiler's own conformance tests it covers 99.9% of the
-  text; elements (TSX) are not covered yet ([what is missing](docs/SHAPE.md#classes)).
+- The typed AST covers each of these four files whole, every node equal to the TypeScript compiler's. On the compiler's own
+  conformance tests it covers 99.9% of the text; elements (TSX) are not covered yet ([what is missing](docs/SHAPE.md#classes)).
 - Instructions, which do not depend on the machine, with kept buffers: for the CST monogram executes 16% fewer than oxc on
-  `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 11%, 12% and 9% fewer
-  on `checker.ts`, `parser.ts` and `typescript.ts`, and 4% more on `gen-textmate.ts`. With new buffers the counts cannot
+  `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 11%, 10% and 10% fewer
+  on `checker.ts`, `parser.ts` and `typescript.ts`, and 8% more on `gen-textmate.ts`. With new buffers the counts cannot
   be read as time: the counter charges one instruction for every byte copied when a large list grows, and the processor
   copies many bytes at once.
 - Machines, methods and every figure: [docs/MEASUREMENT.md](docs/MEASUREMENT.md#recorded-result-rust-against-oxc).
 - On element code it is the other way round: on TSX and JSX conformance code that both parsers
-  accept, monogram executes 14% and 6% more instructions than oxc with a kept builder, 16% and 15% more with a new one. The check
-  that an end tag has its start tag's name, added after this count, takes 0.7% and 1.7% more. Time was not measured on these files.
+  accept, monogram executes 14% and 8% more instructions than oxc with a kept builder, 17% more on both with a new one.
+  Time was not measured on these files.
 - Every pull request that touches the parser is measured against its merge base on every
   target: Rust and Go instruction counts (Callgrind), TypeScript and JavaScript block-execution
   counts, allocator calls and page faults. A change that moves one target only is listed as
