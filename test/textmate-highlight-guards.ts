@@ -352,6 +352,17 @@ const cases: Case[] = [
     // … and a type in the places that no region held: behind a later declarator, in a conditional's branch, in a predicate, behind a pattern
     ...types(scope, ['const a: A = b, c: B = d;', 'let e: A[],', '  f: C = g;', 'const h = i ? (j: A): D => k : l;', 'return ({', '  m,', '}: E<F> = {}) => n;'], ['0 A', '0 B', '2 C', '3 D', '!3 l', '6 E', '6 F', '!6 n']),
     ...drawn('built-in types', 'support.type')(scope, ['let a, b, c: any;', 'declare function f(a: unknown): a is (...b: any[]) => string;'], ['0 any', '1 any', '1 string']),
+    // a decorator's arguments are an expression in a class body and in a parameter list alike; a bare `(` in a body still opens a signature
+    ...types(scope, ['class A {', "  @B({ c: d, e: F.G, h: i ? 'j' : k })", '  l: M;', '  constructor(@N(O) p, @Q({ r: s }) t: U) {}', '}', 'interface V {', '  (w: X): Y;', '  z(a: B): C;', '}'],
+      ['!1 d', '!1 F', '!1 G', '!1 i', '2 M', '!3 O', '!3 s', '3 U', '6 X', '6 Y', '7 B', '7 C']),
+    ...params(scope, ['class A {', '  constructor(@B(C) d, @E.f(g) { h }, @I() j: K) {}', '}', 'interface L {', '  (m: N): O;', '}'], ['1 d', '1 h', '1 j', '!1 C', '!1 g', '4 m']),
+    // … and an `@` in a comment, a template or an element's text opens no decorator: the bracket behind it, left open, holds nothing below
+    ...(lines => [
+      ...drawn('decorators', 'entity.name.function.decorator')(scope, lines, ['!1  @b(c ', '!3 // @d(e', '!4  @f( ', '!5 @h(j', '7 k']),   // (each is one token whole: nothing began in it)
+      ...types(scope, lines, ['2 C', '4 G', '6 J', '8 M']),
+    ])(['class A {', '  /** @b(c */', '  a: C;', '  // @d(e', '  constructor(/* @f( */ g: G) {}', scope === 'source.tsx' ? '  i() { return <p>@h(j</p>; }' : '  i() { return `@h(j`; }', '  j: J;', '  @k(l)', '  m: M;', '}']),
+    ...drawn('decorators', 'entity.name.function.decorator')(scope, ['class A {', '  a = `@b(${c}) @d(`;', '  e: F;', '}'], ['!1 @b(', '!1 ) @d(']),
+    ...types(scope, ['class A {', '  a = `@b(${c}) @d(`;', '  e: F;', '}'], ['2 F']),
     // below a bracket that is being typed the signs of a type still tell one
     ...drawn('built-in types', 'support.type')(scope, ['const a = [', '  b: string;', '  | never', '  c: (d: e) => any;'], ['1 string', '2 never', '3 any']),
     // (an optional method is no branch of a conditional, which would stay open for its arrow)

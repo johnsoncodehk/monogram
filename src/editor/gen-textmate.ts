@@ -5263,6 +5263,13 @@ function finishedRules(of: Grammar): TmGrammar {
       }
     }
 
+    // A decorator's arguments are an expression, though the class body or the parameter list around it reads `a: b` as a
+    // name and its type. The region begins at the decorator's mark: in such a list a bare `(` opens a signature as well.
+    const decoratorKey = grammar.tokens.filter(t => tokenRole(t).scope.startsWith('entity.name.function.decorator')).map(t => t.name.toLowerCase()).find(k => repository[k]?.match);
+    if (hasTypeAnnotations && decoratorKey) repository['decorator-call'] = {
+      begin: `${repository[decoratorKey].match}(?=(?:\\.${identPattern})*\\()`, beginCaptures: repository[decoratorKey].captures,
+      end: '(?<=\\))', patterns: [...nestedBracket(')'), { include: '$self' }],
+    };
     // A parameter without an annotation: the name where a parameter begins (at the start of a line,
     // after `(` / `,` / a block comment / a modifier word), before what ends it: `,` `)` `=`, the
     // line's end or a comment, with an optional mark in a language that has annotations. Not before a
@@ -5270,7 +5277,7 @@ function finishedRules(of: Grammar): TmGrammar {
     const comments = grammar.tokens.filter(t => !t.flags.includes('regex') && tokenRole(t).scope.startsWith('comment.'));
     const commentOpen = [...new Set(comments.map(t => tokenPatternLiteralPrefix(t)).filter((x): x is string => !!x))];
     const before = ['[,(]', ...new Set(comments.map(t => tokenPatternBlockDelimiters(t)?.[1]).filter((x): x is string => !!x).map(escapeRegex)),
-      ...facts.parameterModifiers.map(w => `\\b${w}\\s`)];
+      ...facts.parameterModifiers.map(w => `\\b${w}\\s`), ...hasTypeAnnotations && decoratorKey ? ['\\)\\s'] : []];   // (`)`: a decorator's)
     const optMark = hasTypeAnnotations ? '(\\??)' : '()';
     const name = functionParam(functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`);
     repository['declaration-param-name'] = {
@@ -5296,6 +5303,7 @@ function finishedRules(of: Grammar): TmGrammar {
     }
     // what else opens a bracket here (a decorator's arguments) is an expression
     paramsInnerPatterns.push(...nestedBracketsInValue(), { include: '$self' });
+    if (repository['decorator-call']) paramsInnerPatterns.unshift({ include: '#decorator-call' });
     repository['parameter-list'] = { patterns: paramsInnerPatterns };
   }
 
@@ -5989,7 +5997,7 @@ function finishedRules(of: Grammar): TmGrammar {
       ],
     };
     // Ahead of the body itself: `= {` begins left of the `{`.
-    repository['declaration-body'].patterns!.unshift({ include: '#member-initializer' });
+    repository['declaration-body'].patterns!.unshift(...repository['decorator-call'] ? [{ include: '#decorator-call' }] : [], { include: '#member-initializer' });
   }
 
   // ── 4. Contextual patterns (keyword + Ident → entity.name.*) ──
