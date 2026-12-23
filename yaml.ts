@@ -493,8 +493,8 @@ const FlowNode = rule(() => [[opt(Property), alt(FlowMapping, FlowSequence, Alia
 // ahead of the real `:` and mis-derive every flow `:`-based pattern. Behind a ref, the `?` is
 // hidden and the detector correctly sees `:`.
 const FlowExplicit = rule(() => [['?', opt(FlowNode)]]);
-// An entry of a flow MAPPING `{…}`: a non-empty head — `? key` (explicit half plus optional key
-// node), a key node, or an empty-key `: value` — then an optional `: value`. This covers `k: v`,
+// An entry of a flow MAPPING `{…}`: a non-empty head — `? key` (the explicit half, its key node
+// included: a second node after it is an error), a key node, or an empty-key `: value` — then an optional `: value`. This covers `k: v`,
 // `k` (null value), `? k : v`, `? k`, `: v` and `:`, and never matches the empty string (an empty
 // entry between commas, `{a,,b}`, stays a reject). Inside a flow MAPPING the implicit key need NOT be
 // single-line (`{foo\n: bar}` / `{ key\n : value }` are valid — every `{…}` member is a pair, so a
@@ -503,7 +503,7 @@ const FlowExplicit = rule(() => [['?', opt(FlowNode)]]);
 // detector still sees `:` as the separator. The empty-key arm ends in `not(':')`: without it the
 // trailing `opt(':', …)` would take a SECOND value and accept `{: a : b}`.
 const FlowMapEntry = rule(() => [
-  [alt([FlowExplicit, opt(FlowNode)], FlowNode, [':', opt(FlowNode), not(':')]), opt(':', opt(FlowNode))],
+  [alt(FlowExplicit, FlowNode, [':', opt(FlowNode), not(':')]), opt(':', opt(FlowNode))],
 ]);
 const FlowMapping = rule(() => [['{', opt(FlowMapEntry, many(',', FlowMapEntry)), opt(','), '}']]);
 // An entry of a flow SEQUENCE `[…]`: a bare flow node, OR a single-pair `key: value` mapping

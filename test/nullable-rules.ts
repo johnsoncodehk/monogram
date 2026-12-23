@@ -148,7 +148,7 @@ if (yaml) {
     '{}', '{a: b,}', '{a, b}', '{? a : b, ? c, ?}', '{? foo :,}', '{: v}', '{:}', '{foo\n: bar}',
     '[a: b]', '[]', '[a,]', '...', '...\n--- b', 'key:', '- ', '',
   ];
-  const reject = ['&a - x', '!!t &a - x', '&a &b x', '[a,,b]', '[,a]', '{a,,b}', '{: a : b}'];
+  const reject = ['&a - x', '!!t &a - x', '&a &b x', '[a,,b]', '[,a]', '{a,,b}', '{: a : b}', '{? "a" "b" : c}', '{? [a] b : c}'];
   const interp = createParser(yaml);
   const iOk = (s: string) => { try { interp.parse(s); return true; } catch { return false; } };
   const file = join(scratchDir('nullable-rules'), 'yaml.ts');
