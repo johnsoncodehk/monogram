@@ -1003,7 +1003,7 @@ fn ws_run(b: &[u8], mut i: usize) -> usize {
     }
 }
 `;
-const roomRs = (): string => `${emitRoomFamily(rustLowering)}
+const roomRs = (): string => `${emitRoomFamily(rustLowering, sitesRs())}
 /// Room in v, full, for at least need more elements: done of the input's total units are read.
 #[cold]
 #[inline(never)]
@@ -3159,11 +3159,12 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
   // it is stated): each of the arena's two lists against what the tree holds of it now, one walk.
   const arenaFns = sitesRs() ? `
 /// The reclaim rule's counts, kept from edit to edit in the builder that holds the arena (a parse afresh
-/// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks.
+/// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks; edit_k: the
+/// kids' length before the last edit's parse (edit_room).
 /// The probe (Builder::should_reclaim, &self) reads them and walks when they are not this tree's; they are
 /// written after an edit that adopted (Builder::live_after), so one more walk follows each parse afresh.
 #[derive(Default)]
-pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
+pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64>, edit_k: usize }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
     let (n, k) = if live.of == root + 1 { (live.n, live.k) } else {
@@ -3174,6 +3175,20 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, ba
     };
     let lim = baseline.max(n);
     nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * k
+}
+// Room in the arena for an edit that keeps it, made before its parse: for what the arena takes until it is compacted
+// (room.algo.ts editRoomFor), and one edit beyond (the Go target's editRoom).
+fn edit_room_arena(nodes: &mut Vec<Node>, kids: &mut Vec<i32>, live: &mut Live, root: i32, baseline: usize) {
+    let (n, k) = (nodes.len(), kids.len());
+    // (no counts kept for this tree: the first edit after a parse afresh, whose lists are the tree)
+    let (ln, lk) = if live.of == root + 1 { (live.n, live.k) } else { (n, k) };
+    let (mn, mk) = (ARENA_COMPACT_K * baseline.max(ln), ARENA_COMPACT_K * lk);
+    if n == baseline { live.edit_k = k; }
+    let need = (nodes[root as usize].kid_count as usize).max(k.saturating_sub(live.edit_k));
+    let more = |a: usize, la: usize, ma: usize, b: usize, lb: usize, mb: usize| edit_room_for(a as isize, la as isize, ma as isize, b as isize, lb as isize, mb as isize) as usize;
+    if nodes.capacity() - n < n >> 5 { nodes.reserve_exact((n >> 5) + more(n, ln, mn, k, lk, mk)); }
+    if kids.capacity() - k < need + (k >> 5) { kids.reserve_exact(need + (k >> 5) + more(k, lk, mk, n, ln, mn)); }
+    live.edit_k = k;
 }
 // After an edit that kept the arena made the tree at root from the one at old_root (nb nodes in the list before
 // it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
@@ -3360,6 +3375,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         ${rowCheckRs('self.b')}
         let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim${ir.slash ? ' && self.st.ok' : ''};
         let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+        if let (true, Some(o)) = (adopt, old_root) { p.b.edit_room(o, self.baseline); }
         let nb = p.b.arena_len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
@@ -3709,6 +3725,9 @@ pub trait Builder {
     /// afresh, in a new builder). Default: None.
     ${RS_INLINE}
     fn compact(&mut self, _root: Self::H, _tb: &[i32], _th: &mut [Self::H]) -> Option<Self::H> { None }
+    /// Room made in the arena before the parse of an edit that keeps it. Default: none.
+    ${RS_INLINE}
+    fn edit_room(&mut self, _root: Self::H, _baseline: usize) {}
     /// Arena node count for baseline after fresh parse. Default 0.
     ${RS_INLINE}
     fn arena_len(&self) -> usize { 0 }
@@ -3887,6 +3906,7 @@ ${api ? `    ${RS_INLINE}
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
         live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
+    fn edit_room(&mut self, root: i32, baseline: usize) { edit_room_arena(&mut self.nodes, &mut self.kids, &mut self.live, root, baseline); }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
     }
@@ -3920,6 +3940,7 @@ ${api ? `    ${RS_INLINE}
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
         live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
+    fn edit_room(&mut self, root: i32, baseline: usize) { edit_room_arena(&mut self.nodes, &mut self.kids, &mut self.live, root, baseline); }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
     }
@@ -5517,6 +5538,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             ${rowToksRs() ? `let old_tk: &[Tok] = match old { Some((_, t, ..)) => t, None => &[] };
             ` : ''}${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
             let mut p = Parser::<_, true> { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+            if let (Some(_), Some(o)) = (edit, old_root) { p.b.edit_room(o, self.baseline); }
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
             match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd, p.toks.len(), self.text.len()), None => p.st.begin(false, 0, 0, 0, 0, p.toks.len(), self.text.len()) }${REC_ROWS_RS ? `

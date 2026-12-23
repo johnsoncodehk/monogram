@@ -4,4 +4,5 @@
 import { type Lowering, printFns } from './algo-ir.ts';
 import * as RM from './room.algo.gen.ts';
 
-export const emitRoomFamily = (L: Lowering): string => printFns(L, [RM.roomFor()]);
+// (edits: a parser with documents whose edits keep their arena)
+export const emitRoomFamily = (L: Lowering, edits: boolean): string => printFns(L, [RM.roomFor(), ...(edits ? [RM.editRoomFor()] : [])]);

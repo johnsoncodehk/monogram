@@ -781,7 +781,7 @@ const lidCallGo = (lits: string[], text: string): string => (lits.length === 0 ?
 // no decode.
 // The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
 // the input needs (room.algo.ts).
-const goRoom = (): string => `${emitRoomFamily(goLoweringFor('', ''))}
+const goRoom = (edits: boolean): string => `${emitRoomFamily(goLoweringFor('', ''), edits)}
 // grown is s, full, with room for at least need more elements: \`done\` of the input's \`total\` units are read (most: roomFor).
 //go:noinline
 func grown[T any](s []T, need, done, total, most int) []T {
@@ -1524,7 +1524,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n' : ''].join('');
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
-${goRoom()}${goLexErr()}`;
+${goRoom(hasSites(ir) || hasEntrySites(ir))}${goLexErr()}`;
   if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery, shared.relexTakes(ir));
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
@@ -2378,6 +2378,24 @@ func (p *engine) shouldReclaim(root int32) bool {
 	if live > lim { lim = live }
 	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
 }
+// editRoom: room in the arena for an edit that keeps it, made before its parse (shouldReclaim ran just before): for what the arena
+// takes until it is compacted (room.algo.ts editRoomFor), and one edit beyond.
+func (p *engine) editRoom(root int32) {
+	n, k, lim := len(p.nodes), len(p.kids), max(p.arenaBaseline, p.liveN)
+	// the kids of one edit: as many as the one before it appended (none did since a parse afresh or a compaction: n is the baseline),
+	// or the root's
+	if n == p.arenaBaseline { p.editK = k }
+	need := max(int(p.nodes[root].KidCount), k-p.editK)
+	if s := n>>5; cap(p.nodes)-n < s { p.nodes = regrown(p.nodes, s+editRoomFor(n, p.liveN, arenaCompactK*lim, k, p.liveK, arenaCompactK*p.liveK)) }
+	if s := need+k>>5; cap(p.kids)-k < s { p.kids = regrown(p.kids, s+editRoomFor(k, p.liveK, arenaCompactK*p.liveK, n, p.liveN, arenaCompactK*lim)) }
+	p.editK = k
+}
+// regrown is s with room for n more elements.
+func regrown[T any](s []T, n int) []T {
+	g := make([]T, len(s), len(s)+n)
+	copy(g, s)
+	return g
+}
 // After an edit that kept the arena made the tree at root from the one at oldRoot (nb nodes in the list before it):
 // the kept counts become root's. Counts kept for another tree, or none, stay as they are (the next decision
 // walks). check: whether they equal the walk's.
@@ -2865,7 +2883,7 @@ func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
     // adopted from a document without a tree.
     // An arena due for a reclaim is compacted first (arCompact: the tree and the table kept); the table is checked after.
     ? `\tp.siteBegin(&d.st, d.root >= 0, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText), newN, len(d.text))
-\tif d.root >= 0 && p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) }
+\tif d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
 ${ENTRY_SITES || !FLAT_SITES ? `\tif d.validate && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}\toldRoot, nb := d.root, len(p.nodes)
 ${parseFresh}
 \tliveOk := p.liveAfter(oldRoot, d.root, nb, d.validate)
@@ -4675,7 +4693,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		if oldRoot >= 0 && hasOld {
 			newN := len(d.toks)
 			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText), newN, len(d.text))
-			if p.shouldReclaim(oldRoot) { oldRoot = int32(p.arCompact(int(oldRoot))) }
+			if p.shouldReclaim(oldRoot) { oldRoot = int32(p.arCompact(int(oldRoot))) } else { p.editRoom(oldRoot) }
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(d.text)) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
 		kb, fresh := len(p.kids), p.ob == nil` : ''}
@@ -4980,6 +4998,8 @@ type engine struct {
 ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim): the nodes and kid slots of the tree at
 \t// liveFor - 1 (0: none kept), and the marks of liveAfter
 \tliveN, liveK int
+\t// the kids' length before the last edit's parse (editRoom)
+\teditK int
 \tliveFor int32
 \tliveMark []uint64
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions

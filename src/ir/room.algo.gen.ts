@@ -42,3 +42,44 @@ export function roomFor(r: Rename = {}): Fn {
     at(48, 3, { k: "return", es: [{ k: "bin", op: "add", a: { k: "var", name: "have" }, b: { k: "var", name: "n" } }] }),
   ], cold: true });
 }
+
+export function editRoomFor(r: Rename = {}): Fn {
+  return at(60, 1, { name: r.editRoomFor ?? "editRoomFor", doc: "How many more elements a list of have, live of them in the tree, takes until the arena is compacted: up to max, or up to where the\narena's other list (have2, live2) reaches its own max2, both growing as they did so far. At first (less than an eighth appended) that\nis not known: a quarter of the tree.", params: [{ name: "have", ty: "int" }, { name: "live", ty: "int" }, { name: "max", ty: "int" }, { name: "have2", ty: "int" }, { name: "live2", ty: "int" }, { name: "max2", ty: "int" }], ret: ["int"], body: [
+    at(61, 3, { k: "let", name: "left", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "max" }, b: { k: "var", name: "have" } } }),
+    at(62, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "left" }, b: { k: "int", v: 0 } }, then: [
+      at(62, 17, { k: "set", name: "left", e: { k: "int", v: 0 } }),
+    ] }),
+    at(63, 3, { k: "let", name: "a", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "have" }, b: { k: "var", name: "live" } } }),
+    at(64, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "a" }, b: { k: "bin", op: "shr", a: { k: "var", name: "live" }, b: { k: "int", v: 3 } } }, then: [
+      at(65, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "shr", a: { k: "var", name: "live" }, b: { k: "int", v: 2 } }, b: { k: "var", name: "left" } }, then: [
+        at(65, 27, { k: "set", name: "left", e: { k: "bin", op: "shr", a: { k: "var", name: "live" }, b: { k: "int", v: 2 } } }),
+      ] }),
+      at(66, 5, { k: "return", es: [{ k: "var", name: "left" }] }),
+    ] }),
+    at(68, 3, { k: "let", name: "b", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "have2" }, b: { k: "var", name: "live2" } } }),
+    at(69, 3, { k: "if", c: { k: "bin", op: "le", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, then: [
+      at(69, 15, { k: "return", es: [{ k: "var", name: "left" }] }),
+    ] }),
+    at(70, 3, { k: "comment", text: "a * (max2 - have2) / b, summed as in roomFor" }),
+    at(71, 3, { k: "let", name: "r", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "max2" }, b: { k: "var", name: "have2" } } }),
+    at(72, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 0 } }),
+    at(73, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "var", name: "b" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "n" }, b: { k: "var", name: "left" } } }, body: [
+      at(74, 5, { k: "set", name: "r", e: { k: "bin", op: "sub", a: { k: "var", name: "r" }, b: { k: "var", name: "b" } } }),
+      at(75, 5, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "var", name: "a" } } }),
+    ] }),
+    at(77, 3, { k: "let", name: "part", ty: "int", init: { k: "bin", op: "shr", a: { k: "var", name: "a" }, b: { k: "int", v: 1 } } }),
+    at(78, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "gt", a: { k: "var", name: "part" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } } }, body: [
+      at(79, 5, { k: "set", name: "r", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "var", name: "r" } } }),
+      at(80, 5, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "var", name: "b" } }, then: [
+        at(81, 7, { k: "set", name: "r", e: { k: "bin", op: "sub", a: { k: "var", name: "r" }, b: { k: "var", name: "b" } } }),
+        at(82, 7, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "var", name: "part" } } }),
+      ] }),
+      at(84, 5, { k: "set", name: "part", e: { k: "bin", op: "shr", a: { k: "var", name: "part" }, b: { k: "int", v: 1 } } }),
+    ] }),
+    at(86, 3, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "bin", op: "shr", a: { k: "var", name: "n" }, b: { k: "int", v: 3 } } } }),
+    at(87, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "n" }, b: { k: "var", name: "left" } }, then: [
+      at(87, 17, { k: "set", name: "left", e: { k: "var", name: "n" } }),
+    ] }),
+    at(88, 3, { k: "return", es: [{ k: "var", name: "left" }] }),
+  ], cold: true });
+}
