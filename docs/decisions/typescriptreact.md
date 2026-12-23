@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 7 | 4 | 0 | 14 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 523 | 230 | 0 | 293 | 0 | 283 |
+| inline choice | 535 | 242 | 0 | 293 | 0 | 283 |
 | star | 160 | 158 | 0 | 2 | 0 | 61 |
 | opt | 319 | 285 | 0 | 34 | 0 | 135 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
@@ -77,7 +77,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Number>: one token: committed to number (#14)
   - <String>: one token: committed to string (#13)
   - <Template>: one token: committed to template (#28)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <Decorator>, <PrivateField>, <$templateMiddle> and 2 more: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <Decorator>, <PrivateField> and 3 more: no candidate, the list fails
   - two tokens (SECOND): seq (#7) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; abstract (#8) only before '('|'<'|'new'
   - longest match: a candidate frame (a mark per new best) at `?`, `asserts`, `false`, `function`, `import`, `null`, `this`, `true` and 4 more, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#0), typeof_ (#4), paren (#6), seq (#7), abstract (#8), brace (#10) and 13 more
 - Type LED (8 connectors, 0 binary operators):
@@ -123,7 +123,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `new`: two tokens: committed to seq2 (#2), unless new_ (#0) admits the token (then the frame) (takes a mark: it can fail after `(many(alt(alt(… … … … \| … … \| … … \| … ……`)
   - `static`: two tokens: committed to seq2 (#2), unless seq3 (#3) admits the token (then the frame) (takes a mark: it can fail after `(many(alt(alt(… … … … \| … … \| … … \| … ……`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <PrivateField>: one token: committed to seq2 (#2) (takes a mark: it can fail after `(many(alt(alt(… … … … \| … … \| … … \| … ……`)
-  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <Decorator>, <$templateHead> and 3 more: no candidate, the list fails
+  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <Decorator> and 4 more: no candidate, the list fails
   - two tokens (pairs): new_ (#0) at `new` only before '('|'<'; seq (#1) at `get`, `set` only before '['|BigInt|BinaryNumber|HexNumber|Ident|Number|…3; seq3 (#3) at `[` only before '...'|'@'|'['|']'|'abstract'|'accessor'|…16; seq3 (#3) at `abstract`, `accessor`, `async`, `const` and 10 more only before '['|'abstract'|'accessor'|'async'|'const'|'declare'|…10; seq3 (#3) at `static` only before '['|'abstract'|'accessor'|'async'|'const'|'declare'|…9
   - two tokens (SECOND): new_ (#0) only before '('|')'|'...'|'<'|'>'|'@'|…20; seq (#1) only before '['|BigInt|BinaryNumber|HexNumber|Ident|Number|…3; seq3 (#3) only before '...'|'@'|'['|']'|'abstract'|'accessor'|…17
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over new_ (#0), seq (#1), seq2 (#2), seq3 (#3)
@@ -164,7 +164,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - DecoratorExpr (2 alternatives):
   - `@`: two tokens: committed to at (#1), unless decorator (#0) admits the token (then the frame) (takes a mark: it can fail after `'@'`)
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 10 more: no candidate, the list fails
+  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
   - <Decorator>: one token: committed to decorator (#0)
   - two tokens (pairs): decorator (#0) at `@` only before Ident
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over decorator (#0), at (#1)
@@ -185,7 +185,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - TypeofRef NUD (2 NUD arms):
   - <Ident>: one token: committed to ident (#0)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - longest match: a candidate frame (a mark per new best) at `import`, over ident (#0), import_ (#1)
 - TypeofRef LED (1 connectors, 0 binary operators):
   - `.`: one token: led_dot
@@ -215,7 +215,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Number>: one token: committed to number (#6)
   - <String>: one token: committed to string (#7)
   - <Template>: one token: committed to template (#8)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - <Regex>: one token: committed to regex (#9)
   - <PrivateField>: one token: committed to privateField (#24)
   - up to four tokens (paths): arrow (#18) at `<` only before 'const'|'in'|'out'|'private'|'protected'|'public'|'readonly' / Ident then (','|'='|'extends' / '>' then '(') / '>' then '('
@@ -378,7 +378,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `*`, `@`, `[`: one token: committed to member (#1) (takes a mark: it can fail after `many(alt(alt(alt(… …) \| 'export' !(… …)…`)
   - `...`: one token: committed to spread (#0) (takes a mark: it can fail after `'...'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Decorator> and 1 more: one token: committed to member (#1) (takes a mark: it can fail after `many(alt(alt(alt(… …) \| 'export' !(… …)…`)
-  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <$templateHead>, <$templateMiddle> and 2 more: no candidate, the list fails
+  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <$templateHead> and 3 more: no candidate, the list fails
 - one token, no mark: 10 star, 37 opt
 - Prop / member: `alt(alt(alt(alt(… … \| … …) &{'*'\|'['\|BigInt\|BinaryNumbe…`: one token; takes a mark: branch 1: it can fail after `(DecoratorExpr many(DecoratorExpr))`
 - Prop / member: `alt(alt(alt('const' &{'enum'} \| ('public'\|'private'\|'pr…`: one token; takes a mark: branch 1: it can fail after `'export'`; branch 2: it can fail after `'default'`
@@ -515,7 +515,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Number>: one token: committed to number (#5)
   - <String>: one token: committed to string (#10)
   - <Template>: one token: committed to template (#16)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail> and 1 more: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Decorator>, <PrivateField>, <$templateMiddle> and 2 more: no candidate, the list fails
   - <Regex>: one token: committed to regex (#11)
   - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#13), new_ (#15), template (#16), function_ (#19), generator (#20) and 2 more
 - NewTarget LED (3 connectors, 0 binary operators):
@@ -561,7 +561,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage NUD (2 NUD arms):
   - `(`, `[`, `{`: one token: committed to newTarget (#0)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 2 more: one token: committed to newTarget (#0)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail> and 1 more: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Decorator>, <PrivateField>, <$templateMiddle> and 2 more: no candidate, the list fails
   - longest match: a candidate frame (a mark per new best) at `/`, `/=`, `class`, over newTarget (#0), class_ (#1)
 - ClassHeritage LED (5 connectors, 0 binary operators):
   - `.`: one token: led_dot
@@ -619,7 +619,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `{`: one token: committed to block (#0)
   - <Ident>: two tokens: committed to expr (#18), unless labelled (#12) admits the token (then the frame) (takes a mark: it can fail after `Expr`)
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <Regex> and 2 more: one token: committed to expr (#18) (takes a mark: it can fail after `Expr`)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - <Decorator>: one token: committed to decl (#17)
   - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#16) at `await` only before 'using'; using (#16) at `using` only before '['|'{'|Ident; decl (#17) at `abstract`, `accessor`, `override`, `private` and 3 more only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21; decl (#17) at `async` only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…17; decl (#17) at `const` only before 'enum'; decl (#17) at `global` only before '{'; decl (#17) at `import` only before '*'|'defer'|'type'|'{'|Ident|String; decl (#17) at `interface`, `namespace`, `type` only before Ident; decl (#17) at `module` only before Ident|String; decl (#17) at `static` only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; if_ (#2) only before '('; for_ (#3) only before '('|'await'; while_ (#4) only before '('; switch_ (#6) only before '('; try_ (#11) only before '{'; labelled (#12) only before ':'; with_ (#15) only before '('; using (#16) only before '['|'using'|'{'|Ident
@@ -665,7 +665,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 28 more: two tokens: committed to identPair (#0) (takes a mark: it can fail after `Ident`)
   - <Ident>: two tokens: committed to shorthand (#1), unless identPair (#0) admits the token (then the frame)
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>: one token: committed to pair (#2) (takes a mark: it can fail after `alt(String \| Number \| HexNumber \| Octal…`)
-  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <Decorator>, <PrivateField> and 4 more: no candidate, the list fails
+  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <Decorator> and 5 more: no candidate, the list fails
   - two tokens (SECOND): identPair (#0) only before ':'; rest (#3) only before Ident
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over identPair (#0), shorthand (#1), pair (#2)
 - BindingProperty / shorthand: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
@@ -685,7 +685,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `...`: two tokens: committed to rest (#1) (takes a mark: it can fail after `'...'`)
   - `[`, `{`: one token: committed to bindingElement (#0)
   - <Ident>: one token: committed to bindingElement (#0)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - two tokens (SECOND): rest (#1) only before '['|'{'|Ident
 - ArrayBindingElement / rest: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
 
@@ -715,7 +715,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `abstract`, `accessor`, `async`, `declare`, `default`, `export`, `in`, `out` and 5 more: two tokens: committed to plain (#2), unless modified (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - `static`: two tokens: committed to plain (#2), unless modified (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - <Ident>: one token: committed to plain (#2) (takes a mark: it can fail after `many(DecoratorExpr)`)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 9 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
   - two tokens (pairs): modified (#1) at `abstract`, `accessor`, `async`, `declare` and 9 more only before '...'|'@'|'['|'abstract'|'accessor'|'async'|…14; modified (#1) at `static` only before '...'|'@'|'['|'abstract'|'accessor'|'async'|…13
   - longest match: a candidate frame (a mark per new best) at `@`, `this`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over thisParameter (#0), modified (#1), plain (#2)
 - one token, no mark: 10 star, 7 opt
@@ -765,7 +765,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `[`, `{`: two tokens: committed to bindingPattern (#1)
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 28 more: no candidate, the list fails
   - <Ident>: one token: committed to ident (#0)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - two tokens (SECOND): bindingPattern (#1) only before ','|'...'|'['|']'|'{'|'}'|…7
 - CatchParameter / ident: `opt(':' Type)`: one token; takes a mark: it can fail after `':'`
 - CatchParameter / bindingPattern: `opt(':' Type)`: one token; takes a mark: it can fail after `':'`
@@ -776,7 +776,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `;`: one token: committed to classic (#1) (takes a mark: it can fail after `opt(Expr many((',' …)))`)
   - `break`, `case`, `catch`, `continue`, `debugger`, `default`, `do`, `else` and 14 more: no candidate, the list fails
   - `const`, `var`: two tokens: committed to declaration (#0)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `let`, `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
   - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `/`, `/=` and 5 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
@@ -812,7 +812,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `const`, `let`, `var`: two tokens: committed to declaration (#0)
   - `using`: two tokens: committed to of (#1), unless declaration (#0) admits the token (then the frame) (takes a mark: it can fail after `Expr`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 4 more: one token: committed to of (#1) (takes a mark: it can fail after `Expr`)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
   - longest match: a candidate frame (a mark per new best) at `/`, `/=`, the keys above where an `unless` candidate admits the token, over declaration (#0), of (#1)
@@ -839,7 +839,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `const`, `in`: two tokens: committed to const_ (#0), unless const_2 (#1) admits the token (then the frame) (takes a mark: it can fail after `(('const'\|'in'\|'out'\|'public'\|'private'…`)
   - `out`, `private`, `protected`, `public`, `readonly`: two tokens: committed to ident (#2), unless const_ (#0), const_2 (#1) admit the token (then the frame)
   - <Ident>: one token: committed to ident (#2)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - two tokens (pairs): const_ (#0) at `out`, `private`, `protected`, `public` and 1 more only before 'const'|'in'|'out'|'private'|'protected'|'public'|…2; const_2 (#1) at `out`, `private`, `protected`, `public` and 1 more only before Ident
   - two tokens (SECOND): const_ (#0) only before 'const'|'in'|'out'|'private'|'protected'|'public'|…2; const_2 (#1) only before Ident
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over const_ (#0), const_2 (#1), ident (#2)
@@ -868,7 +868,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `module`: two tokens: committed to module (#16), unless module2 (#17) admits the token (then the frame) (takes a mark: it can fail after `'module'`)
   - `namespace`: two tokens: committed to namespace (#15) (takes a mark: it can fail after `'namespace'`)
   - `type`: two tokens: committed to type (#5) (takes a mark: it can fail after `'type'`)
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 10 more: no candidate, the list fails
+  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
   - <Decorator>: one token: committed to prefixed (#13) (takes a mark: it can fail after `alt((DecoratorExpr many(DecoratorExpr))…`)
   - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; asyncFunction (#2) at `async` only before 'function'; asyncGenerator (#3) at `async` only before 'function'; namedClass (#6) at `class` only before Ident; anonymousClass (#7) at `class` only before '<'|'extends'|'implements'|'{'; declare (#9) at `declare` only before 'function'; declare2 (#10) at `declare` only before 'module'; declare3 (#11) at `declare` only before 'global'; module2 (#17) at `module` only before String
   - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; interface (#4) only before Ident; type (#5) only before Ident; namedClass (#6) only before Ident; anonymousClass (#7) only before '<'|'extends'|'implements'|'{'; enum_ (#8) only before Ident; declare (#9) only before 'function'; declare2 (#10) only before 'module'; declare3 (#11) only before 'global'; seq (#14) only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…17; namespace (#15) only before Ident; module (#16) only before Ident|String; module2 (#17) only before String; global (#18) only before '{'; exportAsNamespace (#19) only before 'as'; exportDeclaration (#20) only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…21; exportDefault (#21) only before '@'|'default'|Decorator; exportAll (#22) only before '*'|'type'; exportNamed (#23) only before '{'; exportEquals (#24) only before '='; exportNamedType (#25) only before 'type'; const_ (#26) only before 'enum'; importDeclaration (#27) only before '*'|'defer'|'type'|'{'|Ident|String
@@ -1104,7 +1104,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `abstract`, `accessor`, `const`, `declare`, `default`, `export`, `in`, `out` and 5 more: two tokens: committed to member (#2), unless staticBlock (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - `static`: two tokens: committed to member (#2), unless staticBlock (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <PrivateField>: one token: committed to member (#2) (takes a mark: it can fail after `many(DecoratorExpr)`)
-  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <$templateHead>, <$templateMiddle> and 2 more: no candidate, the list fails
+  - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <$templateHead> and 3 more: no candidate, the list fails
   - two tokens (pairs): staticBlock (#1) at `abstract`, `accessor`, `const`, `declare` and 9 more only before 'abstract'|'accessor'|'const'|'declare'|'default'|'export'|…8; staticBlock (#1) at `static` only before 'abstract'|'accessor'|'const'|'declare'|'default'|'export'|…9
   - longest match: a candidate frame (a mark per new best) at `@`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over staticBlock (#1), member (#2)
 - one token, no mark: 6 inline choices, 11 star, 17 opt, 1 sep
@@ -1216,7 +1216,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `defer`: two tokens: committed to defaultBinding (#1), unless deferNamespace (#0) admits the token (then the frame)
   - `{`: two tokens: committed to named (#2) (takes a mark: it can fail after `'{'`)
   - <Ident>: one token: committed to defaultBinding (#1)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - two tokens (pairs): deferNamespace (#0) at `defer` only before '*'
   - two tokens (SECOND): deferNamespace (#0) only before '*'; named (#2) only before 'type'|'}'|Ident|String; namespace (#3) only before 'as'
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over deferNamespace (#0), defaultBinding (#1)
@@ -1229,7 +1229,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ImportSpecifier (3 alternatives):
   - `type`: two tokens: committed to plain (#1), unless renamed (#0), stringRenamed (#2) admit the token (then the frame) (takes a mark: it can fail after `opt('type' &(alt(!{'as'} alt(… \| …) \| '…`)
   - <Ident>: two tokens: committed to plain (#1), unless renamed (#0) admits the token (then the frame) (takes a mark: it can fail after `opt('type' &(alt(!{'as'} alt(… \| …) \| '…`)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <Template>, <JSXSelfClose>, <JSXClose> and 9 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <Template>, <JSXSelfClose>, <JSXClose> and 10 more: no candidate, the list fails
   - <String>: two tokens: committed to stringRenamed (#2) (takes a mark: it can fail after `opt('type' &(alt(!{'as'} alt(… \| …) \| '…`)
   - two tokens (pairs): renamed (#0) at `type` only before 'as'|Ident; stringRenamed (#2) at `type` only before String
   - two tokens (SECOND): renamed (#0) only before 'as'|Ident; stringRenamed (#2) only before 'as'|String
@@ -1243,7 +1243,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ExportSpecifier (3 alternatives):
   - `type`: two tokens: committed to specifier (#2), unless typed (#0), typedAs (#1) admit the token (then the frame)
   - <Ident>, <String>: one token: committed to specifier (#2)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <Template>, <JSXSelfClose>, <JSXClose> and 9 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <Template>, <JSXSelfClose>, <JSXClose> and 10 more: no candidate, the list fails
   - two tokens (pairs): typed (#0) at `type` only before Ident|String; typedAs (#1) at `type` only before 'as'
   - two tokens (SECOND): typed (#0) only before Ident|String; typedAs (#1) only before 'as'
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over typed (#0), typedAs (#1), specifier (#2)
@@ -1258,7 +1258,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 28 more: no candidate, the list fails
   - `require`: two tokens: committed to entityName (#1), unless external (#0) admits the token (then the frame)
   - <Ident>: one token: committed to entityName (#1)
-  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 10 more: no candidate, the list fails
+  - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 11 more: no candidate, the list fails
   - two tokens (pairs): external (#0) at `require` only before '('
   - two tokens (SECOND): external (#0) only before '('
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over external (#0), entityName (#1)
@@ -1273,7 +1273,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `(`: two tokens: committed to paren (#2) (takes a mark: it can fail after `'('`)
   - `-`: two tokens: committed to dash (#1) (takes a mark: it can fail after `'-'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 1 more: one token: committed to seq (#0)
-  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <Decorator>, <PrivateField>, <$templateMiddle> and 2 more: no candidate, the list fails
+  - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <JSXNamePart>, <Regex>, <Decorator>, <PrivateField> and 3 more: no candidate, the list fails
   - two tokens (SECOND): dash (#1) only before BigInt|BinaryNumber|HexNumber|Number|OctalNumber; paren (#2) only before '!'|'&'|'('|')'|'*'|'-'|…31
 - one token, no mark: 1 inline choice
 - TypeStart / seq: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| 'void…`: by attempt
@@ -1282,19 +1282,19 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXTagName
 
-- one token, no mark: 2 opt
-- JSXTagName: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- one token, no mark: 8 inline choices, 2 opt
+- JSXTagName: `alt(((sameLine '-' alt(… \| …)) many((… … …))) opt(alt('…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' alt(Ident \| JSXNamePart)…`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' alt(… \| …))) \| (('.' I…`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' alt(… \| ……`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
 - JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXTagName: `alt(':' Ident many((sameLine '-' Ident)) \| (('.' Ident …`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' Ident)))`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `alt(':' Ident many((sameLine '-' alt(… \| …))) \| (('.' I…`: one token; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `('.' Ident many((sameLine '-' alt(… \| ……`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
 - JSXTagName: `many(('.' Ident many((… … …))))`: one token; takes a mark: it can fail after `'.'`
-- JSXTagName: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- JSXTagName: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
 
 ### JSXAttrValue
 
@@ -1305,13 +1305,13 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - JSXAttr (2 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
-- one token, no mark: 2 opt
-- JSXAttr / attribute: `alt(((sameLine '-' Ident) many((… … …))) opt(alt(':' Id…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' Ident) many((sameLine '-…`
-- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
-- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
-- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' Ident)))`: one token; takes a mark: branch 0: it can fail after `':'`
-- JSXAttr / attribute: `many((sameLine '-' Ident))`: one token; takes a mark: it can fail after `'-'`
+- one token, no mark: 4 inline choices, 2 opt
+- JSXAttr / attribute: `alt(((sameLine '-' alt(… \| …)) many((… … …))) opt(alt('…`: one token; takes a mark: branch 0: it can fail after `((sameLine '-' alt(Ident \| JSXNamePart)…`
+- JSXAttr / attribute: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' alt(… \| …))))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
+- JSXAttr / attribute: `alt(':' Ident many((sameLine '-' alt(… \| …))))`: one token; takes a mark: branch 0: it can fail after `':'`
+- JSXAttr / attribute: `many((sameLine '-' alt(Ident \| JSXNamePart)))`: one token; takes a mark: it can fail after `'-'`
 - JSXAttr / attribute: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
 
 ### JSXContainer
@@ -1328,7 +1328,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - JSXElement (3 alternatives):
   - `<`: two tokens: committed to selfClosing (#0) and element (#1) (one prefix), or to fragment (#2), whichever the second token admits
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 11 more: no candidate, the list fails
+  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 12 more: no candidate, the list fails
   - two tokens (SECOND): selfClosing (#0) only before Ident; element (#1) only before Ident; fragment (#2) only before '>'
 - one token, no mark: 4 star, 2 opt
 - JSXElement / selfClosing: `alt('<' sep(Type, ',') '>')`: one token; takes a mark: branch 0: it can fail after `'<'`

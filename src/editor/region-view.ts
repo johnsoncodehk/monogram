@@ -7,8 +7,8 @@
 import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ContextualScope, Grammar, ElementHighlight, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
-import { tokenPatternLiteralText, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
-import { isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { tokenPatternLiteralText, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
+import { escapeRegex, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { armGraph, armsFrom } from './arm-graph.ts';
 import { quoteScope } from './highlight-roles.ts';
 
@@ -119,6 +119,17 @@ export function expandArms(expr: RuleExpr): readonly RuleExpr[][] {
   return out;
 }
 
+/** What follows the first identifier of a name whose further parts `joiners` join (`any` matches one of a list of them), as a regex:
+ *  each part an identifier, or a token the region tries only after that joiner inside a name (`elements.tagTokens` `inner`). */
+export function joinedParts(grammar: Grammar, view: RegionView, joiners: readonly string[], any: (joiners: readonly string[]) => string, ident: string): string {
+  if (!joiners.length) return '';
+  const own = (j: string) => (view.region.innerTagTokens ?? []).filter((t) => t.after === j).map((t) => tokenPatternSource(grammar.tokens.find((x) => x.name === t.token)!));
+  const plain = joiners.filter((j) => !own(j).length);
+  // (a joiner stands once in the pattern: it is tested at the end of every name)
+  const arms = [...plain.length ? [`${any(plain)}${ident}`] : [], ...joiners.filter((j) => own(j).length).map((j) => `${escapeRegex(j)}(?:${[ident, ...own(j)].join('|')})`)];
+  return `(?:${arms.join('|')})*`;
+}
+
 const isLit = (e: RuleExpr | undefined, v: string): boolean => e?.type === 'literal' && e.value === v;
 
 /** The `contextualScopes` entry that scopes an element region's tag name: the first TOKEN entry
@@ -153,6 +164,7 @@ export function regionView(grammar: Grammar): RegionView | null {
   const memberAccess = grammar.tokens.find((t) => t.regexContext)?.regexContext?.memberAccessTexts ?? [];
   // The identifier token a name rule begins with, through rule references at its head.
   const identTokens = new Set(grammar.tokens.filter((t) => t.identifier).map((t) => t.name));
+  const partTokens = new Set((region.innerTagTokens ?? []).map((t) => t.token));   // (a further part of a name that is no identifier: `1p` in `data-1p`)
   const nameShape = (ruleName: string): NameShape | null => {
     const seen = new Set<string>();
     let cur = ruleName;
@@ -169,7 +181,7 @@ export function regionView(grammar: Grammar): RegionView | null {
         // the joiners: the literals, no words, that stand between two identifiers in the arms of the name rule (an arm
         // may begin with a sigil, `@a.b`), and only there: one that something else may follow too joins no name
         // (`=` before a string or an identifier)
-        const isIdent = (e: RuleExpr | undefined) => e?.type === 'ref' && identTokens.has(e.name);
+        const isIdent = (e: RuleExpr | undefined) => e?.type === 'ref' && (identTokens.has(e.name) || partTokens.has(e.name));
         const joiners: string[] = [], others = new Set<string>();
         for (const arm of expandArms(r.body)) for (let i = 1, a = arm.filter((x) => !isZeroWidthMarker(x.type)); i < a.length; i++) {
           const j = a[i];
@@ -367,7 +379,7 @@ export function attributePlan(grammar: Grammar, view: RegionView): AttributePlan
           if (elementRules.has(e.name)) { out.push(leaf('element', region.tagOpen, path)); return false; }
           const r = rules.get(e.name);
           if (r) return first(r.body);
-          out.push(leaf(tokens.get(e.name)?.identifier ? 'ident' : 'token', e.name, path));
+          out.push(leaf(tokens.get(e.name)?.identifier || view.region.innerTagTokens?.some((t) => t.token === e.name) ? 'ident' : 'token', e.name, path));
           return false;
         }
         case 'op': case 'prefix': case 'postfix': return false;
@@ -396,7 +408,7 @@ export function attributePlan(grammar: Grammar, view: RegionView): AttributePlan
       case 'ref': {
         if (elementRules.has(e.name)) return leaf('element', region.tagOpen, path);
         const r = rules.get(e.name);
-        if (!r) return leaf(tokens.get(e.name)?.identifier ? 'ident' : 'token', e.name, path);
+        if (!r) return leaf(tokens.get(e.name)?.identifier || view.region.innerTagTokens?.some((t) => t.token === e.name) ? 'ident' : 'token', e.name, path);
         if (isCode(e.name)) return codeFirst(e.name, path);
         const p = build(r.body, [...path, e.name]);
         if (e.name === view.attrRule) for (const l of p.first) l.start = true;

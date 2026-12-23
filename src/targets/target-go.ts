@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1102,21 +1102,28 @@ ${enter}\t\t\t}
 \t\t\temit(pos, pos + ${tlen(el.holeClose)}, 0, lidHoleClose); templateStack = templateStack[:len(templateStack)-1]; refresh(); if hot { bound = 0 }; pos += ${tlen(el.holeClose)}; continue
 \t\t}
 `;
+  const inName = elementInnerName(el, ids, 'len(*acc)', (i, f) => `(*acc)[len(*acc)-${i}].${f[0]!.toUpperCase() + f.slice(1)}`);
+  const inner = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 && templateStack[len(templateStack)-1]&12 != 0 && es[esAngle] == 0 && ${inName} {
+\t\t\tie, ik, il := ${shared.elementFn('inner')}(src, pos, es[esLook])
+\t\t\tes[esLook] = il
+\t\t\tif ie >= 0 { emit(pos, ie, uint16(ik), 0); pos = ie; continue }
+\t\t}
+`;
   const heads = new Map<number, string>();
   const headByte = (t: string) => { const b = Buffer.from(t, 'utf8')[0]!; return b < 128 && ![9, 10, 11, 12, 13, 32].includes(b) ? b : null; };
   let pre = '';
   const place = (lit: string, code: string) => { const u = headByte(lit); if (u === null) pre += code; else heads.set(u, (heads.get(u) ?? '') + code); };
   if (!root) { place(el.tagOpen, entry); place(el.holeClose, holeClose); }
+  for (const u of shared.elementInner(ir)) place(String.fromCharCode(u), inner);
   if (tpl) { place(tpl.interpClose, p.tplCloseTest); place(tpl.open, p.tplOpenTest); }
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
-  const inName = elementInnerName(el, ids, 'len(*acc)', (i, f) => `(*acc)[len(*acc)-${i}].${f[0]!.toUpperCase() + f.slice(1)}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   // (a unit the frame has nothing for is the ordinary scan's at once)
   const plain = shared.elementPlain(ir);
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2${plain ? ` && !${plain}(templateStack[len(templateStack)-1], int(src[pos]))` : ''} {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}es[esLook]${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
+\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null && !innerInArm(el) ? `${inName}, ` : ''}es[esLook]${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
 \t\t\tes[esLook] = fla${ia ? '; inertAt = fia' : ''}
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
@@ -1227,7 +1234,7 @@ function renderLexByteDispatchGo(codes: string[], firsts: (LexFirstBytes | null)
   for (const [byte, code] of heads) if (!arms.some((a) => a.bytes.includes(byte))) switchArms += `${indent}\tcase ${byte}:\n${code}`;
   for (const arm of arms) {
     switchArms += `${indent}\tcase ${arm.bytes.join(', ')}:\n`;
-    for (const b of arm.bytes) switchArms += heads.get(b) ?? '';
+    switchArms += [...new Set(arm.bytes.map((b) => heads.get(b) ?? ''))].join('');
     switchArms += arm.indices.map((i) => codes[i]).join('\n') + '\n';
   }
   return `${indent}if c >= 128 {

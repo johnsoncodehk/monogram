@@ -43,10 +43,10 @@ import {
   oneOf, noneOf, seq, altPattern, optPattern, star, plus, repeat,
   followedBy, notFollowedBy, precededBy, notPrecededBy, start, end, never, anyChar, range, none, left,
 } from '../src/api.ts';
-import { tokenPatternToRegex, tokenPatternIsNever, tokenPatternLiteralText } from '../src/grammar/token-pattern.ts';
+import { tokenPatternToRegex, tokenPatternIsNever, tokenPatternLiteralText, tokenPatternSource } from '../src/grammar/token-pattern.ts';
 import { markupOf } from '../src/grammar/markup-view.ts';
 import { collectLiterals, isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
-import type { RuleExpr, TokenPattern, Grammar } from '../src/grammar/types.ts';
+import type { RuleExpr, TokenPattern, Grammar, TokenDecl } from '../src/grammar/types.ts';
 import { generateTmLanguage, generateTmRules } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { generateInputs } from './grammar-gen.ts';
@@ -300,6 +300,8 @@ export function joinedDiffers(emitted: TmGrammarJson, rules: TmGrammarJson): str
 //  grammar emits no per-token keys — generateMarkupTm owns text/tag/attr), or a region that
 //  owns the token's delimiter (the JSX `/>` / `</` punctuation, scoped inside the JSX patterns).
 //  An ORPHAN — a non-skip token with no discharge path — is an emitter-completeness gap.
+const innerPartsOf = (g: Grammar): string[] => (g.elements?.tagTokens ?? []).flatMap((t) => (typeof t !== 'string' && t.inner ? [t.token] : []));
+const partText = (t: TokenDecl): string => JSON.stringify(`|${tokenPatternSource(t)})`).slice(1, -1);   // the last alternative of what may follow the joiner, in the emitted JSON
 export interface TokenCensus { total: number; skip: number; byPath: Record<string, number>; orphans: string[]; neutered: string[] }
 export function tokenCensus(g: Grammar, tmJson: TmGrammarJson): TokenCensus {
   const repo = tmJson.repository ?? {};
@@ -341,6 +343,9 @@ export function tokenCensus(g: Grammar, tmJson: TmGrammarJson): TokenCensus {
     // ... and a tag-only token (ElementRegion.tagTokens: the attribute string) by the tag's
     // attribute patterns (gen-textmate's `jsx-attributes`, whose string patterns paint it).
     if (g.elements?.tagTokens?.includes(t.name) && repo['jsx-attributes']) { bump('element-region'); continue; }
+    // A token lexed only after a joiner inside a name (`1p` in `data-1p`) is drawn with the name: the patterns of the
+    // tag's name and of its attributes must each read it as a further part.
+    if (innerPartsOf(g).includes(t.name) && ['jsx-element', 'jsx-attributes'].every((k) => JSON.stringify(repo[k] ?? '').includes(partText(t)))) { bump('element-region'); continue; }
     const delim = tokenPatternLiteralText(t);                          // a region owns this token's delimiter?
     if (delim && full.includes(JSON.stringify(delim).slice(1, -1))) { bump('region-owned'); continue; }
     orphans.push(`${t.name}[${t.flags.join(',') || '-'}]`);
@@ -922,6 +927,12 @@ async function main(): Promise<void> {
     check(`joined(${cfg.name}): the emitted grammar, its joined rules taken apart, holds the rules it was made from`, differs === undefined, differs ?? '');
     const tc = tokenCensus(g, rules);
     check(`token-completeness(${cfg.name}): every non-skip token has a discharge path`, tc.orphans.length === 0, `orphans: ${tc.orphans.join(' ')}`);
+    // (the census must miss a name part that one of the two leaves out)
+    for (const part of innerPartsOf(g)) for (const key of ['jsx-element', 'jsx-attributes']) {
+      const text = partText(g.tokens.find((t) => t.name === part)!), at = JSON.stringify(rules.repository![key]);
+      const without = { ...rules, repository: { ...rules.repository, [key]: JSON.parse(at.replaceAll(text, ')')) } } as TmGrammarJson;
+      check(`token-completeness(${cfg.name}): ${part} left out of #${key} is an orphan`, tokenCensus(g, without).orphans.some((o) => o.startsWith(`${part}[`)));
+    }
     check(`token-completeness(${cfg.name}): no flat token is neutered to the bare root scope`, tc.neutered.length === 0, `neutered: ${tc.neutered.join(' ')}`);
     const ld = literalDischarge(g, rules);
     check(`literal-completeness(${cfg.name}): every keyword literal/operator is in a reachable keyword-scoped pattern`, ld.gaps.length === 0, `undischarged: ${ld.gaps.join(' ')}`);

@@ -50,6 +50,10 @@ const JSXString = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", st
 const ws = star(oneOf(' ', '\t', '\n', '\r'));
 const idStart = oneOf(range('a', 'z'), range('A', 'Z'), '_', '$');
 const idCont = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '$');
+// The part of a name after a `-` that begins with a digit (`data-1p-ignore`, `a-0x1`): tsc reads on over every identifier
+// part. Lexed only right after a `-` inside a name (a part that begins as an identifier does is an Ident). ASCII only: none
+// where a character beyond it follows (`b-1é` is an error here, not the name `b-1` and an attribute `é`).
+const JSXNamePart = token(seq(range('0', '9'), star(idCont), notFollowedBy(noneOf(range('\0', '#'), range('%', '/'), range(':', '@'), '[', '\\', ']', '^', '`', range('{', '\x7f')))));
 // Blanks only: a pattern that skips comments can pass every unit, so each tag would count as read to the end of the
 // text, and each edit would lex the rest again; a list with a comment in its head is the parser's to tell too.
 // (The name is the whole run, or `<Textends a>` is `T` with a constraint. After `extends` the blanks are refused with the
@@ -89,7 +93,7 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
   tagOpen: '<', tagClose: '>', closeMarker: '/',
   text: 'JSXText', closeTag: 'JSXClose', selfClose: 'JSXSelfClose',
   hole: { open: '{', close: '}' },
-  tagTokens: ['JSXString'],
+  tagTokens: ['JSXString', { token: 'JSXNamePart', after: '-', inner: true }],
   tagName: 'JSXTagName',   // an end tag spells its start tag's name (`<a.b></a . b>`)
   name: 'jsx',
   highlight: JSX_HIGHLIGHT,
@@ -107,13 +111,14 @@ function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { ru
   const spread = spreadOperand === 'Expression' ? Expression : Expr;
   const Type = rule(() => [Ident]); // stub → supplies the name "Type"
   // JSXElementName: a JSXIdentifier (`Foo`, `data-id`), a JSXNamespacedName (`svg:rect`) or a JSXMemberExpression (`Foo.Bar`);
-  // the two are not mixed (`a:b.c`, `a.b:c`). The lexer splits `data-id` into `Ident '-' Ident`.
-  const name = (first: string, more: string) => [field(first, Ident), many(sameLine, '-', field(more, Ident))];
+  // the two are not mixed (`a:b.c`, `a.b:c`). The lexer splits `data-id` into `Ident '-' Ident`, `data-1p` into `Ident '-' JSXNamePart`.
+  const part = (more: string) => field(more, alt(Ident, JSXNamePart));
+  const name = (first: string, more: string) => [field(first, Ident), many(sameLine, '-', part(more))];
   const namespaced = arm('namespaced', ':', ...name('local', 'localMore'));
   const member = arm('member', many1('.', ...name('member', 'memberMore')));
-  // `Ident ('-' Ident)* rest?`, written so that ONE look at the next token ends a plain name, by far the most common one.
+  // `Ident ('-' part)* rest?`, written so that ONE look at the next token ends a plain name, by far the most common one.
   const nameThen = (...rest: Parameters<typeof alt>) => [field('name', Ident), opt(field('tail', alt(
-    arm('hyphens', many1(sameLine, '-', field('more', Ident)), opt(field('rest', alt(...rest)))),
+    arm('hyphens', many1(sameLine, '-', part('more')), opt(field('rest', alt(...rest)))),
     arm('rest', field('rest', alt(...rest))),
   )))];
   const typeArgs = hasTypes ? [opt(field('typeArguments', alt(arm('list', '<', sep(field('type', Type), ','), '>'))))] : [];
@@ -146,12 +151,12 @@ function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { ru
 
   const g = defineGrammar({
     name: 'jsx-decls',
-    tokens: { Ident, JSXSelfClose, JSXClose, JSXText, JSXString },
+    tokens: { Ident, JSXSelfClose, JSXClose, JSXText, JSXString, JSXNamePart },
     rules: { Expr, Expression, Type, JSXTagName, JSXAttrValue, JSXAttr, JSXContainer, JSXChild, JSXElement },
     entry: JSXElement,
   });
   const ruleNames = new Set(['JSXTagName', 'JSXAttrValue', 'JSXAttr', 'JSXContainer', 'JSXChild', 'JSXElement']);
-  const tokNames = new Set(['JSXSelfClose', 'JSXClose', 'JSXText', 'JSXString']);
+  const tokNames = new Set(['JSXSelfClose', 'JSXClose', 'JSXText', 'JSXString', 'JSXNamePart']);
   return {
     rules: g.rules.filter(r => ruleNames.has(r.name)),
     tokens: g.tokens.filter(t => tokNames.has(t.name)),

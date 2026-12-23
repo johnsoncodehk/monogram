@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
@@ -963,6 +963,7 @@ export const EL_FRAME_FN = 'lexElFrame';
 export const EL_OPENS_FN = 'lexElOpens';
 export const EL_PLAIN_FN = 'lexElPlain';
 export const EL_HEAD_FN = 'lexElHead';
+export const EL_INNER_FN = 'lexElInner';
 export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw';
 export const EL_TAG_START_FN = 'lexElTagStart';
@@ -1009,7 +1010,8 @@ export function tagUnits(ir: ParserIR): CSet | null {
   const e = ir.elements, word = ir.identToken && ir.tokens.find((t) => t.name === ir.identToken);
   if (!e || !word) return null;
   const units = new Set([e.tagClose, ...(e.selfClose ? [e.closeMarker] : []), ...(e.tagOpenInTag ? [e.tagOpen] : []), ...(e.holeOpen ? [e.holeOpen] : [])].map((l) => l.charCodeAt(0)));
-  for (const name of [...e.tagTokens, ...(e.root ? [e.root.tagName] : []), ...(e.root?.inert?.tagTokens ?? []).map((t) => t.token)]) {
+  const inArm = innerInArm(e) ? e.tagInner.map((t) => t.token) : [];   // (the ordinary scan's arms try them)
+  for (const name of [...e.tagTokens.filter((n) => !inArm.includes(n)), ...(e.root ? [e.root.tagName] : []), ...(e.root?.inert?.tagTokens ?? []).map((t) => t.token)]) {
     const fb = lexTokFirstBytes(ir.tokens.find((t) => t.name === name)!);
     if (!fb || fb.nonAscii) return null;
     fb.bytes.forEach((u) => units.add(u));
@@ -1017,6 +1019,18 @@ export function tagUnits(ir: ParserIR): CSet | null {
   const all = union([...units].map((u) => [u, u]), e.tagBlank ?? []);
   const ws = lexTokFirstBytes(word)?.bytes ?? [];
   return ws.length > 0 && ws.every((u) => !all.some(([lo, hi]) => lo <= u && u <= hi)) ? all : null;
+}
+
+// The first units of the inner tag tokens tried in the dispatch arms (parser-ir.ts innerInArm).
+export function innerUnits(ir: ParserIR): number[] {
+  const e = ir.elements;
+  if (!e || !innerInArm(e)) return [];
+  if (e.directives) throw new Error('portable: inner tag tokens in a region with directives');
+  return [...new Set(e.tagInner.flatMap((t) => {
+    const fb = lexTokFirstBytes(ir.tokens.find((x) => x.name === t.token)!);
+    if (!fb || fb.nonAscii) throw new Error(`portable: elements.tagTokens: '${t.token}' (inner) may begin beyond ASCII`);
+    return fb.bytes;
+  }))];
 }
 
 function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
@@ -1322,7 +1336,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   })));
   // (a token with a few first units, an attribute string's quotes, is tried only at one of them)
   const few = (name: string): boolean => { const fb = lexTokFirstBytes(tokOf(name)); return !!fb && !fb.nonAscii && fb.bytes.length <= 4; };
-  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(few(name) ? [mayBegin(name)] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
+  e.tagTokens.forEach((name, i) => innerInArm(e) && innerAt(name).length ? undefined : tag.push(if_([eq('angle', I(0)), ...(few(name) ? [mayBegin(name)] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
       ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', ...LK)
@@ -1351,7 +1365,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   fns.push({
     name: EL_FRAME_FN,
     doc: `The element frame fr on top of the frame stack lexes at p: (end, kid, lid, frame, push, angle, look${IA ? ', where the inert prefix next occurs' : ''}).`,
-    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), ...(e.tagInner.length ? [{ name: 'inName', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(IA ? [{ name: 'ia0', ty: 'int' as const }] : []), ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), ...(e.tagInner.length && !innerInArm(e) ? [{ name: 'inName', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(IA ? [{ name: 'ia0', ty: 'int' as const }] : []), ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
     ret: ['int', 'int', 'int', 'int', 'int', 'int', 'int', ...(IA ? ['int' as const] : [])],
     body: [
       let_('look', 'look0'),
@@ -1374,6 +1388,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       ...tag,
       NO,
     ],
+  });
+  if (innerInArm(e)) fns.push({
+    name: EL_INNER_FN, doc: 'An inner tag token at p in a name of a tag, right behind its unit: (end, kid, look), the end -1 without one.',
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int', 'int'],
+    body: [let_('look', 'look0'), ...e.tagInner.map((t, i): Stmt => if_(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(t.after))), [
+      ...(tagLooks[e.tagTokens.indexOf(t.token)] ? [let_(`r${i}`, call(readEndName(t.token), 'p')), if_(gt(`r${i}`, 'look'), [set('look', `r${i}`)])] : []),
+      let_(`g${i}`, call(scannerName(t.token), 'p')), if_(gt(`g${i}`, 'p'), [retN(`g${i}`, I(kidE(t.token)), 'look')]),
+    ])), retN(I(-1), I(0), 'look')],
   });
   const own = tagUnits(ir);
   if (own) {

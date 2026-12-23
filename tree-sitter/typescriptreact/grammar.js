@@ -344,11 +344,11 @@ module.exports = grammar({
 
     type_start: $ => choice(choice(reserved("reserved_1", $.ident), "void", "null", "this", "typeof", "new", "true", "false", "import", "function", $.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.template, "{", "[", "<", "|", "&", "*", "?", "!", "..."), seq("-", choice($.number, $.hex_number, $.octal_number, $.binary_number, $.big_int)), seq("(", choice(")", $.private_field, "@", $.decorator, "const", "default", "export", "in", $.type_start))),
 
-    jsxtag_name: $ => seq(choice(reserved("unreserved", $.ident), $._names_2), optional(choice(seq(repeat1(seq($._same_line_25, "-", reserved("unreserved", $.ident))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))))),
+    jsxtag_name: $ => seq(choice(reserved("unreserved", $.ident), $._names_2), optional(choice(seq(repeat1(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part)))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part)))), repeat1(seq(".", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part))))))))),
 
     jsxattr_value: $ => choice($.jsxstring, seq("{", $.expression, "}"), $.jsxelement),
 
-    jsxattr: $ => choice(seq("{", "...", $.expression, "}"), seq(reserved("unreserved", $.ident), optional(choice(seq(repeat1(seq($._same_line_25, "-", reserved("unreserved", $.ident))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", reserved("unreserved", $.ident))))))), optional(seq("=", $.jsxattr_value)))),
+    jsxattr: $ => choice(seq("{", "...", $.expression, "}"), seq(reserved("unreserved", $.ident), optional(choice(seq(repeat1(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part))), optional(choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part))))))), choice(seq(":", reserved("unreserved", $.ident), repeat(seq($._same_line_25, "-", choice(reserved("unreserved", $.ident), $.jsxname_part))))))), optional(seq("=", $.jsxattr_value)))),
 
     jsxcontainer: $ => seq("{", optional(choice(seq("...", $.expression), $.expression)), "}"),
 
@@ -389,6 +389,8 @@ module.exports = grammar({
     jsxtext: $ => token(/[^{<>}]+/),
 
     jsxstring: $ => token(/"[^"]*"|'[^']*'/),
+
+    jsxname_part: $ => token(/[0-9][a-zA-Z0-9_$]*/),
 
     decorator: $ => token(/@(?:[a-zA-Z_$]|\\u[0-9A-Fa-f]{4}|\\u\{[0-9A-Fa-f]+\})(?:[a-zA-Z0-9_$]|\\u[0-9A-Fa-f]{4}|\\u\{[0-9A-Fa-f]+\})*/),
 

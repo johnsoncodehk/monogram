@@ -8,7 +8,7 @@ import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -267,7 +267,7 @@ function renderLexByteDispatchTS(codes: string[], firsts: (LexFirstBytes | null)
   for (const [unit, code] of heads) if (!arms.some((a) => a.bytes.includes(unit))) switchArms += `${indent}    case ${unit}:\n${code}${indent}      break;\n`;
   for (const arm of arms) {
     switchArms += arm.bytes.map((b) => `${indent}    case ${b}:`).join('\n') + '\n';
-    for (const b of arm.bytes) switchArms += heads.get(b) ?? '';
+    switchArms += [...new Set(arm.bytes.map((b) => heads.get(b) ?? ''))].join('');
     switchArms += arm.indices.map((i) => codes[i]).join('\n') + '\n';
     switchArms += `${indent}      break;\n`;
   }
@@ -381,21 +381,27 @@ ${enter}      }
       emit(pos, pos + ${tlen(el.holeClose)}, 0, LID_HOLE_CLOSE); templateStack.pop(); refresh(); if (hot) bound = 0; pos += ${tlen(el.holeClose)}; continue;
     }
 `;
+  const inName = elementInnerName(el, ids, 'toks.length', (i, f) => `toks[toks.length - ${i}].${f}`);
+  const inner = `    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 2 && (templateStack[templateStack.length - 1] & 12) !== 0 && tagAngle === 0 && ${inName}) {
+      ${tsTake(['ie', 'ik', 'il'], shared.elementFn('inner'), 'src, pos, laEnd')} laEnd = il;
+      if (ie >= 0) { emit(pos, ie, ik, 0); pos = ie; continue; }
+    }
+`;
   const heads = new Map<number, string>();
   const headUnit = (t: string) => { const u = t.charCodeAt(0); return u < 128 && ![9, 10, 11, 12, 13, 32].includes(u) ? u : null; };
   let pre = '';
   const place = (lit: string, code: string) => { const u = headUnit(lit); if (u === null) pre += code; else heads.set(u, (heads.get(u) ?? '') + code); };
   if (!root) { place(el.tagOpen, entry); place(el.holeClose, holeClose); }
+  for (const u of shared.elementInner(ir)) place(String.fromCharCode(u), inner);
   if (tpl) { place(tpl.interpClose, p.tplCloseTest); place(tpl.open, p.tplOpenTest); }
   const cascade = renderLexByteDispatchTS(p.lexCodes, p.lexFirsts, '    ', heads);
-  const inName = elementInnerName(el, ids, 'toks.length', (i, f) => `toks[toks.length - ${i}].${f}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   // (a unit the frame has nothing for is the ordinary scan's at once)
   const plain = shared.elementPlain(ir);
   const frameStep = `    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 2${plain ? ` && !${plain}(templateStack[templateStack.length - 1], src.charCodeAt(pos))` : ''}) {
       const fr = templateStack[templateStack.length - 1];
-      ${tsTake(['fe', 'fk', 'fl', 'ft', 'fp', 'fa', 'fla', ...(ia ? ['fia'] : [])], shared.elementFn('frame'), `src, pos, fr, tagAngle, ${elementReadsEq(el) ? 'toks.length > 0 && toks[toks.length - 1].lid === LID_EQ, ' : ''}${inName !== null ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', parenHead.length' : ''}`)}
+      ${tsTake(['fe', 'fk', 'fl', 'ft', 'fp', 'fa', 'fla', ...(ia ? ['fia'] : [])], shared.elementFn('frame'), `src, pos, fr, tagAngle, ${elementReadsEq(el) ? 'toks.length > 0 && toks[toks.length - 1].lid === LID_EQ, ' : ''}${inName !== null && !innerInArm(el) ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', parenHead.length' : ''}`)}
       laEnd = fla;${ia ? ' inertAt = fia;' : ''}
       if (fe >= 0) {
 ${dirs ? `        // a directive opener: its frame (or a code block's hole) is pushed before its token

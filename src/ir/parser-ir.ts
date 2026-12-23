@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, innerTagTokenPlan, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, innerTagTokenPlan, innerTagTokensOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -1578,13 +1578,13 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
   const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
   let root: ElementPlan['root'] = null;
   const afterEq: string[] = [];
-  const tagInner: ElementPlan['tagInner'] = [];
+  // an inner tag token: the unit before it (the frame step reads the source) and the token before that (inName)
+  const tagInner: ElementPlan['tagInner'] = innerTagTokensOf(region).map((t) => ({ token: t.token, ...innerTagTokenPlan(region, grammar.tokens, t) }));
   if (isRoot) {
     if (region.tagName === undefined) throw new Error('portable: a root region needs elements.tagName (its tag-name position)');
     const rootRaw = rootRawTextOf(grammar);
     for (const t of region.tagTokens ?? []) if (typeof t !== 'string') {
-      // an inner tag token: the unit before it (the frame step reads the source) and the token before that (inName)
-      if (t.inner) { tagInner.push({ token: t.token, ...innerTagTokenPlan(region, grammar.tokens, t) }); continue; }
+      if (t.inner) continue;
       // the frame step reads `=` before a tag token (the printers' test of the last token's literal)
       if (t.after !== '=') throw new Error(`portable: elements.tagTokens '${t.token}'.after: only the attribute assign '=' is carried`);
       afterEq.push(t.token);
@@ -1654,7 +1654,11 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
 // Whether the frame step reads that the last token is the attribute assign `=` (a nested element
 // after it, a tag token tried only after it).
 export const elementReadsEq = (e: ElementPlan): boolean => e.tagOpenInTag || e.tagAfterEq.length > 0;
-/** The frame step's `inName` argument (ElementPlan.tagInner): whether the token before the last one touches it and is a
+/** Whether the region's inner tag tokens are lexed in the dispatch arm of their first units (lex-family.ts EL_INNER_FN) and not by
+ *  the frame step: a region entered from code, where the ordinary scan lexes a tag's names (lex-family.ts tagUnits). Only a
+ *  token that begins as one of them then pays for the test. A root region's frame step lexes everything in a tag. */
+export const innerInArm = (e: ElementPlan): boolean => !e.root && e.tagInner.length > 0;
+/** The `inName` test (ElementPlan.tagInner), an argument of the frame step or the arm's condition: whether the token before the last one touches it and is a
  *  name's piece, as one boolean expression over the token list; `tok(i, field)` spells field `off` / `end` / `kid` /
  *  `lid` of the i-th token from the end (1: the last), `count` the list's length. null: the region has no inner tag
  *  token (no argument). One expression for every inner entry: they share the region's notAfter and values. */

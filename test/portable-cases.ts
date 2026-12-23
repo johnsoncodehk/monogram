@@ -682,12 +682,15 @@ const JSX_NAMES = {
   accept: ['x = <a.b></a . b>;', 'x = <a . b>t</a/*c*/.b>;', 'x = <a:b></a : b>;', 'x = <a-b.c></a-b.c>;', 'x = <this.x></this.x>;', 'x = <a\n></a\n>;', 'x = <a><a><b/></a></a>;', 'x = <if></if>;',
     'x = <a b={<c></c>}><d>{<e.f></e.f>}</d></a>;',
     // the forms of a name: hyphens in each part of `ns:name` and of `a.b.c`, blanks and comments around `:` and `.`
-    'x = <a-b:c d-e:f="g" h:i-j/>;', 'x = <a:b-c></a/**/:/**/b-c>;', 'x = <a.b-c></a . b-c>;', 'x = <this.x-y/>;', 'x = <a.b.c>t</a.b/*c*/.\nc>;', 'x = <a b : c d/>;'],
+    'x = <a-b:c d-e:f="g" h:i-j/>;', 'x = <a:b-c></a/**/:/**/b-c>;', 'x = <a.b-c></a . b-c>;', 'x = <this.x-y/>;', 'x = <a.b.c>t</a.b/*c*/.\nc>;', 'x = <a b : c d/>;',
+    // a part after a hyphen that begins with a digit: read over every identifier part, right after the hyphen alone
+    'x = <a data-1p-ignore/>;', 'x = <a-1b></a-1b>;', 'x = <a-0x1.b c-1e5="d" e:f-1_a/>;', 'x = <a b-1 c/>;', 'x = <a b={c -1} d={<e f-0b1/>}/>;'],
   reject: ['x = <a></b>;', 'x = <a></A>;', 'x = <a.b></a.c>;', 'x = <a.b></b>;', 'x = <a.b></a>;', 'x = <a></a.b>;', 'x = <a:b></a:c>;', 'x = <a-b></a-c>;', 'x = <this></that>;', 'x = <a></>;', 'x = <></a>;',
     'x = <a><b></a></b>;', 'x = <a><b></a>;', 'x = <a><b><c></a>;', 'x = <a><b></b>;', 'x = <a><a></a>;', 'x = <a></', 'x = <a></;', 'x = <a></b', 'x = <a>t</b>;', 'x = <><b></b></c>;', 'x = <a.b></a.>;', '</a>',
     'x = <a><b></c></a>;', 'x = <a><b></b></>;', 'x = <a>{<b></c>}</a>;', 'x = <ab></a>;',
     // `:` and `.` are not mixed, and a name has one `:` (the JSX specification and tsc)
-    'x = <a:b.c/>;', 'x = <a.b:c/>;', 'x = <a:b:c/>;', 'x = <a:b.c></a:b.c>;', 'x = <a.b></a:b>;', 'x = <a:b></a.b>;', 'x = <t a.b/>;', 'x = <t a:b:c/>;', 'x = <t a:b.c/>;'],
+    'x = <a:b.c/>;', 'x = <a.b:c/>;', 'x = <a:b:c/>;', 'x = <a:b.c></a:b.c>;', 'x = <a.b></a:b>;', 'x = <a:b></a.b>;', 'x = <t a.b/>;', 'x = <t a:b:c/>;', 'x = <t a:b.c/>;',
+    'x = <a b-1.5/>;', 'x = <a b- 1/>;', 'x = <a -1/>;', 'x = <a b-1e+5/>;', 'x = <a b:1c/>;', 'x = <a.1b/>;', 'x = <a-1></a-2>;', 'x = <a b="c"-1/>;'],
 };
 export const CASES: Case[] = [
   {

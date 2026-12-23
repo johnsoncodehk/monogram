@@ -5,7 +5,7 @@ import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, Token
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
 import { directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
-import { regionView, operandEntry, attributePlan, tagNameContextualScope, type RegionView } from './region-view.ts';
+import { regionView, operandEntry, attributePlan, joinedParts, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   tokenEscapePatternSource,
   tokenBlockPatternSource,
@@ -575,7 +575,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const memberJoiners = tagShape?.member ?? [];
   const hasMember = memberJoiners.length > 0;
   const inName = tagShape?.within ?? [];
-  const nameBody = `${identRegex}${inName.length ? `(?:(?:${inName.map(escapeRegex).join('|')})${identRegex})*` : ''}`;
+  const joinerOf = (texts: readonly string[]): string => `(?:${texts.map(escapeRegex).join('|')})`;
+  const nameBody = `${identRegex}${joinedParts(grammar, view, inName, joinerOf, identRegex)}`;
   const ctxTagScope = tagNameContextualScope(grammar, view)?.scope;
   // One alternative per `highlight.tagName` entry, its `match` a test at the name's start (an
   // entry without `match` takes every name), then, unless the last entry takes every name, the
@@ -838,7 +839,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const plan = attributePlan(grammar, view);
   const aPrefix = view.attr?.prefix ?? null;
   const aIn = (view.attr?.joiners ?? []).filter(j => j !== aPrefix?.text);
-  const attrNameRe = `${identRegex}${aIn.length ? `(?:(?:${aIn.map(escapeRegex).join('|')})${identRegex})*` : ''}`;
+  const attrNameRe = `${identRegex}${joinedParts(grammar, view, aIn, joinerOf, identRegex)}`;
   const nameScope = plan.name ? `${plan.name.scope}.${langName}` : attrName;
   // a literal's or token's scope: its `contextualScopes` entry within its rule, else its own declared scope, else `role`
   const itemScope = (text: string, rule: string, declared: string | undefined, role: string): string =>

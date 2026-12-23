@@ -1,6 +1,6 @@
 import type { Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { declarationWords, drawnTagName, markupOf, noScope, refuseTemplateFacts, codeRegionOf } from '../grammar/markup-view.ts';
-import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
+import { regionView, joinedParts, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { rawTextEmbed } from '../grammar/embeds.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
@@ -671,8 +671,12 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   }
 
   // ── Numbers (most-specific first; token decl order encodes specificity) ──
+  // (an element region's own tokens exist only inside the region: `1p` in `data-1p` is no number of the code)
+  const codeRegion = codeRegionOf(grammar);
+  const regionOnly = (t: TokenDecl) => t.name === codeRegion?.text || !!codeRegion?.tagTokens?.includes(t.name) || !!codeRegion?.rawText?.some(r => r.token === t.name);
   const numberRules: MonarchRule[] = [];
   for (const t of grammar.tokens) {
+    if (regionOnly(t)) continue;
     const pattern = tokenPatternSource(t);
     const scope = tokenRole(t).scope;
     if (!scope.startsWith('constant.numeric')) continue;
@@ -681,10 +685,9 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
 
   // ── Other simple scoped tokens (decorator @x, private #x, …) → value ──
   const otherTokenRules: MonarchRule[] = [];
-  const codeRegion = codeRegionOf(grammar);
   for (const t of grammar.tokens) {
     if (t.flags.includes('skip') || t.flags.includes('regex') || t.template || t === identToken) continue;
-    if (t.name === codeRegion?.text || codeRegion?.tagTokens?.includes(t.name) || codeRegion?.rawText?.some(r => r.token === t.name)) continue;  // an element region's own tokens exist only inside the region
+    if (regionOnly(t)) continue;
     if (t.string) continue;  // handled as a string span above
     // a prefixed identifier (`#name`: `identifierPrefix`) reads its name as the identifier does
     const pattern = t.identifierPrefix && uniIdent
@@ -1168,7 +1171,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   const ho = escapeRegex(r.hole.open), hc = escapeRegex(r.hole.close);
   const id = `(?:${anchoredSource(cx.identRegex)})`;
   const D = 'delimiter.tag', B = 'delimiter.bracket';
-  const alt = (xs: string[]) => xs.length === 1 ? escapeRegex(xs[0]) : `(?:${xs.map(escapeRegex).join('|')})`;
+  const alt = (xs: readonly string[]) => xs.length === 1 ? escapeRegex(xs[0]) : `(?:${xs.map(escapeRegex).join('|')})`;
   const states: Record<string, MonarchRule[]> = {};
   const trivia: MonarchRule[] = [cx.wsRule, ...cx.commentRules];
 
@@ -1193,7 +1196,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   states[S('hole')] = [[hc, { token: B, next: '@pop' }], ...codeRules, { include: codeBody }];
 
   // ── names (region-view.ts NameShape): prefix joiner, member accessors, joiners within ──
-  const nameBody = (shape: NameShape | null) => `${id}${shape?.within.length ? `(?:${alt(shape.within)}${id})*` : ''}`;
+  const nameBody = (shape: NameShape | null) => `${id}${joinedParts(grammar, view, shape?.within ?? [], alt, id)}`;
   const ctxTagScope = tagNameContextualScope(grammar, view)?.scope;
   const tagNameRules = (act: (token: string) => MonarchAction): MonarchRule[] => {
     const shape = view.tagName;
@@ -1401,7 +1404,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
       [escapeRegex(view.selfCloseText), end],
       [c, close],
       ...attr?.prefix ? [[`(${id})(${escapeRegex(attr.prefix.text)})`, ['attribute.name', 'delimiter']] as MonarchRule] : [],
-      ...attr ? [[`${id}${attr.joiners.filter(j => j !== attr.prefix?.text).length ? `(?:${alt(attr.joiners.filter(j => j !== attr.prefix?.text))}${id})*` : ''}`, 'attribute.name'] as MonarchRule] : [],
+      ...attr ? [[`${id}${joinedParts(grammar, view, attr.joiners.filter(j => j !== attr.prefix?.text), alt, id)}`, 'attribute.name'] as MonarchRule] : [],
       ...tagTokenRules,
       [ho, { token: B, next: at('hole') }],
     ];

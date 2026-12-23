@@ -72,5 +72,11 @@
   },
   "differences": {},
   "gaps": {}
+ },
+ "names with a part that begins with a digit": {
+  "share": "74 of 74 characters of statements equal to tsc; of 3 files 3 built whole, 3 of them equal to tsc",
+  "notCompared": {},
+  "differences": {},
+  "gaps": {}
  }
 }

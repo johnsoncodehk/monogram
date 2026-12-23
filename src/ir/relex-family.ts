@@ -314,7 +314,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
   if (m.regex) {
     // a token's literal id from its text: none for a region token (regionKids)
     const lidOfTok = (name: string, t: Expr): Stmt[] => m.regionKids.length
-      ? [if_(or(...m.regionKids.map((k) => eq(mi(t, 'kid'), I(k)))), [set(name, I(0))], [set(name, { k: 'lidOf', s: mtext('oldText', t) })])]
+      ? [if_(inKids(mi(t, 'kid'), m.regionKids), [set(name, I(0))], [set(name, { k: 'lidOf', s: mtext('oldText', t) })])]
       : [set(name, { k: 'lidOf', s: mtext('oldText', t) })];
     s.push(
       ...lidOfTok('prevLid', x('anchor')),
@@ -665,6 +665,9 @@ const unitRuns = (us: number[]): CSet => {
   return out;
 };
 
+// Whether kind c is one of ks, as ranges: asked of every token a relex reads, and a region's kinds are numbered in a row.
+const inKids = (c: Ex, ks: number[]): Expr => or(...unitRuns(ks).map(([a, b]) => (a === b ? eq(c, I(a)) : and(ge(c, I(a)), le(c, I(b))))));
+
 // A total relex (m.total, the total lexer's plan): where the token's own candidate is in its arm depends on
 // whether it is flagged (fl: lexFlagged, a total document's list of them): an unterminated token of kind K
 // (flagged) was made by K's unterminated form, after K's own scan failed; an unflagged one, or a flagged one
@@ -681,7 +684,7 @@ const readsBeforeFn = (m: RelexMode): Fn => {
   // frame step's (its look end), not the failed scans of the arm its first unit has (a `"` in HTML text is not after
   // an attribute value's failed scan, a `/` in JSX text not after a regex attempt).
   const own = [...new Set(m.regionKids)];
-  if (own.length && m.look.arms.length) body.unshift(if_(or(...own.map((k) => eq('kid', I(k)))), [ret(I(0))]));
+  if (own.length && m.look.arms.length) body.unshift(if_(inKids('kid', own), [ret(I(0))]));
   m.look.arms.forEach((arm, ai) => {
     const steps: Stmt[] = [];
     arm.cands.forEach((c, k) => {

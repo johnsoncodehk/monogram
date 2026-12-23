@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1206,7 +1206,7 @@ function renderLexByteDispatchRust(codes: string[], firsts: (LexFirstBytes | nul
   for (const arm of arms) {
     matchArms += `${indent}        ${rustMatchLabels(arm.bytes)} => {\n`;
     if (armHead && arm.bytes.includes(armHead.byte)) matchArms += armHead.code;
-    for (const b of arm.bytes) matchArms += moreHeads.get(b) ?? '';
+    matchArms += [...new Set(arm.bytes.map((b) => moreHeads.get(b) ?? ''))].join('');
     matchArms += arm.indices.map((i) => codes[i]).join('\n') + '\n';
     matchArms += `${indent}        }\n`;
   }
@@ -1303,21 +1303,27 @@ ${enter}            }
             st.emit(pos, pos + ${tlen(el.holeClose)}, 0, _LID_HOLE_CLOSE); st.template_stack.pop(); st.refresh(); if st.hot { bound = 0; } pos += ${tlen(el.holeClose)}; continue;
         }
 `;
+  const inName = elementInnerName(el, ids, 'st.acc.len()', (i, f) => `st.acc[st.acc.len() - ${i}].${f}`);
+  const inner = `        if st.template_stack.last().map_or(false, |&t| t & 3 == 2 && t & 12 != 0) && st.tag_angle == 0 && ${inName} {
+            let (ie, ik, il) = ${shared.elementFn('inner')}(src, pos as isize, st.la_end); st.la_end = il;
+            if ie >= 0 { st.emit(pos, ie as usize, ik as u16, 0); pos = ie as usize; continue; }
+        }
+`;
   const heads = new Map<number, string>();
   let pre = '';
   const place = (lit: string, code: string) => { const u = Buffer.from(lit, 'utf8')[0]!; if (u >= 128 || [9, 10, 11, 12, 13, 32].includes(u)) pre += code; else heads.set(u, (heads.get(u) ?? '') + code); };
   if (!root) { place(el.tagOpen, entry); place(el.holeClose, holeClose); }
+  for (const u of shared.elementInner(ir)) place(String.fromCharCode(u), inner);
   if (tpl) { if (p.closeByte !== null) place(tpl.interpClose, p.tplCloseTest); else pre += p.tplCloseTest; pre += p.tplOpenPreCheck; }
   const cascade = renderLexByteDispatchRust(p.lexCodes, p.lexFirsts, '        ', p.specialArms, p.nonAscii, null, heads);
-  const inName = elementInnerName(el, ids, 'st.acc.len()', (i, f) => `st.acc[st.acc.len() - ${i}].${f}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   // (a unit the frame has nothing for is the ordinary scan's at once)
   const plain = shared.elementPlain(ir);
   const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2${plain ? ` && !${plain}(fr as isize, b[pos] as isize)` : ''} {
 ${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
-` : ''}${inName !== null ? `            let in_name = ${inName};
-` : ''}            let (fe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''}) = ${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}${inName !== null ? 'in_name, ' : ''}st.la_end${ia ? ', st.inert_at' : ''}${dirs ? ', st.paren_head.len() as isize' : ''});
+` : ''}${inName !== null && !innerInArm(el) ? `            let in_name = ${inName};
+` : ''}            let (fe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''}) = ${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}${inName !== null && !innerInArm(el) ? 'in_name, ' : ''}st.la_end${ia ? ', st.inert_at' : ''}${dirs ? ', st.paren_head.len() as isize' : ''});
             st.la_end = fla;${ia ? ' st.inert_at = fia;' : ''}
             if fe >= 0 {
 ${dirs ? `                // a directive opener: its frame (or a code block's hole) is pushed before its token

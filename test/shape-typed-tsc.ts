@@ -129,6 +129,7 @@ const GENERIC = ['f = <T extends U = { a }>(x: T) => x;', 'f = <T extends U = { 
 const ALIKE = [...GENERIC, 'x = <a b={1}/>;', 'x = <a b={1}></a>;', 'x = <a b={<c d={1}/>}></a>;', 'x = <a b={<c d={1}>t{2}</c>} e/>;', 'x = <a<T> b={<c<U>/>}><d {...e}/></a>;', 'x = <a b=<c/> d=<e>f</e>/>;',
   'x = <a b={<c d={}/>}/>;', 'x = <a b={<c}/>;', 'x = <a b={1}></b>;', 'x = <a b={<c></d>}></a>;', 'x = <a b={1}>'];
 input('elements that begin alike', ALIKE.map((src) => ({ name: `${src} as .tsx`, src })));
+input('names with a part that begins with a digit', ['x = <a data-1p-ignore/>;', 'x = <a-1b b-0x1="c"></a-1b>;', 'x = <a-1.b c-1:d-2e/>;'].map((src) => ({ name: `${src} as .tsx`, src })));
 const built = (depth: number): number => { let n = 0; TSX.m.observeBuilt(() => { n++; }); TSX.m.parse(`x = ${'<a b={'.repeat(depth)}1${'}/>'.repeat(depth)};`); TSX.m.observeBuilt(null); return n; };
 if (built(12) - built(8) !== built(8) - built(4)) problems.push(`elements nested in attributes 4, 8 and 12 deep build ${built(4)}, ${built(8)} and ${built(12)} nodes: a level more must cost the same each time`);
 

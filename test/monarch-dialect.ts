@@ -71,11 +71,16 @@ for (const [name, file, g] of [['jsx', 'javascriptreact.monarch.json', jsx], ['t
     '  <li key={k}>item</li>',
     '</ul>; } // end',
     'const e = <a b=<c/> />;',
+    'const f = <x-1y data-1p-ignore a-0x1="v">in</x-1y>;',
+    'const n = 12 + (3);',
   ].join('\n');
   tokRow('tag name `div`', 'pass', undefined, mon, src, 'div', 0, is('tag'));
   tokRow('`<` opening an element is a tag delimiter', 'pass', undefined, mon, src, '<div', 0, is('delimiter.tag'));
   tokRow('attribute name `className`', 'pass', undefined, mon, src, 'className', 0, is('attribute.name'));
   tokRow('attribute name `data-id` (a joiner within the name)', 'pass', undefined, mon, src, '-id', 0, is('attribute.name'));
+  tokRow('attribute name `data-1p-ignore`: a part that begins with a digit is the name\'s', 'pass', undefined, mon, src, '1p-ignore', 0, is('attribute.name'));
+  tokRow('tag name `x-1y`, the same', 'pass', undefined, mon, src, '1y', 0, is('tag'));
+  tokRow('a number of the code is one', 'pass', undefined, mon, src, '12', 0, is('number'));
   tokRow('attribute string `"x"`', 'pass', undefined, mon, src, '"x"', 0, is('string'));
   tokRow('attribute string `\'y\'`', 'pass', undefined, mon, src, "'y'", 0, is('string'));
   tokRow('spread attribute `{...rest}`: `rest` is code', 'pass', undefined, mon, src, 'rest', 0, is('identifier'));
@@ -127,7 +132,8 @@ for (const [name, file, g] of [['jsx', 'javascriptreact.monarch.json', jsx], ['t
   // cross-check: each token of the region's own kinds gets its kind's Monarch token
   const kinds = new Map<string, (t: string) => boolean>([
     [g.elements!.text!, is('')], [g.elements!.closeTag!, is('delimiter.tag')], [g.elements!.selfClose!, is('delimiter.tag')],
-    ...(g.elements!.tagTokens ?? []).map(k => [k as string, is('string')] as [string, (t: string) => boolean]),
+    // (a token lexed only after a joiner inside a name is drawn as the name: `1p` in `data-1p`)
+    ...(g.elements!.tagTokens ?? []).map(k => (typeof k === 'string' ? [k, is('string')] : [k.token, t => t === 'tag' || t === 'attribute.name']) as [string, (t: string) => boolean]),
   ]);
   rows.push({ section, id: 'every region-own token of the interpreter\'s stream has its Monarch kind', status: 'pass', check: () => {
     const lex = createParser(g as Grammar).tokenize(src) as { type: string; text: string; offset: number }[];

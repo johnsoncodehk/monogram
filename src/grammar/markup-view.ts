@@ -13,9 +13,10 @@ import type { DeclarationBody, ElementRegion, Grammar, MarkupConfig, RootRawText
 import { tokenPatternLiteralRuns, tokenPatternStringDelimiters } from './token-pattern.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
- *  a root region is not one (those consumers read `markupOf`). */
+ *  a root region is not one (those consumers read `markupOf`). `tagTokens` are the names alone; of them, `innerTagTokens`
+ *  are tried only after a literal inside a name. */
 export type CodeElementRegion = Omit<ElementRegion, 'entry' | 'closeTag' | 'selfClose' | 'hole' | 'tagTokens' | 'tagName' | 'ignoreNameCase' | 'voidTags'>
-  & { closeTag: string; selfClose: string; hole: { open: string; close: string }; tagTokens?: string[] };
+  & { closeTag: string; selfClose: string; hole: { open: string; close: string }; tagTokens?: string[]; innerTagTokens?: { token: string; after: string }[] };
 
 /** The grammar's element region when it is entered from code; undefined for none or a root region.
  *  A field only the interpreter's lexer carries is refused here, by name. */
@@ -25,10 +26,11 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   const missing = (['closeTag', 'selfClose', 'hole'] as const).filter((k) => el[k] === undefined);
   if (missing.length) throw new Error(`elements: a region entered from code needs ${missing.join(', ')}`);
   const only = [...(el.ignoreNameCase ? ['ignoreNameCase'] : []), ...(el.voidTags ? ['voidTags'] : []),
-    ...((el.tagTokens ?? []).some((t) => typeof t !== 'string') ? ['a tagTokens entry with `after`'] : [])];
+    ...((el.tagTokens ?? []).some((t) => typeof t !== 'string' && !t.inner) ? ['a tagTokens entry with `after`'] : [])];
   if (only.length) throw new Error(`elements: ${only.join(', ')} is carried only in a root region so far (the portable lexers and the region generators do not read it)`);
   const { tagName: _, ...region } = el;   // the parser's alone (grammar-analysis.ts markupContainerOf)
-  return region as CodeElementRegion;
+  const inner = innerTagTokensOf(el);
+  return { ...region, ...(el.tagTokens ? { tagTokens: el.tagTokens.map((t) => (typeof t === 'string' ? t : t.token)) } : {}), ...(inner.length ? { innerTagTokens: inner.map(({ token, after }) => ({ token, after })) } : {}) } as CodeElementRegion;
 }
 
 /** The attribute assign of a region: the literal its `tagTokens` entry with `after` is tried after. */

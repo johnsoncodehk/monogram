@@ -70,6 +70,7 @@
 (string) @string
 (template_chars) @string
 (jsxstring) @string
+(jsxname_part) @number
 (regex_literal) @string.regexp
 (decorator) @function.macro
 (private_field) @property

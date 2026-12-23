@@ -85,7 +85,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
     ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
     ...(root ? { elements: root } : {}),
     ...(root && inertPlanOf(grammar) ? { elementInert: inertPlanOf(grammar)! } : {}),
-    ...(region ? { elements: region, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
+    ...(region ? { elements: { ...region, ...(region.tagTokens ? { tagTokens: grammar.elements!.tagTokens } : {}) }, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
 }
 // The derived directives, or a loud refusal of every arm the lexer could not find in text.
 function directivesSpec(grammar: Grammar, region: CodeElementRegion): { elementDirectives?: Directives } {

@@ -187,9 +187,10 @@ static bool zw_word_char(int32_t c) { return c == 36 || (c >= 48 && c <= 57) || 
 //   9: JSXClose
 //   10: JSXText
 //   11: JSXString
-//   12: Regex
-//   13: Decorator
-//   14: PrivateField
+//   12: JSXNamePart
+//   13: Regex
+//   14: Decorator
+//   15: PrivateField
 static uint64_t zw_token_candidates(int32_t c) {
   uint64_t m = 0;
   if (c == 36 || (c >= 65 && c <= 90) || c == 92 || c == 95 || (c >= 97 && c <= 122) || (c > 127 && zw_uni_class(c) >= 2)) m |= (uint64_t)1 << 0;
@@ -204,9 +205,10 @@ static uint64_t zw_token_candidates(int32_t c) {
   if (c == 60) m |= (uint64_t)1 << 9;
   if ((c >= 0 && c <= 59) || c == 61 || (c >= 63 && c <= 122) || c == 124 || (c >= 126 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
   if (c == 34 || c == 39) m |= (uint64_t)1 << 11;
-  if (c == 47) m |= (uint64_t)1 << 12;
-  if (c == 64) m |= (uint64_t)1 << 13;
-  if (c == 35) m |= (uint64_t)1 << 14;
+  if ((c >= 48 && c <= 57)) m |= (uint64_t)1 << 12;
+  if (c == 47) m |= (uint64_t)1 << 13;
+  if (c == 64) m |= (uint64_t)1 << 14;
+  if (c == 35) m |= (uint64_t)1 << 15;
   return m;
 }
 // The literals, by id: 0 "!", 1 "!=", 2 "!==", 3 "%", 4 "%=", 5 "&", 6 "&&", 7 "&&=", 8 "&=", 9 "(", 10 ")", 11 "*", 12 "**", 13 "**=", 14 "*=", 15 "+", 16 "++", 17 "+=", 18 ",", 19 "-", 20 "--", 21 "-=", 22 ".", 23 "...", 24 "/", 25 "/=", 26 ":", 27 ";", 28 "<", 29 "<<", 30 "<<=", 31 "<=", 32 "=", 33 "==", 34 "===", 35 "=>", 36 ">", 37 ">=", 38 ">>", 39 ">>=", 40 ">>>", 41 ">>>=", 42 "?", 43 "?.", 44 "??", 45 "??=", 46 "@", 47 "[", 48 "]", 49 "^", 50 "^=", 51 "abstract", 52 "accessor", 53 "as", 54 "asserts", 55 "async", 56 "await", 57 "break", 58 "case", 59 "catch", 60 "class", 61 "const", 62 "constructor", 63 "continue", 64 "debugger", 65 "declare", 66 "default", 67 "defer", 68 "delete", 69 "do", 70 "else", 71 "enum", 72 "export", 73 "extends", 74 "false", 75 "finally", 76 "for", 77 "from", 78 "function", 79 "get", 80 "global", 81 "if", 82 "implements", 83 "import", 84 "in", 85 "infer", 86 "instanceof", 87 "interface", 88 "is", 89 "keyof", 90 "let", 91 "meta", 92 "module", 93 "namespace", 94 "new", 95 "null", 96 "of", 97 "out", 98 "override", 99 "private", 100 "protected", 101 "public", 102 "readonly", 103 "require", 104 "return", 105 "satisfies", 106 "set", 107 "source", 108 "static", 109 "super", 110 "switch", 111 "target", 112 "this", 113 "throw", 114 "true", 115 "try", 116 "type", 117 "typeof", 118 "undefined", 119 "unique", 120 "using", 121 "var", 122 "void", 123 "while", 124 "with", 125 "yield", 126 "{", 127 "|", 128 "|=", 129 "||", 130 "||=", 131 "}", 132 "~"
@@ -2200,11 +2202,11 @@ static uint64_t zw_lit_tokens(int lit, int32_t c) {
     case 24:
       if (c == 62) m |= (uint64_t)1 << 8;
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
-      if ((c >= 0 && c <= 9) || (c >= 11 && c <= 12) || (c >= 14 && c <= 41) || (c >= 43 && c <= 46) || (c >= 48 && c <= 8231) || (c >= 8234 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 12;
+      if ((c >= 0 && c <= 9) || (c >= 11 && c <= 12) || (c >= 14 && c <= 41) || (c >= 43 && c <= 46) || (c >= 48 && c <= 8231) || (c >= 8234 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 13;
       break;
     case 25:
       m |= (uint64_t)1 << 10;
-      m |= (uint64_t)1 << 12;
+      m |= (uint64_t)1 << 13;
       break;
     case 26:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
@@ -2241,7 +2243,7 @@ static uint64_t zw_lit_tokens(int lit, int32_t c) {
       break;
     case 46:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
-      if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 13;
+      if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 14;
       break;
     case 47:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
@@ -2380,28 +2382,28 @@ static const bool _SAME_LINE_25_CONT[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 static const bool _SAME_LINE_25_AHEAD[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const ZeroWidth ZERO_WIDTH[] = {
   { _SAME_LINE_1, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_1_AFTER_EXACT, _SAME_LINE_1_AFTER, _SAME_LINE_1_CONT, _SAME_LINE_1_AHEAD },
-  { _LINE_END_1, true, true, true, 0x70ffull, 0x80ull, 0x0ull, _LINE_END_1_AFTER_EXACT, _LINE_END_1_AFTER, _LINE_END_1_CONT, _LINE_END_1_AHEAD },
-  { _SAME_LINE_2, false, false, false, 0x407full, 0x0ull, 0x0ull, _SAME_LINE_2_AFTER_EXACT, _SAME_LINE_2_AFTER, _SAME_LINE_2_CONT, _SAME_LINE_2_AHEAD },
+  { _LINE_END_1, true, true, true, 0xe0ffull, 0x80ull, 0x0ull, _LINE_END_1_AFTER_EXACT, _LINE_END_1_AFTER, _LINE_END_1_CONT, _LINE_END_1_AHEAD },
+  { _SAME_LINE_2, false, false, false, 0x807full, 0x0ull, 0x0ull, _SAME_LINE_2_AFTER_EXACT, _SAME_LINE_2_AFTER, _SAME_LINE_2_CONT, _SAME_LINE_2_AHEAD },
   { _SAME_LINE_3, false, false, false, 0x0ull, 0x80ull, 0x0ull, _SAME_LINE_3_AFTER_EXACT, _SAME_LINE_3_AFTER, _SAME_LINE_3_CONT, _SAME_LINE_3_AHEAD },
-  { _SAME_LINE_4, false, false, false, 0x2001ull, 0x0ull, 0x0ull, _SAME_LINE_4_AFTER_EXACT, _SAME_LINE_4_AFTER, _SAME_LINE_4_CONT, _SAME_LINE_4_AHEAD },
+  { _SAME_LINE_4, false, false, false, 0x4001ull, 0x0ull, 0x0ull, _SAME_LINE_4_AFTER_EXACT, _SAME_LINE_4_AFTER, _SAME_LINE_4_CONT, _SAME_LINE_4_AHEAD },
   { _SAME_LINE_5, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_5_AFTER_EXACT, _SAME_LINE_5_AFTER, _SAME_LINE_5_CONT, _SAME_LINE_5_AHEAD },
-  { _SAME_LINE_6, false, false, false, 0x70ffull, 0x0ull, 0x0ull, _SAME_LINE_6_AFTER_EXACT, _SAME_LINE_6_AFTER, _SAME_LINE_6_CONT, _SAME_LINE_6_AHEAD },
-  { _SAME_LINE_7, false, false, false, 0x407full, 0x0ull, 0x0ull, _SAME_LINE_7_AFTER_EXACT, _SAME_LINE_7_AFTER, _SAME_LINE_7_CONT, _SAME_LINE_7_AHEAD },
+  { _SAME_LINE_6, false, false, false, 0xe0ffull, 0x0ull, 0x0ull, _SAME_LINE_6_AFTER_EXACT, _SAME_LINE_6_AFTER, _SAME_LINE_6_CONT, _SAME_LINE_6_AHEAD },
+  { _SAME_LINE_7, false, false, false, 0x807full, 0x0ull, 0x0ull, _SAME_LINE_7_AFTER_EXACT, _SAME_LINE_7_AFTER, _SAME_LINE_7_CONT, _SAME_LINE_7_AHEAD },
   { _SAME_LINE_8, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_8_AFTER_EXACT, _SAME_LINE_8_AFTER, _SAME_LINE_8_CONT, _SAME_LINE_8_AHEAD },
-  { _SAME_LINE_9, false, false, false, 0x70ffull, 0x0ull, 0x0ull, _SAME_LINE_9_AFTER_EXACT, _SAME_LINE_9_AFTER, _SAME_LINE_9_CONT, _SAME_LINE_9_AHEAD },
+  { _SAME_LINE_9, false, false, false, 0xe0ffull, 0x0ull, 0x0ull, _SAME_LINE_9_AFTER_EXACT, _SAME_LINE_9_AFTER, _SAME_LINE_9_CONT, _SAME_LINE_9_AHEAD },
   { _SAME_LINE_10, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_10_AFTER_EXACT, _SAME_LINE_10_AFTER, _SAME_LINE_10_CONT, _SAME_LINE_10_AHEAD },
   { _SAME_LINE_11, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_11_AFTER_EXACT, _SAME_LINE_11_AFTER, _SAME_LINE_11_CONT, _SAME_LINE_11_AHEAD },
   { _SAME_LINE_12, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_12_AFTER_EXACT, _SAME_LINE_12_AFTER, _SAME_LINE_12_CONT, _SAME_LINE_12_AHEAD },
-  { _SAME_LINE_13, false, false, false, 0x2001ull, 0x0ull, 0x0ull, _SAME_LINE_13_AFTER_EXACT, _SAME_LINE_13_AFTER, _SAME_LINE_13_CONT, _SAME_LINE_13_AHEAD },
+  { _SAME_LINE_13, false, false, false, 0x4001ull, 0x0ull, 0x0ull, _SAME_LINE_13_AFTER_EXACT, _SAME_LINE_13_AFTER, _SAME_LINE_13_CONT, _SAME_LINE_13_AHEAD },
   { _SAME_LINE_14, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_14_AFTER_EXACT, _SAME_LINE_14_AFTER, _SAME_LINE_14_CONT, _SAME_LINE_14_AHEAD },
-  { _SAME_LINE_15, false, false, false, 0x2000ull, 0x0ull, 0x0ull, _SAME_LINE_15_AFTER_EXACT, _SAME_LINE_15_AFTER, _SAME_LINE_15_CONT, _SAME_LINE_15_AHEAD },
-  { _SAME_LINE_16, false, false, false, 0x2000ull, 0x0ull, 0x0ull, _SAME_LINE_16_AFTER_EXACT, _SAME_LINE_16_AFTER, _SAME_LINE_16_CONT, _SAME_LINE_16_AHEAD },
-  { _SAME_LINE_17, false, false, false, 0x407full, 0x0ull, 0x0ull, _SAME_LINE_17_AFTER_EXACT, _SAME_LINE_17_AFTER, _SAME_LINE_17_CONT, _SAME_LINE_17_AHEAD },
-  { _SAME_LINE_18, false, false, false, 0x407full, 0x0ull, 0x0ull, _SAME_LINE_18_AFTER_EXACT, _SAME_LINE_18_AFTER, _SAME_LINE_18_CONT, _SAME_LINE_18_AHEAD },
+  { _SAME_LINE_15, false, false, false, 0x4000ull, 0x0ull, 0x0ull, _SAME_LINE_15_AFTER_EXACT, _SAME_LINE_15_AFTER, _SAME_LINE_15_CONT, _SAME_LINE_15_AHEAD },
+  { _SAME_LINE_16, false, false, false, 0x4000ull, 0x0ull, 0x0ull, _SAME_LINE_16_AFTER_EXACT, _SAME_LINE_16_AFTER, _SAME_LINE_16_CONT, _SAME_LINE_16_AHEAD },
+  { _SAME_LINE_17, false, false, false, 0x807full, 0x0ull, 0x0ull, _SAME_LINE_17_AFTER_EXACT, _SAME_LINE_17_AFTER, _SAME_LINE_17_CONT, _SAME_LINE_17_AHEAD },
+  { _SAME_LINE_18, false, false, false, 0x807full, 0x0ull, 0x0ull, _SAME_LINE_18_AFTER_EXACT, _SAME_LINE_18_AFTER, _SAME_LINE_18_CONT, _SAME_LINE_18_AHEAD },
   { _SAME_LINE_19, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_19_AFTER_EXACT, _SAME_LINE_19_AFTER, _SAME_LINE_19_CONT, _SAME_LINE_19_AHEAD },
   { _SAME_LINE_20, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_20_AFTER_EXACT, _SAME_LINE_20_AFTER, _SAME_LINE_20_CONT, _SAME_LINE_20_AHEAD },
   { _SAME_LINE_21, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_21_AFTER_EXACT, _SAME_LINE_21_AFTER, _SAME_LINE_21_CONT, _SAME_LINE_21_AHEAD },
-  { _SAME_LINE_22, false, false, false, 0x407full, 0x0ull, 0x0ull, _SAME_LINE_22_AFTER_EXACT, _SAME_LINE_22_AFTER, _SAME_LINE_22_CONT, _SAME_LINE_22_AHEAD },
+  { _SAME_LINE_22, false, false, false, 0x807full, 0x0ull, 0x0ull, _SAME_LINE_22_AFTER_EXACT, _SAME_LINE_22_AFTER, _SAME_LINE_22_CONT, _SAME_LINE_22_AHEAD },
   { _SAME_LINE_23, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_23_AFTER_EXACT, _SAME_LINE_23_AFTER, _SAME_LINE_23_CONT, _SAME_LINE_23_AHEAD },
   { _SAME_LINE_24, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_24_AFTER_EXACT, _SAME_LINE_24_AFTER, _SAME_LINE_24_CONT, _SAME_LINE_24_AHEAD },
   { _SAME_LINE_25, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_25_AFTER_EXACT, _SAME_LINE_25_AFTER, _SAME_LINE_25_CONT, _SAME_LINE_25_AHEAD },
@@ -2415,7 +2417,7 @@ static const StartPath START_PATHS[] = {
   { 2, 78, -1, -1, false },
   { 2, 60, -1, -1, false },
   { 2, 46, -1, -1, false },
-  { 2, -1, 13, -1, false },
+  { 2, -1, 14, -1, false },
   { 2, 55, -1, 78, true },
   { 2, 90, -1, 47, false },
   { 3, 90, -1, 47, false },
@@ -2447,7 +2449,7 @@ static const StartMarker START_MARKERS[] = {
   { _STARTS_3, 78, -1, _STARTS_3_CONDS, 1, 1u },
   { _STARTS_4, 60, -1, _STARTS_4_CONDS, 1, 1u },
   { _STARTS_5, 46, -1, _STARTS_5_CONDS, 1, 1u },
-  { _STARTS_6, -1, 13, _STARTS_6_CONDS, 1, 1u },
+  { _STARTS_6, -1, 14, _STARTS_6_CONDS, 1, 1u },
   { _STARTS_7, 55, -1, _STARTS_7_CONDS, 1, 1u },
   { _STARTS_8, 90, -1, _STARTS_8_CONDS, 1, 1u },
   { _STARTS_9, 90, -1, _STARTS_9_CONDS, 3, 4u },

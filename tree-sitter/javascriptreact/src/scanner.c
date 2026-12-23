@@ -173,9 +173,10 @@ static bool zw_word_char(int32_t c) { return c == 36 || (c >= 48 && c <= 57) || 
 //   10: JSXClose
 //   11: JSXText
 //   12: JSXString
-//   13: Regex
-//   14: Decorator
-//   15: PrivateField
+//   13: JSXNamePart
+//   14: Regex
+//   15: Decorator
+//   16: PrivateField
 static uint64_t zw_token_candidates(int32_t c) {
   uint64_t m = 0;
   if (c == 36 || (c >= 65 && c <= 90) || c == 92 || c == 95 || (c >= 97 && c <= 122) || (c > 127 && zw_uni_class(c) >= 2)) m |= (uint64_t)1 << 0;
@@ -191,9 +192,10 @@ static uint64_t zw_token_candidates(int32_t c) {
   if (c == 60) m |= (uint64_t)1 << 10;
   if ((c >= 0 && c <= 59) || c == 61 || (c >= 63 && c <= 122) || c == 124 || (c >= 126 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 11;
   if (c == 34 || c == 39) m |= (uint64_t)1 << 12;
-  if (c == 47) m |= (uint64_t)1 << 13;
-  if (c == 64) m |= (uint64_t)1 << 14;
-  if (c == 35) m |= (uint64_t)1 << 15;
+  if ((c >= 48 && c <= 57)) m |= (uint64_t)1 << 13;
+  if (c == 47) m |= (uint64_t)1 << 14;
+  if (c == 64) m |= (uint64_t)1 << 15;
+  if (c == 35) m |= (uint64_t)1 << 16;
   return m;
 }
 // The literals, by id: 0 "!", 1 "!=", 2 "!==", 3 "%", 4 "%=", 5 "&", 6 "&&", 7 "&&=", 8 "&=", 9 "(", 10 ")", 11 "*", 12 "**", 13 "**=", 14 "*=", 15 "+", 16 "++", 17 "+=", 18 ",", 19 "-", 20 "--", 21 "-=", 22 ".", 23 "...", 24 "/", 25 "/=", 26 ":", 27 ";", 28 "<", 29 "<<", 30 "<<=", 31 "<=", 32 "=", 33 "==", 34 "===", 35 "=>", 36 ">", 37 ">=", 38 ">>", 39 ">>=", 40 ">>>", 41 ">>>=", 42 "?", 43 "?.", 44 "??", 45 "??=", 46 "@", 47 "[", 48 "]", 49 "^", 50 "^=", 51 "accessor", 52 "as", 53 "async", 54 "await", 55 "break", 56 "case", 57 "catch", 58 "class", 59 "const", 60 "constructor", 61 "continue", 62 "debugger", 63 "default", 64 "defer", 65 "delete", 66 "do", 67 "else", 68 "export", 69 "extends", 70 "false", 71 "finally", 72 "for", 73 "from", 74 "function", 75 "get", 76 "if", 77 "import", 78 "in", 79 "instanceof", 80 "let", 81 "meta", 82 "new", 83 "null", 84 "of", 85 "return", 86 "set", 87 "source", 88 "static", 89 "super", 90 "switch", 91 "target", 92 "this", 93 "throw", 94 "true", 95 "try", 96 "typeof", 97 "using", 98 "var", 99 "void", 100 "while", 101 "with", 102 "yield", 103 "{", 104 "|", 105 "|=", 106 "||", 107 "||=", 108 "}", 109 "~"
@@ -1608,11 +1610,11 @@ static uint64_t zw_lit_tokens(int lit, int32_t c) {
     case 24:
       if (c == 62) m |= (uint64_t)1 << 9;
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 11;
-      if ((c >= 0 && c <= 9) || (c >= 11 && c <= 12) || (c >= 14 && c <= 41) || (c >= 43 && c <= 46) || (c >= 48 && c <= 8231) || (c >= 8234 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 13;
+      if ((c >= 0 && c <= 9) || (c >= 11 && c <= 12) || (c >= 14 && c <= 41) || (c >= 43 && c <= 46) || (c >= 48 && c <= 8231) || (c >= 8234 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 14;
       break;
     case 25:
       m |= (uint64_t)1 << 11;
-      m |= (uint64_t)1 << 13;
+      m |= (uint64_t)1 << 14;
       break;
     case 26:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 11;
@@ -1649,7 +1651,7 @@ static uint64_t zw_lit_tokens(int lit, int32_t c) {
       break;
     case 46:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 11;
-      if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 14;
+      if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 15;
       break;
     case 47:
       if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 11;
@@ -1738,15 +1740,15 @@ static const ZeroWidth ZERO_WIDTH[] = {
   { _SAME_LINE_1, false, false, false, 0x0ull, 0x100ull, 0x0ull, _SAME_LINE_1_AFTER_EXACT, _SAME_LINE_1_AFTER, _SAME_LINE_1_CONT, _SAME_LINE_1_AHEAD },
   { _SAME_LINE_2, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_2_AFTER_EXACT, _SAME_LINE_2_AFTER, _SAME_LINE_2_CONT, _SAME_LINE_2_AHEAD },
   { _SAME_LINE_3, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_3_AFTER_EXACT, _SAME_LINE_3_AFTER, _SAME_LINE_3_CONT, _SAME_LINE_3_AHEAD },
-  { _SAME_LINE_4, false, false, false, 0xe1ffull, 0x0ull, 0x0ull, _SAME_LINE_4_AFTER_EXACT, _SAME_LINE_4_AFTER, _SAME_LINE_4_CONT, _SAME_LINE_4_AHEAD },
-  { _SAME_LINE_5, false, false, false, 0x80ffull, 0x0ull, 0x0ull, _SAME_LINE_5_AFTER_EXACT, _SAME_LINE_5_AFTER, _SAME_LINE_5_CONT, _SAME_LINE_5_AHEAD },
+  { _SAME_LINE_4, false, false, false, 0x1c1ffull, 0x0ull, 0x0ull, _SAME_LINE_4_AFTER_EXACT, _SAME_LINE_4_AFTER, _SAME_LINE_4_CONT, _SAME_LINE_4_AHEAD },
+  { _SAME_LINE_5, false, false, false, 0x100ffull, 0x0ull, 0x0ull, _SAME_LINE_5_AFTER_EXACT, _SAME_LINE_5_AFTER, _SAME_LINE_5_CONT, _SAME_LINE_5_AHEAD },
   { _SAME_LINE_6, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_6_AFTER_EXACT, _SAME_LINE_6_AFTER, _SAME_LINE_6_CONT, _SAME_LINE_6_AHEAD },
-  { _LINE_END_1, true, true, true, 0xe1ffull, 0x100ull, 0x0ull, _LINE_END_1_AFTER_EXACT, _LINE_END_1_AFTER, _LINE_END_1_CONT, _LINE_END_1_AHEAD },
-  { _SAME_LINE_7, false, false, false, 0xe1ffull, 0x0ull, 0x0ull, _SAME_LINE_7_AFTER_EXACT, _SAME_LINE_7_AFTER, _SAME_LINE_7_CONT, _SAME_LINE_7_AHEAD },
+  { _LINE_END_1, true, true, true, 0x1c1ffull, 0x100ull, 0x0ull, _LINE_END_1_AFTER_EXACT, _LINE_END_1_AFTER, _LINE_END_1_CONT, _LINE_END_1_AHEAD },
+  { _SAME_LINE_7, false, false, false, 0x1c1ffull, 0x0ull, 0x0ull, _SAME_LINE_7_AFTER_EXACT, _SAME_LINE_7_AFTER, _SAME_LINE_7_CONT, _SAME_LINE_7_AHEAD },
   { _SAME_LINE_8, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_8_AFTER_EXACT, _SAME_LINE_8_AFTER, _SAME_LINE_8_CONT, _SAME_LINE_8_AHEAD },
   { _SAME_LINE_9, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_9_AFTER_EXACT, _SAME_LINE_9_AFTER, _SAME_LINE_9_CONT, _SAME_LINE_9_AHEAD },
   { _SAME_LINE_10, false, false, false, 0x1ull, 0x0ull, 0x0ull, _SAME_LINE_10_AFTER_EXACT, _SAME_LINE_10_AFTER, _SAME_LINE_10_CONT, _SAME_LINE_10_AHEAD },
-  { _SAME_LINE_11, false, false, false, 0x80ffull, 0x0ull, 0x0ull, _SAME_LINE_11_AFTER_EXACT, _SAME_LINE_11_AFTER, _SAME_LINE_11_CONT, _SAME_LINE_11_AHEAD },
+  { _SAME_LINE_11, false, false, false, 0x100ffull, 0x0ull, 0x0ull, _SAME_LINE_11_AFTER_EXACT, _SAME_LINE_11_AFTER, _SAME_LINE_11_CONT, _SAME_LINE_11_AHEAD },
   { _SAME_LINE_12, false, false, false, 0x0ull, 0x0ull, 0x0ull, _SAME_LINE_12_AFTER_EXACT, _SAME_LINE_12_AFTER, _SAME_LINE_12_CONT, _SAME_LINE_12_AHEAD },
 };
 typedef struct { int cond; int lit, tok, second; bool same_line; } StartPath;
@@ -1756,7 +1758,7 @@ static const StartPath START_PATHS[] = {
   { 1, 74, -1, -1, false },
   { 1, 58, -1, -1, false },
   { 1, 46, -1, -1, false },
-  { 1, -1, 14, -1, false },
+  { 1, -1, 15, -1, false },
   { 1, 53, -1, 74, true },
   { 1, 80, -1, 47, false },
   { 2, 80, -1, 47, false },
@@ -1785,7 +1787,7 @@ static const StartMarker START_MARKERS[] = {
   { _STARTS_5, 53, -1, _STARTS_5_CONDS, 1, 1u },
   { _STARTS_6, 80, -1, _STARTS_6_CONDS, 1, 1u },
   { _STARTS_7, 46, -1, _STARTS_7_CONDS, 1, 1u },
-  { _STARTS_8, -1, 14, _STARTS_8_CONDS, 1, 1u },
+  { _STARTS_8, -1, 15, _STARTS_8_CONDS, 1, 1u },
   { _STARTS_9, 80, -1, _STARTS_9_CONDS, 3, 4u },
   { _STARTS_10, 80, -1, _STARTS_10_CONDS, 3, 7u },
   { _STARTS_11, 53, -1, _STARTS_11_CONDS, 3, 4u },
