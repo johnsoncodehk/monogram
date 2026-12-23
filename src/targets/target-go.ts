@@ -487,6 +487,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     altlit: (lids) => `p.${goLib(`altLit${f}`)}([]uint16{${lids.join(', ')}})`,
     look: (id) => `p.look${id}()`,   // recognize form (lookFnsR)
     ahead: (set, is) => `p.${goLib(e.ahead)}(${set}, ${is})`,
+    second: (set) => `p.${goLib('secondIn')}(${set})`,
     ctxWord: () => `p.${goLib('ctxWord')}()`,
     sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
     adjacent: () => `p.${goLib('adjacent')}()`,

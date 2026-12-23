@@ -954,6 +954,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     altlit: (lids) => `altLit${S}(${liftConst(ids, `[${lids.join(', ')}]`)})`,
     look: (id) => `look${id}()`,
     ahead: (set, is) => `ahead(${set}, ${is})`,
+    second: (set) => `secondIn(${set})`,
     ctxWord: () => 'ctxWord()',
     sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `const t = peek(); return t !== null && (t.fl & ${flag}) === 0;`)}()`,
     adjacent: () => 'adjacent()',

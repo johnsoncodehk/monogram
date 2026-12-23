@@ -31,7 +31,7 @@ import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtCompos
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
-import { tokenPaths, type PathNode } from './token-paths.ts';
+import { lookRefusals, tokenPaths, type PathNode } from './token-paths.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
 
@@ -141,7 +141,7 @@ type StepOp =
   | { t: 'sep'; elem: Step; delim: string; guard?: number; clean?: true; leaves?: true; share?: number; accSep?: true }   // accSep: as a lit step's, for each delimiter (assign-targets.ts)     // elem (delim elem)*
   | { t: 'altlit'; opts: Lit[] }                                // inline alternation of literals (fast path)
   | { t: 'alt'; branches: Step[][]; branchNames?: string[]; firsts?: FirstSig[]; predictive?: boolean; clean?: boolean[]; lead?: number; or?: (number | null)[]; share?: number; fmemos?: (number | null)[] }            // fmemos: parallel to branches, each one's failure-memo site (planFailMemo). inline alternation of sub-sequences (backtracking unless predictive); clean: parallel to branches, the branch fails clean (Step.clean) so its frame takes no mark; lead: the branch tried first, unguarded (Step-level comment at choiceLead); or: the choice is a disjunction, per branch its guard's token set or null (comment at disjunctionOf)
-  | { t: 'look'; id: number; is: boolean }                     // zero-width: whether ParserIR.lookaheads[id] matches here (is) or does not (!is)
+  | { t: 'look'; id: number; is: boolean; pair?: { first: number; second: number } }   // zero-width: whether ParserIR.lookaheads[id] matches here (is) or does not (!is); pair: it does not where the next token is in tokenSets[first] and the one after it in tokenSets[second] (token-paths.ts lookRefusals)
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
   | { t: 'seq'; steps: Step[]; share?: number }                 // a grouped sub-sequence (e.g. a star body `(',' Expr)`)
@@ -2498,6 +2498,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     // here is a token the list then fails at.
     const kinds = [...tokens.filter((t) => !t.skip).map((t) => t.name), ...engineKinds({ newlineCfg, indent, tpl })];
     pathsOf();
+    lookPairsOf();
     const P = { kinds, puncts, kindsOf, tokenSets, ctxWords, slashLits: slash?.lits ?? [] };
     for (const r of rules) {
       if (r.kind === 'rd') {
@@ -2537,6 +2538,20 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // tokens after the second one refuse a candidate where they part it from the other. Only a
   // candidate with a guard takes one, and only at a literal of its FIRST. Two of one guard take none:
   // their common prefix is parsed once (AltShare), which needs their guards alike.
+  // LOOKAHEADS REFUSED BY TWO TOKENS (token-paths.ts lookRefusals): a `not(…)` of several steps that a name and the
+  // token after it mostly answer tests those two first. Only a negative one: where it is refused, the parse goes on.
+  function lookPairsOf(): void {
+    const opaqueLit = (l: string) => gtComps.includes(l) || (slash?.lits.includes(l) ?? false);
+    const refusal = lookRefusals({
+      rules: new Map(rules.map((r) => [r.name, r])), kindsOf, sets: tokenSets, name: identToken ?? undefined,
+      lits: [...new Set(grammar.rules.flatMap((r) => collectLiterals(r.body)))], kinds: grammar.tokens.map((t) => t.name),
+      opaque: (k) => ('lit' in k ? opaqueLit(k.lit) : templateTokens.has(k.kind) || k.kind === slash?.regex),
+    });
+    const pairs = lookaheads.map((b) => { const p = b.length > 1 ? refusal(b) : null; return p === null ? null : { first: tokenSetOf(p.first), second: tokenSetOf(p.second) }; });
+    const mark = (s: Step): void => { if (s.t === 'look' && !s.is && pairs[s.id]) s.pair = pairs[s.id]!; stepKids(s).forEach(mark); };
+    for (const r of rules) ruleBodies(r).forEach((b) => b.forEach(mark));
+    lookaheads.forEach((b) => b.forEach(mark));
+  }
   function pathsOf(): void {
     const opaqueLit = (l: string) => gtComps.includes(l) || (slash?.lits.includes(l) ?? false);
     const pathOf = tokenPaths({
@@ -2978,6 +2993,7 @@ export type StepLowering = {
   altlit(lids: number[]): string;
   look(id: number): string;                      // a lookahead runs in recognize form whatever the form around it
   ahead(set: number, is: boolean): string;
+  second: (set: number) => string;               // whether the token after the next one is in tokenSets[set]
   ctxWord(): string;                             // the next token is an operator word of the context in force (ParserIR.ctxWords)
   sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
   adjacent(): string;                // the cursor's `adjacent()` test (cursor.algo.ts), spelled for this form's receiver
@@ -3101,7 +3117,7 @@ export function stepBody(s: Step, L: StepLowering): string {
       }
       return `(${terms.join(' || ')})`;
     }
-    case 'look': return `${s.is ? '' : '!'}${L.look(s.id)}`;
+    case 'look': return s.pair ? `(${L.ahead(s.pair.first, true)} && ${L.second(s.pair.second)} || !${L.look(s.id)})` : `${s.is ? '' : '!'}${L.look(s.id)}`;
     case 'ahead': return L.ahead(s.set, s.is);
     case 'aheadCtx': return s.is ? `(${L.ahead(s.set, true)} || ${L.ctxWord()})` : `(${L.ahead(s.set, false)} && !${L.ctxWord()})`;
     case 'seq': return `(${conjOf(s.steps, L)})`;

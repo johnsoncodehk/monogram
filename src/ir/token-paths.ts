@@ -124,3 +124,93 @@ export function tokenPaths(F: PathFacts) {
     return t === null || t === 'all' || t.deep.length === 0 ? null : t;
   };
 }
+
+// ── LOOKAHEADS REFUSED BY TWO TOKENS ──
+// A lookahead of several steps mostly fails, and mostly at the second token: a type member's `not(…)`
+// (typescript.ts notTypeMemberStart) runs over its modifiers and name to find the `:` or `(` that says
+// it is one. Where the first token is in one set and the one after it in another, no match of the body
+// begins with the two, so the body need not be run.
+//
+// It is read as the paths are, with one difference: an `ahead` test holds the token after it, so a state
+// carries the tests that token has to pass, and a token class that fails one goes no further. The classes
+// are the grammar's literals, each once per kind it can lex as, and its kinds (a token of the kind that
+// is no literal), so a test of a class has one answer, and an `opt` or `star` of one token is taken where
+// it matches and only there, as the engines take it. Every other zero-width test is taken to hold.
+// It is asked where a match can begin with a name (what code mostly has there): `second` is what cannot
+// follow the name, `first` every token that cannot be followed by one of those either.
+export type LookPair<S = TokenSet> = { first: S; second: S };
+export function lookRefusals(F: PathFacts & { sets: readonly TokenSet[]; lits: readonly string[]; kinds: readonly string[]; name: string | undefined }): (body: readonly Step[]) => LookPair | null {
+  type At = { steps: readonly Step[]; i: number; next: At | null };
+  type Class = { lit: string | null; kind: string | null };
+  // (a literal only a set names is a class too: an `ahead` test tells it from the other tokens of its kind)
+  const all = [...new Set([...F.lits, ...F.sets.flatMap((s) => s.lits)])];
+  const plain = (l: string): boolean => !F.opaque({ lit: l }) && ![...F.kindsOf(l)].some((k) => F.opaque({ kind: k }));
+  const unread = new Set(all.filter((l) => !plain(l)).flatMap((l) => [...F.kindsOf(l)]));   // the kinds a literal that is no class can lex as
+  const lits: Class[] = all.filter(plain).flatMap((lit): Class[] => (F.kindsOf(lit).size ? [...F.kindsOf(lit)].map((kind) => ({ lit, kind })) : [{ lit, kind: null }]));
+  const classes: Class[] = [...lits, ...F.kinds.filter((k) => !F.opaque({ kind: k })).map((kind) => ({ lit: null, kind }))];
+  const within = (t: TokenSet, c: Class): boolean => (c.lit !== null && t.lits.includes(c.lit)) || (c.kind !== null && t.toks.includes(c.kind));
+  // Whether a step list is one token of class c: null where it is not a list of one token's match. (The
+  // engines match a literal by its id and a kind by its id, whatever the context: the answer is certain.)
+  const one = (steps: readonly Step[], c: Class): boolean | null => {
+    if (steps.length !== 1) return null;
+    const s = steps[0]!;
+    switch (s.t) {
+      case 'lit': return c.lit === s.value;
+      case 'altlit': return s.opts.some((o) => o.value === c.lit);
+      case 'tok': return s.hole !== undefined ? null : c.kind === s.name;
+      case 'alt': { const xs = s.branches.map((b) => one(b, c)); return xs.includes(null) ? null : xs.includes(true); }
+      default: return null;
+    }
+  };
+  // The states after a token of class c, or null: a match can go on whatever the token is.
+  const after = (from: readonly At[], sets: readonly TokenSet[], c: Class): At[] | null => {
+    const out: At[] = [], seen = new Map<string, true>(), ids = new Map<object, number>();
+    const id = (o: object): number => { let x = ids.get(o); if (x === undefined) ids.set(o, x = ids.size); return x; };
+    const key = (a: At | null): string => (a === null ? '' : `${id(a.steps)}:${a.i};${key(a.next)}`);
+    const work = [...from];
+    while (work.length) {
+      const a = work.pop()!, k = key(a);
+      if (seen.has(k)) continue;
+      seen.set(k, true);
+      if (seen.size > STATE_LIMIT) return null;
+      if (a.i >= a.steps.length) { if (a.next === null) return null; work.push(a.next); continue; }
+      const s = a.steps[a.i]!, then: At = { steps: a.steps, i: a.i + 1, next: a.next };
+      switch (s.t) {
+        case 'lit': if (c.lit === s.value) out.push(then); break;
+        case 'altlit': if (s.opts.some((o) => o.value === c.lit)) out.push(then); break;
+        case 'tok': if (s.hole !== undefined) return null; if (c.kind === s.name) out.push(then); break;
+        case 'ahead': if (within(sets[s.set]!, c) === s.is) work.push(then); break;
+        case 'alt': for (const b of s.branches) work.push({ steps: b, i: 0, next: then }); break;
+        case 'star': { const b = starOf(s), x = one(b, c); if (x !== true) work.push(then); if (x !== false) work.push({ steps: b, i: 0, next: a }); break; }
+        case 'opt': { const x = one(s.steps, c); if (x !== true) work.push(then); if (x !== false) work.push({ steps: s.steps, i: 0, next: then }); break; }
+        case 'seq': case 'ctx': case 'mk': work.push({ steps: s.steps, i: 0, next: then }); break;
+        case 'rule': { const r = F.rules.get(s.name); if (r?.kind !== 'rd') return null; for (const b of r.alts) work.push({ steps: b, i: 0, next: then }); break; }
+        case 'ruleBp': case 'cut': case 'sep': return null;
+        default: work.push(then);   // zero-width
+      }
+    }
+    return out;
+  };
+  const stars = new Map<Step, Step[]>();
+  const starOf = (s: Step & { t: 'star' }): Step[] => { let b = stars.get(s); if (b === undefined) stars.set(s, b = [s.step]); return b; };
+  // A set of classes as a token set: a kind stands for every literal it can carry, so it is in only with all of them.
+  const closed = (has: ReadonlySet<Class>): TokenSet => {
+    const whole = (l: string): boolean => lits.every((x) => x.lit !== l || has.has(x));
+    const toks = classes.filter((c) => c.lit === null && has.has(c) && !unread.has(c.kind!) && lits.every((l) => l.kind !== c.kind || has.has(l))).map((c) => c.kind!);
+    return { lits: [...new Set(lits.filter((l) => !(l.kind !== null && toks.includes(l.kind)) && whole(l.lit!)).map((l) => l.lit!))], toks };
+  };
+  return (body) => {
+    const sets = F.sets, name = classes.find((c) => c.lit === null && c.kind === F.name);
+    // The classes of a second token no match goes on with, after a first one of class a; null: unknown, 'alone': no match begins with a.
+    const refused = (a: Class): Set<Class> | 'alone' | null => {
+      const at = after([{ steps: body, i: 0, next: null }], sets, a);
+      if (at === null || at.length === 0) return at === null ? null : 'alone';
+      return new Set(classes.filter((b) => { const x = after(at, sets, b); return x !== null && x.length === 0; }));
+    };
+    const no = name === undefined ? null : refused(name);
+    if (no === null || no === 'alone' || no.size === 0) return null;
+    const first = closed(new Set(classes.filter((a) => { const x = refused(a); return x === 'alone' || (x !== null && [...no].every((b) => x.has(b))); })));
+    const second = closed(no);
+    return first.toks.includes(F.name!) && second.lits.length + second.toks.length > 0 ? { first, second } : null;
+  };
+}
