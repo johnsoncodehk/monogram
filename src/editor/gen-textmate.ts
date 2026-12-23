@@ -6087,7 +6087,8 @@ function finishedRules(of: Grammar): TmGrammar {
     }] : [];
 
     const destructures: { flavor: string; kw: string; words: string[] }[] = [];
-    const mutable: { kw: string; words: string[] } = { kw: '', words: [] };
+    // (a rule more in the top list is one more to look for at every place: the words that bind alike share one)
+    const constant: { kw: string; words: string[] } = { kw: '', words: [] }, mutable: { kw: string; words: string[] } = { kw: '', words: [] };
     const lists: string[] = [], listsAhead: string[] = [];
     const listAhead = (ahead: string): string => { listsAhead.push(ahead); return `\\b(?=${ahead})`; };
     for (const [lit, scopes] of bindIntroducers) {
@@ -6096,36 +6097,38 @@ function finishedRules(of: Grammar): TmGrammar {
       const kwScope = scopes.find(s => !/(^|\.)const$/.test(s)) ?? scopes[0];
       const kw = `${kwScope}.${langName}`;
 
-      // simple `const x` — only the immutable form needs a rule (a plain `let x` already
-      // gets readwrite from the identifier catch-all). What may follow the name is spelled out,
-      // to avoid `const enum E`; a keyword there is the grammar's own (`for (const x of xs)`).
-      const key = `${lit}-binding`;
-      if (isConst && !repository[key]) {
-        const follow = facts.bindingFollowWords(lit).map(w => `|${escapeRegex(w)}\\b`).join('');
-        const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`, constantScope, 2);
-        const below = goesOn(`\\b${escapeRegex(lit)}`, kw), assigned = { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
-        const goesFurther = [goesOn(',', comma.name), ...nestedBracketsInValue(), { include: '$self' }];
-        repository[`${key}-list`] = {
-          // (`, b: B` on the line is a declarator only where no bracket opened before it: `(a: A, b: B) =>` is a list of its own)
-          begin: listAhead(`${escapeRegex(lit)}(?:${lineEnd}|\\s+${anyName}(?:${eq}[^;]*?,(?:\\s+${anyName}${eq}|${lineEnd})${annotates ? `|${annotates}${commaBefore(`${lineEnd}|\\s+${anyName}${annotates}`)}|${eq}${commaBefore(`\\s+${anyName}${annotates}`)}` : ''}))`),
-          end: '(?=[;)\\]}]|$)',
-          patterns: [
-            // (a keyword that ends its line is mostly one being typed: `a: b` below it is an object's then, and no name with its type)
-            ...annotates ? [{ begin: `(?=\\b${escapeRegex(lit)}${lineEnd})`, end: '(?=[;)\\]}]|$)', patterns: [below, assigned, ...goesFurther] }, { include: '#type-annotation-var' }] : [],
-            { include: `#${key}` }, ...annotates ? [] : [below], assigned, ...typedDeclarator(constantScope), ...goesFurther,
-          ],
-        };
-        repository[key] = {
-          match: `\\b(${escapeRegex(lit)})\\s+${name}(?=\\s*(?:[=:;,]|$${follow}))`,
-          captures: { '1': { name: kw }, ...nameCaptures },
-        };
-        lists.push(`${key}-list`); topPatterns.push({ include: `#${key}` });
-      }
-      if (!isConst) { mutable.kw = kw; mutable.words.push(lit); }
-
-      // (a rule more in the top list is one more to look for at every place: the words that bind alike share one)
+      const words = isConst ? constant : mutable;
+      words.kw = kw; words.words.push(lit);
       const like = destructures.find(d => d.flavor === flavor && d.kw === kw);
       if (like) like.words.push(lit); else destructures.push({ flavor, kw, words: [lit] });
+    }
+    // simple `const x` — only the immutable form needs a rule (a plain `let x` already
+    // gets readwrite from the identifier catch-all). What may follow the name is spelled out,
+    // to avoid `const enum E`; a keyword there is the grammar's own (`for (const x of xs)`).
+    if (constant.words.length) {
+      const { kw, words } = constant, key = `${words[0]}-binding`, oneOf = (ws: string[]): string => (ws.length === 1 ? escapeRegex(ws[0]) : `(?:${ws.map(escapeRegex).join('|')})`), word = oneOf(words);
+      // A word that is a name elsewhere (`using`) declares nothing at the end of its line: its name stands beside it.
+      const alone = words.filter(w => facts.reservedWords.has(w));
+      const follow = [...new Set(words.flatMap(w => facts.bindingFollowWords(w)))].map(w => `|${escapeRegex(w)}\\b`).join('');
+      const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`, constantScope, 2);
+      const below = alone.map(w => goesOn(`\\b${escapeRegex(w)}`, kw)), assigned = { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
+      const goesFurther = [goesOn(',', comma.name), ...nestedBracketsInValue(), { include: '$self' }];
+      // (`, b: B` on the line is a declarator only where no bracket opened before it: `(a: A, b: B) =>` is a list of its own)
+      const more = `\\s+${anyName}(?:${eq}[^;]*?,(?:\\s+${anyName}${eq}|${lineEnd})${annotates ? `|${annotates}${commaBefore(`${lineEnd}|\\s+${anyName}${annotates}`)}|${eq}${commaBefore(`\\s+${anyName}${annotates}`)}` : ''})`;
+      repository[`${key}-list`] = {
+        begin: listAhead(alone.length === words.length ? `${word}(?:${lineEnd}|${more})` : `(?:${[...alone.length ? [`${oneOf(alone)}${lineEnd}`] : [], `${word}${more}`].join('|')})`),
+        end: '(?=[;)\\]}]|$)',
+        patterns: [
+          // (a keyword that ends its line is mostly one being typed: `a: b` below it is an object's then, and no name with its type)
+          ...annotates ? [...alone.length ? [{ begin: `(?=\\b${oneOf(alone)}${lineEnd})`, end: '(?=[;)\\]}]|$)', patterns: [...below, assigned, ...goesFurther] }] : [], { include: '#type-annotation-var' }] : [],
+          { include: `#${key}` }, ...annotates ? [] : below, assigned, ...typedDeclarator(constantScope), ...goesFurther,
+        ],
+      };
+      repository[key] = {
+        match: `\\b(${words.map(escapeRegex).join('|')})\\s+${name}(?=\\s*(?:[=:;,]|$${follow}))`,
+        captures: { '1': { name: kw }, ...nameCaptures },
+      };
+      lists.push(`${key}-list`); topPatterns.push({ include: `#${key}` });
     }
     // (a name of these is drawn as any other, so their list is there for the types behind later names only)
     if (annotates && mutable.words.length) {
@@ -6281,6 +6284,15 @@ function finishedRules(of: Grammar): TmGrammar {
   // own patterns, which it is joined with).
   for (const { word, scope, ahead } of scopedPlaces) if (ahead.length) {
     repository[`placed-word-${word}`] = { match: `\\b${escapeRegex(word)}\\b(?=\\s*(?:${ahead.map(escapeRegex).join('|')}))`, name: `${scope}.${langName}` };
+    topPatterns.push({ include: `#placed-word-${word}` });
+  }
+  // `await using a = b`: such a word is of the declaration there and has the colour of its keyword.
+  for (const [word, declares] of facts.declarationHeads) {
+    const scope = getScope(scopeOverrides, declares[0]), follow = [...facts.varDeclarationKeywords].flatMap(facts.bindingFollowWords);
+    repository[`placed-word-${word}`] = {
+      match: `\\b${escapeRegex(word)}\\b(?=\\s+(?:${declares.map(escapeRegex).join('|')})\\s+${anyName}(?:\\s*(?:[=:;,]|$)${[...new Set(follow)].map(f => `|\\s+${escapeRegex(f)}\\b`).join('')}))`,
+      name: `${scope}.${langName}`,
+    };
     topPatterns.push({ include: `#placed-word-${word}` });
   }
 

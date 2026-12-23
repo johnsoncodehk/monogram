@@ -46,7 +46,8 @@ carries the records.
     14 of 539,979 in JavaScript (133), 0 of 62,261 in JSX (26). In TypeScript that is 0.089% of the tokens, where the first set has 0.004%: a set
     the grammars were improved on says little about other code. Regions that did not end: 0, 4, 0 and 0 (VS Code's 16, 23, 0 and 0).
     Two JavaScript files are left out because `tsc`'s parser rejects them, and 72 of the 160 taken for JSX because no element is in them.
-    Of the 405, 210 are in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
+    Of the 405, 210 were in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
+    They are corrected since: 195 are left there, and in the second set 512 of 674. The README keeps the first count, because this sample has been worked on now.
     161 are a method with type arguments that no `(` follows on the same line, or whose arguments hold
     an `import(…)`. 117 of these are in one file of type tests: `x.toEqualTypeOf<` is
     drawn as a call there, and that it is none is only said two lines below, by `>;`.

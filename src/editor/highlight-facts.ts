@@ -12,7 +12,7 @@
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { placeBody } from '../grammar/grammar-names.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
@@ -2120,6 +2120,19 @@ export function bindingFollowWords(grammar: Grammar, introducer: string): string
   return [...new Set(findWindows(g, [isLit(introducer), isRefItem, isKeywordItem, (e) => e.type === 'ref' && !typeRuleNames.has(e.name)]).map(([, , k]) => (g.node[k] as { value: string }).value))].sort();
 }
 
+/** The keywords that open a declaration together with the keyword behind them, on whose line they stand (`await using a`), each
+ *  with those keywords. No modifier is one (`public`, `async`): it stands before other things too, in its own colour. */
+export function declarationHeads(grammar: Grammar): Map<string, string[]> {
+  const g = armGraph(grammar), { varDeclarationKeywords } = highlightFacts(grammar), out = new Map<string, Set<string>>();
+  const declares = (e: RuleExpr): boolean => e.type === 'literal' && varDeclarationKeywords.has(e.value);
+  for (const [p, q] of findWindows(g, [isKeywordItem, (e) => e.type === 'sameLine'])) for (const d of reachable(g, q, (e) => isZeroWidthMarker(e.type), declares)) {
+    const word = (g.node[p] as { value: string }).value;
+    if (grammar.scopeOverrides.get(word)?.some(s => s.startsWith('storage.modifier'))) continue;
+    out.set(word, (out.get(word) ?? new Set()).add((g.node[d] as { value: string }).value));
+  }
+  return new Map([...out].map(([w, ds]) => [w, [...ds]]));
+}
+
 /** The type operators between a parameter's name and a type (`x is T`): keywords before a type that some
  *  arm holds right after the identifier token, and none right after a type (`T extends U`). The name
  *  before one is a value's, no type's. */
@@ -3289,6 +3302,7 @@ const FACTS = {
   optionalMarkSigns: (g: Grammar) => optionalMarkSigns(g),
   functionValueKeywords: (g: Grammar) => functionValueKeywords(g),
   bindingFollowWords: (g: Grammar) => (introducer: string) => bindingFollowWords(g, introducer),
+  declarationHeads: (g: Grammar) => declarationHeads(g),
   typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
   parameterModifiers: (g: Grammar) => parameterModifiers(g),
   ternary: (g: Grammar) => hasTernary(g),

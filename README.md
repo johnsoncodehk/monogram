@@ -319,12 +319,13 @@ on 2026-12-23. Tokens drawn wrong, counted by `test/style-grade.ts` (`--third` f
 | Grammar | Third sample, code nobody had looked at: Monogram vs official | First set, today: Monogram vs official | Second set, at `2663b79b`: Monogram vs official |
 |---|---|---|---|
 | TypeScript | 405 (0.089%) vs 2,141 (0.469%) of 456,724 | 141 vs 2,915 of 3,409,725 | 1,029 vs 7,870 of 2,947,361 |
-| TSX | 5 (0.002%) vs 439 (0.191%) of 229,820 | 48 vs 2,412 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
+| TSX | 5 (0.002%) vs 439 (0.191%) of 229,820 | 44 vs 2,412 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
 | JavaScript | 14 (0.003%) vs 133 (0.025%) of 539,979 | 35 vs 331 of 1,087,340 | 516 vs 1,050 of 1,421,427 |
 | JSX | 0 vs 26 (0.042%) of 62,261 | 19 vs 97 of 145,496 | 5 vs 321 of 335,206 |
 
-For TypeScript the share of wrong tokens is about twenty times that of the first set. Of the 405, 210 are in `using a = b` and `await using a = b`, where the grammar draws the name
-like a variable's and `await` like that of `await f()`; 117 more are in one file of type tests.
+For TypeScript the share of wrong tokens is about twenty times that of the first set. Of the 405, 210 were in `using a = b` and `await using a = b`, where the grammar drew the name
+like a variable's and `await` like that of `await f()`; 117 more are in one file of type tests. The 210 are corrected since, which leaves 195. The column keeps the first count:
+once its errors are worked on, a sample no longer shows how the grammars do on code nobody had looked at.
 
 **Until 2026-12-23 these figures were too good.** The count took the name in `using a = b` for a variable, though it cannot be assigned again,
 and the `await` of `await using` for control flow, though VS Code draws it like `const`. Both faults counted for Monogram and against VS Code's grammar.

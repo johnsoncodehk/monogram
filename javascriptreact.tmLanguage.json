@@ -2044,7 +2044,7 @@
       ]
     },
     "const-binding-list": {
-      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
+      "begin": "\\b(?=(?:const\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|(?:const|using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
       "end": "(?=[;)\\]}]|$)",
       "patterns": [
         {
@@ -2116,7 +2116,7 @@
       ]
     },
     "const-binding": {
-      "match": "\\b(const)\\s+(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*(?:[=:;,]|$|in\\b|of\\b))",
+      "match": "\\b(const|using)\\s+(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*(?:[=:;,]|$|in\\b|of\\b))",
       "captures": {
         "1": {
           "name": "storage.type.js.jsx"
@@ -2130,7 +2130,7 @@
       }
     },
     "let-destructure": {
-      "begin": "\\b(let|var|using)\\s+(?=[{\\[])",
+      "begin": "\\b(let|var)\\s+(?=[{\\[])",
       "beginCaptures": {
         "1": {
           "name": "storage.type.js.jsx"
@@ -2147,7 +2147,7 @@
       ]
     },
     "const-destructure": {
-      "begin": "\\b(const)\\s+(?=[{\\[])",
+      "begin": "\\b(const|using)\\s+(?=[{\\[])",
       "beginCaptures": {
         "1": {
           "name": "storage.type.js.jsx"
@@ -3518,7 +3518,7 @@
       }
     },
     "import-export-all-to-binarynumber": {
-      "match": "(?:\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)|(export)\\s+(\\*)))|(\\bimport\\b(?=\\s*(?:\\()))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
+      "match": "(?:\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)|(export)\\s+(\\*)))|(\\bimport\\b(?=\\s*(?:\\()))|(\\bawait\\b(?=\\s+(?:using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*(?:[=:;,]|$)|\\s+in\\b|\\s+of\\b)))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
       "captures": {
         "1": {
           "name": "keyword.control.import.js.jsx"
@@ -3539,12 +3539,15 @@
           "name": "keyword.operator.expression.import.js.jsx"
         },
         "7": {
-          "name": "constant.numeric.hex.js.jsx"
+          "name": "storage.type.js.jsx"
         },
         "8": {
-          "name": "constant.numeric.octal.js.jsx"
+          "name": "constant.numeric.hex.js.jsx"
         },
         "9": {
+          "name": "constant.numeric.octal.js.jsx"
+        },
+        "10": {
           "name": "constant.numeric.binary.js.jsx"
         }
       }

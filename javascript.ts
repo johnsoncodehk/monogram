@@ -1170,10 +1170,10 @@ export const jsScopes = {
   'keyword.control.export': ['export'],
   'keyword.control.from': ['from'],
   'storage.type': ['let', 'const', 'var', 'using'],
-  // `const` also carries this marker subtype — a no-op for the keyword's own color
+  // `const` and `using` also carry this marker subtype — a no-op for the keyword's own color
   // (`storage.type` wins, being declared first), but it tells the highlighter generator
-  // that a `const` binding names a CONSTANT. See gen-textmate's const-binding rule.
-  'storage.type.const': ['const'],
+  // that their binding names a CONSTANT. See gen-textmate's const-binding rule.
+  'storage.type.const': ['const', 'using'],
   'storage.type.function': ['function', 'constructor'],
   'storage.type.class': ['class'],
   'storage.modifier': ['static', 'async', 'accessor'],

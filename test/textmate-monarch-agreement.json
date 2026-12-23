@@ -55,7 +55,7 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 42,
+   "name -> keyword": 43,
    "type -> keyword": 1,
    "text -> punct": 3,
    "text -> invalid": 5,

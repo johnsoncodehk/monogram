@@ -395,6 +395,12 @@ const cases: Case[] = [
     ...params(scope, ['a = {', '  b: c(', "  d: 'e',", '  f: 1,', '  g(', "    h: 'i' | 'j',", '    k: 0 | 1,', '  ) { },', '};'], ['!2 d', '!3 f', '5 h', '6 k']),   // a call that is still being typed takes no key below it
     ...drawn('the word for the object itself', 'variable.language')(scope, ['class A { b(): this is C { } }', 'function d(e): e is F { }'], ['0 this', '!1 e']),
     ...drawn('constants', 'variable.other.constant')(scope, ['const // a', '  b = 1, // c', '  /* d */', '  e = f(g, h = 2),', '', '  i = 3;', 'j = 4;', 'const k = 5, // l', '  m = 6', 'n = 7'], ['1 b', '3 e', '!3 h', '5 i', '!6 j', '8 m', '!9 n']),   // the list goes on over a comment and below its keyword
+    // `using` names a constant as `const` does, and the `await` before it has the declaration's colour; elsewhere both are what they were
+    ...((lines: string[]) => [
+      ...drawn('constants', 'variable.other.constant')(scope, lines, ['1 a', '1 c', '2 f', '3 i', '4 k', '!6 m', '!8 using']),
+      ...drawn('declaration words', 'storage.type')(scope, lines, ['1 using', '2 await', '2 using', '4 await', '!5 await', '!7 await']),
+      ...drawn('called names', 'entity.name.function')(scope, ['using a = () => b;', 'using c = d();'], ['0 a', '!1 c']),
+    ])(['async () => {', '  using a = b(), c = d;', '  await using f = g();', '  for (using i of j) {}', '  for (await using k of l) {}', '  await m(using);', '  n(m, using);', '  await using[0];', '  x = using;', '}']),
     ...drawn('the words before a member', 'storage.modifier')(scope, ['abstract class A {', '  public abstract b(c: D): E;', '  public static async f(g: H): Promise<I> { j; }', '  protected static override k(', '    l: M) { n; }', '}'], ['1 public', '1 abstract', '2 public', '2 static', '2 async', '3 protected', '3 static', '3 override']),
     ...drawn('the inside of a method', 'meta.method')(scope, ['a = new class extends B<C>() {', '  d(e: { f: G }): H<I, { j: K }>;', '  l: M;', '  n(): H<I, { j: K }> | H<L, { m: O }> {', '    p;', '  }', '};'], ['1 H', '!2 l', '3 H', '4 p']),
     ...params(scope, ['const a = {', '  b(c: D): E<F> { return c; },', '  g<H>(i: J): Promise<{ k: L }> {},', '  m(n): { o: P } {},', '};', 'switch (q) { case r(s): { t } }'], ['1 c', '2 i', '3 n', '!5 s']),
