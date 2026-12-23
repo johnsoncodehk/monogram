@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1725,7 +1725,12 @@ ${identName || ir.identLike.length ? `${rsUniIdentTables(ir)}// Both out of line
     if let Some(e) = _scan_uni_ident(src.as_bytes(), pos) { return (e, 2); }
     (pos, 3)
 }
-${uniClassRs ? `${RS_INLINE} fn ${uniClassRs}(cp: isize) -> isize { _uni_class(cp as u32) as isize }
+${ir.noteEscapes ? `thread_local! {
+    /// Whether a name this parse read has an escape (the scanner's note; parse_with clears it: a parse stays on its thread).
+    static _ESC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn ${rustLowering.ident(ESC_NOTE)}() { _ESC.with(|c| c.set(true)); }
+` : ''}${uniClassRs ? `${RS_INLINE} fn ${uniClassRs}(cp: isize) -> isize { _uni_class(cp as u32) as isize }
 ` : ''}${shared.uniIdent(ir) ? `#[inline(never)] fn ${shared.uniIdent(ir)}(s: &str, p: isize) -> isize {
     let (b, p) = (s.as_bytes(), p as usize);
     if p >= b.len() { return -1; }
@@ -2539,7 +2544,7 @@ ${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)
 ` : ''}${rb ? `        let c = self.tr.cc;
         self.cap_close(None);
 ` : ''}        let q = ${recovery ? 'if self.tr.tot { self.relex_kept() } else { self.kp_lex() }' : 'self.kp_lex()'};
-${SHAPE_RS ? '        self.b.lexed(self.src, &self.toks);\n' : ''}${recovery ? `        if self.deep_at >= 0 { self.deep_at = self.en_at(dpo); }${tf ? ' if self.tf >= 0 { self.tf = self.en_at(tfo); }' : ''}
+${ir.noteEscapes ? '        self.b.lexed();\n' : ''}${recovery ? `        if self.deep_at >= 0 { self.deep_at = self.en_at(dpo); }${tf ? ' if self.tf >= 0 { self.tf = self.en_at(tfo); }' : ''}
 ` : ''}        self.toks_new();
 ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
     }
@@ -3504,11 +3509,12 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     last_pos: usize,
 }
 impl<B: Builder + Default> Doc<B> {
-    /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
+${SHAPE_RS ? `    const HOLDS: () = assert!(B::DOCUMENTS, "a Doc holds no typed AST: call parse_shape_into for each text");
+` : ''}    /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
     pub fn new_with(text: String, b: B) -> Doc<B> {${G(` Doc::new_with_goal(text, b, None) }
     /// new_with whose every parse, edits included, begins in \`goal\`.
     pub fn new_with_goal(text: String, b: B, goal: Option<Goal>) -> Doc<B> {`)}
-        // A text that does not lex: the state an edit to it leaves (no tokens, no tree${ir.slash ? ' unless the forms its parse demands lex' : ''}; the next
+${SHAPE_RS ? '        let () = Self::HOLDS;\n' : ''}        // A text that does not lex: the state an edit to it leaves (no tokens, no tree${ir.slash ? ' unless the forms its parse demands lex' : ''}; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, tk, err${slResRs(ir, 'sl')}) = ${initToks('&text')};
         ${ir.slash ? '' : `let lexes = err.is_none();
@@ -3825,8 +3831,10 @@ ${api ? `    /// The entry group's rows against the tree and its tokens (CstBuil
     fn dummy_h() -> Self::H;
     /// Token span of handle h (leaf encoding or rule node).
     fn tok_range(&self, h: Self::H) -> (u32, u32);${SHAPE_RS ? `
+    /// Whether a Doc can hold the tree. A typed AST's builder cannot: its root and its text are parse_shape's to set.
+    const DOCUMENTS: bool = true;
     /// A shape's look at the token table, once after the lexer (rust-shape.ts: escaped identifiers).
-    ${RS_INLINE} fn lexed(&mut self, _src: &str, _toks: &[Tok]) {}
+    ${RS_INLINE} fn lexed(&mut self) {}
     /// A shape's step: the slot just left gets grammar tag t (rust-shape.ts).
     ${RS_INLINE} fn tag(&mut self, _scratch: &mut Vec<Self::H>, _t: i32) {}
     /// A shape's marked iteration: a marker slot with tag mt goes before its slots (from c).
@@ -4665,10 +4673,9 @@ pub fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: 
     // (nothing reads a plain parse's look extent: Parser's X)
     let mut g = parse_begin::<B, false>(${rsLt() ? 'src, ' : ''}b${G(', goal_word(goal)')});
     let p = &mut g.p;
-    ${SLASH_RS ? `let e = lex_into(src, &mut p.toks, &mut g.lex);
+${ir.noteEscapes ? '    _ESC.with(|c| c.set(false));\n' : ''}    ${SLASH_RS ? `let e = lex_into(src, &mut p.toks, &mut g.lex);
     std::mem::swap(&mut p.tr, &mut g.lex.tr);
-    p.tr.lx_e = e;` : 'if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { return Err(lex_error(src, e)); }'}${SHAPE_RS ? `
-    p.b.lexed(src, &p.toks);` : ''}
+    p.tr.lx_e = e;` : 'if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { return Err(lex_error(src, e)); }'}${ir.noteEscapes ? '\n    p.b.lexed();' : ''}
     p.scratch.clear();
     let r = p.${rsRootCall(ir)}();
     p.verdict(src, r)
@@ -5154,11 +5161,10 @@ export const rustTarget = defineParserTarget({
       setRsShape(st); SHAPE_RS = st;
       try {
         const ids = buildLexIdPlan(plan.ir);
-        const escKids = plan.identCookTokens.map((t) => { const k = ids.kids.indexOf(t); if (k < 0) throw new Error(`rustTarget: the cooked token ${t} has no kind id`); return k; });
         // The library first: it says which arms its sites finish from slots and which they build directly.
         const lib = emitRustLibrary(plan.ir, ids, shared, false);
         const fns = shared.shapeFamily({ ...plan, fns: rsPlanFns(plan.fns, (n) => rsIdent(snake(n))) });
-        return dropUnreferencedRs(lib + rsShapeRuntime(st, fns, escKids));
+        return dropUnreferencedRs(lib + rsShapeRuntime(st, fns));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
     RS_TOTAL = !!opts.recovery; TRAIL_VERIFY = opts.recovery === 'verify';

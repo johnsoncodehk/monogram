@@ -71,10 +71,6 @@ export type ShapePlan = {
   ir: ParserIR;
   /** The cooking functions the plans call. */
   cooks: CookFn[];
-  /** The tokens whose leaves the plans cook as IdentifierNames through `cookIdentSpan`: the
-   * printer's runtime decides, once per parse, whether any token of these kinds contains a
-   * backslash (an escape); when none does, every such cook is the leaf's span itself. */
-  identCookTokens: string[];
   /** Per engine arm: the records its plans read (slotRec's k, ascending): the rule function notes
    * the child stack's length after the step carrying Step.rec = k and publishes them where it
    * accepts the arm. */
@@ -304,8 +300,8 @@ const EXTERNS: Fn[] = [
   ['srcText', [['a', 'pos'], ['b', 'pos']], 'str'],
   // The text s[a, b) of the source as a value (vText of srcText, without the string in between).
   ['textSpan', [['a', 'pos'], ['b', 'pos']], VAL],
-  // cook_identifierName of s[a, b), one token of ShapePlan.identCookTokens: the span itself when
-  // no token of those kinds in the source has a backslash.
+  // cook_identifierName of s[a, b), one name the lexer read: the span itself when no name of the
+  // source has an escape (ParserIR.noteEscapes) or this one has none.
   ['cookIdentSpan', [['a', 'pos'], ['b', 'pos']], VAL],
 ].map(([name, ps, ret]) => ({ name: name as string, doc: '', params: (ps as [string, string][]).map(([n, ty]) => ({ name: n, ty: ty as never })), ret: [ret as never], body: [], extern: true, method: true, reads: true }));
 // The span a value gives a `let` / fold variable: a node's, a non-empty node list's first start /
@@ -461,7 +457,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const ctxOf = (rule: string): string[] => (kinds.get(rule) === 'rd' ? reads.get(rule) ?? [] : spineAttr.has(rule) ? [spineAttr.get(rule)!] : []);
   const restarts: Restart[] = [];
   const tops: (string | null)[] = [], topDefault: boolean[] = [];
-  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), kindFields: kindFields(spec), identCook: new Set(), templateArm: (view, term, name, where) => {
+  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), kindFields: kindFields(spec), identLike: ir.identLike, identSpans: false, templateArm: (view, term, name, where) => {
     const hole = (view.expr as { name: string }).name;
     if (ctxOf(hole).length) no(`a template hole of ${hole}, which reads inherited context`);
     // Its span is the template's own: what the arm calls `name`.
@@ -631,11 +627,11 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const emptyOnes = emptyRules(newRules), direct = directPlans(newRules, arms, fns, syn, emptyOnes);
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
   return {
-    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, direct, emptyRules: emptyOnes, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
+    arms, fns, cooks: [...cooks], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, direct, emptyRules: emptyOnes, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
     nudTemplates,
-    ir: { ...ir, rules: newRules },
+    ir: { ...ir, rules: newRules, ...(cx.identSpans ? { noteEscapes: true } : {}) },
   };
 }
 
@@ -782,8 +778,10 @@ type AttrCx = {
   synDflt: (Scalar | undefined)[];
   /** The synthesized attributes some arm reads off a child's slot (kept per slot: the rest are not). */
   synSlotRead: Set<number>;
-  /** The tokens of the leaves cooked by cookIdentSpan (ShapePlan.identCookTokens). */
-  identCook: Set<string>;
+  /** The tokens whose escapes the lexer notes (ParserIR.identLike): a leaf of one is cooked by cookIdentSpan. */
+  identLike: readonly string[];
+  /** Some leaf is. */
+  identSpans: boolean;
   /** Each child read's vNeed and the child's rule (see ArmCompiler.need). */
   needRule: Map<Expr, string | undefined>;
   kindFields: Map<string, string[]>;
@@ -1514,11 +1512,10 @@ class ArmCompiler {
       case 'cook': {
         this.cooks.add(t.fn as CookFn);   // the loader refuses a shape the checks' own (CHECK_COOK_FNS)
         const o = this.one(s, t.name, out);
-        // An IdentifierName of one token: its span, unless a token of its kind has an escape
-        // somewhere in the source (the runtime's once-per-parse fact; cookIdentSpan).
+        // An IdentifierName of one name token: its span, unless it has an escape (cookIdentSpan).
         const tok = o.slot.kind === 'leaf' && o.slot.node.type === 'ref' && this.shape.grammar.tokens.has(o.slot.node.name) ? o.slot.node.name : null;
-        if (t.fn === 'identifierName' && tok !== null) {
-          this.cx.identCook.add(tok);
+        if (t.fn === 'identifierName' && tok !== null && this.cx.identLike.includes(tok)) {
+          this.cx.identSpans = true;
           return this.ifThere(o, (b) => call('cookIdentSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => ({ k: 'vAbsent' }), out);
         }
         return this.ifThere(o, (b) => call(`cook_${t.fn}`, this.text(o.idx, o.slot, o.scope, b)), () => ({ k: 'vAbsent' }), out);

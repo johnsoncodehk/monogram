@@ -11,6 +11,9 @@ import { scratchDir } from './scratch.ts';
 
 export const TYPED_TMP = scratchDir('shape-typed-rust');
 const MAIN = `
+fn shown(a: &Ast) -> String { format!("A\\t{}\\t{}", a.to_json(), a.slab.len()) }
+fn refused(e: ShapeError) -> String { match e { ShapeError::Syntax(e) => format!("R\\t{}", e), e => format!("M\\t{}", e) } }
+fn panicked(e: Box<dyn std::any::Any + Send>) -> String { format!("P\\t{}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()) }
 fn main() {
     use std::io::Read;
     let mut all = String::new();
@@ -19,14 +22,20 @@ fn main() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(move || {
         // the sources' byte lengths on the first line, then the sources
         let (head, mut rest) = all.split_once('\\n').unwrap();
+        let mut kept = Ast::default();
         for n in head.split(' ') {
             let (src, r) = rest.split_at(n.parse().unwrap());
             rest = r;
             let line = match std::panic::catch_unwind(|| match parse_shape(src) {
-                Ok(a) => format!("A\\t{}\\t{}", a.to_json(), a.slab.len()),
-                Err(ShapeError::Syntax(e)) => format!("R\\t{}", e),
-                Err(e) => format!("M\\t{}", e),
-            }) { Ok(l) => l, Err(e) => format!("P\\t{}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()) };
+                Ok(a) => shown(&a),
+                Err(e) => refused(e),
+            }) { Ok(l) => l, Err(e) => panicked(e) };
+            // the same source into the tree that held the one before it: nothing of that one may stay
+            let again = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match parse_shape_into(src, &mut kept) {
+                Ok(()) => shown(&kept),
+                Err(e) => refused(e),
+            })) { Ok(l) => l, Err(e) => { kept = Ast::default(); panicked(e) } };
+            let line = if again == line { line } else { format!("K\\t{}\\tnot\\t{}", again, line) };
             println!("{}", line.replace('\\n', " "));
         }
     }).unwrap().join().unwrap();
@@ -45,7 +54,8 @@ export function utf16Offsets(v: unknown, src: string): unknown {
   return walk(v);
 }
 /** One line a source, from the typed parser of `shape` (compiled once per `name`): `A\t<the AST as JSON>\t<the words its lists take>` accepted, `R\t<message>`
- * a syntax error, `M\t<why>` a missing value, `P\t<message>` a panic. */
+ * a syntax error, `M\t<why>` a missing value, `P\t<message>` a panic, `K\t…` another answer when
+ * the source is parsed into the tree of the source before it (parse_shape_into). */
 export function typedRustLines(name: string, shape: Shape, srcs: string[]): string[] {
   // (a directory each: the build cache reads every .rs file beside the crate root)
   const dir = join(TYPED_TMP, name), file = join(dir, 'main.rs'), bin = join(dir, 'main');

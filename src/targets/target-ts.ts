@@ -8,7 +8,7 @@ import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -674,7 +674,10 @@ function lx_ext(src: string, e: number): number {
 }
 // JavaScript has the classes natively (uni-ident.ts).
 const LX_ID_START = /^${ir.identClasses.start}$/u, LX_ID_PART = /^${ir.identClasses.continue}$/u;
-${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
+${ir.noteEscapes ? `// Whether a name this parse read has an escape (the scanner's note; parse() clears it).
+let _esc = false;
+function ${ESC_NOTE}(): void { _esc = true; }
+` : ''}${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
   const ch = String.fromCodePoint(cp);
   return LX_ID_START.test(ch) ? 2 : LX_ID_PART.test(ch) ? 1 : 0;
 }
@@ -2328,8 +2331,8 @@ const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   slotVal: ([i]) => `_hs[${i}]`, slotIsNode: ([i]) => `(_sp[${i} * _SW + 4]! !== _sp[${i} * _SW + 1]!)`, slotTag: ([i]) => `_tg[${i}]!`, slotTop: () => '_n', slotRec: ([k]) => `_Q${k}`,
   slotOff: ([i]) => `_sp[(${i}) * _SW]!`, slotEnd: ([i]) => `_sp[(${i}) * _SW + 1]!`, srcText: ([a, b]) => `_src.slice(${a}, ${b})`,
   textSpan: ([a, b]) => `_src.slice(${a}, ${b})`,
-  // An IdentifierName with no escape is its text (the cook's own check is the slow path's).
-  cookIdentSpan: ([a, b]) => `(_esc.length === 0 || !_esc.includes(${a}) ? _src.slice(${a}, ${b}) : cook_identifierName(_src.slice(${a}, ${b})))`,
+  // An IdentifierName is its text when no name of the source has an escape.
+  cookIdentSpan: ([a, b]) => `(_esc ? cook_identifierName(_src.slice(${a}, ${b})) : _src.slice(${a}, ${b}))`,
   // The one-slot check (its operands are an index expression and locals: evaluated more than once).
   // A reader-applied top's read under the attribute = true (its operands are an index expression
   // and an int: evaluated more than once).
@@ -3013,9 +3016,8 @@ ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the te
 export function parse(src: string${goalOptTs(ir)}): ShapeValue {
   _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
-  _iv = _IV0.slice();
+  _iv = _IV0.slice();${ir.noteEscapes ? '\n  _esc = false;' : ''}
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
-  _esc = escScan(src, toks, ${J(SHAPE.identCookTokens.map((t) => { const k = ids.kids.indexOf(t); if (k < 0) throw new Error(`tsTarget: the cooked token ${t} has no kind id`); return k; }))});
   const root = verdict(runW(_shapeBuilder));
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
@@ -3601,21 +3603,6 @@ function slotSep(i: number, hi: number, t0: number, t1: number, d: string): numb
 function slotAt(i: number, lo: number, hi: number, t0: number, t1: number): number { if (i < lo || i >= hi) return -1; const t = _tg[i]!; return t >= t0 && t <= t1 ? i : -1; }
 function namedEnd(lo: number, hi: number): number { for (let i = hi - 1; i >= lo; i--) { const t = _tg[i]!; if (t >= 0 && (t & 1) === 0) return _sp[i * _SW + 1]!; } return -1; }
 function srcText(a: number, b: number): string { return _src.slice(a, b); }
-// The offsets of the tokens of the kinds cookIdentSpan cooks with a backslash in this source
-// (escScan, per parse), ascending: almost always none.
-let _esc: number[] = [];
-// The tokens of the kinds ks that contain a backslash: each backslash of the source is looked up
-// in the token table (sorted by offset); a token's other backslashes are skipped.
-function escScan(src: string, ts: Tok[], ks: number[]): number[] {
-  const out: number[] = [];
-  if (ks.length === 0) return out;
-  for (let p = src.indexOf('\\\\'); p >= 0;) {
-    let lo = 0, hi = ts.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (ts[m]!.end <= p) lo = m + 1; else hi = m; }
-    if (lo < ts.length && ts[lo]!.off <= p) { if (ks.includes(ts[lo]!.kid)) out.push(ts[lo]!.off); p = src.indexOf('\\\\', ts[lo]!.end); } else p = src.indexOf('\\\\', p + 1);
-  }
-  return out;
-}
 const _isNode = (x: any): boolean => x !== null && typeof x === 'object' && !Array.isArray(x) && ${J(K.kind)} in x;
 function valStart(x: any, dflt: number): number { return _isNode(x) ? x[${J(K.start)}] : Array.isArray(x) && _isNode(x[0]) && _isNode(x[x.length - 1]) ? x[0][${J(K.start)}] : dflt; }
 function valEnd(x: any, dflt: number): number { return _isNode(x) ? x[${J(K.end)}] : Array.isArray(x) && _isNode(x[0]) && _isNode(x[x.length - 1]) ? x[x.length - 1][${J(K.end)}] : dflt; }

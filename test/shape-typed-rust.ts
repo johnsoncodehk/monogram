@@ -309,10 +309,12 @@ fn main() {
     walk(dir);
     const tscSyn = (await import('./fixtures/shape-tsc-synthesized.ts')).default;
     check('tsc-synthesized', tscSyn, files.map((f) => readFileSync(f, 'utf8')), true);
-    // Escaped identifiers (the corpus has none): an IdentifierName is its span only while no
-    // identifier of the source has an escape (cookIdentSpan); backslashes in strings and regular
-    // expressions do not count, one escaped identifier anywhere sends every identifier to the cook.
-    const escRows = ['"a\\nb"; /x\\d/; abc;', '\\u0061bc; x.\\u{62}c; abc;', 'f("\\t", y); \\u{78}y = 1;'];
+    // Names with an escape (the corpus has none): a name is its text only while no name of the source has one (cookIdentSpan),
+    // which the lexer notes. Backslashes in strings and regular expressions do not count. In one parser one after the other, with
+    // rows without an escape between; and before, in and behind a part that is lexed again (`{} /` divides), where the
+    // TypeScript parser gave the name as it is written.
+    const escRows = ['"a\\nb"; /x\\d/; abc;', '\\u0061bc; x.\\u{62}c; abc;', 'f("\\t", y); \\u{78}y = 1;', 'abc;', '\\u0061b = {} / 2 / c;', 'x = {} / 2 / c;', 'x = {} / \\u0061b / c;', 'x = y;',
+      'x = {} / 2 / c; \\u0061b;', 'x = {} / \\u0061 / b; y = {} / \\u{62} / c;', '\\u0061 = ;', 'ab;'];
     // Arms built from locals (src/shape/direct-plan.ts), one statement a row, so that nothing else in the text decides it:
     // a value the shape has not refuses the text also where nobody reads it (a modifier on an object's member: accepted
     // once); an iteration that fails after a token puts it back (`export` as a name, not a modifier: rejected once); a
@@ -324,13 +326,16 @@ fn main() {
       // (from the last name to the first; without parentheses the type arguments are `new`'s only where a line ends after them, which no shape sees)
       'namespace A.B.C { x; namespace D.E {} }', 'module A.B { x; y; }', 'module A {}', 'class A extends new C<T>(1, b) {}', 'class A extends new C(1) {}', 'class A extends new C<T> {}'];
     check('tsc-rows', tscSyn, [...escRows, ...armRows], true);
-    // The TypeScript target's shape build carries the same fact (target-ts.ts escScan): its parse()
-    // on the same rows.
+    // The TypeScript target's shape build carries the same fact (target-ts.ts _esc): its parse()
+    // on the same rows, each after the one before it.
     const tsFile = join(TMP, 'tsc-escapes.ts');
     writeFileSync(tsFile, emitParser(tscSyn.source, tsTarget, { shape: tscSyn }));
     const tsm = await import(pathToFileURL(tsFile).href);
     for (const src of escRows) {
-      const got = `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(tsm.parse(src)))))}`, w = want(tscSyn, src);
+      const w = want(tscSyn, src);
+      let got: string;
+      try { got = `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(tsm.parse(src)))))}`; } catch (e) { if (!(e instanceof SyntaxError)) throw e; got = 'R'; }
+      if (got === 'R' || !w.startsWith('A')) { rows++; if (got[0] !== w[0]) { failures++; console.error(`✗ tsc-escapes (ts) ${JSON.stringify(src)}: ${got.slice(0, 80)}, not ${w.slice(0, 80)}`); } continue; }
       rows++; kinds.set('tsc-escapes ts A', (kinds.get('tsc-escapes ts A') ?? 0) + 1);
       if (got !== w) { failures++; console.error(`✗ tsc-escapes (ts) ${JSON.stringify(src)}:\n    ${firstDiff(JSON.parse(got.slice(2)), JSON.parse(w.slice(2)))}`); }
     }

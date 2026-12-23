@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type LexIdPlan, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { type LexIdPlan, ESC_NOTE, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
@@ -626,7 +626,7 @@ class LexScan {
   // a high-surrogate escape followed by a low-surrogate escape is the one character they spell.
   // Returns e; when the text is no IdentifierName, the lexer error -2 - e.
   // Cold: only a token whose pattern match went past the ASCII run calls it.
-  identEsc(): Fn {
+  identEsc(note: boolean): Fn {
     // The escape at i (`\uXXXX` or `\u{X...}`, as the token pattern matched it) into v; i moves
     // past it. A braced value stops growing past U+10FFFF, so it cannot overflow.
     const hex = (v: string): Stmt[] => [
@@ -655,6 +655,7 @@ class LexScan {
         let_('i', 'q'),
         while_(lt('i', 'e'), [
           if_(eq(code('i'), I(92)), [
+            ...(note ? [{ k: 'run', call: { k: 'call', fn: ESC_NOTE, args: [] } } as Stmt] : []),
             let_('need', I(1)),
             if_(eq('i', 'q'), [set('need', I(2))]),
             ...escape('cp'),
@@ -1981,7 +1982,8 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     // Only a scanner that checks an escape (escScan) calls the escape check, and only it the class.
     if (b.escCalled) {
       b.fns.push({ name: UNI_CLASS, doc: '', params: [{ name: 'cp', ty: 'int' }], ret: ['int'], body: [], extern: true });
-      b.fns.push(b.identEsc());
+      if (ir.noteEscapes) b.fns.push({ name: ESC_NOTE, doc: '', params: [], ret: [], body: [], extern: true });
+      b.fns.push(b.identEsc(ir.noteEscapes === true));
     }
     if (hasUniPrefix(ir)) {
       for (const n of ir.identLike) if (ir.identPrefix[n]) uniPrefixAlone(ir, n, ir.identPrefix[n]!);

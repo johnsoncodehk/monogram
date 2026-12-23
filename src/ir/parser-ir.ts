@@ -674,6 +674,8 @@ export type RuleIR = RdRule | PrattRule;
 // previous token + a control-head paren stack to decide; the predicate sets are baked
 // from the grammar's `regexContext`. Mirrors lexer.ts's prevIsValue exactly (VALUE_FN: the rule, lex-family.ts valueFn).
 export const VALUE_FN = 'lexIsValue';
+// Called where a name with an escape was read (ParserIR.noteEscapes; every such name goes through IDENT_ESC): the target prints it.
+export const ESC_NOTE = 'lexEscNote';
 export type RegexCtx = {
   regexToken: string;          // the token flagged `regex`, gated on expression context
   identToken: string;          // identifier token kind (for the keyword-vs-value test)
@@ -1053,6 +1055,9 @@ export type ParserIR = {
   /** Each identLike token's identifierPrefix ('' for the bare identifier): the text before the
    *  IdentifierName an escape check reads. */
   identPrefix: Record<string, string>;
+  /** The lexer notes that it read a name with an escape (lex-family.ts ESC_NOTE): a shape-building parser
+   *  that takes a name's text for its value tests a name for one only then. Absent: it does not. */
+  noteEscapes?: boolean;
   /** The Unicode identifier characters of the identifier token (uni-ident.ts identifierClassesOf). */
   identClasses: IdentifierClasses;
   /** The declared target contexts (assign-targets.ts); absent when the grammar declares none. */
