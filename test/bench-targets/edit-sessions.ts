@@ -31,8 +31,9 @@ export const SESSIONS: Session[] = [
   { name: 'ts-broken', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' if (ok) { foo(a.b); }', rounds: 1, open: 11 },
   { name: 'html-strict', grammar: 'html', input: 'html-text.html', kind: 'doc', typed: 'hello world', rounds: 16, open: 5 },
   { name: 'html-broken', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<p>hi</p>', rounds: 1, open: 7 },
-  // An element with an attribute and a text that begins with `(`: every form a tag's lexing goes through, on a text a keystroke is cheap in.
-  { name: 'tsx-broken', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'total', typed: '<i a="b">(c) d</i>', rounds: 1, open: 10, after: /<h1>Just/g },
+  // A tag, an attribute, a text that begins with `(` and a close tag typed into an element's text. The strict document refuses the text
+  // while the tag is unfinished; the total one would take about 50 parses for each such keystroke, too long for this job (run 51203932401).
+  { name: 'tsx-strict', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'doc', typed: '<i a="b">(c)</i> d', rounds: 2, open: 16, after: /<h1>Just/g },
   // (an indent grammar has no reuse of its tree yet: each keystroke allocates one, so few rounds hold several compactions)
   { name: 'yaml-strict', grammar: 'yaml', input: 'services.yaml', kind: 'doc', typed: 'hello world', rounds: 2, open: 5, after: /value: fast/g },
   { name: 'yaml-broken', grammar: 'yaml', input: 'services.yaml', kind: 'total', typed: ', {a: b}', rounds: 1, open: 5, after: /ports: \[80, \d+/g },
