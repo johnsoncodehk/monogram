@@ -788,7 +788,9 @@ function armTopSteps(r: RuleIR, key: string): Step[] | null {
  * steps either way), so the shape form runs its parts as the arm's steps and a record can follow
  * each of them (a treeSitterRelax group's strict side is one seq step). */
 function ownSeq(steps: Step[]): Step[] {
-  return steps.some((s) => s.t === 'seq') ? steps.flatMap((s) => (s.t === 'seq' ? ownSeq(s.steps) : [s])) : steps;
+  // (`x+` is `x x*`: its first x is an iteration, which its marker comes before)
+  const iteration = (s: Step, next: Step | undefined): boolean => next?.t === 'star' && s.src !== undefined && next.step.src === s.src;
+  return steps.some((s) => s.t === 'seq') ? steps.flatMap((s, i) => (s.t === 'seq' && !iteration(s, steps[i + 1]) ? ownSeq(s.steps) : [s])) : steps;
 }
 function armSteps(r: RuleIR, key: string): Step[] | null {
   const i = Number(key.slice(3));
