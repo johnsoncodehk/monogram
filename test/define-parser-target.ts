@@ -221,6 +221,7 @@ const sexpr: Lowering = {
       splice: (cx, s, a, b, ins) => cx.atom(form('string-splice', s.c, a.c, b.c, ins.c), 'str', 'str'),
       newList: (cx, ty, cap) => cx.atom(form('make-list', ...(cap ? ['#:capacity', cap.c] : [])), ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(form('make-flags', n.c), 'bools', 'bools', { owned: true }),
+      noLog: () => { throw new Error('no log'); },
       zeros: (cx, n) => cx.atom(form('make-zeros', n.c), 'ints', 'ints', { owned: true }),
     },
     stmt: {

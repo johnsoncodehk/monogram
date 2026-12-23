@@ -1779,12 +1779,15 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \tlxBad bool
 \tlxE, lxK *lexErr
 \trlx int
+\tgm, mt []alignMeta // the states and long readers of a document's list (gm, gl), and the parse's own from its first demand on (mt, ml)
+\tgl, ml []int
 ${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int\n\tlgi []int\n\tgid int\n\tlim *lexErr // set where a list a demand lexed has too many tokens (tooMany)\n' : ''}`;
 // The trail's externs (trail.algo.ts) and the parse's edges, in Go (the family's receiver is `cu`: the
-// algorithm names a local p). A demand relexes the WHOLE text with the
-// log (the stream is a pure function of text and log, so it equals TS's window relex); the prefix and suffix
+// algorithm names a local p). In a document's parse a demand relexes a window (winLex: the document's own step over
+// copies of its states and long readers); in any other, or where the window meets a lex error, the WHOLE text with the
+// log (the stream is a pure function of text and log, so the two are equal); the prefix and suffix
 // it returns are the old and new lists' common ends. The relex's list is new (never a document's or a
-// builder's buffer), with its slash list. A re-bind's capped operand reads a prefix of the list (rbCapped):
+// builder's buffer), a whole one's with its slash list. A re-bind's capped operand reads a prefix of the list (rbCapped):
 // a demand there relexes the whole list (cf) and cuts it again at the innermost cap's offset (cc; capCut, given the whole list: it keeps that as cf);
 // a cut list's common suffix with the old is none. toksNew: the caches by token index start again.
 // lgOpen / lexEnd: a parse's start (its text) and end (lxE: the text's lex error in the forms it demanded,
@@ -1814,15 +1817,27 @@ ${rb ? '\tcut := p.cc >= 0; for len(p.hid) > 0 { p.show() }\n' : ''}${recovery ?
 ${rb ? '\t\tif cut { p.toks = p.capCut(p.toks) }\n' : ''}\t\tp.toksNew()
 \t\treturn q, 0
 \t}
-` : ''}\tu := p.toks
-\tstk := lexStacks{lg: p.lg}
-\tt, err := lexIntoAll(p.tx, nil, &stk${recovery ? ', false' : ''})
-\tq, r := 0, 0
-\tfor q < len(u) && q < len(t) && u[q] == t[q] { q++ }
-\tif err != nil { p.lxBad = true } else { for r < len(u)-q && r < len(t)-q && u[len(u)-1-r] == t[len(t)-1-r] { r++ } }
+` : ''}\tu := p.toks\n\tt, q, r := p.winLex(o)
+${sk ? '\tvar sl []int32\n' : ''}\tif t == nil {
+\t\tstk := lexStacks{lg: p.lg}
+\t\tvar err *lexErr
+\t\tt, err = lexIntoAll(p.tx, nil, &stk${recovery ? ', false' : ''})
+\t\tfor q < len(u) && q < len(t) && u[q] == t[q] { q++ }
+\t\tif err != nil { p.lxBad = true } else { for r < len(u)-q && r < len(t)-q && u[len(u)-1-r] == t[len(t)-1-r] { r++ } }${sk ? '\n\t\tsl = stk.sl' : ''}
+\t}
 \tp.setToks(t); p.rlx++${recovery ? '\n\tp.kp = append(p.kp, keptToks{0, nil, p.kg, u}); p.kg = p.enGen(); p.kpTrim() // (HELD EXTENTS: a strict parse leaves whole lists, the first included: in the first run of parseTotal it is that of a total lex, and a text rejected there is parsed again)' : ''}
-${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.toks, r = p.capCut(p.toks), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
+${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.toks, r = p.capCut(p.toks), 0 }\n' : ''}\tp.toksNew()${sk ? '; if sl != nil { p.sl, p.slOk = sl, true }' : ''}
 \treturn q, r
+}
+// winLex: the live list relexed over a window at o (a new list, with room for the end token, and its common ends with the live one); nil: this
+// parse has no states.
+func (p *cursor) winLex(o int) (t []Tok, q, r int) {
+\tif p.gm == nil { return }
+\tif p.mt == nil { p.mt, p.ml = append(p.mt, p.gm...), append(p.ml, p.gl...) }
+\tvar err *lexErr
+\tp.mt, t, p.ml, _, q, r, _, err, _ = windowRelexStep(p.tx, p.mt, append(make([]Tok, 0, max(len(p.toks)+8, len(p.te))), p.toks...), p.ml, p.tx, o, o+1, "/", false, &logView{lg: p.lg})
+\tif err != nil { p.gm = nil; return nil, 0, 0 }
+\treturn
 }
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
 type keptToks struct { o int; l []int; g int; t []Tok }
@@ -2971,8 +2986,8 @@ func (d *Doc) reparse(${reparseGo(ir, SITES)}) (reused int, liveOk bool) {
 ${SITES ? `	p.siteBegin(&d.st, d.root >= 0, prefix, len(toks)-suffix, len(toks)-d.st.n, len(d.text)-d.st.ln, len(toks), len(d.text))
 	if d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
 ${ENTRY_SITES || !FLAT_SITES ? `	if p.vtk != nil && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}	nb, kb := len(p.nodes), len(p.kids)
-` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n' : ''}	root := p.parse(d.text, toks)
-${ir.slash ? '	d.lexErr = nil\n	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : ''}	d.live = root >= 0
+` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n	if !bad { p.gm, p.gl = d.toks, d.look }\n' : ''}	root := p.parse(d.text, toks)
+${ir.slash ? '	p.gm, p.gl, p.mt, p.ml = nil, nil, nil, nil\n' : ''}${ir.slash ? '	d.lexErr = nil\n	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : ''}	d.live = root >= 0
 ${SITES ? `	if !d.live {
 ${FLAT_SITES ? '' : `		if d.st.ok && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
 `}		if p.siteHold(&d.st) { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] } else { d.root = -1 }
@@ -3473,7 +3488,7 @@ function emitDocWithGo(
 // reparse: Doc's, over the document's builder. Over a Builder that shifts it records the entry
 // group's table and adopts from the document's.
 func (d *DocWith) reparse(${reparseGo(ir, true)}) (reused int, liveOk bool) {
-\tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${hasFailMemo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.st = &p.siteTab; p.lxBad, p.lxK = bad, lerr' : ''}
+\tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${hasFailMemo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.st = &p.siteTab; p.lxBad, p.lxK = bad, lerr; if !bad { p.gm, p.gl = d.toks, d.look }' : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3497,7 +3512,7 @@ ${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexEr
 ` : `
 // reparse: Doc's, over the document's builder; every parse is afresh.
 func (d *DocWith) reparse(${reparseGo(ir, false)}) (reused int, liveOk bool) {
-\tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.lxBad, p.lxK = bad, lerr' : ''}
+\tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.lxBad, p.lxK = bad, lerr; if !bad { p.gm, p.gl = d.toks, d.look }' : ''}
 \tfr, pok := p.parse${entry}W()
 \trecordToks(d.b, p.toks)
 ${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
@@ -3981,6 +3996,7 @@ func SlimJSONWith(b *SlimBuilder, root int32) string {
 }
 
 const GO_TYPES: Record<Ty, string> = {
+  log: '*logView',
   int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
   metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', idxs: '[]int32', edits: '[]Edit',
 };
@@ -4059,6 +4075,7 @@ const GO_KEYWORDS = new Set(['break', 'case', 'chan', 'const', 'continue', 'defa
 const goIdent = (n: string): string => (GO_KEYWORDS.has(n) ? `${n}_` : n);
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   leafToks: LEAF_TOKS,
+  logParam: true,
   engine: (f, parse) => `${rv}.${parse ? 'p.' : ''}${f}`,
   units: UNITS,
   ident: goIdent,
@@ -4211,6 +4228,7 @@ func tab${name}Decoded() []int {
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
+      noLog: (cx) => cx.atom('nil', 'log', 'log'),
       newList: (cx, ty, cap) => cx.atom(cap ? `make(${goType(ty)}, 0, ${cx.coerce(cap, 'int')})` : 'nil', ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(`make([]bool, ${cx.coerce(n, 'int')})`, 'bools', 'bools', { owned: true }),
       zeros: (cx, n) => cx.atom(`make([]int, ${cx.coerce(n, 'int')})`, 'ints', 'ints', { owned: true }),
@@ -4226,7 +4244,7 @@ func tab${name}Decoded() []int {
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
-      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, ...(SLASH_LC_GO ? ['nil'] : []), ...(s.slash ? [s.sl === null ? 'nil' : `&${s.sl}`] : []), `&${s.out}`].join(', ')}, 1${s.total ? ', true' : ''})`],
+      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, ...(SLASH_LC_GO ? [s.log ?? 'nil'] : []), ...(s.slash ? [s.sl === null ? 'nil' : `&${s.sl}`] : []), `&${s.out}`].join(', ')}, 1${s.total ? ', true' : ''})`],
       // (a total lex: lexInto's trailing flag, the recovery module's)
       lexAll: (_cx, s) => [s.total ? `${s.out}, ${s.err} := lexInto(${s.text.c}, nil, &lexStacks{}, true)` : `${s.out}, ${s.err} := lexAll(${s.text.c})`],
     },

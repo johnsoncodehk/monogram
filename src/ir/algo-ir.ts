@@ -22,7 +22,9 @@ export type OptTy = `opt_${string}`;
 export type ValTy = `val_${string}`;
 export type ValListTy = `vals_${string}`;
 export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'idxs' | 'edits' | RecListTy | ValListTy;
-export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
+// `log`: a parse's slash log, or none (relex-family.ts RelexMode.log): only a parameter, handed on to the lexer's step. A target
+// whose lexer reads the log from the module has none (Lowering.logParam).
+export type Ty = Num | 'log' | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
 export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
 export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
@@ -78,6 +80,7 @@ export type Expr =
   // `cap` is an exact final length; a list without one grows as it is pushed to.
   | { k: 'newList'; ty: ListTy; cap?: Expr }
   | { k: 'falses'; n: Expr }
+  | { k: 'noLog' }
   // A new list of n ints, each 0.
   | { k: 'zeros'; n: Expr }
   // The code unit of s at i, 0 <= i < len(s), in the target's native string units.
@@ -180,7 +183,7 @@ export type Stmt =
   // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
   // `slash`: the lexer records its slash tokens (parser-ir.ts hasSlashSkips) into a list the step passes and
   // nothing reads (a window's tokens are not the stream's).
-  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string }
+  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string; log?: string }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
   // or none; with an error the tokens are unspecified). `total`: a total lex (as lexStep's).
   | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean }
@@ -353,6 +356,8 @@ export interface Lowering {
   noArena?: true;
   // The most tokens a text may have, where the target's leaves hold a token's index in part of a word (reject-family.ts LEAF_TOKS).
   leafToks?: number;
+  // The lexer takes the parse's slash log as an argument (trail.algo.ts), so what steps it inside a parse does too.
+  logParam?: true;
   // The units the target's strings are indexed in: every offset and length it prints is in them.
   units: TextUnits;
   ident(name: string): string;
@@ -510,6 +515,8 @@ export interface RelexLowering {
     tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
     newList(cx: Cx, ty: ListTy, cap?: R): R;
+    // No log (`log`): what steps the lexer outside a parse passes.
+    noLog(cx: Cx): R;
     falses(cx: Cx, n: R): R;
     zeros(cx: Cx, n: R): R;
   };
@@ -525,7 +532,7 @@ export interface RelexLowering {
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
-    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null }): Lines;
+    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null; log: string | null }): Lines;
     lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean }): Lines;
   };
 }
@@ -713,6 +720,7 @@ class Printer implements Cx {
       case 'splice': return RX().splice(this, this.expr(e.s), this.expr(e.a), this.expr(e.b), this.expr(e.ins));
       case 'lend': throw new Error('algo-ir: lend() is only the initial value of a str local');
       case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap));
+      case 'noLog': this.checkTy('log'); return RX().noLog(this);
       case 'falses': return RX().falses(this, this.expr(e.n));
       case 'zeros': return RX().zeros(this, this.expr(e.n));
       case 'code': return X.code(this, this.expr(e.s), this.expr(e.i));
@@ -872,6 +880,7 @@ class Printer implements Cx {
           for (const n of [s.pos, ...s.state, s.err]) { mutable.add(n); reassigned.add(n); }
           mutable.add(s.out);
           if (s.sl) mutable.add(s.sl);
+          if (s.log) reassigned.add(s.log);
           break;
         case 'if': scan(s.then); if (s.else) scan(s.else); break;
         case 'while': case 'for': case 'forEach': scan(s.body); break;
@@ -1032,7 +1041,7 @@ class Printer implements Cx {
       }
       case 'lexStep': {
         if (this.env.get(s.err)?.ty !== 'opt_LexErr') throw new Error(`algo-ir: lexStep err ${s.err} is no opt_LexErr local`);
-        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl) });
+        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl), log: s.log === undefined ? null : this.id(s.log) });
       }
       case 'lexAll': {
         this.checkTy('opt_LexErr');

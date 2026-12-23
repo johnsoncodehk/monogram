@@ -2042,7 +2042,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   let root: H | null = null, live = false;
   // The parse of the text over list, prefix and suffix of it the table's text's too; the nodes reused.
   const reparse = (list: Tok[], prefix: number, suffix: number): number => {
-    let reused = 0;${sites ? `
+    let reused = 0;${ir.slash ? '\n    if (list === tk && lexErr === null) { _gm = prevToks; _gl = look; }' : ''}${sites ? `
     if (recording) siteBegin(st, st.tb !== null, prefix, list.length - suffix, list.length - st.n, text.length - st.ln, list.length, text.length);` : ''}
     _src = text;
     const next = parseWithToks(list, builder);${ir.slash ? ' lexErr = _lxE;' : ''}
@@ -2311,6 +2311,7 @@ ${reuseFns}`;
 }
 
 const TS_TYPES: Record<Ty, string> = {
+  log: 'never',   // (the log is the module's)
   int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', byte: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
   metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', idxs: 'number[]', edits: 'Edit[]',
 };
@@ -2493,6 +2494,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       }),
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
       newList: (cx, ty) => cx.atom('[]', ty, ty, { owned: true }),
+      noLog: () => { throw new Error('ts: the lexer reads the log from the module'); },
       falses: (cx, n) => cx.atom(`new Array<boolean>(${n.c}).fill(false)`, 'bools', 'bools', { owned: true }),
       zeros: (cx, n) => cx.atom(`new Array<number>(${n.c}).fill(0)`, 'ints', 'ints', { owned: true }),
     },
@@ -2503,7 +2505,8 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
       // (a Tok and a meta are objects the list holds: moved where they are)
       shiftAt: (_cx, l, _ty, i, d) => [`${l}[${i.c}].off += ${d.c}; ${l}[${i.c}].end += ${d.c};`],
-      carryAt: (_cx, l, i, d, f) => [`${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${tsWrap(f, ATOM)} << 1;`],
+      // (in a document's parse the list is a copy whose entries are the document's: the entry is copied first)
+      carryAt: (_cx, l, i, d, f) => [`${SLASH_TS ? `if (_gm !== null) ${l}[${i.c}] = { ...${l}[${i.c}] }; ` : ''}${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${tsWrap(f, ATOM)} << 1;`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
       forEach: (v, l, body) => [`for (const ${v} of ${l}) {`, ...tsBlock(body), '}'],
       destructure: (_cx, s) => {
@@ -2794,8 +2797,9 @@ function _mkSame(): boolean { return mkNames(_mk, ${lidOf(ids, m.back.open)}, ${
 // tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
 // The trail's run-time part (trail.algo.ts externs and the candidate hooks) in a grammar with slash forms.
 // The log `_lg` (offset * 2 + form; the lexer reads it, rxAt, sorted: `_so`, emptied where the log changes); the lexer's per-token states `_mt` and
-// long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own (a
-// document's lists stay its own; the document's window relex needs them); a candidate's mark on `_mks`
+// long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own: copies of the
+// document's where a document parses (`_gm`, `_gl`: its states and long readers, whose own lists stay as they are:
+// the next edit's window relex needs them), a scan of the text otherwise; a candidate's mark on `_mks`
 // (pushed at its start, _cmk, which also gives the child stack's height the candidate keeps as its slot c;
 // popped at its end, _bk).
 // A re-bind's capped operand runs on a prefix of the token list (rbCapped: toks.slice): a demand there
@@ -2837,6 +2841,7 @@ function enGen(): number { return _lg.length === 0 ? 0 : _lgi[_lg.length - 1]!; 
 function enOff(i: number): number { const l = ${cap ? '_cc >= 0 ? _cf : toks' : 'toks'}; return i < 0 ? -1 : i < l.length ? l[i]!.off : 2147483647; }
 function enAt(o: number): number { let a = 0, b = toks.length; while (a < b) { const m = (a + b) >> 1; if (toks[m]!.off < o) a = m + 1; else b = m; } return a; }
 ` : ''}let _lg: number[] = [], _so: number[] = [], soK = 0, lgTaken = false, _mt: AlignMeta[] | null = null, _lk: number[] = [];
+let _gm: AlignMeta[] | null = null, _gl: number[] = [];
 ${recovery ? `function lgGen(m: number): number { return m === 0 ? 0 : _lgi[m - 1]!; }
 function kpGen(e: number): number { return _kp[e]!.g; }
 // The strict parse's re-lexes, one entry each: the id of the log its old list was lexed in, that list's count n, and its tokens w from index a on that
@@ -2876,7 +2881,7 @@ function kpTok(e: number, i: number): number { return _kp[e]!.t[i]!.off; }
 function lgLen(): number { return _lg.length; }
 function lgAt(k: number): number { return _lg[k]!; }
 function lgSet(k: number, v: number): void { _lg[k] = v; _so = [];${recovery ? ' _lgi[k] = ++_gid;' : ''} }
-function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); _so = []; }
+function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { if (_gm !== null) { _mt = _gm.slice(); toks = ${hasRebind(ir) ? '(_cc >= 0 ? _cf : toks)' : 'toks'}.slice(); _lk = _gl.slice(); } else { [_mt, toks] = scanMetaToks(_src); _lk = []; }${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); _so = []; }
 function lgCut(n: number): void { _lg.length = n; _so = []; }
 function soLen(): number { return _so.length; }
 function soAt(k: number): number { return _so[k]!; }
@@ -2978,7 +2983,7 @@ let _src = '';
 let _busy = false;
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
-function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
+function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${ir.slash ? ' _gm = null;' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
