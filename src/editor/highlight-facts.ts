@@ -2406,8 +2406,9 @@ export interface FollowSet { literals: Set<string>; tokens: Set<string> }
 
 /** Per keyword literal of the rules and per keyword operator: what may follow it where it is the
  *  keyword. A word followed by something else is not that keyword there: it is a name (`set:`,
- *  `const from = 1`, `(of, x)`, `else?: T`). `names`: what may follow an identifier. */
-export function keywordFollowers(grammar: Grammar): { keywords: Map<string, FollowSet>; names: FollowSet } {
+ *  `const from = 1`, `(of, x)`, `else?: T`). `names`: what may follow an identifier. `members`: the words
+ *  that are keywords after a `.` only (`new.target`). */
+export function keywordFollowers(grammar: Grammar): { keywords: Map<string, FollowSet>; names: FollowSet; members: Set<string> } {
   const g = armGraph(grammar);
   const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
   const { tokenNames } = highlightFacts(grammar);
@@ -2463,16 +2464,16 @@ export function keywordFollowers(grammar: Grammar): { keywords: Map<string, Foll
   const atStart = new Set(g.first.flat());
   const afterMember = (p: number) => !atStart.has(p) && preds[p].length > 0
     && preds[p].every(q => { const x = g.node[q]; return x.type === 'literal' && member.has(x.value); });
-  const keywords = new Map<string, FollowSet>(), names: FollowSet = { literals: new Set(), tokens: new Set() }, nameSeen = new Set<number>();
+  const alone = new Set<string>(), keywords = new Map<string, FollowSet>(), names: FollowSet = { literals: new Set(), tokens: new Set() }, nameSeen = new Set<number>();
   g.node.forEach((e, p) => {
     if (e.type === 'ref' && identifiers.has(e.name)) after(p, names, nameSeen);
     for (const k of e.type === 'literal' ? [e.value] : opsOf[e.type] ?? []) {
       if (!isKeywordLiteral(k)) continue;
       if (!keywords.has(k)) keywords.set(k, { literals: new Set(), tokens: new Set() });
-      if (!afterMember(p)) after(p, keywords.get(k)!, new Set());
+      if (!afterMember(p)) { after(p, keywords.get(k)!, new Set()); alone.add(k); }
     }
   });
-  return { keywords, names };
+  return { keywords, names, members: new Set([...keywords.keys()].filter(k => !alone.has(k))) };
 }
 
 /** keywordFollowers as the highlighters test it: the keywords grouped by the characters after which
@@ -2593,6 +2594,24 @@ export function beforeValueOnly(grammar: Grammar): { symbols: string[]; words: s
     words: [...words].filter(w => !ofType.has(w)),
     bracketWords: [...new Set(findWindows(g, [isWord, isLit('('), isValue]).map(([w]) => text(w)))],
   };
+}
+
+/** Words that are not reserved, and the operators written as a word that none of them can stand before where it is a
+ *  keyword: the word is a name there (`type as T`, `target instanceof V`, `for (const type of …)`).
+ *  An operand has to follow the operator (`type as = …` declares `as`). */
+export function namesBeforeWords(grammar: Grammar): { words: string[]; operators: string[] }[] {
+  const { keywordFollowers: { keywords, names, members }, reservedWords, loopConnectorKeywords } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), g = armGraph(grammar);
+  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name), isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value);
+  const identifiers = new Set(grammar.tokens.filter(t => t.identifier).map(t => t.name)), isOperand = (e: RuleExpr) => isValue(e) || (e.type === 'ref' && identifiers.has(e.name));
+  const infix = new Set([...findWindows(g, [isValue, isWord]).map(([, w]) => (g.node[w] as { value: string }).value), ...grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'infix' && isKeywordLiteral(o.value)).map(o => o.value)), ...loopConnectorKeywords]);
+  const all = [...infix].filter(o => names.literals.has(o)), groups = new Map<string, { words: string[]; operators: string[] }>();
+  for (const [word, follow] of keywords) {
+    if (reservedWords.has(word) || members.has(word) || infix.has(word) || getScope(grammar.scopeOverrides, word)?.startsWith('constant.')) continue;
+    // (`{ type as }` may be followed by the operator's word as a name: then no operand follows that)
+    const operators = all.filter(o => !follow.literals.has(o) || !findWindows(g, [isLit(word), isLit(o), isOperand]).length), key = operators.join(' ');
+    if (operators.length) (groups.get(key) ?? groups.set(key, { words: [], operators }).get(key)!).words.push(word);
+  }
+  return [...groups.values()];
 }
 
 /** What is known of a type's own text: the literals that may follow a COMPLETE type at bracket
@@ -3212,6 +3231,7 @@ const FACTS = {
   objectKeys: (g: Grammar) => objectKeys(g),
   notTypeAhead: (g: Grammar) => notTypeAhead(g),
   beforeValueOnly: (g: Grammar) => beforeValueOnly(g),
+  namesBeforeWords: (g: Grammar) => namesBeforeWords(g),
   clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly
    *  `storage.type` that start no declaration of their own (detectDeclarations). */

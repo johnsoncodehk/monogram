@@ -4,6 +4,7 @@
 //   node test/real-code.ts --fetch           everything (the readme-bench workflow; about 1 GB)
 //   node test/real-code.ts --fetch=sample    the themes, the grammars HTML embeds and the gate's small sample (about 5 MB); CI's
 //                                            gates job and test/check.ts do it once before the gates start
+//   node test/real-code.ts --fetch --unseen  the second corpus (below), then `node test/style-grade.ts <ts|tsx|js|jsx> --unseen`
 // Every source is pinned by package version or commit, so the same revision of this repository always
 // measures the same files. Moving a pin moves the README's numbers: do it on its own.
 import { execFileSync } from 'node:child_process';
@@ -64,6 +65,77 @@ const CORPUS: Record<Lang, Record<string, number>> = {
 /** A `.js` / `.jsx` file is JSX code when it holds an element; elsewhere every file counts. */
 const EXTENSIONS: Record<Lang, string[]> = { ts: ['.ts', '.mts', '.cts'], tsx: ['.tsx'], js: ['.js', '.mjs', '.cjs'], jsx: ['.jsx', '.js'], html: ['.html', '.htm'], yaml: ['.yaml', '.yml'] };
 
+// A SECOND corpus, taken with `--unseen` (by the fetch and by test/style-grade.ts alike): code of projects the
+// grammars were never fitted to, to see how well they do there. No gate and no published figure reads it.
+// How it was chosen, before any count of it: well-known projects that are not in the corpus above and not by its
+// authors, in mixed styles; each at the head of its default branch on 2026-12-22; every file of the grammar's
+// extensions except trees of fixtures, dependencies, build output and generated code; the per-source limit below
+// and the same rule for unreadable files. A project is not swapped for what it counts.
+// Two trees are in it that the rule did not foresee: prettier's `tests/format` (its `flow` part is Flow, which is
+// not JavaScript) and Node's `deps`.
+const unseen = (...extensions: string[]): string[] => [...extensions,
+  '!**/fixtures/**', '!**/__fixtures__/**', '!**/__testfixtures__/**', '!**/node_modules/**', '!**/dist/**', '!**/vendor/**', '!**/third_party/**',
+  '!**/generated/**', '!**/__generated__/**', '!*.generated.*', '!*.gen.*'];
+const UNSEEN_GIT: typeof GIT = {
+  nest: ['nestjs/nest', '985066a0118ab5c31a3a23161d8e61c8afc5d249', unseen('*.ts', '*.mts', '*.cts')],
+  angular: ['angular/angular', '3b25f0477cb47bb3761a291da3b57b660d377c67', unseen('*.ts', '*.mts', '*.cts')],
+  typeorm: ['typeorm/typeorm', 'a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5', unseen('*.ts', '*.mts', '*.cts')],
+  effect: ['Effect-TS/effect', '9b3b23f06b895fc49b8378a97e01832ed9d41601', unseen('*.ts', '*.mts', '*.cts')],
+  'fp-ts': ['gcanti/fp-ts', 'c0a6472121c67a2b083e62fcff13e7d022e39d8f', unseen('*.ts', '*.mts', '*.cts')],
+  vue: ['vuejs/core', '132459294e814399d3e9e9f8f0fb8cc5bd30a4e2', unseen('*.ts', '*.mts', '*.cts')],
+  vite: ['vitejs/vite', '9bf54fbb0d5b51cafc6032c589d466df2a3f1021', unseen('*.ts', '*.mts', '*.cts')],
+  prisma: ['prisma/prisma', '0ff0b97e377882cdd3419a7ae04c6426dd320aa3', unseen('*.ts', '*.mts', '*.cts')],
+  n8n: ['n8n-io/n8n', '0240373f1e037c6edeb7bd6624785146b40a3cd2', unseen('*.ts', '*.mts', '*.cts')],
+  echarts: ['apache/echarts', '51b1f214ab522b2737f2833b43a55b42fa219dc2', unseen('*.ts', '*.mts', '*.cts')],
+  rollup: ['rollup/rollup', '62e3d5909dd97aa37c9ffa0e3ad0897e39dc3057', unseen('*.ts', '*.mts', '*.cts')],
+  'redux-toolkit': ['reduxjs/redux-toolkit', 'e688790c508d40c8c4699787034440dec5b9a149', unseen('*.ts', '*.mts', '*.cts')],
+  'graphql-js': ['graphql/graphql-js', '8a3febf159540033a2d68fc5addfd3de20ad998b', unseen('*.ts', '*.mts', '*.cts')],
+  hono: ['honojs/hono', '602ee7762c7fe2e1152a64ab963fdd38f190c0a7', unseen('*.ts', '*.mts', '*.cts')],
+  'deno-std': ['denoland/std', 'e2aa1cc84730b1c855a022620521f93b663d7207', unseen('*.ts', '*.mts', '*.cts')],
+  lexical: ['facebook/lexical', '9eee270ae143b107b20b0ba9f9039b383380ce86', unseen('*.ts', '*.mts', '*.cts')],
+  pixijs: ['pixijs/pixijs', 'faa85b9db4656c4cfcca7ad21a2d0049b18ff85b', unseen('*.ts', '*.mts', '*.cts')],
+  grafana: ['grafana/grafana', '4e701b98e3facea52fa30a0655c2c85b47d7045c', unseen('*.tsx')],
+  superset: ['apache/superset', 'eb127ab94c1677c2c527e86a88f19af264aeab03', unseen('*.tsx')],
+  'ant-design': ['ant-design/ant-design', '6f50aa64736908fd650db4fe1becb2236e5bbaea', unseen('*.tsx')],
+  mantine: ['mantinedev/mantine', 'd0a9be1a2237bc96d855eb1cc611716b1b3415e9', unseen('*.tsx')],
+  outline: ['outline/outline', 'f13e4e0d8ce420e96b98c559d3a0703ee4b212c2', unseen('*.tsx')],
+  posthog: ['PostHog/posthog', '91bf421c3992a75773e7b2a5194978f76b57fa22', unseen('*.tsx')],
+  calcom: ['calcom/cal.com', 'ae027bb70e694e2d2c44569f398d6cbcee0389b1', unseen('*.tsx')],
+  mattermost: ['mattermost/mattermost', '0d64fc2f7d9941dca70dc8a15556f2e786e4f32b', unseen('*.tsx')],
+  radix: ['radix-ui/primitives', '3d6a55007ad01f5175469a4ad462c3736f9dc069', unseen('*.tsx')],
+  twenty: ['twentyhq/twenty', '78cb60459e6159690cad5bdeae93d2d36b06e2da', unseen('*.tsx')],
+  jquery: ['jquery/jquery', '1bb74a971d615351d3b9af62ef8a0f0e4b1a6286', unseen('*.js', '*.mjs', '*.cjs')],
+  backbone: ['jashkenas/backbone', '79ce81ea7c55ab440fc201c964fe44706e5c57ac', unseen('*.js', '*.mjs', '*.cjs')],
+  underscore: ['jashkenas/underscore', '6b47c22d0271cc166391de342a71b024a609a48c', unseen('*.js', '*.mjs', '*.cjs')],
+  moment: ['moment/moment', 'c2a703a4d84aa57ee2722ff8fb4a8016279fb3c4', unseen('*.js', '*.mjs', '*.cjs')],
+  webpack: ['webpack/webpack', '04775da049aa24fddc5461dcb935e68b99165a90', unseen('*.js', '*.mjs', '*.cjs')],
+  eslint: ['eslint/eslint', '44f76f0e43d10b77be4490a06cbd4632428d752c', unseen('*.js', '*.mjs', '*.cjs')],
+  prettier: ['prettier/prettier', '089c328c7bd06ee492ee79ffbe312a3cdecce3bb', unseen('*.js', '*.mjs', '*.cjs')],
+  ghost: ['TryGhost/Ghost', '038cee1b70e25553eb307fb64452d48bb0554ddb', unseen('*.js', '*.mjs', '*.cjs')],
+  node: ['nodejs/node', 'bb2e11388e4b59a40f4ab31b20e8b2d197c932be', unseen('*.js', '*.mjs', '*.cjs')],
+  chartjs: ['chartjs/Chart.js', 'fd8e02d0433b16609dce9af1051278b897014622', unseen('*.js', '*.mjs', '*.cjs')],
+  videojs: ['videojs/video.js', '82af76f886e36ef260bfd653049060bc6fffa282', unseen('*.js', '*.mjs', '*.cjs')],
+  ramda: ['ramda/ramda', '18b27a4e1a1fb22b1c243d73797e8e2cf5a7ddfa', unseen('*.js', '*.mjs', '*.cjs')],
+  webtorrent: ['webtorrent/webtorrent', 'dd9f8ae030e392ee6dcd79b6f53b38d8622a647d', unseen('*.js', '*.mjs', '*.cjs')],
+  pdfjs: ['mozilla/pdf.js', 'fee7cd0a70f98f3b3daed070ea6a3e16596b842d', unseen('*.js', '*.mjs', '*.cjs')],
+  discourse: ['discourse/discourse', '7768fc3954ac2ddc80fc90448dda984658893ab3', unseen('*.js', '*.mjs', '*.cjs')],
+  calypso: ['Automattic/wp-calypso', '3323e0f33fff586f6710e65b3e4807d5cc4d7ee7', unseen('*.jsx', '*.js')],
+  gutenberg: ['WordPress/gutenberg', 'c76596ade6da259c704fdc06d528daf4989b17da', unseen('*.jsx', '*.js')],
+  mastodon: ['mastodon/mastodon', '6e98c3131289330628cf8bc138580be77dadb4f1', unseen('*.jsx', '*.js')],
+  forem: ['forem/forem', '4a8138dd3405be257463a0b29043a527cca776ea', unseen('*.jsx', '*.js')],
+  reactstrap: ['reactstrap/reactstrap', '090bc1eeb19bcc269970151d330c6bc03f731635', unseen('*.jsx', '*.js')],
+};
+const UNSEEN_CORPUS: typeof CORPUS = {
+  ts: { nest: 150, angular: 150, typeorm: 150, effect: 150, 'fp-ts': 150, vue: 150, vite: 150, prisma: 150, n8n: 150, echarts: 150, rollup: 150, 'redux-toolkit': 150, 'graphql-js': 150, hono: 150, 'deno-std': 150, lexical: 150, pixijs: 150 },
+  tsx: { grafana: 150, superset: 150, 'ant-design': 150, mantine: 150, outline: 150, posthog: 150, calcom: 150, mattermost: 150, radix: 150, twenty: 150 },
+  js: { jquery: 120, backbone: 120, underscore: 120, moment: 120, webpack: 120, eslint: 120, prettier: 120, ghost: 120, node: 120, chartjs: 120, videojs: 120, ramda: 120, webtorrent: 120, pdfjs: 120, discourse: 120 },
+  jsx: { calypso: 150, gutenberg: 150, mastodon: 150, forem: 150, reactstrap: 150 },
+  html: {}, yaml: {},
+};
+const UNSEEN = process.argv.includes('--unseen');
+if (UNSEEN) Object.assign(GIT, UNSEEN_GIT);
+const TAKEN = UNSEEN ? UNSEEN_CORPUS : CORPUS;
+
 export interface CodeFile { name: string; text: string }
 // Not code someone reads in an editor: minified bundles and generated data (a very long line, a very large file).
 const MAX_LINE = 2000, MAX_SIZE = 300_000;
@@ -78,7 +150,7 @@ const sourceDir = (source: string): string => source.startsWith('npm:')
 
 export function corpus(lang: Lang): CodeFile[] {
   const out: CodeFile[] = [];
-  for (const [source, n] of Object.entries(CORPUS[lang])) {
+  for (const [source, n] of Object.entries(TAKEN[lang])) {
     const dir = sourceDir(source), all: string[] = [];
     if (!existsSync(dir)) throw new Error(`${dir} is missing: run \`node test/real-code.ts --fetch\``);
     const walk = (d: string): void => {
@@ -156,13 +228,14 @@ export async function fetchSample(): Promise<void> {
 async function fetchAll(): Promise<void> {
   await fetchSample();
   await officials(Object.keys(OFFICIAL));
+  if (UNSEEN) { for (const source of Object.keys(UNSEEN_GIT)) await git(source); return; }
   for (const [name, version] of Object.entries(NPM)) await npm(name, version, sourceDir(`npm:${name}`));
   for (const source of Object.keys(GIT)) await git(source);
 }
 
 /** The sources of one grammar's corpus() alone: what a job that reads one language fetches. */
 export async function fetchCorpus(lang: Lang): Promise<void> {
-  for (const source of Object.keys(CORPUS[lang])) {
+  for (const source of Object.keys(TAKEN[lang])) {
     if (source.startsWith('npm:')) await npm(source.slice(4), NPM[source.slice(4)]!, sourceDir(source));
     else await git(source);
   }

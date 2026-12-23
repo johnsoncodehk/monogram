@@ -435,7 +435,9 @@ export function leafCoverage(tm: vsctm.IGrammar, obligations: LeafObligations[])
 //  a-priori (not corpus-witnessed) proof that every keyword is scoped. It asks only whether a
 //  scoping pattern is PRESENT (completeness); whether its guard fires correctly is soundness.
 // ════════════════════════════════════════════════════════════════════════════
-const KEYWORD_FAMILY = /^(keyword|storage|constant\.language|support\.(type|class|function|constant)|variable\.language|entity\.name\.(type|tag)|punctuation\.definition\.keyword)/;
+// (`import.meta`, `new.target`: words that are keywords as that member only, and have its scope, as in VS Code's own
+// grammar: `support.variable.property.importmeta`, `support.variable.property.target`)
+const KEYWORD_FAMILY = /^(keyword|storage|constant\.language|support\.(type|class|function|constant|variable\.property\.(import|new))|variable\.language|entity\.name\.(type|tag)|punctuation\.definition\.keyword)/;
 
 // every reachable pattern NODE (root ∪ export surfaces), the same closure as checkReachability
 function reachableNodes(g: Grammar, tmJson: TmGrammarJson): any[] {
