@@ -3,7 +3,7 @@
 // derive (docs/CORRECTNESS.md). Plain data over the grammar's names, checked against it by
 // `defineChecks` and evaluated over a parsed tree by `checkTree` (src/shape/checks.ts).
 //
-// Eleven rules so far, each named by its test262 cause class (test/test262-classes.ts):
+// Thirteen rules so far, each named by its test262 cause class (test/test262-classes.ts):
 //   super-new-target           `super(…)` outside a derived class's constructor, `super.x` outside a
 //                              method, `new.target` outside a non-arrow function
 //   escaped-keyword            an identifier spelled with `\u` escapes whose value is a reserved word, or
@@ -22,6 +22,10 @@
 //                              `implements`, …) as a name, `eval` / `arguments` as the name of a binding,
 //                              `with`, legacy octal numbers and escapes, `delete x`, `delete a.#b`, a function
 //                              as the body of an `if` or under a label
+//   assignment-target          what `=`, `+=`, `++` or a `for (… of …)` head writes to is a name, a member or,
+//                              for `=` and the heads, a well-formed pattern (`1 = a`, `a?.b = 1`,
+//                              `[...a, b] = c`); not `eval` or `arguments` in strict code
+//   object-literal             `{ a = 1 }` that is no pattern; two `__proto__: …` in one object
 //   module-goal                in module code: `await` as a name
 // Whether code is strict is an attribute of the tree (a "use strict" directive, a class). What the text
 // does not say is the caller's to give, as a root value: `checkTree(checks, root, src, { goal: 'module' })`
@@ -29,7 +33,7 @@
 // function body that is strict from outside.
 import grammar, { reservedWords } from './javascript.ts';
 import { defineChecks, own, type Check, type OwnEq } from './src/checks.ts';
-import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, present, syn, text, v, type Term } from './src/shape.ts';
+import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, orElse, present, syn, text, v, type Term } from './src/shape.ts';
 
 const T = c(true), F = c(false);
 /** Whether a string term is one of `values`. */
@@ -42,7 +46,7 @@ const CTX: Ctx[] = ['newTarget', 'superProperty', 'superCall', 'await', 'yield',
 /** Whether a `yield` / `await` expression here is in a parameter list (an early error), and the other attributes. */
 /** An equation: a term, or one read in the scope that holds the child (`own`). */
 type Eq = Term | OwnEq;
-type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait' | 'strict';
+type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait' | 'strict' | 'target';
 /** rule -> arm -> child -> attribute -> equation */
 const eqs: Record<string, Record<string, Record<string, Partial<Record<Attr, Eq>>>>> = {};
 const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Attr, Eq>>): void => {
@@ -133,6 +137,27 @@ for (const arm of ['arrow', 'asyncArrow']) give('Expr', arm, ['parameter', 'bloc
 for (const arm of ['arrowIdentifier', 'asyncArrowIdentifier']) give('Expr', arm, ['block'], { strict: arrowStrict });
 for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'anonymousClass'], ['Declaration', 'decorated'], ['Decl', 'exportDefault']]) give(rule!, arm!, ['superClass', 'member'], { strict: T });
 for (const [rule, arm] of [['Expr', 'newNamedClass'], ['Expr', 'newAnonymousClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) give(rule!, arm!, ['superClass', 'member'], { strict: T });
+// What is written to (13.15.1, 13.4.1, 14.7.5.1): an expression in such a place gets the kind of target
+// it must be, and each part of a pattern gets its own; '' is an expression that is only read.
+//   assign   the left of `=`, a for-in / for-of head: a simple target, a call (sloppy only), a pattern
+//   update   the operand of `++` / `--`, the left of `+=`, `(…)` in an `assign`: no pattern
+//   simple   the left of `&&=` / `||=` / `??=`, `{ ...x }`, `(…)` in an element: neither pattern nor call
+//   element  an element of a pattern: a simple target or a pattern, with a default or not
+//   rest     `[...x]`: the same, without a default
+const target = inh('target');
+const COMPOUND = ['+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^='], LOGICAL = ['&&=', '||=', '??='];
+const cases = (keys: string[], value: Term): Record<string, Term> => Object.fromEntries(keys.map((k) => [k, value]));
+const inPattern = iff(is(target, 'assign', 'element', 'rest'), c('element'), c(''));
+give('Expr', 'binaryOp', ['left'], { target: match(text('op'), { '=': iff(is(target, 'element'), c('element'), c('assign')), ...cases(COMPOUND, c('update')), ...cases(LOGICAL, c('simple')) }, c('')) });
+for (const arm of ['prefixOp', 'postfixOp']) give('Expr', arm, ['operand'], { target: match(text('op'), { '++': c('update'), '--': c('update') }, c('')) });
+for (const [rule, arm] of [['ForHead', 'in_'], ['ForHead', 'of'], ['ForAwaitHead', 'of']]) give(rule!, arm!, ['left'], { target: c('assign') });
+give('Expr', 'paren', ['first'], { target: iff(present('rest'), c(''), match(target, { '': c(''), assign: c('update'), update: c('update') }, c('simple'))) });   // `(a, b) = c`: the whole is wrong, not its first part
+give('Expr', 'array', ['expr'], { target: inPattern });
+give('Expr', 'array', ['spreadElement'], { target: iff(is(target, 'assign', 'element', 'rest'), c('rest'), c('')) });
+give('SpreadElement', 'spread', ['argument'], { target });
+give('Expr', 'object', ['property'], { target: inPattern });
+give('Prop', 'init', ['value'], { target });
+give('Prop', 'spread', ['argument'], { target: iff(is(target, ''), c(''), c('simple')) });
 // Which bindings must have an initializer: a `const` declaration's and a `using` declaration's, but
 // not in a `for … in` / `for … of` head.
 const constKind = is(text('kind'), 'const');
@@ -146,8 +171,8 @@ give('ForHead', 'declaration', ['binding', 'bindingRest'], { initRequired: branc
   varInitializer: F,
 }) });
 
-const inherited = (attr: Attr, copy: boolean) => ({
-  type: 'bool' as const, default: false, copy,
+const inherited = (attr: Attr, copy: boolean, type: 'bool' | 'string' = 'bool') => ({
+  type, default: type === 'bool' ? false : '', copy,
   rules: Object.fromEntries(Object.entries(eqs).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms).map(([arm, kids]) => [arm,
     Object.fromEntries(Object.entries(kids).filter(([, vs]) => vs[attr] !== undefined).map(([k, vs]) => [k, vs[attr]!]))]).filter(([, kids]) => Object.keys(kids).length))]).filter(([, arms]) => Object.keys(arms).length)),
 });
@@ -216,6 +241,12 @@ const boundLet = {
     BindingProperty: { identPair: syn('boundLet', 'value'), shorthand: isLet('name'), pair: syn('boundLet', 'value'), rest: branch('argument', { ident: isLet('ident') }) },
     ArrayBindingElement: { bindingElement: syn('boundLet', 'bindingElement'), rest: branch('argument', { ident: isLet('ident'), bindingPattern: syn('boundLet', 'bindingPattern') }) },
   },
+};
+/** A `__proto__: value` of an object literal (not computed, no shorthand). */
+const setsProto = { type: 'bool' as const, default: false, rules: { Prop: { init: syn('protoName', 'key') } } };
+const protoName = {
+  type: 'bool' as const, default: false,
+  rules: { MemberName: { ident: is(cook('identifierName', 'ident'), '__proto__'), string: is(cook('stringValue', 'string'), '__proto__') } },
 };
 /** What `delete` of an expression would delete, when that can be an error: a `name` or a `private` member,
  * parentheses around it or not. */
@@ -331,6 +362,37 @@ bindAt('Decl', 'importDeclaration', (is) => branch('form', { clause: F, source: 
   check('Expr', 'prefixOp', SM, 'a private member cannot be deleted', and(isDelete, is(syn('deleted', 'operand'), 'private')), 'operand');
 }
 
+// assignment-target
+{
+  const AT = 'assignment-target', INVALID = 'this cannot be assigned to';
+  const written = match(target, { '': F }, T);
+  const never = ['true_', 'false_', 'null_', 'this_', 'number', 'string', 'template', 'regex', 'led_question', 'led_instanceof', 'led_in', 'led_template', 'led_optChain', 'newDotTarget', 'construct', 'newNamedClass', 'newAnonymousClass',
+    'asyncArrow', 'arrow', 'asyncArrowIdentifier', 'arrowIdentifier', 'yield_', 'import_', 'privateField', 'hexNumber', 'octalNumber', 'binaryNumber', 'bigInt', 'legacyNumber', ...Object.keys(FN_ARMS), 'namedClass', 'anonymousClass', 'prefixOp', 'postfixOp'];
+  for (const arm of never) check('Expr', arm, AT, INVALID, written);
+  check('Expr', 'super_', AT, INVALID, and(written, is(armOf('alt'), 'paren')));
+  check('Expr', 'paren', AT, INVALID, and(written, present('rest')));
+  check('Expr', 'binaryOp', AT, INVALID, and(written, not(and(is(target, 'element'), is(text('op'), '=')))));
+  // A member after `?.` is a link of the chain. A call: only sloppy code, and only where the host reports it at run time.
+  for (const arm of ['led_dot', 'led_bracket']) check('Expr', arm, AT, 'an optional chain cannot be assigned to', and(written, syn('optionalChain', 'left')));
+  check('Expr', 'led_paren', AT, 'a call cannot be assigned to', and(written, or(inh('strict'), not(is(target, 'assign', 'update')), syn('optionalChain', 'left'))));
+  const PAT = 'a pattern cannot be here: it is the whole left side of `=` or of a `for` head, or an element of a pattern, without parentheses';
+  for (const arm of ['array', 'object']) check('Expr', arm, AT, PAT, is(target, 'update', 'simple'));
+  // The rest is the last element, with nothing after it, a comma included.
+  const isPattern = is(target, 'assign', 'element', 'rest'), LAST = 'a rest element is the last one of a pattern, with no comma after it';
+  const rest = (name: string) => is(orElse(armOf(name), c('')), 'spreadElement');
+  check('Expr', 'array', AT, LAST, and(isPattern, is(fold('comma', iff(rest('element'), c('rest'), c('ok')), 'p', match(v('p'), { ok: iff(rest('elementRest'), c('rest'), c('ok')) }, c('bad'))), 'bad')));
+  check('Expr', 'object', AT, LAST, and(isPattern, is(fold('property', c('ok'), 'p', match(v('p'), { ok: iff(is(armOf('property'), 'spread'), c('rest'), c('ok')) }, c('bad'))), 'bad')));
+  for (const arm of [...Object.keys(PROP_ARMS), 'computedList']) check('Prop', arm, AT, 'a pattern has no methods', written);
+  const strictName = (leaf: string) => and(written, inh('strict'), is(cook('identifierName', leaf), 'eval', 'arguments'));
+  check('Expr', 'ident', SM, '`eval` and `arguments` cannot be assigned to in strict mode code', strictName('ident'), 'ident');
+  check('Prop', 'shorthand', SM, '`eval` and `arguments` cannot be assigned to in strict mode code', strictName('name'), 'name');
+  // object-literal
+  check('Prop', 'shorthand', 'object-literal', '`{ a = 1 }` is a pattern, not an object', and(not(written), is(armOf('initializer'), 'assign')));
+  const protos = fold('property', c('none'), 'p', iff(syn('setsProto', 'property'), match(v('p'), { none: c('one') }, c('two')), v('p')));
+  check('Expr', 'object', 'object-literal', 'an object literal sets `__proto__` at most once', and(not(written), is(protos, 'two')));
+  check('NewTarget', 'object', 'object-literal', 'an object literal sets `__proto__` at most once', is(protos, 'two'));
+}
+
 // use-strict-with-non-simple-parameters
 const USM = 'a function with a "use strict" directive has a simple parameter list';
 const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'parameter')));
@@ -417,7 +479,7 @@ for (const [rule, arm] of [['CaseClause', 'case_'], ['DefaultClause', 'default_'
 
 export default defineChecks(grammar, {
   name: 'javascript',
-  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, deleted, optionalChain },
+  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, setsProto, protoName, deleted, optionalChain },
   inherited: {
     newTarget: inherited('newTarget', true),
     superProperty: inherited('superProperty', true),
@@ -430,6 +492,7 @@ export default defineChecks(grammar, {
     paramYield: inherited('paramYield', true),
     paramAwait: inherited('paramAwait', true),
     strict: inherited('strict', true),
+    target: inherited('target', false, 'string'),
     goal: { type: 'string', default: 'script', values: ['script', 'module', 'commonjs'], copy: true, rules: {} },
   },
   checks,

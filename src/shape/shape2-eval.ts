@@ -1129,6 +1129,14 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     }
     return out;
   }
+  /** Children of one name in one scope get one record: an equation reads the scope, never which of them it
+   * feeds (a thread does). Without it a class of n members reads its n members n times. */
+  const alike = new WeakMap<Holder, Map<string, Inh>>();
+  const handedTo = (at: Holder): Map<string, Inh> => {
+    let m = alike.get(at);
+    if (!m) alike.set(at, m = new Map());
+    return m;
+  };
   /** The attributes an arm has equations for, with them and the thread among them. */
   type ArmEqs = [string, InhAttr, Record<string, InhEq>, [string, InhEq] | undefined][];
   const armEqsMemo = new Map<ArmInfo, ArmEqs>();
@@ -1217,7 +1225,12 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     } else {
       const name = namesOfKids(p).get(n);
       if (name === undefined) throw new Error(`shape2: the node at ${n.offset}..${n.end} is not a named child of its ${p.rule} parent`);
-      out = inhFor(scopeOf(p, inhOf(p)), name.name, n, name.at);
+      const byName = handedTo(name.at), known = byName.get(name.name);
+      if (known) out = known;
+      else {
+        out = inhFor(scopeOf(p, inhOf(p)), name.name, n, name.at);
+        if (!armEqs(matched(p).info).some(([, , , th]) => th)) byName.set(name.name, out);
+      }
     }
     inhMemo.set(n, out);
     return out;
