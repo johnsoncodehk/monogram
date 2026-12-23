@@ -3047,12 +3047,27 @@ function rejectOf(): Diag {
 let _rwork = [0, 0, 0, 0];
 /** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
-${SITES && ir.slash ? `// siteBegin for the strict run of a text a total lex found errors in, over the strict lex's tokens (sts): it adopts the
-// document's rows before the first token the total lex (ts) has otherwise, none after the edit, and its table is dropped.
-function siteStrict(st: SiteDoc, prefix: number, sufStart: number, tokDelta: number, byteDelta: number, ts: Tok[], sts: Tok[]): void {
-  siteBegin(st, true, prefix, sufStart, tokDelta, byteDelta, ts.length, _src.length);
-  let k = 0; while (k < prefix && k < sts.length && tok_eq(ts[k]!, sts[k]!)) k++;
-  _rPrefix = k; _rSuf = 1 << 30;
+${ir.slash ? `// Whether parse() accepts the text a document's total lex found an error in: with slash forms it may (strictOf). Its root, or null.
+// k: the first token with an error; the tokens before it are the strict lex's too. The strict lexer goes on from there only as far as the
+// parse examines (relexStrict), and the parse adopts the document's rows before k (adopt: siteBegin's arguments; none after the edit; its table is
+// dropped). A parse that demands a slash form is made again over the whole text. The strict error is the caller's to ask for (strictOf).
+function strictAccepts<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): { root: H } | null {
+  _src = src;
+  const begin = (): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ts.length, src.length); if (k < _rPrefix) _rPrefix = k; _rSuf = 1 << 30;` : ''} };
+  const end = (): void => {${SITES ? ' if (_rec) { st.spare = _tb; siteDone(); }' : ''} };
+  for (let n = 64; ; n *= 4) {
+    const [w, at, all, se] = relexStrict(src, meta, k, n);
+    toks = ts.slice(0, at); for (const t of w) toks.push(t);
+    toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; begin();
+    const r = runW(builder), far = lookEnd(); end();
+    if (_mt !== null) break;
+    if (!all && far >= toks.length) continue;
+    if (r !== null && se === null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
+    return null;
+  }
+  const [sts, se] = lexAll(src); begin();
+  const s = strictRun(src, sts, se, builder); end();
+  return 'message' in s ? null : s;
 }
 ` : ''}// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
@@ -3206,13 +3221,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
     soft = flags.length > 0 || lexd.length > 0;${ir.slash ? `
     // parse()'s verdict first (strictOf): a soft text it accepts (with slash forms only) keeps its tree, no strict error
     if (soft) {
-      _src = text;
-      const [sts, se] = lexAll(text);${SITES ? `
-      if (st.tb !== null && oldText !== null) siteStrict(st, prefix, ts.length - suffix, ts.length - oldN, text.length - oldText.length, ts, sts);` : ''}
-      const s = strictRun(text, sts, se, cstBuilder);${SITES ? `
-      if (_rec) { st.spare = _tb; siteDone(); }` : ''}
-      if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
-      strictOfSoft = { d: s };
+      const s = strictAccepts(text, meta, ts, flags.length > 0 ? flags[0]! : ts.length, cstBuilder${SITES ? ', st, st.tb !== null && oldText !== null ? [prefix, ts.length - suffix, ts.length - oldN, text.length - oldText.length] : null' : ''});
+      if (s !== null) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
     }` : ''}
     ${SITES ? `${REC_ROWS ? '' : `if (soft) { st.tb = null; st.th = []; }
     else `}if (st.tb !== null && oldText !== null) {

@@ -94,6 +94,8 @@ export interface RelexMode {
   // a document's first bracket check does not make it by a loop over every token (2.6% of opening a 22,000-token text);
   // a window's step passes the lexer none (its tokens are not the stream's).
   slash?: boolean;
+  // A parse may demand a slash form (ir.slash): a total document asks for its strict tokens (relexStrict).
+  demands?: boolean;
   // A total lex's relex (the recovery module's total document, relexTotalMode): every step lexes
   // totally (an unterminated token is a token; an unknown character a token of no kind); only, in
   // indent mode, an error of INDENT_ERRORS (hardLexKinds) stops it. The functions are the strict ones'
@@ -114,6 +116,7 @@ export function relexMode(ir: ParserIR, recovery = false): RelexMode {
     newline,
     regex,
     ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
+    ...(window && ir.slash ? { demands: true } : {}),
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
@@ -1427,6 +1430,34 @@ export function emitRelexFamily(ir: ParserIR, lowering: Lowering, recovery = fal
   return printFns(lowering, fns, sets, [LEX_ERR]);
 }
 
+// The strict tokens of a text a total lex found an error in, as far as its strict parse may need them. Up to the first flagged token
+// (k) the total lex's tokens are the strict one's, and so is the lexer's state after one of depth 0: the strict lexer goes on from the last
+// such token before k. A caller whose parse examined the last token given asks again with a larger n.
+export const RELEX_STRICT_FN = 'relexStrict';
+function relexStrictFn(m: RelexMode): Fn {
+  return {
+    name: RELEX_STRICT_FN,
+    doc: 'The strict tokens of oldText after the last of its total tokens before k (the first flagged one) the lexer can be restarted after: n of them, or\nfewer where the text ends or a lexer error stops it. Returns (them, how many total tokens come before them, whether they are all, the error).',
+    params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'k', ty: 'int' }, { name: 'n', ty: 'int' }],
+    ret: ['toks', 'int', 'bool', ERR],
+    body: [
+      let_('rb', 'int', sub('k', I(1))),
+      while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
+      let_('scanOff', 'int', I(0)),
+      ...stateLets(m),
+      if_(ge('rb', I(0)), [let_('anchor', 'meta', at('oldToks', 'rb')), ...restoreFromAnchor(m)]),
+      let_('scratch', 'toks', newList('toks')),
+      let_('err', ERR, NO_ERR),
+      while_(lt('scanOff', len('oldText')), [
+        let_('before', 'int', len('scratch')),
+        if_(ge('before', 'n'), [ret('scratch', add('rb', I(1)), F, 'err')]),
+        lexStep(m, 'oldText', 'scanOff', 'scratch'),
+        if_(or(failed('err'), eq(len('scratch'), 'before')), [BREAK]),
+      ]),
+      ret('scratch', add('rb', I(1)), T, 'err'),
+    ],
+  };
+}
 // The total relex's own functions: the ones whose lexing differs. The helpers they call (edit
 // ranges, the anchor rule's reads, paren stacks) are the strict family's.
 // Its anchor rule reads the total lexer's plan (lexLookPlan(ir, true)): the functions that ask it are printed again
@@ -1446,7 +1477,7 @@ export function relexTotalFns(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
     lookFns.push(isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
-  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t)], sets: u.sets };
+  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(m.demands ? [relexStrictFn(m)] : [])], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
 const lexFlagExterns = (): Fn[] => [
