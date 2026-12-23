@@ -89,6 +89,7 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
   text: 'JSXText', closeTag: 'JSXClose', selfClose: 'JSXSelfClose',
   hole: { open: '{', close: '}' },
   tagTokens: ['JSXString'],
+  tagSpread: '...',
   tagName: 'JSXTagName',   // an end tag spells its start tag's name (`<a.b></a . b>`)
   name: 'jsx',
   highlight: JSX_HIGHLIGHT,

@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementBalances, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
@@ -941,6 +941,12 @@ export function templateLiterals(ir: Pick<ParserIR, 'tpl'>, lits: readonly strin
 // 2 close tag) and its open-element count above (step 16); 3 is free (raw text). An element
 // entered from code pushes 6 (an element frame in an open tag).
 export const EL_FRAME_FN = 'lexElFrame';
+// The frame step of a total lex that balances tags (ElementPlan.names), and what it reads by: an element's name in the
+// text, a later end tag of an element, the tag after what may be type arguments.
+export const EL_FIX_FN = 'lexElFix', EL_MADE_FN = 'lexElMade';
+const EL_NAME_FN = 'lexElName', EL_LATER_FN = 'lexElLater', EL_TARGS_FN = 'lexElTypeArgs', EL_REST_FN = 'lexElRest';
+// How far a later end tag is looked for: a bound, so that n tags out of place cost n of it.
+const EL_LATER = 4096;
 export const EL_OPENS_FN = 'lexElOpens';
 export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw';
@@ -980,7 +986,176 @@ const rawRet = (close: string, kid: Ex): Stmt[] => [
   retN('q', kid, 'look'),
 ];
 
-function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
+// THE TAGS OF A BROKEN TEXT (a total lex; docs/REGIONS.md "Tags in a broken text"). The frame counts its elements; a tag
+// left unfinished or out of place would leave the count wrong to the end of the file, and code would be read as text. So a
+// total lex knows the start tag of each open element (`opens`: the token index of its tagOpen, innermost last) and makes
+// the tags of a frame balance, with zero-width tokens where one is missing (as the template's tail at the end of input):
+//   an end tag that names an element further out: a closeTag for each element inside it, first;
+//   an end tag that names none: ONE token of no kind over it where the innermost element's own end tag follows
+//     (lexElLater), else it is the innermost one's, its name wrong;
+//   the hole's closer in the children: a closeTag for each element, unless the innermost one's end tag follows;
+//   a tag that starts where an open tag cannot hold one: the open tag's end first (its tagClose where the element's end
+//     tag follows, else a selfClose); before a name: the first tagOpen is a token of no kind;
+//   what an end tag cannot hold: its tagClose first;
+//   the end of input: the end of every tag and element.
+// The parser reads these tokens as any other; a zero-width closeTag stands without a name, which it supplies.
+// On a text the strict parse accepts none of them is made: its end tags name the innermost element.
+function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof buildLexIdPlan>): Fn[] {
+  const N = e.names!, fns: Fn[] = [];
+  const close = e.tagOpen + e.closeMarker, L = litLen(e.tagOpen), LC = litLen(close);
+  const one = (lit: string): number => { if (lit.length !== 1) throw new Error(`lex-family: a total lex balances tags whose delimiters are one unit (${lit})`); return lit.charCodeAt(0); };
+  const at = (i: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const kid = (n: string) => I(kidOf(ids, n)), lid = (l: string) => I(lidOf(ids, l));
+  const open = (k: Ex): Expr => ({ k: 'at', list: x('opens'), i: sub(len('opens'), k) });
+  const sTok: Fn['params'] = [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }];
+  const isJoin = (i: Ex): Expr => any(N.joins.map((l) => eq(at(i, 'lid'), lid(l)))), isWord = (i: Ex): Expr => any(N.tokens.map((t) => eq(at(i, 'kid'), kid(t))));
+  const joinAt = (p: Ex): Expr => any(N.joins.map((l) => hasAt(p, l)));
+  // the units of a name's tokens (any beyond ASCII), and its joining literals' with them
+  const units = [...new Set(N.tokens.flatMap((n) => intersect(info((ir.tokens.find((k) => k.name === n) as LexTok & { pattern: TokenPattern }).pattern).chars, [[0, 127]]).map(([a, z]) => `${a} ${z}`)))].map((r): CodeRange => { const [a, z] = r.split(' ').map(Number); return [a!, z!]; });
+  const within = (p: Ex, rs: CodeRange[]): Expr => and(lt(p, len('s')), or(ge(code(p), I(128)), inRanges(code(p), rs)));
+  const wordAt = (p: Ex): Expr => within(p, units), nameAt = (p: Ex): Expr => within(p, [...units, ...N.joins.map((l): CodeRange => [one(l), one(l)])]);
+  const triv = (names: [string, string], p: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(p), x(look)] } });
+  fns.push({ name: EL_NAME_FN, doc: 'Whether the text at p0 (after an end tag\'s closeTag) is the name of the element whose tagOpen is token o: where it\nends, or -1; and the look end.',
+    params: [...sTok, { name: 'o', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int'], body: [
+      let_('look', 'look0'), let_('p', 'p0'), let_('i', add('o', I(1))), let_('w', I(0)), let_('more', I(1)),
+      while_(and(lt('i', len('toks')), ne('more', I(0))), [
+        let_('word', I(0)), if_(isWord('i'), [set('word', I(1))]),
+        if_(or(and(eq('word', I(1)), eq('w', I(1))), and(eq('word', I(0)), not(isJoin('i')))), [set('more', I(0))], [
+          triv(['q', 'l1'], 'p', 'look'), set('look', 'l1'),
+          let_('e', add('q', sub(at('i', 'end'), at('i', 'off')))),
+          if_(gt(add('e', I(1)), 'look'), [set('look', add('e', I(1)))]),
+          if_(gt('e', len('s')), [retN(I(-1), 'look')]),
+          if_(ne({ k: 'substr', s: x('s'), a: x('q'), b: x('e') }, { k: 'substr', s: x('s'), a: at('i', 'off'), b: at('i', 'end') }), [retN(I(-1), 'look')]),
+          if_(and(eq('word', I(1)), wordAt('e')), [retN(I(-1), 'look')]),
+          set('p', 'e'), set('w', 'word'), set('i', add('i', I(1))),
+        ]),
+      ]),
+      triv(['q', 'l1'], 'p', 'look'),
+      // (no name: a tag without one, whose tagClose follows)
+      if_(eq('i', add('o', I(1))), [if_(and(lt('i', len('toks')), and(eq(at('i', 'lid'), lid(e.tagClose)), hasAt('q', e.tagClose))), [retN('p', 'l1')]), retN(I(-1), 'l1')]),
+      if_(joinAt('q'), [retN(I(-1), 'l1')]),
+      retN('p', 'l1'),
+    ] });
+  const name = (names: [string, string], o: Ex, p: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_NAME_FN, args: [x('s'), x('toks'), x(o), x(p), x('look')] } });
+  fns.push({ name: EL_LATER_FN, doc: `Whether an end tag at p0 or after it, in the same children (no hole opened or closed between) and within ${EL_LATER} units, names\nthe element whose tagOpen is token o; and the look end.`,
+    params: [...sTok, { name: 'o', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['bool', 'int'], body: [
+      let_('look', 'look0'), let_('p', 'p0'), let_('d', I(0)), let_('end', add('p0', I(EL_LATER))),
+      if_(gt('end', len('s')), [set('end', len('s'))]),
+      if_(gt(add('end', I(1)), 'look'), [set('look', add('end', I(1)))]),
+      while_(lt('p', 'end'), [
+        let_('c', code('p')),
+        if_(eq('c', I(one(e.holeOpen))), [set('d', add('d', I(1)))]),
+        if_(eq('c', I(one(e.holeClose))), [if_(eq('d', I(0)), [retN(F, 'look')]), set('d', sub('d', I(1)))]),
+        if_(and(and(eq('c', I(one(e.tagOpen))), eq('d', I(0))), hasAt('p', close)), [name(['r', 'l1'], 'o', add('p', LC)), set('look', 'l1'), if_(ge('r', I(0)), [retN(T, 'look')])]),
+        set('p', add('p', I(1))),
+      ]),
+      retN(F, 'look'),
+    ] });
+  const later = (names: [string, string], p: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_LATER_FN, args: [x('s'), x('toks'), open(I(1)), x(p), x('look')] } });
+  const targs = e.head !== null;
+  if (targs) {
+    const see = if_(gt(add('p', I(1)), 'look'), [set('look', add('p', I(1)))]), blank = (i: Ex): Expr => and(lt(i, len('s')), le(code(i), I(32)));
+    fns.push({ name: EL_REST_FN, doc: 'Whether an accepted tag can go on at p0, after its type arguments: names and blanks, then `=`, a tag\'s end, a hole\nthat spreads, a comment. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['bool', 'int'], body: [
+      let_('p', 'p0'), let_('look', 'look0'),
+      while_(or(nameAt('p'), blank('p')), [set('p', add('p', I(1)))]),
+      let_('ok', or(hasAt('p', '='), or(hasAt('p', e.tagClose), or(hasAt('p', '/'), hasAt('p', '\\'))))),
+      if_(hasAt('p', e.holeOpen), [
+        set('p', add('p', I(1))), while_(blank('p'), [set('p', add('p', I(1)))]),
+        set('ok', N.spread === null ? T : or(hasAt('p', '/'), hasAt('p', N.spread))),
+      ]),
+      if_(gt(add('p', I(4)), 'look'), [set('look', add('p', I(4)))]),
+      retN('ok', 'look'),
+    ] });
+    fns.push({ name: EL_TARGS_FN, doc: 'Whether the tagOpen at p0 in an open tag can begin type arguments: its brackets close and the tag goes on after them.\nWhat it cannot tell is one that can. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['bool', 'int'], body: [
+      let_('p', 'p0'), let_('d', I(0)), let_('look', 'look0'), let_('quote', I(0)),
+      while_(lt('p', len('s')), [
+        let_('c', code('p')), set('p', add('p', I(1))), see,
+        // (a template, a comment, a text longer than the bound: not told)
+        if_(gt('p', add('p0', I(EL_LATER))), [retN(T, 'look')]),
+        if_(ne('quote', I(0)), [if_(eq('c', 'quote'), [set('quote', I(0))])], [
+          if_(or(eq('c', I(34)), eq('c', I(39))), [set('quote', 'c')]),
+          if_(eq('c', I(96)), [retN(T, 'look')]),
+          if_(eq('c', I(47)), [retN(or(hasAt('p', '/'), hasAt('p', '*')), 'look')]),
+          if_(any([one(e.tagOpen), 40, 91, 123].map((u) => eq('c', I(u)))), [set('d', add('d', I(1)))]),
+          // (an arrow's `>` closes nothing)
+          let_('ends', and(eq('c', I(one(e.tagClose))), ne(code(sub('p', I(2))), I(61)))),
+          if_(or('ends', any([41, 93, 125].map((u) => eq('c', I(u))))), [set('d', sub('d', I(1))), if_(le('d', I(0)), [
+            if_(not('ends'), [retN(F, 'look')]),
+            { k: 'letCall', names: ['ok', 'l1'], call: { k: 'call', fn: EL_REST_FN, args: [x('s'), x('p'), x('look')] } }, retN('ok', 'l1'),
+          ])]),
+        ]),
+      ]),
+      retN(F, 'look'),
+    ] });
+  }
+  // What a total lex makes before (or over) the text at p: nothing (0); the end of the innermost element (1), of an open
+  // tag as a selfClose (2), of an end tag (3) or an open tag as its tagClose (4), each zero-width; a token of no kind to
+  // `end` (5); a tagOpen, in the tag that has nothing yet (6).
+  const eq1 = elementReadsEq(e), last = sub(len('toks'), I(1));
+  const act = (n: number, end: Ex = 'p'): Stmt => retN(I(n), end, 'look');
+  const inText: Stmt[] = [
+    if_(hasAt('p', close), [
+      let_('k', I(1)),
+      while_(le('k', 'c'), [
+        name(['r', 'l1'], open('k'), add('p', LC)), set('look', 'l1'),
+        if_(ge('r', I(0)), [if_(eq('k', I(1)), [act(0)]), act(1)]),
+        set('k', add('k', I(1))),
+      ]),
+      later(['own', 'l3'], add('p', LC)), set('look', 'l3'),
+      if_('own', [
+        let_('q', add('p', LC)), while_(nameAt('q'), [set('q', add('q', I(1)))]),
+        if_(hasAt('q', e.tagClose), [set('q', add('q', litLen(e.tagClose)))]),
+        act(5, 'q'),
+      ]),
+      act(0),
+    ]),
+    if_(hasAt('p', e.holeClose), [later(['own', 'l3'], add('p', I(1))), set('look', 'l3'), if_(not('own'), [act(1)])]),
+    // (an accepted text has a name, or the tagClose, after a tagOpen, and most often no blank)
+    if_(and(hasAt('p', e.tagOpen), and(lt(add('p', L), len('s')), or(le(code(add('p', L)), I(32)), hasAt(add('p', L), e.tagOpen)))), [
+      triv(['q', 'l1'], add('p', L), 'look'), set('look', 'l1'),
+      if_(hasAt('q', e.tagOpen), [act(5, add('p', L))]),
+    ]),
+  ];
+  const inOpen: Stmt[] = [if_(hasAt('p', e.tagOpen), [
+    let_('over', and(hasAt('p', close), not(any(['*', '/'].map((u) => hasAt(add('p', LC), u)))))),
+    if_(and(not('over'), and(eq('angle', I(0)), eq1 ? not('afterEq') : T)), targs
+      ? [if_(le(code(sub('p', I(1))), I(32)), [{ k: 'letCall', names: ['can', 'l1'], call: { k: 'call', fn: EL_TARGS_FN, args: [x('s'), x('p'), x('look')] } } as Stmt, set('look', 'l1'), set('over', not('can'))])]
+      : [set('over', T)]),
+    if_('over', [
+      if_(and(eq(at(last, 'lid'), lid(e.tagOpen)), not(hasAt('p', close))), [act(6, add('p', L))]),
+      later(['own', 'l3'], 'p'), set('look', 'l3'),
+      if_('own', [act(4)]), act(2),
+    ]),
+  ])];
+  const inClose: Stmt[] = [if_(not(hasAt('p', e.tagClose)), [
+    triv(['q', 'l1'], 'p', 'look'),
+    if_(eq('q', 'p'), [
+      let_('ok', joinAt('p')),
+      if_(or(eq(at(last, 'kid'), kid(e.closeTag)), isJoin(last)), [set('ok', wordAt('p'))]),
+      if_(not('ok'), [act(3)]),
+    ]),
+  ])];
+  fns.push({ name: EL_FIX_FN, doc: 'What a total lex makes at p, in the frame fr, so that its tags balance: 0 nothing; 1 the innermost element\'s end, 2 the\nopen tag\'s as a selfClose, 3 an end tag\'s tagClose, 4 an open tag\'s, each zero-width; 5 a token of no kind; 6 a tagOpen.\nWhere the token ends, and the look end.',
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(eq1 ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, { name: 'toks', ty: 'toks' }, { name: 'opens', ty: 'depths' }],
+    ret: ['int', 'int', 'int'], body: [
+      let_('look', 'look0'), let_('c', shr('fr', I(4))), let_('sb', sub(shr('fr', I(2)), shl('c', I(2)))),
+      if_(eq('sb', I(0)), inText, [if_(eq('sb', I(1)), inOpen, inClose)]),
+      act(0),
+    ] });
+  fns.push({ name: EL_MADE_FN, doc: 'The token of lexElFix\'s answer (0 at the end of input: what ends the innermost tag or element of the frame fr): (kid, lid, the frame after it).', params: [{ name: 'act0', ty: 'int' }, { name: 'fr', ty: 'int' }], ret: ['int', 'int', 'int'], body: [
+    let_('act', 'act0'), let_('c', shr('fr', I(4))),
+    if_(eq('act', I(0)), [set('act', add(sub(shr('fr', I(2)), shl('c', I(2))), I(1)))]),
+    if_(eq('act', I(5)), [retN(I(0), I(0), 'fr')]),
+    if_(eq('act', I(6)), [retN(I(0), lid(e.tagOpen), 'fr')]),
+    let_('k', I(0)), let_('l', lid(e.tagClose)),
+    if_(le('act', I(2)), [set('l', I(0)), set('k', kid(e.selfClose)), if_(eq('act', I(1)), [set('k', kid(e.closeTag))])]),
+    if_(eq('act', I(4)), [set('c', add('c', I(1)))], [if_(ne('act', I(2)), [set('c', sub('c', I(1)))])]),
+    if_(le('c', I(0)), [retN('k', 'l', I(-1))]),
+    retN('k', 'l', add(shl('c', I(4)), I(2))),
+  ] });
+  return fns;
+}
+function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan, total: boolean): Fn[] {
   const ids = buildLexIdPlan(ir);
   const fns: Fn[] = [];
   const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name)!;
@@ -1040,14 +1215,15 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   if (D && !ir.regexCtx) throw new Error('portable: element directives need the regex context');
   const dirBegin = (at: Ex): Expr => and(lt(at, len('s')), any([...new Set(D!.open.map((r) => r.lit.charCodeAt(0)))].map((u) => eq(code(at), I(u)))));
   const callLook = (names: [string, string], fn: string, at: Ex): Stmt => ({ k: 'setCall', names, call: { k: 'call', fn, args: [x('s'), x(at), x('look')] } });
-  const ws = D || e.signature ? b.exact({ type: 'repeat', body: JS_WS, min: 0, greedy: true }) : '';
+  const trivia = !!D || !!e.signature || (total && !!e.names);
+  const ws = trivia ? b.exact({ type: 'repeat', body: JS_WS, min: 0, greedy: true }) : '';
   // The ASCII blanks at v walked in place, the space first and an indentation by two; at the first other unit c: `then`.
   const blanks = intersect(info(JS_WS).first, [[0, 127]]).reverse();
   const blankRun = (v: string, then: Stmt[]): Stmt => while_(lt(v, len('s')), [let_('c', code(v)), if_(not(inRanges('c', blanks)), then), set(v, add(v, I(1))), while_(hasAt(v, '  '), [set(v, add(v, I(2)))])]);
   // The units code's skip tokens begin with.
   const codeSkips = (): number[] => [...new Set(scannedTokens(ir).filter((t) => t.skip).flatMap((t) => scanCopy(t.name, 'code trivia').bytes))];
-  if (D || e.signature) {
-    // Code trivia after a directive literal, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
+  if (trivia) {
+    // Code trivia after a directive literal, in a name of an element, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read recorded, as the scan matcher's).
     const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'code trivia'));
     const begins = codeSkips();
@@ -1353,6 +1529,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     body.push(retN(I(EL_OPEN), 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
+  if (total && e.names) fns.push(...elementTotalFns(ir, e, ids));
   if (e.rawText.length) {
     // An open tag whose name token is s[a, b) ended at p: its raw body (end, kid, look), kid 0 when the
     // name is no raw-text name. The body runs to tagOpen + closeMarker + name, or to the end; finding
@@ -1876,7 +2053,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));
     b.fns.push(...punctNotBeforeFns(ir));
-    if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b));
+    if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b, open));
     // A token that reads before its start (a lookbehind, a line-start anchor), under a windowed
     // relex: after an edit the old tokens past a resync token are adopted unread, and every one
     // of them starts at least one character after that token's start, so a read of ONE character
@@ -2023,7 +2200,7 @@ export const LEX_FLAGS_FN = 'lexFlags';
 export const LEX_DIAG_OF_FN = 'lexDiagOf';
 export const LEX_FLAGGED_FN = 'lexFlagged';
 // `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
-export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
+export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number; missLit: number }): string {
   const { sets, fns } = lexScanFamily(ir, true);
   const ids = buildLexIdPlan(ir);
   const out = 'ld_out';
@@ -2057,6 +2234,10 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_e${j}`, UNSET),
     if_(lt(`ld_e${j}`, I(-1)), [diag(dk.badEscape, 'ld_kid')]),
   ])));
+  // A tag's end that a total lex made (elementTotalFns): `expected '>'` where it stands. (An element's: the parser's, which names it.)
+  const E = elementBalances(ir, true) ? ir.elements! : null;
+  if (E) checks.push(if_(and(eq('ld_a', 'ld_b'), or(eq('ld_kid', I(0)), eq('ld_kid', I(kidOf(ids, E.selfClose))))), [diag(dk.missLit, I(lidOf(ids, E.tagClose)))]));
+  const made = (i: Ex): Stmt[] => (E ? [if_(and(eq(tok(i, 'kid'), I(kidOf(ids, E.closeTag))), eq(tok(i, 'off'), tok(i, 'end'))), [ret(T)])] : []);
   // The gap after the last token: whitespace and skip tokens, and an unterminated one where it ends.
   const skipKinds = triviaKinds(ir);
   const p = 'ld_p', moved = 'ld_moved';
@@ -2075,14 +2256,15 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   const diagOf: Fn = {
     name: LEX_DIAG_OF_FN, doc: 'The lexer diagnostic of the token of kind ld_kid at [ld_a, ld_b) of s, lexed totally: (its diagnostic kind, the kind it names), (-1, 0) when it has none.',
     // (only an unterminated token's check reads its end)
-    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: openTokens(ir).some((t) => !t.skip) ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
+    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: E || openTokens(ir).some((t) => !t.skip) ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
     ret: ['int', 'int'], body: [...checks, { k: 'return', es: [I(-1), I(0)] }],
   };
   const flagged: Fn = {
-    name: LEX_FLAGGED_FN, doc: 'Whether token i of s, lexed totally as toks, is flagged: a character no token begins with, or a token with a diagnostic (lexDiagOf).',
+    name: LEX_FLAGGED_FN, doc: `Whether token i of s, lexed totally as toks, is flagged: a character no token begins with, ${E ? 'an end tag the lexer made, ' : ''}or a token with a diagnostic (lexDiagOf).`,
     params: [{ name: any ? 's' : '_s', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
     body: [
       if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)]),
+      ...made('i'),
       ...(any ? [
         { k: 'letCall', names: ['ld_d', '_'], call: call4(LEX_DIAG_OF_FN, 's', tok('i', 'off'), tok('i', 'end'), tok('i', 'kid')) } as Stmt,
         ret(ge('ld_d', I(0))),

@@ -36,7 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
-import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementBalances, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
@@ -59,6 +59,9 @@ export interface RelexMode {
   elements: boolean;
   // Raw-text elements: the lexer keeps each element frame's tagOpen token index (tagAt).
   raw: boolean;
+  // The module's total lex balances an element's tags: the lexer keeps the open elements' tagOpen indices (opens). An
+  // anchor is outside every element, so they are empty there and no record of a token holds them.
+  opens: boolean;
   // The inert attribute's prefix ('' none): the lexer keeps where it next occurs (inertAt) and reads a tag for the
   // attribute only when it occurs at or after the tag's name; relexInertStart checks that decision at relex time.
   inert: string;
@@ -98,7 +101,7 @@ export interface RelexMode {
   total?: boolean;
 }
 
-export function relexMode(ir: ParserIR): RelexMode {
+export function relexMode(ir: ParserIR, recovery = false): RelexMode {
   const indent = indentRelexPlan(ir);
   const window = ir.indent ? indent !== null : (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg;
   const ids = buildLexIdPlan(ir);
@@ -114,6 +117,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
+    opens: window && elementBalances(ir, recovery),
     inert: window && !!ir.elements && elementInertAt(ir.elements) ? ir.elements.root!.inert!.prefix : '',
     root: window && !!ir.elements?.root,
     indent,
@@ -201,6 +205,7 @@ export function lexState(m: RelexMode): StateField[] {
       { name: 'laEnd', ty: 'int', init: I(0) },
     );
     if (m.raw) f.push({ name: 'tagAt', ty: 'depths', init: newList('depths') });
+    if (m.opens) f.push({ name: 'opens', ty: 'depths', init: newList('depths') });
     // where the inert prefix next occurs: -1 not searched (a relex searches again from where it starts)
     if (m.inert) f.push({ name: 'inertAt', ty: 'int', init: I(-1) });
   }
@@ -223,8 +228,11 @@ const softErr = (m: RelexMode): Stmt[] => (m.total
 // token would record. `each` runs per token, `t` its tok local.
 function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
   if (!m.total) return [let_('t', 'tok', last(list)), ...each];
-  const zeroTail = (t: Ex): Expr => and(eq(ti(t, 'off'), ti(t, 'end')), eq(ti(t, 'kid'), I(m.kidTpl[1]!)));
-  if (!m.kidTpl.length) return [for_('k', 'before', len(list), [let_('t', 'tok', at(list, 'k')), ...each])];
+  // (with balanced tags every tag and element open there is ended by such a token too, each inside its frame: a frame
+  // open after a token is a zero-width token after it)
+  const zero = (t: Ex): Expr => eq(ti(t, 'off'), ti(t, 'end'));
+  const zeroTail = (t: Ex): Expr => (m.opens ? zero(t) : and(zero(t), eq(ti(t, 'kid'), I(m.kidTpl[1]!))));
+  if (!m.kidTpl.length && !m.opens) return [for_('k', 'before', len(list), [let_('t', 'tok', at(list, 'k')), ...each])];
   return [
     let_('rem', 'int', I(0)),
     for_('k', 'before', len(list), [if_(zeroTail(at(list, 'k')), [set('rem', add('rem', I(1)))])]),
@@ -236,7 +244,7 @@ function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
   ];
 }
 // The template depth right after the step's token t (a total step counts the tails after t).
-const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
+const depthNow = (m: RelexMode): Expr => (m.total && (m.kidTpl.length || m.opens) ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
 
 // A root region's word (the root frame, templateStack[0]) in the meta: its high 16 bits in pd and its low 16 in fd, both
 // idle in a root region (no regex context, no newline: relexMode refuses one with either). relexRootDepth makes a token a
@@ -322,7 +330,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, opens: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -1414,8 +1422,8 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   return { fns, sets: u.sets };
 }
 
-export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
-  const { fns, sets } = relexFamily(relexMode(ir));
+export function emitRelexFamily(ir: ParserIR, lowering: Lowering, recovery = false): string {
+  const { fns, sets } = relexFamily(relexMode(ir, recovery));
   return printFns(lowering, fns, sets, [LEX_ERR]);
 }
 
@@ -1447,8 +1455,8 @@ const lexFlagExterns = (): Fn[] => [
 ];
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
 export function emitRelexTotal(ir: ParserIR, lowering: Lowering): string {
-  const strict = relexFamily(relexMode(ir));
-  const { fns: own, sets } = relexTotalFns(relexMode(ir));
+  const strict = relexFamily(relexMode(ir, true));
+  const { fns: own, sets } = relexTotalFns(relexMode(ir, true));
   // (the strict family's tables are printed with it; the total one's own here)
   const head = sets.map((c) => lowering.charSet(lowering.ident(c.name), c.ranges, c.cold === true));
   return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');

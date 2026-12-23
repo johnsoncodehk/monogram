@@ -25,7 +25,7 @@ import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, inne
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { typeParameterLists, KIND, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
+import { ruleLexemes, typeParameterLists, KIND, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -1483,6 +1483,10 @@ export type ElementPlan = {
   doubled: boolean;           // two adjacent tagOpens are an operator the parser composes (gtComposites): the second opens no element
   // `tagOpen Name tagClose (`: decided by lexing the group as code; kept when its closer is
   // followed by one of `then`.
+  // What a total lex reads an element's name by, to balance the tags of a broken text (lex-family.ts elementTotalFns): the
+  // tokens and the joining literals of the name rule (ElementRegion.tagName); `spread`: ElementRegion.tagSpread. null: the
+  // region compares no names (or is the root), and its frame counts its elements in a broken text too.
+  names: { tokens: string[]; joins: string[]; spread: string | null } | null;
   signature: { open: string; close: string; then: string[]; begin: TokenPattern; certain: TokenPattern; unclosed: TokenPattern } | null;   // a type-parameter list's signature (ElementRegion.typeParameters), which the lexer guesses at (lex-family.ts EL_GUESS_FN) and the parser demands (Step 'recode')
 };
 
@@ -1500,6 +1504,9 @@ export const EL_ROOT_STEP = 32, EL_ROOT_RAW = 7;
 // Whether the lexers keep each element frame's current tag (its tagOpen token's index): a raw-text
 // test reads the tag's name (and the root's attribute condition its tokens), and the end of a tag of an
 // inert element its name token and the token before its tagClose.
+// Whether the lexers of a module with recovery keep the start tag of each open element (`opens`: its tagOpen token's
+// index, filled by a total lex only: lex-family.ts elementTotalFns).
+export const elementBalances = (ir: ParserIR, recovery: boolean): boolean => recovery && !!ir.elements?.names;
 export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw || !!e.root?.inert;
 // The lexer keeps where the inert attribute's prefix next occurs (lexer state `inertAt`: lex-family.ts's frame function
 // reads a tag only when it occurs at or after the tag's name; relex-family.ts relexInertStart checks that at relex time).
@@ -1623,6 +1630,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
       return { token: tok(t.token, 'textTokens'), after: t.after === undefined ? null : unitClassOf(t.after, `elements.textTokens '${t.token}'.after`) };
     }),
     entry: isRoot ? 'root' : always ? 'always' : 'operand',
+    names: isRoot || region.tagName === undefined ? null : { ...ruleLexemes(grammar, region.tagName), spread: region.tagSpread ?? null },
     head: tp?.head ?? null, doubled: gtComposites(grammar).includes(el.tagOpen + el.tagOpen),
     signature,
   };

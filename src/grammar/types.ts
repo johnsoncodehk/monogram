@@ -312,6 +312,9 @@ export interface ElementRegion {
   // start tag's name, token by token (blanks and comments between them do not count). Refused where no arm, or more
   // than one, has that shape. ABSENT there → the names of an element's tags are not compared.
   tagName?: string;
+  // What a hole in a tag begins with, where it can only spread (`<a {...b}>`). A total lex (broken text) tells by it an
+  // unfinished tag with children after it from one with type arguments. ABSENT → a hole in a tag holds anything.
+  tagSpread?: string;
   // The names of elements are compared in any case (toLowerCase): an end tag closes the start tag of its name (HTML
   // `<div></DIV>`), and `markup.optionalEndTags` finds a name in its lists. A root region's fact. ABSENT → exactly
   // (XML, JSX). `voidTags` and `rawText` declare theirs apart: Vue closes

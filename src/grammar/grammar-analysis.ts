@@ -432,6 +432,12 @@ function ruleNamedContainer(grammar: Grammar, el: ElementRegion, name: string): 
   if (found.length !== 1) no(`${found.length === 0 ? 'no arm is' : `${found.length} arms are`} \`${el.tagOpen} ${name} … ${el.tagClose} content* ${el.closeTag} ${name} ${el.tagClose}\`: exactly one compares its names`);
   return found[0]!;
 }
+/** The tokens and the literals the rule `name` is made of, its own rules' included. */
+export function ruleLexemes(grammar: Pick<Grammar, 'rules'>, name: string): { tokens: string[]; joins: string[] } {
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body])), seen = new Set([name]), joins = new Set<string>();
+  for (const n of seen) { const body = rules.get(n); if (body) { for (const l of collectLiterals(body)) joins.add(l); for (const r of refNames(body)) seen.add(r); } }
+  return { tokens: [...seen].filter((n) => !rules.has(n)), joins: [...joins] };
+}
 /** The rules and tokens an expression names. */
 const refNames = (e: unknown): string[] => (e === null || typeof e !== 'object' ? []
   : [...((e as RuleExpr).type === 'ref' ? [(e as { name: string }).name] : []), ...Object.values(e).flatMap(refNames)]);
