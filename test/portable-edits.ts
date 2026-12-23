@@ -889,6 +889,14 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x ; (a : b c)! ; y', batches: [[[0, 0, 'z ']]], reused: 5 },
     { init: 'x ; [t a : (b : c d)! e]! ; y', batches: [[[0, 0, 'z ']], [[26, 27, '']], [[22, 23, '']]], longSession: true, reused: 7 },
   ],
+  // An entry rule that a rule calls (fixtures/nestedprogram.ts). Its rows were taken as the entry's: the statement after the edit
+  // inside a block, and with it all that follows, over the `}`, so the document refused a text a fresh parse accepts.
+  nestedprogram: [
+    { init: '{a; b;} c;', batches: [[[2, 2, 'x']], [[2, 3, '']]] },
+    { init: '{a; (b;) c;} (d;) e;', batches: [[[2, 2, 'x']], [[14, 14, '{']], [[21, 21, '}']]], longSession: true },
+    // a `{` typed before statements, and its `}`: refused, then all of them inside the block
+    { init: 'a; (b;) c;', batches: [[[0, 0, '{']], [[11, 11, '}']]], longSession: true },
+  ],
   // Reuse sites (parser-ir.ts SitePlan; Node and Element): the nodes an edit reuses, and edits that must not reuse one.
   html: [
     // (as calc's first)

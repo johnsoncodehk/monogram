@@ -1084,7 +1084,7 @@ compaction renumbers the same way.
 - The edit fuzzer (`test/fuzz-edits.ts`, docs/TESTING.md) drives the TypeScript target's documents
   nightly, and since `land/ci-edit-counts` the nightly also replays its sessions through the Go and
   Rust TOTAL documents, each state against that target's own `parseTotal`, on a weekday's subset of the
-  23 grammars (`.github/workflows/fuzz-edits.yml` lists them; every grammar once a week; measured: the
+  24 grammars (`.github/workflows/fuzz-edits.yml` lists them; every grammar once a week; measured: the
   Tuesday subset, typescript adjjs tagtokdialect, 9 min with builds). Their STRICT document is still not
   driven: the runners' `batch-edit-session` reports only the last edit's state, so a per-edit check needs
   a runner mode that prints a state per batch, in the three printers' `emitRunner`. Trigger: the first

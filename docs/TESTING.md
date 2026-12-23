@@ -277,7 +277,7 @@ A generator of its own, `deep`, keeps to texts at the nesting limit: brackets, e
 below, edited at the innermost place. A parse that passes the limit in an attempt it then drops is refused after it has read, and
 reused, the whole text; no other generator nests that far.
 
-- `node test/fuzz-edits.ts --grammars=vuetpl --seed=3 --edits=20000` (defaults: the 23 grammars of
+- `node test/fuzz-edits.ts --grammars=vuetpl --seed=3 --edits=20000` (defaults: the 24 grammars of
   the edit gates, all three generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
 - `node test/fuzz-edits.ts --replay='<the REPRO JSON>'` replays one session and prints the first
   edit whose documents differ, both alignments and the first differing node.

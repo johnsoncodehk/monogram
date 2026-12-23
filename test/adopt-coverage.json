@@ -29,6 +29,11 @@
   "go": 629,
   "rust": 629
  },
+ "nestedprogram": {
+  "typescript": 2,
+  "go": 2,
+  "rust": 2
+ },
  "regexjs": {
   "typescript": 120,
   "go": 120,

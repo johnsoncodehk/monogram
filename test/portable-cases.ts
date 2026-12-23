@@ -1870,6 +1870,12 @@ export const CASES: Case[] = [
     reject: ['a', 'a:\n  b:', 'a:\n  b c', 'a: b: c'],
   },
   {
+    // An entry rule that a rule calls (fixtures/nestedprogram.ts): the edits gate's documents over it.
+    grammar: 'nestedprogram', path: './fixtures/nestedprogram.ts',
+    accept: ['', 'a;', '{}', '{a; b;} c;', '{a; (b;) c;} (d;) e;', '({a; {b;}} c;)'],
+    reject: ['a', '{a;', 'a;}', '{a;)', '(a;}', '{a; b; c;'],
+  },
+  {
     // An indent grammar with a reuse plan (a `many(Item)` entry) whose items read a token's comment
     // flag (`noCommentBefore`): the edits gate's document over it (test/portable-edits.ts).
     grammar: 'indententries', path: './fixtures/indententries.ts',

@@ -7,8 +7,8 @@ name: fuzz edits
 # seed) is in the log and the job summary, with the command that replays it. Not a per-push gate:
 # per push, test/check.ts runs only the fuzzer's smoke run (emit-parity/fuzz-edits-smoke).
 #
-# Default bound: 40,000 edits per grammar and generator, and at most 60 s for each of them (23
-# grammars, 4 generators: at most 92 minutes of fuzzing; the log says how many edits each got).
+# Default bound: 40,000 edits per grammar and generator, and at most 60 s for each of them (24
+# grammars, 4 generators: at most 96 minutes of fuzzing; the log says how many edits each got).
 # Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
 # 53 s (vuesfc, raw); so a nightly run of those two generators is about 20 minutes, a few stopped by the bound (the third: not measured yet).
 #
@@ -26,7 +26,7 @@ name: fuzz edits
 #   Wed typescriptreact sitemoves elementdialect;       noinjs longestjs guardjs patterndemandeager nudjs
 #   Thu javascriptreact templatejs textdialect;         lookrec lidshapes unilits startargets
 #   Fri html envspec textdialect-tagstart indententries; xidjs cappedcalc anchortokens minijs emptyentry
-#   Sat vuetpl vuesfc envtpl;                           wholeentry nestedentry prattentry indentframe
+#   Sat vuetpl vuesfc envtpl nestedprogram;             wholeentry nestedentry prattentry indentframe
 # The days are balanced by measured cost (runs 48921744565 ... 48921763575, 4 cores: from 0.4 min for
 # emptyentry to 16.6 min for textdialect, 231 min a week in all): about 31 to 35 minutes a day with two
 # generators, so about 50 of the job's 90 with the third (estimated).
@@ -158,7 +158,7 @@ jobs:
             3) g=typescriptreact,sitemoves,elementdialect,noinjs,longestjs,guardjs,patterndemandeager,nudjs;;
             4) g=javascriptreact,templatejs,textdialect,lookrec,lidshapes,unilits,startargets;;
             5) g=html,envspec,textdialect-tagstart,indententries,xidjs,cappedcalc,anchortokens,minijs,emptyentry;;
-            6) g=vuetpl,vuesfc,envtpl,wholeentry,nestedentry,prattentry,indentframe;;
+            6) g=vuetpl,vuesfc,envtpl,nestedprogram,wholeentry,nestedentry,prattentry,indentframe;;
             *) echo "native_day: 0 to 6"; exit 1;; esac
           args=(--seed="$seed" --edits=40000 --seconds=40 --mode=both --grammars="$g" --targets=go,rust)
           echo "day $day; node test/fuzz-edits.ts ${args[*]}"

@@ -848,11 +848,14 @@ const subSteps = (s: Step): Step[][] => {
     default: return [];
   }
 };
+const callsNamed = (steps: Step[], name: string): boolean => steps.some((s) => ((s.t === 'rule' || s.t === 'ruleBp') && s.name === name) || (s.t === 'tok' && s.hole === name) || subSteps(s).some((b) => callsNamed(b, name)));
 // The entry group of the entry rule `entryName`, read off its shape (see ENTRY GROUP above), or null:
-// any other entry shape has none (and no reuse but nested sites).
+// any other entry shape has none (and no reuse but nested sites). Nor has an entry rule a rule calls (`{ Program }`): its
+// iterations are then not all top-level ones, and a run of entry rows (to the edit, or to the end) would go on over the `}`.
 function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
   const entry = rules.find((r) => r.name === entryName);
   if (!entry || entry.kind !== 'rd' || entry.alts.length !== 1) return null;
+  if (rules.some((r) => ruleBodies(r).some((b) => callsNamed(b, entryName)))) return null;
   const alt = entry.alts[0]!;
   const last = alt[alt.length - 1]!;
   if (last.t !== 'star' || alt.length > 2) return null;

@@ -64,7 +64,7 @@ const REPLAY = arg('replay');
 // The grammars test/portable-edits.ts runs edit sessions on (its HOLE_EDIT_GRAMMARS, FRAME_EDIT_DOCS
 // and EDIT_SCENARIOS): the grammars whose incremental documents are meant to be exercised.
 const EDIT_GATE_GRAMMARS = ['javascript', 'typescript', 'typescriptreact', 'javascriptreact', 'html', 'vuetpl', 'vuesfc', 'sfc',
-  'yaml', 'indententries', 'adjjs', 'sitemoves', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
+  'yaml', 'indententries', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
   'tagtokdialect', 'elementdialect', 'textdialect', 'textdialect-tagstart', 'textdialect-text', 'textdialect-dir'];
 const NATIVE = (arg('targets') ?? '').split(',').filter((t) => t === 'go' || t === 'rust');
 // the harness builds the Go / Rust runners only for the targets named here
@@ -417,6 +417,11 @@ function nestsOf(lib: TsLib, P: Pools): Nest[] {
       found++;
       break;
     }
+  }
+  // (nothing above nests: a call of a snippet, in its own argument)
+  if (!out.length) for (const u of P.units) for (const m of u.matchAll(/[A-Za-z]\w*\(/g)) {
+    const z = u.indexOf(')', m.index);
+    if (z >= 0 && out.length < 2) add({ head: u.slice(0, m.index), open: m[0], close: ')', core: u.slice(m.index, z + 1), tail: u.slice(z + 1), max: 3 });
   }
   return out;
 }
