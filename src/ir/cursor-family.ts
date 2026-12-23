@@ -35,7 +35,7 @@ export function checkEndToken(ir: ParserIR, ids: LexIdPlan): void {
 }
 
 // `slash`: the grammar has slash forms (ParserIR.slash): the bracket checks ask slashIn before a skip. `end`: the target keeps END_TOKEN.
-const cursorFns = (slash: boolean, end: boolean): Fn[] => [CU.back(), CU.lookEnd(), CU.lookReset(), ...(end ? [CU.here()] : []), CU.matchLitR({ end }), CU.matchTokR({ end }), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt(), { ...CU.follow({ slash }), inline: slash }, CU.closesBefore({ slash }), ...(slash ? [CU.slAt(), CU.slLen(), CU.slashIn(), CU.slashSeek()] : []), CU.mkText(), CU.mkNames(), CU.cutAt()];
+const cursorFns = (slash: boolean, end: boolean): Fn[] => [CU.back(), CU.lookEnd(), CU.lookReset(), ...(end ? [CU.here()] : []), CU.matchLitR({ end }), CU.matchTokR({ end }), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt(), { ...CU.follow({ slash }), inline: slash }, CU.closesBefore({ slash }), ...(slash ? [CU.cutEnd(), CU.slAt(), CU.slLen(), CU.slashIn(), CU.slashSeek()] : []), CU.mkText(), CU.mkNames(), CU.cutAt()];
 
 // The family's methods `only` admits (a target prints the helpers its plan calls).
 export function emitCursorFamily(L: Lowering, only: (name: string) => boolean, slash: boolean, end: boolean): string {

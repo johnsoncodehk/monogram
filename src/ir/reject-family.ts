@@ -9,6 +9,8 @@ import type { Expr, Fn, Stmt, TokInt } from './algo-ir.ts';
  * byte past them, for a total lex too (no tree could name it). */
 export const LEAF_TOKS = 33554432, E_FULL = 13;
 export const TEXT_BYTES = 2147483647, E_LONG = 14;
+// No error of a text: a window of a document's relex that stopped before the text ends (relex-family.ts THE CUT). No message names it.
+export const E_CUT = 15;
 export const LIMIT_ERRORS = [
   { kind: E_FULL, head: 'Too many tokens at offset ', tail: `: a tree holds ${LEAF_TOKS} at most` },
   { kind: E_LONG, head: 'Text too long at offset ', tail: `: a tree holds ${TEXT_BYTES} bytes at most` },

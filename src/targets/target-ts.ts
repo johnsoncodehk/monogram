@@ -7,6 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
+import { E_CUT } from '../ir/reject-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -20,6 +21,8 @@ import type { Checks } from '../shape/checks.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
+
+const relexCuts = (ir: ParserIR): boolean => tsTarget.shared.relexCuts(ir);
 
 const J = (v: unknown) => JSON.stringify(v);
 // The grammar's goals (ParserIR.goals; docs/GRAMMAR.md "Goals"): the Goal type and the goal word each names
@@ -1981,7 +1984,7 @@ function runW<H>(builder: Builder<H>): H | null {
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
-  _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `
+  _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `${relexCuts(ir) ? '\n  if (cutOff(_lxK)) { _cutOpen = _cutAsk || Math.max(pos, lookEnd()) >= toks.length; _cutAsk = false; }' : ''}
   settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src)[1];${TRAIL_VERIFY ? ` if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src)[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
   _lxK = null;
   _lg.length = 0;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}   // (the lexer reads the log only during a parse)
@@ -2071,10 +2074,12 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     root(): H | null { return live ? root : null; },
     align(): Align | null { return align; },
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
-    lexError(): ParseError | null { return lexErr === null ? null : lexError(text, lexErr); },
+    lexError(): ParseError | null { ${stop ? 'if (cutOff(lexErr)) lexErr = windowRelexStep(base, prevToks, tk, look, text, at, to, text.slice(at, to + text.length - base.length), false, 0, true)[7]; ' : ''}return lexErr === null ? null : lexError(text, lexErr); },
     edit(edits: Edit[]): H | null {
       _enter(${ir.goals ? 'goal' : ''}); try {
-      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
+${stop ? `      let lim = recording && st.tb !== null && (stuck || edits.length === 1) ? (live ? ${tsTarget.shared.cutTokens()} : ${-tsTarget.shared.cutTokens()}) : 0;
+      for (;;) {
+` : ''}      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
       let todo = edits;
       if (stuck) {
         const next = joinEdits(base, [{ start: at, end: to, text: text.slice(at, to + text.length - base.length) }, ...edits], 0), a = joinEdits_r1;
@@ -2083,7 +2088,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr${stop ? ', lexed, kept' : ''}] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate' })};
+      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr${stop ? ', lexed, kept' : ''}] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate', lim: 'lim' })};
       text = nextErr === null ? nextText : applyEdits(${H ? 'text' : 'oldText'}, edits);
       prevToks = nextToks;
       tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${takes ? `
@@ -2103,7 +2108,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);` : ENTRY_SITES ? `
       if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);` : ''}` : ''}
       // The parse that adopts is the parse: what it rejects is rejected (no second parse).
-      const reused = ${ir.slash ? '' : 'bad ? 0 : '}reparse(list${sites ? (ir.slash ? `, bad ? ${stop ? 'Math.min(st.p, kept)' : '0'} : st.p, bad ? 0 : st.s` : ', st.p, st.s') : ', 0, 0'});
+      const reused = ${ir.slash ? '' : 'bad ? 0 : '}reparse(list${sites ? (ir.slash ? `, bad ? ${stop ? 'Math.min(st.p, kept)' : '0'} : st.p, bad ? 0 : st.s` : ', st.p, st.s') : ', 0, 0'});${stop ? '\n      if (_cutOpen) { _cutOpen = false; edits = []; lim = 0; continue; }' : ''}
       align = { ...core, reused: bad ? 0 : reused };
       if (validate) {
         _busy = false;
@@ -2113,7 +2118,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         // handles are opaque, so it reports null (rust SUPPORTS_TREE_EQ=false).
         align.treeEq = isCst ? checkTreeEq(text, (live ? root : null) as unknown as Node | null${ir.goals ? ', goal' : ''}) : null;
       }
-      return live ? root : null;
+      return live ? root : null;${stop ? '\n      }' : ''}
       } finally { _busy = false; }
     },
   };
@@ -2881,7 +2886,7 @@ function kpTok(e: number, i: number): number { return _kp[e]!.t[i]!.off; }
 function lgLen(): number { return _lg.length; }
 function lgAt(k: number): number { return _lg[k]!; }
 function lgSet(k: number, v: number): void { _lg[k] = v; _so = [];${recovery ? ' _lgi[k] = ++_gid;' : ''} }
-function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { if (_gm !== null) { _mt = _gm.slice(); toks = ${hasRebind(ir) ? '(_cc >= 0 ? _cf : toks)' : 'toks'}.slice(); _lk = _gl.slice(); } else { [_mt, toks] = scanMetaToks(_src); _lk = []; }${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); _so = []; }
+function lgPush(v: number): void { ${relexCuts(ir) ? 'if (cutOff(_lxK)) { _cutAsk = true; _lg.push(v); return; } ' : ''}${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { if (_gm !== null) { _mt = _gm.slice(); toks = ${hasRebind(ir) ? '(_cc >= 0 ? _cf : toks)' : 'toks'}.slice(); _lk = _gl.slice(); } else { [_mt, toks] = scanMetaToks(_src); _lk = []; }${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); _so = []; }
 function lgCut(n: number): void { _lg.length = n; _so = []; }
 function soLen(): number { return _so.length; }
 function soAt(k: number): number { return _so[k]!; }
@@ -2889,7 +2894,7 @@ function soSet(k: number, v: number): void { _so[k] = v; }
 function soPush(v: number): void { _so.push(v); }${ir.elements?.signature ? `
 function lgSig(o: number): number { ${tsTake(['v', 're'], guessFn, '_src, o')} let k = pos; while (k < toks.length && toks[k]!.off < re) k++; if (k >= maxLook) maxLook = k + 1; return v; }` : ''}
 let relexWin_r1 = 0;
-function relexWin(o: number): number {${recovery ? `
+function relexWin(o: number): number {${relexCuts(ir) ? '\n  if (cutOff(_lxK)) { relexWin_r1 = 0; return toks.length; }' : ''}${recovery ? `
   // (the failure registers are token indices: mapped by the offset they stood at)
   const dpo = enOff(_deepAt)${tf ? ', tfo = enOff(_tf)' : ''};
   if (_tot) {${cap ? '\n    const cut = _cc >= 0; if (cut) toks = _cf;' : ''}
@@ -2897,7 +2902,7 @@ function relexWin(o: number): number {${recovery ? `
     if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}
 ${cap ? '    if (cut) _cf = toks, toks = capCut();\n' : ''}    toksNew(); relexWin_r1 = 0; return q;
   }` : ''}
-${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  ${recovery ? 'const n = toks.length; _kw = toks; _kr = null;\n  ' : ''}const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false);
+${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  ${recovery ? 'const n = toks.length; _kw = toks; _kr = null;\n  ' : ''}const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false${relexCuts(ir) ? ', 0, false' : ''});
   let q = p, r = s;
   if (err === null) { _mt = m; toks = t; _lk = l; } else {
     const u = toks; [_mt, toks] = scanMetaToks(_src); _lk = []; _lxBad = true; r = 0;
@@ -2923,7 +2928,11 @@ function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i
 function kpNow(): void { _kl = _lg.slice(); _kg = enGen(); }
 function kpCut(): void { _kp.shift(); }
 ${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
-let _lxBad = false, _lxE: LexErr | null = null, _lxK: LexErr | null = null;   // _lxK: the error of the list a run begins with
+${relexCuts(ir) ? `let _cutAsk = false, _cutOpen = false;
+// Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
+function cutOff(e: LexErr | null): boolean { return e !== null && e.kind === ${E_CUT}; }
+function cutEnd(): boolean { return cutOff(_lxK); }
+` : 'function cutEnd(): boolean { return false; }\n'}let _lxBad = false, _lxE: LexErr | null = null, _lxK: LexErr | null = null;   // _lxK: the error of the list a run begins with
 function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; _lxK = e; return t; }
 function lgConflict(o: number): void { if (_deepAt < 0) { let k = 0; while (k < toks.length && toks[k]!.off < o) k++; _deepAt = k; _bud -= ${DEPTH_STICKY}; _conf = 1; } }
 function _cmk(): number { _mks.push(_lg.length); return _n; }

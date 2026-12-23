@@ -169,127 +169,137 @@ export function closeAt(r: Rename = {}): Fn {
   ], method: true });
 }
 
+export function cutEnd(r: Rename = {}): Fn {
+  return at(190, 1, { name: r.cutEnd ?? "cutEnd", doc: "Each target's: whether the tokens stop before the text ends (relex-family.ts THE CUT): what closes nothing here may be closed past them.", params: [], ret: ["bool"], body: [], method: true, reads: true, extern: true });
+}
+
 export function follow($: Pick<Gen, "slash">, r: Rename = {}): Fn {
-  return at(202, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nIt reads the tokens up to the one after the close (to the end when none closes), and they go\ninto the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the\n`open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
-    at(203, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
-    at(204, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(204, 25, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(206, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nIt reads the tokens up to the one after the close (to the end when none closes), and they go\ninto the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the\n`open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
+    at(207, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
+    at(208, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(208, 25, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(205, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
-      at(205, 29, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(209, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
+      at(209, 29, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(206, 3, { k: "set", name: "i", e: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
-    at(207, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
-    at(208, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(209, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
-      at(210, 5, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(210, 3, { k: "set", name: "i", e: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
+    at(211, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(212, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(213, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+      at(214, 5, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    ], else: [
+      ...($.slash ? [
+        at(217, 7, { k: "if", c: { k: "call", fn: r.cutEnd ?? "cutEnd", args: [] }, then: [
+          at(217, 21, { k: "return", es: [{ k: "bool", v: true }] }),
+        ] }),
+      ] : []),
     ] }),
-    at(212, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(212, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+    at(220, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(220, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
     ] }),
     ...($.slash ? [
-      at(215, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] } }, then: [
-        at(215, 46, { k: "return", es: [{ k: "bool", v: true }] }),
+      at(223, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] } }, then: [
+        at(223, 46, { k: "return", es: [{ k: "bool", v: true }] }),
       ] }),
-      at(216, 5, { k: "return", es: [{ k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "var", name: "i" }] }] }),
+      at(224, 5, { k: "return", es: [{ k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "var", name: "i" }] }] }),
     ] : [
-      at(218, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-        at(218, 26, { k: "return", es: [{ k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] }] }),
+      at(226, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+        at(226, 26, { k: "return", es: [{ k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] }] }),
       ] }),
-      at(219, 5, { k: "return", es: [{ k: "bool", v: false }] }),
+      at(227, 5, { k: "return", es: [{ k: "bool", v: false }] }),
     ]),
   ], inline: true, method: true });
 }
 
 export function closesBefore($: Pick<Gen, "slash">, r: Rename = {}): Fn {
-  return at(233, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end: where the best so far ends at `end`, all of them examined. So a\nbracket that closes at end - 1 (the best is the bracketed candidate itself, the usual case) is found\nand kept, and the next bounded arm at the same bracket asks its cell. Its answer, false where the\nscan reaches the end of the stream, does not depend on what follows (false runs the arm, which the\nskip never changes the result of): nothing to record.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
-    at(234, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
+  return at(241, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end: where the best so far ends at `end`, all of them examined. So a\nbracket that closes at end - 1 (the best is the bracketed candidate itself, the usual case) is found\nand kept, and the next bounded arm at the same bracket asks its cell. Its answer, false where the\nscan reaches the end of the stream, does not depend on what follows (false runs the arm, which the\nskip never changes the result of): nothing to record.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
+    at(242, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
     ...($.slash ? [
-      at(236, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-        at(236, 16, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }, b: { k: "not", e: { k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] } } }] }),
+      at(244, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+        at(244, 16, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }, b: { k: "not", e: { k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] } } }] }),
       ] }),
-      at(237, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-        at(237, 36, { k: "return", es: [{ k: "bool", v: false }] }),
+      at(245, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+        at(245, 36, { k: "return", es: [{ k: "bool", v: false }] }),
       ] }),
-      at(238, 5, { k: "let", name: "m", ty: "idx", init: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "var", name: "end" }] } }),
-      at(239, 5, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }, b: { k: "not", e: { k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "var", name: "m" }] } } }] }),
+      at(246, 5, { k: "let", name: "m", ty: "idx", init: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "var", name: "end" }] } }),
+      at(247, 5, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }, b: { k: "not", e: { k: "call", fn: r.slashIn ?? "slashIn", args: [{ k: "eng", f: "pos" }, { k: "var", name: "m" }] } } }] }),
     ] : [
-      at(241, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-        at(241, 16, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
+      at(249, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+        at(249, 16, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
       ] }),
-      at(242, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-        at(242, 36, { k: "return", es: [{ k: "bool", v: false }] }),
+      at(250, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+        at(250, 36, { k: "return", es: [{ k: "bool", v: false }] }),
       ] }),
-      at(243, 5, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "var", name: "end" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
+      at(251, 5, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "var", name: "end" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
     ]),
   ], method: true });
 }
 
 export function slAt(r: Rename = {}): Fn {
-  return at(251, 1, { name: r.slAt ?? "slAt", doc: "", params: [{ name: "k", ty: "int" }], ret: ["idx"], body: [], method: true, reads: true, extern: true });
+  return at(259, 1, { name: r.slAt ?? "slAt", doc: "", params: [{ name: "k", ty: "int" }], ret: ["idx"], body: [], method: true, reads: true, extern: true });
 }
 
 export function slLen(r: Rename = {}): Fn {
-  return at(253, 1, { name: r.slLen ?? "slLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(261, 1, { name: r.slLen ?? "slLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function slashIn(r: Rename = {}): Fn {
-  return at(257, 1, { name: r.slashIn ?? "slashIn", doc: "Whether a slash token lies strictly between tokens a and b (no call while they fit the stretch).", params: [{ name: "a", ty: "idx" }, { name: "b", ty: "idx" }], ret: ["bool"], body: [
-    at(258, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "a" }, b: { k: "eng", f: "slLo" } }, b: { k: "bin", op: "le", a: { k: "var", name: "b" }, b: { k: "eng", f: "slHi" } } }, then: [
-      at(258, 31, { k: "return", es: [{ k: "bool", v: false }] }),
+  return at(265, 1, { name: r.slashIn ?? "slashIn", doc: "Whether a slash token lies strictly between tokens a and b (no call while they fit the stretch).", params: [{ name: "a", ty: "idx" }, { name: "b", ty: "idx" }], ret: ["bool"], body: [
+    at(266, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "a" }, b: { k: "eng", f: "slLo" } }, b: { k: "bin", op: "le", a: { k: "var", name: "b" }, b: { k: "eng", f: "slHi" } } }, then: [
+      at(266, 31, { k: "return", es: [{ k: "bool", v: false }] }),
     ] }),
-    at(259, 3, { k: "return", es: [{ k: "call", fn: r.slashSeek ?? "slashSeek", args: [{ k: "var", name: "a" }, { k: "var", name: "b" }] }] }),
+    at(267, 3, { k: "return", es: [{ k: "call", fn: r.slashSeek ?? "slashSeek", args: [{ k: "var", name: "a" }, { k: "var", name: "b" }] }] }),
   ], inline: true, method: true });
 }
 
 export function slashSeek(r: Rename = {}): Fn {
-  return at(267, 1, { name: r.slashSeek ?? "slashSeek", doc: "", params: [{ name: "a", ty: "idx" }, { name: "b", ty: "idx" }], ret: ["bool"], body: [
-    at(268, 3, { k: "let", name: "l", ty: "int", init: { k: "int", v: 0 } }),
-    at(269, 3, { k: "let", name: "h", ty: "int", init: { k: "call", fn: r.slLen ?? "slLen", args: [] } }),
-    at(270, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "var", name: "h" } }, body: [
-      at(271, 5, { k: "let", name: "m", ty: "int", init: { k: "bin", op: "shr", a: { k: "bin", op: "add", a: { k: "var", name: "l" }, b: { k: "var", name: "h" } }, b: { k: "int", v: 1 } } }),
-      at(272, 5, { k: "if", c: { k: "bin", op: "le", a: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "var", name: "m" }] }, b: { k: "var", name: "a" } }, then: [
-        at(272, 23, { k: "set", name: "l", e: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } } }),
+  return at(275, 1, { name: r.slashSeek ?? "slashSeek", doc: "", params: [{ name: "a", ty: "idx" }, { name: "b", ty: "idx" }], ret: ["bool"], body: [
+    at(276, 3, { k: "let", name: "l", ty: "int", init: { k: "int", v: 0 } }),
+    at(277, 3, { k: "let", name: "h", ty: "int", init: { k: "call", fn: r.slLen ?? "slLen", args: [] } }),
+    at(278, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "var", name: "h" } }, body: [
+      at(279, 5, { k: "let", name: "m", ty: "int", init: { k: "bin", op: "shr", a: { k: "bin", op: "add", a: { k: "var", name: "l" }, b: { k: "var", name: "h" } }, b: { k: "int", v: 1 } } }),
+      at(280, 5, { k: "if", c: { k: "bin", op: "le", a: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "var", name: "m" }] }, b: { k: "var", name: "a" } }, then: [
+        at(280, 23, { k: "set", name: "l", e: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } } }),
       ], else: [
-        at(273, 10, { k: "set", name: "h", e: { k: "var", name: "m" } }),
+        at(281, 10, { k: "set", name: "h", e: { k: "var", name: "m" } }),
       ] }),
     ] }),
-    at(275, 3, { k: "setEng", f: "slLo", e: { k: "int", v: 0 } }),
-    at(276, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "l" }, b: { k: "int", v: 0 } }, then: [
-      at(276, 14, { k: "setEng", f: "slLo", e: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "bin", op: "sub", a: { k: "var", name: "l" }, b: { k: "int", v: 1 } }] } }),
+    at(283, 3, { k: "setEng", f: "slLo", e: { k: "int", v: 0 } }),
+    at(284, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "l" }, b: { k: "int", v: 0 } }, then: [
+      at(284, 14, { k: "setEng", f: "slLo", e: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "bin", op: "sub", a: { k: "var", name: "l" }, b: { k: "int", v: 1 } }] } }),
     ] }),
-    at(277, 3, { k: "setEng", f: "slHi", e: { k: "len", e: { k: "eng", f: "toks" } } }),
-    at(278, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "call", fn: r.slLen ?? "slLen", args: [] } }, then: [
-      at(278, 20, { k: "setEng", f: "slHi", e: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "var", name: "l" }] } }),
+    at(285, 3, { k: "setEng", f: "slHi", e: { k: "len", e: { k: "eng", f: "toks" } } }),
+    at(286, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "call", fn: r.slLen ?? "slLen", args: [] } }, then: [
+      at(286, 20, { k: "setEng", f: "slHi", e: { k: "call", fn: r.slAt ?? "slAt", args: [{ k: "var", name: "l" }] } }),
     ] }),
-    at(279, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "eng", f: "slHi" }, b: { k: "var", name: "b" } }] }),
+    at(287, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "eng", f: "slHi" }, b: { k: "var", name: "b" } }] }),
   ], method: true, rare: true });
 }
 
 export function mkText(r: Rename = {}): Fn {
-  return at(284, 1, { name: r.mkText ?? "mkText", doc: "", params: [{ name: "i", ty: "idx" }, { name: "j", ty: "idx" }], ret: ["bool"], body: [], method: true, reads: true, extern: true });
+  return at(292, 1, { name: r.mkText ?? "mkText", doc: "", params: [{ name: "i", ty: "idx" }, { name: "j", ty: "idx" }], ret: ["bool"], body: [], method: true, reads: true, extern: true });
 }
 
 export function mkNames(r: Rename = {}): Fn {
-  return at(289, 1, { name: r.mkNames ?? "mkNames", doc: "", params: [{ name: "i", ty: "idx" }, { name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["bool"], body: [
-    at(290, 3, { k: "let", name: "a", ty: "idx", init: { k: "var", name: "i" } }),
-    at(291, 3, { k: "let", name: "b", ty: "idx", init: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
-    at(292, 3, { k: "while", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "b" } }, f: "kid" }, b: { k: "var", name: "close" } }, body: [
-      at(293, 5, { k: "if", c: { k: "not", e: { k: "call", fn: r.mkText ?? "mkText", args: [{ k: "var", name: "a" }, { k: "var", name: "b" }] } }, then: [
-        at(293, 24, { k: "return", es: [{ k: "bool", v: false }] }),
+  return at(297, 1, { name: r.mkNames ?? "mkNames", doc: "", params: [{ name: "i", ty: "idx" }, { name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["bool"], body: [
+    at(298, 3, { k: "let", name: "a", ty: "idx", init: { k: "var", name: "i" } }),
+    at(299, 3, { k: "let", name: "b", ty: "idx", init: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
+    at(300, 3, { k: "while", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "b" } }, f: "kid" }, b: { k: "var", name: "close" } }, body: [
+      at(301, 5, { k: "if", c: { k: "not", e: { k: "call", fn: r.mkText ?? "mkText", args: [{ k: "var", name: "a" }, { k: "var", name: "b" }] } }, then: [
+        at(301, 24, { k: "return", es: [{ k: "bool", v: false }] }),
       ] }),
-      at(294, 5, { k: "set", name: "a", e: { k: "bin", op: "sub", a: { k: "var", name: "a" }, b: { k: "int", v: 1 } } }),
-      at(295, 5, { k: "set", name: "b", e: { k: "bin", op: "sub", a: { k: "var", name: "b" }, b: { k: "int", v: 1 } } }),
+      at(302, 5, { k: "set", name: "a", e: { k: "bin", op: "sub", a: { k: "var", name: "a" }, b: { k: "int", v: 1 } } }),
+      at(303, 5, { k: "set", name: "b", e: { k: "bin", op: "sub", a: { k: "var", name: "b" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(297, 3, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "a" } }, f: "lid" }, b: { k: "var", name: "open" } }] }),
+    at(305, 3, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "a" } }, f: "lid" }, b: { k: "var", name: "open" } }] }),
   ], method: true, reads: true });
 }
 
 export function cutAt(r: Rename = {}): Fn {
-  return at(303, 1, { name: r.cutAt ?? "cutAt", doc: "", params: [{ name: "b", ty: "bool" }], ret: ["bool"], body: [
-    at(304, 3, { k: "if", c: { k: "var", name: "b" }, then: [
-      at(304, 10, { k: "setEng", f: "cutHit", e: { k: "bool", v: true } }),
+  return at(311, 1, { name: r.cutAt ?? "cutAt", doc: "", params: [{ name: "b", ty: "bool" }], ret: ["bool"], body: [
+    at(312, 3, { k: "if", c: { k: "var", name: "b" }, then: [
+      at(312, 10, { k: "setEng", f: "cutHit", e: { k: "bool", v: true } }),
     ] }),
-    at(305, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(313, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], inline: true, method: true });
 }

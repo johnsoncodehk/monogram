@@ -39,6 +39,7 @@
 //   node test/fuzz-edits.ts --replay='<REPRO JSON>' (or --replay=<file>) [--targets=go,rust]: replay
 //       one session and print the first edit whose documents differ from a fresh parse.
 import { readFileSync } from 'node:fs';
+import { CUT } from '../src/ir/relex-family.ts';
 import type { Outcome, Runner, Total, TotalState, TsLib } from './portable-harness.ts';
 
 /** An edit; a 1 after it: the next edit is made in the same call (each edit's range is of the text the one before it left). */
@@ -60,10 +61,12 @@ const EDIT_GATE_GRAMMARS = ['javascript', 'typescript', 'typescriptreact', 'java
 const NATIVE = (arg('targets') ?? '').split(',').filter((t) => t === 'go' || t === 'rust');
 // the harness builds the Go / Rust runners only for the targets named here
 process.env.PORTABLE_TARGETS = NATIVE.length ? NATIVE.join(',') : 'none';
+// The documents here stop lexing a few tokens past an edit (THE CUT; 128 in a user's parser, which texts of a few lines hardly ever reach).
+CUT.tokens = Number(process.env.CUT_TOKENS ?? 3);
 const { CASES, prepareAll } = await import('./portable-harness.ts');
 
 // ── one session: the two documents against fresh parses after each edit ──
-type StrictDoc = { edit(e: { start: number; end: number; text: string }[]): unknown; align(): { streamEq?: boolean; treeEq?: boolean | null; reused?: number } | null; root(): unknown; lexError(): unknown };
+type StrictDoc = { edit(e: { start: number; end: number; text: string }[]): unknown; align(): { streamEq?: boolean; treeEq?: boolean | null; reused?: number; newN?: number } | null; root(): unknown; lexError(): unknown };
 type Step = { why: string; ok: boolean; reused: number; totalReused: number; back: number };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const freshOf = (lib: TsLib, text: string): unknown => { try { return lib.parse(text); } catch { return null; } };
@@ -88,6 +91,14 @@ class Docs {
   text: string;
   private d: ReturnType<TsLib['createTotalDoc']> | null;
   private s: StrictDoc;
+  // the strict document again, asked nothing between its calls but where `calls` says so: an answer worked out when asked (lexError() of a
+  // text the relex cut, relex-family.ts THE CUT) must hold over the edits made before anyone asked. cuts, cutCuts: the calls whose text
+  // was cut (a rejected text that lexes, aligned with nothing), and those made on a text cut and never asked about.
+  private q: StrictDoc;
+  private calls = 0;
+  private wasCut = false;
+  cuts = 0;
+  cutCuts = 0;
   private lib: TsLib;
   private call: { start: number; end: number; text: string }[] = [];
   constructor(lib: TsLib, t0: string) {
@@ -96,9 +107,10 @@ class Docs {
     // a grammar that declares target contexts emits no total document: its strict document alone
     this.d = typeof lib.createTotalDoc === 'function' ? lib.createTotalDoc(t0, { validate: true }) : null;
     this.s = lib.createDoc(t0, { validate: true }) as unknown as StrictDoc;
+    this.q = lib.createDoc(t0) as unknown as StrictDoc;
   }
   /** One edit of a session; `more`: it waits for the next one, which is made in the same call (nothing to compare yet). */
-  apply([start, end, ins]: Edit, more: boolean, fresh?: unknown): Step | null {
+  apply([start, end, ins]: Edit, more: boolean, fresh?: unknown, last = false): Step | null {
     this.text = this.text.slice(0, start) + ins + this.text.slice(end);
     this.call.push({ start, end, text: ins });
     if (more) return null;
@@ -126,6 +138,18 @@ class Docs {
       else if (!same(this.s.root(), f)) why = 'strict tree';
       else if (f === null && !same(this.s.lexError(), (this.lib.createDoc(this.text) as unknown as StrictDoc).lexError())) why = 'strict lexError';
     } catch (e) { why = `strict THROW ${String(e).slice(0, 300)}`; }
+    if (!why) try {
+      this.q.edit(call);
+      const err = f === null ? (this.lib.createDoc(this.text) as unknown as StrictDoc).lexError() : null, a = this.q.align();
+      const isCut = f === null && err === null && a?.newN === 0;
+      if (isCut) { this.cuts++; if (this.wasCut) this.cutCuts++; }
+      this.wasCut = isCut;
+      if (last || Math.imul(++this.calls, 0x9e3779b1) >>> 29 === 0) {
+        this.wasCut = false;
+        if (!same(this.q.root(), f)) why = 'strict tree (asked nothing before)';
+        else if (!same(this.q.lexError(), err)) why = 'strict lexError (asked nothing before)';
+      }
+    } catch (e) { why = `strict THROW (asked nothing before) ${String(e).slice(0, 300)}`; }
     return { why, ok: f !== null, reused, totalReused, back };
   }
 }
@@ -146,7 +170,7 @@ function firstMismatch(lib: TsLib, S: Session): { at: number; why: string } | nu
   for (let k = 0; k < S.log.length; k++) {
     const [s, e] = S.log[k]!;
     if (s < 0 || e < s || e > docs.text.length) return null;
-    const r = docs.apply(S.log[k]!, joined(S.log, k));
+    const r = docs.apply(S.log[k]!, joined(S.log, k), undefined, k === S.log.length - 1);
     if (r?.why) return { at: k, why: r.why };
   }
   return null;
@@ -306,6 +330,9 @@ const FLOOR: Record<string, number> = {
   javascript: 8, typescript: 10, typescriptreact: 1.5, javascriptreact: 1.5, html: 60, vuetpl: 65, vuesfc: 2, sfc: 4, sitemoves: 65,
   templatejs: 6, regexjs: 1, tagtokdialect: 2.5, elementdialect: 4,
 };
+// Texts cut (relex-family.ts THE CUT) and typed into again before anyone asked for their lexer error, in a raw run, per 1,000 edits: a third
+// of the least that seeds 17, 72 and 91 counted (typescriptreact 77, typescript 33, javascript 14, regexjs 5; the most: 124, 74, 43, 22).
+const CUT_FLOOR: Record<string, number> = { typescriptreact: 25, typescript: 11, javascript: 5, regexjs: 2 };
 const WRAPS = [['{\n', '}\n'], ['<i>', '</i>\n']] as const;
 const BLOCKS = ['{', '{', '<i>', '(', '- '];
 const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n'];
@@ -346,7 +373,7 @@ function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
 }
 
 // ── the run ──
-type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; ms: number; bad: number; repros: Repro[] };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; cuts: number; cutCuts: number; ms: number; bad: number; repros: Repro[] };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
@@ -354,7 +381,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   // whether an edit is made in one call with the next: drawn apart, so the edits of a seed are the same with and without
   let st2 = st ^ 0x5bd1e995;
   const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
-  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, ms: 0, bad: 0, repros: [] };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
     S.sessions++;
@@ -403,7 +430,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       const more = rnd2(mode === 'held' && unitKind !== 'repair' ? 2 : 6) === 0 && k + 1 < perSession && S.edits + 1 < edits;
       log.push(edit(e![0], e![1], e![2], more ? 1 : undefined));
       undo.push([e![0], e![0] + e![2].length, docs.text.slice(e![0], e![1])]);
-      const r = docs.apply(e!, more, fresh);
+      const r = docs.apply(e!, more, fresh, k + 1 === perSession || S.edits + 1 >= edits);
       S.edits++;
       if (!r) continue;
       if (r.ok) S.valid++;
@@ -418,6 +445,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
         break;
       }
     }
+    S.cuts += docs.cuts; S.cutCuts += docs.cutCuts;
     sessions.push({ t0, log, mode });
   }
   S.ms = Date.now() - t0ms;
@@ -563,9 +591,12 @@ for (const g of grammars) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
     console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${mode === 'held' ? `; rows moved back ${s.back}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
+    if (s.cuts) console.log(`${g.padEnd(20)} ${mode.padEnd(5)} texts cut ${s.cuts}, ${s.cutCuts} of them typed into a text cut and not asked about`);
     bad += s.bad;
     const floor = mode === 'held' && s.edits >= 2000 && !s.bad ? (FLOOR[g] ?? 0) : 0;
     if (s.back * 1000 < floor * s.edits) { weak++; console.log(`WEAK ${g} held seed ${seed}: ${s.back} rows moved back in ${s.edits} edits, at least ${floor} per 1,000 expected: the mode no longer reaches what it is there for`); }
+    const cutFloor = mode === 'raw' && s.edits >= 2000 && !s.bad ? (CUT_FLOOR[g] ?? 0) : 0;
+    if (s.cutCuts * 1000 < cutFloor * s.edits) { weak++; console.log(`WEAK ${g} raw seed ${seed}: ${s.cutCuts} texts typed into a cut text in ${s.edits} edits, at least ${cutFloor} per 1,000 expected`); }
     for (const m of s.repros) {
       console.log(`  REPRO ${JSON.stringify(m)}`);
       show(lib, m);
@@ -587,6 +618,6 @@ for (const g of grammars) {
     }
   }
 }
-if (weak) { console.error(`\n✗ edit fuzzer: ${weak} held run(s) moved fewer rows than the floor`); process.exitCode = 1; }
+if (weak) { console.error(`\n✗ edit fuzzer: ${weak} run(s) below a floor (WEAK)`); process.exitCode = 1; }
 if (bad || nativeBad) { console.error(`\n✗ edit fuzzer: ${bad} mismatching session(s) in TypeScript, ${nativeBad} native mismatch(es)`); process.exit(1); }
 if (!weak) console.log(`\n✓ edit fuzzer: every edited document ≡ a fresh parse (${grammars.length} grammar(s), seed ${seed})`);

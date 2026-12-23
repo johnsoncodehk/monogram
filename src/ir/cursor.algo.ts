@@ -185,6 +185,10 @@ export function closeAt(open: lid, close: lid): idx {
   return bmScan(open, close, toks.length);
 }
 
+// Each target's: whether the tokens stop before the text ends (relex-family.ts THE CUT): what closes nothing here may be closed past them.
+// @method @reads
+export declare function cutEnd(): bool;
+
 // The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`
 // step are followed by steps that must begin with a token of tokenSets[set]: false when the token
 // after the closing bracket is not one, so the candidate, which cannot match there, is not run.
@@ -208,6 +212,10 @@ export function follow(open: lid, close: lid, set: int): bool {
   if (i < toks.length) {
     i = i + 1;
     e = i + 1;
+  } else {
+    if ($.slash) {
+      if (cutEnd()) return true;
+    }
   }
   if (e > maxLook) maxLook = e;
   /* (i: one past the close, or the end when none closes; the close itself is no slash token) */

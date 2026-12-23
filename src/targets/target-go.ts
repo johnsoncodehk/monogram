@@ -23,8 +23,10 @@ import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE,
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
-import { LEAF_TOKS, LIMIT_ERRORS } from '../ir/reject-family.ts';
+import { E_CUT, LEAF_TOKS, LIMIT_ERRORS } from '../ir/reject-family.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
+
+const relexCuts = (ir: ParserIR): boolean => goTarget.shared.relexCuts(ir);
 
 const J = (v: unknown) => JSON.stringify(v);
 // Go strings are indexed by UTF-8 byte: every offset and length printed here is in bytes.
@@ -1777,7 +1779,7 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \tlgAny bool
 \ttx string
 \tlxBad bool
-\tlxE, lxK *lexErr
+\tlxE, lxK *lexErr${relexCuts(ir) ? '\n\tcutAsk, cutOpen bool' : ''}
 \trlx int
 \tgm, mt []alignMeta // the states and long readers of a document's list (gm, gl), and the parse's own from its first demand on (mt, ml)
 \tgl, ml []int
@@ -1808,10 +1810,13 @@ func (p *cursor) kpTok(e, i int) int { return int(p.kp[e].t[i].Off) }
 ` : ''}func (p *cursor) lgLen() int { return len(p.lg) }${recovery ? '\nfunc (p *cursor) lgNow() int { return len(p.lg) }' : ''}
 func (p *cursor) lgAt(k int) int { return p.lg[k] }
 func (p *cursor) lgSet(k, v int) { p.lg[k] = v${recovery ? '; p.gid++; p.lgi[k] = p.gid' : ''} }
-func (p *cursor) lgPush(v int) { if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
+${relexCuts(ir) ? `// Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
+func cutOff(e *lexErr) bool { return e != nil && e.Kind == ${E_CUT} }
+func (p *cursor) cutEnd() bool { return cutOff(p.lxK) }` : 'func (p *cursor) cutEnd() bool { return false }'}
+func (p *cursor) lgPush(v int) { ${relexCuts(ir) ? 'if p.cutEnd() { p.cutAsk = true; p.lg = append(p.lg, v); return }; ' : ''}if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
 func (p *cursor) lgCut(n int) { p.lg = p.lg[:n] }
 ${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, re := ${guessFn}(p.tx, o); k := p.pos; for k < len(p.toks) && int(p.toks[k].Off) < re { k++ }; if k >= p.maxLook { p.maxLook = k + 1 }; return v }\n` : ''}func (p *cursor) relexWin(o int) (int, int) {
-${rb ? '\tcut := p.cc >= 0; for len(p.hid) > 0 { p.show() }\n' : ''}${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tif cut { p.toks = p.cf }\n' : ''}${recovery ? `\tif p.tot {
+${relexCuts(ir) ? '\tif p.cutEnd() { return len(p.toks), 0 }\n' : ''}${rb ? '\tcut := p.cc >= 0; for len(p.hid) > 0 { p.show() }\n' : ''}${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tif cut { p.toks = p.cf }\n' : ''}${recovery ? `\tif p.tot {
 \t\tq := p.relexKept(); p.rlx++
 \t\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}
 ${rb ? '\t\tif cut { p.toks = p.capCut(p.toks) }\n' : ''}\t\tp.toksNew()
@@ -1835,7 +1840,7 @@ func (p *cursor) winLex(o int) (t []Tok, q, r int) {
 \tif p.gm == nil { return }
 \tif p.mt == nil { p.mt, p.ml = append(p.mt, p.gm...), append(p.ml, p.gl...) }
 \tvar err *lexErr
-\tp.mt, t, p.ml, _, q, r, _, err, _ = windowRelexStep(p.tx, p.mt, append(make([]Tok, 0, max(len(p.toks)+8, len(p.te))), p.toks...), p.ml, p.tx, o, o+1, "/", false, &logView{lg: p.lg})
+\tp.mt, t, p.ml, _, q, r, _, err, _ = windowRelexStep(p.tx, p.mt, append(make([]Tok, 0, max(len(p.toks)+8, len(p.te))), p.toks...), p.ml, p.tx, o, o+1, "/", false${relexCuts(ir) ? ', 0, false' : ''}, &logView{lg: p.lg})
 \tif err != nil { p.gm = nil; return nil, 0, 0 }
 \treturn
 }
@@ -1868,7 +1873,7 @@ func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; p.show(); if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut(p.cf) } }
 ` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
 func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
-func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; if p.lxK != nil && !p.lgAny { p.lxE = p.lxK } else { _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }${TRAIL_VERIFY ? '; if _, e := lexInto(p.tx, nil, &lexStacks{lg: p.lg}); (e == nil) != (p.lxE == nil) || e != nil && *e != *p.lxE { panic("a kept lexer error is not the one its text gives") }' : ''} }; p.lxK = nil; if f := tooMany(p.toks); f != nil { p.lxE = f }; p.lg = p.lg[:0]; return p.lxE == nil }`;
+func (p *cursor) lexEnd() bool { p.settle(0, 0);${relexCuts(ir) ? ' if p.cutEnd() { p.cutOpen, p.cutAsk = p.cutAsk || max(p.pos, p.lookEnd()) >= len(p.toks), false };' : ''}${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; if p.lxK != nil && !p.lgAny { p.lxE = p.lxK } else { _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }${TRAIL_VERIFY ? '; if _, e := lexInto(p.tx, nil, &lexStacks{lg: p.lg}); (e == nil) != (p.lxE == nil) || e != nil && *e != *p.lxE { panic("a kept lexer error is not the one its text gives") }' : ''} }; p.lxK = nil; if f := tooMany(p.toks); f != nil { p.lxE = f }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 // The other recorded tokens (sigRecGo; a text token a signature can begin in), where the list is made from the tokens.
 const sigToksGo = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string[] => { const e = ir.elements; return e?.signature ? [`t.Kid == ${kidOf(ids, e.text!)} && func() bool { v, _ := ${guessFn}(p.tx, int(t.Off)); return v > 0 }()`, `t.Lid == ${lidOf(ids, e.signature.open)} && i > 2 && p.toks[i-1].Lid == ${lidOf(ids, e.tagClose)} && p.toks[i-2].Kid == ${kidOf(ids, ir.identToken!)} && p.toks[i-3].Lid == ${lidOf(ids, e.tagOpen)}`] : []; };
@@ -1903,7 +1908,7 @@ func (p *cursor) show() { n := len(p.hid) - 1; *p.hid[n].at = p.hid[n].t; p.hid 
 \tp.peekEnd = p.pos + 1
 \treturn &p.te[p.pos]
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash, true)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash, true)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { return inTokenSet(k, p.peek()) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; return inCtxWords(p.ctx, p.peek()) }
@@ -2390,6 +2395,35 @@ const goHoldFields = `
 	stuck  bool
 	base   string
 	at, to int`;
+// The strict documents' side of THE CUT (relex-family.ts). cutText: the lexer error of a text whose lexing stopped there, worked out by the
+// first LexError() (its lists are only read: any number of goroutines may ask, none waits, all get one answer); each edit makes another or none.
+const goCutFields = `
+	cut *cutText // (not nil: the lexing stopped early, and the first LexError() works the error out)`;
+const docLexEndGo = (ir: ParserIR): string => !ir.slash ? '' : !relexCuts(ir) ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n'
+  : '\td.lexErr, d.cut = nil, nil\n\tif !p.lexEnd() { pok = false; if cutOff(p.lxE) { d.cut = &cutText{} } else { d.lexErr = lexError(d.text, p.lxE) } }\n\td.cutOpen = p.cutOpen\n';
+const lexErrorGo = (ir: ParserIR, doc: string): string => !relexCuts(ir) ? `func (d *${doc}) LexError() *SyntaxError { return d.lexErr }` : `func (d *${doc}) LexError() *SyntaxError {
+	if d.cut == nil { return d.lexErr }
+	return d.cut.of(d.text, d.base, d.toks, d.tk, d.look, d.at, d.to)
+}`;
+const changeGo = (ir: ParserIR, doc: string, rows: boolean): string => !relexCuts(ir) ? '' : `	lim := 0
+${rows ? `	if d.root >= 0 && d.st.ok && (d.stuck || len(edits) == 1) { lim = ${goTarget.shared.cutTokens()}; if !d.live { lim = -lim } }
+` : ''}	return d.change(edits, lim, len(d.toks))
+}
+func (d *${doc}) change(edits []Edit, lim, oldN int) (ret int32) {
+`;
+// (of hands on a copy of look: relexReadsAnchor writes into the list it is given. The edit made it as long as this call wants it, so the
+// values stay, but two goroutines that ask at once must not write.)
+const cutTextGo = `type cutText struct { done atomic.Pointer[cutErr] }
+type cutErr struct { err *SyntaxError }
+func (c *cutText) of(text, base string, toks []alignMeta, tk []Tok, look []int, at, to int) *SyntaxError {
+	if r := c.done.Load(); r != nil { return r.err }
+	_, _, _, _, _, _, _, err, _ := windowRelexStep(base, toks, tk, append([]int(nil), look...), text, at, to, text[at:to+len(text)-len(base)], false, 0, true, nil)
+	r := &cutErr{}
+	if err != nil { r.err = lexError(text, err) }
+	if !c.done.CompareAndSwap(nil, r) { r = c.done.Load() }
+	return r.err
+}
+`;
 // The relex of an edit and the parse of its text (both Docs). A lexer error in the relex is the text's own (the relexed
 // stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream. A grammar with slash forms parses the
 // tokens before the error, as Parse does: the forms that parse demands may give the text another lexing.
@@ -2401,14 +2435,13 @@ const reparseCall = (ir: ParserIR, sites: boolean, toks: string, prefix: string,
   `d.reparse(${toks}${sites ? `, ${prefix}, ${suffix}` : ''}${ir.slash ? `, ${bad}, ${lerr}` : ''})`;
 const goEditBody = (ir: ParserIR, shared: SharedAlgorithms, sites: boolean, cst: boolean): string => {
   const takes = shared.relexTakes(ir), holds = shared.relexHolds(ir), slash = ir.slash !== undefined, stop = holds && slash;
-  const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate' });
+  const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate', lim: 'lim' });
   const drop = `d.root = -1${sites ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}`;
   return `${holds ? GO_HOLD : ''}	text, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr${stop ? ', lexed, kept' : ''} := ${relexCall}
 	if lerr != nil { ${holds ? 'd.stuck, d.base, d.at, d.to, text = true, text, prefix, suffix, applyEdits(d.text, edits)' : 'text = applyEdits(oldText, edits)'} }${holds ? ' else if d.stuck { d.stuck, d.base = false, "" }' : ''}
 	d.text = text
 	if lerr != nil {
-		d.lexErr = lexError(text, lerr)
-${holds ? `		d.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
+${stop ? '' : '		d.lexErr = lexError(text, lerr)\n'}${holds ? `		d.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
 		// (stopped after an edit: what the table's text shares is unknown)
 		if relexed > 0 { ${drop} }` : `		d.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
 		${drop}`}
@@ -2417,6 +2450,7 @@ ${stop ? `		// The tokens before the error, in the list's room (what they and th
 		cover := append([]Tok(nil), tk[kept:min(len(tk), kept+len(lexed)+1)]...)
 		stopped := append(tk[:kept], lexed...)
 		${reparseCall(ir, sites, 'stopped', 'min(d.st.p, kept)', '0', 'true', 'lerr')}
+		if ${cst ? 'd.e.cutOpen' : 'd.cutOpen'} { ${cst ? 'd.e.cutOpen' : 'd.cutOpen'} = false; copy(tk[kept:], cover); return d.change(nil, 0, oldN) }
 ` : slash ? `		_, stopped, whole${slResGo(ir)} := scanMetaToks(text)
 		${reparseCall(ir, sites, 'stopped', '0', '0', 'true', 'whole')}
 ` : ''}		a := &Align{OldN: oldN}
@@ -2996,7 +3030,7 @@ ${SITES ? `	p.siteBegin(&d.st, d.root >= 0, prefix, len(toks)-suffix, len(toks)-
 	if d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
 ${ENTRY_SITES || !FLAT_SITES ? `	if p.vtk != nil && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}	nb, kb := len(p.nodes), len(p.kids)
 ` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n	if !bad { p.gm, p.gl = d.toks, d.look }\n' : ''}	root := p.parse(d.text, toks)
-${ir.slash ? '	p.gm, p.gl, p.mt, p.ml = nil, nil, nil, nil\n' : ''}${ir.slash ? '	d.lexErr = nil\n	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : ''}	d.live = root >= 0
+${ir.slash ? '	p.gm, p.gl, p.mt, p.ml = nil, nil, nil, nil\n' : ''}${ir.slash ? '	d.lexErr = nil\n' + (relexCuts(ir) ? '	d.cut = nil\n	if cutOff(p.lxE) { d.cut = &cutText{} } else if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : '	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n') : ''}	d.live = root >= 0
 ${SITES ? `	if !d.live {
 ${FLAT_SITES ? '' : `		if p.held && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
 `}		if p.siteHold(&d.st) { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] } else { d.root = -1 }
@@ -3009,7 +3043,8 @@ ${FLAT_SITES ? '' : `		if p.held && !p.rEnd { for i := 0; i < len(p.iv); i += 2 
 	return 0, true`}
 }
 `;
-  const treeEqFn = `
+  const treeEqFn = `${relexCuts(ir) ? `
+${cutTextGo}` : ''}
 // checkTreeEq compares p's tree for text with a fresh parse on a separate engine.
 func (p *engine) checkTreeEq(text string, root int32) bool {
 	// Match TS/Rust: incomplete parse (root>=0 but pos!=len) is not a tree.
@@ -3089,7 +3124,7 @@ ${treeEqFn}${siteFns}
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
 type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}
-	live bool // root is the text's tree (else the table's, kept: siteHold)${shared.relexHolds(ir) ? goHoldFields : ''}
+	live bool // root is the text's tree (else the table's, kept: siteHold)${shared.relexHolds(ir) ? goHoldFields : ''}${relexCuts(ir) ? goCutFields : ''}
 }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }${G(`
@@ -3130,10 +3165,10 @@ func (d *Doc) Tree() (*CstBuilder, int32, bool) {
 }
 func (d *Doc) Align() *Align { return d.align }
 // LexError is the lexer error of the current text (nil when it lexes): the Doc then has no tree.
-func (d *Doc) LexError() *SyntaxError { return d.lexErr }
+${lexErrorGo(ir, 'Doc')}
 ${reparseFn}func (d *Doc) Edit(edits []Edit) (ret int32) {
 	defer d.publish()
-	oldText, oldN := d.text, len(d.toks)
+${changeGo(ir, 'Doc', SITES)}	oldText${relexCuts(ir) ? '' : ', oldN'} := d.text${relexCuts(ir) ? '' : ', len(d.toks)'}
 ${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
@@ -3508,7 +3543,7 @@ func (d *DocWith) reparse(${reparseGo(ir, true)}) (reused int, liveOk bool) {
 \t\tfr, pok = p.parse${entry}W()
 \t}
 \trecordToks(d.b, p.toks)${hasFailMemo(ir) ? '\n\td.cfm = p.cfmStore' : ''}
-${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
+${docLexEndGo(ir)}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
 \tif !d.live {
 \t\tif !rec || !p.siteHold(&d.st) { d.root = -1 }
 \t\treturn 0, true
@@ -3524,7 +3559,7 @@ func (d *DocWith) reparse(${reparseGo(ir, false)}) (reused int, liveOk bool) {
 \tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.lxBad, p.lxK = bad, lerr; if !bad { p.gm, p.gl = d.toks, d.look }' : ''}
 \tfr, pok := p.parse${entry}W()
 \trecordToks(d.b, p.toks)
-${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
+${docLexEndGo(ir)}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
 \tif !d.live { d.root = -1; return 0, true }
 \tif !fr.present { panic(errNoRoot) }
 \td.root = fr.h
@@ -3564,7 +3599,8 @@ type DocWith struct {${hasFailMemo(ir) ? '\n\tcfm      cfmStore // the failure m
 	align    *Align
 	validate bool
 	b        Builder
-	live     bool // whether root is the text's tree (as Doc's)${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${entriesFields}${G('\n\tgoal     Goal')}
+	live     bool // whether root is the text's tree (as Doc's)${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${relexCuts(ir) ? `${goCutFields}
+	cutOpen bool // the last parse's verdict is not the text's` : ''}${entriesFields}${G('\n\tgoal     Goal')}
 }
 
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
@@ -3598,10 +3634,10 @@ func (d *DocWith) SetValidate(v bool) { d.validate = v }
 func (d *DocWith) Text() string       { return d.text }
 func (d *DocWith) Root() int32        { if !d.live { return -1 }; return d.root }
 func (d *DocWith) Align() *Align      { return d.align }
-func (d *DocWith) LexError() *SyntaxError { return d.lexErr }
+${lexErrorGo(ir, 'DocWith')}
 
 func (d *DocWith) Edit(edits []Edit) (ret int32) {
-	oldText, oldN := d.text, len(d.toks)
+${changeGo(ir, 'DocWith', ENTRY_SITES)}	oldText${relexCuts(ir) ? '' : ', oldN'} := d.text${relexCuts(ir) ? '' : ', len(d.toks)'}
 ${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
@@ -5310,7 +5346,7 @@ package parser
 import (
 \t"fmt"
 ${lexText.includes('bits.') ? '\t"math/bits"\n' : ''}\t"strings"
-${recovery.includes('sync.') || opts.checks ? '\t"sync"\n' : ''}\t"unicode/utf8"
+${recovery.includes('sync.') || opts.checks ? '\t"sync"\n' : ''}${relexCuts(ir) ? '\t"sync/atomic"\n' : ''}\t"unicode/utf8"
 )
 
 // Slim hot-path token (kind/text via kindStr / src[Off:End]).
@@ -5562,6 +5598,8 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 \t\t}
 \t\ttryEdit(func() { d.Edit(edits) })
 \t}
+\t// (asked here for the first time: nothing is, between the edits)
+\tif !fast && sess.Goal == "" { if a, b := d.LexError(), NewDoc(d.Text()).LexError(); (a == nil) != (b == nil) || a != nil && *a != *b { panic(fmt.Sprint("the document's LexError is ", a, ", a new document's ", b)) } }
 \tvar align []byte
 \tif a := d.Align(); a != nil { align, _ = json.Marshal(a) }
 \treturn d, align

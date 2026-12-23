@@ -342,6 +342,9 @@ register moves at the lexer loop's merges, not element work.
   lexes and does not parse, the document keeps the tokens of the last text that did lex and the tree of the last one that did parse,
   without giving them out, and the next edit starts from those; the alignment of an edit after one that did not lex (`oldN`, `prefix`,
   `suffix`) counts against that text. A text the parser refuses has no tree either; ask `parse` for that error.
+  In a language with regular expressions the document may stop reading an edited text soon after the edit, where the parser has refused it
+  by then: its alignment says `newN` 0, as for a text that does not lex, and the lexer-error accessor reads on when it is asked, at the
+  cost of the text up to the error; asked after every key, every key pays that.
   (TypeScript's `validate: true`, the self-check the tests use, runs out of stack on a chain of 100,000 links.)
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);
