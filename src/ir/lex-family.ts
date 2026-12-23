@@ -1106,7 +1106,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
   const quotes = str ? quoteUnits(str.pattern) : [];
   if (str) {
     const see = (p: Ex): Stmt => if_(gt(p, 'look'), [set('look', p)]), blank = (i: Ex): Expr => and(lt(i, len('s')), le(code(i), I(32)));
-    fns.push({ name: EL_STR_FN, doc: 'Where the string that starts at p0 in an open tag ends if its closing quote is missing, or -1. It is where the next quote of its kind lies past\na place another part of the tag can begin (a line\'s end, a tag\'s delimiter, a name with `=`), what follows that quote cannot follow a string, and\nthe text between has a line\'s end or the same quote follows again. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int'], body: [
+    fns.push({ name: EL_STR_FN, doc: 'Where the string that starts at p0 in an open tag ends if its closing quote is missing, or -1. It is where the next quote of its kind lies past\na place another part of the tag can begin (a line\'s end, a tag\'s delimiter, a name with `=`), what follows that quote cannot follow a string, and\nthe text between has a line\'s end or no blank or tag\'s end stands right after the quote. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int'], body: [
       let_('look', 'look0'), let_('q', add('p0', I(1))), let_('stop', I(-1)), bool_('line', F),
       while_(and(lt('q', len('s')), ne(code('q'), code('p0'))), [
         let_('c', code('q')),
@@ -1128,9 +1128,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
         let_('r', add('q', I(1))), while_(or(nameAt('r'), blank('r')), [set('r', add('r', I(1)))]),
         see(add('r', I(2))),
         if_(or(ge('r', len('s')), any([hasAt('r', '='), hasAt('r', e.tagClose), hasAt('r', e.holeOpen), hasAt('r', '\\'), and(hasAt('r', '/'), any([e.tagClose, '/', '*'].map((u) => hasAt(add('r', I(1)), u))))])), [retN(I(-1), 'look')]),
-        ...(process.env.STR_RULE === '2'
-          ? [if_(and(not('line'), or(blank(add('q', I(1))), or(hasAt(add('q', I(1)), e.tagClose), hasAt(add('q', I(1)), '/' + e.tagClose)))), [retN(I(-1), 'look')])]
-          : [if_(and(not('line'), ne(code('r'), code('p0'))), [retN(I(-1), 'look')])]),
+        if_(and(not('line'), or(blank(add('q', I(1))), or(hasAt(add('q', I(1)), e.tagClose), hasAt(add('q', I(1)), '/' + e.tagClose)))), [retN(I(-1), 'look')]),
       ]),
       if_(and(hasAt('stop', e.tagClose), and(gt(sub('stop', I(1)), 'p0'), hasAt(sub('stop', I(1)), '/'))), [set('stop', sub('stop', I(1)))]),
       retN('stop', 'look'),
