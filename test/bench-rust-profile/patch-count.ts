@@ -21,8 +21,9 @@ sub('scratch.push(encode_leaf(tok_idx, tt_id as u8));', 'cnt_add(C_LEAF, 1); scr
 sub('fn checkpoint(&self) -> (usize, usize) { (self.nodes.len(), self.kids.len()) }', 'fn checkpoint(&self) -> (usize, usize) { cnt_add(C_CKPT, 1); (self.nodes.len(), self.kids.len()) }', 1);
 sub('fn restore(&mut self, ck: (usize, usize)) { self.nodes.truncate(ck.0);', 'fn restore(&mut self, ck: (usize, usize)) { cnt_restore(&self.nodes, ck.0, self.kids.len(), ck.1); self.nodes.truncate(ck.0);', 1);
 src = src.slice(0, r0) + region + src.slice(r1);
-const peek = 'fn peek(&mut self) -> Option<Tok> {\n';
-if (src.split(peek).length !== 2) throw new Error('Parser::peek not found exactly once');
+// (a parser emitted before its list had an end token returns an Option)
+const peek = ['fn peek(&mut self) -> Tok {\n', 'fn peek(&mut self) -> Option<Tok> {\n'].find((p) => src.split(p).length === 2);
+if (peek === undefined) throw new Error('Parser::peek not found exactly once');
 src = src.replace(peek, peek + '        cnt_add(C_PEEK, 1);\n');
 // The recognize forms' token tests (match_lit_r / match_tok_r) look at one token as a peek does
 // (peek_end = pos + 1): one that does not call peek() (the shared form, cursor.algo.ts) counts its

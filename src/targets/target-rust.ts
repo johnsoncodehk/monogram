@@ -11,7 +11,7 @@
 // parser allocates ~nothing per parse. Rule fns return `i32` (-1 = fail); sub-sequence
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
-import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
@@ -63,10 +63,10 @@ const guardCond = (g: Guard, t: string, keyed: boolean, recv = 'self'): string[]
 const ifRs = (conds: string[], body: string) => (conds.length ? `        if ${conds.join(' && ')} ${body}` : `        ${body}`);
 // A candidate list's Dispatch over the buffered token t: arm(i, keyed) is candidate i's statement.
 // opt: t is an Option<Tok> (none left: no key matches), bound as `t` inside a keyed section.
-const dispatchRsL = (t: string, opt: boolean): DispatchLowering => ({
-  sw: (by, cases) => `        match ${opt ? 't' : t}.${by} {\n${cases.map((c) => `        ${c.key} => {\n${c.arms.join('\n')}\n        }`).join('\n')}\n        _ => {}\n        }`,
-  nil: (sw) => `        if let Some(t) = ${t} {\n${sw}\n        }`,
-});
+const dispatchRsL: DispatchLowering = {
+  sw: (by, cases) => `        match t.${by} {\n${cases.map((c) => `        ${c.key} => {\n${c.arms.join('\n')}\n        }`).join('\n')}\n        _ => {}\n        }`,
+  nil: (sw) => sw,
+};
 // A match arm's keys (numeric ids), a run of three or more consecutive ones as one range pattern
 // (Rust syntax; the same arm).
 const keysRs = (keys: string[]): string => {
@@ -431,7 +431,7 @@ ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's hand
         self.max_look = look;
         self.st.tn = tn + count;${ENTRY_MULTI_RS ? '' : `
         self.st.ra += count;`}
-        self.pos = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}] as usize;
+        self.pos = (self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}] as usize).min(self.toks.len());   // (Toks: a row's end is from a table)
     }`;
 // Nested sites in PRE-order (the parser's side of preSitesRuntimeRs): one site function for a rule's
 // call at a site and, in an entry group, for an iteration of the entry repetition (row id ENTRY_GID).
@@ -594,7 +594,7 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
         self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
         let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
-        self.pos = last as usize; self.st.tn = tn + count; self.st.r_hint = e;
+        self.pos = (last as usize).min(self.toks.len()); self.st.tn = tn + count; self.st.r_hint = e;
         true
     }`;
 // ── The two frames of a construct that may have to undo what it tried ──
@@ -1556,7 +1556,7 @@ function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
   const fn = (which: 'same' | 'optional' | 'trigger'): string => shared.markupFn(which);
   const isName = m.nameKinds.map((k) => `u.kid == ${kidOf(ids, k)}`).join(' || ') || 'false';
   const f = (op: string, body: string): string => (rsNeed(`mk_${op}`) ? `    ${RS_INLINE}\n    fn mk_${op}(&mut self) -> bool {\n        ${body}\n    }\n` : '');
-  return f('open', 'self.mk = self.pos - 1; true') + f('more', `let t = match self.peek() { Some(t) => t, None => return true };
+  return f('open', 'self.mk = self.pos - 1; true') + f('more', `let t = self.peek();
         if t.lid != ${lidOf(ids, tagOpen)} { return true; }
         self.saw(self.pos + 2);
         if self.pos + 1 >= self.toks.len() { return true; }
@@ -2093,7 +2093,7 @@ const lvBpFnRs = (r: PrattRule): string => (r.lv?.prefix || r.lv?.binary ? `
     fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() } }` : '');
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
-const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
+const rsPeekOrFail = (p = 'self'): string => `let t = ${p}.peek();`;
 // An accept site: `set`, then node `id` finished and handed over (returned, or pushed).
 const rsAcceptRs = (id: number | string, rest: string, set = ''): string =>
   (SHAPE_RS ? `${set}self.fin_push::<{ ${slotArmRs(id)} }>(${rest}); return true;` : `${set}return Some(${finRs(id, rest)});`);
@@ -2168,7 +2168,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     ahead: (set, is) => `${recv}.${rsLib('ahead')}(${set}, ${is})`,
     second: (set) => `${recv}.${rsLib('second_in')}(${set})`,
     ctxWord: () => `${recv}.${rsLib('ctx_word')}()`,
-    sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
+    sameLine: (flag) => (flag === undefined ? `!${recv}.peek().nl` : `${recv}.peek().fl & ${flag} == 0`),
     adjacent: () => `${recv}.${rsLib('adjacent')}()`,
     follow: (open, close, set) => `${recv}.${rsLib('follow')}(${open}, ${close}, ${set})`,
     retag: (sig, open) => `${recv}.retag(${sig}, ${open})`,
@@ -2199,11 +2199,11 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       return `let p0 = p.pos;${r ? '' : ` let c = p.scratch.len();${rec ? ' let ct = p.st.tn;' : ''}`} let mut won = false; let mut e = p0; ${tries.join(' ')} if won { p.pos = e; } won`;
     },
     tokenIs: (by, id) => `t.${by} == ${id}`,
-    peekChoice: `let _ft = ${recv}.peek(); `,
-    guarded: (test, branch) => `if let Some(t) = _ft { if ${test} ${branch} }`,
+    peekChoice: `let t = ${recv}.peek(); `,
+    guarded: (test, branch) => `if ${test} ${branch}`,
     choice: (tries, total) => `${tries.join(' ')}${total ? '' : ' false'}`,
     // FIRST dispatch; restore pos/scratch/builder on arm half-failure (like a choice).
-    predictive: (arms) => `let t = match ${recv}.peek() { Some(t) => t, None => return false };\n${arms.map((a, i) => `        ${i === 0 ? 'if' : 'else if'} ${a.test} ${a.branch}`).join('\n')}\n        false`,
+    predictive: (arms) => `let t = ${recv}.peek();\n${arms.map((a, i) => `        ${i === 0 ? 'if' : 'else if'} ${a.test} ${a.branch}`).join('\n')}\n        false`,
     // A shape's step (building form): its slot tagged; a marked body's slots preceded by the
     // iteration marker (inserted when the body matched). Inherited context is refused before here.
     ...(SHAPE_RS && !r ? { shaped: (s: Step, body: string) => {
@@ -2275,20 +2275,20 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
 }
 
 // The Rust spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its two forms;
-// a guard reads the token bound by `if let Some(t)` (the buffered token is an Option).
+// a guard reads the buffered token t (past the last one the end token).
 const rsRuleBase = (recv: string) => ({
   ind: '        ',
   noTokens: 'self.toks.is_empty()',
   ifThen: (test: string, then: string) => `if ${test} ${then}`,
   armJoin: '\n',
-  peekOpt: `        let _ft = ${recv}.peek();`,
+  peekOpt: `        let t = ${recv}.peek();`,
   guard: (g: Guard, keyed: boolean, stmt: string) => {
     const c = guardCond(g, 't', keyed, recv);
-    return c.length && !keyed ? `        if let Some(t) = _ft { if ${c.join(' && ')} ${stmt} }` : ifRs(c, stmt);
+    return ifRs(c, stmt);
   },
-  dispatch: dispatchRsL('_ft', true),
+  dispatch: dispatchRsL,
   // The commit switch runs before the frame, over `self` (the recognize form's frame takes `p`).
-  commitPeek: '        let _ft = self.peek();',
+  commitPeek: '        let t = self.peek();',
   guardConds: (g: Guard) => guardCond(g, 't', false, 'self'),
   commitSw: commitSwRs,
 });
@@ -2319,7 +2319,7 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
     fn: (lines) => `    fn rec_${r.name}${k < 0 ? '' : '_run'}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
     accept: () => '{ return true; }',
     open: () => '        let p = self; let save = p.pos;',
-    peekOrFail: '        let t = match p.peek() { Some(t) => t, None => return false };',
+    peekOrFail: '        let t = p.peek();',
     fail: () => '        p.back(save);\n        false',
     openBest: () => '        let p = self; let save = p.pos; let mut best_pos = save;',
     cand: ({ cond }) => `{ if ${cond} && p.pos > best_pos { best_pos = p.pos; } p.back(save); }`,
@@ -2390,8 +2390,8 @@ const pickRs = (r: RdRule): PickLowering => ({
 function pickFnRs(r: RdRule, ids: LexIdPlan): string {
   return pickShell(r, ids, { ...rsRuleBase('self'), steps: rsSteps(ids, 'self', true) }, {
     fn: (lines) => `    fn pick_${r.name}(&mut self) -> i32 {\n${lines.join('\n')}\n    }`,
-    open: '        let save = self.pos;\n        let mut best_pos = save; let mut pi: i32 = -1;\n        let _ft = self.peek();',
-    live: (alts) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if !live { return -2; }\n        self.pick_in();`,
+    open: '        let save = self.pos;\n        let mut best_pos = save; let mut pi: i32 = -1;\n        let t = self.peek();',
+    live: (alts) => `        let live = ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')};\n        if !live { return -2; }\n        self.pick_in();`,
     cand: (i, cond) => `{ if ${cond} && (self.pos > best_pos || self.pos == best_pos && ${i} < pi) { best_pos = self.pos; pi = ${i}; } self.back(save); }`,
     // (none won exactly when the best end is still save: the form that reads best_pos after its last assignment)
     close: '        if best_pos > save { pi } else { -1 }',
@@ -2411,7 +2411,7 @@ function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = 
     fn: (lines) => `${sig}\n${lines.join('\n')}\n    }`,
     accept: (i, form) => `{ ${rsAcceptRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', setFormRs(form))} }`,
     open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ` let ck = self.b.checkpoint();${rec ? ' let tn = self.st.tn;' : ''}`}`,
-    peekOrFail: `        let t = match self.peek() { Some(t) => t, None => return ${rsNo()} };`,
+    peekOrFail: '        let t = self.peek();',
     fail: (clean) => (clean ? `        ${rsNo()}` : `        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);${rec ? ' self.st.tn = tn;' : ''}\n        ${rsNo()}`),
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the
     // rows of the best it beat (whose nodes stay in the builder, dropped from the child stack).
@@ -2440,7 +2440,7 @@ function valuedRuleRs(r: RdRule, ir: ParserIR, ids: LexIdPlan): string {
     arm: (i, form) => direct(i, { skip: 0, first: r.predictive ? 't' : null }, form, !r.clean),
     accept: (i, form) => `{ let v = self.fin_v::<{ ${slotArmRs(id(i))} }>(sb, save); ${setFormRs(form)}return v; }`,
     open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}`,
-    peekOrFail: '        let t = match self.peek() { Some(t) => t, None => return (0, 0) };',
+    peekOrFail: '        let t = self.peek();',
     fail: (clean) => (clean ? '        (0, 0)' : '        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);\n        (0, 0)'),
     openBest: (l) => `        let save = self.pos; let sb = self.scratch.len(); let ${mutRs(l)}ck = self.b.checkpoint();\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(l)}${l.forms ? ' let mut bfm: u8 = 0;' : ''}`,
     memo: true,
@@ -2575,8 +2575,8 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         let e = ${recovery ? 'if stk.tr.tot { lex_into_t_all(self.src, &mut t, &mut stk); None } else { lex_into_all(self.src, &mut t, &mut stk) }' : 'lex_into_all(self.src, &mut t, &mut stk)'};
         self.tr = stk.tr;
         self.tr.lx_e = e;
-        let u = std::mem::replace(&mut self.toks, t);
-        let q = u.iter().zip(&self.toks).take_while(|(a, b)| a == b).count();
+        let u = self.toks.set(t);
+        let q = u.iter().zip(self.toks.iter()).take_while(|(a, b)| a == b).count();
         ${recovery ? `// (HELD EXTENTS: a strict parse leaves whole lists. The first, at offset -1, is gs once it is no longer kept)
         let first = self.tr.gs.is_none() && self.tr.kp.first().map_or(true, |x| x.0 == 0);
         if X && !self.tr.tot { self.tr.kp.push((if first { -1 } else { 0 }, Vec::new(), u, self.tr.kg)); self.kp_trim(); } else if self.tr.gs.is_none() { self.tr.gs = Some(u); }
@@ -2590,7 +2590,7 @@ ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); 
     fn kp_len(&self, e: isize) -> isize { if e < 0 { self.tr.kl.len() as isize } else { self.tr.kp[e as usize].1.len() as isize } }
     fn kp_at(&self, e: isize, k: isize) -> isize { if e < 0 { self.tr.kl[k as usize] } else { self.tr.kp[e as usize].1[k as usize] } }
     fn kp_keep(&mut self, o: isize, i: usize) { self.tr.kp.push((o, std::mem::take(&mut self.tr.kl), self.toks[i..].to_vec(), self.tr.kg)); }
-    fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t, _) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
+    fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t, _) = self.tr.kp.remove(e as usize); self.toks.edit(|v| { v.truncate(c); v.extend(t); });${sk ? ' self.tr.sl_ok = false;' : ''} }
     fn kp_same(&self, i: usize) -> usize { i + self.tr.kp[self.tr.kp.len() - 1].2.iter().zip(&self.toks[i..]).take_while(|(a, b)| a == b).count() }
     fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); self.tr.kg = self.en_gen(); }
     fn kp_cut(&mut self) { let x = self.tr.kp.remove(0); if x.0 < 0 { self.tr.gs = Some(x.2); } }
@@ -2634,8 +2634,8 @@ ${markCellsRs()}    fn rb_pos(&mut self) -> isize { self.pos as isize }
 ${ir.slash ? '    fn rb_off(&mut self, i: isize) -> isize { self.tk_off(i as usize) }' : '    fn rb_off(&mut self, i: isize) -> isize { if (i as usize) < self.toks.len() { self.toks[i as usize].off as isize } else { 2147483647 } }'}
     fn rb_at(&mut self, o: isize) -> isize { self.toks.partition_point(|t| (t.off as isize) < o) as isize }` : ''}
 ${ir.slash ? `    fn rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let c = self.cap_open(i); let ok = self.rb_step(led, 1, d); self.cap_close(c); ok }
-    fn cap_open(&mut self, i: isize) -> Option<isize> { let o = self.rb_off(i); let mut t = self.toks.split_off(i as usize); t.append(&mut self.tr.cf); self.tr.cf = t; self.tr.cc.replace(o) }
-    fn cap_close(&mut self, c: Option<isize>) { self.tr.cc = c; self.toks.append(&mut self.tr.cf); if let Some(c) = c { let k = self.rb_at(c) as usize; self.tr.cf = self.toks.split_off(k); } }` : `    fn rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.toks.split_off(i as usize); let ok = self.rb_step(led, 1, d); self.toks.append(&mut tail); ok }`}
+    fn cap_open(&mut self, i: isize) -> Option<isize> { let o = self.rb_off(i); let mut t = self.toks.edit(|v| v.split_off(i as usize)); t.append(&mut self.tr.cf); self.tr.cf = t; self.tr.cc.replace(o) }
+    fn cap_close(&mut self, c: Option<isize>) { self.tr.cc = c; let cf = &mut self.tr.cf; self.toks.edit(|v| v.append(cf)); if let Some(c) = c { let k = self.rb_at(c) as usize; self.tr.cf = self.toks.edit(|v| v.split_off(k)); } }` : `    fn rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.toks.edit(|v| v.split_off(i as usize)); let ok = self.rb_step(led, 1, d); self.toks.edit(|v| v.append(&mut tail)); ok }`}
     fn rbm_get(&mut self, led: isize, i: isize, f: isize) -> isize { let at = ((i * ${n} + led) * 5 + f) as usize; if at < self.rbm.len() { self.rbm[at] as isize } else { 0 } }
     fn rbm_put(&mut self, led: isize, i: isize, f: isize, v: isize) {
         let at = ((i * ${n} + led) * 5 + f) as usize;
@@ -2781,13 +2781,13 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
             if (was === 't') return `let ${c0} = ${tk}; if !(${isOne(c0)}) { ${fail} } self.pos += 1;${tag}`;
             if (only !== null && unread) { last = ''; return `if !${eat(only)} { ${fail} }`; }
             if (only !== null) return `let ${c0} = match ${take(only)} { Some(t) => t, _ => { ${fail} } };${tag}`;
-            return `let ${c0} = match self.peek() { Some(t) if ${isOne('t')} => t, _ => { ${fail} } }; self.pos += 1;${tag}`;
+            return `let ${c0} = self.peek(); if !(${isOne(c0)}) { ${fail} } self.pos += 1;${tag}`;
           }
           last = '';
           Object.assign(h, { o: `o${n}`, e: `e${n}`, t: `t${n}` });
           const v = was !== null ? tk : 't', set = `${wants('off') ? put('o', `${v}.off`, 'u32', '0') : ''}${wants('end') ? put('e', `${v}.end`, 'u32', '0') : ''}${wants('tag') ? put('t', tagOf(v), 'isize', '-1') : ''}`;
           return was !== null ? `${was === 't' ? `if !(${isOne(v)}) { ${fail} }` : ''}${set} self.pos += 1;` : only !== null && unread ? `if !${eat(only)} { ${fail} }` : only !== null ? `match ${take(only)} { Some(t) => {${set} } _ => { ${fail} } }`
-            : `match self.peek() { Some(t) if ${isOne('t')} => {${set} } _ => { ${fail} } } self.pos += 1;`;
+            : `{ let t = self.peek(); if !(${isOne('t')}) { ${fail} }${set} } self.pos += 1;`;
         }
         last = '';
         Object.assign(h, { v: `v${n}`, f: `f${n}`, t: `t${n}`, o: `o${n}`, e: `e${n}` });
@@ -2816,18 +2816,18 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
           const alone = b.memo !== null || !c.predictive || !(b.clean || undone === 'all'), out = alone ? `break 'b${k}_${i};` : fail, [mark, undo] = alone ? marks(labels++, b, b.body, split) : ['', ''];
           const m = b.memo === null ? null : memoFrameRs(b.memo, labels++), matched = m === null ? '' : `${m.end(true)} `;
           first = b.first === null ? null : onlyFirst(b.body, b.first) ? 'known' : 't';
-          tk = 'u';
+          tk = `ft${k}`;
           const saved = decls, own: string[] = [];
           if (split) decls = own;
           const steps = alone ? within(b, () => run(b.body, out, split ? decl : nested, `${matched}${close}`)) : run(b.body, out, split ? decl : nested, close), body = split ? `${declared(own)}${steps}` : `${steps} ${matched}break 'a${k};`;
           decls = saved;
           const t = alone ? `${mark}${m === null ? '' : `${m.start}if !(${m.known}) { `}'b${k}_${i}: { ${body} } ${m === null ? '' : `${m.end(false)} } `}${undo}${c.predictive ? fail : ''}` : body;
-          if (b.first !== null) return `if let Some(u) = ft${k} { if ${[...b.first.lits.map((l) => `u.lid == ${lidOf(o.ids, l)}`), ...b.first.toks.map((x) => `u.kid == ${kidOf(o.ids, x)}`)].join(' || ')} { ${t}} }`;
+          if (b.first !== null) return `if ${[...b.first.lits.map((l) => `ft${k}.lid == ${lidOf(o.ids, l)}`), ...b.first.toks.map((x) => `ft${k}.kid == ${kidOf(o.ids, x)}`)].join(' || ')} { ${t}}`;
           return b.set === null || leafFirst(b.body) ? (mark === '' ? t : `{ ${t}}`) : `if self.${rsLib('ahead')}(${b.set}, true) { ${t}}`;
         });
         first = null; last = '';
         const rest = !c.total ? fail : split ? `${close}${finish(d.ends.get(c.branches)!)}` : '';
-        return `${split ? '' : `'a${k}: `}{ ${firsts ? `let ft${k} = ${was !== null ? `Some(${seen})` : 'self.peek()'}; ` : ''}${tries.join(' ')} ${rest} }`;
+        return `${split ? '' : `'a${k}: `}{ ${firsts ? `let ft${k} = ${was !== null ? seen : 'self.peek()'}; ` : ''}${tries.join(' ')} ${rest} }`;
       }
       case 'list': {
         const n = c.n, l = d.lists.get(n), own: string[] = [], inner = inside(c.body).some(kept), sep = c.delim !== null;
@@ -3007,7 +3007,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
         if self.capped { return (lw, lf); }${tail === 'none' ? '' : `
         let ${tail === 'reassigned' ? 'mut ' : ''}tail_closed = self.tail;`}
         'led: loop {
-            let t = match self.peek() { Some(t) => t, None => break };`,
+            let t = self.peek();`,
     bpClose: `        self.capped = false;
         self.form = form;
         (lw, lf)
@@ -3016,7 +3016,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
     fn ${r.name}_v_lv(&mut self, min_bp: i64) -> (u64, u64) { if self.enter() { let r_ = self.${r.name}_v(min_bp); self.bud += 1; r_ } else { (0, 0) } }` : ''}`,
     nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> (u64, u64) {
         self.capped = false;
-        let t = match self.peek() { Some(t) => t, None => return (0, 0) };`,
+        let t = self.peek();`,
     nudClose: `        // A sub-parse may leave self.capped set: only a capped arm that won makes THIS node capped.
         self.capped = bc;
         self.form = bf;
@@ -3104,7 +3104,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
                 ${commit ? `None => { ${undo} }` : `_ => ${lose}`}
             }${commit ? '' : '\n            self.back(save);'}
         }`; },
-    dispatch: dispatchRsL('t', false),
+    dispatch: dispatchRsL,
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
     committed: (conds, body, returns) => commitRs(conds, body, nudFailRs, returns),
@@ -3183,7 +3183,7 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
         if self.capped { return Some(left); }${tail === 'none' ? '' : `
         let ${tail === 'reassigned' ? 'mut ' : ''}tail_closed = self.tail;`}
         loop {
-            let t = match self.peek() { Some(t) => t, None => break };`,
+            let t = self.peek();`,
     bpClose: `        self.capped = false;
         self.form = form;
         Some(left)
@@ -3427,7 +3427,7 @@ ${sitesRs() ? `        // A new builder where nothing is adopted: no table, no s
         let old_root = self.root;
         ${rowToksRs() ? `if let Some(held_tk) = &self.held_tk { ${rowCheckRs('self.b', 'held_tk')} }` : rowCheckRs('self.b')}
         let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim && self.st.ok;
-` : '        let adopt = false;\n'}        let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt || first { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+` : '        let adopt = false;\n'}        let mut p = Parser::<_, true> { toks: Toks::new(ntoks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt || first { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
 ${ir.slash ? `        p.tr.lx_e = err;${hasSlashSkips(ir) ? ' p.tr.sl_ok = first;   // (the opening lex records its slash tokens; an edit keeps no list)' : ''}
 ` : ''}${sitesRs() ? `        if let (true, Some(o)) = (adopt, old_root) { p.b.edit_room(o, self.baseline); }
         let mark = p.b.checkpoint();
@@ -3441,7 +3441,7 @@ ${sitesRs() ? `        let (mut reused, mut live_ok) = (0usize, true);
         if self.live || !B::SUPPORTS_SHIFT {
             if let (true, Some(o), Some(r)) = (adopt, old_root, root) { live_ok = p.b.live_after(o, r, mark.0, self.validate); }
             self.root = root;
-            if B::SUPPORTS_SHIFT { reused = p.st.end(true); }${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}${rowToksRs() ? '\n            self.held_tk = if self.validate { Some(p.toks.clone()) } else { None };' : ''}
+            if B::SUPPORTS_SHIFT { reused = p.st.end(true); }${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}${rowToksRs() ? '\n            self.held_tk = if self.validate { Some(p.toks.to_vec()) } else { None };' : ''}
         } else {
 ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv.len()).step_by(2) {
                 let e = p.st.iv[i] as usize;
@@ -3452,7 +3452,7 @@ ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv
         std::mem::swap(&mut p.st, &mut self.st);
 ` : '        self.root = root;\n'}        if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks.v);
         ${sitesRs() ? '(reused, live_ok)' : '(0, true)'}
     }
 `;
@@ -3648,6 +3648,7 @@ const RS_RELEX_ARGS = { text: '&self.text', toks: 'std::mem::take(&mut self.toks
 /** Emit Builder trait, CstBuilder/SlimBuilder, sole Parser machine, and parse_with helpers. */
 // The `ahead` test's table: whether a token is in tokenSets[k] (see tokenSetBits).
 function tokenSetRuntimeRust(ir: ParserIR, ids: LexIdPlan): string {
+  checkEndToken(ir, ids);
   const b = tokenSetBits(ids, ir.tokenSets);
   const rows: string[] = [];
   for (let r = 0; r * b.width < b.words.length; r++) rows.push(`[${b.words.slice(r * b.width, (r + 1) * b.width).join(', ')}]`);
@@ -3721,7 +3722,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
         loop {
             ${((call) => (SHAPE_RS ? `if !${call} { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return false; }` : `let expr = match ${call} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
             if expr.present { self.scratch.push(expr.h); }`))(ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)')}
-            let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; } };
+            let next = self.peek();
 ${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid == ${kidOf(ids, "$templateTail")}) && !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; }\n` : ''}            if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
             if next.kid == ${kidOf(ids, "$templateTail")} { self.push_leaf(${ttIdOf(ar, '$templateTail')}, self.pos as u32, next.off, next.end); self.pos += 1; break; }
             self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()};
@@ -4136,7 +4137,7 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     std::mem::take(bm)
 }
 ` : ''}struct Parser<${rsLt()}B: Builder${SHAPE_RS ? '' : ' = CstBuilder'}, const X: bool = true> {
-    toks: Vec<Tok>,
+    toks: Toks,
     pos: usize,
     /// One past the furthest token the current entry's parse has examined, as far as recorded:
     /// a read past the current token (second_in, a composed '>') records here at once; a peek
@@ -4249,11 +4250,13 @@ ${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parse
     #[allow(dead_code)]
     fn saw(&mut self, e: usize) { if X && e > self.max_look { self.max_look = e; } }
     ${RS_INLINE}
-    fn peek(&mut self) -> Option<Tok> {
+    fn peek(&mut self) -> Tok {
         self.set_peek_end(self.pos + 1);
-        if self.pos < self.toks.len() { Some(self.toks[self.pos]) } else { None }
+        self.toks.at(self.pos)
     }
-${rsCursorFns((f) => f === 'back')}
+${rsNeed('match_lit_r') || rsNeed('match_tok_r') ? `    ${RS_INLINE}
+    fn here(&self) -> Tok { self.toks.at(self.pos) }
+` : ''}${rsCursorFns((f) => f === 'back')}
 ${memoMethodsRs(ir)}${recovery || sitesRs() ? rsCursorFns((f) => f === 'lookEnd' || f === 'lookReset') : ''}${rsNeed('tpl_cooked') ? `
     /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
     /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
@@ -4276,10 +4279,10 @@ ${rsNeed('tpl_far') ? `    #[cold]
     ${RS_INLINE}
     fn reset(&mut self, m: Mark) { self.back(m.pos); self.scratch.truncate(m.sb); self.b.restore(m.ck); }` : ''}${sitesRs() ? siteFnsRs() : ''}
 ${rsNeed('ahead') ? `    ${RS_INLINE}
-    fn ahead(&mut self, k: usize, is: bool) -> bool { match self.peek() { Some(t) => in_token_set(k, &t) == is, None => !is } }
+    fn ahead(&mut self, k: usize, is: bool) -> bool { in_token_set(k, &self.peek()) == is }
 ` : ''}${rsNeed('ctx_word') ? `    ${RS_INLINE}
     /// Whether the next token is a word the context in force reserves; outside every context it reads nothing.
-    fn ctx_word(&mut self) -> bool { ${ctxWordLids(ir, ids).length ? `self.ctx & ${ctxWordBits(ir)} != 0 && match self.peek() { Some(t) => in_ctx_words(self.ctx, &t), None => false }` : 'false'} }
+    fn ctx_word(&mut self) -> bool { ${ctxWordLids(ir, ids).length ? `self.ctx & ${ctxWordBits(ir)} != 0 && in_ctx_words(self.ctx, &self.peek())` : 'false'} }
 ` : ''}${rsNeed('second_in') ? `    /// Whether the token after the current one is in token set k (a longest-match candidate's SECOND guard).
     ${RS_INLINE}
     fn second_in(&mut self, k: usize) -> bool {
@@ -4328,9 +4331,9 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     ${RS_INLINE}
     fn take_v(&mut self) -> (u64, u64) { match self.scratch.pop() { Some(h) => self.b.value_of(h), None => (0, 0) } }` : ''}${rsNeed('take_lit') ? `
     ${RS_INLINE}
-    fn take_lit(&mut self, lid: u16) -> Option<Tok> { match self.peek() { Some(t) if t.lid == lid => { self.pos += 1; Some(t) } _ => None } }` : ''}${rsNeed('take_tok') ? `
+    fn take_lit(&mut self, lid: u16) -> Option<Tok> { let t = self.peek(); if t.lid != lid { return None; } self.pos += 1; Some(t) }` : ''}${rsNeed('take_tok') ? `
     ${RS_INLINE}
-    fn take_tok(&mut self, kid: u16) -> Option<Tok> { match self.peek() { Some(t) if t.kid == kid => { self.pos += 1; Some(t) } _ => None } }` : ''}${rsNeed('ls_len') ? `
+    fn take_tok(&mut self, kid: u16) -> Option<Tok> { let t = self.peek(); if t.kid != kid { return None; } self.pos += 1; Some(t) }` : ''}${rsNeed('ls_len') ? `
     // The list stack of the arms built from their children's values: its length, words onto it, an attempt undone.
     ${RS_INLINE}
     fn ls_len(&mut self) -> usize { self.b.with(move |a| a.ls.len()) }` : ''}${rsNeed('keep') ? `
@@ -4347,7 +4350,7 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     fn at_b(&mut self) -> (usize, (usize, usize)) { (self.pos, self.b.checkpoint()) }` : ''}${rsNeed('match_sep') ? `
     /// match_lit, the token left out of the child stack.
     ${RS_INLINE}
-    fn match_sep(&mut self, lid: u16) -> bool { match self.peek() { Some(t) if t.lid == lid => { self.pos += 1; true } _ => false } }` : ''}
+    fn match_sep(&mut self, lid: u16) -> bool { let ok = self.peek().lid == lid; if ok { self.pos += 1; } ok }` : ''}
     /// finish of engine arm A, its node pushed (an accept site's hand-over: rsAcceptRs).
     ${RS_INLINE}
     fn fin_push<const A: u16>(&mut self, sb: usize, fallback_off: usize, tok_start: usize) {
@@ -4395,15 +4398,16 @@ ${rsNeed('head_leaf_text') ? `    ${RS_INLINE}
     }
 ` : ''}${rsNeed('match_lit') ? `    ${RS_INLINE}
     fn match_lit(&mut self, lid: u16) -> bool {
-        match self.peek() {
-            Some(t) if t.lid == lid => { self.push_leaf(if lid >= LID_KW { ${ttIdOf(ar, '$keyword')} } else { ${punctId} }, self.pos as u32, t.off, t.end); self.pos += 1; true }
-            _ => false
-        }
+        let t = self.peek();
+        if t.lid != lid { return false; }
+        self.push_leaf(if lid >= LID_KW { ${ttIdOf(ar, '$keyword')} } else { ${punctId} }, self.pos as u32, t.off, t.end); self.pos += 1;
+        true
     }
 ` : ''}${rsNeed('match_comp') ? `    /// Match a composite '>'-led literal (a lookahead operand; never a tree leaf).
     ${RS_INLINE}
     fn match_comp(&mut self, lid: u16) -> bool {
-        if self.peek().is_none() { return false; }
+        self.set_peek_end(self.pos + 1);
+        if self.pos >= self.toks.len() { return false; }   // (gt_op reads the list from pos)
         let (c, n, _) = gt_op(&self.toks, self.pos);
 ${compLeadLids(ids).length > 0 ? `        // (the composite read examined the token after it, matched or not: TS's _opLid)
         if ${rsLeadEq(ids, 'self.toks[self.pos].lid')} { self.saw(self.pos + n + 1); }
@@ -4424,10 +4428,10 @@ ${compLeadLids(ids).length > 0 ? '' : `        self.saw(self.pos + n + 1);
 ` : ''}${rsNeed('match_tok') ? `    ${RS_INLINE}
     /// A token kind's leaf type id is its kid (ArenaIdPlan: TT_NAMES starts with the kids).
     fn match_tok(&mut self, kid: u16) -> bool {
-        match self.peek() {
-            Some(t) if t.kid == kid => { self.push_leaf(kid, self.pos as u32, t.off, t.end); self.pos += 1; true }
-            _ => false
-        }
+        let t = self.peek();
+        if t.kid != kid { return false; }
+        self.push_leaf(kid, self.pos as u32, t.off, t.end); self.pos += 1;
+        true
     }
 ` : ''}${rsNeed('call_rule') ? `    ${RS_INLINE}
     fn call_rule(&mut self, f: fn(&mut Self) -> ${rsRuleTy()}) -> bool {${SHAPE_RS ? `
@@ -4664,7 +4668,7 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default, const X: bool>(${rsLt() ? "src
     let ${rsNeed('bm_at') || rsNeed('cfm') ? 'mut ' : ''}ws = b.workspace_mut().map(std::mem::take).unwrap_or_default();
     b.restore((0, 0));
     let owned = std::mem::take(b);
-    ${rsNeed('cfm') ? 'let mut g = ' : ''}ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', rsNeed('bm_at') || rsNeed('cfm') ? 'ws' : null, 'gw')} b: owned, scratch: ws.scratch } }${rsNeed('cfm') ? ';\n    g.p.cfm_open();\n    g' : ''}
+    ${rsNeed('cfm') ? 'let mut g = ' : ''}ParseGuard { home: b, lex: ws.lex, p: Parser { toks: Toks::buffer(toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', rsNeed('bm_at') || rsNeed('cfm') ? 'ws' : null, 'gw')} b: owned, scratch: ws.scratch } }${rsNeed('cfm') ? ';\n    g.p.cfm_open();\n    g' : ''}
 }
 
 /// The tree of src, built with b: its root's handle, or the error of a text the grammar does not derive.
@@ -4673,10 +4677,10 @@ ${rsCstPub()}fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) ->
 ${rsCstPub()}fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}
     // (nothing reads a plain parse's look extent: Parser's X)
     let mut g = parse_begin::<B, false>(${rsLt() ? 'src, ' : ''}b${G(', goal_word(goal)')});
-    let p = &mut g.p;
-${ir.noteEscapes ? '    _ESC.with(|c| c.set(false));\n' : ''}    ${SLASH_RS ? `let e = lex_into(src, &mut p.toks, &mut g.lex);
-    std::mem::swap(&mut p.tr, &mut g.lex.tr);
-    p.tr.lx_e = e;` : 'if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { return Err(lex_error(src, e)); }'}${ir.noteEscapes ? '\n    p.b.lexed();' : ''}
+${ir.noteEscapes ? '    _ESC.with(|c| c.set(false));\n' : ''}    let (p, lex) = (&mut g.p, &mut g.lex);
+    ${SLASH_RS ? `let e = p.toks.edit(|t| lex_into(src, t, lex));
+    std::mem::swap(&mut p.tr, &mut lex.tr);
+    p.tr.lx_e = e;` : 'if let Some(e) = p.toks.edit(|t| lex_into(src, t, lex)) { return Err(lex_error(src, e)); }'}${ir.noteEscapes ? '\n    p.b.lexed();' : ''}
     p.scratch.clear();
     let r = p.${rsRootCall(ir)}();
     p.verdict(src, r)
@@ -4687,7 +4691,7 @@ struct ParseGuard<'x, ${rsLt()}B: Builder + Default, const X: bool> { home: &'x 
 impl<'x, ${rsLt()}B: Builder + Default, const X: bool> Drop for ParseGuard<'x, ${rsLt()}B, X> {
     fn drop(&mut self) {
         *self.home = std::mem::take(&mut self.p.b);
-        if let Some(t) = self.home.toks_mut() { *t = std::mem::take(&mut self.p.toks); }
+        if let Some(t) = self.home.toks_mut() { *t = self.p.toks.take(); }
         if let Some(w) = self.home.workspace_mut() {
             w.scratch = std::mem::take(&mut self.p.scratch);
             ${SLASH_RS ? 'self.lex.tr = self.p.tr.open();\n            ' : ''}w.lex = std::mem::take(&mut self.lex);${rsNeed('bm_at') ? `
@@ -4788,7 +4792,7 @@ const rsBlock = (lines: string[]): string[] => lines.map((l) => RS_IND + l);
 
 // The cursor family's methods (cursor.algo.ts) `only` admits, inside the Parser impl.
 const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
-  const t = emitCursorFamily(rustLowering, only, rsNeed('sl'));
+  const t = emitCursorFamily(rustLowering, only, rsNeed('sl'), true);
   return t ? t.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n') + (nl ? '\n' : '') : '';
 };
 // Shared-algorithm lowering: snake_case, `as` casts, owned String/Vec vs borrowed &str/&[T].
@@ -5275,6 +5279,36 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
 #[derive(Clone, Copy, PartialEq, Eq)]
 ${rsCstPub()}struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl: u8' : ''} }
 const _: () = assert!(std::mem::size_of::<Tok>() == 16);
+/// Behind the last token (cursor-family.ts): every test of it fails.
+const END_TOKEN: Tok = Tok { off: ${END_TOKEN.off}, end: ${END_TOKEN.end}, kid: ${END_TOKEN.kid}, lid: ${END_TOKEN.lid}, nl: ${END_TOKEN.nl}${ir.indent ? `, fl: ${END_TOKEN.fl}` : ''} };
+/// A parser's tokens v and behind them, in its spare capacity, END_TOKENs up to ext: the longest list so far + 1.
+/// INVARIANT: v's first init slots are initialized, init > v.len() (0: v is out) and never falls.
+struct Toks { v: Vec<Tok>, init: usize, ext: usize }
+impl std::ops::Deref for Toks { type Target = [Tok]; ${RS_INLINE} fn deref(&self) -> &[Tok] { &self.v } }
+impl Toks {
+    fn new(v: Vec<Tok>) -> Toks { let mut t = Toks::buffer(v); t.seal(); t }
+    fn buffer(v: Vec<Tok>) -> Toks { Toks { v, init: 0, ext: 0 } }
+    fn seal(&mut self) {
+        let n = self.v.len();
+        self.ext = self.ext.max(n + 1);
+        self.v.reserve_exact(self.ext - n);
+        for x in &mut self.v.spare_capacity_mut()[..self.ext - n] { x.write(END_TOKEN); }
+        self.init = self.ext;
+    }
+    fn edit<R>(&mut self, f: impl FnOnce(&mut Vec<Tok>) -> R) -> R { let was = std::mem::take(&mut self.init); let r = f(&mut self.v); self.seal(); debug_assert!(self.init >= was); r }${ir.slash ? `
+    fn set(&mut self, v: Vec<Tok>) -> Vec<Tok> { self.edit(|t| std::mem::replace(t, v)) }` : ''}
+    fn take(&mut self) -> Vec<Tok> { self.init = 0; std::mem::take(&mut self.v) }
+    /// The token at the parser's position: the one read of the list without a bounds check.
+    /// SAFETY: i < init (above; cursor-family.ts, POSITION). Never a caller's number.
+    ${RS_INLINE}
+    fn at(&self, i: usize) -> Tok {
+        debug_assert!(i < self.init);
+        let t = unsafe { *self.v.as_ptr().add(i) };
+        debug_assert!(i < self.v.len() || t == END_TOKEN);
+        t
+    }
+}
+
 ${SHAPE_RS ? '' : `/// What a Builder outside this file reads of a token (its fields are the parser's own).
 impl Tok {
     pub fn offset(&self) -> u32 { self.off }
@@ -5372,7 +5406,7 @@ ${SHAPE_RS ? '' : `// The CST over a fresh arena that lives in the returned Pars
 // Library callers use parse_with / Doc.
 fn ${G('parse_in(src: &str, gw: u8)', 'parse(src: &str)')} -> Result<(Parser${rsLt() ? "<'_>" : ''}, i32), SyntaxError> {
     let (toks, e) = lex_all(src);
-${ir.slash ? '' : '    if let Some(e) = e { return Err(lex_error(src, e)); }\n'}    let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}${ir.slash ? ' p.tr.lx_e = e;' : ''}
+${ir.slash ? '' : '    if let Some(e) = e { return Err(lex_error(src, e)); }\n'}    let mut p = Parser::<_, true> { toks: Toks::new(toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}${ir.slash ? ' p.tr.lx_e = e;' : ''}
     let r = p.${rsRootCall(ir)}();
     let h = p.verdict(src, r)?;
     Ok((p, h))
@@ -5489,7 +5523,7 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
         if n.present { self.p.scratch.push(n.h); }
         self.fin_off = if n.present { self.p.b.span_of(n.h, &self.p.toks).0 as isize } else { off };
     }
-    fn en_op_lid(&mut self) -> isize { let t = self.p.peek().unwrap(); let (lid, n, end) = self.p.op_read(t); self.op_n = n; self.op_end = end; lid as isize }
+    fn en_op_lid(&mut self) -> isize { let t = self.p.peek(); let (lid, n, end) = self.p.op_read(t); self.op_n = n; self.op_end = end; lid as isize }
     fn en_leaf_op_n(&mut self) { let (n, end) = (self.op_n, self.op_end); let p = &mut *self.p; let t = p.toks[p.pos]; p.push_leaf(${op}, p.pos as u32, t.off, end); p.pos += n; }
     fn en_leaf_op(&mut self) { let p = &mut *self.p; let t = p.toks[p.pos]; p.push_leaf(${op}, p.pos as u32, t.off, t.end); p.pos += 1; }
     fn en_leaf_kid(&mut self) { let p = &mut *self.p; let t = p.toks[p.pos]; p.push_leaf(t.kid as u16, p.pos as u32, t.off, t.end); p.pos += 1; }
@@ -5502,14 +5536,14 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
 ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }
 ${ir.container.back ? '' : `    fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
 `}` : ''}${hasRebind(ir) ? `    // The re-bind's capped operand, interpreted (rebind-family.ts).
-${ir.slash ? `    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let c = self.p.cap_open(i); let ok = self.ri_rb_step(led, 1, d); self.p.cap_close(c); ok }` : '    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.p.toks.split_off(i as usize); let ok = self.ri_rb_step(led, 1, d); self.p.toks.append(&mut tail); ok }'}
+${ir.slash ? `    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let c = self.p.cap_open(i); let ok = self.ri_rb_step(led, 1, d); self.p.cap_close(c); ok }` : '    fn ri_rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.p.toks.edit(|v| v.split_off(i as usize)); let ok = self.ri_rb_step(led, 1, d); self.p.toks.edit(|v| v.append(&mut tail)); ok }'}
 ` : ''}}
 
 ${ir.slash ? `/// p's tokens and trail from a lex of src (a total one, or the strict one, whose error p then holds), its caches by
 /// token index afresh.
 fn lex_tr<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &str, total: bool) -> Option<LexErr> {
     lex.tr = p.tr.open();
-    let e = if total { lex_into_t(src, &mut p.toks, lex) } else { lex_into(src, &mut p.toks, lex) };
+    let e = if total { p.toks.edit(|t| lex_into_t(src, t, lex)) } else { p.toks.edit(|t| lex_into(src, t, lex)) };
     std::mem::swap(&mut p.tr, &mut lex.tr);
     p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''}
     if !total { p.tr.lx_e = e; }
@@ -5520,8 +5554,8 @@ fn lex_tr<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &str,
 /// input, and the interpreted steps it took.
 pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, depth: isize) -> (Option<B::H>, usize) {
     let mut g = parse_begin::<_, true>(${rsLt() ? 'src, ' : ''}b${G(', 0')});
-    let p = &mut g.p;
-    ${ir.slash ? 'lex_tr(p, &mut g.lex, src, false);   // (with slash forms the tokens before a lex error are parsed, as parse_with does)' : 'if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }'}
+    let (p, lex) = (&mut g.p, &mut g.lex);
+    ${ir.slash ? 'lex_tr(p, lex, src, false);   // (with slash forms the tokens before a lex error are parsed, as parse_with does)' : 'if p.toks.edit(|t| lex_into(src, t, lex)).is_some() { return (None, 0); }'}
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: Vec::new(), ${ir.container && !ir.container.back ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
@@ -5766,7 +5800,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             }
             ${rowToksRs() ? `let old_tk: &[Tok] = match old { Some((_, t, ..)) => t, None => &[] };
             ` : ''}${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
-            let mut p = Parser::<_, true> { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             if let (Some(_), Some(o)) = (edit, old_root) { p.b.edit_room(o, self.baseline); }
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
@@ -5790,7 +5824,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 std::mem::swap(&mut p.st, &mut self.st);
                 self.strict = ${ir.slash ? 'strict' : 'Some(strict)'}; self.rtree = h; self.errs = errs;
                 if edit.is_none() { self.baseline = p.b.arena_len(); }
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks;
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
                 if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
                 return n;
             }` : ''}
@@ -5799,41 +5833,41 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
                 self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); }
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks;${REC_ROWS_RS ? `
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;${REC_ROWS_RS ? `
                 if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }` : ''}
                 return n;
             }
             ${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
-            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks); self.tr = p.tr;' : 'toks = p.toks;'}
-` : `            let mut p = Parser::<_, true> { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
+` : `            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             ${hasSlashSkips(ir) ? 'p.tr.sl_ok = _old.is_none();   // (the opening lex records its slash tokens; an edit keeps no list)\n            ' : ''}let fr = p.parse_${ir.entry}();${ir.slash ? '\n            let lexes = p.lex_end();' : ''}
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if ${ir.slash ? 'lexes && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len();
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks;
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
                 return 0;
             } }
             ${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
-            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks); self.tr = p.tr;' : 'toks = p.toks;'}
+            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
 `}        }
         // the recovery (a soft text's strict run is here: it may accept)
-        let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+        let mut p = Parser::<_, true> { toks: Toks::new(toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
 ${ir.slash ? `        if self.soft {
             // parse()'s verdict first, as parse_total's: a soft text it accepts keeps its tree, no strict error
-            let tk = std::mem::take(&mut p.toks);
+            let tk = p.toks.take();
             match strict_in(&mut p, &mut LexStacks::default(), &self.text) {
                 Ok(h) => {
                     self.rtree = Some(h);
-                    self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks;
+                    self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
                     self.tr.gs = Some(tk);
                     return 0;
                 }
-                Err(d) => { self.soft_strict = Some(d); p.toks = tk; p.tr = p.tr.open(); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''} }
+                Err(d) => { self.soft_strict = Some(d); p.toks.set(tk); p.tr = p.tr.open(); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''} }
             }
         }
 ` : ''}        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo); (h, errs) };
         self.rtree = h; self.errs = errs;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks;
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
         0
     }
 }
@@ -5869,7 +5903,7 @@ ${ir.slash ? `/// (With slash forms parse() reads the tokens before a lex error,
 fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &str) -> Result<B::H, Diagnostic> {
     lex_tr(p, lex, src, false);
 ` : `fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &str) -> Diagnostic {
-    if let Some(e) = lex_into(src, &mut p.toks, lex) {
+    if let Some(e) = p.toks.edit(|t| lex_into(src, t, lex)) {
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
         return Diagnostic { offset: le.offset, end, message: le.message, related: None };
@@ -5892,8 +5926,8 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
 pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {${G(` parse_total_in(src, b, 0) }
 fn parse_total_in<'a, B: Builder + Default>(src: &'a str, b: &mut B, gw: u8) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {`)}
     let mut g = parse_begin::<_, true>(${rsLt() ? 'src, ' : ''}b${G(', gw')});
-    let p = &mut g.p;
-    let lex_err = ${ir.slash ? 'lex_tr(p, &mut g.lex, src, true)' : 'lex_into_t(src, &mut p.toks, &mut g.lex)'};
+    let (p, lex) = (&mut g.p, &mut g.lex);
+    let lex_err = ${ir.slash ? 'lex_tr(p, lex, src, true)' : 'p.toks.edit(|t| lex_into_t(src, t, lex))'};
 ${hardLexTest(!!ir.indent, 'e.kind', '==', true) === null ? '' : `    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==', true)} {
         // A lexer error a total lex does not continue past: no root, and parse()'s error.
         return (None, hard_errs(src, e${ir.slash ? G(', gw') : ''}), None, (0, 0, 0, 0));
@@ -5904,9 +5938,9 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==', true) === null ? '' : `    if let Som
     let mut strict_lex: Option<Diagnostic> = None;
     if lex_err.is_some() {
         lexd = lex_diagnostics(src, &p.toks, &lex_flags(src, &p.toks));
-        ${ir.slash ? `match strict_in(p, &mut g.lex, src) { Ok(h) => return (Some(h), Vec::new(), None, (0, 0, 0, 0)), Err(d) => strict_lex = Some(d) }
-        lex_tr(p, &mut g.lex, src, true);` : `strict_lex = Some(strict_in(p, &mut g.lex, src));
-        lex_into_t(src, &mut p.toks, &mut g.lex);`}
+        ${ir.slash ? `match strict_in(p, lex, src) { Ok(h) => return (Some(h), Vec::new(), None, (0, 0, 0, 0)), Err(d) => strict_lex = Some(d) }
+        lex_tr(p, lex, src, true);` : `strict_lex = Some(strict_in(p, lex, src));
+        p.toks.edit(|t| lex_into_t(src, t, lex));`}
     }
     let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new());${ir.slash ? `
     // (its tokens, in the forms this parse demanded, are more than a tree can name: no root, and parse()'s error)
@@ -5939,7 +5973,7 @@ ${ir.slash ? `    if !soft && p.tr.any {
         // The run began with the total lex's tokens and went on, from its first demand, with the strict lex's. For some texts (an element
         // that does not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start.
         p.b.restore(ck);
-        let t = p.tr.gs.take().unwrap_or_else(|| std::mem::take(&mut p.toks));
+        let t = p.tr.gs.take().unwrap_or_else(|| p.toks.take());
         p.pos = 0;
         p.look_reset();
         p.capped = false; p.form = 0; p.tail = false; p.ctx = ${G(`p.gw & ${GOAL_CTX_RS}`, '0')};
@@ -5957,7 +5991,7 @@ ${ir.slash ? `    if !soft && p.tr.any {
 /// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
 fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
 ${ir.slash ? `    // (it demands slash forms as the strict run does, from the total lex's tokens again)
-    if let Some(t) = p.tr.gs.take() { p.toks = t; p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''}${hasSlashSkips(ir) ? ' p.tr.sl_ok = false;' : ''} }
+    if let Some(t) = p.tr.gs.take() { p.toks.set(t); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''}${hasSlashSkips(ir) ? ' p.tr.sl_ok = false;' : ''} }
     p.tr.any = false; p.tr.lx_e = None; p.tr.tot = true; p.kp_end();
 ` : ''}    p.scratch.clear();
     p.pos = 0;

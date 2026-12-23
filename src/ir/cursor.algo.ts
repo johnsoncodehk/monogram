@@ -1,12 +1,14 @@
 /* Cursor family (algo-TS: the subset is described in src/algo-ts.ts): the parser cursor's run-time
    helpers, authored once and printed as engine methods of every target over the cursor's fields.
    Compiled by `npm run gen` into cursor.algo.gen.ts; cursor-family.ts instantiates it. */
-import { type bool, type idx, type int, type lid, type toks } from './algo-ts-prelude.ts';
+import { type bool, type idx, type int, type lid, type tok, type toks } from './algo-ts-prelude.ts';
 
 /* Generation-time input. `slash`: the grammar has slash forms (ParserIR.slash: a regex token and
    punctuation literals that begin as it does), whose tokens the parser may read in another form
-   than the lexer's (a relex): a skip may not rest on a stretch that holds one (slashIn). */
-declare const $: { slash: bool };
+   than the lexer's (a relex): a skip may not rest on a stretch that holds one (slashIn).
+   `end`: the target keeps an end token behind the list (cursor-family.ts END_TOKEN), so the token at
+   pos is read without asking whether there is one. */
+declare const $: { slash: bool; end: bool };
 
 /* The engine's fields (each target keeps them under these names): the position, the token list,
    and the look extent: peekEnd one past the latest peek, maxLook the furthest token peeked before
@@ -46,13 +48,21 @@ export function lookReset(): void {
   peekEnd = 0;
 }
 
+/* Each target's, where `$.end`: the token at pos, past the last one the end token. */
+// @method @reads
+export declare function here(): tok;
+
 /* The recognize forms' token tests (ParserIR.forms): the next token's literal id / kind against
    the argument, a peek, and past it on a match; nothing built. */
 // @inline @method
 export function matchLitR(lid: lid): bool {
   let i: idx = pos;
   peekEnd = i + 1;
-  if (i >= toks.length || toks[i].lid !== lid) return false;
+  if ($.end) {
+    if (here().lid !== lid) return false;
+  } else {
+    if (i >= toks.length || toks[i].lid !== lid) return false;
+  }
   pos = i + 1;
   return true;
 }
@@ -61,7 +71,11 @@ export function matchLitR(lid: lid): bool {
 export function matchTokR(kid: lid): bool {
   let i: idx = pos;
   peekEnd = i + 1;
-  if (i >= toks.length || toks[i].kid !== kid) return false;
+  if ($.end) {
+    if (here().kid !== kid) return false;
+  } else {
+    if (i >= toks.length || toks[i].kid !== kid) return false;
+  }
   pos = i + 1;
   return true;
 }
