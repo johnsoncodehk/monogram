@@ -97,7 +97,7 @@ elements: {
   closeTag: 'JSXClose',       // `</`, lexed only in children
   selfClose: 'JSXSelfClose',  // `/>`, lexed only in a tag
   hole: { open: '{', close: '}' },
-  typeParameters: { head: /* `<T,` `<T =` `<T extends U` */, signature: { open: '(', close: ')', then: ['=>', ':'] } },
+  typeParameters: { head: /* `<T,` `<T =` `<T extends U` */, signature: { open: '(', close: ')', then: ['=>', ':'], begin, certain, unclosed } },
 }
 ```
 
@@ -112,8 +112,8 @@ there ([`test/fixtures/elementdialect.ts`](../test/fixtures/elementdialect.ts) h
 template literal's hole stack, so an incremental re-lex restarts outside every element as it
 restarts outside every template. `typeParameters` is TypeScript's: a `<` at an operand position
 that begins a type-parameter list (tsc's own JSX lookahead for `<T,` / `<T extends U`, and a
-`<T>(…)` signature, which the lexer decides by lexing the group and keeping or discarding it).
-A grammar that declares no `typeParameters` gets no such rewind.
+`<T>(…)` signature, which the lexer guesses at from the text and the parser decides: after a
+type-parameter list it asks for code, after a start tag for text, and the lexer reads on in that form).
 
 A text token that is a whole declaration (XML's `<?xml …?>`, a `<!DOCTYPE …>` with its internal subset)
 is one token to the parser. For the TextMate and Monarch grammars it can say what stands inside it:
@@ -141,9 +141,6 @@ whose cause is "needs parser context"; they are not to be shaved with more lexer
 
 | Shape | Witness | Lexer reads | tsc reads |
 |---|---|---|---|
-| an attribute-less element whose text starts with `( … ):` | `<li>(1): one</li>` | a type-parameter signature | text |
-| a call signature with type parameters and no return type | `interface I { <T>(x: T); }` | an element | a signature |
-| a comment inside a type-parameter head | `<T /* c */,>(x: T) => x` | an element | type parameters |
 | an element right after a statement that ASI ends on a value | `import a from "b"`⏎`<h>it's</h>;` | a comparison (as for `/re/` there) | an element |
 
 (A backslash in an attribute string, once a fifth row, needed a tag-only string token, not

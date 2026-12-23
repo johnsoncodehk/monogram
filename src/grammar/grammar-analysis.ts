@@ -15,8 +15,8 @@
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
-import { tokenPatternFirstCharSet } from './token-pattern.ts';
+import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern } from './types.ts';
+import { tokenPatternFirstCharSet, tokenPatternToRegex } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
 const patternFirst = (p: Parameters<typeof patternInfoOf>[0]): [number, number][] => patternInfoOf(p).first as [number, number][];
 
@@ -1351,6 +1351,43 @@ export function tagOpenInTag(grammar: Grammar, region: Pick<ElementRegion, 'tagO
   };
   for (const r of grammar.rules) arm(r.body);
   return [...lits].some((l) => l.startsWith(lit));
+}
+
+// JavaScript's \s.
+export const JS_WS: TokenPattern = { type: 'charClass', negate: false, items: [
+  { type: 'range', from: '\t', to: '\r' }, ...[' ', '\u00a0', '\u1680'].map((value) => ({ type: 'char' as const, value })),
+  ...Array.from({ length: 11 }, (_, i) => ({ type: 'char' as const, value: String.fromCharCode(0x2000 + i) })), ...['\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'].map((value) => ({ type: 'char' as const, value })),
+] };
+// Code trivia as a pattern: blanks and the grammar's skip tokens (comments).
+export const triviaPattern = (tokens: readonly TokenDecl[]): TokenPattern =>
+  ({ type: 'repeat', body: { type: 'alt', items: [JS_WS, ...tokens.filter((t) => t.flags.includes('skip')).map((t) => t.pattern)] }, min: 0, greedy: true });
+// What a signature begins with after its type-parameter list, in the text, as a regex's source: its bracket and what
+// a parameter list can begin with, code trivia before each. A comment is matched whole or not at all, as a lexer
+// matches it (the lookahead with its back reference: a regex does not give back what it matched there), else
+// `// (a: b)` would begin a signature inside the comment.
+export function signatureStart(tokens: readonly TokenDecl[], sig: { open: string; begin: TokenPattern }): string {
+  const trivia = (n: number): string => `(?=(?<trivia${n}>${tokenPatternToRegex(triviaPattern(tokens))}))\\k<trivia${n}>`;
+  return `${trivia(1)}${tokenPatternToRegex(sig.open)}${trivia(2)}(?:${tokenPatternToRegex(sig.begin)})`;
+}
+// The units the lexers' guess at a signature reads for its closer (lex-family.ts EL_GUESS_FN): a bound, so that a
+// text of n such heads costs O(n).
+export const SIGNATURE_LOOK = 256;
+// What can follow a signature's closer where none of its `then` does (`{ <T>(x: T); }`).
+export const SIGNATURE_ENDS = ';,}';
+// The rules that read a type-parameter list where the region has a signature (ElementRegion.typeParameters):
+// every arm is `tagOpen … tagClose` and no element arm (it references neither the close-tag nor the
+// self-close token). The lexer opens an element at such a list's tagOpen where an operand may start and no
+// `head` begins it; the list's reader demands code there (interpreter.ts recode, trail.algo.ts recode).
+export function typeParameterLists(grammar: Pick<Grammar, 'rules' | 'elements'>): string[] {
+  const el = grammar.elements;
+  if (!el?.typeParameters?.signature) return [];
+  const isLit = (e: RuleExpr | undefined, v: string): boolean => e?.type === 'literal' && e.value === v;
+  const closers = [el.closeTag, el.selfClose];
+  const list = (e: RuleExpr): boolean => e.type === 'seq' && isLit(e.items[0], el.tagOpen) && isLit(e.items[e.items.length - 1], el.tagClose)
+    && !e.items.some((it) => it.type === 'ref' && closers.includes(it.name));
+  const found = grammar.rules.filter((r) => (r.body.type === 'alt' ? r.body.items : [r.body]).every(list)).map((r) => r.name);
+  if (found.length === 0) throw new Error(`elements.typeParameters.signature: no rule reads a type-parameter list (${el.tagOpen} … ${el.tagClose})`);
+  return found;
 }
 
 /**

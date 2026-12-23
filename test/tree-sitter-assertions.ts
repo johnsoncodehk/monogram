@@ -118,7 +118,8 @@ const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
   typescript:      { lowered: 165, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
   javascriptreact: { lowered: 79,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescriptreact: { lowered: 173, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
+  // (lookahead: two more than typescript's, the arrow arms' `not(<Name>)`, jsx.ts noLoneName)
+  typescriptreact: { lowered: 173, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 68, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

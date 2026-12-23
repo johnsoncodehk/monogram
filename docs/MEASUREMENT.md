@@ -211,7 +211,7 @@ Go targets.
 
 ### Edit sessions
 
-Six fixed typing sessions ([`test/bench-targets/edit-sessions.ts`](../test/bench-targets/edit-sessions.ts)),
+Seven fixed typing sessions ([`test/bench-targets/edit-sessions.ts`](../test/bench-targets/edit-sessions.ts)),
 each replayed by the three targets through their public documents (strict: `createDoc` / `NewDoc` /
 `Doc::new`; total: `createTotalDoc` / `NewTotalDoc` / `TotalDoc::new`) of parsers emitted with total
 parsing: a string typed one character per edit at one place past the middle of the text and deleted
@@ -223,6 +223,7 @@ again one character per edit.
 | `ts-broken` | the same place | total | ` if (ok) { foo(a.b); }`, 1 round | 44 | 2 (23, 36) |
 | `html-strict` | `html-text.html` (374 KB), inside a word of element text | strict | `hello world`, 16 rounds | 352 | 1 (249) |
 | `html-broken` | the same place | total | `<p>hi</p>`, 1 round | 18 | 3 (7, 11, 17) |
+| `tsx-strict` | `jsx-corpus.tsx` (169 KB), inside an element's text; refused while the typed tag is unfinished | strict | `<i a="b">(c)</i> d`, 1 round | 36 | not counted |
 | `yaml-strict` | `services.yaml` (103 KB, generated: `test/bench-rust-profile/yaml-input.ts`), at the end of a plain scalar | strict | `hello world`, 10 rounds | 220 | not counted |
 | `yaml-broken` | the same text, after the last item of a flow sequence | total | `, {a: b}`, 1 round | 16 | not counted |
 

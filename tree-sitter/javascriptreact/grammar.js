@@ -159,7 +159,6 @@ module.exports = grammar({
       prec.right(27, seq(field('operator', choice("!", "~", "+", "-", "typeof", "void", "delete", "await")), $.expr)),
       prec.right(29, seq(field('operator', choice("++", "--")), $.expr)),
       prec.left(32, seq($.expr, $._same_line_1, field('operator', choice("++", "--")))),
-      $.jsxelement,
       "true",
       "false",
       "null",
@@ -202,7 +201,8 @@ module.exports = grammar({
       seq("async", $._same_line_3, "function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block),
       seq("async", $._same_line_3, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block),
       seq(repeat($.decorator_expr), "class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"),
-      seq(repeat($.decorator_expr), "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}")
+      seq(repeat($.decorator_expr), "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"),
+      $.jsxelement
     ),
 
     expression: $ => seq($.expr, repeat(seq(",", $.expr))),

@@ -287,18 +287,30 @@ export function summarize(label: string, rows: (ContractRow | null)[]): string {
 // lexer's in the forms the tree states: a leaf that begins with a slash is the regex token or a slash literal.
 // Where those are the lexer's guesses the tokens are the guessed ones (`toks`); else the total lex runs again with
 // the tree's forms (TS_LEX_AS), and a tree is held to that: a leaf of no such lex, or a token of it that is no leaf, fails.
+// A tagOpen has two forms as well where the grammar's elements have a type-parameter signature (trail.algo.ts recode,
+// retag): the leaf after the `>` of a type-parameter list or of a start tag states it, a text token (true) or the
+// signature's bracket (false); any other leaf is the same token in both.
 // (lexed: the tokens the strict lexer gives before its error, the ones an interpreted strict parse runs on.)
 type SlashLex = { toks: <T extends { off: number; kind: string }>(src: string, toks: T[], root: Node, lex: (src: string, forms: [number, boolean][]) => T[] | null) => T[]; lexed: (src: string, error: unknown) => number };
 export function slashLexOf(grammar: Grammar): SlashLex | null {
   const forms = slashFormsOf(grammar);
   if (forms === null) return null;
-  const lex = compileTokenizer(lexSpecOf(grammar), true);
+  const lex = compileTokenizer(lexSpecOf(grammar), true), el = grammar.elements, signature = el?.typeParameters?.signature;
   return {
     toks: (src, toks, root, lexTotal) => {
       const guess = new Map(toks.map((t) => [t.off, t.kind === forms.regex])), forced = new Map<number, boolean>();
-      let differs = false;
+      let differs = false, close = false;
+      const open: number[] = [];   // the tagOpens not closed yet
       const walk = (x: Node): void => {
         if (x.children) { x.children.forEach(walk); return; }
+        if (signature) {
+          const lit = src.slice(x.offset, x.end), text = x.tokenType === el!.text;
+          // (the lexer's guess is not on the tagOpen itself: such a form asks for the lex)
+          if (close && (text || lit === signature.open) && open.length > 0) forced.set(open[open.length - 1]!, text), differs = true;
+          if (close) open.pop();
+          close = !text && lit === el!.tagClose;
+          if (!text && lit === el!.tagOpen) open.push(x.offset);
+        }
         const rx = x.tokenType === forms.regex;
         if (!rx && !forms.lits.includes(src.slice(x.offset, x.end))) return;
         forced.set(x.offset, rx);

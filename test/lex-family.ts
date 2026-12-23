@@ -390,11 +390,11 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 
 // ── 6b. an element region's routines are the interpreter's (src/interpreter/lexer.ts) ──
 // The region tokens (children text, tag tokens) scan to their regex's end; the type-parameter
-// vetoes decide what the interpreter's LX_TP_HEAD / LX_TP_SIG regexes decide, on every text built
+// veto decides what the interpreter's LX_TP_HEAD regex decides, on every text built
 // from a vocabulary of the pieces they read, and how far they read bounds where they could have
 // looked (an extension of the text past that bound never changes the decision).
 {
-  const { scannerName, EL_OPENS_FN, EL_NOT, EL_OPEN, EL_SPECULATE } = await import('../src/ir/lex-family.ts');
+  const { scannerName, EL_OPENS_FN, EL_NOT, EL_OPEN } = await import('../src/ir/lex-family.ts');
   let scanned = 0, decided = 0;
   for (const path of ['../typescriptreact.ts', '../javascriptreact.ts', './fixtures/elementdialect.ts', './fixtures/textdialect.ts']) {
     const g = (await import(path)).default as Grammar;
@@ -402,7 +402,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const e = gir.elements!;
     const region = [...(e.text ? [e.text] : []), ...e.tagTokens];
     // the TS target returns the opens step's second value in a module slot (tsSlotted in src/targets/target-ts.ts)
-    const opens = e.entry === 'operand' && (e.head || e.signature) ? [EL_OPENS_FN, `${EL_OPENS_FN}_r1`] : [];
+    const opens = e.entry === 'operand' && e.head ? [EL_OPENS_FN, `${EL_OPENS_FN}_r1`] : [];
     const f = join(dir, `el${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
     writeFileSync(f, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${[...region.map((n) => scannerName(n)), ...opens].join(', ')} };\n`);
@@ -447,14 +447,33 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
         }
       }
     }
+    // The guess at a signature (EL_GUESS_FN): an insertion at or past the read it reports never changes it (a
+    // document re-lexes a token from the read bounds alone: a bound too small keeps a guess the text no longer gives).
+    if (e.signature) {
+      const { EL_GUESS_FN } = await import('../src/ir/lex-family.ts');
+      const fg = join(dir, `el${mod++}.ts`);
+      writeFileSync(fg, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${EL_GUESS_FN}, ${EL_GUESS_FN}_r1 };\n`);
+      const gm = await import(pathToFileURL(fg).href) as Record<string, unknown>;
+      const guess = (t: string): [number, number] => { const v = (gm[EL_GUESS_FN] as (s: string, p: number) => number)(t, 0); return [v, gm[`${EL_GUESS_FN}_r1`] as number]; };
+      const PARTS = ['(', ')', 'x', ':', '...', '=>', ' ', '</', '<', ';', '/*', '*/'], texts: string[] = [];
+      const grow = (t: string, d: number): void => { texts.push(t); if (d < 4) for (const q of PARTS) grow(t + q, d + 1); };
+      grow('(', 0); grow(' (x: ', 1); grow('/**/(', 2); grow('(x)', 1);
+      const seen = new Set<number>();
+      for (const t of texts) {
+        const [v, re] = guess(t);
+        decided++; seen.add(v);
+        for (let at = re; at <= t.length; at++) for (const tail of ['x', ' ', '(', ')', '/', ':', '=>', '</']) {
+          const u = t.slice(0, at) + tail + t.slice(at);
+          if (guess(u)[0] !== v) { fail(`${g.name}: ${EL_GUESS_FN}(${JSON.stringify(t)}) = ${v} read to ${re}, but ${JSON.stringify(u)} gives ${guess(u)[0]}`); break; }
+        }
+      }
+      if (seen.size !== 4) fail(`${g.name}: ${EL_GUESS_FN} gave only ${[...seen].join(', ')} of its 4 values on these texts`);
+    }
     if (!opens.length) continue;
     const tp = g.elements!.typeParameters!;
     const head = tp.head ? new RegExp(`(?:${tokenPatternToRegex(tp.head)})`, 'y') : null;
-    const ident = g.tokens.find((t) => t.identifier)!;
-    const sig = tp.signature ? new RegExp(`\\s*(?:${tokenPatternToRegex(ident.pattern)})\\s*>\\s*\\(`, 'y') : null;
     const want = (s: string): number => {
       if (head) { head.lastIndex = 1; if (head.test(s)) return EL_NOT; }
-      if (sig) { sig.lastIndex = 1; if (sig.test(s)) return EL_SPECULATE; }
       return EL_OPEN;
     };
     const PIECES = ['T', 'const', 'extends', ' ', '\n', ',', '=', '==', '=>', '>', '/', '(', 'x', '_1', '$', ' ', 'U'];

@@ -1630,12 +1630,20 @@ export const CASES: Case[] = [
       // a slash after `}` in a group the lexer lexes ahead: an element (its guessed regex hides the group's `)`; the
       // parser's division must not make the group a signature), and a signature whose two slashes are demanded in turn
       'x = <li>({{} / 2}): one</li>;', 'let f: <T>(x: { [{} / (1) + {} / ((2) / 3)]: any }) => T;', 'let f: { <T>(x: { [{} / 2 / 3]: any }): T };',
+      // text the lexer takes for a parameter list, and a list it takes for text: the parser demands the other reading. A
+      // comment before the bracket is text in the element, so the text token begins before the bracket did
+      'x = <li>(a: b), c</li>;', 'x = <li>/* c */ (a: b), c</li>;', 'x = <a.b>(a?: b); c</a.b>;', 'interface I { <T>(x); }',
+      // a comment before the bracket is skipped or is text, whole; comments in a list's head; an attribute `extends`
+      'x = <b>// (a: b)</b>;', 'x = </* c */T /* </T> */ extends U>(b = "</T>") => 1;', 'x = <const/* c */T, // d\n>(b) => 1;',
+      'x = <a extends = "b" />;', 'x = <a extends />;', 'x = <a extends /* c */ = "b">t</a>;', 'x = <a //,\nb />;',
+      // `<<` is two `<`: the second opens no element, the operand after it may
+      'x << <a/>;', 'x << / /> y;', '<p>{x << <a>b</a>}</p>;',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top
-      'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;',
+      'x = <C<`a${string}`> />;', 'x = <C<`a${string}b`>>t</C>;', 'x = /b/<c && d>e;', 'type F = A<<T>(x = /b/<c) => d>;', 'x = <C<`a${<T>(x: T) => T}`> b />;', 'x = <C<`${new <T>(x: T) => T}b`> >t</C>;',
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
-      'f = <T,>(x: T) => x;', 'f = <T extends U>(x: T) => x;', 'f = <T>(x: T) => x;', 'f = <T>(x): T => x;',
+      'f = <T,>(x: T) => x;', 'f = <T extends U>(x: T) => x;',
       "x = <b>(it's)</b>;", 'x = <b>(x) y</b>;', 'type F = <T>(x: T) => T;', 'x = <List<string>>t</List>;',
-      'x = <a>{ {} }</a>;', 'x = <a b="\\" />;', 'if (a) <a/>; else <b></b>', 'x = <T>(x: <U>() => U) => x;',
+      'x = <a>{ {} }</a>;', 'x = <a b="\\" />;', 'if (a) <a/>; else <b></b>',
       'x = <a>{/* c */}</a>;', 'x = (<a/>) / 2;', 'x = <a/> / 2 / 3;', 'x = <a>{(<b/>)}</a>;', 'let f: <T>(x: T) => T;',
       'x = <a>text\nmore</a>;', 'let m = new Map</* c */string, X>();', 'const x: number = 1;',
       // children text that spells a literal is text, never that literal (region tokens carry no
@@ -1657,6 +1665,10 @@ export const CASES: Case[] = [
       'x = <a>{b, c}</a>;', 'x = <a>{...b, c}</a>;', 'x = <a b={c, d} />;', 'x = <a {...b, c} />;',
     ],
     reject: [
+      // a type-parameter list of one bare name begins no arrow function in a .tsx file (write `<T,>`), as in tsc
+      'f = <T>(x: T) => x;', 'f = <T>(x): T => x;', 'x = <T>(x: <U>() => U) => x;',
+      // recovery takes the list `<in>b>` with one `>` more than `<`: the search for its `<` ends at the start of the text
+      'interface I{<:<>a=<></>):<in>b>(o',
       ...JSX_NAMES.reject,
       // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
       '(a)\n{}', 'x = (a, b)\n{ a; }', '<T,>(a)\n{}', 'async (a)\n{}', 'x = async <T,>(a)\n{}',
@@ -1670,6 +1682,8 @@ export const CASES: Case[] = [
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: JS_GOALS,
     accept: [
+      // a regex literal is a value: the `<` behind it compares
+      'x = /b/<c && d>e;',
       ...JSX_NAMES.accept,
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
       "x = <b>(it's)</b>;", 'x = <a>{ {} }</a>;', 'if (a) <a/>; else <b></b>', 'x = (<a/>) / 2;', 'x = <a/> / 2 / 3;',

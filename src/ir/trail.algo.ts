@@ -12,16 +12,20 @@
 
    The stream before a slash does not depend on a demand at it: the parse holds tokens it has read as
    indices (leaves, nodes, frames), which no relex maps. A lexer decides a token from the text before
-   it and from what it looks at after it; the one look ahead that lexes (a type-parameter signature's
-   group, lexed to decide its tagOpen: lex-family.ts EL_SPECULATE) therefore reads every slash by the
-   context rule, never by the log, in each lexer (the interpreter's too).
+   it and from what it looks at after it, and looks at no token after it.
+
+   A tagOpen is the other token a parser may read in a form the lexer did not give it: a type-parameter
+   list (form 0) or an element's (form 1), where the lexer guesses from the text after `<Name>`
+   (lex-family.ts EL_GUESS_FN). The list's reader demands the one (recode), the element's the other
+   (retag), each after the list's or the tag's end: its tokens are the same in both readings, so the
+   indices the parse holds stay. No slash begins at a tagOpen's offset.
 
    A longest-match candidate's MARK is the log's length at its start (the loop's baseline: what it
    opened with, or what its live best kept). A candidate that is not taken is undone to its mark
    (undo); one that succeeds keeps the demands below its end (the slashes it consumed) and undoes the
    rest, and where it reads a slash the best consumed in another form, the text is a CONFLICT: a
    syntax error at that slash (settle). */
-import { type bool, type idx, type int, type toks, $when } from './algo-ts-prelude.ts';
+import { type bool, type idx, type int, type lid, type toks, $when } from './algo-ts-prelude.ts';
 
 /* Generation-time input. `empty`: a candidate's end asks whether the log is empty instead of whether it grew
    past the mark (`won`, `ended`): the slow side, whose steps do nothing at the mark, decides the rest.
@@ -154,6 +158,58 @@ export function demand(rx: int): bool {
   if (relexAt(o)) return true;
   lgCut(lgLen() - 1);
   return false;
+}
+
+/* What the text at offset o, after a tag `<Name>`, is taken for (lex-family.ts EL_GUESS_FN): 0 no parameter
+   list can begin there; 3 a signature, and no close tag stands in the rest of the text. The tokens that begin
+   before the end of that read are examined (maxLook): the entries that rest on the answer end with them. */
+// @method @reads
+export declare function lgSig(o: int): int;
+
+/* After a type-parameter list's tagClose (Step 'recode'): true. Where the element region's text token (kind
+   `text`) follows, the lexer read an element at the list's tagOpen: only a tag's end is followed by text.
+   Where a signature can begin in that text (`<T>(x: T) => T` in a type), code is demanded at the tagOpen. */
+// @inline @method
+export function recode(text: int, open: lid, close: lid): bool {
+  if (pos < toks.length && toks[pos].kid === text) recodeAt(open, close);
+  return true;
+}
+// @rare @method
+export function recodeAt(open: lid, close: lid): void {
+  if (lgSig(toks[pos].off) === 0) return;
+  let k: idx = pos - 1;
+  let n: int = 1;
+  // (a list that recovery repaired may hold a tagClose too many: then no tagOpen may be left to find)
+  while (n > 0 && k > 0) {
+    k = k - 1;
+    if (toks[k].lid === close) n = n + 1;
+    if (toks[k].lid === open) n = n - 1;
+  }
+  if (n === 0) demandAt(toks[k].off, 0);
+}
+// @rare @method
+export function demandAt(o: int, form: int): void {
+  lgPush((o << 1) + form);
+  if (!relexAt(o)) lgCut(lgLen() - 1);
+}
+
+/* After an element's start tag (Step 'retag'): true. Where the signature's bracket (literal `sig`) follows
+   the tag `<Name>`, the lexer read a type-parameter list there (an element's text would be a text token):
+   an element is demanded at the tagOpen, except where no close tag follows to the end of the text: no element can stand there, and in broken text such demands are many. */
+// @inline @method
+export function retag(sig: lid, open: lid): bool {
+  if (pos < toks.length && toks[pos].lid === sig) retagAt(open);
+  return true;
+}
+/* The tag's tokens are the same in both readings, so the position stays the one after it: the text token
+   there may begin before the bracket did, at a comment that is text in an element. */
+// @rare @method
+export function retagAt(open: lid): void {
+  if (pos < 3 || toks[pos - 3].lid !== open) return;
+  if (lgSig(toks[pos - 1].end) === 3) return;
+  let at: idx = pos;
+  demandAt(toks[pos - 3].off, 1);
+  pos = at;
 }
 
 /* The stream re-lexed around offset o in the log's forms, every index the parse keeps mapped:

@@ -22,6 +22,7 @@
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
 import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -941,7 +942,7 @@ export function templateLiterals(ir: Pick<ParserIR, 'tpl'>, lits: readonly strin
 // entered from code pushes 6 (an element frame in an open tag).
 export const EL_FRAME_FN = 'lexElFrame';
 export const EL_OPENS_FN = 'lexElOpens';
-export const EL_REACH_FN = 'lexElReach';
+export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw';
 export const EL_TAG_START_FN = 'lexElTagStart';
 export const EL_TEXT_STOP_FN = 'lexElTextStop';
@@ -966,7 +967,7 @@ export const EL_INERT_FN = 'lexElInert', EL_INERT_END_FN = 'lexElInertEnd';
 // The kid the frame step returns for a skipped text token (a comment in text): no token is pushed.
 export const EL_SKIP = -1;
 // What the type-parameter vetoes decide at a tagOpen at an operand position (EL_OPENS_FN).
-export const EL_NOT = 0, EL_OPEN = 1, EL_SPECULATE = 2;
+export const EL_NOT = 0, EL_OPEN = 1;
 
 const shr = (a: Ex, b: Ex): Expr => ({ k: 'bin', op: 'shr', a: x(a), b: x(b) });
 const retN = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
@@ -1016,7 +1017,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // token's scanner may be spliced into the dispatch, unprinted); a failed attempt that reads past
   // the end + 1 of the token decided after it, and a match that reads past its own end + 1, are
   // recorded in the look end (an unterminated block comment in text reads to the end of the file).
-  const copies = new Map<string, { name: string; rd: string | null; begin: (at: Ex) => Expr }>();
+  const copies = new Map<string, { name: string; rd: string | null; bytes: readonly number[]; begin: (at: Ex) => Expr }>();
   const scanCopy = (token: string, role: string) => {
     let c = copies.get(token);
     if (c) return c;
@@ -1029,7 +1030,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ ...b.scanner(t, null), name, inline: false });
     const rd = l.failRead > FREE_FAIL ? readEndName(token) : null;
     if (rd && !fns.some((f) => f.name === rd)) fns.push(b.readEnd(t));
-    c = { name, rd, begin: (at: Ex) => and(lt(at, len('s')), any(fb.bytes.map((u) => eq(code(at), I(u))))) };
+    c = { name, rd, bytes: fb.bytes, begin: (at: Ex) => and(lt(at, len('s')), any(fb.bytes.map((u) => eq(code(at), I(u))))) };
     copies.set(token, c);
     return c;
   };
@@ -1039,14 +1040,22 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   if (D && !ir.regexCtx) throw new Error('portable: element directives need the regex context');
   const dirBegin = (at: Ex): Expr => and(lt(at, len('s')), any([...new Set(D!.open.map((r) => r.lit.charCodeAt(0)))].map((u) => eq(code(at), I(u)))));
   const callLook = (names: [string, string], fn: string, at: Ex): Stmt => ({ k: 'setCall', names, call: { k: 'call', fn, args: [x('s'), x(at), x('look')] } });
-  if (D) {
-    // Code trivia after a directive literal: whitespace and the grammar's skip tokens (a failed
+  const ws = D || e.signature ? b.exact({ type: 'repeat', body: JS_WS, min: 0, greedy: true }) : '';
+  // The ASCII blanks at v walked in place, the space first and an indentation by two; at the first other unit c: `then`.
+  const blanks = intersect(info(JS_WS).first, [[0, 127]]).reverse();
+  const blankRun = (v: string, then: Stmt[]): Stmt => while_(lt(v, len('s')), [let_('c', code(v)), if_(not(inRanges('c', blanks)), then), set(v, add(v, I(1))), while_(hasAt(v, '  '), [set(v, add(v, I(2)))])]);
+  // The units code's skip tokens begin with.
+  const codeSkips = (): number[] => [...new Set(scannedTokens(ir).filter((t) => t.skip).flatMap((t) => scanCopy(t.name, 'code trivia').bytes))];
+  if (D || e.signature) {
+    // Code trivia after a directive literal, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read recorded, as the scan matcher's).
-    const ws = b.exact(D.ws);
-    const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'directive trivia'));
+    const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'code trivia'));
+    const begins = codeSkips();
     const body: Stmt[] = [let_('look', 'look0'), let_('p', 'p0'), let_('more', I(1)), while_(ne('more', I(0)), [
-      set('more', I(0)), set('p', call(ws, 'p')),
-      if_(lt('p', len('s')), [
+      set('more', I(0)),
+      // (the indentation of an element's children, at every tag: ASCII blanks in place, the others the class's)
+      blankRun('p', [if_(ge('c', I(128)), [set('p', call(ws, 'p'))]), BREAK]),
+      if_(and(lt('p', len('s')), any(begins.map((u) => eq(code('p'), I(u))))), [
         let_('moved', I(0)),
         ...skips.map((k, i) => if_(and(eq('moved', I(0)), k.begin('p')), [
           let_(`m${i}`, call(k.name, 'p')),
@@ -1056,6 +1065,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       ]),
     ]), retN('p', 'look')];
     fns.push({ name: EL_TRIVIA_FN, doc: 'Where code trivia (whitespace, skip tokens) from p0 ends, and the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int'], body });
+  }
+  if (D) {
     // A directive literal of a table at q (after whitespace, for a continuation), not running on
     // into an identifier, followed by one of its required literal sequences (trivia between): its
     // row, or -1; what it read is recorded (a comment in the trivia can reach the end of the file).
@@ -1323,22 +1334,22 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       NO,
     ],
   });
-  if (e.entry === 'operand' && (e.head || e.signature)) {
-    // The type-parameter vetoes at a tagOpen at p where an operand may start: (EL_NOT: a type-
-    // parameter list | EL_OPEN: an element | EL_SPECULATE: a signature head, decided by lexing its
-    // group as code, and where what decided it was read to (exclusive, len + 1 at the end).
+  if (e.entry === 'operand' && e.head) {
+    // The type-parameter veto at a tagOpen at p where an operand may start: (EL_NOT: a type-parameter
+    // list | EL_OPEN: an element, and where what decided it was read to (exclusive, len + 1 at the end).
     const body: Stmt[] = [let_('q', add('p', L)), let_('re', I(0))];
     const look = (name: string, pat: Parameters<LexScan['pattern']>[0], verdict: number): void => {
       const rd = b.readEnd({ kind: 'pattern', name, pattern: pat, skip: false });
       fns.push(rd);
       body.push(
         let_(`r_${name}`, call(rd.name, 'q')), if_(gt(`r_${name}`, 're'), [set('re', `r_${name}`)]),
-        // the regex's own match (with its backtracking), as the interpreter's LX_TP_HEAD / LX_TP_SIG
+        // the regex's own match (with its backtracking), as the interpreter's LX_TP_HEAD
         if_(ge(call(b.exact(pat), 'q'), I(0)), [retN(I(verdict), 're')]),
       );
     };
-    if (e.head) look('ElHead', e.head, EL_NOT);
-    if (e.signature) look('ElSignature', e.signature.pre, EL_SPECULATE);
+    // (the second of two adjacent ones, `x << y` or `f<<T>() => T>(y)`: decided by the unit before it, a token's own)
+    if (e.doubled) { if (e.tagOpen.length !== 1) throw new Error('portable: elements: a composed double tagOpen of more than one unit'); body.push(if_(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(e.tagOpen.charCodeAt(0)))), [retN(I(EL_NOT), 're')])); }
+    look('ElHead', e.head, EL_NOT);
     body.push(retN(I(EL_OPEN), 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
@@ -1376,30 +1387,53 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ name: EL_RAW_FN, doc: 'The raw body after an open tag named s[a, b) that ended at p: (end, kid, look), kid 0 when it has none.', params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }, { name: 'p', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int', 'int'], body });
   }
   if (e.signature) {
-    // A signature is decided by the tokens the speculation lexed, toks[from..], the last of them
-    // (the deciding token) ending at q: the decision read through q + 1, and each of those tokens
-    // as far as its lexer read to decide it, which can pass its end + 1 only where the look plan
-    // notes such a read (a failed attempt before it, its own over-read): the relex family's
-    // relexReadTo, the read its anchor rule asks of every token. The reach feeds only a windowed
-    // relex (relexDepth); without one nothing reads it, and q + 1 is printed alone.
-    const plan = lexLookPlan(ir);
-    const long = relexMode(ir).window && (plan.arms.length > 0 || plan.over.length > 0);
-    const tk = (f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x('i') }, f });
-    if (long) fns.push({ name: 'relexReadTo', doc: '', params: [{ name: 'text', ty: 'str' }, { name: 'off', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'kid', ty: 'int' }], ret: ['int'], body: [], extern: true });
-    fns.push({
-      name: EL_REACH_FN,
-      doc: 'Where the reads that decided a type-parameter signature end (exclusive): the tokens its speculation lexed are\ntoks[from..], the last ending at q.',
-      params: [{ name: long ? 's' : '_s', ty: 'str' }, { name: long ? 'toks' : '_toks', ty: 'toks' }, { name: long ? 'from' : '_from', ty: 'int' }, { name: 'q', ty: 'int' }],
-      ret: ['int'],
-      body: [
-        let_('r', add('q', I(1))),
-        ...(long ? [{ k: 'for', v: 'i', from: x('from'), to: len('toks'), body: [
-          let_('e', { k: 'call', fn: 'relexReadTo', args: [x('s'), tk('off'), tk('end'), tk('kid')] }),
-          if_(gt('e', 'r'), [set('r', 'e')]),
-        ] } as Stmt] : []),
-        ret('r'),
-      ],
-    });
+    // THE GUESS at the text s[p..] after a tag `<Name>` opened from code (interpreter lexer.ts lxSigGuess): 0 no
+    // parameter list can begin there; 1 one can, but it is taken for text; 2 it is taken for a signature, 3 the same with neither its closer nor a
+    // close tag in the rest of the text (no element can stand there). And how far that was read. It reads a bounded stretch, and a wrong guess costs a demand (trail.algo.ts), never a reading.
+    const sg = e.signature, L1 = litLen(sg.open), W1n = sg.open.charCodeAt(0), W1 = I(W1n), W2 = I(sg.close.charCodeAt(0));
+    if (sg.open.length !== 1 || sg.close.length !== 1) throw new Error('portable: elements.typeParameters.signature: brackets of one unit only');
+    const rd = b.readEnd({ kind: 'pattern', name: 'ElSure', pattern: sg.certain, skip: false }), rb = b.readEnd({ kind: 'pattern', name: 'ElBegin', pattern: sg.begin, skip: false });
+    const ru = b.readEnd({ kind: 'pattern', name: 'ElUnclosed', pattern: sg.unclosed, skip: false });
+    fns.push(rd, rb, ru);
+    const triv = (names: [string, string], at: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(at), x(look)] } });
+    const more = (r: Ex): Stmt => if_(gt(r, 're'), [set('re', r)]);
+    fns.push({ name: EL_GUESS_FN, doc: 'What the text at p after a tag `<Name>` is taken for: 0 text (no parameter list can begin there), 1 text, 2 a\nsignature, 3 one that nothing in the rest of the text closes; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
+      // (most texts are an indentation before a child: told by the first unit that is no blank)
+      let_('q0', 'p'), blankRun('q0', [if_(and(gt('c', I(Math.max(W1n, ...codeSkips()))), lt('c', I(128))), [retN(I(0), add('q0', I(1)))]), BREAK]),
+      triv(['q', 're'], 'q0', I(0)),
+      more(add('q', L1)),
+      if_(not(hasAt('q', sg.open)), [retN(I(0), 're')]),
+      triv(['a', 'l2'], add('q', L1), 're'),
+      set('re', 'l2'),
+      let_('r0', call(rb.name, 'a')), more('r0'),
+      if_(lt(call(b.exact(sg.begin), 'a'), I(0)), [retN(I(0), 're')]),
+      let_('i', 'q'), let_('d', I(0)), let_('to', I(-1)), let_('end', add('q', I(SIGNATURE_LOOK))),
+      if_(gt('end', len('s')), [set('end', len('s'))]),
+      while_(and(lt('i', 'end'), lt('to', I(0))), [
+        let_('c', code('i')),
+        if_(hasAt('i', e.tagOpen + e.closeMarker), [more(add('i', I((e.tagOpen + e.closeMarker).length))), retN(I(1), 're')]),
+        if_(eq('c', W1), [set('d', add('d', I(1)))]),
+        if_(eq('c', W2), [set('d', sub('d', I(1))), if_(eq('d', I(0)), [set('to', add('i', I(1)))])]),
+        set('i', add('i', I(1))),
+      ]),
+      more(add('i', I((e.tagOpen + e.closeMarker).length))),
+      if_(ge('to', I(0)), [
+        set('to', call(ws, 'to')),
+        more(add('to', I(1 + Math.max(...sg.then.map((t) => t.length))))),
+        if_(any(sg.then.map((t) => hasAt('to', t))), [retN(I(2), 're')]),
+        if_(and(lt('to', len('s')), not(any([...SIGNATURE_ENDS].map((ch) => eq(code('to'), I(ch.charCodeAt(0))))))), [retN(I(1), 're')]),
+      ]),
+      // no closer and no close tag in the stretch: unfinished code or unfinished text, told by how it begins
+      if_(lt('to', I(0)), [
+        if_(ge('i', len('s')), [retN(I(3), 're')]),
+        let_('r2', call(ru.name, 'a')), more('r2'),
+        if_(ge(call(b.exact(sg.unclosed), 'a'), I(0)), [retN(I(2), 're')]),
+        retN(I(1), 're'),
+      ]),
+      let_('r1', call(rd.name, 'a')), more('r1'),
+      if_(ge(call(b.exact(sg.certain), 'a'), I(0)), [retN(I(2), 're')]),
+      retN(I(1), 're'),
+    ] });
   }
   return fns;
 }

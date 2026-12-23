@@ -31,6 +31,11 @@ export const SESSIONS: Session[] = [
   { name: 'ts-broken', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' if (ok) { foo(a.b); }', rounds: 1, open: 11 },
   { name: 'html-strict', grammar: 'html', input: 'html-text.html', kind: 'doc', typed: 'hello world', rounds: 16, open: 5 },
   { name: 'html-broken', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<p>hi</p>', rounds: 1, open: 7 },
+  // A tag, an attribute, a text that begins with `(` and a close tag typed into an element's text. The strict document refuses the text
+  // while the tag is unfinished. Its total twin is not counted: a keystroke in that broken text costs about 50 parses of the file, past the
+  // job's time limit in all three targets (run 51203932401). It belongs here as soon as recovery from an unclosed tag is cheaper:
+  // { name: 'tsx-broken', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'total', typed: '<i a="b">(c) d</i>', rounds: 1, open: 10, after: /<h1>Just/g },
+  { name: 'tsx-strict', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'doc', typed: '<i a="b">(c)</i> d', rounds: 1, open: 16, after: /<h1>Just/g },
   { name: 'yaml-strict', grammar: 'yaml', input: 'services.yaml', kind: 'doc', typed: 'hello world', rounds: 10, open: 5, after: /value: fast/g },
   { name: 'yaml-broken', grammar: 'yaml', input: 'services.yaml', kind: 'total', typed: ', {a: b}', rounds: 1, open: 5, after: /ports: \[80, \d+/g },
 ];

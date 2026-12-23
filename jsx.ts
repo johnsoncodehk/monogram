@@ -14,7 +14,7 @@
 // they are merged into.
 //
 // The dialect is exactly the JSX delta JavaScript/TypeScript-to-JSX needs:
-//   1. Prepend a `JSXElement` alternative to `Expr` (a NUD: a leading `<` at
+//   1. Append a `JSXElement` alternative to `Expr` (a NUD: a leading `<` at
 //      expression-start is JSX — comparison `<` and generic-call `f<T>` are LEDs that
 //      need a left operand, so they never fire at expression-start).
 //   2. Drop the `<T>expr` prefix cast from `Expr` (forbidden in .tsx/.jsx — the leading
@@ -44,16 +44,23 @@ const JSXText = token(plus(noneOf('{', '<', '>', '}')));
 const JSXString = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", star(noneOf("'")), "'")), { scope: 'string.quoted' });
 
 // A `<` at an operand position that begins a TYPE-PARAMETER list (TypeScript bases only), as
-// tsc decides it under JSX: `<T,`, `<T =`, `<const T,`, `<T extends U` (not `extends=` /
-// `extends>` / `extends/`, which are attributes), and a `<T>` head followed by a parameter
-// list that ends in `=>` or `:` (a function / constructor type or a call signature in a type).
+// tsc decides it under JSX: `<T,`, `<T =`, `<const T,`, `<T extends U` (not `extends =` /
+// `extends >` / `extends /`, which are attributes). A `<T>` followed by a
+// parameter list (a function / constructor type or a call signature in a type) is the parser's to tell.
 const ws = star(oneOf(' ', '\t', '\n', '\r'));
 const idStart = oneOf(range('a', 'z'), range('A', 'Z'), '_', '$');
 const idCont = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '$');
+// Blanks only: a pattern that skips comments can pass every unit, so each tag would count as read to the end of the
+// text, and each edit would lex the rest again; a list with a comment in its head is the parser's to tell too.
+// (After `extends` the blanks are refused with the others: the blank run must not give one back.)
 const typeParameterHead = seq(
   ws, optPattern(seq('const', plus(oneOf(' ', '\t', '\n', '\r')))), idStart, star(idCont), ws,
-  altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf('=', '>', '/')))),
+  altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf(' ', '\t', '\n', '\r', '=', '>', '/')))),
 );
+// What a parameter list can begin with after its `(`, and what only a parameter list does: `(x: T`,
+// `(x?: T`, `(...x`; and `(x,` too where the list is not closed (`(one, two), three` is text).
+const parameterStart = altPattern('...', noneOf(...' \t\n\r!"#%&\'(*+,-./:;<=>?]^`|}~', range('0', '9')));
+const typedParameter = altPattern('...', seq(idStart, star(idCont), ws, oneOf(':', '?')));
 // React's highlighting vocabulary, as highlighter data on the region (the lexer does not read it;
 // docs/REGIONS.md, "Highlighter data"):
 //   • a tag name whose first character is a lowercase ASCII letter is an intrinsic element (tsc's
@@ -85,7 +92,7 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
   tagName: 'JSXTagName',   // an end tag spells its start tag's name (`<a.b></a . b>`)
   name: 'jsx',
   highlight: JSX_HIGHLIGHT,
-  ...hasTypes ? { typeParameters: { head: typeParameterHead, signature: { open: '(', close: ')', then: ['=>', ':'] } } } : {},
+  ...hasTypes ? { typeParameters: { head: typeParameterHead, signature: { open: '(', close: ')', then: ['=>', ':'], begin: parameterStart, certain: typedParameter, unclosed: altPattern(typedParameter, seq(idStart, star(idCont), ws, ',')) } } } : {},
 });
 
 // Build the JSX rule + token DECLARATIONS (serialized, name-referenced). The JSX
@@ -173,6 +180,17 @@ const JSX_CANONICAL: Record<string, string | string[]> = {
 
 const isLiteral = (e: RuleExpr, v: string): boolean => e.type === 'literal' && e.value === v;
 
+// `not('<' const? Name '>')` before each optional type-parameter list of an arrow arm (the base's arms
+// hold it at the top of their sequence, in a `capExpr` group or not).
+const loneName: RuleExpr = { type: 'not', body: { type: 'seq', items: [
+  { type: 'literal', value: '<' }, { type: 'quantifier', kind: '?', body: { type: 'literal', value: 'const' } }, { type: 'ref', name: 'Ident' }, { type: 'literal', value: '>' },
+] } };
+function noLoneName(e: RuleExpr): RuleExpr {
+  if (e.type === 'group') return { ...e, body: noLoneName(e.body), ...(e.cut ? { cut: noLoneName(e.cut) } : {}) };   // (cut: the arm up to its commit point)
+  if (e.type !== 'seq' || !e.items.some(it => isLiteral(it, '=>'))) return e;
+  return { ...e, items: e.items.flatMap(it => (it.type === 'quantifier' && it.body.type === 'ref' && it.body.name === 'TypeParams' ? [loneName, it] : [it])) };
+}
+
 /** What a spread child or a spread attribute (`{...x}`) reads, which the two dialects' oracles answer
  *  differently: tsc's parser reads an Expression (`<a {...b, c} />`), acorn-jsx and the JSX draft an
  *  AssignmentExpression (`Expr`). Each dialect names its own; there is no default. */
@@ -184,13 +202,16 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
   const hasTypes = base.rules.some(r => r.name === 'Type');
   const jsx = buildJsxDecls(hasTypes, opts.spreadOperand);
 
-  // Patch Expr: prepend JSXElement, drop the literal-`<`-first cast alternative.
+  // Patch Expr: drop the literal-`<`-first cast alternative, append JSXElement (after the arrow functions, as tsc
+  // tries them: where the lexer took `</* c */T extends U>` for a tag, the list's reader has demanded code by then); under JSX an arrow's
+  // `<T>` alone is no type-parameter list (tsc's isArrowFunctionInJsx: a `,`, `=` or `extends` follows
+  // the first name), so `<T>(x) => x` is an element.
   const patched: RuleDecl[] = base.rules.map(r => {
     if (r.name !== 'Expr') return r;
     const alts = r.body.type === 'alt' ? r.body.items : [r.body];
-    const kept = alts.filter(a => !(a.type === 'seq' && isLiteral(a.items[0], '<')));
+    const kept = alts.filter(a => !(a.type === 'seq' && isLiteral(a.items[0], '<'))).map(a => (hasTypes ? noLoneName(a) : a));
     const jsxRef: RuleExpr = { type: 'ref', name: 'JSXElement' };
-    return { ...r, body: { type: 'alt', items: [jsxRef, ...kept] } };
+    return { ...r, body: { type: 'alt', items: [...kept, jsxRef] } };
   });
   // The parser uses the LAST rule as the entry point, so splice the JSX rules in
   // BEFORE the base's entry rule rather than after it.

@@ -195,12 +195,11 @@ export function lexState(m: RelexMode): StateField[] {
   if (m.elements) {
     // The token just lexed ended an element (a value for the regex test); the type-argument
     // depth in the current tag; the furthest a lookahead read (the tokens before it record
-    // deeper); where a kept type-parameter signature ends (no element begins before it).
+    // deeper).
     f.push(
       { name: 'elEnded', ty: 'bool', init: F },
       { name: 'tagAngle', ty: 'int', init: I(0) },
       { name: 'laEnd', ty: 'int', init: I(0) },
-      { name: 'specUntil', ty: 'int', init: I(0) },
     );
     if (m.raw) f.push({ name: 'tagAt', ty: 'depths', init: newList('depths') });
     // where the inert prefix next occurs: -1 not searched (a relex searches again from where it starts)

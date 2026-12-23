@@ -112,7 +112,7 @@ for (const path of paths) {
       case 'sep': return { syms: stepF(s.elem).syms, empty: true };
       case 'alt': return union(s.branches.map(seqF));
       case 'seq': case 'ctx': case 'mk': return seqF(s.steps);
-      case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'mkTest': case 'follow': case 'cut': return { syms: new Set(), empty: true };
+      case 'recode': case 'retag': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'mkTest': case 'follow': case 'cut': return { syms: new Set(), empty: true };
     }
   };
   for (let changed = true; changed;) {
