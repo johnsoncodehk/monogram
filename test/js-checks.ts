@@ -96,6 +96,8 @@ export const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   ['({ ...a } = b);', ''], ['({ ...a, b } = c);', 'assignment-target'], ['({ ...{ a } } = b);', 'assignment-target'], ['({ ...a.b } = c);', ''], ['({ ...a, b });', ''], ['({ a() {} } = b);', 'assignment-target'], ['({ get a() {} } = b);', 'assignment-target'], ['({ a: b.c = 1 } = d);', ''],
   ['"use strict"; eval = 1;', 'strict-mode'], ['eval = 1;', ''], ['"use strict"; (arguments)++;', 'strict-mode'], ['"use strict"; [eval] = a;', 'strict-mode'], ['"use strict"; ({ eval } = a);', 'strict-mode'], ['"use strict"; ({ a: eval = 1 } = b);', 'strict-mode'], ['"use strict"; ({ eval: a } = b);', ''], ['"use strict"; ({ arguments }); eval.a = 1; arguments[0] = 1;', ''],
   // object-literal
+  // an operand of an operator that writes to nothing
+  ['-{ __proto__: a, __proto__: b };', 'object-literal'], ['a = { __proto__: a, __proto__: b } + c;', 'object-literal'],
   ['({ a = 1 });', 'object-literal'], ['({ a = 1 } = b);', ''], ['({ a = 1 }).b = c;', 'object-literal'], ['[{ a = 1 }] = b; for ({ a = 1 } of b);', ''], ['[{ a = 1 }];', 'object-literal'], ['({ a: { b = 1 } } = c);', ''], ['({ a = 1 }) => a;', ''], ['f({ a = 1 });', 'object-literal'], ['({ [{ a = 1 }]: b } = c);', 'object-literal'],
   ['({ __proto__: a, "__proto__": b });', 'object-literal'], ['({ __proto__: a, ["__proto__"]: b, __proto__() {} });', ''], ['({ __proto__: a, __proto__ });', ''], ['({ __proto__: a, __proto__: b } = c);', ''],
   // duplicate-bindings

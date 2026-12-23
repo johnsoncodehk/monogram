@@ -555,6 +555,8 @@ The context is what a text does not say of itself: the attributes the spec hands
 - **Left out:** a check that reads a token as a text of another grammar (`leaf` in the spec). In `javascript.checks.ts`
   that is `regexp-pattern`, one check: a wrong regular expression is found by the interpreter's `checkTree` only. The
   head of the generated file names every check it leaves out.
+  The reason is size: a second emitted parser for `regexp.ts` would add more code than all the checks do. A table of that
+  grammar with a small matcher would add about 30 kB (estimated, not built) for the last 0.7 % of test262.
 - `checks` together with `shape` is refused: a parser that builds a shape has no tree to read.
 
 With the option an emitted parser gets 24,497 of test262's 24,677 tests right (99.27 %: `parse` or `check` reports an
