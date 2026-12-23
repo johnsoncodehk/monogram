@@ -1950,9 +1950,10 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
     st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}${ir.slash ? `
     if (_mt !== null) { st.spare = _tb; st.tb = null; st.th = []; }` : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
-  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
+  siteDone();
   return reused;
 }
+function siteDone(): void { _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = []; }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;' : ''}
@@ -3058,7 +3059,14 @@ function rejectOf(): Diag {
 let _rwork = [0, 0, 0, 0];
 /** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
-// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
+${SITES && ir.slash ? `// siteBegin for the strict run of a text a total lex found errors in, over the strict lex's tokens (sts): it adopts the
+// document's rows before the first token the total lex (ts) has otherwise, none after the edit, and its table is dropped.
+function siteStrict(st: SiteDoc, prefix: number, sufStart: number, tokDelta: number, byteDelta: number, ts: Tok[], sts: Tok[]): void {
+  siteBegin(st, true, prefix, sufStart, tokDelta, byteDelta, ts.length, _src.length);
+  let k = 0; while (k < prefix && k < sts.length && tok_eq(ts[k]!, sts[k]!)) k++;
+  _rPrefix = k; _rSuf = 1 << 30;
+}
+` : ''}// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
 // parse). A strict parse that accepts it would be a total lex that
 // changed a valid text's tokens: loud.${ir.slash ? `
@@ -3067,6 +3075,9 @@ export function lastTotalWork(): { steps: number; attempts: number; maxAttempts:
 // guess lexes but a total lex finds its error (a regex guessed over a template's end) and the parse demanded.` : ''}
 function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   const [st, se] = lexAll(src);
+  return strictRun(src, st, se, builder);
+}
+function strictRun<H>(src: string, st: Tok[], se: LexErr | null, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   ${ir.slash ? '_lxBad = se !== null;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
   toks = st;
   ${ir.slash ? `const r = runW(builder);
@@ -3206,21 +3217,27 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
     const lexd = lexDiagnostics(text, ts, flags);
     soft = flags.length > 0 || lexd.length > 0;${ir.slash ? `
     // parse()'s verdict first (strictOf): a soft text it accepts (with slash forms only) keeps its tree, no strict error
-    if (soft) { _src = text; const s = strictOf(text, cstBuilder); if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; } strictOfSoft = { d: s }; }` : ''}
-    ${SITES ? `if (soft) { st.tb = null; st.th = []; }
-    else if (st.tb !== null && oldText !== null) {
+    if (soft) {
+      _src = text;
+      const [sts, se] = lexAll(text);${SITES ? `
+      if (st.tb !== null && oldText !== null) siteStrict(st, prefix, ts.length - suffix, ts.length - oldN, text.length - oldText.length, ts, sts);` : ''}
+      const s = strictRun(text, sts, se, cstBuilder);${SITES ? `
+      if (_rec) { st.spare = _tb; siteDone(); }` : ''}
+      if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
+      strictOfSoft = { d: s };
+    }` : ''}
+    ${SITES ? `${REC_ROWS ? '' : `if (soft) { st.tb = null; st.th = []; }
+    else `}if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
     } else siteBegin(st, false, 0, 0, 0, 0, ts.length, text.length);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.slash ? ' if (_mt !== null) own = toks;' : ''}${SITES ? `
-    ${REC_ROWS ? `if (!soft) {
-      // (a recovered tree's table is kept too: its rows are native parses of their tokens)
-      const reused = siteEnd(st, true);${ENTRY_SITES ? `
-      st.rec = ${ir.slash ? 'tree.errors.length > 0' : 'tree.strict !== undefined'};` : ''}
-      if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
-      return reused;
-    }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
-    return 0;
+    ${REC_ROWS ? `// (a recovered tree's table is kept too: its rows are native parses of their tokens)
+    const reused = siteEnd(st, true);${ENTRY_SITES ? `
+    st.rec = tree.errors.length > 0;` : ''}
+    if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
+    return reused;` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}${SITES && REC_ROWS ? '' : `
+    return 0;`}
     } finally { _busy = false; }
   };
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
