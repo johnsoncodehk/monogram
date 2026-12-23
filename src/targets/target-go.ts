@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementBalances, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1017,11 +1017,11 @@ func indToks(r []int, buf []Tok, from int) ([]Tok, *lexErr) {
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop and the token push.
-function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
+function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean, p: {
   head: string; scans: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[];
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives, bal = elementBalances(ir, recovery);
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -1081,7 +1081,7 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
 `;
   // The entry from code, in the tagOpen byte's dispatch arm (outside element frames: inside one
   // the frame step lexes every tagOpen).
-  const enter = `\t\t\ttemplateStack = append(templateStack, 6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, lidElOpen);${raw ? ' tagAt = append(tagAt, len(*acc)-1);' : ''} es[esAngle] = 0; pos += ${L}; continue\n`;
+  const enter = `\t\t\ttemplateStack = append(templateStack, 6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, lidElOpen);${raw ? ' tagAt = append(tagAt, len(*acc)-1);' : ''}${bal ? ' if total { opens = append(opens, len(*acc)-1) };' : ''} es[esAngle] = 0; pos += ${L}; continue\n`;
   // a tagOpen that opens no tag (tagStart) is the ordinary scan's
   // (in a directive head, code inside an element frame, a tagOpen opens no element; nor in a tag
   // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
@@ -1112,7 +1112,9 @@ ${enter}\t\t\t}
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}es[esLook]${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
+${bal ? `\t\t\tact, fe, fk, fl, ft, fp, fa, fla := 0, -1, 0, 0, 0, 0, 0, es[esLook]
+\t\t\tif total { act, fe, fla = ${shared.elementFn('fix')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? 'len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ' : ''}fla, *acc, opens) }
+\t\t\tif act > 0 { fk, fl, ft = ${shared.elementFn('made')}(act, fr); err = &lexErr{Kind: 4, Off: pos, End: fe} } else { fe, fk, fl, ft, fp, fa, fla = ` : `\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := `}${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}${bal ? 'fla' : 'es[esLook]'}${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})${bal ? ' }' : ''}
 \t\t\tes[esLook] = fla${ia ? '; inertAt = fia' : ''}
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
@@ -1125,7 +1127,7 @@ ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is p
 \t\t\t\t\tif (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == lidElOpen && (len(templateStack) < 2 || templateStack[len(templateStack)-2]&3 != 2) {
 \t\t\t\t\t\t// (only here do the tokens depend on the read: an edit's relex may not see three tokens elsewhere)
 \t\t\t\t\t\tif gr > es[esLook] { es[esLook] = gr }
-\t\t\t\t\t\tif !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1];${raw ? ' tagAt = tagAt[:len(tagAt)-1];' : ''} refresh(); continue }
+\t\t\t\t\t\tif !rxLc(lg, int((*acc)[n3].Off), gv < 2) { templateStack = templateStack[:len(templateStack)-1];${raw ? ' tagAt = tagAt[:len(tagAt)-1];' : ''}${bal ? ' if total { opens = opens[:len(opens)-1] };' : ''} refresh(); continue }
 \t\t\t\t\t}
 ${hasSlashSkips(ir) ? '\t\t\t\t\tif gv > 0 && sl != nil { *sl = append(*sl, int32(len(*acc))) }\n' : ''}\t\t\t\t}
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
@@ -1133,7 +1135,11 @@ ${raw ? `\t\t\t\t// each element frame's current tag: the index of its tagOpen t
 \t\t\t\tif uint16(fl) == lidElOpen { if fp == 6 { tagAt = append(tagAt, len(*acc)-1) } else if (fr>>2)&3 == 0 { tagAt[len(tagAt)-1] = len(*acc) - 1 } }
 ${dirs ? '\t\t\t\tif fp == 10 { tagAt = append(tagAt, -1) }\n' : ''}` : ''}\t\t\t\tif ft < 0 { templateStack = templateStack[:len(templateStack)-1];${raw ? ' tagAt = tagAt[:len(tagAt)-1];' : ''}${dirs ? ' if ft == -1 { elEndAt = len(*acc) }' : ' elEndAt = len(*acc)'} } else { templateStack[len(templateStack)-1] = ft }
 \t\t\t\tif fp != 0 { templateStack = append(templateStack, fp) }
-${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the root word holds inert state): the open elements of the inert
+${bal ? `\t\t\t\tif total {
+\t\t\t\t\t// the open elements' start tags: one more where a tag opens, one less where an element ends
+\t\t\t\t\tif uint16(fl) == lidElOpen && act != 6 && ((fr>>2)&3 == 0 || fp == 6) { opens = append(opens, len(*acc)-1) } else if lexElOpenN(ft) < lexElOpenN(fr) { opens = opens[:len(opens)-1] }
+\t\t\t\t}
+` : ''}${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the root word holds inert state): the open elements of the inert
 \t\t\t\t// subtree, from the tag's name token and the token before its tagClose (lexElInertEnd)
 \t\t\t\tif uint16(fl) == lidElClose && fr >= ${EL_INERT} && (fr>>2)&3 != 0 {
 \t\t\t\t\tsb := (fr >> 2) & 3; i := tagAt[0] + sb; last := len(*acc) - 1; k := 0
@@ -1204,16 +1210,29 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \t}
 \t}
 `;
-  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
+  // A total lex ends every tag, element and template hole still open at the end of input there, innermost first
+  // (lexElMade, tplEof); a hole of an element is the parser's to close.
+  const elEof = `\tif total && pos >= n { for len(templateStack) > 0 {
+\t\tf := templateStack[len(templateStack)-1]
+\t\tif f&3 == 2 {
+\t\t\tek, el, et := ${shared.elementFn('made')}(0, f)
+\t\t\temit(n, n, uint16(ek), uint16(el)); err = &lexErr{Kind: 4, Off: n, End: n}
+\t\t\tif et < 0 { templateStack = templateStack[:len(templateStack)-1]; elEndAt = len(*acc) } else { templateStack[len(templateStack)-1] = et }
+\t\t\trefresh(); continue
+\t\t}
+\t\t${p.tplEof === '' ? '' : 'if f&3 != 0 { '}templateStack = templateStack[:len(templateStack)-1]; refresh()${p.tplEof === '' ? '' : `; continue }\n${p.tplEof}`}
+\t} }
+`;
+  return `${p.head}${consts}${bal ? `// The start tags of a frame's elements: its open elements, and the tag that opens one.\nfunc lexElOpenN(f int) int { if f < 0 { return 0 }; if (f>>2)&3 == 1 { return f>>4 + 1 }; return f >> 4 }\n` : ''}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${bal ? 'opens []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${bal ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
 ` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tif limit > 0 { es[esFull] = len(*acc) + limit }
-${loop}${p.tplEof}lexFail:
-\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
+${loop}${bal ? elEof : p.tplEof}lexFail:
+\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${bal ? ', opens' : ''}${ia ? ', inertAt' : ''}, err
 }
-${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
+${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(bal ? [['opens', '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
 }
 
 function renderLexByteDispatchGo(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, heads: Map<number, string> = new Map()): string {
@@ -1522,7 +1541,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goRoom()}${goLexErr()}`;
   if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery, shared.relexTakes(ir));
-  if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
+  if (el) return elementLexerGo(ir, ids, shared, recovery, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {
 \tn := len(src)
@@ -2309,8 +2328,8 @@ ${reparse ?? ''}\t\ta := &Align{OldN: oldN}
 \td.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
 \tnewN := len(d.toks)`;
 
-function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
-  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
+function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms, recovery: boolean): string {
+  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir, recovery)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
   const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
   const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir),
@@ -4886,7 +4905,7 @@ ${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq =
     const engineTailR = `${sharedFnsR(ir, ids, ENGINE_GO, false)}${ruleFns}`;
     const engineSubs = sharedFnsGo(ir, ids, ar, ENGINE_GO);
     // (after every recording form: the row table prints siteMove only where a longest match records, goNeed('rowsDown'))
-    const docEdit = docEditBlockGo(ir, shared);
+    const docEdit = docEditBlockGo(ir, shared, !!opts.recovery);
     // The mark / NUD-state / target-context helpers after all that may call them.
     const engineRuntime = `${engineMarkGo('engine')}${targetRuntimeGo(ir, 'engine', 'int32')}${engineRest}`;
     const cursor = cursorGo(ir, ids, shared.elementFn('guess'), !!opts.recovery, !ENTRY_SITES || [engineTail, engineTailR, engineSubs, engineRuntime, docEdit, builderAddon, recovery, lexText].some((t) => /\.back\(/.test(t)));

@@ -1006,6 +1006,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
   const one = (lit: string): number => { if (lit.length !== 1) throw new Error(`lex-family: a total lex balances tags whose delimiters are one unit (${lit})`); return lit.charCodeAt(0); };
   const at = (i: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
   const kid = (n: string) => I(kidOf(ids, n)), lid = (l: string) => I(lidOf(ids, l));
+  const bool_ = (name: string, init: Ex): Stmt => ({ k: 'let', name, ty: 'bool', init: x(init) });
   const open = (k: Ex): Expr => ({ k: 'at', list: x('opens'), i: sub(len('opens'), k) });
   const sTok: Fn['params'] = [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }];
   const isJoin = (i: Ex): Expr => any(N.joins.map((l) => eq(at(i, 'lid'), lid(l)))), isWord = (i: Ex): Expr => any(N.tokens.map((t) => eq(at(i, 'kid'), kid(t))));
@@ -1037,7 +1038,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
       retN('p', 'l1'),
     ] });
   const name = (names: [string, string], o: Ex, p: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_NAME_FN, args: [x('s'), x('toks'), x(o), x(p), x('look')] } });
-  fns.push({ name: EL_LATER_FN, doc: `Whether an end tag at p0 or after it, in the same children (no hole opened or closed between) and within ${EL_LATER} units, names\nthe element whose tagOpen is token o; and the look end.`,
+  fns.push({ name: EL_LATER_FN, doc: `Whether an end tag at p0 or after it, in the same children (no hole opened or closed between) and within ${EL_LATER} units, names\nthe element whose tagOpen is token o, before another element of that name starts; and the look end.`,
     params: [...sTok, { name: 'o', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['bool', 'int'], body: [
       let_('look', 'look0'), let_('p', 'p0'), let_('d', I(0)), let_('end', add('p0', I(EL_LATER))),
       if_(gt('end', len('s')), [set('end', len('s'))]),
@@ -1046,7 +1047,10 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
         let_('c', code('p')),
         if_(eq('c', I(one(e.holeOpen))), [set('d', add('d', I(1)))]),
         if_(eq('c', I(one(e.holeClose))), [if_(eq('d', I(0)), [retN(F, 'look')]), set('d', sub('d', I(1)))]),
-        if_(and(and(eq('c', I(one(e.tagOpen))), eq('d', I(0))), hasAt('p', close)), [name(['r', 'l1'], 'o', add('p', LC)), set('look', 'l1'), if_(ge('r', I(0)), [retN(T, 'look')])]),
+        if_(and(eq('c', I(one(e.tagOpen))), eq('d', I(0))), [
+          bool_('ends', hasAt('p', close)), let_('at', add('p', L)), if_('ends', [set('at', add('p', LC))]),
+          name(['r', 'l1'], 'o', 'at'), set('look', 'l1'), if_(ge('r', I(0)), [retN('ends', 'look')]),
+        ]),
         set('p', add('p', I(1))),
       ]),
       retN(F, 'look'),
@@ -1058,7 +1062,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
     fns.push({ name: EL_REST_FN, doc: 'Whether an accepted tag can go on at p0, after its type arguments: names and blanks, then `=`, a tag\'s end, a hole\nthat spreads, a comment. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['bool', 'int'], body: [
       let_('p', 'p0'), let_('look', 'look0'),
       while_(or(nameAt('p'), blank('p')), [set('p', add('p', I(1)))]),
-      let_('ok', or(hasAt('p', '='), or(hasAt('p', e.tagClose), or(hasAt('p', '/'), hasAt('p', '\\'))))),
+      bool_('ok', or(hasAt('p', '='), or(hasAt('p', e.tagClose), or(hasAt('p', '/'), hasAt('p', '\\'))))),
       if_(hasAt('p', e.holeOpen), [
         set('p', add('p', I(1))), while_(blank('p'), [set('p', add('p', I(1)))]),
         set('ok', N.spread === null ? T : or(hasAt('p', '/'), hasAt('p', N.spread))),
@@ -1078,7 +1082,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
           if_(eq('c', I(47)), [retN(or(hasAt('p', '/'), hasAt('p', '*')), 'look')]),
           if_(any([one(e.tagOpen), 40, 91, 123].map((u) => eq('c', I(u)))), [set('d', add('d', I(1)))]),
           // (an arrow's `>` closes nothing)
-          let_('ends', and(eq('c', I(one(e.tagClose))), ne(code(sub('p', I(2))), I(61)))),
+          bool_('ends', and(eq('c', I(one(e.tagClose))), ne(code(sub('p', I(2))), I(61)))),
           if_(or('ends', any([41, 93, 125].map((u) => eq('c', I(u))))), [set('d', sub('d', I(1))), if_(le('d', I(0)), [
             if_(not('ends'), [retN(F, 'look')]),
             { k: 'letCall', names: ['ok', 'l1'], call: { k: 'call', fn: EL_REST_FN, args: [x('s'), x('p'), x('look')] } }, retN('ok', 'l1'),
@@ -1117,7 +1121,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
     ]),
   ];
   const inOpen: Stmt[] = [if_(hasAt('p', e.tagOpen), [
-    let_('over', and(hasAt('p', close), not(any(['*', '/'].map((u) => hasAt(add('p', LC), u)))))),
+    bool_('over', and(hasAt('p', close), not(any(['*', '/'].map((u) => hasAt(add('p', LC), u)))))),
     if_(and(not('over'), and(eq('angle', I(0)), eq1 ? not('afterEq') : T)), targs
       ? [if_(le(code(sub('p', I(1))), I(32)), [{ k: 'letCall', names: ['can', 'l1'], call: { k: 'call', fn: EL_TARGS_FN, args: [x('s'), x('p'), x('look')] } } as Stmt, set('look', 'l1'), set('over', not('can'))])]
       : [set('over', T)]),
@@ -1128,9 +1132,9 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
     ]),
   ])];
   const inClose: Stmt[] = [if_(not(hasAt('p', e.tagClose)), [
-    triv(['q', 'l1'], 'p', 'look'),
+    triv(['q', '_'], 'p', 'look'),
     if_(eq('q', 'p'), [
-      let_('ok', joinAt('p')),
+      bool_('ok', joinAt('p')),
       if_(or(eq(at(last, 'kid'), kid(e.closeTag)), isJoin(last)), [set('ok', wordAt('p'))]),
       if_(not('ok'), [act(3)]),
     ]),

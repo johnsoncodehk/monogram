@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementBalances, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1225,11 +1225,11 @@ ${indent}        }`;
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop and the token push.
-function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
+function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean, p: {
   head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; nonAscii: string;
   tplCloseTest: string; tplOpenPreCheck: string; closeByte: number | null; uniIdentOrPanic: string; pavHot: string; lexStacks: string; takeStk: (f: string) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives, bal = elementBalances(ir, recovery);
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -1283,7 +1283,7 @@ ${inl}    fn refresh(&mut self) {
         self.hot = top & 2 != 0;
 ${rx ? `        self.value_to = if top & 3 == 2 && top & 12 != 0${dirs ? ' && top & 12 != 12' : ''} { isize::MAX } else { self.el_end_at };\n` : ''}    }
 `;
-  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}}
+  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${bal ? 'opens: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}}
 impl<'a> ElScan<'a> {
 ${methods}}
 `;
@@ -1318,7 +1318,9 @@ ${enter}            }
   const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2 {
 ${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
 ` : ''}${inName !== null ? `            let in_name = ${inName};
-` : ''}            let (fe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''}) = ${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}${inName !== null ? 'in_name, ' : ''}st.la_end${ia ? ', st.inert_at' : ''}${dirs ? ', st.paren_head.len() as isize' : ''});
+` : ''}${bal ? `            let (mut act, mut end, mut la) = (0isize, -1isize, st.la_end);
+            if total { (act, end, la) = ${shared.elementFn('fix')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}la, st.acc, &st.opens); }
+            let (fe, fk, fl, ft, fp, fa, fla) = if act > 0 { let (k, l, t) = ${shared.elementFn('made')}(act, fr as isize); st.err = Some(LexErr { kind: 4, off: pos as isize, end }); (end, k, l, t, 0, 0, la) } else { ` : `            let (fe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''}) = `}${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}${inName !== null ? 'in_name, ' : ''}${bal ? 'la' : 'st.la_end'}${ia ? ', st.inert_at' : ''}${dirs ? ', st.paren_head.len() as isize' : ''})${bal ? ' }' : ''};
             st.la_end = fla;${ia ? ' st.inert_at = fia;' : ''}
             if fe >= 0 {
 ${dirs ? `                // a directive opener: its frame (or a code block's hole) is pushed before its token
@@ -1332,7 +1334,7 @@ ${dirs ? `                // a directive opener: its frame (or a code block's ho
                     if st.acc[n3 + 1].kid == _KID_IDENT && st.acc[n3].lid == _LID_EL_OPEN && st.template_stack.get(below).map_or(true, |&t| t & 3 != 2) {
                         // (only here do the tokens depend on the read: an edit's relex may not see three tokens elsewhere)
                         if gr > st.la_end { st.la_end = gr; }
-                        if !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''} st.refresh(); continue; }
+                        if !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''}${bal ? ' if total { st.opens.pop(); }' : ''} st.refresh(); continue; }
                     }
 ${hasSlashSkips(ir) ? '                    if gv > 0 { if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } }\n' : ''}                }
 ` : ''}                st.emit(pos, fe as usize, fk as u16, fl as u16);
@@ -1340,7 +1342,12 @@ ${raw ? `                // each element frame's current tag: the index of its t
                 if fl as u16 == _LID_EL_OPEN { let at = st.acc.len() as i64 - 1; if fp == 6 { st.tag_at.push(at); } else if (fr >> 2) & 3 == 0 { *st.tag_at.last_mut().unwrap() = at; } }
 ${dirs ? '                if fp == 10 { st.tag_at.push(-1); }\n' : ''}` : ''}                if ft < 0 { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''}${dirs ? ' if ft == -1 { st.el_end_at = st.acc.len() as isize; }' : ' st.el_end_at = st.acc.len() as isize;'} } else { *st.template_stack.last_mut().unwrap() = ft as i64; }
                 if fp != 0 { st.template_stack.push(fp as i64); }
-${root?.inert && !root.raw ? `                // a tag of an inert element ended (the root word holds inert state): the open elements of the inert
+${bal ? `                if total {
+                    // the open elements' start tags: one more where a tag opens, one less where an element ends
+                    let open_n = |f: i64| if f < 0 { 0 } else { (f >> 4) + ((f >> 2) & 3 == 1) as i64 };
+                    if fl as u16 == _LID_EL_OPEN && act != 6 && ((fr >> 2) & 3 == 0 || fp == 6) { st.opens.push(st.acc.len() as i64 - 1); } else if open_n(ft as i64) < open_n(fr) { st.opens.pop(); }
+                }
+` : ''}${root?.inert && !root.raw ? `                // a tag of an inert element ended (the root word holds inert state): the open elements of the inert
                 // subtree, from the tag's name token and the token before its tagClose (lexElInertEnd)
                 if fl as u16 == _LID_EL_CLOSE && fr >= ${EL_INERT} && (fr >> 2) & 3 != 0 {
                     let sb = (fr >> 2) & 3; let i = (st.tag_at[0] + sb) as usize; let last = st.acc.len() - 1;
@@ -1406,25 +1413,37 @@ ${p.uniIdentOrPanic}
   const rxInit = rx ? 'base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), paren_head, last_close, last_bang, ' : '';
   const rxOut = rx ? 'let ((has_prev, prev_kid, prev_lid), (has_prev2, bp_lid)) = (st.prev(), st.prev2());\n    ' : '';
   const rxRet = rx ? 'prev_lid, prev_kid, bp_lid, has_prev, has_prev2, st.paren_head, st.last_close, st.last_bang, ' : '';
-  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
+  // A total lex ends every tag, element and template hole still open at the end of input there, innermost first
+  // (lexElMade, tplEof); a hole of an element is the parser's to close.
+  const elEof = `    if total && pos >= n { while let Some(&f) = st.template_stack.last() {
+        if f & 3 == 2 {
+            let (ek, el, et) = ${shared.elementFn('made')}(0, f as isize);
+            st.emit(n, n, ek as u16, el as u16); st.err = Some(LexErr { kind: 4, off: n as isize, end: n as isize });
+            if et < 0 { st.template_stack.pop(); st.el_end_at = st.acc.len() as isize; } else { *st.template_stack.last_mut().unwrap() = et as i64; }
+            st.refresh(); continue;
+        }
+        ${p.tplEof === '' ? '' : 'if f & 3 != 0 { '}st.template_stack.pop(); st.refresh();${p.tplEof === '' ? '' : ` continue; }\n${p.tplEof}`}
+    } }
+`;
+  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${bal ? 'opens: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${bal ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
     let b = src.as_bytes();
     let n = b.len();
     let base = acc.len();
     // el_end_at: the token count after the token that ended an element (-1: none)
-    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}};
+    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, ${raw ? 'tag_at, ' : ''}${bal ? 'opens, ' : ''}${ia ? 'inert_at, ' : ''}};
 ${root ? `    // the root frame, at the bottom of the stack: the file is its children
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();
 ${loop}
-${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${ia ? ', st.inert_at' : ''}, st.err)
+${bal ? elEof : p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${bal ? ', st.opens' : ''}${ia ? ', st.inert_at' : ''}, st.err)
 }
 ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${ia ? '-1, ' : ''}toks, 0);
+    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${bal ? 'Vec::new(), ' : ''}${ia ? '-1, ' : ''}toks, 0);
     ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};${root && raw ? ` stk.tag_at = r.${rx ? 14 : 6};` : ''}
-    r.${(rx ? 14 : 6) + (raw ? 1 : 0) + (ia ? 1 : 0)}
+    r.${(rx ? 14 : 6) + (raw ? 1 : 0) + (bal ? 1 : 0) + (ia ? 1 : 0)}
 }`;
 }
 
@@ -1859,7 +1878,7 @@ ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
   if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${RS_LEX}${lexUtf8Helpers}`, recovery, shared.relexTakes(ir));
   if (el) {
-    return elementLexerRust(ir, ids, shared, {
+    return elementLexerRust(ir, ids, shared, recovery, {
       head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`,
       nonAscii: nonAsciiCold ? nonAsciiColdCall : nonAsciiWsCheck, tplCloseTest, tplOpenPreCheck, closeByte, uniIdentOrPanic, pavHot, lexStacks, takeStk, tplEof,
     });
@@ -3140,8 +3159,8 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
 }
 
 
-function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
-  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
+function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms, recovery: boolean): string {
+  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir, recovery)}\n`;
   const initToks = (t: string): string => `scan_meta_toks(${t})`;
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh), and
   // the in-place move of an adopted subtree. The reclaim rule is the Go target's (shouldReclaim, where
@@ -5120,7 +5139,7 @@ fn parse_lx(src: &str, ${G('gw', '_gw')}: u8) -> Result<Option<(Parser, i32)>, L
     }
 }
 `}
-${docEditBlockRust(ir, shared)}
+${docEditBlockRust(ir, shared, recovery)}
 ${emitParseWithHelpers(ir)}
 `;
 }
