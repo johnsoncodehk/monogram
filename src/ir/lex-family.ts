@@ -21,14 +21,14 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { type LexIdPlan, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
-import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
+import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
 import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
@@ -1784,6 +1784,38 @@ function rootFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     body: [...kws.map((kw) => if_(and(eq(sub('b', 'a'), litLen(kw)), hasAt('a', kw)), [boolRet(I(lidOf(ids, kw)))])), boolRet(I(0))],
   });
   return fns;
+}
+
+// The regex-or-division rule (grammar regexContext): whether a token is a value, after which a slash divides; written once, as the
+// one expression every target prints, from the target's own spelling of its parts (each a test, `member` one that `not` can stand
+// before). Each lexer prints it over its running state
+// (prevIsValue; an element lexer adds the tokens of its tags), and VALUE_FN is it as a function over the state a document's tokens
+// keep, which the relex asks (relex-family.ts rxTriedFn). `member`, the one part that reads a second token, is asked last of its
+// three. A postfix operator that followed no value falls through to `kind` and `text`, which are false for it (valueTables), so
+// its table is read once. The interpreter has its own rule (lexer.ts), the oracle.
+export type ValueParts = {
+  postfix: string; lb: string;                  // the token is a postfix-or-prefix operator (`++`, `!`); that followed a value
+  ident: string; word: string; member: string;  // a name; its text is a word before an expression (`return`); a member accessor stands before it (`a.return`)
+  close: string; lc: string;                    // a `)`; that closed a head (`if (x)`)
+  kind: string; text: string;                   // a value by its kind; by its text (no postfix operator is either)
+};
+export function valueRule(L: Lowering, p: ValueParts): string {
+  const part = (r: Printed): R => ({ ...r, ty: 'bool', nat: 'bool' }), of = (c: string): R => part({ c, prec: ATOM });
+  const no = (a: R): R => part(L.expr.not(a)), both = (a: R, b: R): R => part(L.expr.bin('and', a, b)), either = (a: R, b: R): R => part(L.expr.bin('or', a, b));
+  const wordHere = both(both(of(p.ident), of(p.word)), no(of(p.member)));
+  const value = both(both(no(wordHere), no(both(of(p.close), of(p.lc)))), either(of(p.kind), of(p.text)));
+  return either(both(of(p.postfix), of(p.lb)), value).c;
+}
+/** The rule's tables by literal id and by token kind (each target prints them as it prints a flag table). */
+export function valueTables(ir: ParserIR, ids: LexIdPlan): { divT: boolean[]; divK: boolean[]; rxT: boolean[] } {
+  const c = ir.regexCtx!, divK = ids.kids.map(() => false);
+  for (const k of kidsIn(ids, c.divisionTypes)) divK[k] = true;   // (TypeScript lists a kind it does not have, JavaScript's LegacyNumber)
+  // A postfix operator is punctuation, which is no value by its kind: what lets the rule read their table once.
+  const other = ir.tokens.find((t) => c.divisionTypes.includes(t.name) && tokenLiterals(ir, t, c.postfixAfterValue).length > 0);
+  if (other) throw new Error(`the regexContext of this grammar needs a rule that is not written: a ${other.name} token may be a postfix operator`);
+  if (divK[0]) throw new Error('the regexContext of this grammar needs a rule that is not written: punctuation is a value by its kind');
+  const divT = lidFlagTable(ids, c.divisionTexts), pav = lidFlagTable(ids, c.postfixAfterValue);
+  return { divT: divT.map((v, i) => v && !pav[i]), divK, rxT: lidFlagTable(ids, c.regexTexts) };
 }
 
 function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {

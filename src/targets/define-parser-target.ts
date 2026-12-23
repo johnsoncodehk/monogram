@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, changesState } from '../ir/lex-family.ts';
+import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, changesState } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
@@ -72,6 +72,9 @@ export interface SharedAlgorithms {
   openTokens(ir: ParserIR): LexTok[];
   openScanner(token: string): string;
   scanInline(ir: ParserIR, token: string, at: { s: string; p: string; out: string }): string[];
+  // The regex-or-division rule over the target's spelling of its parts, and its tables (lex-family.ts valueRule).
+  valueRule(p: ValueParts): string;
+  valueTables: typeof valueTables;
   // A punctuation literal's declared lookahead (lex-family.ts punctNotBeforeName), as a call over s
   // at p (the unit after the literal): true where the literal is not formed; null when it has none.
   punctNotBefore(ir: ParserIR, lit: string, s: string, p: string): string | null;
@@ -189,6 +192,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     openTokens,
     openScanner: (token) => lowering().ident(openScannerName(token)),
     scanInline: (ir, token, at) => emitScanInline(ir, lowering(), token, at),
+    valueRule: (p) => valueRule(lowering(), p),
+    valueTables,
     punctNotBefore: (ir, lit, s, p) => (ir.punctNotBefore[lit] ? lowering().expr.call(lowering().ident(punctNotBeforeName(ir, lit)), [s, p]) : null),
     lexTrivia: (ir, open) => emitLexTrivia(ir, lowering(), open),
     lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),

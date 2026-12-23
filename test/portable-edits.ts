@@ -743,6 +743,13 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x = 1;\n`\\u${a}`;\ny = 2;', batches: [[[7, 7, 'tag']]] },
     { init: 'x = a\n`\\u`;\ny = 2;', batches: [[[5, 5, ';']]] },
     { init: 'x = a;\n`\\u`;\ny = 2;', batches: [[[5, 6, '']]] },
+    // A program on one line, divisions far before the edit: the window is around the edit. (Each was taken for a failed regular
+    // expression, which would have read its line, so a keystroke in a minified file lexed again from the first one.)
+    { init: `x=a/b;y=f(a)/2/c;${'var c=1;f(c);'.repeat(80)}`, batches: [[[17 + 13 * 50 + 6, 17 + 13 * 50 + 7, '9']]], large: true, maxRelexed: 15 },
+    // The regular expression behind the `)` of an `if` and behind a block, its closing slash taken away and typed again: there
+    // the lexer did try one, and read to the end of the line.
+    { init: 'if(a)/b;c/;', batches: [[[9, 10, '']], [[9, 9, '/']]] },
+    { init: '{}/b;c/;', batches: [[[6, 7, '']], [[6, 6, '/']]] },
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
     ...NEST_SCENARIOS,

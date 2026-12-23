@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1277,10 +1277,7 @@ ${inl}    fn prev_is_value(&self) -> bool {
         if self.acc.len() as isize <= self.value_to { return true; }
         let (has_prev, prev_kid, prev_lid) = self.prev();
         if !has_prev { return false; }
-        if ${rsFlag('_PAV', 'prev_lid')} { return self.last_bang; }
-        let is_expr_kw = prev_kid == _KID_IDENT && ${rsFlag('_RXT', 'prev_lid')} && { let (has_prev2, bp_lid) = self.prev2(); !(has_prev2 && ${rsFlag('_MEM', 'bp_lid')}) };
-        let is_paren_head = prev_lid == _LID_RPAREN && self.last_close;
-        !is_expr_kw && !is_paren_head && (${rsFlag('_DIVK', 'prev_kid')} || ${rsFlag('_DIVT', 'prev_lid')})
+        ${valueRs(shared, 'prev_kid', 'prev_lid', `{ let (has_prev2, bp_lid) = self.prev2(); has_prev2 && ${rsFlag('_MEM', 'bp_lid')} }`, 'self.last_close', 'self.last_bang')}
     }
 ${operand ? `    /// Where an operand may start (an operand element entry): not after a value, nor after a member
     /// accessor (regexContext.memberAccessTexts: a name follows it, so \`a?.<T>(x)\` opens no element).
@@ -1521,6 +1518,7 @@ function rsBoolArr(name: string, flags: boolean[]): string {
 /** Bounds-check-free flag load (table len == plan lids/kids len; ids always in range). */
 const rsFlag = (table: string, idExpr: string) =>
   `(unsafe { *${table}.get_unchecked(${idExpr} as usize) })`;
+const valueRs = (shared: SharedAlgorithms, kid: string, lid: string, member: string, lc: string, lb: string): string => shared.valueRule({ postfix: rsFlag('_PAV', lid), lb, ident: `${kid} == _KID_IDENT`, word: rsFlag('_RXT', lid), member, close: `${lid} == _LID_RPAREN`, lc, kind: rsFlag('_DIVK', kid), text: rsFlag('_DIVT', lid) });
 /** Small lid-set membership as integer OR-chain (avoids every-token table load for tiny sets). */
 function rsLidAny(ids: LexIdPlan, texts: readonly string[], idExpr: string): string {
   const ls = [...new Set(texts.map((t) => lidOf(ids, t)).filter((i) => i > 0))];
@@ -1671,15 +1669,20 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
     closeByte !== null ? { byte: closeByte, code: tplCloseTest } : null);
   // Struct fields / emit hooks / init are assembled per-feature so a grammar can have regex,
   // templates, or both share one LexState. Rx bookkeeping is fully integerized (lid/kid bit tables).
-  const rxBitTables = rx ? `${rsBoolArr('_DIVT', lidFlagTable(ids, rx.divisionTexts))}
-${rsBoolArr('_DIVK', kidFlagTable(ids, rx.divisionTypes))}
-${rsBoolArr('_RXT', lidFlagTable(ids, rx.regexTexts))}
+  const rxBitTables = rx ? `${rsBoolArr('_DIVT', shared.valueTables(ir, ids).divT)}
+${rsBoolArr('_DIVK', shared.valueTables(ir, ids).divK)}
+${rsBoolArr('_RXT', shared.valueTables(ir, ids).rxT)}
 ${rsBoolArr('_PHK', lidFlagTable(ids, rx.parenHeadKw))}
 ${rsBoolArr('_MEM', lidFlagTable(ids, rx.memberAccess))}
 ${rsBoolArr('_PAV', lidFlagTable(ids, rx.postfixAfterValue))}
 const _KID_IDENT: u16 = ${kidOf(ids, rx.identToken)};
 const _LID_LPAREN: u16 = ${lidOf(ids, '(')};
 const _LID_RPAREN: u16 = ${lidOf(ids, ')')};
+// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+fn ${rustLowering.ident(VALUE_FN)}(kid: isize, lid: isize, bp: isize, lc: bool, lb: bool) -> bool {
+    let (kid, lid) = (kid as u16, lid as u16);
+    ${valueRs(shared, 'kid', 'lid', rsFlag('_MEM', 'bp'), 'lc', 'lb')}
+}
 ` : '';
   const tplLidConsts = tpl ? `const _LID_BRACE_OPEN: u16 = ${lidOf(ids, tpl.braceOpen)};
 const _LID_INTERP_CLOSE: u16 = ${lidOf(ids, tpl.interpClose)};
@@ -1777,10 +1780,7 @@ ${inlAlways}    /// The token before the previous one: (present, lid).
 ${inlAlways}    fn prev_is_value(&self) -> bool {
         let (has_prev, prev_kid, prev_lid) = self.prev();
         if !has_prev { return false; }
-        if ${rsFlag('_PAV', 'prev_lid')} { return self.last_bang; }
-        let is_expr_kw = prev_kid == _KID_IDENT && ${rsFlag('_RXT', 'prev_lid')} && { let (has_prev2, bp_lid) = self.prev2(); !(has_prev2 && ${rsFlag('_MEM', 'bp_lid')}) };
-        let is_paren_head = prev_lid == _LID_RPAREN && self.last_close;
-        !is_expr_kw && !is_paren_head && (${rsFlag('_DIVK', 'prev_kid')} || ${rsFlag('_DIVT', 'prev_lid')})
+        ${valueRs(shared, 'prev_kid', 'prev_lid', `{ let (has_prev2, bp_lid) = self.prev2(); has_prev2 && ${rsFlag('_MEM', 'bp_lid')} }`, 'self.last_close', 'self.last_bang')}
     }
 ` : '';
   const emitHooks = [
@@ -1814,10 +1814,7 @@ ${inlAlways}    /// The token before the previous one: (present, lid).
 ${inlAlways}    fn prev_is_value(&self) -> bool {
         let (has_prev, prev_kid, prev_lid) = self.prev();
         if !has_prev { return false; }
-        if ${rsFlag('_PAV', 'prev_lid')} { return self.last_bang; }
-        let is_expr_kw = prev_kid == _KID_IDENT && ${rsFlag('_RXT', 'prev_lid')} && { let (has_prev2, bp_lid) = self.prev2(); !(has_prev2 && ${rsFlag('_MEM', 'bp_lid')}) };
-        let is_paren_head = prev_lid == _LID_RPAREN && self.last_close;
-        !is_expr_kw && !is_paren_head && (${rsFlag('_DIVK', 'prev_kid')} || ${rsFlag('_DIVT', 'prev_lid')})
+        ${valueRs(shared, 'prev_kid', 'prev_lid', `{ let (has_prev2, bp_lid) = self.prev2(); has_prev2 && ${rsFlag('_MEM', 'bp_lid')} }`, 'self.last_close', 'self.last_bang')}
     }
 ${inlAlways}${rsPush('self.acc', 'self.total')}${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         if lid == _LID_LPAREN { let (has_prev2, bp_lid) = self.prev2(); let (_, prev_kid, prev_lid) = self.prev(); let is_member = has_prev2 && ${rsFlag('_MEM', 'bp_lid')}; self.paren_head.push(!is_member && prev_kid == _KID_IDENT && ${rsFlag('_PHK', 'prev_lid')}); }
@@ -1851,10 +1848,7 @@ ${inlAlways}    /// The token before the previous one: (present, lid).
 ${inlAlways}    fn prev_is_value(&self) -> bool {
         let (has_prev, prev_kid, prev_lid) = self.prev();
         if !has_prev { return false; }
-        if ${rsFlag('_PAV', 'prev_lid')} { return self.last_bang; }
-        let is_expr_kw = prev_kid == _KID_IDENT && ${rsFlag('_RXT', 'prev_lid')} && { let (has_prev2, bp_lid) = self.prev2(); !(has_prev2 && ${rsFlag('_MEM', 'bp_lid')}) };
-        let is_paren_head = prev_lid == _LID_RPAREN && self.last_close;
-        !is_expr_kw && !is_paren_head && (${rsFlag('_DIVK', 'prev_kid')} || ${rsFlag('_DIVT', 'prev_lid')})
+        ${valueRs(shared, 'prev_kid', 'prev_lid', `{ let (has_prev2, bp_lid) = self.prev2(); has_prev2 && ${rsFlag('_MEM', 'bp_lid')} }`, 'self.last_close', 'self.last_bang')}
     }
 ${inlAlways}${rsPush('self.acc', 'self.total')}${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         if lid == _LID_LPAREN { let (has_prev2, bp_lid) = self.prev2(); let (_, prev_kid, prev_lid) = self.prev(); let is_member = has_prev2 && ${rsFlag('_MEM', 'bp_lid')}; self.paren_head.push(!is_member && prev_kid == _KID_IDENT && ${rsFlag('_PHK', 'prev_lid')}); }

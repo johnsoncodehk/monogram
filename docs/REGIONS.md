@@ -731,7 +731,9 @@ grammar whose token reads `indentRelexPlan` cannot bound) lexes the whole text a
 The anchor rule's reads (clause (ii)) are asked of a document's LONG READERS, not of every token before
 the edit: a token whose read passes the end of the token after it by more than one unit (a regex attempt
 that falls back to division reads to the end of its line, an unterminated comment attempt to the end of
-the file). A short reader before the anchor cannot reach the edit unless its next token ends at the edit
+the file). A division after a value is no long reader: the lexer tries no regex there. Whether one was tried is asked of
+the same function the lexers ask (`lexIsValue`, `src/ir/lex-family.ts`), with the state the token before the slash keeps;
+where that state does not say (inside a tag, after an element's end) the attempt is taken for made. A short reader before the anchor cannot reach the edit unless its next token ends at the edit
 start, so the first token that read the edit is the first long reader whose read passes it, or one of the
 tokens next to the anchor, asked directly. The document keeps the long readers in a list beside its token
 lists (`relexLookSplice`, `src/ir/relex-family.ts`): each one's token index and how far it read, valid

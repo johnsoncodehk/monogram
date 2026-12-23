@@ -8,7 +8,7 @@ import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -550,15 +550,21 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const punctLine = (p: string) =>
     `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${slashRecTs(ir, p, true)}${sigRecTs(ir, ids, p)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
-  const rxBitTables = rx ? `${tsFlagTable('_divT', lidFlagTable(ids, rx.divisionTexts))}
-${tsFlagTable('_divK', kidFlagTable(ids, rx.divisionTypes))}
-${tsFlagTable('_rxT', lidFlagTable(ids, rx.regexTexts))}
+  const vt = rx ? shared.valueTables(ir, ids) : null;
+  const valueTs = (kid: string, lid: string, member: string, lc: string, lb: string): string => shared.valueRule({ postfix: `_pav[${lid}] === 1`, lb, ident: `${kid} === KID_IDENT`, word: `_rxT[${lid}] === 1`, member, close: `${lid} === LID_RPAREN`, lc, kind: `_divK[${kid}] === 1`, text: `_divT[${lid}] === 1` });
+  const rxBitTables = rx ? `${tsFlagTable('_divT', vt!.divT)}
+${tsFlagTable('_divK', vt!.divK)}
+${tsFlagTable('_rxT', vt!.rxT)}
 ${tsFlagTable('_phK', lidFlagTable(ids, rx.parenHeadKw))}
 ${tsFlagTable('_mem', lidFlagTable(ids, rx.memberAccess))}
 ${tsFlagTable('_pav', lidFlagTable(ids, rx.postfixAfterValue))}
 const KID_IDENT = ${kidOf(ids, rx.identToken)};
 const LID_LPAREN = ${lidOf(ids, '(')};
 const LID_RPAREN = ${lidOf(ids, ')')};
+// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+function ${VALUE_FN}(kid: number, lid: number, bp: number, lc: boolean, lb: boolean): boolean {
+  return ${valueTs('kid', 'lid', '(_mem[bp] === 1)', 'lc', 'lb')};
+}
 ` : '';
   const tplLidConsts = tpl ? `const LID_BRACE_OPEN = ${lidOf(ids, tpl.braceOpen)};
 const LID_INTERP_CLOSE = ${lidOf(ids, tpl.interpClose)};
@@ -569,11 +575,7 @@ const LID_INTERP_CLOSE = ${lidOf(ids, tpl.interpClose)};
   const parenHead: boolean[] = [];
   let lastClose = false, lastBang = false;
   function prevIsValue(): boolean {
-    if (!hasPrev) return false;
-    if (_pav[prevLid]) return lastBang;
-    const isExprKw = prevKid === KID_IDENT && !!_rxT[prevLid] && !(hasPrev2 && !!_mem[bpLid]);
-    const isParenHead = prevLid === LID_RPAREN && lastClose;
-    return !isExprKw && !isParenHead && (!!_divK[prevKid] || !!_divT[prevLid]);
+    return hasPrev && (${valueTs('prevKid', 'prevLid', '(hasPrev2 && _mem[bpLid] === 1)', 'lastClose', 'lastBang')});
   }
 ` : '';
   const tplState = tpl ? `  const templateStack: number[] = [];
@@ -592,11 +594,7 @@ ${emitHooks}
   }
 ` : '';
   const rxStateFrom = rx ? `  function prevIsValue(): boolean {
-    if (!hasPrev) return false;
-    if (_pav[prevLid]) return lastBang;
-    const isExprKw = prevKid === KID_IDENT && !!_rxT[prevLid] && !(hasPrev2 && !!_mem[bpLid]);
-    const isParenHead = prevLid === LID_RPAREN && lastClose;
-    return !isExprKw && !isParenHead && (!!_divK[prevKid] || !!_divT[prevLid]);
+    return hasPrev && (${valueTs('prevKid', 'prevLid', '(hasPrev2 && _mem[bpLid] === 1)', 'lastClose', 'lastBang')});
   }
 ` : '';
   const emitRxOnly = rx ? `  function emit(off: number, end: number, kid: number, lid: number): void {

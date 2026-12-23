@@ -672,7 +672,8 @@ export type RuleIR = RdRule | PrattRule;
 // Stateful regex-vs-division disambiguation (the JS `/` problem): a `/` starts a regex
 // literal in expression context but is division after a value. The lexer threads the
 // previous token + a control-head paren stack to decide; the predicate sets are baked
-// from the grammar's `regexContext`. Mirrors lexer.ts's prevIsValue exactly.
+// from the grammar's `regexContext`. Mirrors lexer.ts's prevIsValue exactly (VALUE_FN: the rule, lex-family.ts valueFn).
+export const VALUE_FN = 'lexIsValue';
 export type RegexCtx = {
   regexToken: string;          // the token flagged `regex`, gated on expression context
   identToken: string;          // identifier token kind (for the keyword-vs-value test)
@@ -4828,8 +4829,8 @@ export function engineKinds(ir: { newlineCfg: NewlineCfg | null; indent?: Indent
 
 /**
  * Build stable kid/lid tables for a ParserIR. Semantics:
- * - kid(kind) = kids.indexOf(kind); punct kind "" → 0.
- * - lid(text) = lids.indexOf(text), or 0 if absent. Independent of kind.
+ * - kid(kind) = kids.indexOf(kind) (kidOf); punct kind "" → 0.
+ * - lid(text) = lids.indexOf(text) (lidOf), independent of kind; a token whose text is no literal has lid 0.
  */
 export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   // kids: '' + lexer token names (declaration order) + engine-emitted kinds not already present
@@ -4930,7 +4931,6 @@ export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenS
   return { width, kidBase, words };
 }
 
-/** Resolve lid for a known text; 0 if not in the plan (matches runtime lid_of). */
 /** The context bit and the literal id of each word of ParserIR.ctxWords (an `aheadCtx` test
  *  refuses the token when the context has the bit and the token's lid is the word's). */
 export function ctxWordLids(ir: ParserIR, plan: LexIdPlan): Array<{ bit: number; lid: number }> {
@@ -4943,10 +4943,14 @@ export function ctxWordLids(ir: ParserIR, plan: LexIdPlan): Array<{ bit: number;
 }
 /** The bits of the word an `aheadCtx` test reads (those ParserIR.ctxWords names a word for). */
 export const ctxWordBits = (ir: Pick<ParserIR, 'ctxWords'>): number => ir.ctxWords.reduce((m, w, i) => (w === undefined ? m : m | (1 << i)), 0);
+/** A literal's lid. A text the grammar has no literal of fails the emission (at run time such a token has lid 0). */
 export function lidOf(plan: LexIdPlan, text: string): number {
   const i = plan.lids.indexOf(text);
-  return i >= 0 ? i : 0;
+  if (i < 0) throw new Error(`lidOf: the grammar has no literal ${JSON.stringify(text)} (its id would be that of every token without a literal; lidsIn skips it)`);
+  return i;
 }
+/** The ids of those of texts that are the grammar's literals: for a list more than one grammar shares. */
+export const lidsIn = (plan: LexIdPlan, texts: readonly string[]): number[] => texts.filter((t) => plan.lids.includes(t)).map((t) => lidOf(plan, t));
 
 /** Whether some led of the grammar has a re-bind (PrattRule.ledRebind): the runtime then has the
  *  one re-bind function. */
@@ -4970,7 +4974,7 @@ export const hasRebind = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some
 /** The re-bind's brackets (the interpreter's matchMixfixLed counts `( [ {` against `) ] }`): the
  *  literal ids of those that are the grammar's literals (a text no literal has is no token's). */
 export function rebindBrackets(ids: LexIdPlan): { opens: number[]; closes: number[] } {
-  const of = (texts: string[]) => texts.map((x) => lidOf(ids, x)).filter((x) => x !== 0);
+  const of = (texts: string[]) => lidsIn(ids, texts);
   return { opens: of(BRACKET_PAIRS.map((p) => p[0])), closes: of(BRACKET_PAIRS.map((p) => p[1])) };
 }
 /** A Pratt rule's operator tables keyed by literal id: the one description of the binding-power
@@ -5207,7 +5211,6 @@ export function lidWordByte(b: number): boolean {
   return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 95 || b === 36 || b === 64;
 }
 
-/** Resolve kid for a known kind; 0 if not in the plan. */
 /** The lid of a `sep` step's delimiter. A target matches it as a literal like any other, so it
  *  is a `$punct` leaf because it is not a word; a word delimiter is refused here rather
  *  than given a type of its own. */
@@ -5230,10 +5233,14 @@ export function gtCompLit(plan: LexIdPlan, s: { value: string; ttype: string }):
   if (s.ttype !== '$punct') throw new Error(`composed literal ${JSON.stringify(s.value)} must be punctuation`);
   return true;
 }
+/** A token kind's kid; '' is punctuation's, 0. A name the grammar has no kind of fails the emission. */
 export function kidOf(plan: LexIdPlan, kind: string): number {
   const i = plan.kids.indexOf(kind);
-  return i >= 0 ? i : 0;
+  if (i < 0) throw new Error(`kidOf: the grammar has no token kind ${JSON.stringify(kind)} (its id would be that of every punctuation token; kidsIn skips it)`);
+  return i;
 }
+/** The kids of those of kinds that the grammar has: for a list more than one grammar shares (regexContext.divisionTypes). */
+export const kidsIn = (plan: LexIdPlan, kinds: readonly string[]): number[] => kinds.filter((k) => plan.kids.includes(k)).map((k) => kidOf(plan, k));
 
 /**
  * Bool table indexed by lid for O(1) set membership in emitted lexers.
@@ -5250,19 +5257,6 @@ export function lidFlagTable(plan: LexIdPlan, texts: readonly string[]): boolean
   for (const x of texts) {
     const i = plan.lids.indexOf(x);
     if (i > 0) t[i] = true;
-  }
-  return t;
-}
-
-/**
- * Bool table indexed by kid for O(1) kind-set membership.
- * Only sets slots for kinds actually present in the plan (missing → skip, never alias to 0).
- */
-export function kidFlagTable(plan: LexIdPlan, kinds: readonly string[]): boolean[] {
-  const t = Array.from({ length: plan.kids.length }, () => false);
-  for (const x of kinds) {
-    const i = plan.kids.indexOf(x);
-    if (i >= 0) t[i] = true;
   }
   return t;
 }

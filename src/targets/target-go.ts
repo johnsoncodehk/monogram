@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1341,15 +1341,22 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const goBoolArr = (name: string, flags: boolean[]) =>
     `var ${name} = []bool{${flags.map((b) => (b ? 'true' : 'false')).join(', ')}}`;
-  const rxBitTables = rx ? `${goBoolArr('_divT', lidFlagTable(ids, rx.divisionTexts))}
-${goBoolArr('_divK', kidFlagTable(ids, rx.divisionTypes))}
-${goBoolArr('_rxT', lidFlagTable(ids, rx.regexTexts))}
+  const vt = rx ? shared.valueTables(ir, ids) : null;
+  const valueGo = (kid: string, lid: string, member: string, lc: string, lb: string): string => shared.valueRule({ postfix: `_pav[${lid}]`, lb, ident: `${kid} == kidIdent`, word: `_rxT[${lid}]`, member, close: `${lid} == lidRParen`, lc, kind: `_divK[${kid}]`, text: `_divT[${lid}]` });
+  const rxBitTables = rx ? `${goBoolArr('_divT', vt!.divT)}
+${goBoolArr('_divK', vt!.divK)}
+${goBoolArr('_rxT', vt!.rxT)}
 ${goBoolArr('_phK', lidFlagTable(ids, rx.parenHeadKw))}
 ${goBoolArr('_mem', lidFlagTable(ids, rx.memberAccess))}
 ${goBoolArr('_pav', lidFlagTable(ids, rx.postfixAfterValue))}
 const kidIdent uint16 = ${kidOf(ids, rx.identToken)}
 const lidLParen uint16 = ${lidOf(ids, '(')}
 const lidRParen uint16 = ${lidOf(ids, ')')}
+// ${VALUE_FN}: whether a token is a value, after which a slash divides (k, l: its kind and literal id; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+func ${VALUE_FN}(k int, l int, bp int, lc bool, lb bool) bool {
+	kid, lid := uint16(k), uint16(l)
+	return ${valueGo('kid', 'lid', '_mem[bp]', 'lc', 'lb')}
+}
 ` : '';
   const tplLidConsts = tpl ? `const lidBraceOpen uint16 = ${lidOf(ids, tpl.braceOpen)}
 const lidInterpClose uint16 = ${lidOf(ids, tpl.interpClose)}
@@ -1360,11 +1367,7 @@ const lidInterpClose uint16 = ${lidOf(ids, tpl.interpClose)}
 \tparenHead := stk.parenHead[:0]
 \tlastClose, lastBang := false, false
 \tprevIsValue := func() bool {
-\t\tif !hasPrev { return false }
-\t\tif _pav[prevLid] { return lastBang }
-\t\tisExprKw := prevKid == kidIdent && _rxT[prevLid] && !(hasPrev2 && _mem[bpLid])
-\t\tisParenHead := prevLid == lidRParen && lastClose
-\t\treturn !isExprKw && !isParenHead && (_divK[prevKid] || _divT[prevLid])
+\t\treturn hasPrev && (${valueGo('prevKid', 'prevLid', '(hasPrev2 && _mem[bpLid])', 'lastClose', 'lastBang')})
 \t}
 ` : '';
   const tplState = tpl ? `\ttemplateStack := stk.templateStack[:0]
@@ -1388,11 +1391,7 @@ ${emitHooks}
 \t_ = emit
 ` : '';
   const rxStateFrom = rx ? `\tprevIsValue := func() bool {
-\t\tif !hasPrev { return false }
-\t\tif _pav[prevLid] { return lastBang }
-\t\tisExprKw := prevKid == kidIdent && _rxT[prevLid] && !(hasPrev2 && _mem[bpLid])
-\t\tisParenHead := prevLid == lidRParen && lastClose
-\t\treturn !isExprKw && !isParenHead && (_divK[prevKid] || _divT[prevLid])
+\t\treturn hasPrev && (${valueGo('prevKid', 'prevLid', '(hasPrev2 && _mem[bpLid])', 'lastClose', 'lastBang')})
 \t}
 ` : '';
   const emitRxOnly = rx ? `\temit := func(off, end int, kid, lid uint16) {

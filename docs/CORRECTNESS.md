@@ -125,11 +125,24 @@ nothing. **Trigger:** a real file with more than 100 such slashes, or a report.
 ## Known cost: a total parse of nested broken text changes its token list very often
 
 Where the attempts of a total parse nest, each asks for its slashes again, and each request puts another token list in place: mostly one
-kept from before, else the text is lexed. `x = <T,>(a = {} / <T,>(a = {} / … 1) => 1) => 1` in TypeScript, where no such function may stand
-after a `/`, takes 0.9 s at 50 levels (164,150 requests, about 90 lexes), 11 s at 250, 38 s at 500 and 216 s at 1,000 (4.7 million
-requests, about 27,000 lexes): one run each of a TypeScript parser that counts. `parse` refuses such a text at once. Another text of this
-kind, 50 levels of `<T a={` around `{} / 1` in TSX, takes 3.7 s with only 15 requests and about 2 lexes: its cause is not known.
-**Trigger:** a real text with more than 1,000 requests, or a report.
+kept from before, else the text is lexed. A kept list is stored as its difference from the present one, so putting it in place copies the
+tokens and finds the place of each difference from the start of the list: the time grows with the square of the depth, the memory does not
+grow. `x = <T,>(a = {} / <T,>(a = {} / … 1) => 1) => 1` in TypeScript, where no such function may stand after a `/`, makes 4.7 million
+requests at 1,000 levels. `parse` refuses such a text at once. Seconds for one total parse, one run each; "whole lists" is a trial that
+keeps up to 16 lists whole and changes which one is read:
+
+| levels | Rust | Go | TypeScript | Rust, whole lists | Go, whole lists | TypeScript, whole lists |
+|---:|---:|---:|---:|---:|---:|---:|
+| 50 | 0.27 | 2.5 | 0.9 | 0.17 | 0.29 | |
+| 250 | 5.3 | 46 | 12 | 1.3 | 2.2 | 3.6 |
+| 500 | 19 | 164 | 40 | 2.9 | 5.2 | 8.1 |
+| 1,000 | 79 | over 300 | 198 | 7.7 | 16 | 19 |
+
+(Rust and Go on one CI machine; TypeScript's two columns on two others.) Searching for the places from the middle instead of from the start takes a third
+off in Rust and 4% in Go. **Exit:** whole lists, once a parse has made many requests: until then they would cost a second list of tokens for
+one late request. With 8 of them TypeScript takes 152 s at 1,000 levels, so the number belongs to the depth. Not built: 250 levels stay above
+one second. Another text of this kind, 50 levels of `<T a={` around `{} / 1` in TSX, takes 3.7 s with only 15 requests and about 2 lexes:
+its cause is not known. **Trigger:** a real text with more than 1,000 requests, or a report.
 
 ## The engines' mechanisms, one by one
 

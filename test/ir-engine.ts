@@ -3,7 +3,7 @@
 // code), with the checks guard-refused makes at every refusal and every elided mark. Its own module
 // so that test/decision-report.ts runs the same engine to observe which longest-match lists TIE
 // (two candidates end at the same token: declaration order decides) on real inputs.
-import { buildLexIdPlan, buildArenaIdPlan, isFirstGuardable, type ParserIR, type Step, type Guard, type RdRule, type PrattRule, type Dispatch, type FirstSig, type Commit, type CommitAct, type CommitTest, type Path } from '../src/ir/parser-ir.ts';
+import { lidsIn, buildLexIdPlan, buildArenaIdPlan, isFirstGuardable, type ParserIR, type Step, type Guard, type RdRule, type PrattRule, type Dispatch, type FirstSig, type Commit, type CommitAct, type CommitTest, type Path } from '../src/ir/parser-ir.ts';
 import type { PathNode } from '../src/ir/token-paths.ts';
 export type Tok = { kid: number; lid: number; off: number; end: number; nl: boolean };
 export type Cst = { rule: string; children: Cst[] } | { tokenType: string; offset: number; end: number };
@@ -32,8 +32,8 @@ export type Mutation = { step?: Step; guard?: NonNullable<Guard>; lid: number; p
 export type Observer = { onTie?: (list: string, winner: number, loser: number, at: number) => void; check?: boolean };
 export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
-  const lidOf = (t: string) => { const i = ids.lids.indexOf(t); return i >= 0 ? i : 0; };
-  const kidOf = (k: string) => { const i = ids.kids.indexOf(k); return i >= 0 ? i : 0; };
+  const lidOf = (t: string) => { const i = ids.lids.indexOf(t); if (i < 0) throw new Error(`ir-engine: no literal ${t}`); return i; };
+  const kidOf = (k: string) => { const i = ids.kids.indexOf(k); if (i < 0) throw new Error(`ir-engine: no token kind ${k}`); return i; };
   const ttIdOf = (tt: string) => ar.ttNames.indexOf(tt);
   const PUNCT = ttIdOf('$punct'), TT_KEYWORD = ttIdOf('$keyword'), TT_OPERATOR = ttIdOf('$operator');
   const GT_LEADS = new Set(ir.gtComps.map((c) => lidOf(c[0]!)));   // the composites' leads ('>', '<': compositeLeads)
@@ -46,7 +46,8 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const firstCond = (f: NonNullable<FirstSig>, t: Tok) => f.lits.some((l) => t.lid === lidOf(l)) || f.toks.some((k) => t.kid === kidOf(k));
   const ruleByName = new Map(ir.rules.map((r) => [r.name, r]));
   const ruleId = (name: string) => ar.ruleNames.indexOf(name);
-  const KID_TPL_HEAD = kidOf('$templateHead'), KID_TPL_MID = kidOf('$templateMiddle'), KID_TPL_TAIL = kidOf('$templateTail');
+  // (no token's kind in a grammar without a template)
+  const [KID_TPL_HEAD, KID_TPL_MID, KID_TPL_TAIL] = ['$templateHead', '$templateMiddle', '$templateTail'].map((k) => (ir.tpl ? kidOf(k) : -1)) as [number, number, number];
 
   // ── parser state ──
   let toks: Tok[] = [];
@@ -575,7 +576,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   }
   // A led's mixfix operand re-bind (PrattRule.ledRebind): its steps are the connector, the operand,
   // L2, the rest. The cap is the token stream ending at the candidate.
-  const BR_OPEN = ['(', '[', '{'].map(lidOf).filter((x) => x !== 0), BR_CLOSE = [')', ']', '}'].map(lidOf).filter((x) => x !== 0);
+  const BR_OPEN = lidsIn(ids, ['(', '[', '{']), BR_CLOSE = lidsIn(ids, [')', ']', '}']);
   function rebind(st: Step[], sepLid: number): boolean {
     const s = pos, ss = scratch.length, cs = checkpoint();
     const undo = (p: number, sl: number, c: number) => { pos = p; scratch.length = sl; restore(c); };
