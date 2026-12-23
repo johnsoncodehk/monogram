@@ -68,21 +68,38 @@ for (let i = 0; i < 18; i++) {
 }
 // Seeded random edits: whole statements inserted and deleted at statement boundaries, split
 // tokens closing type arguments toggled between `>>` and `> >`, and spaces, mostly between
-// statements (one inside a token may stop the text parsing for a while).
+// statements, else inside a token (a word or a '>' operator), which may stop the text parsing for a
+// while. A text that stops parsing
+// gets up to three more edits and is then taken back, one undo (the inverse edit, newest first) per
+// edit, until it parses again: most texts parse for any seed.
 const STMTS = ['let a: A<B<C>> = 1;', 'let b = c >> d;', 'type T = X<Y<Z<W>>>;', 'let m: M<K, V<W>>= n;', 'x >>>= 2;', 'f<T>(y);', 'let q: Array<Array<number>> = [];', 'const w = 1;'];
 let seed = 7;
-const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+const rnd = (n: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor(seed / 4294967296 * n); };
 const random = session('random edits', Array.from({ length: 24 }, (_, i) => STMTS[i % STMTS.length]).join('\n') + '\n', false);
-for (let i = 0; i < 200; i++) {
-  const t = random.text();
+const randomEdit = (t: string): Edit => {
   const bounds = [0, ...[...t.matchAll(/[;\n]/g)].map((x) => x.index! + 1)];
   const op = rnd(4);
-  if (op === 0) { const at = bounds[rnd(bounds.length)]!; random.push({ start: at, end: at, text: STMTS[rnd(STMTS.length)]! + (rnd(2) ? '\n' : ' ') }); continue; }
-  if (op === 1 && bounds.length > 2) { const k = rnd(bounds.length - 1); random.push({ start: bounds[k]!, end: bounds[k + 1]!, text: '' }); continue; }
+  if (op === 0) { const at = bounds[rnd(bounds.length)]!; return { start: at, end: at, text: STMTS[rnd(STMTS.length)]! + (rnd(2) ? '\n' : ' ') }; }
+  if (op === 1 && bounds.length > 2) { const k = rnd(bounds.length - 1); return { start: bounds[k]!, end: bounds[k + 1]!, text: '' }; }
   const gts = [...t.matchAll(/(?<=\w)(>>|> >)/g)];
-  if (op === 2 && gts.length) { const g = gts[rnd(gts.length)]!; random.push({ start: g.index!, end: g.index! + g[0].length, text: g[0] === '>>' ? '> >' : '>>' }); continue; }
-  const at = rnd(4) ? bounds[rnd(bounds.length)]! : rnd(t.length + 1);
-  random.push({ start: at, end: at, text: ' ' });
+  if (op === 2 && gts.length) { const g = gts[rnd(gts.length)]!; return { start: g.index!, end: g.index! + g[0].length, text: g[0] === '>>' ? '> >' : '>>' }; }
+  const inside = [...t.matchAll(/(?<=\w)(?=\w)|(?<=>)(?=[>=])/g)];
+  const at = rnd(4) || !inside.length ? bounds[rnd(bounds.length)]! : inside[rnd(inside.length)]!.index!;
+  return { start: at, end: at, text: ' ' };
+};
+// The inverses of the edits since the text last parsed, and the edits left before they are undone.
+const undo: Edit[] = [];
+let left = 0;
+for (let i = 0; i < 200; i++) {
+  const t = random.text();
+  const back = undo.length > 0 && left === 0;
+  const e = back ? undo.pop()! : randomEdit(t);
+  random.push(e);
+  if (ref(random.text()) !== '') undo.length = 0;
+  else if (!back) {
+    left = undo.length ? left - 1 : rnd(4);
+    undo.push({ start: e.start, end: e.start + e.text.length, text: t.slice(e.start, e.end) });
+  }
 }
 const SESSIONS = [curated, random];
 

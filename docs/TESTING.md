@@ -276,22 +276,23 @@ leave a valid text and the rows reused per edit.
   the edit gates, both generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
 - `node test/fuzz-edits.ts --replay='<the REPRO JSON>'` replays one session and prints the first
   edit whose documents differ, both alignments and the first differing node.
-- `--targets=go,rust` also replays every session through that target's total document (each state's
-  tokens ≡ a fresh total lex, its tree and diagnostics ≡ that target's own `parseTotal`).
+- `--targets=go,rust` also replays every session through those targets' total documents (each state's
+  tokens ≡ a fresh total lex, its tree and diagnostics ≡ that target's own `parseTotal`) and their
+  strict documents (the document's own validation holds, and its tree ≡ that target's own fresh
+  parse, none where that rejects).
 - The workflow `fuzz-edits.yml` runs it nightly (seed = the date, 40,000 edits per grammar and
-  generator, at most 60 s each, TypeScript target) and on demand (`gh workflow run fuzz-edits.yml
-  -f seed=… -f edits=… -f grammars=…`); a failed run's summary holds the repro and its replay
+  generator, at most 60 s each, TypeScript target; a second job replays sessions with
+  `--targets=go,rust`, a subset of the grammars per weekday, each grammar once a week) and on demand
+  (`gh workflow run fuzz-edits.yml -f seed=… -f edits=… -f grammars=… -f targets=go,rust`); a failed run's summary holds the repro and its replay
   command. Per push, `emit-parity/fuzz-edits-smoke` (`--smoke`: javascript, 60 edits of each
   generator, about 3 s) only proves that the fuzzer still runs.
 
 What it does not cover: texts of a few hundred characters at most (tens of tokens; a relex window or
 a reuse table over thousands of tokens is the edit gates' `large` scenarios); characters beyond those
 of the snippets (Unicode only as far as the accept lists hold it); soft texts (an unterminated token
-the total lex reports) only as far as raw edits make them; a builder other than the CST; the strict
-document of Go and Rust (their total document only with `--targets`, not nightly). Every grammar of
-`test/portable-cases.ts` with a total document can be driven (`--grammars=`); a grammar that
-declares target contexts (python's, the pattern fixtures) has none and is skipped with a line saying
-so.
+the total lex reports) only as far as raw edits make them; a builder other than the CST. Every grammar
+of `test/portable-cases.ts` can be driven (`--grammars=`); a grammar that declares target contexts
+(python's, the pattern fixtures) has no total document, so its strict document alone is fuzzed.
 
 ## 2. Metrics — `npm run coverage:table`
 
