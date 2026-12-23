@@ -150,7 +150,7 @@ export const elements: ElementRegion = {
 // Raw-text bodies: the HIGHLIGHTER delegates `<script>`/`<style>` to the platform's real JS/CSS
 // grammars (exactly as the official HTML grammar embeds source.js / source.css — Monogram has no
 // own CSS grammar), in the force-close body shape. `textarea`/`title` have no embed → their body
-// has no scope of its own, as in the official grammar; a <script> of a type no list names is `source.unknown`, its name there.
+// has no scope of its own, as in the official grammar, but the character references in it (`markup.entity.rawText`); a <script> of a type no list names is `source.unknown`, its name there.
 // Attribute values: `on*` event-handler attributes carry JS, and `style` carries CSS — embed the
 // platform's source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the
 // official, whose inline-JS value rule hand-rolls a `//` splitter that mis-reads `//` inside a
@@ -216,6 +216,7 @@ export const markup: MarkupFacts = {
   entity: {
     prefix: '&', terminator: ';', numericMarker: '#', hexMarker: 'x',
     names: references.names,
+    rawText: ['textarea', 'title'],
     unterminated: { names: references.legacy, notBeforeInValue: oneOf('=', range('a', 'z'), range('A', 'Z'), range('0', '9')) },
     namedScope: 'constant.character.entity.named.html',
     numericScope: 'constant.character.entity.html',

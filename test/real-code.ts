@@ -174,9 +174,42 @@ const UNSEEN_CORPUS: typeof CORPUS = {
   html: { 'sb-admin-2': 100, reveal: 100, impress: 100, 'backbone-docs': 100, 'underscore-docs': 100, 'aria-practices': 100, wcag: 100, jdk: 100, 'responsive-email': 100, cerberus: 100, 'mailgun-templates': 100, 'openbsd-www': 100, 'jquery-ui': 100, 'three-examples': 100, 'tfjs-examples': 100 },
   yaml: { pytorch: 80, 'dotnet-runtime': 80, gitlab: 80, istio: 80, 'argo-cd': 80, cilium: 80, 'microservices-demo': 80, 'compose-examples': 80, 'sentry-self-hosted': 80, 'learn-openapis': 80, 'digitalocean-openapi': 80, 'mattermost-api': 80, 'ansible-for-devops': 80, debops: 80, sigma: 80, 'semgrep-rules': 80, 'semantic-conventions': 80, rubocop: 80, 'discourse-config': 80, esphome: 80, 'cloudformation-templates': 80, 'elasticsearch-spec': 80, beats: 80 },
 };
-const UNSEEN = process.argv.includes('--unseen');
-if (UNSEEN) Object.assign(GIT, UNSEEN_GIT);
-const TAKEN = UNSEEN ? UNSEEN_CORPUS : CORPUS;
+// A THIRD sample for YAML and HTML (`--third`), chosen by the same rule on 2026-12-23 when the grammars had been corrected on the
+// second one: no project or organisation of the first two. It was counted once, before anyone looked at a file of it, and that
+// count is what docs/HIGHLIGHTER-EVIDENCE.md gives for code the grammars were never fitted to.
+const THIRD_GIT: typeof GIT = {
+  electron: ['electron/electron', '54b8578b4db6f629df14f2ee884235863ef710c8', unseen('*.yaml', '*.yml')],
+  envoy: ['envoyproxy/envoy', '016f3419e6542138461f00f9b0b04a471abbf101', unseen('*.yaml', '*.yml')],
+  tekton: ['tektoncd/pipeline', 'f4c3bd978b842183671ce116be3fe1a263735ad7', unseen('/examples/**/*.yaml', '/examples/**/*.yml')],
+  flux2: ['fluxcd/flux2', '9cc17d9339616a8589e1e97108466bbd5dfacfd1', unseen('*.yaml', '*.yml')],
+  immich: ['immich-app/immich', 'c1404a48f30751361513a640122b3201df9e4852', unseen('*.yaml', '*.yml')],
+  dify: ['langgenius/dify', '8413754144dce1df7b31941ff417fbe0cb0ba71e', unseen('*.yaml', '*.yml')],
+  'openapi-directory': ['APIs-guru/openapi-directory', 'f04b8d0bcd39c52e1cf3ad7a5fe744709832ae49', unseen('/APIs/n*/**/*.yaml', '/APIs/n*/**/*.yml')],
+  'ansible-hardening': ['dev-sec/ansible-collection-hardening', '184fb414d836d176d2dffba6cba3d97864b407d6', unseen('*.yaml', '*.yml')],
+  'nuclei-templates': ['projectdiscovery/nuclei-templates', '97a1e376a8b9c8f00146fcc76ba707e71cf4fd04', unseen('/http/**/*.yaml', '/http/**/*.yml')],
+  'datadog-integrations': ['DataDog/integrations-core', 'caaaef74f2dc027eed05ba5091596773933339f3', unseen('*.yaml', '*.yml')],
+  'serverless-model': ['aws/serverless-application-model', '790229def92a0f7a5c7c5e06db601f6a2858755a', unseen('*.yaml', '*.yml')],
+  zephyr: ['zephyrproject-rtos/zephyr', '25a3404639c4f7c2ac669cfb57a84a9edcf64143', unseen('/dts/bindings/**/*.yaml', '/dts/bindings/**/*.yml')],
+  'material-lite': ['google/material-design-lite', '85f29d30e64827d7a22d193eefe896fa952488f7', unseen('*.html', '*.htm')],
+  dompurify: ['cure53/DOMPurify', 'ee0e09626b3cc0ecfec8ea426044fe8ceeb0c58f', unseen('*.html', '*.htm')],
+  'ant-manual': ['apache/ant', '97c9a5c54c41b4bcb09a4ab74d071ca1ad0bc1ab', unseen('/manual/**/*.html', '/manual/**/*.htm')],
+  'boost-regex': ['boostorg/regex', 'a640597d6e118bf76ca2067b629fa1336f58409a', unseen('/doc/**/*.html', '/doc/**/*.htm')],
+  'postmark-templates': ['ActiveCampaign/postmark-templates', 'fa73527acb4eb59cf673a54572d213e908f1515c', unseen('*.html', '*.htm')],
+  'sendgrid-templates': ['sendgrid/email-templates', '12f459a7848761c7dba024a5431c0ce468aca82d', unseen('*.html', '*.htm')],
+  'closure-library': ['google/closure-library', 'b312823ec5f84239ff1db7526f4a75cba0420a33', unseen('*.html', '*.htm')],
+  cesium: ['CesiumGS/cesium', 'fa905ec9dccccdf88332b4373513f503208e9e75', unseen('*.html', '*.htm')],
+  'vis-network': ['visjs/vis-network', '12ff94c0962a825afa546b5d520f8fbfdb603025', unseen('*.html', '*.htm')],
+  'snap-svg': ['adobe-webplatform/Snap.svg', 'c8e483c9694517e24b282f8f59f985629f4994ce', unseen('*.html', '*.htm')],
+  'wpt-semantics': ['web-platform-tests/wpt', 'fd54c708796e1c4d0e49fbd9635a5e90b6bf4e59', unseen('/html/semantics/**/*.html', '/html/semantics/**/*.htm')],
+};
+const THIRD_CORPUS: typeof CORPUS = {
+  ts: {}, tsx: {}, js: {}, jsx: {},
+  html: { 'material-lite': 22, dompurify: 22, 'ant-manual': 22, 'boost-regex': 22, 'postmark-templates': 22, 'sendgrid-templates': 22, 'closure-library': 22, cesium: 22, 'vis-network': 22, 'snap-svg': 22, 'wpt-semantics': 22 },
+  yaml: { electron: 26, envoy: 26, tekton: 26, flux2: 26, immich: 26, dify: 26, 'openapi-directory': 26, 'ansible-hardening': 26, 'nuclei-templates': 26, 'datadog-integrations': 26, 'serverless-model': 26, zephyr: 26 },
+};
+const UNSEEN = process.argv.includes('--unseen'), THIRD = process.argv.includes('--third');
+if (UNSEEN || THIRD) Object.assign(GIT, UNSEEN ? UNSEEN_GIT : THIRD_GIT);
+const TAKEN = THIRD ? THIRD_CORPUS : UNSEEN ? UNSEEN_CORPUS : CORPUS;
 
 export interface CodeFile { name: string; text: string }
 // Not code someone reads in an editor: minified bundles and generated data (a very long line, a very large file).
@@ -270,7 +303,7 @@ export async function fetchSample(): Promise<void> {
 async function fetchAll(): Promise<void> {
   await fetchSample();
   await officials(Object.keys(OFFICIAL));
-  if (UNSEEN) { for (const source of Object.keys(UNSEEN_GIT)) await git(source); return; }
+  if (UNSEEN || THIRD) { for (const source of Object.keys(UNSEEN ? UNSEEN_GIT : THIRD_GIT)) await git(source); return; }
   for (const [name, version] of Object.entries(NPM)) await npm(name, version, sourceDir(`npm:${name}`));
   for (const source of Object.keys(GIT)) await git(source);
 }
@@ -403,6 +436,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (some[0] === 'sample') await fetchSample();
   else if (some.length && some.every((l) => l in CORPUS)) { await fetchSample(); await officials(Object.keys(OFFICIAL)); for (const l of some) await fetchCorpus(l as Lang); }
   else if (process.argv.includes('--fetch')) await fetchAll();
-  else { console.error('usage: node test/real-code.ts --fetch[=sample|=<ts|tsx|js|jsx|html|yaml>,...] [--unseen]'); process.exit(1); }
+  else { console.error('usage: node test/real-code.ts --fetch[=sample|=<ts|tsx|js|jsx|html|yaml>,...] [--unseen | --third]'); process.exit(1); }
   console.log(`real code: present in ${CACHE}`);
 }

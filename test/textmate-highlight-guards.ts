@@ -267,14 +267,18 @@ const cases: Case[] = [
   // legacy names also without `;` (the longest: `&noti;` is `&not` + `i;`), in an attribute value not before `=` or an
   // alphanumeric. The table is one trie regex: a wrong trie or follow condition still compiles.
   { label: 'html: `&bogus;` is text, `&amp;` a reference', scope: 'text.html.basic', lines: ['<p>&bogus; &amp;</p>'],
-    checks: [{ line: 0, text: '&bogus; ', scope: 'constant.character.entity', absent: true },
+    checks: [{ line: 0, text: 'bogus; ', scope: 'constant.character.entity', absent: true },
              { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
   { label: 'html: `&noti;` is `&not` then text; `&amp` without `;` a reference', scope: 'text.html.basic', lines: ['<p>&noti; &amp x</p>'],
     checks: [{ line: 0, text: 'not', scope: 'constant.character.entity.named' },
              { line: 0, text: 'i; ', scope: 'constant.character.entity', absent: true },
              { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
+  { label: 'html: a title and a textarea hold references and no tags, a script neither', scope: 'text.html.basic', lines: ['<title>a &amp; <b></title>', '<textarea>', '&lt;b', 'c &gt; d</textarea>', '<script>x &amp; y</script>'],
+    checks: [{ line: 0, text: 'amp', scope: 'constant.character.entity.named.html' }, { line: 0, text: ' <b>', scope: 'entity.name.tag', absent: true },
+             { line: 2, text: 'lt', scope: 'constant.character.entity.named.html' }, { line: 3, text: 'gt', scope: 'constant.character.entity.named.html' },
+             { line: 4, text: 'amp', scope: 'constant.character.entity', absent: true }] },
   { label: 'html: in a value `&ampx` / `&copy=` are text, `&amp,` a reference', scope: 'text.html.basic', lines: ['<a title="&ampx &copy=1 &amp,">'],
-    checks: [{ line: 0, text: '&ampx &copy=1 ', scope: 'constant.character.entity', absent: true },
+    checks: [{ line: 0, text: 'ampx ', scope: 'constant.character.entity', absent: true }, { line: 0, text: 'copy=1 ', scope: 'constant.character.entity', absent: true },
              { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
 
   // ── Parameters: at the level of a parameter list every name is a parameter, also inside a binding

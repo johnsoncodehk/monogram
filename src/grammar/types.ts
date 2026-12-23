@@ -598,6 +598,9 @@ export interface MarkupEntity {
   // `=` or an ASCII alphanumeric, so `href="?a=1&copy=2"` keeps `&copy` as text). ABSENT → every reference ends with
   // the terminator.
   unterminated?: { names: string[]; notBeforeInValue: TokenPattern };
+  // The raw-text elements whose body holds references too, in lower case (HTML's title and textarea: "escapable raw
+  // text"; a script's body holds none). ABSENT → no raw-text body does.
+  rawText?: string[];
   numericMarker: string;     // marks a numeric reference after the prefix (e.g. '#' → `&#169;`)
   hexMarker: string;         // marks a hex numeric reference after numericMarker (e.g. 'x' → `&#xAB;`); case-insensitive
   namedScope: string;        // scope for a named entity body, e.g. constant.character.entity.named.html

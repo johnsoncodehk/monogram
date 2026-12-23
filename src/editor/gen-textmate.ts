@@ -2114,8 +2114,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const u = e.unterminated;
     // The longest unterminated name is the reference (atomic: a failed follow condition does not retry a shorter one).
     const bare = (follow: string): TmPattern => ({ match: `(${pfx})(?>${wordsRegex(u!.names)})${follow}`, name: e.namedScope, captures: { '1': punct['1'] } });
-    repository['entities'] = { patterns: [...shared, ...(u ? [bare('')] : [])] };
-    if (u) repository['value-entities'] = { patterns: [...shared, bare(`(?!${tokenPatternToRegex(u.notBeforeInValue)})`)] };
+    // The table is long to compile, and it stands in every list that holds text: it is read behind the prefix, so a
+    // file pays for it at its first `&`, once. The region ends one character on, or where the reference does.
+    const atPrefix = (patterns: TmPattern[]): TmPattern => ({ begin: `(?=${pfx})`, end: '(?!\\G)', patterns });
+    repository['entities'] = atPrefix([...shared, ...(u ? [bare('')] : [])]);
+    if (u) repository['value-entities'] = atPrefix([...shared, bare(`(?!${tokenPatternToRegex(u.notBeforeInValue)})`)]);
     top.push({ include: '#entities' });
   }
 
@@ -2434,7 +2437,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const emitRawTag = (R0: RawSet, tag: string, token: string, markup?: MarkupBody) => {
     const embed = rawTextEmbed(grammar, token, tag);
     const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
-    const language = embed?.language ?? rawBody(token), plain = embed?.language === undefined ? rawDrawn(token) : undefined;
+    const language = embed?.language ?? rawBody(token), drawn = embed?.language === undefined ? rawDrawn(token) : undefined;
+    const plain = drawn && m.entity?.rawText?.includes(tag.toLowerCase()) ? [...drawn, { include: '#entities' }] : drawn;
     // Whether a body can swallow the close mid-line (script) or is well-behaved (style): the verdict of the entry that
     // gives the body (`forceClose`; a dialect may be listed by an entry with a verdict of its own). Absent = a
     // lookahead-`end` body whose close line keeps its dialect (issue #43); script opts in to the `while`.

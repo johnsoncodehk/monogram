@@ -33,6 +33,12 @@ carries the records.
     first set. They were chosen by the rule written at `UNSEEN_GIT` in `test/real-code.ts` before anything was
     counted on them, and none was exchanged after it. The YAML grammar has been corrected on them since, so they
     no longer say how it does on code nobody has looked at.
+  - *Third sample* (HTML and YAML, `--third`): 219 and 301 files of 11 and 12 further projects, chosen by the same rule and
+    counted once, on 2026-12-23, with the grammars as corrected on the other two. That first count stays here whatever is
+    corrected later. YAML: 0 of 91,956 tokens wrong, VS Code's grammar 0 as well. HTML: 1 of 151,379, VS Code's 9; the one
+    is `<script src=a.js?pipe=sub>`, a value without quotes that holds a `=`. Unfinished lines after which more than three
+    lines below change colour: YAML 157 of 3,312 (VS Code's 375), HTML 540 of 2,340 (568). The sample has a fifth of
+    the tokens of the second set.
   - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
     or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
     in `test/style-roles.ts`).

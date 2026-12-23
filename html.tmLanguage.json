@@ -123,6 +123,8 @@
       ]
     },
     "entities": {
+      "begin": "(?=&)",
+      "end": "(?!\\G)",
       "patterns": [
         {
           "include": "#entity-numeric-to-entity-named"
@@ -139,6 +141,8 @@
       ]
     },
     "value-entities": {
+      "begin": "(?=&)",
+      "end": "(?!\\G)",
       "patterns": [
         {
           "include": "#entity-numeric-to-entity-named"
@@ -732,6 +736,15 @@
         }
       ]
     },
+    "captured-entities": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#entities"
+        }
+      ]
+    },
     "raw-textarea-inline": {
       "name": "meta.textarea.html",
       "begin": "(<)((?i:textarea))\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)((?i:textarea))(?=\\s*(?:>|$))",
@@ -755,7 +768,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#captured-plain"
+              "include": "#captured-entities"
             }
           ]
         },
@@ -795,7 +808,11 @@
         }
       },
       "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-      "patterns": []
+      "patterns": [
+        {
+          "include": "#entities"
+        }
+      ]
     },
     "raw-textarea-close": {
       "name": "meta.textarea.html",
@@ -804,7 +821,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#captured-plain"
+              "include": "#captured-entities"
             }
           ]
         },
@@ -855,7 +872,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#captured-plain"
+                  "include": "#captured-entities"
                 }
               ]
             }
@@ -864,7 +881,11 @@
         {
           "begin": "(?<=>)(?!</(?i:textarea)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-          "patterns": []
+          "patterns": [
+            {
+              "include": "#entities"
+            }
+          ]
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:textarea)(?:[\\s>]|$))",
@@ -872,7 +893,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#captured-plain"
+                  "include": "#captured-entities"
                 }
               ]
             }
@@ -903,7 +924,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#captured-plain"
+              "include": "#captured-entities"
             }
           ]
         },
@@ -943,7 +964,11 @@
         }
       },
       "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-      "patterns": []
+      "patterns": [
+        {
+          "include": "#entities"
+        }
+      ]
     },
     "raw-title-close": {
       "name": "meta.title.html",
@@ -952,7 +977,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#captured-plain"
+              "include": "#captured-entities"
             }
           ]
         },
@@ -1003,7 +1028,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#captured-plain"
+                  "include": "#captured-entities"
                 }
               ]
             }
@@ -1012,7 +1037,11 @@
         {
           "begin": "(?<=>)(?!</(?i:title)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-          "patterns": []
+          "patterns": [
+            {
+              "include": "#entities"
+            }
+          ]
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:title)(?:[\\s>]|$))",
@@ -1020,7 +1049,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#captured-plain"
+                  "include": "#captured-entities"
                 }
               ]
             }
