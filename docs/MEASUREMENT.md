@@ -159,6 +159,7 @@ long.
 | Edit sessions, all three targets: per keystroke and per document opened, Rust and Go Callgrind instructions, allocator calls and bytes, TS block executions and allocations (section "Edit sessions" below) | the same `run.sh` (phase `edit-sessions`), `test/bench-targets/edit-sessions.ts` (the sessions), `edit-emit.ts`, `go-edit.go`, `test/bench-rust-profile/edit-tail.rs`, `test/bench-targets/edit-session.ts` | in the same `measure-profile` job |
 | The same plus oxc beside A and M, native timings, phase regions, cache / branch simulation | the same `run.sh` with `PROFILE_SCOPE=full` | on demand: the `measure-profile-full` label on a pull request, or `measure-profile` workflow_dispatch with scope `full` |
 | Rust wall-clock vs oxc: alternating rounds in one job, medians and per-round ratios, one job per mode (`reuse`, `fresh`, `once` = one parse per process); the CST build on whole files, the typed AST build on the part its shape covers | `test/bench-rust-oxc/run.sh` (`BENCH_BASE`, `BENCH_EXTRA`, `BENCH_GRAMMAR`, `BENCH_MODE`); workflow `measure-bench` | on demand: workflow_dispatch, or the `measure-bench` label on a pull request |
+| The same for parsing and reporting the syntax errors (monogram's `check`, oxc's semantic pass), on JavaScript files; page faults, instructions, cache misses and the verdicts on test262 beside the times | `test/bench-rust-oxc/checked.sh` (`SIDES=ours` leaves oxc out); workflow `measure-bench` with `checked` | on demand: workflow_dispatch |
 | TS target, Go: allocations and bytes per token and per node, by site, result vs overhead, reported in `docs/ALLOCATIONS.md` | `test/alloc-work.ts --write` (`test/alloc-instrument.ts`); the gate `alloc-work` checks only linearity and Go reuse = 0 | the report: the README auto-regen workflow on every master push that touches `src/**` or a grammar; the gate: every CI run |
 | TS / Go wall-clock A/B: alternating rounds in one job, a fresh process per measurement, medians and per-round ratios | `test/bench-targets/run.sh` (`TARGETS_BASE`, `TARGETS_COMMIT`, `TARGETS_GRAMMAR`, `TARGETS_ONLY`); workflow `measure-targets` | on demand: workflow_dispatch, or the `measure-targets` label on a pull request |
 
@@ -323,9 +324,9 @@ a cell is the lowest and the highest of the runs' medians. The base is `6feead7b
 - Machines. `typescript`: once EPYC 9V74 x2, 7763; fresh EPYC 7763, 9V74, 9V45; reuse EPYC 9V45, 9V74, Intel Xeon 6975P-C. `typescriptreact`:
   once Intel Xeon Platinum 8573C, EPYC 9V74, 7763; fresh EPYC 9V45, 9V74 x2; reuse EPYC 7763, 9V45, 9V74. `javascript`: EPYC 9V74.
 - The one cell above 1 is one machine: `jsx-corpus.tsx`, typed AST, once, on the Xeon 8573C 1.052; 0.975 and 0.993 on the EPYCs.
-- The `fresh` column depends on the exact size of the file (next section). That this explains `gen-textmate.ts` at 0.47 and the typed AST at 0.46 to 0.60
+- The `fresh` column depends on the exact size of the file ("new buffers" in the section of `land/typed-one-arena`). That this explains `gen-textmate.ts` at 0.47 and the typed AST at 0.46 to 0.60
   here too is an inference, not measured for these runs; the figures at the top of the README leave the column out.
-- The generated parsers do not report JavaScript's early errors; what that check would cost was not measured.
+- Parsing alone: neither side's search for JavaScript's early errors is in these figures. The next section has them.
 
 Instructions (`measure-profile` full scope, run 51363821837), monogram ÷ oxc:
 
@@ -338,6 +339,51 @@ Instructions (`measure-profile` full scope, run 51363821837), monogram ÷ oxc:
 | `real.tsx` | 0.816 | 0.941 | 0.829 | 1.010 |
 | `jsx-corpus.tsx` | 0.905 | 1.039 | 0.935 | 1.138 |
 | `gen-tm.tsx` | 0.788 | 0.964 | 0.805 | 1.029 |
+
+### With the early errors reported (2026-12-23, `e006bcd3`)
+
+What a program needs to say "this file is correct": the parse, and the errors no grammar rule states (`let a; let a;`,
+`1 = x`, an undeclared `#name`). Monogram: the parser emitted from `javascript.ts` with `checks`, and its `check`. oxc:
+`oxc_parser` 0.126.0 and `SemanticBuilder` (`oxc_semantic` 0.126.0) with `with_check_syntax_error(true)`; its parser reports
+a part of these errors itself, monogram's none, so the comparison is of the sums. JavaScript files only, since the checks are JavaScript's.
+
+- What oxc's pass does and ours does not: it leaves a table of all nodes with their parents and scopes, the scopes, symbols and
+  resolved references, and the unused labels, for a linter or a transformer to use. `check` leaves nothing but the errors.
+- What neither does here: read the patterns of regular expressions. That is oxc's default, and monogram's emitted checks do not have them.
+
+`measure-bench` with `checked`, runs 51402970027 and 51406368813, 9 alternating rounds each: reuse on an EPYC 9V74 and an Intel Xeon
+6973P-C, once on an EPYC 9V45 and an Intel Xeon 6975P-C. monogram ÷ oxc (below 1: monogram takes less time), the medians of the two runs:
+
+| input | parse and errors, once | parse and errors, reuse | parse alone, once | parse alone, reuse | instructions, parse and errors |
+|:--|--:|--:|--:|--:|--:|
+| `typescript.js` (9.1 MB) | 0.75, 0.81 | 0.74, 0.76 | 0.84, 0.85 | 0.77, 0.77 | 1.29 |
+| `acorn.js` (243 KB) | 0.97, 1.06 | 1.10, 1.10 | 0.96, 0.97 | 0.87, 0.89 | 1.44 |
+| `acorn.mjs` (231 KB) | 1.00, 1.06 | 1.11, 1.11 | 0.94, 0.92 | 0.80, 0.85 | 1.48 |
+| `web-tree-sitter.js` (154 KB) | 1.04, 1.11 | 1.24, 1.22 | 0.91, 0.88 | 0.78, 0.80 | 1.49 |
+| `tree-sitter-wasm.js` (169 KB) | 0.94, 1.03 | 1.13, 1.13 | 0.85, 0.87 | 0.77, 0.79 | 1.38 |
+| `factory.generated.js` (145 KB) | 0.83, 0.97 | 1.16, 1.20 | 0.74, 0.78 | 0.69, 0.69 | 1.39 |
+
+- With new buffers each time (`fresh`) only `typescript.js` is given: 0.78 and 0.81. On the small files the allocator decides, not the parser: glibc
+  gives memory back after some calls and not after others. On `web-tree-sitter.js` oxc's parse alone takes 194 page faults a call and its parse with the
+  semantic pass 2, and so the shorter work takes 1.57 ms and the longer 1.91; monogram's `factory.generated.js` has 156 and 2.
+- In `reuse` monogram's `check` still takes its memory anew at every call: 43 to 103 page faults on the small files, where oxc's pass has none.
+- Why the large file differs: oxc's pass executes no more instructions a byte there (27.9; 27 to 40 on the small files) but takes over twice as long a
+  byte. At that size its memory is given back and taken anew (13,134 page faults a call against 0), and its tables no longer fit the last cache (0.30
+  misses a byte against 0.10 on `acorn.js`, simulated with 32 MB).
+
+On test262 (24,677 tests at the pinned commit; a test is right when all its runs are):
+
+| | valid tests accepted, of 20,200 | invalid tests rejected, of 4,477 |
+|:--|--:|--:|
+| monogram, parse | 20,200 | 2,199 |
+| monogram, parse and `check` | 20,200 | 4,305 |
+| oxc, parser | 20,161 | 2,751 |
+| oxc, parser and semantic pass | 20,161 | 4,247 |
+| oxc, the same with `parse_regular_expression` | 20,161 | 4,414 |
+
+oxc's own record for this release is higher, and not wrong: 32 of the 39 valid tests it rejects here (a class field named `get`, `set` or `static` in
+escapes, before a line break) were added to test262 six months after the release, and the other 7 (`f() = 1`, an error only when it runs, on hosts that
+choose so) are in a directory its runner leaves out. Of the 172 invalid tests monogram accepts, 170 are wrong regular expressions.
 
 ### monogram `land/typed-one-arena` (2026-12-22): time in three modes, and instructions
 

@@ -9,9 +9,9 @@ for (const line of readFileSync(process.argv[2], 'utf8').split('\n')) {
   rows.push({ r: +p[1], v: p[2], f: p[3], ms: +p[4], mbps: +p[5] });
 }
 const med = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
-const VS = ['A', 'P', 'Q', 'B', 'D', 'E', 'Dt', 'Et', 'C'];
+const VS = ['A', 'P', 'Q', 'B', 'D', 'E', 'Dt', 'Et', 'C', 'Ec', 'Cc'];
 // time ratio X/Y: > 1 means X takes longer than Y.
-const RATIOS: [string, string][] = [['B', 'A'], ['B', 'C'], ['A', 'C'], ['Q', 'P'], ['B', 'Q'], ['D', 'B'], ['D', 'C'], ['E', 'D'], ['E', 'C'], ['Dt', 'C'], ['Et', 'Dt'], ['Et', 'C'], ['Et', 'E']];
+const RATIOS: [string, string][] = [['B', 'A'], ['B', 'C'], ['A', 'C'], ['Q', 'P'], ['B', 'Q'], ['D', 'B'], ['D', 'C'], ['E', 'D'], ['E', 'C'], ['Dt', 'C'], ['Et', 'Dt'], ['Et', 'C'], ['Et', 'E'], ['Ec', 'Cc'], ['Ec', 'E'], ['Cc', 'C']];
 const files = [...new Set(rows.map((x) => x.f))];
 const summary: string[] = [];
 for (const f of files) {

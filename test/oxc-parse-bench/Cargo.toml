@@ -7,6 +7,11 @@ edition = "2021"
 oxc_parser = { version = "0.126.0", features = ["regular_expression"] }
 oxc_allocator = "0.126.0"
 oxc_span = "0.126.0"
+# The pass that reports the errors the parser leaves; only test/bench-rust-oxc/checked.sh asks for it.
+oxc_semantic = { version = "0.126.0", optional = true }
+
+[features]
+semantic = ["dep:oxc_semantic"]
 
 [profile.release]
 debug = false

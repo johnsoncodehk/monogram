@@ -13,6 +13,9 @@ name: measure bench
 # real.tsx.
 #
 # - workflow_dispatch: commit, baseline, grammar, mode, rounds.
+# - workflow_dispatch with `checked`: job `checked` instead: parsing alone and parsing with the syntax errors reported, of the
+#   dispatched ref (`commit`, `baseline` and `grammar` are not read) and of oxc, on JavaScript: test/bench-rust-oxc/checked.sh. The job of mode
+#   `once` also counts instructions and asks both for their verdicts on test262.
 # - a pull request labelled `measure-bench`: E = its head, D = its merge base, typescript grammar,
 #   all modes, 9 rounds (remove and re-add the label to measure again).
 on:
@@ -38,6 +41,10 @@ on:
       rounds:
         description: 'alternating rounds'
         default: '9'
+      checked:
+        description: 'parse and report the syntax errors, monogram and oxc (the dispatched ref)'
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -49,7 +56,7 @@ env:
 
 jobs:
   bench:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'measure-bench'
+    if: (github.event_name == 'workflow_dispatch' && !inputs.checked) || github.event.label.name == 'measure-bench'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -158,4 +165,62 @@ jobs:
             sed -n '/^=== summary/,/^### per-round time ratios/p' "$L"
             echo '```'
             echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  checked:
+    if: github.event_name == 'workflow_dispatch' && inputs.checked
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [reuse, fresh, once]
+    env:
+      WANTED: ${{ inputs.mode == 'all' || inputs.mode == matrix.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        if: env.WANTED == 'true'
+      - uses: actions/setup-node@v4
+        if: env.WANTED == 'true'
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.WANTED == 'true'
+      - if: env.WANTED == 'true'
+        run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+      - name: valgrind and the pinned test262
+        if: env.WANTED == 'true' && matrix.mode == 'once'
+        run: |
+          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q valgrind > /dev/null
+          mkdir -p /tmp/test262
+          git -C /tmp/test262 init -q
+          git -C /tmp/test262 remote add origin https://github.com/tc39/test262
+          git -C /tmp/test262 config core.sparseCheckout true
+          printf 'test/language/\ntest/annexB/language/\n' > /tmp/test262/.git/info/sparse-checkout
+          git -C /tmp/test262 fetch -q --depth 1 --filter=blob:none origin "$(cat test/test262.sha)"
+          git -C /tmp/test262 checkout -q FETCH_HEAD
+      - name: Time both sides, with and without their checks
+        if: env.WANTED == 'true'
+        run: |
+          set -euo pipefail
+          case $ROUNDS in ''|*[!0-9]*) echo "rounds must be a number"; exit 1;; esac
+          test/bench-rust-oxc/checked.sh "$ROUNDS" | tee "$RUNNER_TEMP/checked.log"
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          BENCH_WORK: ${{ runner.temp }}/checked-work
+          BENCH_MODE: ${{ matrix.mode }}
+          COUNTS: ${{ matrix.mode == 'once' && '1' || '' }}
+          VERDICTS: ${{ matrix.mode == 'once' && '1' || '' }}
+      - name: Job summary
+        if: env.WANTED == 'true'
+        run: |
+          {
+            echo "## Parse, and parse with the syntax errors reported, mode ${{ matrix.mode }}"
+            echo
+            echo "E: monogram's parse; Ec: with its check; C: oxc_parser; Cc: with oxc_semantic and its syntax-error checking. Time ratios (> 1: the first is slower), medians over the rounds and their range. $(lscpu | sed -n 's/^Model name: *//p')"
+            echo
+            echo '```'
+            sed -n '/^### per-round time ratios/,/^### test262/p' "$RUNNER_TEMP/checked.log" | grep -v '^### test262'
+            echo '```'
+            sed -n '/^### test262/,/^$/p' "$RUNNER_TEMP/checked.log"
           } >> "$GITHUB_STEP_SUMMARY"
