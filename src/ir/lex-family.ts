@@ -944,7 +944,7 @@ export const EL_FRAME_FN = 'lexElFrame';
 // The frame step of a total lex that balances tags (ElementPlan.names), and what it reads by: an element's name in the
 // text, a later end tag of an element, the tag after what may be type arguments.
 export const EL_FIX_FN = 'lexElFix', EL_MADE_FN = 'lexElMade';
-const EL_NAME_FN = 'lexElName', EL_LATER_FN = 'lexElLater', EL_TARGS_FN = 'lexElTypeArgs', EL_REST_FN = 'lexElRest';
+const EL_NAME_FN = 'lexElName', EL_LATER_FN = 'lexElLater', EL_TARGS_FN = 'lexElTypeArgs', EL_REST_FN = 'lexElRest', EL_STR_FN = 'lexElString';
 // How far a later end tag is looked for: a bound, so that n tags out of place cost n of it.
 const EL_LATER = 4096;
 export const EL_OPENS_FN = 'lexElOpens';
@@ -996,11 +996,20 @@ const rawRet = (close: string, kid: Ex): Stmt[] => [
 //   the hole's closer in the children: a closeTag for each element, unless the innermost one's end tag follows;
 //   a tag that starts where an open tag cannot hold one: the open tag's end first (its tagClose where the element's end
 //     tag follows, else a selfClose); before a name: the first tagOpen is a token of no kind;
-//   what an end tag cannot hold: its tagClose first.
+//   what an end tag cannot hold: its tagClose first;
+//   an attribute's string whose quote is missing (lexElString): it ends before the next part of the tag.
 // At the end of input it makes none: what is open there is the parser's to end. (A made end tag there would leave the
 // brackets of a hole around it missing in the middle of the tokens, where each costs a repair of its own.)
 // The parser reads these tokens as any other; a zero-width closeTag stands without a name, which it supplies.
 // On a text the strict parse accepts none of them is made: its end tags name the innermost element.
+// The quotes of a string token: its pattern is one alternative per quote, from the quote to the next one.
+function quoteUnits(p: TokenPattern): number[] {
+  return (typeof p === 'object' && p.type === 'alt' ? p.items : [p]).map((a) => {
+    const q = typeof a === 'object' && a.type === 'seq' ? a.items : [], open = q[0], close = q[q.length - 1];
+    if (typeof open !== 'string' || open.length !== 1 || open !== close) throw new Error('lex-family: a total lex ends an open string of a tag whose alternatives begin and end with one quote');
+    return open.charCodeAt(0);
+  });
+}
 function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof buildLexIdPlan>): Fn[] {
   const N = e.names!, fns: Fn[] = [];
   const close = e.tagOpen + e.closeMarker, L = litLen(e.tagOpen), LC = litLen(close);
@@ -1093,9 +1102,43 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
       retN(F, 'look'),
     ] });
   }
+  const str = e.tagTokens.map((n) => ir.tokens.find((t) => t.name === n) as LexTok & { pattern: TokenPattern }).find((t) => openForm(t) !== null);
+  const quotes = str ? quoteUnits(str.pattern) : [];
+  if (str) {
+    const see = (p: Ex): Stmt => if_(gt(p, 'look'), [set('look', p)]), blank = (i: Ex): Expr => and(lt(i, len('s')), le(code(i), I(32)));
+    fns.push({ name: EL_STR_FN, doc: 'Where the string that starts at p0 in an open tag ends if its closing quote is missing, or -1. It is where the next quote of its kind lies past\na place another part of the tag can begin (a line\'s end, a tag\'s delimiter, a name with `=`), what follows that quote cannot follow a string, and\nthe text between has a line\'s end or the same quote follows again. And the look end.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int'], body: [
+      let_('look', 'look0'), let_('q', add('p0', I(1))), let_('stop', I(-1)), bool_('line', F),
+      while_(and(lt('q', len('s')), ne(code('q'), code('p0'))), [
+        let_('c', code('q')),
+        if_(or(eq('c', I(10)), eq('c', I(13))), [set('line', T)]),
+        if_(lt('stop', I(0)), [
+          if_(any([10, 13, one(e.tagOpen), one(e.tagClose)].map((u) => eq('c', I(u)))), [set('stop', 'q')]),
+          if_(and(le('c', I(32)), gt(code(sub('q', I(1))), I(32))), [
+            let_('a', 'q'), while_(blank('a'), [set('a', add('a', I(1)))]),
+            let_('b', 'a'), while_(nameAt('b'), [set('b', add('b', I(1)))]),
+            see(add('b', I(1))),
+            if_(and(gt('b', 'a'), hasAt('b', '=')), [set('stop', 'q')]),
+          ]),
+        ]),
+        set('q', add('q', I(1))),
+      ]),
+      see(add('q', I(1))),
+      if_(lt('stop', I(0)), [retN(I(-1), 'look')]),
+      if_(lt('q', len('s')), [
+        let_('r', add('q', I(1))), while_(or(nameAt('r'), blank('r')), [set('r', add('r', I(1)))]),
+        see(add('r', I(2))),
+        if_(or(ge('r', len('s')), any([hasAt('r', '='), hasAt('r', e.tagClose), hasAt('r', e.holeOpen), hasAt('r', '\\'), and(hasAt('r', '/'), any([e.tagClose, '/', '*'].map((u) => hasAt(add('r', I(1)), u))))])), [retN(I(-1), 'look')]),
+        ...(process.env.STR_RULE === '2'
+          ? [if_(and(not('line'), or(blank(add('q', I(1))), or(hasAt(add('q', I(1)), e.tagClose), hasAt(add('q', I(1)), '/' + e.tagClose)))), [retN(I(-1), 'look')])]
+          : [if_(and(not('line'), ne(code('r'), code('p0'))), [retN(I(-1), 'look')])]),
+      ]),
+      if_(and(hasAt('stop', e.tagClose), and(gt(sub('stop', I(1)), 'p0'), hasAt(sub('stop', I(1)), '/'))), [set('stop', sub('stop', I(1)))]),
+      retN('stop', 'look'),
+    ] });
+  }
   // What a total lex makes before (or over) the text at p: nothing (0); the end of the innermost element (1), of an open
   // tag as a selfClose (2), of an end tag (3) or an open tag as its tagClose (4), each zero-width; a token of no kind to
-  // `end` (5); a tagOpen, in the tag that has nothing yet (6).
+  // `end` (5); a tagOpen, in the tag that has nothing yet (6); a string to `end` (7).
   const eq1 = elementReadsEq(e), last = sub(len('toks'), I(1));
   const act = (n: number, end: Ex = 'p'): Stmt => retN(I(n), end, 'look');
   const inText: Stmt[] = [
@@ -1131,7 +1174,10 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
       later(['own', 'l3'], 'p'), set('look', 'l3'),
       if_('own', [act(4)]), act(2),
     ]),
-  ])];
+  ]), ...(str ? [if_([any(quotes.map((u) => eq(code('p'), I(u)))), eq('angle', I(0)), ...(e.tagAfterEq.includes(str.name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
+    { k: 'letCall', names: ['cut', 'l4'], call: { k: 'call', fn: EL_STR_FN, args: [x('s'), x('p'), x('look')] } } as Stmt, set('look', 'l4'),
+    if_(ge('cut', I(0)), [act(7, 'cut')]),
+  ])] : [])];
   const inClose: Stmt[] = [if_(not(hasAt('p', e.tagClose)), [
     triv(['q', '_'], 'p', 'look'),
     if_(eq('q', 'p'), [
@@ -1140,7 +1186,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
       if_(not('ok'), [act(3)]),
     ]),
   ])];
-  fns.push({ name: EL_FIX_FN, doc: 'What a total lex makes at p, in the frame fr, so that its tags balance: 0 nothing; 1 the innermost element\'s end, 2 the\nopen tag\'s as a selfClose, 3 an end tag\'s tagClose, 4 an open tag\'s, each zero-width; 5 a token of no kind; 6 a tagOpen.\nWhere the token ends, and the look end.',
+  fns.push({ name: EL_FIX_FN, doc: 'What a total lex makes at p, in the frame fr, so that its tags balance: 0 nothing; 1 the innermost element\'s end, 2 the\nopen tag\'s as a selfClose, 3 an end tag\'s tagClose, 4 an open tag\'s, each zero-width; 5 a token of no kind; 6 a tagOpen; 7 a string.\nWhere the token ends, and the look end.',
     params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(eq1 ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, { name: 'toks', ty: 'toks' }, { name: 'opens', ty: 'depths' }],
     ret: ['int', 'int', 'int'], body: [
       let_('look', 'look0'), let_('c', shr('fr', I(4))), let_('sb', sub(shr('fr', I(2)), shl('c', I(2)))),
@@ -1151,6 +1197,7 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
     let_('c', shr('fr', I(4))),
     if_(eq('act', I(5)), [retN(I(0), I(0), 'fr')]),
     if_(eq('act', I(6)), [retN(I(0), lid(e.tagOpen), 'fr')]),
+    ...(str ? [if_(eq('act', I(7)), [retN(kid(str.name), I(0), 'fr')])] : []),
     let_('k', I(0)), let_('l', lid(e.tagClose)),
     if_(le('act', I(2)), [set('l', I(0)), set('k', kid(e.selfClose)), if_(eq('act', I(1)), [set('k', kid(e.closeTag))])]),
     if_(eq('act', I(4)), [set('c', add('c', I(1)))], [if_(ne('act', I(2)), [set('c', sub('c', I(1)))])]),
