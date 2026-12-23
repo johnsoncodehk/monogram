@@ -72,7 +72,7 @@ export type Term =
   | { t: 'text'; name?: string; to?: string }
   /** A closed leaf cooking function (COOK_FNS) applied to a named leaf's text (some are absent
    * for some spellings: `tsNumericLiteralFlags` of a literal tsc flags nothing on). */
-  | { t: 'cook'; fn: CookFn; name: string }
+  | { t: 'cook'; fn: CookFn | CheckCookFn; name: string }
   /** Whether an optional child is present / a repeated child has at least one element. */
   | { t: 'present'; name: string }
   /** The arm name of a named rule-node child, or the branch name of a named inline alternation. */
@@ -204,6 +204,12 @@ export const COOK_FNS = [
   'tsTemplateFlags',  // tsc's templateFlags (TokenFlags of the body's escapes: ExtendedUnicodeEscape 8, UnicodeEscape 1024, ContainsInvalidEscape 2048, HexEscape 4096), absent when none
 ] as const;
 export type CookFn = (typeof COOK_FNS)[number];
+/** The leaf functions of a checks spec only (src/shape/checks.ts): no shape builds a value from one, so
+ * no parser carries them. */
+export const CHECK_COOK_FNS = [
+  'legacyEscape',     // whether a string literal holds a LegacyOctalEscapeSequence or a NonOctalDecimalEscapeSequence (ECMA-262 12.9.4: `\1`, `\01`, `\8`; `\0` alone is neither)
+] as const;
+export type CheckCookFn = (typeof CHECK_COOK_FNS)[number];
 
 /** A synthesized scalar attribute: an equation per (rule, arm); an arm without one takes
  * `default` (required unless every arm of every rule that is asked has an equation). */
@@ -214,19 +220,28 @@ export type SynAttr<R extends string = string> = { type: ScalarType; default?: S
  * (a constant or `inh` of the parent's attribute), state k+1 is `next` evaluated in iteration
  * k's scope (only that iteration's children) with `acc` bound to state k. */
 export type ThreadEq = { t: 'thread'; init: Term; acc: string; next: Term };
-/** An inherited equation: a constant, `inh` of the parent's own attribute, or a thread. */
-export type InhEq = Term | ThreadEq;
+/** An equation of a CHECKS spec read in the scope that HOLDS its child: a name in `of` is a child of
+ * the innermost branch that holds the child being fed, else of the scope around that branch, and so on
+ * out to the arm. (Any other equation is read in the arm's own scope, whatever branch its child is
+ * in.) An arm with several branches that hold a child of one name needs it: `body` in the equation of
+ * the parameters of `if (a) function f() {} else function g() {}` is the body of the function they
+ * belong to. It lowers to a conditional on the arm's branches: `of` compiled once per scope that holds
+ * the child, chosen by the branch the parser took. */
+export type OwnEq = { t: 'own'; of: Term };
+/** An inherited equation: a constant, `inh` of the parent's own attribute, a thread, or an `own`. */
+export type InhEq = Term | ThreadEq | OwnEq;
 /** An inherited scalar attribute: per (rule, arm, child name) an equation (InhEq); every other
  * child, and the root, gets `default`. An arm holding a thread for the attribute has no other
  * equation for it. */
 export type InhAttr<R extends string = string> =
-  | { type: ScalarType; default: Scalar; rules: ByRule<R, Record<string, Record<string, InhEq>>>; copy?: boolean }
+  | { type: ScalarType; default: Scalar; rules: ByRule<R, Record<string, Record<string, InhEq>>>; copy?: boolean; values?: readonly string[] }
   | NodesAttr<R>;
 /* `copy: true` (an AUTOCOPY attribute): a child with no equation receives the parent's value instead
  * of `default` (which is then the root's value only), and so does a template hole, from the arm that
  * holds the template. Context that holds everywhere below a construct until another construct
  * resets it (inside a function; in a derived class's constructor) is written once per construct
- * that sets it, not once per arm it passes through. */
+ * that sets it, not once per arm it passes through.
+ * `values`: every value a `string` attribute can be given at the root of a checks spec (another is an error). */
 /** A NODE-VALUED inherited attribute: an immutable list of nodes a parent arm builds from what
  * sits to the LEFT of the child it hands them to, and that child's arm places in its own node.
  * tsc's `modifiers`: the `export` / `declare` words and the outer decorators sit in the Decl arms
@@ -294,7 +309,7 @@ export const child = (name: string): Term => ({ t: 'child', name });
  * error where the shape is defined, never another literal read. */
 export const literal = (value: string, i = 1, of = 1): string => `'${value}'${of === 1 ? '' : ` ${i} of ${of}`}`;
 export const text = (name?: string, to?: string): Term => ({ t: 'text', ...(name === undefined ? {} : { name }), ...(to === undefined ? {} : { to }) });
-export const cook = (fn: CookFn, name: string): Term => ({ t: 'cook', fn, name });
+export const cook = (fn: CookFn | CheckCookFn, name: string): Term => ({ t: 'cook', fn, name });
 export const present = (name: string): Term => ({ t: 'present', name });
 export const armOf = (name: string): Term => ({ t: 'armOf', name });
 export const syn = (attr: string, name?: string): Term => (name === undefined ? { t: 'syn', attr } : { t: 'syn', attr, name });
@@ -322,6 +337,7 @@ export const fold = (over: string, init: Term, acc: string, body: Term): Term =>
 export const foldRight = (over: string, init: Term, acc: string, body: Term): Term => ({ t: 'fold', over, init, acc, body, right: true });
 export const let_ = (name: string, value: Term, body: Term): Term => ({ t: 'let', name, value, body });
 export const v = (name: string): Term => ({ t: 'var', name });
+export const own = (of: Term): OwnEq => ({ t: 'own', of });
 export const thread = (init: Term, acc: string, next: Term): ThreadEq => ({ t: 'thread', init, acc, next });
 
 /** P2: a node type chosen by a child's text (an operator or a leaf), from a table. */

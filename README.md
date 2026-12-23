@@ -272,10 +272,12 @@ cost model: [docs/TARGETS.md](docs/TARGETS.md).
   record were retired: test262 is JavaScript's oracle, below).
 - **JavaScript against test262**: JavaScript is checked against test262, the language's conformance
   suite (24,677 syntax tests, gate `conformance/test262`, [docs/TEST262.md](docs/TEST262.md)).
-  20,192 of the 20,200 valid tests parse. 64.9% of the 4,477 invalid ones are rejected, by the grammar or by
-  the early errors [`javascript.checks.ts`](javascript.checks.ts) checks on the parsed tree; the rest
-  are early errors not written as checks yet (1,152) and rules that need strict mode or a parameter
-  the engine lacks (419). The TypeScript grammar parses 20,190 of the valid tests; the 10 it rejects,
+  Parser and checks together get 23,609 of them right (95.7%): 20,192 of the 20,200 valid tests are accepted and
+  3,417 of the 4,477 invalid ones rejected, by the grammar or by the early errors
+  [`javascript.checks.ts`](javascript.checks.ts) checks on the parsed tree (strict mode among them); the
+  rest are early errors not written as checks yet. The checks run on the interpreter's tree: the emitted
+  TypeScript, Go and Rust parsers do not run them yet, and the parser alone gets 22,391 right (90.7%).
+  The TypeScript grammar parses 20,190 of the valid tests; the 10 it rejects,
   tsc rejects too.
 - **Where Monogram departs from `tsc` on purpose**, following the ECMAScript productions:
   [docs/CORRECTNESS.md](docs/CORRECTNESS.md).
@@ -476,7 +478,7 @@ What it handles today, and what it does not:
 | JavaScript, TypeScript, JSX, TSX | shipped; checked against tsc, acorn and test262 ([Conformance](#conformance)) |
 | A template dialect with JSX-like elements over a host language | one grammar file ([A dialect with elements](#a-dialect-with-elements)) |
 | HTML, XML (markup mode), YAML (indentation) | reference parser and highlighters; the portable TypeScript / Go / Rust parsers have both modes, with total parsing and incremental documents |
-| Parameterised productions (strict mode, module goal, `[Yield]`, `[Await]`, `[Return]`) | not yet: a grammar cannot say "this rule, in this context" |
+| Parameterised productions (module goal, `[Yield]`, `[Await]`, `[Return]`) | not yet: a grammar cannot say "this rule, in this context" |
 | Early errors and other static semantics | out of scope for the parser ([docs/CORRECTNESS.md](docs/CORRECTNESS.md)) |
 
 What the model **cannot** express, and a grammar file should not be expected to:

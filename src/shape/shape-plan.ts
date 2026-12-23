@@ -921,7 +921,7 @@ function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExp
           if (threaded.has(k)) continue;
           const eq = kid === undefined ? undefined : site.eqs.get(attr)?.get(kid);
           // A Pratt arm handing one down is outside S2 (its construct is missing): the default.
-          const v: ShapeInhVal = eq === undefined || eq.t === 'thread' || (eq.t === 'inh' && cx.variants(r.name).includes(eq.attr)) ? { c: cx.scalarInh[k]!.dflt } : inhVal(cx, eq);
+          const v: ShapeInhVal = eq === undefined || eq.t === 'thread' || (eq.t === 'inh' && cx.variants(r.name).includes(eq.attr)) ? { c: cx.scalarInh[k]!.dflt } : inhVal(cx, eq as Term);   // the loader refuses a shape `own`
           inh.push({ k, v });
         }
         if (inh.length) o.inh = inh;
@@ -1511,7 +1511,7 @@ class ArmCompiler {
         return this.ifThere(o, (b) => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => ({ k: 'vAbsent' }), out);
       }
       case 'cook': {
-        this.cooks.add(t.fn);
+        this.cooks.add(t.fn as CookFn);   // the loader refuses a shape the checks' own (CHECK_COOK_FNS)
         const o = this.one(s, t.name, out);
         // An IdentifierName of one token: its span, unless a token of its kind has an escape
         // somewhere in the source (the runtime's once-per-parse fact; cookIdentSpan).

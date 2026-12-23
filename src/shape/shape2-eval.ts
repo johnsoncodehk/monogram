@@ -15,7 +15,7 @@ import type { Grammar, RuleDecl, RuleExpr, TemplateDelimiters } from '../grammar
 import { isKeywordLiteral, ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import { nameRule, OP_FORM_CHILDREN, type RuleNames } from '../grammar/grammar-names.ts';
 import { COOK } from './shape-cook.ts';
-import { COOK_FNS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
+import { CHECK_COOK_FNS, COOK_FNS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
 
 // ── Values ──
 
@@ -600,6 +600,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
       if (eqs.length > 1 && eqs.some(([, e]) => e?.t === 'thread')) err(w, `an arm threading ${attr} has no other equation for it (its elements take the threaded state)`);
       for (const [kid, eq] of eqs) {
         if (eq?.t === 'thread') { threadEq(a, kid, eq, d, `${w}.${kid}`); continue; }
+        if (eq?.t === 'own' && !forChecks) { err(`${w}.${kid}`, 'own is a checks spec\'s equation (src/shape/checks.ts)'); continue; }
         const r = findSlotAnywhere(a, kid);
         if (!r) err(`${w}.${kid}`, `${a.where} has no child ${kid} (its children: ${nearest(slotOrder(a).keys(), kid)})`);
         else if (r.kind !== 'node') err(`${w}.${kid}`, `the child ${kid} is a ${r.kind}; only a rule node has inherited attributes`);
@@ -607,8 +608,10 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         if (e?.t === 'const') { if (!scalarOk(constTy(e.value), d.type)) err(`${w}.${kid}`, `a ${d.type} attribute's equation is ${JSON.stringify(e.value)}`); }
         else if (e?.t === 'inh') { if (!(e.attr in inhs)) err(`${w}.${kid}`, `no inherited attribute ${e.attr}`); else if (inhs[e.attr].type !== d.type) err(`${w}.${kid}`, `copies ${e.attr} (${inhs[e.attr].type}) into a ${d.type} attribute`); }
         else if (forChecks) {
-          const ty = term(e, { info: a, base: [], vars: new Set() }, `${w}.${kid}`, 'checkeq', a);
-          if (!scalarOk(ty, d.type)) err(`${w}.${kid}`, `a ${d.type} attribute's equation has type ${ty}`);
+          for (const s of eq.t === 'own' ? scopesHolding(a, kid) : [{ info: a, base: [], vars: new Set<string>() }]) {
+            const ty = term(eq.t === 'own' ? eq.of : e, s, `${w}.${kid}`, 'checkeq', a);
+            if (!scalarOk(ty, d.type)) err(`${w}.${kid}`, `a ${d.type} attribute's equation has type ${ty}`);
+          }
         } else {
           // A scalar over the parent arm's own LEAVES and its inherited attributes (INH_EQ_OPS).
           const reads = new Set<string>();
@@ -689,6 +692,11 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
     if (!scalarOk(ty, d.type)) err(`${w} next`, `a ${d.type} attribute's next state has type ${ty}`);
   }
 
+  /** The scopes of an arm (itself, a branch, a branch of a branch) that hold a child `name`. */
+  function scopesHolding(info: ScopeInfo, name: string, outer?: SScope): SScope[] {
+    const s: SScope = { info, base: [], outer, vars: new Set() };
+    return [...(slotIn(info, name) ? [s] : []), ...[...info.slots.values()].flatMap((sl) => [...(sl.branches?.values() ?? [])].flatMap((b) => scopesHolding(b, name, s)))];
+  }
   function findSlotAnywhere(s: ScopeInfo, name: string): Slot | undefined {
     const own = slotIn(s, name);
     if (own) return own;
@@ -791,11 +799,12 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         return 'string';
       }
       case 'cook': {
-        if (!(COOK_FNS as readonly string[]).includes(e.fn)) err(w, `cook: ${JSON.stringify(e.fn)} is not a cooking function of the calculus (${COOK_FNS.join(', ')})`);
+        const fns: readonly string[] = forChecks ? [...COOK_FNS, ...CHECK_COOK_FNS] : COOK_FNS;
+        if (!fns.includes(e.fn)) err(w, `cook: ${JSON.stringify(e.fn)} is not a cooking function of the calculus (${fns.join(', ')})`);
         const r = slotOf(e.name, 'cook');
         if (r && r.slot.kind !== 'leaf') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a ${r.slot.kind}; cooking reads one leaf`);
         if (r && r.card === 'many') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a list; cooking reads one leaf`);
-        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
+        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' || e.fn === 'legacyEscape' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
       }
       case 'present': {
         // `present(v)` of a variable bound to a nodes attribute: whether the list is non-empty.
@@ -997,6 +1006,8 @@ type Inh = Record<string, Scalar | ShapeValue[]>;
 /** A run-time scope: what `SScope` is statically, over a matched frame. */
 type RScope = { info: ScopeInfo; base: RuleExpr[]; frame: Frame; outer?: RScope; vars: Map<string, Bound>; m: Matched; node: CstNode; inh: Inh };
 type Bound = { value: ShapeValue | undefined; start: number; end: number };
+/** A scope of an arm by itself: the arm, or a branch it took with the scope around it. */
+type Holder = { info: ScopeInfo; frame: Frame; outer?: Holder };
 
 /** The value of `cst` (the root: its context is every inherited attribute's default). */
 export function evaluateShape(loaded: Shape, cst: CstNode, src: string): ShapeValue | undefined {
@@ -1007,30 +1018,40 @@ export function evaluateShape(loaded: Shape, cst: CstNode, src: string): ShapeVa
  * ancestors (and, through a thread, its left siblings) give it. Matches and attributes are
  * memoised across calls. */
 /** An evaluator over one tree: `value(n)`, a node's value; `arm(n)`, its arm; `at(n, t)`, a scalar
- * term in its arm's scope and context (a check's condition); `span(n, name)`, a named child's span. */
+ * term in its arm's scope and context (a check's condition); `span(n, name)`, a named child's span;
+ * `enter(n)`, its context computed now: a walk that enters each node before its children computes
+ * each from its parent's, however deep the tree is. */
 export type TreeEvaluator = {
   value: (n: CstNode) => ShapeValue | undefined;
   arm: (n: CstNode) => string;
   at: (n: CstNode, t: Term) => ShapeValue | undefined;
   span: (n: CstNode, name: string) => { start: number; end: number } | undefined;
+  enter: (n: CstNode) => void;
 };
-export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvaluator {
+/** What a tree says under a shape whatever context it is read in: each node's binding, its synthesized
+ * attributes, its children's names, its parent. Kept with the nodes, so a tree read again in another
+ * context (a script's text as strict code) is bound once. */
+type Known = { matches: WeakMap<CstNode, Matched>; synMemo: WeakMap<CstNode, Map<string, Scalar>>; kidNames: WeakMap<CstNode, Map<CstNode, { name: string; at: Holder }>>; parents: WeakMap<CstNode, CstNode> };
+const known = new WeakMap<Shape, Known>();
+function knownOf(s: Shape): Known {
+  let k = known.get(s);
+  if (!k) known.set(s, k = { matches: new WeakMap(), synMemo: new WeakMap(), kidNames: new WeakMap(), parents: new WeakMap() });
+  return k;
+}
+export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues: Record<string, Scalar> = {}): TreeEvaluator {
   const { spec, grammar: g } = loaded;
   const keys = nodeKeysOf(spec);
   const isNode = (v: ShapeValue | undefined): v is ShapeNode => v !== null && typeof v === 'object' && !Array.isArray(v) && keys.kind in v;
-  const matches = new WeakMap<CstNode, Matched>();
-  const synMemo = new WeakMap<CstNode, Map<string, Scalar>>();
+  const { matches, synMemo, kidNames, parents } = knownOf(loaded);
   const threadMemo = new WeakMap<CstNode, Map<string, Map<CstNode, Scalar>>>();
   const inhMemo = new WeakMap<CstNode, Inh>();
   const nodeFields = kindFields(spec);
   const nodesAttrs = Object.entries(spec.inherited ?? {}).filter(([, d]) => d.type === 'nodes').map(([k]) => k);
   /** The nodes attributes each node's arm has read (placed, or handed on). */
   const placed = new WeakMap<CstNode, Set<string>>();
-  const kidNames = new WeakMap<CstNode, Map<CstNode, string>>();
-  let parents: WeakMap<CstNode, CstNode> | undefined;
   const inhs = spec.inherited ?? {};
   const defaultOf = (d: InhAttr): Scalar | ShapeValue[] => (d.type === 'nodes' ? [] : d.default);
-  const rootInh: Inh = Object.fromEntries(Object.entries(inhs).map(([k, d]) => [k, defaultOf(d)]));
+  const rootInh: Inh = { ...Object.fromEntries(Object.entries(inhs).map(([k, d]) => [k, defaultOf(d)])), ...rootValues };
   const copies = Object.entries(inhs).filter(([, d]) => d.type !== 'nodes' && d.copy).map(([k]) => k);
 
   function matched(n: CstNode): Matched {
@@ -1078,18 +1099,47 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
   }
   /** The inherited attributes a parent (scope `s`, in its arm) hands its child `kid`, named
    * `name`: by the arm's thread when it threads the attribute, else by the child's equation. */
-  function inhFor(s: RScope, name: string, kid: CstNode): Inh {
-    const out: Inh = {};
-    for (const [attr, d] of Object.entries(inhs)) {
-      const eqs = d.rules[s.m.info.rule]?.[s.m.info.arm];
-      const th = eqs && Object.entries(eqs).find(([, e]) => e.t === 'thread');
+  function inhFor(s: RScope, name: string, kid: CstNode, at?: Holder): Inh {
+    let out = handedOn(s.inh);
+    const own = (): Inh => (out = out === handedOn(s.inh) ? { ...out } : out);
+    for (const [attr, d, eqs, th] of armEqs(s.m.info)) {
       if (th) {
         const states = threadStates(s, attr, th[0], th[1] as ThreadEq);
-        out[attr] = states.has(kid) ? states.get(kid)! : defaultOf(d);
+        own()[attr] = states.has(kid) ? states.get(kid)! : defaultOf(d);
         continue;
       }
-      const eq = eqs?.[name] as Term | undefined;
-      out[attr] = eq !== undefined ? (ev(eq, s) as Scalar | ShapeValue[]) : d.type !== 'nodes' && d.copy ? s.inh[attr] : defaultOf(d);
+      const eq = eqs[name];
+      if (eq === undefined) continue;
+      own()[attr] = (eq.t === 'own' ? ev(eq.of, at && at.outer ? scopeAt(at, s) : s) : ev(eq as Term, s)) as Scalar | ShapeValue[];
+    }
+    return out;
+  }
+  /** What a child gets that no equation of its parent's arm names: the parent's autocopy attributes and
+   * every other one's default. One record per parent record, shared by all such children. */
+  const handed = new WeakMap<Inh, Inh>();
+  function handedOn(inh: Inh): Inh {
+    let out = handed.get(inh);
+    if (!out) {
+      out = {};
+      let same = true;
+      for (const [k, d] of Object.entries(inhs)) { out[k] = d.type !== 'nodes' && d.copy ? inh[k] : defaultOf(d); if (out[k] !== inh[k]) same = false; }
+      if (same) out = inh;
+      handed.set(inh, out);
+      handed.set(out, out);
+    }
+    return out;
+  }
+  /** The attributes an arm has equations for, with them and the thread among them. */
+  type ArmEqs = [string, InhAttr, Record<string, InhEq>, [string, InhEq] | undefined][];
+  const armEqsMemo = new Map<ArmInfo, ArmEqs>();
+  function armEqs(a: ArmInfo): ArmEqs {
+    let out = armEqsMemo.get(a);
+    if (!out) {
+      out = Object.entries(inhs).flatMap(([attr, d]): ArmEqs => {
+        const eqs = d.rules[a.rule]?.[a.arm] as Record<string, InhEq> | undefined;
+        return eqs ? [[attr, d, eqs, Object.entries(eqs).find(([, e]) => e.t === 'thread')]] : [];
+      });
+      armEqsMemo.set(a, out);
     }
     return out;
   }
@@ -1124,30 +1174,31 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     }
     return out;
   }
-  /** The name of each rule-node child of `p` (in its arm, or in a branch it took). */
-  function namesOfKids(p: CstNode): Map<CstNode, string> {
+  /** The name of each rule-node child of `p` (in its arm, or in a branch it took), and the scope that holds it. */
+  function namesOfKids(p: CstNode): Map<CstNode, { name: string; at: Holder }> {
     let out = kidNames.get(p);
     if (out) return out;
     out = new Map();
-    const visit = (info: ScopeInfo, f: Frame): void => {
-      for (const slot of info.slots.values()) for (const it of collect(f, slot.quants, slot.node)) {
-        if (it?.k === 'node') out!.set(it.node, slot.name);
-        else if (it?.k === 'branch') visit(it.info, it.frame);
+    const visit = (at: Holder): void => {
+      for (const slot of at.info.slots.values()) for (const it of collect(at.frame, slot.quants, slot.node)) {
+        if (it?.k === 'node') out!.set(it.node, { name: slot.name, at });
+        else if (it?.k === 'branch') visit({ info: it.info, frame: it.frame, outer: at });
       }
     };
     const m = matched(p);
-    visit(m.info, m.frame);
+    visit({ info: m.info, frame: m.frame });
     kidNames.set(p, out);
     return out;
   }
+  /** The scope of the arm, or of the branch in it, that holds a child: `arm` is the arm's own. */
+  const scopeAt = (h: Holder, arm: RScope): RScope => (h.outer ? { info: h.info, base: [], frame: h.frame, outer: scopeAt(h.outer, arm), vars: new Map(), m: arm.m, node: arm.node, inh: arm.inh } : arm);
   /** A node's inherited attributes, from the root down. */
   function inhOf(n: CstNode): Inh {
     const memo = inhMemo.get(n);
     if (memo) return memo;
-    if (!parents) {
-      parents = new WeakMap();
-      const walk = (x: CstNode): void => { for (const k of x.children) if (!isLeaf(k)) { parents!.set(k, x); walk(k); } };
-      walk(root);
+    if (n !== root && !parents.has(n)) {
+      const open = [root];
+      for (let x; (x = open.pop());) for (const k of x.children) if (!isLeaf(k)) { parents.set(k, x); open.push(k); }
     }
     const p = parents.get(n);
     let out: Inh;
@@ -1158,7 +1209,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
       const holder = parents.get(p);
       const name = holder && namesOfKids(holder).get(n);
       if (!holder || name === undefined) throw new Error(`shape2: the template hole at ${n.offset}..${n.end} is not a named child of the arm holding its template`);
-      const seen = inhFor(scopeOf(holder, inhOf(holder)), name, n);
+      const seen = inhFor(scopeOf(holder, inhOf(holder)), name.name, n, name.at);
       out = Object.fromEntries(Object.keys(inhs).map((k) => [k, copies.includes(k) ? seen[k] : rootInh[k]]));
     } else if (p === undefined) {
       if (n !== root) throw new Error(`shape2: the node at ${n.offset}..${n.end} is not under the evaluator's root`);
@@ -1166,7 +1217,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     } else {
       const name = namesOfKids(p).get(n);
       if (name === undefined) throw new Error(`shape2: the node at ${n.offset}..${n.end} is not a named child of its ${p.rule} parent`);
-      out = inhFor(scopeOf(p, inhOf(p)), name, n);
+      out = inhFor(scopeOf(p, inhOf(p)), name.name, n, name.at);
     }
     inhMemo.set(n, out);
     return out;
@@ -1350,7 +1401,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     }
   }
 
-  return { value: (n) => valueOf(n, inhOf(n)), arm: (n) => matched(n).info.arm, at: (n, t) => ev(t, scopeOf(n, inhOf(n))), span: childSpan };
+  return { value: (n) => valueOf(n, inhOf(n)), arm: (n) => matched(n).info.arm, at: (n, t) => ev(t, scopeOf(n, inhOf(n))), span: childSpan, enter: inhOf };
 
   /** The span of the first item named `name` in `n`'s arm or in a branch it took (absent: undefined). */
   function childSpan(n: CstNode, name: string): { start: number; end: number } | undefined {

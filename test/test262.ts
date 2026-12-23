@@ -97,17 +97,29 @@ const { parse } = createParser((await import('../javascript.ts')).default);
 const checks = (await import('../javascript.checks.ts')).default;
 const crashNotes = new Map<string, string>();
 let checkMs = 0, checked = 0;
+/** The tests the parser alone, without the checks, gets right. */
+let parserAlone = 0;
+/** Our verdict: the expected one only if it is right in every run. */
 const ours = (t: Test): V | 'crash' => {
   const { text, goal } = t.runs[0];
   let tree;
-  try { tree = parse(text, { goal, arms: true }); }
+  try { tree = parse(text, { goal, arms: true }); if (t.expect === 'accept') parserAlone++; }
   catch (e) {
-    if (isInputError(e)) return 'reject';
+    if (isInputError(e)) { if (t.expect === 'reject') parserAlone++; return 'reject'; }
     crashNotes.set(t.path, `${(e as Error)?.constructor?.name}: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
     return 'crash';
   }
   const s = performance.now();
-  try { checked++; return checkTree(checks, tree, text).length ? 'reject' : 'accept'; }
+  try {
+    checked++;
+    // The strict run of a test that also runs sloppy is the same tree (the grammar has no strict
+    // switch) in strict code, so it is only checked again. `onlyStrict`'s directive is in the text.
+    for (const r of t.runs) {
+      const v: V = checkTree(checks, tree, text, r.goal === 'script' && r.strict ? { strict: true } : { goal: r.goal }).length ? 'reject' : 'accept';
+      if (v !== t.expect) return v;
+    }
+    return t.expect;
+  }
   catch (e) {
     crashNotes.set(t.path, `the checks threw ${(e as Error)?.constructor?.name}: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
     return 'crash';
@@ -208,7 +220,7 @@ const record = R.join('\n') + '\n';
 const VERDICT_TEXT: Record<Verdict, string> = {
   'grammar-bug': 'grammar bug: fix',
   adding: 'syntax being added (decided)',
-  'needs-parameter': 'needs a parameterised production the engine lacks (roadmap item 4)',
+  'needs-parameter': 'needs a parameterised production, or a goal in the lexer, that the engine lacks (roadmap item 4)',
   'early-error': 'early error: the checks\' (javascript.checks.ts), not the grammar\'s: not written yet',
   unknown: '**unclassified: read these**',
 };
@@ -234,12 +246,15 @@ D.push('');
 D.push(`Corpus: \`tc39/test262@${PIN}\` (pin: \`test/test262.sha\`) · ${total} tests (${negatives} parse-negative) · ${fixtures} \`_FIXTURE.js\` modules skipped (imported by tests, not tests).`);
 D.push('');
 D.push('Goal and mode: `javascript.ts` has the goals `script`, `module` and `commonjs` ([GRAMMAR.md](GRAMMAR.md) "Goals")');
-D.push('and no strict mode switch. A `module` test is parsed with the `module` goal, every other test with `script`, once:');
-D.push('a test that test262 runs both sloppy and strict, or only in one mode, gets one verdict (the first run\'s text:');
-D.push('`"use strict";` prepended for `onlyStrict`). What depends on the mode, or on a goal\'s rule the grammar does not');
-D.push('model, is a class of its own below (`needs-parameter`).');
+D.push('and no strict mode switch: strict mode changes no production, it only forbids, so it is the checks\' (an attribute');
+D.push('that a "use strict" directive, a class or module code sets). A `module` test is parsed with the `module` goal, every');
+D.push('other test with `script`, once; a test that test262 runs both sloppy and strict is checked in both modes and');
+D.push('agrees only if both verdicts are right. `"use strict";` is prepended for `onlyStrict`.');
 D.push('');
-D.push(`**${agree} of ${total} agree (${pct(agree, total)}%).**`);
+D.push(`**${agree} of ${total} agree (${pct(agree, total)}%)**, the parser and the checks together.`);
+D.push('');
+D.push(`The parser alone: ${parserAlone} of ${total} (${pct(parserAlone, total)}%). This is the figure for the emitted parsers (TypeScript, Go,`);
+D.push('Rust): they do not run the checks yet. It is the interpreter\'s verdict, which the gates `portable-targets/*` hold them to.');
 D.push('');
 D.push('## Scoreboard');
 D.push('');
@@ -259,8 +274,8 @@ D.push('');
 D.push('Every disagreement has one cause class, the first whose predicate holds (the order of');
 D.push('`test/test262-classes.ts`); each class was read on a sample of its files. Verdicts: **grammar bug** (no goal');
 D.push('or mode derives it, or derivable syntax refused); **adding** (valid syntax the grammar lacks, decided to add);');
-D.push('**needs-parameter** (the script / module goal, strict mode, [Return] or another parameterised production the');
-D.push('engine lacks: roadmap item 4); **early error** (a static-semantic rule: not the context-free grammar\'s,');
+D.push('**needs-parameter** (a parameterised production the engine lacks, or a goal its lexer does not know:');
+D.push('roadmap item 4); **early error** (a static-semantic rule: not the context-free grammar\'s,');
 D.push('[CORRECTNESS.md](CORRECTNESS.md), but the checks\' over the tree, where it is not written yet; see "Early errors" below).');
 D.push('"acorn agrees": acorn, a production parser that implements most early errors, gets these files right (in every');
 D.push('run); where it does not, the rule is outside even its syntactic layer.');
@@ -336,7 +351,7 @@ const early = CLASSES.filter((c) => c.checker && byClass.get(c.id)?.length).sort
 for (const c of early) D.push(`| \`${c.id}\`: ${cell(c.title)} | ${byClass.get(c.id)!.length} | ${c.checker!.needs} | ${cell(c.checker!.reads)} |`);
 const earlyBy = (n: 'tree' | 'scope') => early.filter((c) => c.checker!.needs === n).reduce((s, c) => s + byClass.get(c.id)!.length, 0);
 D.push('');
-D.push(`Tree alone: ${earlyBy('tree')} files; scope analysis: ${earlyBy('scope')} files. The strict-mode and Module-goal rules (\`needs-parameter\` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.`);
+D.push(`Tree alone: ${earlyBy('tree')} files; scope analysis: ${earlyBy('scope')} files.`);
 D.push('');
 D.push('## Calibration: production parsers on the same files');
 D.push('');
@@ -444,4 +459,4 @@ if (stale) {
   console.log(`  review the moves, then re-record: ${WRITE_CMD}`);
 }
 if (stale || unknown.length) process.exit(1);
-console.log(`\n✓ test262 matches the record (${agree}/${total} agree)`);
+console.log(`\n✓ test262 matches the record (${agree}/${total} agree; the parser alone ${parserAlone})`);

@@ -3,7 +3,7 @@
 // derive (docs/CORRECTNESS.md). Plain data over the grammar's names, checked against it by
 // `defineChecks` and evaluated over a parsed tree by `checkTree` (src/shape/checks.ts).
 //
-// Ten rules so far, each named by its test262 cause class (test/test262-classes.ts):
+// Eleven rules so far, each named by its test262 cause class (test/test262-classes.ts):
 //   super-new-target           `super(…)` outside a derived class's constructor, `super.x` outside a
 //                              method, `new.target` outside a non-arrow function
 //   escaped-keyword            an identifier spelled with `\u` escapes whose value is a reserved word, or
@@ -18,8 +18,17 @@
 //   await-yield-in-parameters  a `yield` / `await` expression in a function's or an arrow's parameters
 //   let-as-lexical-name        `let` bound by a `let` / `const` / `using` declaration
 //   using-placement            a `using` declaration directly in a `case` / `default` clause
+//   strict-mode                in strict code: a reserved word of strict mode (`let`, `static`, `yield`,
+//                              `implements`, …) as a name, `eval` / `arguments` as the name of a binding,
+//                              `with`, legacy octal numbers and escapes, `delete x`, `delete a.#b`, a function
+//                              as the body of an `if` or under a label
+//   module-goal                in module code: `await` as a name
+// Whether code is strict is an attribute of the tree (a "use strict" directive, a class). What the text
+// does not say is the caller's to give, as a root value: `checkTree(checks, root, src, { goal: 'module' })`
+// with the goal it was parsed with (`script` when none is given), `{ strict: true }` for a script or a
+// function body that is strict from outside.
 import grammar, { reservedWords } from './javascript.ts';
-import { defineChecks, type Check } from './src/checks.ts';
+import { defineChecks, own, type Check, type OwnEq } from './src/checks.ts';
 import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, present, syn, text, v, type Term } from './src/shape.ts';
 
 const T = c(true), F = c(false);
@@ -31,10 +40,12 @@ const is = (on: Term, ...values: string[]): Term => match(on, Object.fromEntries
 type Ctx = 'newTarget' | 'superProperty' | 'superCall' | 'await' | 'yield' | 'noArguments';
 const CTX: Ctx[] = ['newTarget', 'superProperty', 'superCall', 'await', 'yield', 'noArguments'];
 /** Whether a `yield` / `await` expression here is in a parameter list (an early error), and the other attributes. */
-type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait';
+/** An equation: a term, or one read in the scope that holds the child (`own`). */
+type Eq = Term | OwnEq;
+type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait' | 'strict';
 /** rule -> arm -> child -> attribute -> equation */
-const eqs: Record<string, Record<string, Record<string, Partial<Record<Attr, Term>>>>> = {};
-const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Attr, Term>>): void => {
+const eqs: Record<string, Record<string, Record<string, Partial<Record<Attr, Eq>>>>> = {};
+const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Attr, Eq>>): void => {
   for (const k of kids) Object.assign((((eqs[rule] ??= {})[arm] ??= {})[k] ??= {}), values);
 };
 /** A non-arrow function's parameters and body: `new.target` holds; `super.x` in a method; `super()` in a
@@ -107,6 +118,21 @@ give('ClassMember', 'member', ['parameter'], {
   paramAwait: byMember((m) => c(m === 'async' || m === 'asyncGenerator')),
 });
 give('ClassMember', 'member', ['body'], NO_PARAMS);
+// Strict code (11.2.2): the caller's (a module), a body whose directive prologue says so with the
+// parameters and the name of its function, and every part of a class but its decorators (test262 reads
+// `@(yield) class {}` in a script).
+const bodyStrict = (body = 'body'): Term => is(syn('prologue', body), 'strict');
+const fnStrict = or(inh('strict'), bodyStrict());
+const arrowStrict = or(inh('strict'), branch('body', { block: bodyStrict('block'), expression: F }));
+// A CommonJS file is the body of a function.
+give('Program', 'decl', ['decl', 'stmt'], { newTarget: or(inh('newTarget'), is(inh('goal'), 'commonjs')), strict: or(is(inh('goal'), 'module'), inh('strict'), is(syn('prologue'), 'strict')) });
+for (const arm of Object.keys(FN_ARMS)) for (const rule of ['Expr', 'NewTarget', 'Declaration']) give(rule, arm, ['parameter', 'body'], { strict: fnStrict });
+for (const [rule, arm] of [['Statement', 'if_'], ['Statement', 'labelled'], ['Decl', 'exportDefault']]) give(rule!, arm!, ['parameter', 'body'], { strict: own(fnStrict) });   // each function its own body
+for (const arm of Object.keys(PROP_ARMS)) give('Prop', arm, arm === 'getter' ? ['body'] : ['parameter', 'body'], { strict: fnStrict });
+for (const arm of ['arrow', 'asyncArrow']) give('Expr', arm, ['parameter', 'block'], { strict: arrowStrict });
+for (const arm of ['arrowIdentifier', 'asyncArrowIdentifier']) give('Expr', arm, ['block'], { strict: arrowStrict });
+for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'anonymousClass'], ['Declaration', 'decorated'], ['Decl', 'exportDefault']]) give(rule!, arm!, ['superClass', 'member'], { strict: T });
+for (const [rule, arm] of [['Expr', 'newNamedClass'], ['Expr', 'newAnonymousClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) give(rule!, arm!, ['superClass', 'member'], { strict: T });
 // Which bindings must have an initializer: a `const` declaration's and a `using` declaration's, but
 // not in a `for … in` / `for … of` head.
 const constKind = is(text('kind'), 'const');
@@ -137,19 +163,16 @@ const directive = {
     Expr: { string: text('string') },
   },
 };
-/** A function body's directive prologue (the leading directive candidates): `strict` when it holds a
+/** A script's, a module's or a function body's directive prologue (the leading directive candidates): `strict` when it holds a
  * Use Strict Directive (`"use strict"` or `'use strict'` exactly, no escape), else `none`. The fold's
  * state: `prologue` while every statement so far is a directive candidate. */
+const directiveOf = match(syn('directive', 'stmt'), { '"use strict"': c('strict'), "'use strict'": c('strict'), '': c('none') }, c('prologue'));
+const prologueOver = (item: string, next: Term): Term => fold(item, c('prologue'), 'p', match(v('p'), { prologue: next, strict: c('strict'), none: c('none') }));
 const prologue = {
   type: 'string' as const, default: 'none',
   rules: {
-    Block: {
-      brace: fold('stmt', c('prologue'), 'p', match(v('p'), {
-        prologue: match(syn('directive', 'stmt'), { '"use strict"': c('strict'), "'use strict'": c('strict'), '': c('none') }, c('prologue')),
-        strict: c('strict'),
-        none: c('none'),
-      })),
-    },
+    Block: { brace: prologueOver('stmt', directiveOf) },
+    Program: { decl: prologueOver('alt', branch('alt', { decl: c('none'), stmt: directiveOf })) },
   },
 };
 /** A FormalParameter that is a plain BindingIdentifier (no pattern, initializer or rest). */
@@ -194,6 +217,17 @@ const boundLet = {
     ArrayBindingElement: { bindingElement: syn('boundLet', 'bindingElement'), rest: branch('argument', { ident: isLet('ident'), bindingPattern: syn('boundLet', 'bindingPattern') }) },
   },
 };
+/** What `delete` of an expression would delete, when that can be an error: a `name` or a `private` member,
+ * parentheses around it or not. */
+const deleted = {
+  type: 'string' as const, default: '',
+  rules: { Expr: {
+    ident: c('name'),
+    led_dot: branch('alt', { ident: c(''), privateField: c('private') }),
+    led_optChain: branch('alt', { ident: c(''), privateField: c('private'), paren: c(''), bracket: c(''), template: c('') }),
+    paren: iff(present('rest'), c(''), syn('deleted', 'first')),
+  } },
+};
 /** An expression in an optional chain: `?.` and every member access, call or tagged template after it. */
 const CHAIN_LINKS = ['led_dot', 'led_bracket', 'led_paren', 'led_template'];
 const chainOf = { led_optChain: T, ...Object.fromEntries(CHAIN_LINKS.map((a) => [a, syn('optionalChain', 'left')])) };
@@ -212,42 +246,95 @@ check('Expr', 'super_', 'super-new-target', '`super` is valid only in a method (
 check('NewTarget', 'superMember', 'super-new-target', '`super.x` is valid only in a method', not(inh('superProperty')), 'superKeyword');
 for (const rule of ['Expr', 'NewTarget']) check(rule, 'newDotTarget', 'super-new-target', '`new.target` is valid only in a non-arrow function', not(inh('newTarget')));
 
-// escaped-keyword: an identifier leaf spelled with escapes (its text is no keyword as written, its
-// StringValue is one); `await` / `yield` only where [Await] / [Yield] holds (`awaitT`, `yieldT`).
+// The places a name stands, each once: an identifier reference or a label (`refAt`), or a binding
+// (`bindAt`). What is wrong with a name there is asked by the NAME_RULES, each a term over the leaf.
+/** The context a name is read in where it is not the node's own: a function expression's name is
+ * read in the function's [Await] / [Yield], a function's name and an arrow's lone parameter in
+ * the strictness of its body. */
+type At = { await?: Term; yield?: Term; strict?: Term };
+type NameRule = (leaf: string, at?: At) => Term;
+const strictAt = (at?: At): Term => at?.strict ?? inh('strict');
+// An identifier leaf spelled with escapes (its text is no keyword as written, its StringValue is one);
+// `await` / `yield` only where [Await] / [Yield] holds.
 const asWritten = Object.fromEntries([...reservedWords, 'await', 'yield'].map((w) => [w, F]));
-const escaped = (leaf: string, awaitT: Term = inh('await'), yieldT: Term = inh('yield')): Term =>
-  match(text(leaf), asWritten, match(cook('identifierName', leaf), { ...Object.fromEntries(reservedWords.map((w) => [w, T])), await: awaitT, yield: yieldT }, F));
-const EK = 'escaped-keyword', EKM = 'an escaped reserved word is not an identifier';
-const ek = (rule: string, arm: string, when: Term, at?: string) => check(rule, arm, EK, EKM, when, at);
-for (const rule of ['Expr', 'NewTarget']) ek(rule, 'ident', escaped('ident'), 'ident');
-ek('Prop', 'shorthand', escaped('name'), 'name');
-ek('BindingProperty', 'shorthand', escaped('name'), 'name');
-ek('BindingProperty', 'rest', branch('argument', { ident: escaped('ident') }), 'ident');
-ek('ArrayBindingElement', 'rest', branch('argument', { ident: escaped('ident'), bindingPattern: F }));
-for (const rule of ['Binding', 'ForBinding', 'BindingElement']) ek(rule, 'seq', branch('name', { ident: escaped('ident'), bindingPattern: F }));
-ek('UsingBinding', 'seq', branch('name', { ident: escaped('ident') }));
-const paramName = branch('name', { ident: escaped('ident'), bindingPattern: F });
-ek('Param', 'plain', branch('binding', { single: paramName, rest: paramName }));
-ek('CatchParameter', 'ident', escaped('ident'), 'ident');
-for (const arm of ['break_', 'continue_']) ek('Statement', arm, escaped('label'), 'label');
+const escaped: NameRule = (leaf, at) =>
+  match(text(leaf), asWritten, match(cook('identifierName', leaf), { ...Object.fromEntries(reservedWords.map((w) => [w, T])), await: at?.await ?? inh('await'), yield: at?.yield ?? inh('yield') }, F));
+// 13.1.1: the words strict code reserves.
+const STRICT_WORDS = ['implements', 'interface', 'let', 'package', 'private', 'protected', 'public', 'static', 'yield'];
+const strictReserved: NameRule = (leaf, at) => and(strictAt(at), is(cook('identifierName', leaf), ...STRICT_WORDS));
+const strictBinding: NameRule = (leaf, at) => and(strictAt(at), is(cook('identifierName', leaf), 'eval', 'arguments'));
+const moduleAwait: NameRule = (leaf) => and(is(inh('goal'), 'module'), is(cook('identifierName', leaf), 'await'));
+const SM = 'strict-mode';
+const NAME_RULES: [string, string, NameRule][] = [
+  ['escaped-keyword', 'an escaped reserved word is not an identifier', escaped],
+  [SM, 'a reserved word of strict mode is not an identifier', strictReserved],
+  ['module-goal', '`await` is not an identifier in a module', moduleAwait],
+];
+type Pick = (is: NameRule) => Term;
+const refAt = (rule: string, arm: string, pick: Pick, at?: string): void => { for (const [id, message, is] of NAME_RULES) check(rule, arm, id, message, pick(is), at); };
+const bindAt = (rule: string, arm: string, pick: Pick, at?: string): void => {
+  refAt(rule, arm, pick, at);
+  check(rule, arm, SM, '`eval` and `arguments` cannot be bound in strict mode code', pick(strictBinding), at);
+};
+for (const rule of ['Expr', 'NewTarget']) refAt(rule, 'ident', (is) => is('ident'), 'ident');
+refAt('Prop', 'shorthand', (is) => is('name'), 'name');
+bindAt('BindingProperty', 'shorthand', (is) => is('name'), 'name');
+bindAt('BindingProperty', 'rest', (is) => branch('argument', { ident: is('ident') }), 'ident');
+bindAt('ArrayBindingElement', 'rest', (is) => branch('argument', { ident: is('ident'), bindingPattern: F }), 'ident');
+const named = (is: NameRule): Term => branch('name', { ident: is('ident'), bindingPattern: F });
+for (const rule of ['Binding', 'ForBinding', 'BindingElement']) bindAt(rule, 'seq', named, 'ident');
+bindAt('UsingBinding', 'seq', (is) => branch('name', { ident: is('ident') }), 'ident');
+bindAt('Param', 'plain', (is) => branch('binding', { single: named(is), rest: named(is) }), 'ident');
+bindAt('CatchParameter', 'ident', (is) => is('ident'), 'ident');
+for (const arm of ['break_', 'continue_', 'labelled']) refAt('Statement', arm, (is) => is('label'), 'label');
 // A function declaration's name is bound in the context around it; a function expression's in its own.
-const fnDecl = branch('item', { statement: F, function_: escaped('name') });
-ek('Statement', 'labelled', or(escaped('label'), fnDecl));
-const clause = (name: string) => branch(name, { statement: F, function_: escaped('name') });
-ek('Statement', 'if_', or(clause('consequence'), clause('alternative')));
-for (const arm of Object.keys(FN_ARMS)) ek('Declaration', arm, escaped('name'), 'name');
-for (const rule of ['Expr', 'NewTarget']) for (const [arm, f] of Object.entries(FN_ARMS)) ek(rule, arm, escaped('name', c(!!f.async), c(!!f.generator)), 'name');
-ek('Decl', 'exportDefault', byFnBranch('declaration', () => escaped('name'), { namedClass: escaped('name'), anonymousClass: F, expression: F }));
-for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'newNamedClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) ek(rule!, arm!, escaped('name'), 'name');
-ek('Declaration', 'decorated', branch('declaration', { class_: escaped('name') }));
-ek('Expr', 'arrowIdentifier', escaped('parameter'), 'parameter');
-ek('Expr', 'asyncArrowIdentifier', escaped('parameter', T), 'parameter');
+const ofFn = { strict: fnStrict }, ofClass = { strict: T };
+bindAt('Statement', 'labelled', (is) => branch('item', { statement: F, function_: is('name', ofFn) }), 'name');
+for (const clause of ['consequence', 'alternative']) bindAt('Statement', 'if_', (is) => branch(clause, { statement: F, function_: is('name', ofFn) }));
+for (const arm of Object.keys(FN_ARMS)) bindAt('Declaration', arm, (is) => is('name', ofFn), 'name');
+for (const rule of ['Expr', 'NewTarget']) for (const [arm, f] of Object.entries(FN_ARMS)) bindAt(rule, arm, (is) => is('name', { ...ofFn, await: c(!!f.async), yield: c(!!f.generator) }), 'name');
+bindAt('Decl', 'exportDefault', (is) => byFnBranch('declaration', () => is('name', ofFn), { namedClass: is('name', ofClass), anonymousClass: F, expression: F }), 'name');
+for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'newNamedClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) bindAt(rule!, arm!, (is) => is('name', ofClass), 'name');
+bindAt('Declaration', 'decorated', (is) => branch('declaration', { class_: is('name', ofClass) }), 'name');
+bindAt('Expr', 'arrowIdentifier', (is) => is('parameter', { strict: arrowStrict }), 'parameter');
+bindAt('Expr', 'asyncArrowIdentifier', (is) => is('parameter', { strict: arrowStrict, await: T }), 'parameter');
+// An imported binding.
+for (const arm of ['deferNamespace', 'namespace']) bindAt('ImportClause', arm, (is) => is('namespace'), 'namespace');
+bindAt('ImportClause', 'defaultBinding', (is) => is('name'), 'name');
+bindAt('ImportClause', 'defaultBinding', (is) => branch('bindings', { named: F, namespace: is('namespace') }), 'namespace');
+for (const arm of ['renamed', 'plain', 'stringRenamed']) bindAt('ImportSpecifier', arm, (is) => is('local'), 'local');
+bindAt('Decl', 'importDeclaration', (is) => branch('form', { clause: F, source: is('name'), bare: F }), 'name');
+
+// strict-mode: what else strict code has not
+{
+  const S = inh('strict');
+  check('Statement', 'with_', SM, 'a `with` statement is not allowed in strict mode code', S);
+  const FNM = 'in strict mode code a function declaration cannot be the body of an `if` or a labelled statement';
+  for (const clause of ['consequence', 'alternative']) check('Statement', 'if_', SM, FNM, and(S, is(armOf(clause), 'function_')));
+  check('Statement', 'labelled', SM, FNM, and(S, is(armOf('item'), 'function_')), 'name');
+  check('ForHead', 'declaration', SM, 'the variable of a `for … in` head has no initializer in strict mode code', and(S, is(armOf('alt'), 'varInitializer')), 'binding');
+  const NUM = 'a number with a leading zero is not allowed in strict mode code', ESC = 'an octal escape (or `\\8`, `\\9`) is not allowed in strict mode code';
+  for (const rule of ['Expr', 'NewTarget', 'MemberName']) {
+    check(rule, 'legacyNumber', SM, NUM, S, 'legacyNumber');
+    check(rule, 'string', SM, ESC, and(S, cook('legacyEscape', 'string')), 'string');
+  }
+  const keyOf = (is: Record<string, Term>) => branch('key', { string: F, number: F, hexNumber: F, octalNumber: F, binaryNumber: F, bigInt: F, legacyNumber: F, computed: F, ...is });
+  check('BindingProperty', 'pair', SM, NUM, and(S, keyOf({ legacyNumber: T })), 'legacyNumber');
+  check('BindingProperty', 'pair', SM, ESC, and(S, keyOf({ string: cook('legacyEscape', 'string') })), 'string');
+  const source = and(S, cook('legacyEscape', 'source'));
+  check('Decl', 'exportNamed', SM, ESC, source, 'source');
+  check('Decl', 'exportAll', SM, ESC, branch('form', { plain: source, aliased: source }), 'source');
+  check('Decl', 'importDeclaration', SM, ESC, branch('form', { clause: source, source, bare: source }), 'source');
+  check('ImportSpecifier', 'stringRenamed', SM, ESC, and(S, cook('legacyEscape', 'imported')), 'imported');
+  const isDelete = is(text('op'), 'delete');
+  check('Expr', 'prefixOp', SM, '`delete` of a plain name is not allowed in strict mode code', and(S, isDelete, is(syn('deleted', 'operand'), 'name')), 'operand');
+  check('Expr', 'prefixOp', SM, 'a private member cannot be deleted', and(isDelete, is(syn('deleted', 'operand'), 'private')), 'operand');
+}
 
 // use-strict-with-non-simple-parameters
 const USM = 'a function with a "use strict" directive has a simple parameter list';
 const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'parameter')));
-const strictBody = (body: string) => is(syn('prologue', body), 'strict');
-const nonSimpleStrict = (params: Term = allSimple, body = 'body') => and(not(params), strictBody(body));
+const nonSimpleStrict = (params: Term = allSimple, body = 'body') => and(not(params), bodyStrict(body));
 const us = (rule: string, arm: string, when: Term) => check(rule, arm, 'use-strict-with-non-simple-parameters', USM, when);
 for (const rule of ['Expr', 'NewTarget', 'Declaration']) for (const arm of Object.keys(FN_ARMS)) us(rule, arm, nonSimpleStrict());
 for (const arm of ['method', 'generatorMethod', 'asyncMethod', 'asyncGeneratorMethod']) us('Prop', arm, nonSimpleStrict());
@@ -330,7 +417,7 @@ for (const [rule, arm] of [['CaseClause', 'case_'], ['DefaultClause', 'default_'
 
 export default defineChecks(grammar, {
   name: 'javascript',
-  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, optionalChain },
+  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, deleted, optionalChain },
   inherited: {
     newTarget: inherited('newTarget', true),
     superProperty: inherited('superProperty', true),
@@ -342,6 +429,8 @@ export default defineChecks(grammar, {
     noArguments: inherited('noArguments', true),
     paramYield: inherited('paramYield', true),
     paramAwait: inherited('paramAwait', true),
+    strict: inherited('strict', true),
+    goal: { type: 'string', default: 'script', values: ['script', 'module', 'commonjs'], copy: true, rules: {} },
   },
   checks,
 });

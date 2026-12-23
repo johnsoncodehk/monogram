@@ -3,7 +3,7 @@
 // TypeScript printer of a shape-building parser embeds cookTable's source as its cooking
 // functions, so the two cannot differ. Self-contained: it reads nothing outside itself but the
 // types CookFn and Scalar.
-import type { CookFn, Scalar } from './shape2-schema.ts';
+import type { CheckCookFn, CookFn, Scalar } from './shape2-schema.ts';
 
 export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined> {
   // Built once (no closure per call); a name without an escape is its own text.
@@ -141,4 +141,8 @@ export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined>
   };
   return COOK;
 }
-export const COOK = cookTable();
+/** The checks' leaf functions (CHECK_COOK_FNS), apart from cookTable, whose source a parser embeds. */
+const checkCooks: Record<CheckCookFn, (raw: string) => Scalar> = {
+  legacyEscape: (raw) => /^(?:[^\\]|\\(?:[^0-9]|0(?![0-9])))*\\(?:[1-9]|0[0-9])/s.test(raw),
+};
+export const COOK = { ...cookTable(), ...checkCooks };

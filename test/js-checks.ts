@@ -16,7 +16,7 @@ import checks from '../javascript.checks.ts';
 
 const { parse } = createParser(grammar);
 const B = String.fromCharCode(92);   // a backslash, for the escaped spellings
-const cases: [string, string][] = [
+const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   ['a?.b`c`;', 'optional-chain-template'], ['a?.b.c`d`;', 'optional-chain-template'], ['a.b`c`;', ''], ['(a?.b)`c`;', ''], ['a?.`c`;', 'optional-chain-template'],
   ['const x;', 'declaration-without-initializer'], ['for (const x of y);', ''], ['for (const x;;);', 'declaration-without-initializer'], ['const x = 1, y;', 'declaration-without-initializer'],
   ['let x;', ''], ['for (const x in y);', ''], ['export const x;', 'declaration-without-initializer'], ['{ using x; }', 'declaration-without-initializer'],
@@ -26,7 +26,7 @@ const cases: [string, string][] = [
   ['class A extends B { "constructor"() { super(); } }', ''], ['class A extends B { static constructor() { super(); } }', 'super-new-target'],
   ['class A extends B { constructor(a = super()) { () => super(); } }', ''], ['class A extends B { constructor() { function f() { super(); } } }', 'super-new-target'],
   ['class A { x = super.y; static { super.z; new.target; } }', ''], ['function f() { `${new.target}`; }', ''], ['`${new.target}`;', 'super-new-target'],
-  ['new.target;', 'super-new-target'], ['function f() { new.target; () => new.target; }', ''], ['() => new.target;', 'super-new-target'],
+  ['new.target;', 'super-new-target'], ['function f() { new.target; () => new.target; }', ''], ['() => new.target;', 'super-new-target'], ['new.target; () => new.target;', '', 'commonjs'],
   ['class A extends (class extends B { constructor() { super(); } }) { constructor() { super(); } }', ''],
   ['function f(a = 1) { "use strict"; }', 'use-strict-with-non-simple-parameters'], ['function f(a) { "use strict"; }', ''], ['(a, ...b) => { "x"; "use strict"; };', 'use-strict-with-non-simple-parameters'],
   ['function f(a = 1) { x; "use strict"; }', ''], ['function f({a}) { "use\\u0020strict"; }', ''], ['({ set s([a]) { "use strict"; } });', 'use-strict-with-non-simple-parameters'],
@@ -54,7 +54,7 @@ const cases: [string, string][] = [
   ['function* g() { (a = yield) => 1; }', 'await-yield-in-parameters'], ['function* g() { (a) => { x = 1; }; yield; }', ''], ['async function f() { (a = await 1) => 1; }', 'await-yield-in-parameters'],
   ['function* g(a = function* () { yield; }) {}', ''], ['function* g(a = function () { function* h() { yield; } }) {}', ''], ['({ *m(a = yield) {} });', 'await-yield-in-parameters'], ['({ async m(a = await 1) {} });', 'await-yield-in-parameters'],
   ['class A { *m(a = yield) {} }', 'await-yield-in-parameters'], ['class A { async m(a = await 1) {} }', 'await-yield-in-parameters'], ['class A { async m() { await 1; } }', ''], ['class A { static async *m(a = await 1) {} }', 'await-yield-in-parameters'],
-  ['async function f() { async (a = await 1) => 1; }', 'await-yield-in-parameters'], ['async (a = () => 1) => { await 1; };', ''], ['function* g(a = class { [yield]() {} }) {}', 'await-yield-in-parameters'], ['function* g(a = class { x = 1; m() { yield; } }) {}', ''],
+  ['async function f() { async (a = await 1) => 1; }', 'await-yield-in-parameters'], ['async (a = () => 1) => { await 1; };', ''], ['function* g(a = class { [yield]() {} }) {}', 'await-yield-in-parameters'], ['function* g(a = class { x = 1; *m() { yield; } }) {}', ''], ['function* g(a = class { m() { yield; } }) {}', 'strict-mode'],
   ['export default function* (a = yield) {}', 'await-yield-in-parameters'], ['export default function* () { yield; }', ''],
   // let-as-lexical-name
   ['let let = 1;', 'let-as-lexical-name'], ['const let = 1;', 'let-as-lexical-name'], ['var let = 1;', ''], ['let [a, let] = x;', 'let-as-lexical-name'], ['const [a, {let: b}] = c;', ''], ['const [a, {b: let}] = c;', 'let-as-lexical-name'],
@@ -65,11 +65,32 @@ const cases: [string, string][] = [
   // using-placement
   ['switch (a) { case 1: using x = y; }', 'using-placement'], ['switch (a) { case 1: { using x = y; } }', ''], ['switch (a) { default: using x = y; }', 'using-placement'], ['switch (a) { case 1: let x = y; }', ''],
   ['async function f() { switch (a) { case 1: await using x = y; } }', 'using-placement'], ['switch (a) { case 1: x; case 2: using y = z; }', 'using-placement'], ['{ using x = y; }', ''],
+  // strict-mode: where strict code begins and ends
+  ['"use strict"; with (a) b;', 'strict-mode'], ['with (a) b;', ''], ['"x"; \'use strict\'; with (a) b;', 'strict-mode'], ['x; "use strict"; with (a) b;', ''], ['("use strict"); with (a) b;', ''], ['with (a) b;', 'strict-mode', 'strict'],
+  ['function f() { "use strict"; with (a) b; }', 'strict-mode'], ['function f() { "use strict"; } with (a) b;', ''], ['() => { "use strict"; with (a) b; };', 'strict-mode'], ['({ m() { "use strict"; with (a) b; } });', 'strict-mode'],
+  ['if (a) function f() { "use strict"; } else function g(eval) { with (a) b; }', ''], ['if (a) function f() { } else function g(eval) { "use strict"; }', 'strict-mode'], ['l: function f(eval) { "use strict"; }', 'strict-mode'],
+  ['class A extends function () { with (a) b; } { }', 'strict-mode'], ['class A { m() { with (a) b; } }', 'strict-mode'], ['@(yield) class A {}', ''], ['@(yield) class A { @(yield) a; }', 'strict-mode'], ['(class { [function () { with (a) b; }]; });', 'strict-mode'], ['export default function () { "use strict"; }', '', 'module'],
+  // strict-mode: names
+  ['"use strict"; static;', 'strict-mode'], ['static; let; yield; implements;', ''], ['"use strict"; st' + B + 'u0061tic;', 'strict-mode'], ['"use strict"; ({ static: 1 }).static;', ''], ['"use strict"; ({ static });', 'strict-mode'], ['"use strict"; ({ static() {} });', ''],
+  ['"use strict"; package: ;', 'strict-mode'], ['"use strict"; var { a: public } = b;', 'strict-mode'], ['"use strict"; var { public: a } = b;', ''], ['class let {}', 'strict-mode'], ['(class yield {});', 'strict-mode'], ['new class static {};', 'strict-mode'],
+  ['"use strict"; eval; arguments; eval(1);', ''], ['"use strict"; var eval;', 'strict-mode'], ['var eval, arguments;', ''], ['"use strict"; let [eval] = a;', 'strict-mode'], ['"use strict"; ({ eval: 1 }).eval;', ''], ['"use strict"; try {} catch (eval) {}', 'strict-mode'],
+  ['function eval() { "use strict"; }', 'strict-mode'], ['(function eval() { "use strict"; });', 'strict-mode'], ['(function eval() { });', ''], ['function f(eval) { "use strict"; }', 'strict-mode'], ['function f(eval) { function g() { "use strict"; } }', ''],
+  ['eval => { "use strict"; };', 'strict-mode'], ['async eval => { "use strict"; };', 'strict-mode'], ['eval => 1;', ''], ['(eval) => { "use strict"; };', 'strict-mode'], ['({ set a(eval) { "use strict"; } });', 'strict-mode'], ['({ eval() { "use strict"; } });', ''],
+  ['import { eval } from "a";', 'strict-mode', 'module'], ['import { eval as a } from "a";', '', 'module'], ['import a, * as arguments from "a";', 'strict-mode', 'module'], ['export { a as eval };', '', 'module'],
+  // strict-mode: statements, literals, delete
+  ['"use strict"; for (var a = 1 in b);', 'strict-mode'], ['for (var a = 1 in b);', ''], ['"use strict"; for (var a in b);', ''],
+  ['"use strict"; if (a) function f() {}', 'strict-mode'], ['if (a) function f() {}', ''], ['"use strict"; if (a) ; else function f() {}', 'strict-mode'], ['"use strict"; if (a) { function f() {} }', ''], ['"use strict"; l: function f() {}', 'strict-mode'], ['l: function f() {}', ''],
+  ['"use strict"; 010;', 'strict-mode'], ['010; 09;', ''], ['"use strict"; 09.5;', 'strict-mode'], ['"use strict"; 0; 0.5; 0o10;', ''], ['"use strict"; ({ 010: 1 });', 'strict-mode'], ['"use strict"; var { 010: a } = b;', 'strict-mode'],
+  ['"use strict"; "' + B + '1";', 'strict-mode'], ['"' + B + '1";', ''], ['"' + B + '01"; "use strict";', 'strict-mode'], ['"use strict"; "' + B + '0";', ''], ['"use strict"; "' + B + '0a' + B + B + '1";', ''], ['"use strict"; "' + B + '00";', 'strict-mode'], ['"use strict"; "' + B + '8";', 'strict-mode'], ['function f() { "' + B + '07"; "use strict"; }', 'strict-mode'],
+  ['"use strict"; delete a;', 'strict-mode'], ['delete a;', ''], ['"use strict"; delete ((a));', 'strict-mode'], ['"use strict"; delete (a, b);', ''], ['"use strict"; delete a.b; delete a[b]; delete a();', ''],
+  ['class A { #b; m() { delete this.#b; } }', 'strict-mode'], ['class A { #b; m() { delete ((this?.a.#b)); } }', 'strict-mode'], ['class A { #b; m() { delete this.#b.c; delete a?.#b.c; } }', ''], ['class A { #b; m() { delete a?.#b; } }', 'strict-mode'],
+  // module-goal
+  ['function f() { var await; }', 'module-goal', 'module'], ['function f() { var await; }', ''], ['a.await; ({ await: 1 });', '', 'module'], ['with (a) b;', 'strict-mode', 'module'],
 ];
 let bad = 0;
-for (const [src, want] of cases) {
+for (const [src, want, context] of cases) {
   let got: string;
-  try { got = [...new Set(checkTree(checks, parse(src, { arms: true }), src).map((d) => d.id))].join(','); }
+  try { got = [...new Set(checkTree(checks, parse(src, { goal: context === 'strict' ? undefined : context, arms: true }), src, context === 'strict' ? { strict: true } : { goal: context ?? 'script' }).map((d) => d.id))].join(','); }
   catch (e) { got = `threw ${String((e as Error).message).slice(0, 200)}`; }
   if (got !== want) { bad++; console.log(`✗ ${JSON.stringify(src)}: want ${want || '(none)'}, got ${got || '(none)'}`); }
 }

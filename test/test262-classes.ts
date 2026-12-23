@@ -14,8 +14,8 @@
 //                  refuses): the grammar is wrong; owed to the grammar's lane
 //    adding        valid syntax the grammar lacks, decided to be added (Stage 3 proposals, Annex B
 //                  literals)
-//    needs-parameter  depends on the script / module goal, strict mode, [Return] or another parameter the
-//                  engine does not have yet (roadmap item 4: parameterised productions)
+//    needs-parameter  depends on a goal in the lexer, or on another parameter the engine does not have
+//                  yet (roadmap item 4: parameterised productions)
 //    early-error   a static-semantic rule ("It is a Syntax Error if …" in an Early Errors clause):
 //                  not the context-free grammar's (docs/CORRECTNESS.md) but the checks' over the
 //                  tree (javascript.checks.ts), where the rule is not written yet (a file a written
@@ -72,8 +72,7 @@ export const CLASSES: CauseClass[] = [
 
 // ── WE-ACCEPT: test262 says SyntaxError, the grammar parses ──
 // Grammar bugs first: each is syntax that no goal or mode derives, so no mode-dependent class may
-// claim it. Then the classes that wait on a parameter the engine lacks. Then the early errors,
-// most specific first.
+// claim it. Then the early errors, most specific first.
 const WE_ACCEPT: CauseClass[] = [
   // grammar bugs
   {
@@ -140,7 +139,6 @@ const WE_ACCEPT: CauseClass[] = [
     why: '`switch (x) { a = 2; case 0: }`: a CaseBlock holds CaseClauses and a DefaultClause only; the grammar\'s SwitchCase rule has a bare Stmt arm.',
     match: (t) => says(t, /not followed by "case"/i),
   },
-  // waiting on a parameter the engine lacks
   {
     id: 'accept/use-strict-with-non-simple-parameters', direction: 'we-accept', verdict: 'early-error',
     checker: { needs: 'tree', reads: "a function node: its parameter list's shape and its body's directive prologue" },
@@ -149,7 +147,8 @@ const WE_ACCEPT: CauseClass[] = [
     match: (t) => says(t, /ContainsUseStrict|IsSimpleParameterList|non-?simple param|Use Strict Directive are not allowed to coexist/i),
   },
   {
-    id: 'accept/strict-mode', direction: 'we-accept', verdict: 'needs-parameter',
+    id: 'accept/strict-mode', direction: 'we-accept', verdict: 'early-error',
+    checker: { needs: 'tree', reads: "whether code is strict (a directive prologue, a class, a module), and there the names, targets, literals and statements strict mode forbids" },
     title: 'strict mode code',
     why: 'Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B\'s `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.',
     match: (t) => flag(t, 'onlyStrict') || says(t, /strict mode|strict code|strict function|use strict|within classes|FormalParameters contains (arguments|eval)|is not a valid class-name identifier|observes the `Yield` production parameter/i),
@@ -288,7 +287,8 @@ const WE_ACCEPT: CauseClass[] = [
   },
   // Last: what no early-error class above claims and the Module goal alone rejects.
   {
-    id: 'accept/module-goal', direction: 'we-accept', verdict: 'needs-parameter',
+    id: 'accept/module-goal', direction: 'we-accept', verdict: 'early-error',
+    checker: { needs: 'scope', reads: "the names a module declares, imports and exports, given that the text is a module" },
     title: 'module code',
     why: 'Module code\'s early errors the grammar does not model (duplicate or undeclared names, an ill-formed ModuleExportName, an undefined break / continue label, a top-level `new.target`), the strict mode module code implies (`eval` / `arguments` as a binding, `yield`), and a Script\'s top-level `using` (an early error). A module test is parsed with the `module` goal and every other with `script` (docs/GRAMMAR.md "Goals"), which decide the rest.',
     match: (t) => flag(t, 'module') || says(t, /ScriptBody|goal symbol is Script|top level of a Script/i),

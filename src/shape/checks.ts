@@ -16,7 +16,7 @@
 import type { CstNode } from '../interpreter/interpreter.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { evaluator, loadSpec, type Shape } from './shape2-eval.ts';
-import type { Check, ChecksSpec } from './shape2-schema.ts';
+import type { Check, ChecksSpec, Scalar } from './shape2-schema.ts';
 
 /** A checks spec checked against its grammar. */
 export type Checks = { spec: ChecksSpec; shape: Shape };
@@ -30,14 +30,26 @@ export function defineChecks(grammar: Grammar, spec: ChecksSpec): Checks {
 }
 
 /** Every diagnostic of `checks` on the tree `root` of `src`, in document order (a node's own before
- * its descendants'). `root` must carry its arms (`parse(src, { arms: true })`). */
-export function checkTree(checks: Checks, root: CstNode, src: string): Diagnostic[] {
-  const ev = evaluator(checks.shape, root, src);
+ * its descendants'). `root` must carry its arms (`parse(src, { arms: true })`). `context` is what
+ * the text does not say: the values of inherited attributes at the root, by name, in place of
+ * their defaults (JavaScript's `goal`: a text does not say whether it is a script or a module). */
+export function checkTree(checks: Checks, root: CstNode, src: string, context: Record<string, Scalar> = {}): Diagnostic[] {
+  const inhs: Record<string, { type: string; values?: readonly string[] }> = checks.spec.inherited ?? {};
+  for (const [k, x] of Object.entries(context)) {
+    const want = Object.hasOwn(inhs, k) ? inhs[k]!.type : undefined;
+    if (want === undefined) throw new Error(`checks: ${checks.spec.name} has no inherited attribute ${k} (it has ${Object.keys(inhs).join(', ')})`);
+    if (typeof x !== (want === 'bool' ? 'boolean' : want)) throw new Error(`checks: the attribute ${k} is a ${want}, not ${JSON.stringify(x)}`);
+    const values = inhs[k]!.values;
+    if (values && !values.includes(x as string)) throw new Error(`checks: ${k} is one of ${values.join(', ')}, not ${JSON.stringify(x)}`);
+  }
+  const ev = evaluator(checks.shape, root, src, context);
   const table = checks.spec.checks as Record<string, Record<string, Check[]> | undefined>;
   const out: Diagnostic[] = [];
-  const visit = (n: CstNode): void => {
+  const open: CstNode[] = [root];
+  for (let n; (n = open.pop());) {
     if (n.rule !== '$template') {
       if (n.arm === undefined) throw new Error(`checks: the ${n.rule} node at ${n.offset}..${n.end} carries no arm: parse with { arms: true }`);
+      ev.enter(n);
       for (const ch of table[n.rule]?.[n.arm] ?? []) {
         if (ev.at(n, ch.when) !== true) continue;
         const sp = ch.at === undefined ? { start: n.offset, end: n.end } : ev.span(n, ch.at);
@@ -45,8 +57,7 @@ export function checkTree(checks: Checks, root: CstNode, src: string): Diagnosti
         out.push({ id: ch.id, message: ch.message, offset: sp.start, end: sp.end });
       }
     }
-    for (const k of n.children) if ('children' in k) visit(k);
-  };
-  visit(root);
+    for (let i = n.children.length; i-- > 0;) { const k = n.children[i]!; if ('children' in k) open.push(k); }
+  }
   return out;
 }
