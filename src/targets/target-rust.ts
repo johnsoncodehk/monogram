@@ -4941,6 +4941,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       truncate: (cx, l, r) => [`${l}.truncate(${cx.coerce(r, 'usize')});`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
       shiftAt: (cx, l, _ty, i, d) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.off = (e.off as isize + ${cx.coerce(d, 'isize')}) as u32; e.end = (e.end as isize + ${cx.coerce(d, 'isize')}) as u32; }`],
+      carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.pd = (e.pd as isize + ${cx.coerce(d, 'isize')}) as u16; e.flags ^= (${cx.coerce(f, 'isize')} << 1) as u8; }`],
       for: (cx, v, from, to, body) => [`for ${v} in ${cx.coerce(from, 'isize')}..${cx.coerce(to, 'isize')} {`, ...rsBlock(body), '}'],
       forEach: (v, l, body) => [`for ${v} in ${l} {`, ...rsBlock(body), '}'],
       destructure: (_cx, s) => {

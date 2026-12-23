@@ -4088,6 +4088,7 @@ func tab${name}Decoded() []int {
       spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
       // (a meta's and a token's positions are stored in their own widths)
       shiftAt: (cx, l, ty, i, d) => { const at = `${l}[${cx.coerce(i, 'int')}]`, by = cx.coerce(d, 'int'); return ty === 'metas' ? [`${at}.Off += int32(${by})`, `${at}.End += int32(${by})`] : [`${at}.Off = uint32(int(${at}.Off) + ${by})`, `${at}.End = uint32(int(${at}.End) + ${by})`]; },
+      carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at}.Pd += uint16(${cx.coerce(d, 'int')})`, `${at}.Flags ^= uint8(${cx.coerce(f, 'int')} << 1)`]; },
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],

@@ -705,6 +705,13 @@ the result is the one computed over both lists; for several edits in one call it
 finds (an edit and its undo in one call). With validation on, `relexEdits` copies the old list and
 checks both statements after every step and call (the call's: the two lists do share that many tokens at the
 start and that many at the end); a document reports a failure as `streamEq` false.
+An edit that opens or closes a parenthesis changes the stack every token after it stands under, not the tokens: at the first
+boundary where only the stack (`parenHead`) and the two values read after a `)` or a postfix operator differ, the old tokens
+are WALKED under both states (`relexCarry`) instead of lexed again. What reads the difference is known: a token that begins with
+a regular expression's opener (or, in JSX, a `<`), right after a `)` or a postfix operator whose own reading differs, and a
+directive's opener. Up to such a token the old ones are adopted and only their depth and flags are corrected
+(`relexCarried`, from the runs the walk recorded); at one that reads it the lexer runs again. The walk reads a kind and a flag
+per old token and ends where the two stacks agree.
 The text between two edits of a call is no text of the document, and need not lex (quotes put around a word are two
 edits). Where the lexer stops in one, that edit and the rest of the call are made again as ONE edit of the text before
 it (`joinEdits`), from the same lists: a step that returns an error has not changed them.

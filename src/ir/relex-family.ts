@@ -36,7 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
-import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { rejectFn } from './reject-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
@@ -81,6 +81,10 @@ export interface RelexMode {
   // edit start.
   kidTpl: number[];
   lidLParen: number;
+  // What a token's lexing reads of the paren stack and of the last `)` and postfix-or-prefix operator (relexCarry): `)`, those
+  // operators, and the units a token begins with that is read by whether an operand precedes it (a regex, a tag, a directive).
+  // `heads`: a directive's head ends at an opener at the depth it began at.
+  carry: { rparen: number; postfix: number[]; units: number[]; heads: boolean };
   // The lexer's reads past a token's end + 1 (anchor rule (ii)); token names resolved to kids. A total
   // relex's (total) is the total lexer's: lookTotal (lex-family.ts lexLookPlan(ir, true)).
   look: LookPlan;
@@ -127,6 +131,14 @@ export function relexMode(ir: ParserIR): RelexMode {
     kidNl: newline ? kidOf(ids, ir.newlineCfg!.token) : -1,
     kidTpl: tplEndKids(ir, ids),
     lidLParen: regex ? lidOf(ids, '(') : -1,
+    carry: regex ? {
+      rparen: lidOf(ids, ')'), postfix: ir.regexCtx!.postfixAfterValue.map((p) => lidOf(ids, p)),
+      units: [...new Set([
+        ...lexTokFirstBytes(ir.tokens.find((t) => t.name === ir.regexCtx!.regexToken)!)!.bytes,
+        ...(ir.elements ? [ir.elements.tagOpen, ...(ir.elements.directives?.open ?? []).map((d) => d.lit)].map((s) => s.charCodeAt(0)) : []),
+      ])],
+      heads: !!ir.elements?.directives?.open.length,
+    } : { rparen: -1, postfix: [], units: [], heads: false },
     // lexLookPlan asks relexMode only for `window`: resolved lazily, after this returns.
     get look() { return lexLookPlan(ir); },
     get lookTotal() { return lexLookPlan(ir, true); },
@@ -326,7 +338,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, hold: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, hold: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, carry: { rparen: -1, postfix: [], units: [], heads: false }, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -514,6 +526,95 @@ const parenStacksEqFn = (): Fn => ({
     if_(ne(len('a'), len('b')), [ret(F)]),
     for_('i', I(0), len('a'), [if_(ne(at('a', 'i'), at('b', 'i')), [ret(F)])]),
     ret(T),
+  ],
+});
+
+// ---- the suffix adopted under another paren stack ----
+// A `(` typed or deleted, and no `)` for it yet, changes the paren stack after every later token, and so does `if (` for `f(`.
+// What the lexer reads of that state is little: a `)` takes its `(`'s head flag off the stack (parenHead) into lastClose, a
+// postfix-or-prefix operator (`!`, `++`, `--`) notes whether an operand precedes it (lastBang), and only the token right after either
+// reads the note, if it is one an operand decides (RelexMode.carry: a slash, a tag, another such operator). So where old token oIdx
+// and the new one are the same token, the old tokens after it are the new ones up to one that reads a note that changed; they
+// differ only in what the meta records of the state, which is written over (relexCarried). relexCarry walks them with both
+// stacks: below the depth at oIdx a `)` takes one flag off each. It ends where the two states are the same again.
+// One read is of the depth itself, compared with what it was at a token before: the opener that ends a directive's head. Both stacks
+// move alike, so the outcome is the same but where a `)` meets an empty one, which stays empty: a `)` inside a frame that meets one
+// empty stack is taken for the token that read it.
+const relexCarryFn = (m: RelexMode): Fn => {
+  const lid = ti(at('tk', 'j'), 'lid'), isPostfix = (l: Ex): Expr[] => m.carry.postfix.map((p) => eq(l, I(p)));
+  const units = and(lt(ti(at('tk', 'j'), 'off'), len('text')), or(...m.carry.units.map((u) => eq(code('text', ti(at('tk', 'j'), 'off')), I(u)))));
+  const flip = (): Stmt[] => [
+    let_('flip', 'int', I(0)),
+    if_('dc', [set('flip', I(1))]),
+    ...(m.carry.postfix.length ? [if_('db', [set('flip', add('flip', I(2)))])] : []),
+    push('out', 'j'), push('out', sub('b', 'a')), push('out', 'flip'),
+  ];
+  return {
+    name: 'relexCarry',
+    doc: 'What the lexer state records differently after the old tokens from oIdx on, when the stack there is now and not was, and dc / db say whether\n' +
+      'lastClose / lastBang changed: [-1, j0, dpd0, flip0, j1, ...], from token jk on the depth dpdk more and the flags flipk turned over (the last: none);\n' +
+      'or [j] alone: old token j is not the new one, it reads what changed.',
+    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'oIdx', ty: 'int' }, { name: 'was', ty: 'bools' }, { name: 'now', ty: 'bools' }, { name: 'dc0', ty: 'bool' }, { name: 'db0', ty: 'bool' }],
+    ret: ['ints'],
+    body: [
+      let_('dc', 'bool', 'dc0'),
+      let_('db', 'bool', 'db0'),
+      // the flags left on each stack, and how many at the bottom are the same on both
+      let_('a', 'int', len('was')),
+      let_('b', 'int', len('now')),
+      let_('c', 'int', I(0)),
+      while_(and(lt('c', 'a'), lt('c', 'b')), [if_(ne(at('was', 'c'), at('now', 'c')), [BREAK]), set('c', add('c', I(1)))]),
+      let_('out', 'ints', newList('ints')),
+      push('out', I(-1)),
+      // whether the token after j - 1 reads a note that changed
+      let_('j', 'int', 'oIdx'),
+      let_('live', 'bool', or(and('dc', eq(lid, I(m.carry.rparen))), ...(m.carry.postfix.length ? [and('db', or(...isPostfix(lid)))] : []))),
+      set('j', add('j', I(1))),
+      ...flip(),
+      while_(and(lt('j', len('toks')), or('dc', 'db', ne('a', 'b'), gt('a', 'c'))), [
+        let_('l', 'int', lid),
+        if_('live', [
+          if_(or(...isPostfix('l'), units), [let_('stop', 'ints', newList('ints')), push('stop', 'j'), ret('stop')]),
+          set('live', F),
+        ]),
+        ...(m.carry.heads ? [if_(and(eq('l', I(m.carry.rparen)), ne(eq('a', I(0)), eq('b', I(0))), ne(mi(at('toks', 'j'), 'td'), I(0))), [let_('stop', 'ints', newList('ints')), push('stop', 'j'), ret('stop')])] : []),
+        if_(eq('l', I(m.carry.rparen)), [
+          let_('d', 'int', sub('b', 'a')),
+          let_('was1', 'bool', 'dc'),
+          set('dc', F),
+          if_(eq(mi(at('toks', sub('j', I(1))), 'pd'), 'a'), [
+            let_('x', 'bool', F),
+            if_(gt('a', I(0)), [set('a', sub('a', I(1))), set('x', at('was', 'a'))]),
+            let_('y', 'bool', F),
+            if_(gt('b', I(0)), [set('b', sub('b', I(1))), set('y', at('now', 'b'))]),
+            set('dc', ne('x', 'y')),
+            set('live', 'dc'),
+          ]),
+          if_(or(ne('was1', 'dc'), ne('d', sub('b', 'a'))), flip()),
+        ], m.carry.postfix.length ? [if_(and('db', or(...isPostfix('l'))), [set('db', F), ...flip()])] : undefined),
+        set('j', add('j', I(1))),
+      ]),
+      if_(or('dc', 'db', ne('a', 'b')), [push('out', 'j'), push('out', I(0)), push('out', I(0))]),
+      ret('out'),
+    ],
+  };
+};
+const relexCarriedFn = (): Fn => ({
+  name: 'relexCarried',
+  doc: 'The metas after the window changed as relexCarry says (by, its result over the old list), the token delta td more in the new list.',
+  params: [{ name: 'toks', ty: 'metas', take: true }, { name: 'by', ty: 'ints' }, { name: 'td', ty: 'int' }],
+  ret: ['metas'],
+  body: [
+    let_('k', 'int', I(1)),
+    while_(lt(add('k', I(3)), len('by')), [
+      let_('d', 'int', at('by', add('k', I(1)))),
+      let_('flip', 'int', at('by', add('k', I(2)))),
+      if_(or(ne('d', I(0)), ne('flip', I(0))), [
+        for_('j', add(at('by', 'k'), 'td'), add(at('by', add('k', I(3))), 'td'), [{ k: 'carryAt', list: 'toks', i: x('j'), dpd: x('d'), flip: x('flip') }]),
+      ]),
+      set('k', add('k', I(3))),
+    ]),
+    ret('toks'),
   ],
 });
 
@@ -1126,7 +1227,6 @@ function windowRelexStepFn(m: RelexMode): Fn {
   else if (m.template) same.push(eq(mi('o', 'td'), I(0)), eq(depthNow(m), I(0)));
   const pre: Stmt[] = [];
   if (m.regex) {
-    same.push(eq(mi('o', 'pd'), len('parenHead')), eq(mf('o', 'lc'), 'lastClose'), eq(mf('o', 'lb'), 'lastBang'));
     pre.push(
       let_('newPrev', 'str', S('')),
       // the new token before t: the window's, or the anchor (a kept token: its text is the same in both texts)
@@ -1140,8 +1240,9 @@ function windowRelexStepFn(m: RelexMode): Fn {
   const L = looks(m);
   // a total relex keeps the document's flagged tokens (relexFlagSplice) beside its token lists
   const FL = m.total ? ['newFlags'] : [];
-  const splice = (oIdx: Ex, err: Ex): Stmt[] => [
-    { k: 'letCall', names: ['newToks', 'newTk', 'prefix', 'suffix'], call: call('relexSplice', 'oldText', 'oldToks', 'oldTk', 'newText', 'win', 'scratch', 'rb', oIdx, 'delta') },
+  const splice = (oIdx: Ex, err: Ex, by?: string): Stmt[] => [
+    { k: 'letCall', names: [by ? 'movedToks' : 'newToks', 'newTk', 'prefix', 'suffix'], call: call('relexSplice', 'oldText', 'oldToks', 'oldTk', 'newText', 'win', 'scratch', 'rb', oIdx, 'delta') },
+    ...(by ? [let_('newToks', 'metas', call('relexCarried', 'movedToks', by, sub(add('rb', len('win')), oIdx)))] : []),
     ...(m.total ? [let_('newFlags', 'ints', call('relexFlagSplice', 'newText', 'newTk', 'flags', 'rb', oIdx, len('win')))] : []),
     ...(L ? [
       let_('newLook', 'ints', call(nm(m, 'relexLookSplice'), 'newText', 'newToks', ...(m.total ? ['newFlags'] : []), 'look1', 'rb', oIdx, len('win'))),
@@ -1150,8 +1251,22 @@ function windowRelexStepFn(m: RelexMode): Fn {
     ] : [ret('newToks', 'newTk', ...FL, 'relexed', 'prefix', 'suffix', err)]),
   ];
   const adopt: Stmt[] = splice('oIdx', NO_ERR);
+  // The lexer state of a regex context is the old one, or the old tokens after oIdx are adopted under another (relexCarry). Where one
+  // of them is not the new token, no token before it can end the window, nor one before the window is twice as long (so the walks and
+  // the stacks rebuilt here stay within a constant of the text lexed).
+  const adoptCarried: Stmt[] = [
+    let_('oldStack', 'bools', call('reconstructParens', 'oldToks', 'oldText', 'oIdx')),
+    let_('dc', 'bool', ne(mf('o', 'lc'), 'lastClose')),
+    let_('db', 'bool', ne(mf('o', 'lb'), 'lastBang')),
+    if_(and({ k: 'not', e: or('dc', 'db') }, call('parenStacksEq', 'oldStack', 'parenHead')), adopt),
+    let_('by', 'ints', call('relexCarry', 'oldText', 'oldToks', 'oldTk', 'oIdx', 'oldStack', 'parenHead', 'dc', 'db')),
+    if_(lt(at('by', I(0)), I(0)), splice('oIdx', NO_ERR, 'by')),
+    set('minOld', at('by', I(0))),
+    let_('far', 'int', add('rb', shl(sub('oIdx', 'rb'), I(1)))),
+    if_(lt('minOld', 'far'), [set('minOld', 'far')]),
+  ];
   const onCandidate: Stmt[] = m.regex
-    ? [if_(and(...same), [let_('oldStack', 'bools', call('reconstructParens', 'oldToks', 'oldText', 'oIdx')), if_(call('parenStacksEq', 'oldStack', 'parenHead'), adopt)])]
+    ? [if_(and(...same), adoptCarried)]
     : [if_(and(...same), adopt)];
 
   return {
@@ -1176,6 +1291,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
       ...stateLets(m),
       if_(ge('rb', I(0)), [let_('anchor', 'meta', at('oldToks', 'rb')), ...restoreFromAnchor(m)]),
       let_('scratch', 'toks', newList('toks')),
+      ...(m.regex ? [let_('minOld', 'int', I(0))] : []),
       let_('relexed', 'int', I(0)),
       let_('err', ERR, NO_ERR),
       while_(lt('scanOff', len('newText')), [
@@ -1189,7 +1305,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
           set('relexed', add('relexed', I(1))),
           if_(ge(ti('t', 'off'), 'editEnd'), [
             let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
-            if_(ge('oIdx', I(0)), [let_('o', 'meta', at('oldToks', 'oIdx')), ...pre, ...onCandidate]),
+            if_(ge('oIdx', m.regex ? 'minOld' : I(0)), [let_('o', 'meta', at('oldToks', 'oIdx')), ...pre, ...onCandidate]),
           ]),
         ]),
       ]),
@@ -1455,7 +1571,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));
   if (m.window) {
     fns.push(findTokAtOffKindFn());
-    if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());
+    if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn(), relexCarryFn(m), relexCarriedFn());
     if (looks(m)) {
       // The read-end routines are the lex-scan family's, printed with the scanners.
       for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd ? [c.readEnd] : []))))) {

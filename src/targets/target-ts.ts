@@ -2481,6 +2481,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
       // (a Tok and a meta are objects the list holds: moved where they are)
       shiftAt: (_cx, l, _ty, i, d) => [`${l}[${i.c}].off += ${d.c}; ${l}[${i.c}].end += ${d.c};`],
+      carryAt: (_cx, l, i, d, f) => [`${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${tsWrap(f, ATOM)} << 1;`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
       forEach: (v, l, body) => [`for (const ${v} of ${l}) {`, ...tsBlock(body), '}'],
       destructure: (_cx, s) => {

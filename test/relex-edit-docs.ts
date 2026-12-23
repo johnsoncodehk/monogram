@@ -44,6 +44,14 @@ export const LOOK_EDIT_DOCS: { doc: string; ins: string[] }[] = [
   { doc: 'x = a?.b;', ins: ['5', '.'] },
   { doc: 'x = y /* c', ins: ['*/', '*', '/'] },
   { doc: 'x = y / 2; /* c\nz', ins: ['*/', '/'] },
+  // A parenthesis typed or deleted changes what the lexer keeps of every token after it (the depth, and whether the last `)` closed an
+  // `if (`), and the kind of a `/` only where that `)` stands before it: at once, after a `!`, or several parentheses further on.
+  { doc: 'f(a) / b; if (c) /d/; g(h)! / 2;', ins: ['(', ')', 'if (', '!'] },
+  { doc: 'f(g(a) / 2, (b)) /c/ 1; h()! / 3', ins: ['(', ')', 'if (', '++'] },
+  // JSX: a `)` too many after what may be a type-parameter head, with a `(` open before it and without
+  { doc: '(b)()=<T>())>', ins: ['(', ')'] },
+  { doc: '(b)()=<T>())=>1</T>', ins: ['(', ')', '((', '<'] },
+  { doc: 'a=<T>(b))=>c', ins: ['(', ')'] },
   // A document that does not lex (an unterminated template): a Doc exists for it all the same,
   // and an edit that closes the template (or deletes its opener) makes it parse.
   { doc: 'x = `a;', ins: ['`', '$'] },

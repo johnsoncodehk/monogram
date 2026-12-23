@@ -87,8 +87,8 @@ const literals = (s: string) => [...s.matchAll(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]
 const TARGET_NAMES = /\b(ts|go|rust|typescript|golang|TS|Go|Rust|TypeScript|Golang)\b/;
 const HOST_SWITCH = /\b(host|Host|HOSTS)\b/;
 const PUNCT = /[^\w\s]/;
-// Line separators, and the parsed language's own `(` token text (grammar data), are not target syntax.
-const NOT_SYNTAX = new Set(["'\\n'", "'('"]);
+// Line separators, and the parsed language's own `(` and `)` token texts (grammar data), are not target syntax.
+const NOT_SYNTAX = new Set(["'\\n'", "'('", "')'"]);
 // Doc and comment prose (the lowering decides how comments are written) is not syntax.
 const isProse = (body: string) => (body.match(/[A-Za-z]{2,}/g) ?? []).length >= 4;
 
@@ -229,6 +229,7 @@ const sexpr: Lowering = {
       truncate: (_cx, l, r) => [form('truncate!', l, r.c)],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [form('splice!', l, a.c, b.c, from.c, n.c)],
       shiftAt: (_cx, l, _ty, i, d) => [form('shift-nth!', l, i.c, d.c)],
+      carryAt: (_cx, l, i, d, f) => [form('carry-nth!', l, i.c, d.c, f.c)],
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
       destructure: (_cx, s) => [form(s.declare ? 'define-values' : 'set-values!', form(...s.ids), s.call)],
@@ -287,7 +288,7 @@ const HEAD: Partial<Record<Stmt['k'], string[]>> = {
   let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], truncate: ['truncate!'], setEng: ['set!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
   lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
-  spliceIn: ['splice!'], shiftAt: ['shift-nth!'],
+  spliceIn: ['splice!'], shiftAt: ['shift-nth!'], carryAt: ['carry-nth!'],
 };
 function census(fns: Fn[]): Map<string, number> {
   const sigs = new Map(fns.map((f) => [f.name, f]));

@@ -158,6 +158,8 @@ export type Stmt =
   // same type; the elements after b move); element i moved by delta units (its off and end; its other fields kept).
   | { k: 'spliceIn'; list: string; a: Expr; b: Expr; from: Expr; n: Expr }
   | { k: 'shiftAt'; list: string; i: Expr; delta: Expr }
+  // Meta i of a local list changed in place: its pd moved by dpd, its flags lc (flip's bit 0) and lb (bit 1) turned over.
+  | { k: 'carryAt'; list: string; i: Expr; dpd: Expr; flip: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
   | { k: 'setField'; name: string; f: string; e: Expr }
   // A field of the engine (`EngineField`) written, in a method.
@@ -516,6 +518,7 @@ export interface RelexLowering {
     // list = list with [a, b) replaced by from[0, n) (in place where the target can); list[i] moved by delta.
     spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
     shiftAt(cx: Cx, list: string, ty: ListTy, i: R, delta: R): Lines;
+    carryAt(cx: Cx, list: string, i: R, dpd: R, flip: R): Lines;
     for(cx: Cx, v: string, from: R, to: R, body: Lines): Lines;
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
@@ -855,7 +858,7 @@ class Printer implements Cx {
         case 'set': mutable.add(s.name); reassigned.add(s.name); break;
         case 'setCall': for (const n of s.names) { mutable.add(n); reassigned.add(n); } break;
         case 'setAt': case 'push': case 'truncate': if (!s.eng) mutable.add(s.list); break;
-        case 'extend': case 'shiftAt': mutable.add(s.list); break;
+        case 'extend': case 'shiftAt': case 'carryAt': mutable.add(s.list); break;
         case 'spliceIn': mutable.add(s.list); reassigned.add(s.list); break;
         case 'setField': mutable.add(s.name); break;
         case 'run': {
@@ -955,6 +958,11 @@ class Printer implements Cx {
         const from = this.expr(s.from);
         if (from.ty !== v.ty) throw new Error(`algo-ir: spliceIn ${s.list} from ${from.ty}`);
         return this.rx().stmt.spliceIn(this, this.id(s.list), v.ty, this.expr(s.a), this.expr(s.b), from, this.expr(s.n));
+      }
+      case 'carryAt': {
+        const v = this.env.get(s.list);
+        if (!v || !v.owned || v.ty !== 'metas') throw new Error(`algo-ir: carryAt of ${s.list}: an owned list of metas`);
+        return this.rx().stmt.carryAt(this, this.id(s.list), this.expr(s.i), this.expr(s.dpd), this.expr(s.flip));
       }
       case 'setField': {
         const ty = this.fieldOf(s.name, s.f);
