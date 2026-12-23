@@ -138,6 +138,11 @@ jobs:
 
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
+      # A remembered failure used only where its levels are left, near a lowered nesting limit (the TypeScript
+      # parser's run is in the check of every change). The seeds of the day.
+      - name: Nesting memo, Go and Rust
+        run: node --stack-size=20000 test/nesting-memo.ts --texts=3000 --seeds=$(date -u +%Y%m%d),$(date -u +%j) --targets=go,rust
+
       - name: Fuzz Go and Rust
         env:
           IN_SEED: ${{ inputs.seed }}

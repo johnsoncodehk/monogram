@@ -591,6 +591,9 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
     [nest('(', '1', '', 300), [146, 147, DEEP], [[0, 300, DEEP]]],
     // the limit is passed at the end of the text: no token is there (Go and Rust panicked reading it)
     [nest('(', '', '', 146), [146, 146, DEEP], [[0, 146, DEEP]]],
+    // a failure the parse remembers (candmemo.algo.ts) used with fewer levels left than its run reached: the text was
+    // refused at its first `{`, with a `}` missing 103 times, and not at the limit
+    [nest('{ ', `(b = (g(\`\${${nest('[', 'y q', ']', 38)}}\`))) => 1`, ' }', 103), [255, 256, DEEP], [[0, 304, DEEP], [307, 512, "unexpected '}'"]]],
   ],
   html: [
     [nest('<b>', 'x', '</b>', 145), null, []],

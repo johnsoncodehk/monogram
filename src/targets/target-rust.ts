@@ -2552,7 +2552,9 @@ function candMemoRuntimeRs(ir: ParserIR, recovery: boolean): string {
         self.cfm.cfr[at] = v as i32;
     }
     fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
-    fn cfm_bud(&self) -> isize { self.bud }${ir.container ? '\n    fn cfm_mk(&self) -> isize { self.mk as isize }' : ''}
+    fn cfm_bud(&self) -> isize { self.bud }
+    fn cfm_left(&self) -> isize { self.bud + self.room }
+    fn cfm_take(&mut self, b: isize) { if b > self.bud { self.room -= b - self.bud; self.bud = b; } }${ir.container ? '\n    fn cfm_mk(&self) -> isize { self.mk as isize }' : ''}
 ${emitCandMemoFamily(rustLowering, ir, [], recovery).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 // The trail's externs (trail.algo.ts; its state: rsSlashParam) and the end of a parse.

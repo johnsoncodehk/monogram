@@ -91,6 +91,7 @@ const GATES: Gate[] = [
   // every file of the tsc conformance corpus and test262 (the pinned corpora at /tmp): about a minute
   ...sharded('wide', String(PORTABLE_SHARDS.wide.length + 1)).map((g): Gate => ({ ...g, targets: undefined })),
   { group: 'emit-parity', name: 'portable-work', args: ['test/portable-work.ts'] },
+  { group: 'emit-parity', name: 'nesting-memo', args: ['test/nesting-memo.ts'] },
   { group: 'emit-parity', name: 'predictive-first', args: ['test/predictive-first.ts'] },
   { group: 'emit-parity', name: 'guard-lead', args: ['test/guard-lead.ts'] },
   { group: 'emit-parity', name: 'guard-refutation', args: ['test/guard-refutation.ts'] },

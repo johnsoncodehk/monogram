@@ -598,7 +598,7 @@ const TOTAL_LEXES = 4;   // per level of nesting
 // 63x and 2,084x a parse of the same constructs under the limit in the TS parser's token reads (deepslow NOTES.md).
 // The TS parser's token reads (peek calls, as above) per token of parseTotal on text past the limit are at most
 // PAST_READS x those of the same construct under the limit, repeated to a similar size.
-const PAST_READS = 10;
+const PAST_READS = 10, ARROW_READS = 6;
 {
   const file = join(dir, 'javascript-past-reads.ts');
   const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
@@ -619,6 +619,12 @@ const PAST_READS = 10;
     worst = Math.max(worst, past / under);
     check(`javascript ts: ${n} — total parsing past the nesting limit reads each token a bounded number of times`, past / under <= PAST_READS, `${under.toFixed(2)} reads per token at 100 levels (x8), ${past.toFixed(2)} at 800 levels (×${(past / under).toFixed(2)})`);
   }
+  // A `(` left open in the inmost of arrow blocks one in the other: an attempt that failed around a block is remembered
+  // with the levels it needs, more than the budget its own second try has, and was run again at every level
+  // (candmemo.algo.ts cfmLeft): x20.96 the reads per token from 8 blocks to 16, and x4.00 since.
+  const arrows = (d: number): string => (d === 0 ? 'h( (q1);' : `f({ a: 1, b: { c: () => { ${arrows(d - 1)} const z = { p: 1, q: 2 }; } } });`);
+  const [a8] = perToken(arrows(DEEP)), [a16] = perToken(arrows(2 * DEEP));
+  check(`javascript ts: a \`(\` left open in arrow blocks — total parsing remembers what failed around a block`, a16 / a8 <= ARROW_READS, `${a8.toFixed(2)} reads per token in ${DEEP} blocks, ${a16.toFixed(2)} in ${2 * DEEP} (×${(a16 / a8).toFixed(2)})`);
   summary.push(`javascript ts total parsing past the nesting limit: ${Object.keys(PAST).length} shapes, largest ×${worst.toFixed(2)} the reads per token under the limit`);
 }
 // ── Total parsing of a text with one error (recovery-family.ts riIter) ──

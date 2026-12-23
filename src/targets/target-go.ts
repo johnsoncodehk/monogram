@@ -3336,7 +3336,9 @@ func (p *cursor) cfmRPut(r, f, v int) {
 \tp.cfr[at] = int32(v)
 }
 func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
-func (p *cursor) cfmBud() int { return p.bud }${ir.container ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
+func (p *cursor) cfmBud() int { return p.bud }
+func (p *cursor) cfmLeft() int { return p.bud + p.room }
+func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }${ir.container ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
 // cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
 // attempt pays no call: a named result with one tuple assignment, and one condition with max (cost 77 and 74
 // of the 80 Go's inliner allows, go 1.27 -gcflags=-m=2). cfmFail, the failure's path, is out of

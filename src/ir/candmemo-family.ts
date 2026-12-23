@@ -12,7 +12,7 @@ export const cfmCells = (ir: Pick<ParserIR, 'slash' | 'container'>): number => (
 // The storage accessors, the context word and the register: each target prints them (its arrays, its fields). The log's
 // are the trail's (trail-family.ts).
 type MemoIR = Pick<ParserIR, 'rules' | 'slash' | 'container' | 'failMemo'>;
-const cfmExterns = (ir: MemoIR): Fn[] => [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmCtx(), CM.cfmBud(), ...(ir.container ? [CM.cfmMk()] : []),
+const cfmExterns = (ir: MemoIR): Fn[] => [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmCtx(), CM.cfmBud(), CM.cfmLeft(), CM.cfmTake(), ...(ir.container ? [CM.cfmMk()] : []),
   ...(ir.slash ? [CM.lgLen(), CM.lgAt(), CM.lgSet(), CM.lgPush(), CM.relexOff()] : [])];
 /** Whether the engine holds the memo: the grammar has a site, or a re-bind (which closes the memo under a cap). */
 export const hasFailMemo = (ir: MemoIR): boolean => ir.failMemo.n > 0 || hasRebind(ir);

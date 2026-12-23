@@ -32,13 +32,19 @@
    The nesting limit: an attempt's run also depends on the levels it may still enter (the budget,
    parser-ir.ts DepthPlan): where they run out it fails (past the limit, every entry after it fails)
    or, in a document's reuse site, takes budget from the room (the row's reach, target-ts.ts _site).
-   So a failure is kept only within the limit (budget >= 0 at its end) with the budget b it ended
-   with, and is a fact only where the budget is at least b: the run never went deeper than b below its
-   start (each level entered with budget left, a slow path ending with budget >= 0), so from a
-   budget >= b it enters no slow path, overflows nowhere and moves no room: the same failure, the same
-   budget and room after it. (Levels left alone, budget plus room, would decide the outcome but not
-   the room taken, i.e. the reach a reuse row records.) In a plain parse the room is 0 and the budget
-   is the levels left: a later try at the same depth or shallower hits.
+   So a failure is kept only within the limit (budget >= 0 at its end; past it the budget stays below 0
+   to the parse's end, so a failure for lack of levels is never kept), with the budget b it ended with. The
+   levels the run reached below its start are at most b: each level is entered with budget left, and a slow
+   path, a reuse site and an adopted row leave a budget that covers the levels they reached. So it is a fact
+   wherever b levels are left, the room's with the budget's (cfmLeft): the run passes the limit nowhere
+   there and fails the same. With fewer it is not used: the run may pass the limit, which is another
+   outcome. Where the budget alone is less than b, the difference is taken from the room (cfmTake), as an
+   adopted row takes its reach (target-ts.ts _adopt): the reach a row around it records stays a bound.
+   (Tested against the budget alone, a failure around a reuse site was kept and never used: the site leaves
+   more budget than the attempt began with, so its own second try had less than b. 16 arrow blocks one in
+   the other, a `(` typed in the inmost, a total parse: 44,435 leaves offered, 5,102 with the room.)
+   In a plain parse the room is 0 and the budget is the levels left: a later try at the same depth or
+   shallower hits.
 
    The extent: maxLook is zeroed at the attempt's start and the value it had folded back at its end
    (as the recognize memo does), so at a failure max(maxLook, peekEnd) is the attempt's own furthest
@@ -95,6 +101,11 @@ export declare function cfmMk(): int;
    call may still enter before the slow path; below 0 past the limit (sticky). */
 // @method @reads
 export declare function cfmBud(): int;
+/* The levels left, the room past the budget with them; and the budget made b at least, from the room. */
+// @method @reads
+export declare function cfmLeft(): int;
+// @method
+export declare function cfmTake(b: int): void;
 /* The demand log (trail.algo.ts). */
 // @method @reads
 export declare function lgLen(): int;
@@ -175,7 +186,7 @@ export function cfmHit(k: int): bool {
   let c: int = cfmCtx();
   let r: int = cfmBGet(s);
   while (r >= 0) {
-    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 2) === c && cfmRGet(r, 6) <= cfmBud()) {
+    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 2) === c && cfmRGet(r, 6) <= cfmLeft()) {
       /* (made in the state in force: the element-name register, the log) */
       let same: bool = true;
       if ($.mk) same = cfmRGet(r, 9) === cfmMk();
@@ -194,6 +205,7 @@ export function cfmHit(k: int): bool {
         }
       }
       if (same) {
+        cfmTake(cfmRGet(r, 6));
         let e: int = cfmRGet(r, 3);
         if (e > maxLook) maxLook = e;
         peekEnd = cfmRGet(r, 4);
