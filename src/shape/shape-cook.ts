@@ -1,8 +1,9 @@
 // The cooking functions: the reference definitions of COOK_FNS (src/shape/shape2-schema.ts), each a pure
 // function of one leaf's source text. The evaluator (src/shape/shape2-eval.ts) calls them, and the
 // TypeScript printer of a shape-building parser embeds cookTable's source as its cooking
-// functions, so the two cannot differ. Self-contained: it reads nothing outside itself but the
+// functions, so the two cannot differ. cookTable is self-contained: it reads nothing outside itself but the
 // types CookFn and Scalar.
+import { UNI_ID_CONTINUE, UNI_ID_START } from '../grammar/uni-ident.ts';
 import type { CheckCookFn, CookFn, Scalar } from './shape2-schema.ts';
 
 export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined> {
@@ -141,10 +142,41 @@ export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined>
   };
   return COOK;
 }
+/** The CharacterValue of one character of a pattern (22.2.1.6): itself, or what its escape stands for. */
+const CONTROL: Record<string, number> = { b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+function regexpCharacter(raw: string): number {
+  if (raw[0] !== '\\' || raw.length === 1) return raw.codePointAt(0)!;
+  const c = raw[1]!;
+  if (c >= '0' && c <= '7') return parseInt(raw.slice(1), 8);
+  if (raw.length === 2) return CONTROL[c] ?? raw.charCodeAt(1);
+  if (c === 'c') return raw.charCodeAt(2) % 32;
+  if (c === 'x') return parseInt(raw.slice(2), 16);
+  if (raw[2] === '{') return parseInt(raw.slice(3), 16);   // \u{…}
+  const unit = parseInt(raw.slice(2, 6), 16);
+  return raw.length > 6 ? (unit - 0xd800) * 0x400 + parseInt(raw.slice(8), 16) - 0xdc00 + 0x10000 : unit;   // \uD83D\uDE00
+}
+const IDENTIFIER = new RegExp(`^${UNI_ID_START}${UNI_ID_CONTINUE}*$`, 'u');
+/** A group's name with its escapes decoded (22.2.1.8), or '' for one that is no IdentifierName. */
+function regexpName(raw: string): string {
+  let name = '';
+  for (let i = 0; i < raw.length;) {
+    if (raw[i] !== '\\') { name += raw[i++]; continue; }
+    const brace = raw[i + 2] === '{', end = brace ? raw.indexOf('}', i) : i + 6, value = parseInt(raw.slice(i + (brace ? 3 : 2), end), 16);
+    if (value > 0x10ffff) return '';
+    name += String.fromCodePoint(value);
+    i = brace ? end + 1 : end;
+  }
+  return IDENTIFIER.test(name) ? name : '';
+}
 /** The checks' leaf functions (CHECK_COOK_FNS), apart from cookTable, whose source a parser embeds. */
 const cooks = cookTable();
 const checkCooks: Record<CheckCookFn, (raw: string) => Scalar> = {
   legacyEscape: (raw) => /^(?:[^\\]|\\(?:[^0-9]|0(?![0-9])))*\\(?:[1-9]|0[0-9])/s.test(raw),
+  regexpGoal: (raw) => { const flags = String(cooks.regexFlags(raw)); return flags.includes('v') ? 'unicodeSets' : flags.includes('u') ? 'unicode' : 'legacy'; },
+  decimalValue: Number,
+  hexValue: (raw) => parseInt(raw, 16),
+  regexpCharacter,
+  regexpName,
   loneSurrogate: (raw) => /\p{Surrogate}/u.test(String(cooks.stringValue(raw))),
 };
 export const COOK = { ...cooks, ...checkCooks };

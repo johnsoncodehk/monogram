@@ -15,6 +15,20 @@ faster, because each block looks at every `var` below it: 1.0 s for 5,000 nested
 a `var` each, 2.6 s for 10,000. (One run on a CI machine with a larger stack; with the default one the
 parser itself ends first.)
 
+A regular expression is one token to `javascript.ts`. What is inside is a text of its own grammar,
+[`regexp.ts`](../regexp.ts) (ECMA-262's Patterns with Annex B, and the flags), with its own early errors,
+[`regexp.checks.ts`](../regexp.checks.ts); a check of `javascript.checks.ts` reads the token with both, in the goal its
+flags name. Four limits:
+
+- The value of `\p{Script=…}` is not checked: Unicode adds scripts every year, and a list here would refuse new ones.
+  Every other property name and value is one ECMA-262 lists itself.
+- Groups nested in groups more than about 100 deep end the checks with a stack overflow (a RangeError) under Node's default
+  stack: 100 pass, 200 do not. (JavaScript's own parentheses: 500 pass, 800 do not.)
+- A pattern the program puts together (`new RegExp(text)`) is a string to the checks.
+- In that grammar whitespace is text, so it declares `whitespace: 'token'`. The interpreter reads that; the TypeScript,
+  Go and Rust targets and the tree-sitter generator skip whitespace between tokens and refuse such a grammar by name. This
+  ends when the checks are emitted: they need the second parser in each target.
+
 ## The line between syntax and static semantics
 
 The conformance runs measure Monogram against `tsc`, but `tsc` is the **oracle, not the

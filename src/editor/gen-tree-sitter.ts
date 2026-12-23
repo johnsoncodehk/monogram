@@ -3272,6 +3272,7 @@ bool tree_sitter_${grammarName}_external_scanner_scan(void *payload, TSLexer *le
 }
 
 export function generateTreeSitter(input: Grammar, langName?: string): TreeSitterOutput {
+  if (input.whitespace) throw new Error("tree-sitter: `whitespace: 'token'` is out of scope (the grammar's `extras` skip whitespace between tokens)");
   // tree-sitter has no contexts: it reads the context-free view (every `ctx` group its body, no
   // guard word that only a context refuses): it over-accepts where the parsers' contexts refuse.
   const grammar = contextFreeView(input);

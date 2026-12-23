@@ -21,7 +21,7 @@ that a "use strict" directive, a class or module code sets). A `module` test is 
 other test with `script`, once; a test that test262 runs both sloppy and strict is checked in both modes and
 agrees only if both verdicts are right. `"use strict";` is prepended for `onlyStrict`.
 
-**24494 of 24677 agree (99.3%)**, the parser and the checks together.
+**24664 of 24677 agree (99.9%)**, the parser and the checks together.
 
 The parser alone: 22391 of 24677 (90.7%). This is the figure for the emitted parsers (TypeScript, Go,
 Rust): they do not run the checks yet. It is the interpreter's verdict, which the gates `portable-targets/*` hold them to.
@@ -48,7 +48,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `import` | 129 | 119 | 10 | 0 | 0 | 0 |
 | `keywords` | 25 | 0 | 25 | 0 | 0 | 0 |
 | `line-terminators` | 41 | 24 | 17 | 0 | 0 | 0 |
-| `literals` | 536 | 215 | 151 | 170 | 0 | 0 |
+| `literals` | 536 | 215 | 321 | 0 | 0 | 0 |
 | `module-code` | 599 | 433 | 166 | 0 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
 | `reserved-words` | 27 | 14 | 13 | 0 | 0 | 0 |
@@ -65,7 +65,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 6 | 0 | 0 | 0 |
-| **total** | **24677** | **20192** | **4302** | **175** | **8** | **0** |
+| **total** | **24677** | **20192** | **4472** | **5** | **8** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -96,15 +96,13 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | 3 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-in/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-of/dstr/obj-rest-before-comma-invalid.js` |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | 2 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/statements/async-function/let-newline-await-in-async-function.js`<br>`language/statements/let/syntax/let-newline-yield-in-generator-function.js` |
 
 | verdict | files |
 |---|---:|
-| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 175 |
+| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 5 |
 
-- `accept/regexp-pattern` — Early error: the body must parse with the Pattern grammar (named groups, quantifiers, class escapes, `u` / `v` rules) and the flags must be known and unique. The token reads any body and flag run.
 - `accept/assignment-target` — Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md). What is left is a comma after an object's rest (`({ ...a, } = b)`): the tree does not hold that comma, so no check can see it.
 - `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.
 
@@ -137,11 +135,10 @@ means the pass must collect the names each scope (or class) declares.
 
 | class | files | needs | what the checker reads |
 |---|---:|---|---|
-| `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 
-Tree alone: 175 files; scope analysis: 0 files.
+Tree alone: 5 files; scope analysis: 0 files.
 
 ## Calibration: production parsers on the same files
 
@@ -154,9 +151,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 24494 | 99.3% | 20192 (100.0%) | 4302 (96.1%) |
+| `javascript.ts` (interpreter) | 24664 | 99.9% | 20192 (100.0%) | 4472 (99.9%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 175 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 172, tsc's parser + binder 172.
+Of the 5 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 3, tsc's parser + binder 3.

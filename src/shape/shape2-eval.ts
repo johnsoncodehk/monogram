@@ -16,7 +16,7 @@ import { isKeywordLiteral, ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.t
 import { nameRule, OP_FORM_CHILDREN, type RuleNames } from '../grammar/grammar-names.ts';
 import { COOK } from './shape-cook.ts';
 import * as Bag from './names.ts';
-import { CHECK_COOK_FNS, COOK_FNS, NAMES_OPS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
+import { CHECK_COOK_FNS, COOK_FNS, CHECK_OPS, OPERATORS, kindFields, nodeKeysOf, type Check, type EmbeddedCheck, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
 
 // ── Values ──
 
@@ -637,6 +637,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         const at = `${w}[${i}]`;
         if (ch === null || typeof ch !== 'object') { err(at, 'a check is { id, when, at?, message }'); return; }
         if (typeof ch.id !== 'string' || !ch.id) err(at, 'id is a non-empty string');
+        if ('leaf' in ch) { embedded(ch, a, at); return; }
         if (typeof ch.message !== 'string' || !ch.message) err(at, 'message is a non-empty string');
         if ('at' in ch && ch.at !== undefined) {
           const r = typeof ch.at === 'string' ? findSlotAnywhere(a, ch.at) : undefined;
@@ -694,6 +695,19 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
     if (!scalarOk(ty, d.type)) err(`${w} next`, `a ${d.type} attribute's next state has type ${ty}`);
   }
 
+  /** A check of a leaf in another grammar's text (schema `EmbeddedCheck`). */
+  function embedded(ch: EmbeddedCheck, a: ArmInfo, at: string): void {
+    const r = findSlotAnywhere(a, ch.leaf);
+    if (!r) err(at, `leaf: ${a.where} has no child ${ch.leaf} (its children: ${nearest(slotOrder(a).keys(), ch.leaf)})`);
+    else if (r.kind !== 'leaf' || cardOf(r.quants) === 'many') err(at, `leaf: ${ch.leaf} is ${r.kind === 'leaf' ? 'a list' : `a ${r.kind}`}; one token is a text of another grammar`);
+    const own = ch.as?.shape?.source;
+    if (!own || !('checks' in ch.as.spec)) { err(at, 'as: the checks of the text\'s own grammar (defineChecks)'); return; }
+    if (!own.goals) err(at, `as: the grammar ${own.name} declares no goals; a check names the one its text is parsed in`);
+    if ((ch.as.spec.inherited?.goal as { type?: string } | undefined)?.type !== 'string') err(at, `as: the checks of ${own.name} have no inherited string attribute \`goal\` to take the goal`);
+    const ty = term(ch.goal, { info: a, base: [], vars: new Set() }, `${at} goal`, 'checkeq', a);
+    if (ty !== 'string' && ty !== 'any') err(`${at} goal`, `must be a string, is a ${ty}`);
+  }
+
   /** The scopes of an arm (itself, a branch, a branch of a branch) that hold a child `name`. */
   function scopesHolding(info: ScopeInfo, name: string, outer?: SScope): SScope[] {
     const s: SScope = { info, base: [], outer, vars: new Set() };
@@ -725,7 +739,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
     const e = raw as Term;
     if (!known.has(e.t)) { err(w, `\`${String((e as { t: unknown }).t)}\` is not an operator of the calculus (${[...known].join(', ')})`); return 'any'; }
     if (ctx === 'nodeseq' && NODES_EQ_EXCLUDED.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a nodes attribute's equation (a list of nodes built from the children left of the child it feeds)`); return 'any'; }
-    if (NAMES_OPS.has(e.t) && !forChecks) { err(w, `\`${e.t}\` is an operator of a checks spec (src/shape/checks.ts)`); return 'any'; }
+    if (CHECK_OPS.has(e.t) && !forChecks) { err(w, `\`${e.t}\` is an operator of a checks spec (src/shape/checks.ts)`); return 'any'; }
     if (ctx === 'checkeq' && !OPERATORS[e.t].synAttr && !CHECK_EQ_EXTRA.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a check or a checks spec's inherited equation (a scalar over the arm: ${[...Object.keys(OPERATORS).filter((k) => OPERATORS[k as TermTag].synAttr), ...CHECK_EQ_EXTRA].join(', ')})`); return 'any'; }
     if (ctx === 'syn' && !OPERATORS[e.t].synAttr && !(forChecks && SYN_FOLD.has(e.t))) { err(w, `\`${e.t}\` cannot appear in a synthesized attribute's equation (scalars over the subtree only)`); return 'any'; }
     if (ctx === 'thread' && !OPERATORS[e.t].synAttr && e.t !== 'var') { err(w, `\`${e.t}\` cannot appear in a thread's next state (a scalar over the state and the element's own children only)`); return 'any'; }
@@ -805,19 +819,21 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         const fns: readonly string[] = forChecks ? [...COOK_FNS, ...CHECK_COOK_FNS] : COOK_FNS;
         if (!fns.includes(e.fn)) err(w, `cook: ${JSON.stringify(e.fn)} is not a cooking function of the calculus (${fns.join(', ')})`);
         const r = slotOf(e.name, 'cook');
-        if (r && r.slot.kind !== 'leaf') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a ${r.slot.kind}; cooking reads one leaf`);
+        if (r && r.slot.kind !== 'leaf' && !(forChecks && r.slot.kind === 'node')) err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a ${r.slot.kind}; cooking reads one ${forChecks ? 'child\'s text' : 'leaf'}`);
         if (r && r.card === 'many') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a list; cooking reads one leaf`);
-        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' || e.fn === 'legacyEscape' || e.fn === 'loneSurrogate' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
+        return e.fn === 'numberValue' || e.fn === 'decimalValue' || e.fn === 'hexValue' || e.fn === 'regexpCharacter' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' || e.fn === 'legacyEscape' || e.fn === 'loneSurrogate' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
       }
       case 'name': {
         const r = slotOf(e.name, 'name');
-        if (!(COOK_FNS as readonly string[]).includes(e.fn)) err(w, `name: ${JSON.stringify(e.fn)} is not a cooking function of the calculus`);
-        if (r && (r.slot.kind !== 'leaf' || r.card === 'many')) err(w, `name(${e.name}): ${e.name} is a ${r.card === 'many' ? 'list' : r.slot.kind}; a name is one leaf`);
+        if (![...COOK_FNS, ...CHECK_COOK_FNS].includes(e.fn)) err(w, `name: ${JSON.stringify(e.fn)} is not a cooking function of the calculus`);
+        if (r && (r.slot.kind === 'branch' || r.card === 'many')) err(w, `name(${e.name}): ${e.name} is a ${r.card === 'many' ? 'list' : r.slot.kind}; a name is one leaf or one rule node`);
         return 'names';
       }
       case 'union': (e.args ?? []).forEach((x, i) => need(x, `union[${i}]`, 'names')); return 'names';
       case 'repeated': need(e.of, 'of', 'names'); return 'names';
       case 'within': case 'without': need(e.of, 'of', 'names'); need(e.in, 'in', 'names'); return 'names';
+      case 'count': need(e.of, 'of', 'names'); return 'number';
+      case 'less': need(e.a, 'a', 'number'); need(e.b, 'b', 'number'); return 'bool';
       case 'present': {
         // `present(v)` of a variable bound to a nodes attribute: whether the list is non-empty.
         if (typeof e.name === 'string' && hasVar(s, e.name)) {
@@ -967,8 +983,8 @@ type Ctx = 'value' | 'syn' | 'thread' | 'inheq' | 'nodeseq' | 'checkeq';
 /** In a checks spec, beyond the synthesized-attribute operators: a check or an inherited equation
  * reads the node's own inherited attributes and folds over a repetition; a synthesized equation
  * folds (SYN_FOLD). */
-const CHECK_EQ_EXTRA = new Set<TermTag>(['inh', 'fold', 'var', ...NAMES_OPS]);
-const SYN_FOLD = new Set<TermTag>(['fold', 'var', ...NAMES_OPS]);
+const CHECK_EQ_EXTRA = new Set<TermTag>(['inh', 'fold', 'var', ...CHECK_OPS]);
+const SYN_FOLD = new Set<TermTag>(['fold', 'var', ...CHECK_OPS]);
 const INH_EQ_OPS = new Set<TermTag>(['const', 'inh', 'text', 'cook', 'present', 'armOf', 'branch', 'match', 'if', 'and', 'or', 'not', 'orElse']);
 /** Whether every slot of a branch slot's scopes, recursively, is a leaf. */
 function leavesOnly(slot: Slot): boolean {
@@ -1124,6 +1140,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     if (eq !== undefined) val = ev(eq, s) as Scalar;
     else if (d.default !== undefined) val = d.default;
     else throw new Error(`shape2: synthesized ${attr} has no equation for ${n.rule}.${s.m.info.arm} and no default`);
+    if (val === undefined && (d.type as string) === 'names') val = Bag.NO_NAMES as null;   // `syn` of an absent child: the empty bag
     memo.set(attr, val);
     return val;
   }
@@ -1325,6 +1342,8 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
         const of = names(t.of, s);
         return bag(of === Bag.NO_NAMES ? of : Bag[t.t](of, names(t.in, s)));   // mostly there is none: `in` is not read
       }
+      case 'count': return Bag.size(names(t.of, s));
+      case 'less': { const a = ev(t.a, s), b = ev(t.b, s); return typeof a === 'number' && typeof b === 'number' && a < b; }
       case 'present': {
         const b = lookupVar(s, t.name);
         if (b) return (b.value as ShapeValue[]).length > 0;   // a nodes variable: non-empty

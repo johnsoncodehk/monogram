@@ -27,6 +27,9 @@ export interface CstLeaf {
 
 export type CstChild = CstNode | CstLeaf;
 
+/** The error a parse throws for a text it does not derive. `at`: how far the parse read before it could not go on. */
+export type ParseError = Error & { at?: number };
+
 // ── Precedence info ──
 
 // ── Parser ──
@@ -1661,10 +1664,11 @@ export function createParser(grammar: Grammar) {
     const result = parseRule(entry);
     if (total) tokenize(source, new Map(log));   // the forms the parse demanded must lex (throws the lexer's error)
     const tok = tokens[pos];
-    const error = !result ? new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`)
+    const error: ParseError | null = !result ? new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`)
       : tok ? new Error(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`) : null;
     // A piece a cooked reference refused, where no match reached past it: the parse's error (its cause: the place it stopped at).
     if (error && tplFailTok >= 0 && tplFailTok >= maxPos) throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`, { cause: error });
+    if (error) error.at = tokens[Math.max(pos, maxPos)]?.offset ?? source.length;
     if (!result || error) throw error;
     return result;
 

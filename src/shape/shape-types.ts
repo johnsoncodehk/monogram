@@ -143,7 +143,7 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
   };
   function ty(t: Term, s: SScope, w: string, hint: string): VType {
     switch (t.t) {
-      case 'name': case 'union': case 'repeated': case 'within': case 'without': throw new Error(`\`${t.t}\` is an operator of a checks spec`);   // the loader refuses it in a shape
+      case 'name': case 'union': case 'repeated': case 'within': case 'without': case 'count': case 'less': throw new Error(`\`${t.t}\` is an operator of a checks spec`);   // the loader refuses it in a shape
       case 'const': return t.value === null ? of({ nul: true }) : typeof t.value === 'string' ? of({ strs: new Set([t.value]) }) : typeof t.value === 'number' ? of({ num: true }) : of({ bool: true });
       case 'absent': return of({ absent: true });
       case 'child': return childOf(t.name, s);

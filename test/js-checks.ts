@@ -13,6 +13,7 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import { checkTree } from '../src/checks.ts';
 import grammar from '../javascript.ts';
 import checks from '../javascript.checks.ts';
+import regexp from '../regexp.ts';
 
 const { parse } = createParser(grammar);
 const B = String.fromCharCode(92);   // a backslash, for the escaped spellings
@@ -145,11 +146,38 @@ const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   // module-goal
   ['function f() { var await; }', 'module-goal', 'module'], ['function f() { var await; }', ''], ['a.await; ({ await: 1 });', '', 'module'], ['with (a) b;', 'strict-mode', 'module'],
 ];
+// regexp-pattern: near-misses of regexp.ts and regexp.checks.ts that test262's `language` tests do not hold, a text and
+// whether it is no regular expression. (Checked against V8's RegExp when written; not on every run: it is Node's.)
+const patterns: [string, boolean][] = [
+  // the same text under other flags: a goal lost or mixed up
+  ['/\\u{61}/', false], ['/\\u{61}/u', false], ['/]/', false], ['/]/u', true], ['/x{/', false], ['/x{/u', true], ['/\\-/', false], ['/\\-/u', true], ['/[\\-]/u', false], ['/(?=a)*/', false], ['/(?=a)*/v', true], ['/[(]/u', false], ['/[(]/v', true], ['/\\p{Foo}/', false], ['/\\p{Foo}/u', true],
+  // whitespace is a character: skipped, `(? :` would open a group and `{1, 2}` be a quantifier
+  ['/(? :a)/', true], ['/{1, 2}/', false], ['/{1,2}/', true], ['/[ -!]/', false], ['/[!- ]/', true], ['/[ -\u00a0]/', false],
+  // a pair of surrogates is one character only with a flag: written or escaped
+  ['/[😀-😁]/', true], ['/[😀-😁]/u', false], ['/[😁-😀]/u', true], ['/[\\uD83D\\uDE00-\\uD83D\\uDE01]/u', false], ['/[\\uD83D\\uDE00-\\uD83D\\uDE01]/', true],
+  // the value of an escape at the end of a range: \n is 10, \cZ 26, \b 8, \101 65; `[\c-a]` is `\`, then c to a
+  ['/[\\n-\\cZ]/', false], ['/[\\cZ-\\n]/', true], ['/[\\b-\\t]/', false], ['/[\\t-\\b]/', true], ['/[A-\\101]/', false], ['/[B-\\101]/', true], ['/[\\c-a]/', true], ['/[\\c1-a]/', false], ['/[\\d-a]/', false], ['/[\\d-a]/u', true],
+  // group names: alternatives may share one, a group after them may not; `\k` is a letter until a group has a name
+  ['/(?<a>x)|(?<a>y)/', false], ['/(?:(?<a>x)|(?<a>y))z/', false], ['/(?:(?<a>x)|(?<a>y))(?<a>z)/', true], ['/(?<a>(?<a>x))/', true], ['/(?<a>x)(?<\\u0061>y)/', true], ['/(?=(?<a>x))\\k<a>/', false],
+  ['/\\k<a>/', false], ['/\\k<1>/', false], ['/\\k<a>/u', true], ['/[\\k]/', false], ['/(?<a>.)[\\k]/', true], ['/(?<$𝒜\\u{1d49c}>.)/', false],
+  // numbers: groups are counted wherever they stand, with u only; a leading zero is decimal
+  ['/\\2(a)/', false], ['/\\2(a)/u', true], ['/\\2(a(?<b>c))/u', false], ['/\\1(?:a)/u', true], ['/a{010,9}/', true], ['/a{08,9}/', false], ['/a{2}{3}/', true], ['/a??/', false], ['/a???/', true], ['/\\b*/', true],
+  // flags and modifiers
+  ['/a/dgimsuy', false], ['/a/uv', true], ['/(?i-:a)/', false], ['/(?-:a)/', true], ['/(?i-ms:a)/', false],
+  // v: strings in a negated class, an intersection holds one only if both sides may
+  ['/[^\\q{ab}]/v', true], ['/[^\\q{a|b}]/v', false], ['/[^\\q{a|}]/v', true], ['/[^\\q{ab}&&a]/v', false], ['/[^[\\q{ab}]--a]/v', true], ['/[^a--\\q{ab}]/v', false], ['/[a--b&&c]/v', true], ['/[a&&&b]/v', true], ['/[a&b]/v', false], ['/[a&&b]/u', false],
+  ['/\\p{RGI_Emoji}/v', false], ['/\\p{RGI_Emoji}/u', true], ['/\\P{RGI_Emoji}/v', true], ['/[^\\p{RGI_Emoji}]/v', true],
+  // properties: a script Unicode may add later is not ours to refuse
+  ['/\\p{Lu}\\p{gc=Lu}\\p{Any}\\p{sc=Greek}/u', false], ['/\\p{Script=NotYetAdded}/u', false], ['/\\p{gc=Foo}/u', true], ['/\\p{Lu=Lu}/u', true], ['/\\p{Script}/u', true],
+];
+cases.push(...patterns.map(([src, wrong]): [string, string] => [`x = ${src};`, wrong ? 'regexp-pattern' : '']));
 // The place a diagnostic names, and the earlier one that makes it an error.
 const places: [string, string][] = [
   ['a: { b; a: c; }', 'a@8 <- a@0'], ['a: { break b; }', 'b@11'], ['a: { break; }', 'break;@5'],
   ['let a; b; let a;', 'a@14 <- a@4'], ['let a, a, a;', 'a@7 <- a@4, a@10 <- a@4'], ['{ let f; function f() {} }', 'f@18 <- f@6'], ['{ function f() {} let f; }', 'f@22 <- f@11'], ['function g(a) { let a; }', 'a@20 <- a@11'],
   ['class A { #a; b; #a() {} }', '#a@17 <- #a@10'], ['class A { get #a() {} static set #a(b) {} }', '#a@33 <- #a@14'], ['class A { static set #a(b) {} get #a() {} }', '#a@34 <- #a@21'], ['class A { m() { this.#a; } }', '#a@21'],
+  // inside a regular expression: the offset is the file's
+  ['a = /(?<b>c)(?<b>d)/;', 'b@15 <- b@8'], ['a; `${/x(?<=y)*/}`;', '*@14'], ['a = /b/gig;', 'g@9 <- g@7'], ['a = /(?q:b)/;', 'q@7'], ['a = /[b-a]/ + /[c-b]/;', 'b-a@6, c-b@16'],
 ];
 let bad = 0;
 for (const [src, want] of places) {
@@ -161,6 +189,19 @@ for (const [src, want, context] of cases) {
   try { got = [...new Set(checkTree(checks, parse(src, { goal: context === 'strict' ? undefined : context, arms: true }), src, context === 'strict' ? { strict: true } : { goal: context ?? 'script' }).map((d) => d.id))].join(','); }
   catch (e) { got = `threw ${String((e as Error).message).slice(0, 200)}`; }
   if (got !== want) { bad++; console.log(`✗ ${JSON.stringify(src)}: want ${want || '(none)'}, got ${got || '(none)'}`); }
+}
+// A pattern is parsed in time linear in its length: twice the nesting is about twice the rule calls. Every bracket opens
+// arms that begin alike (`(`, `(?:`, `(?=`; the three forms of a `v` class), so one more arm read twice per level
+// would double the work at each.
+process.env.PROF = '1';
+const calls = (n: number, open: string, close: string, flags: string, goal: string): number => {
+  const p = createParser(regexp);
+  p.parse(`/${open.repeat(n)}a${close.repeat(n)}/${flags}`, { goal });
+  return [...p.profCounts.values()].reduce((a, b) => a + b, 0);
+};
+for (const [open, close, flags, goal] of [['(a|', ')*', '', 'legacy'], ['(?:b|(?=c', '))', '', 'legacy'], ['(?<=a|', ')', 'u', 'unicode'], ['[a', ']', 'v', 'unicodeSets'], ['[[a]&&', ']', 'v', 'unicodeSets'], ['[', '--b]', 'v', 'unicodeSets']] as const) {
+  const [a, b] = [calls(20, open, close, flags, goal), calls(40, open, close, flags, goal)];
+  if (b > 2.2 * a) { bad++; console.log(`✗ ${open}…${close} nested 20 and 40 deep: ${a} and ${b} rule calls, not linear`); }
 }
 if (bad) { console.log(`✗ js-checks: ${bad} of ${cases.length + places.length} texts wrong`); process.exit(1); }
 console.log(`✓ js-checks: ${cases.length + places.length} texts as expected`);

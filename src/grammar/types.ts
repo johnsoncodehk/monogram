@@ -1041,6 +1041,11 @@ export interface Grammar<R extends string = string> {
   embeds?: Embed[];
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML); absent → byte-identical token stream
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack): a NEWLINE token at every block-context line break
+  // 'token': whitespace is text of the language and its tokens read it (a regular expression, where `a b` is three
+  // characters). Absent: whitespace between tokens is skipped. The interpreter alone reads it: the portable parsers and
+  // the tree-sitter grammar, which skip whitespace, refuse such a grammar (docs/CORRECTNESS.md). It lowers to
+  // the lexers' main loop without its whitespace step: every unit goes to the tokens it can begin.
+  whitespace?: 'token';
   expressionRule?: string;  // name of the rule that produces an EXPRESSION: the rule a template reference's `${…}` holes parse with unless the reference names another (RuleExpr ref.hole), and the rule gen-textmate derives a `#expression` sub-grammar from (for expression-only embeds, e.g. Vue `{{ }}`)
   // Extra TextMate grammars that just RE-EXPOSE this one under another scopeName (thin
   // `{scopeName, patterns:[{include: <this.scopeName>}]}` wrappers). HTML declares

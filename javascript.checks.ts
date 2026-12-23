@@ -3,7 +3,7 @@
 // derive (docs/CORRECTNESS.md). Plain data over the grammar's names, checked against it by
 // `defineChecks` and evaluated over a parsed tree by `checkTree` (src/shape/checks.ts).
 //
-// Seventeen rules so far, each named by its test262 cause class (test/test262-classes.ts):
+// Eighteen rules so far, each named by its test262 cause class (test/test262-classes.ts):
 //   super-new-target           `super(…)` outside a derived class's constructor, `super.x` outside a
 //                              method, `new.target` outside a non-arrow function
 //   escaped-keyword            an identifier spelled with `\u` escapes whose value is a reserved word, or
@@ -34,6 +34,7 @@
 //   static-block-await         an `await` expression directly in a class static block
 //   private-names              `#x` used where no class around it declares it, or declared twice in one
 //                              class (a getter and a setter of one name, both static or both not, are one)
+//   regexp-pattern             a regular expression whose pattern or flags are none (regexp.ts, regexp.checks.ts)
 //   module-goal                in module code: `await` as a name, a string as the local name of an export, an
 //                              export or import name with half a surrogate pair; in a script: `using` at the top
 // Whether code is strict is an attribute of the tree (a "use strict" directive, a class). What the text
@@ -41,6 +42,7 @@
 // with the goal it was parsed with (`script` when none is given), `{ strict: true }` for a script or a
 // function body that is strict from outside.
 import grammar, { reservedWords } from './javascript.ts';
+import regexp from './regexp.checks.ts';
 import { defineChecks, name, own, repeated, union, unionOf, within, without, type Check, type OwnEq } from './src/checks.ts';
 import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, orElse, present, syn, text, v, type Term } from './src/shape.ts';
 
@@ -593,6 +595,9 @@ const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'paramet
   check('Decl', 'exportAll', 'module-goal', M, branch('form', { plain: F, aliased: in_('exported') }));
   check('ImportSpecifier', 'stringRenamed', 'module-goal', M, cook('loneSurrogate', 'imported'), 'imported');
 }
+
+// regexp-pattern (13.2.7.1): the whole token is a text of regexp.ts, read in the goal its flags name
+((checks.Expr ??= {}).regex ??= []).push({ id: 'regexp-pattern', leaf: 'regex', as: regexp, goal: cook('regexpGoal', 'regex') });
 
 // labels (14.13.1, 14.8.1, 14.9.1, and IsLabelledFunction of 14.6.1, 14.7.1.1, 14.11.1)
 {

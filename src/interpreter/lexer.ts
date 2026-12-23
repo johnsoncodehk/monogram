@@ -66,6 +66,8 @@ export interface LexSpec {
   elementInert?: InertPlan;
   indent?: IndentConfig | null;
   newline?: NewlineConfig | null;
+  // Whitespace is read by the tokens, not skipped (Grammar.whitespace).
+  whitespace?: 'token';
 }
 
 export function lexSpecOf(grammar: Grammar): LexSpec {
@@ -85,7 +87,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
     ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
     ...(root ? { elements: root } : {}),
     ...(root && inertPlanOf(grammar) ? { elementInert: inertPlanOf(grammar)! } : {}),
-    ...(region ? { elements: { ...region, ...(region.tagTokens ? { tagTokens: grammar.elements!.tagTokens } : {}) }, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
+    ...(region ? { elements: { ...region, ...(region.tagTokens ? { tagTokens: grammar.elements!.tagTokens } : {}) }, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline, ...(grammar.whitespace ? { whitespace: grammar.whitespace } : {}) };
 }
 // The derived directives, or a loud refusal of every arm the lexer could not find in text.
 function directivesSpec(grammar: Grammar, region: CodeElementRegion): { elementDirectives?: Directives } {
@@ -830,7 +832,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`      continue;`);
       emit(`    }`);
     }
-  } else {
+  } else if (spec.whitespace !== 'token') {
     emit(`    // whitespace: ASCII \\s run by char loop; a non-ASCII candidate falls back to the regex`);
     emit(`    if (cc === 32 || (cc >= 9 && cc <= 13)) {`);
     emit(`      let wc = cc;`);

@@ -83,6 +83,10 @@ exists for TypeScript's template-literal type, which tsc 5.9.3's parser reads th
 `cooked` reference is implemented in a Pratt rule's NUD arm; anywhere else `portableIR` refuses
 the grammar.
 
+Whitespace between tokens is skipped. In a language where it is text, as in a regular expression, the grammar
+declares `whitespace: 'token'` and its tokens read it ([`regexp.ts`](../regexp.ts)); the interpreter alone takes such a
+grammar so far.
+
 ## Element regions
 
 A token-stream grammar can contain markup elements whose children are text (JSX) or code. The

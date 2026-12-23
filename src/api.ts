@@ -861,6 +861,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   embeds?: EmbedDecl[];      // which language tokenizes a token's content (Grammar.embeds), the tokens as refs
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML)
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack)
+  whitespace?: 'token';   // whitespace is text the tokens read, not skipped between them (Grammar.whitespace)
   expression?: RuleRef;   // the rule that produces an EXPRESSION: parses the `${…}` holes of every bare template-token reference (see withHoles), and enables a derived `#expression` sub-grammar (expression-only embeds)
   aliasScopes?: { scope: string; file: string }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative)
   canonicalRepoNames?: Record<string, string | string[]>;  // official repo KEY NAME → structural key(s) for the SAME construct; gen-textmate RENAMES the structural key (or synthesises a union wrapper) to emit the official name natively (the 限制器; see Grammar.canonicalRepoNames)
@@ -882,6 +883,7 @@ export type { Grammar, Element, Sequence, Alternative, ValuePattern };
 export function defineGrammar<const R extends Record<string, RuleRef>>(config: GrammarConfig<R>): Grammar<keyof R & string> {
   // `indent` is the richer layer built on top of newline-significant line boundaries, so the two
   // modes are mutually exclusive — declaring both is a configuration error, not a merge.
+  if (config.whitespace && (config.indent || config.newline || config.elements)) throw new Error("whitespace: 'token' has no meaning beside `indent`, `newline` or `elements`, whose lexers read whitespace themselves.");
   if (config.indent && config.newline) {
     throw new Error('A grammar may declare `indent` OR `newline`, not both — `indent` already implies newline-significant line boundaries.');
   }
@@ -1041,7 +1043,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const inj of config.manifest?.injections ?? []) {
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
-  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.goals ? { goals: config.goals } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.goals ? { goals: config.goals } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, ...(config.whitespace ? { whitespace: config.whitespace } : {}), expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // A `templateStart` reads one token of a template, so it stands only where nothing is consumed:
   // inside a `not(…)`, or in a rule every reference to which is inside one or in another such rule.

@@ -13,10 +13,10 @@
 // `checkTree` is the REFERENCE evaluator: over the interpreter's CST, small and obviously correct,
 // not fast. It reads each node through the arm the parser took (`parse(text, { arms: true })`
 // records it on the node: decided once, by the parser); a tree without arms is refused.
-import type { CstNode } from '../interpreter/interpreter.ts';
+import { createParser, type CstNode, type ParseError } from '../interpreter/interpreter.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { evaluator, loadSpec, type Shape } from './shape2-eval.ts';
-import type { Check, ChecksSpec, Scalar } from './shape2-schema.ts';
+import type { Check, ChecksSpec, EmbeddedCheck, Scalar } from './shape2-schema.ts';
 
 /** A checks spec checked against its grammar. */
 export type Checks = { spec: ChecksSpec; shape: Shape };
@@ -64,6 +64,11 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
           }
           continue;
         }
+        if ('leaf' in ch) {
+          const at = ev.span(n, ch.leaf);
+          if (at) for (const d of embedded(ch, src.slice(at.start, at.end), ev.at(n, ch.goal) as string)) out.push({ ...d, id: ch.id, offset: d.offset + at.start, end: d.end + at.start, ...(d.related ? { related: { offset: d.related.offset + at.start, end: d.related.end + at.start } } : {}) });
+          continue;
+        }
         if (ev.at(n, ch.when) !== true) continue;
         const sp = ch.at === undefined ? { start: n.offset, end: n.end } : ev.span(n, ch.at);
         if (!sp) throw new Error(`checks: ${ch.id} holds on ${n.rule}.${n.arm} at ${n.offset}..${n.end}, but its child ${ch.at} is absent there`);
@@ -73,4 +78,22 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
     for (let i = n.children.length; i-- > 0;) { const k = n.children[i]!; if ('children' in k) open.push(k); }
   }
   return out;
+}
+
+/** The parser of an embedded check's grammar, made at the first text it reads. */
+const parsers = new WeakMap<Grammar, ReturnType<typeof createParser>['parse']>();
+/** What a leaf's text breaks of its own grammar (schema `EmbeddedCheck`), in the text's own offsets. */
+function embedded(ch: EmbeddedCheck, text: string, goal: string): Diagnostic[] {
+  const own = ch.as as Checks, grammar = own.shape.source;
+  let parse = parsers.get(grammar);
+  if (!parse) parsers.set(grammar, parse = createParser(grammar).parse);
+  let tree: CstNode;
+  try { tree = parse(text, { goal, arms: true }); }
+  catch (e) {
+    const at = (e as ParseError).at;
+    if (at === undefined) throw e;   // no verdict on the text
+    const met = String.fromCodePoint(text.codePointAt(at) ?? 0);
+    return [{ id: ch.id, message: at < text.length ? `\`${met}\` cannot stand here` : 'the text ends too early', offset: at, end: Math.min(text.length, at + met.length) }];
+  }
+  return checkTree(own, tree, text, { goal });
 }

@@ -1251,6 +1251,7 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
 export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }): ParserIR {
+  if (grammar.whitespace) throw new Error("portable: `whitespace: 'token'` is out of scope (the portable lexers skip whitespace between tokens)");
   const ir = buildIR(grammar, facts);
   const slash = slashFormsOf(grammar);
   if (slash !== null) slashCheck(ir, slash);

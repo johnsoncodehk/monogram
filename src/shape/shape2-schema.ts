@@ -35,6 +35,8 @@
 // P3 present / text / armOf, P5 conditional wrapping, P6 pass-through, P7 list fold / map) are
 // these operators or short compositions of them (the constructor helpers at the end).
 
+import type { Grammar } from '../grammar/types.ts';
+
 /** A scalar a term computes. */
 export type Scalar = string | number | boolean | null;
 export type ScalarType = 'string' | 'number' | 'bool';
@@ -71,7 +73,9 @@ export type Term =
    * to the end of `to`, as a span `{ from, to }` reads them (a name the grammar reads in several tokens: JSX's `data-id`). */
   | { t: 'text'; name?: string; to?: string }
   /** A closed leaf cooking function (COOK_FNS) applied to a named leaf's text (some are absent
-   * for some spellings: `tsNumericLiteralFlags` of a literal tsc flags nothing on). */
+   * for some spellings: `tsNumericLiteralFlags` of a literal tsc flags nothing on). In a checks spec it may be a
+   * rule node's text too, and so may a `name`'s: a grammar that reads a name character by character has no leaf
+   * for it (regexp.ts). It lowers to the same function over the node's span. */
   | { t: 'cook'; fn: CookFn | CheckCookFn; name: string }
   /** Whether an optional child is present / a repeated child has at least one element. */
   | { t: 'present'; name: string }
@@ -141,16 +145,21 @@ export type Term =
   /** Bind a name to a value for `body`; its span is the value's span (a node) or the arm's. */
   | { t: 'let'; name: string; value: Term; body: Term }
   | { t: 'var'; name: string }
-  /** NAMES, a checks spec only (NAMES_OPS): the names a scope declares or a construct uses, as a bag of
+  /** NAMES, a checks spec only (CHECK_OPS): the names a scope declares or a construct uses, as a bag of
    * occurrences (src/shape/names.ts: a name's VALUE and where it stands, repeats kept). `name`: the
    * occurrence a leaf is, cooked by `fn` (an absent leaf: none). `union` of no bag is the empty one, and
    * so is a names term with no value (`syn` of an absent child); `syn` of a list is the union over it. */
-  | { t: 'name'; name: string; fn: CookFn }
+  | { t: 'name'; name: string; fn: CookFn | CheckCookFn }
   | { t: 'union'; args: Term[] }
   /** The occurrences whose name occurs earlier in `of`. */
   | { t: 'repeated'; of: Term }
   /** The occurrences of `of` whose name is / is not a name of `in`. */
-  | { t: 'within' | 'without'; of: Term; in: Term };
+  | { t: 'within' | 'without'; of: Term; in: Term }
+  /** NUMBERS, a checks spec only (CHECK_OPS): how many occurrences a bag has; whether `a` is less than `b`
+   * (false where either is absent). They lower to the size every pair of a bag's arena keeps (names.ts), and
+   * to `<` over the type of a `number` attribute. */
+  | { t: 'count'; of: Term }
+  | { t: 'less'; a: Term; b: Term };
 
 export type TermTag = Term['t'];
 
@@ -191,9 +200,11 @@ export const OPERATORS: Record<TermTag, { dep: 'synthesized' | 'inherited'; synA
   repeated: { dep: 'synthesized', synAttr: false },
   within: { dep: 'synthesized', synAttr: false },
   without: { dep: 'synthesized', synAttr: false },
+  count: { dep: 'synthesized', synAttr: false },
+  less: { dep: 'synthesized', synAttr: false },
 };
-/** The operators over names: a checks spec's (no shape builds a value from names). */
-export const NAMES_OPS: ReadonlySet<TermTag> = new Set<TermTag>(['name', 'union', 'repeated', 'within', 'without']);
+/** The operators of a checks spec only (over names, and over numbers): no shape builds a value from them. */
+export const CHECK_OPS: ReadonlySet<TermTag> = new Set<TermTag>(['name', 'union', 'repeated', 'within', 'without', 'count', 'less']);
 
 /** The closed set of leaf cooking functions: each a pure function of one leaf's source text.
  * Every printer will implement exactly these (shape2-eval.ts holds the reference definitions). */
@@ -225,6 +236,12 @@ export type CookFn = (typeof COOK_FNS)[number];
  * no parser carries them. */
 export const CHECK_COOK_FNS = [
   'legacyEscape',     // whether a string literal holds a LegacyOctalEscapeSequence or a NonOctalDecimalEscapeSequence (ECMA-262 12.9.4: `\1`, `\01`, `\8`; `\0` alone is neither)
+  // Of a regular expression (regexp.ts, regexp.checks.ts):
+  'regexpGoal',       // the goal its flags give the pattern: `unicodeSets` (`v`), `unicode` (`u`), else `legacy`
+  'decimalValue',     // the MV of DecimalDigits (`{007}` is 7: no legacy octal)
+  'hexValue',         // the MV of HexDigits, no prefix
+  'regexpCharacter',  // the CharacterValue of one character of a pattern, a code point: `a`, `\n`, `\cA`, `\x41`, `\u{1f600}`, `\101`
+  'regexpName',       // a group's name, escapes decoded; the empty string when it is no IdentifierName
   'loneSurrogate',    // whether a string literal's value holds a surrogate code unit without its other half (not IsStringWellFormedUnicode)
 ] as const;
 export type CheckCookFn = (typeof CHECK_COOK_FNS)[number];
@@ -292,7 +309,16 @@ export type NamesInh<R extends string = string> = { type: 'names'; rules: ByRule
  * occurrence, at the occurrence, `{name}` in the message standing for its name; an occurrence that
  * is an error because of another one (`repeated`, `within`) is reported at the later of the two, with
  * the earlier as the diagnostic's `related` place. */
-export type Check = { id: string; when: Term; at?: string; message: string } | { id: string; each: Term; message: string };
+export type Check = { id: string; when: Term; at?: string; message: string } | { id: string; each: Term; message: string } | EmbeddedCheck;
+/** A check of a leaf that is a text of ANOTHER grammar (a regular expression, one token of JavaScript): the leaf
+ * `leaf` (absent: nothing) is parsed with the grammar `as` was defined over, in the goal the string term `goal`
+ * names, and `as` checks the tree, its own inherited attribute `goal` given the same word. Where the text does not parse, and at each diagnostic of `as`, this check
+ * raises its `id`; places are the text's own. `as` is a finished `Checks` (defineChecks), so two grammars never
+ * share a scope: all that passes between them is the goal.
+ *
+ * It lowers to two calls on the leaf's slice of the source, with its start as the base of every offset: the
+ * parser emitted for the second grammar, then its emitted checks. A second emitted parser is what it costs. */
+export type EmbeddedCheck = { id: string; leaf: string; as: { spec: ChecksSpec; shape: { source: Grammar } }; goal: Term };
 /** A CHECKS spec: the attribute calculus of a shape (synthesized and scalar inherited attributes)
  * with checks in place of values, over a FINISHED tree: an inherited equation may read any scalar
  * of the parent arm (its children's synthesized attributes included), and a synthesized equation
@@ -362,13 +388,15 @@ export const fold = (over: string, init: Term, acc: string, body: Term): Term =>
 export const foldRight = (over: string, init: Term, acc: string, body: Term): Term => ({ t: 'fold', over, init, acc, body, right: true });
 export const let_ = (name: string, value: Term, body: Term): Term => ({ t: 'let', name, value, body });
 export const v = (name: string): Term => ({ t: 'var', name });
-export const name = (leaf: string, fn: CookFn = 'identifierName'): Term => ({ t: 'name', name: leaf, fn });
+export const name = (leaf: string, fn: CookFn | CheckCookFn = 'identifierName'): Term => ({ t: 'name', name: leaf, fn });
 export const union = (...args: Term[]): Term => ({ t: 'union', args });
 /** The union of a names term over the iterations of a repetition. */
 export const unionOf = (over: string, body: Term): Term => fold(over, union(), 'names', union(v('names'), body));
 export const repeated = (of: Term): Term => ({ t: 'repeated', of });
 export const within = (of: Term, names: Term): Term => ({ t: 'within', of, in: names });
 export const without = (of: Term, names: Term): Term => ({ t: 'without', of, in: names });
+export const count = (of: Term): Term => ({ t: 'count', of });
+export const less = (a: Term, b: Term): Term => ({ t: 'less', a, b });
 export const own = (of: Term): OwnEq => ({ t: 'own', of });
 export const thread = (init: Term, acc: string, next: Term): ThreadEq => ({ t: 'thread', init, acc, next });
 
