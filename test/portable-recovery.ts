@@ -459,12 +459,20 @@ const SLASH_LEFT = ['/>/;export default<a.b/a={({}/[]()</', '<a b={({}/f/>()}`',
   'y = (({} / 1) / 2) + (({} / 3) / 4);', 'f((({} / (({} / 1) / 2)) / 3) / 4, ({} / 5)) / 6;',
   // (a `<` before a statement with tags: a regex is demanded at each `/` behind it and none can be read, until a second `/` stands on the line)
   '<a = c(<g><p d="a" /></g>, p);\nb = 1;'];
+// Texts whose kept outcomes were once wrong, always taken: a rule that ends without an operand left the operator state
+// (word form, tail, capped) of its last operator, and the outcome was kept without it. An outcome is kept from a
+// scope's 8th bar on: in TypeScript these texts stay below it.
+const OPERATOR_STATE: Record<string, string[]> = {
+  javascript: ['if (x { y(); }\n'.repeat(32)],
+  javascriptreact: ['if (x { y(); }\n'.repeat(32)],
+  typescriptreact: ['enum <=aa { <= aa , , <<aa , << aa } function <<=aa ( this ) { }', 'enum <=aa { <= aa , <<aa , , << aa } function <<=aa ( this ) { }'],
+};
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
   const lib = await import(file) as { parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
   const bad: string[] = [];
-  const texts = slashLexOf(grammar) === null ? srcs : [...srcs, ...SLASH_LEFT];
+  const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? [])];
   for (const src of texts) {
     try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }
@@ -731,6 +739,9 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
     ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.5, 10.1],
     ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.4, 168],
     ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.4, 168],
+    // methods: each damaged method doubled the work of one attempt (5,833,734 steps, 905,020 records scanned per token) until a scope kept
+    // its matches from the 8th bar on (recovery-family.ts KEEP_AT): the text is short because the failure is exponential.
+    ['methods 14', `{\n${'a(p) { b; }\n'.repeat(14)}z(max;`, 31, 72, 175.3, 4190],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],

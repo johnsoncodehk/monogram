@@ -5659,6 +5659,7 @@ ${REC_ROWS_RS ? `${iterBody === '' ? '' : `    fn en_iter_site(&mut self) -> boo
     fn en_mo_set(&mut self, i: isize, v: isize) { if i as usize == self.mo.len() { self.mo.push(v); } else { self.mo[i as usize] = v; } }
     fn en_mo_len(&self) -> isize { self.mo.len() as isize }
     fn en_mo_cut(&mut self, n: isize) { self.mo.truncate(n as usize); }
+    fn en_mo_free(&mut self) { self.mo = Vec::new(); }
 ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n' : ''}    fn en_fin(&mut self, r: isize, sb: isize, off: isize, tok: isize) {
         let n = self.p.finish(r as u16, sb as usize, off as usize, tok as usize);
         if n.present { self.p.scratch.push(n.h); }

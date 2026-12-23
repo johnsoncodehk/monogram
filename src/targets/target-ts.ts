@@ -3169,6 +3169,7 @@ function enMo(i: number): number { return _mo[i]!; }
 function enMoSet(i: number, v: number): void { _mo[i] = v; if (i >= _moN) _moN = i + 1; }
 function enMoLen(): number { return _moN; }
 function enMoCut(n: number): void { _moN = n; }
+function enMoFree(): void { _mo.length = _moN = 0; }
 ${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }

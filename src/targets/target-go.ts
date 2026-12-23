@@ -4588,6 +4588,7 @@ func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
 func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
+func (rv *${RV}) enMoFree() { rv.mo = nil }
 ${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enFin(r, sb, off, tok int) {
 	n := rv.p.${E ? 'finish(uint16(r), sb, tok)' : 'finishW(uint16(r), sb, off, tok)'}
 	${E ? `rv.p.scratch = append(rv.p.scratch, n)
