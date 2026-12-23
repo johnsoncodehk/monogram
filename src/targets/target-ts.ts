@@ -3051,7 +3051,8 @@ ${ir.slash ? `// strictOf of a document's text, of which its total lex found an 
 // k: the first token with an error; the tokens before it are the strict lex's too. The strict lexer goes on from there only as far as the
 // parse examines (relexStrict), and the parse adopts the document's rows before k (adopt: siteBegin's arguments; none after the edit; its table is
 // dropped). A parse that demands a slash form is made again over the whole text.
-function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): Diagnostic | { root: H } {
+// more: the parse rejects, but the strict lex did not end; a lexer error after what was read would be parse()'s error (strictLater).
+function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): { root: H } | { d: Diagnostic; more: boolean } {
   _src = src;
   const begin = (): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ts.length, src.length); if (k < _rPrefix) _rPrefix = k; _rSuf = 1 << 30;` : ''} };
   const end = (): void => {${SITES ? ' if (_rec) { st.spare = _tb; siteDone(); }' : ''} };
@@ -3063,11 +3064,11 @@ function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, bu
     if (_mt !== null) break;
     if (!all && far >= toks.length) continue;
     if (r !== null && se === null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
-    return se !== null ? lexDiag(src, se) : diagnosticOf(src, rejectOf());
+    return { d: se !== null ? lexDiag(src, se) : diagnosticOf(src, rejectOf()), more: !all };
   }
   const [sts, se] = lexAll(src); begin();
   const s = strictRun(src, sts, se, builder); end();
-  return s;
+  return 'message' in s ? { d: s, more: false } : s;
 }
 ` : ''}// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
@@ -3200,7 +3201,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   let soft = false;${ir.slash ? `
   // The list the tree's leaves are of, where its parse demanded a slash form (else null: ts, the list an edit relexes).
   let own: Tok[] | null = null;` : ''}
-  let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
+  let strictOfSoft: { d: Diagnostic${ir.slash ? '; more: boolean' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
@@ -3219,8 +3220,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
     // parse()'s verdict first (strictOf): a soft text it accepts (with slash forms only) keeps its tree, no strict error
     if (soft) {
       const s = strictOfDoc(text, meta, ts, flags.length > 0 ? flags[0]! : ts.length, cstBuilder${SITES ? ', st, st.tb !== null && oldText !== null ? [prefix, ts.length - suffix, ts.length - oldN, text.length - oldText.length] : null' : ''});
-      if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
-      strictOfSoft = { d: s };
+      if ('root' in s) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
+      strictOfSoft = s;
     }` : ''}
     ${SITES ? `${REC_ROWS ? '' : `if (soft) { st.tb = null; st.th = []; }
     else `}if (st.tb !== null && oldText !== null) {
@@ -3239,7 +3240,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
   const strict = (): Diagnostic | undefined => {
     if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
-    if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; } finally { _busy = false; } }
+${ir.slash ? `if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) as Diagnostic, more: false }; } finally { _busy = false; } }
+    if (strictOfSoft.more) { const e = relexStrict(text, meta, flags[0]!, text.length + 1)[3]; strictOfSoft = { d: e !== null ? lexDiag(text, e) : strictOfSoft.d, more: false }; }` : `if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }`}
     return strictOfSoft.d;
   };
   reparse(${SITES ? 'null, 0, 0, 0' : ''});

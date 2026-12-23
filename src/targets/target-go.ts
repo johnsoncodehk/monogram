@@ -4526,7 +4526,7 @@ type TotalDoc struct {
 	errs []Diagnostic; strict *Diagnostic
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked${ir.slash ? `; so is
 	// that of a text whose strict run demanded a slash form` : ''}${/* (its rows' extents are indices of a token list that is gone) */ ''}
-	soft bool; softStrict *Diagnostic
+	soft bool; softStrict *Diagnostic${REC_ROWS_GO && ir.slash ? "\n\tsoftMore bool // softStrict is the parse's: the strict lex was not read to its end" : ""}
 }
 func NewTotalDoc(src string) *TotalDoc {${G(` return NewTotalDocGoal(src, 0) }
 // NewTotalDocGoal is NewTotalDoc whose every parse, edits included, begins in goal g.
@@ -4580,7 +4580,12 @@ func (d *TotalDoc) Errors() []Diagnostic { return d.errs }
 // Strict is ParseTotal's strict error of the text (nil for a text that parses strictly).
 func (d *TotalDoc) Strict() *Diagnostic {
 	if ${ir.slash ? 'd.strict != nil || len(d.errs) == 0 || d.hard != nil' : '!d.soft'} { return d.strict }
-	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}${G(', d.e.goal')}) }
+	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}${G(', d.e.goal')}) }${REC_ROWS_GO && ir.slash ? `
+	if d.softMore {
+		// (the strict lex did not end: a lexer error after what the parse read is parse()'s error)
+		if _, _, _, e := relexStrict(d.text, d.toks, int(d.flags[0]), len(d.text)+1); e != nil { d.softStrict = lexDiag(d.text, e) }
+		d.softMore = false
+	}` : ''}
 	return d.softStrict
 }
 func (d *TotalDoc) Edit(edits []Edit) {
@@ -4631,6 +4636,7 @@ func (d *TotalDoc) strictOfDoc(adopt bool, prefix, sufStart, tokDelta, byteDelta
 		if p.lgAny { return nil }
 		if !all && far >= len(toks) { continue }
 		if root >= 0 && se == nil { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
+		d.softMore = !all
 		return s
 	}
 }
@@ -4639,7 +4645,7 @@ func (d *TotalDoc) strictOfDoc(adopt bool, prefix, sufStart, tokDelta, byteDelta
 func (d *TotalDoc) reparse(oldText string, oldN, prefix, suffix int, hasOld bool) int {
 ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 	// (or the recovered tree, whose table the document keeps: its rows are native parses of their tokens)
-	if oldRoot < 0 && d.st.rec { oldRoot = d.rroot }` : ''}\n\td.liveOk = true\n` : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+	if oldRoot < 0 && d.st.rec { oldRoot = d.rroot }` : ''}\n\td.liveOk = true\n` : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil${REC_ROWS_GO && ir.slash ? "\n\td.softMore = false" : ""}
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)${REC_ROWS_GO ? `
 		d.st.ok, d.st.rec = false, false` : ''}
