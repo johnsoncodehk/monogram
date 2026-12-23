@@ -1671,7 +1671,8 @@ function _adopt(r: number, rid: number): void {
 // span read from one adds _rSd / _rSb) and listed (siteAdopted).${ENTRY_SITES ? `
 // An entry run needs no test per iteration where no row of it was shifted (the Go target's siteAdopt says
 // why): before the edit it ends at the first iteration whose parse read past the prefix; rest: an entry row
-// after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
+// after the edit, no old row from r on shifted (_rMarked): all rows from r taken. The run is listed as one block
+// (siteShift): the parse can still be refused, past the nesting limit, and the recovering parse then adopts these rows again.
 let _rMarked = 0;` : ''}
 // _rHint: the old row after the last block adopted (siteSeek starts there).
 let _rHint = 0;
@@ -1716,7 +1717,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   // (the tables as locals; the handles copied, a slot for each row that is not a sub-row)
   let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
   const shiftTop = rest && moved;
-  if (shiftTop) _rEnd = true;` : ''}
+  if (shiftTop) { _rEnd = true; _ivIns(_sIvN >> 1, r, e); _rMarked = e; }` : ''}
   if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
   for (let k = 0; k < count; k++) th[tn + k] = oh[r + k];
@@ -1724,7 +1725,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
     const kind = tb[q + 9]! & 3;
     let h = th[i];${ENTRY_SITES ? `
     // (the stack's top published first: the CST builder's shift walks on the child stack above it)
-    if (shiftTop && kind !== 0) { _n = n; th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }` : ''}
+    if (shiftTop && kind !== 0) { _n = n; oh[r + i - tn] = th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }` : ''}
     if (tb[q + 2]! + dt > look) look = tb[q + 2]! + dt;
     hs[n++] = h;
     sp[sl] = tb[q + 4]! + db; sp[sl + 1] = tb[q + 5]! + db; sp[sl + 2] = tb[q]! + dt; sp[sl + 3] = tb[q + 6]! + db; sp[sl + 4] = tb[q + 7]! + db; sp[sl + 5] = kind;

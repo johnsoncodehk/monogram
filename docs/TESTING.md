@@ -273,6 +273,10 @@ while it is broken, then repaired: the rows a document keeps meanwhile must be t
 t0, log}`; the run then exits 1. Each run prints, per grammar and generator, the share of edits that
 leave a valid text and the rows reused per edit.
 
+A generator of its own, `deep`, keeps to texts at the nesting limit: brackets, elements or `if`s nested to it or up to three levels
+below, edited at the innermost place. A parse that passes the limit in an attempt it then drops is refused after it has read, and
+reused, the whole text; no other generator nests that far.
+
 - `node test/fuzz-edits.ts --grammars=vuetpl --seed=3 --edits=20000` (defaults: the 23 grammars of
   the edit gates, all three generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
 - `node test/fuzz-edits.ts --replay='<the REPRO JSON>'` replays one session and prints the first

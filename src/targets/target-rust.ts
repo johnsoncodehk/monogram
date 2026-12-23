@@ -508,7 +508,9 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
     ///  entry rule's in every iteration: a context change is scoped to the call that makes it);
     ///  rest: after the edit, when no old row from r on was shifted in this edit (r_marked): the new
     ///  tokens from here are the old ones from row r and an iteration's parse depends on nothing
-    ///  before its first token, so every row from r on is taken.` : ''}
+    ///  before its first token, so every row from r on is taken. The run is listed as one block (site_shift):
+    ///  the parse can still be refused, past the nesting limit, and the recovering parse then adopts these rows
+    ///  again.` : ''}
     /// Each block's node is pushed as the run passes it (a block without one, kind 0, pushes none).
     fn site_adopt(&mut self, r: usize, rid: isize, run: bool${REC_ROWS_RS ? ', lim: isize, set: isize' : ''}) -> bool {
         // (a run before the edit stays in the rows that start before it, r_ga; after it the rows are relative
@@ -542,7 +544,7 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
             }
         } else if rest {
             // (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
-            if moved { self.st.r_end = true; }
+            if moved { self.st.r_end = true; let at = self.st.site_iv_len(); self.st.site_iv_ins(at, r as isize, rows as isize); self.st.r_marked = rows; }
             while e < rows {
                 let o = e * ${SITE_W};
                 let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);

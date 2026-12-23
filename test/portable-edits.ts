@@ -14,6 +14,7 @@ import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
+import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 const QUICK_EDIT_STRIDE = 3;
 // The depth of the DEEP session's tree (the calc grammar's).
 const DEEP = 100_000;
@@ -554,6 +555,13 @@ const UNSOUND_TS: BrokenReuse[] = [
 const UNSOUND_JS: BrokenReuse[] = [
   { name: "dropped slots", init: "export default function () { }\nfor (const v of xcase 1:s) { if (v) continue; h(v); }\nconst t = `a${b}c`;\n", batches: [[[101, 102, ""]], [[68, 68, "."]]] },
 ];
+// The strict run passes the nesting limit (parser-ir.ts DEPTH_LIMIT) in an attempt it then drops, reads the text to its end and is
+// refused for it: the statement after the damage, which it adopted, is not moved a second time by the recovering parse. (It was: an
+// offset past the text in TypeScript, and a token index past the list, which panics where the tree is read, in Go and Rust.)
+const atLimit = (name: string, levels: number, open: string, core: string, close: string, typed: string): BrokenReuse => {
+  const at = open.length * levels + core.length;
+  return { name: `typed at the nesting limit: ${name}`, init: `${open.repeat(levels)}${core}${close.repeat(levels)};\nz;\n`, batches: [[[at, at, typed]], [[at, at + typed.length, '']]] };
+};
 const codeKeysInit = 'import { a, b } from "m";\nfunction big(xs) {\n' + Array.from({ length: 12 }, (_, i) => `  let v${i} = f(${i}, xs[${i}]);\n`).join('') + '  return v0;\n}\n'
   + Array.from({ length: 8 }, (_, i) => `const w${i} = () => { g(${i}); };\n`).join('') + 'class K { m() { return 1; } }\ndone();\n';
 const codeKeysAt = codeKeysInit.indexOf('  let v6');
@@ -575,8 +583,8 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // `.then((` and `.then((r)`, typed and deleted) 25 rows -> 19. There a `(` is not closed, so the bracket check before a
   // parenthesized candidate reads to the end of the text for its close, and the reads are in the entry's extent: the
   // rows that read was over are no longer adoptable at the next keystroke (states ≡ parseTotal at every keystroke).
-  typescript: [...UNSOUND_TS, ...codeKeys(2024, 2312)],
-  javascript: [...UNSOUND_JS, ...codeKeys(1976, 2234)],
+  typescript: [...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2312)],
+  javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2234)],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).

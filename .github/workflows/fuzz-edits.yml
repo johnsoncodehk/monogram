@@ -1,14 +1,14 @@
 name: fuzz edits
 
 # Nightly and on demand: the edit fuzzer (test/fuzz-edits.ts) over the grammars of the edit gates,
-# TypeScript target (on demand also Go / Rust), all three generators (raw, valid-keeping, and texts broken, edited and repaired), with a seed derived from the date (or
+# TypeScript target (on demand also Go / Rust), all four generators (raw, valid-keeping, texts broken, edited and repaired, and texts at the nesting limit), with a seed derived from the date (or
 # the one given). After every edit of every session the incremental and the total document are
 # compared with a fresh parse; a mismatch fails the run, and its shrunk repro (grammar, text, edits,
 # seed) is in the log and the job summary, with the command that replays it. Not a per-push gate:
 # per push, test/check.ts runs only the fuzzer's smoke run (emit-parity/fuzz-edits-smoke).
 #
 # Default bound: 40,000 edits per grammar and generator, and at most 60 s for each of them (23
-# grammars, 3 generators: at most 69 minutes of fuzzing; the log says how many edits each got).
+# grammars, 4 generators: at most 92 minutes of fuzzing; the log says how many edits each got).
 # Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
 # 53 s (vuesfc, raw); so a nightly run of those two generators is about 20 minutes, a few stopped by the bound (the third: not measured yet).
 #
@@ -52,7 +52,7 @@ on:
         default: ''
       mode:
         type: choice
-        options: [both, raw, valid, held]
+        options: [both, raw, valid, held, deep]
         default: both
       targets:
         description: 'also replay every session through these targets'' total documents (builds their parsers)'

@@ -2906,7 +2906,8 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 //  iteration: a context change is scoped to the call that makes it);
 //  rest: after the edit, when no old row from r on was shifted in this edit (rMarked): the new tokens
 //  from here are the old ones from row r and an iteration's parse depends on nothing before its first
-//  token, so every row from r on is taken.
+//  token, so every row from r on is taken. The run is listed as one block (siteShift): the parse can still
+//  be refused, past the nesting limit, and the recovering parse then adopts these rows again.
 // Each block's node is pushed as the run passes it.` : `
 // Each block's node is pushed as the run passes it.`}
 func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' : ''}) bool {
@@ -2938,7 +2939,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		}
 	} else if rest {
 		// (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
-		if moved { p.rEnd = true }
+		if moved { p.rEnd = true; p.siteIvIns(p.siteIvLen(), r, rows); p.rMarked = rows }
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
 			if row[2] > ext { ext = row[2] }

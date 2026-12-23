@@ -10,7 +10,7 @@
 //     (align().streamEq / treeEq), and its root ≡ a fresh parse's (null where that rejects).
 // A grammar that declares target contexts has no total document: its strict document alone.
 // With --targets the same sessions also run through the Go / Rust total and strict documents (below).
-// Three edit generators:
+// Four edit generators:
 //   raw    insert / delete / replace 1-3 characters at a random offset, the inserted text a token
 //          text or a character of the grammar's snippets; or undo the previous edit. Almost every
 //          such edit leaves a broken text: it exercises relex and recovery.
@@ -25,15 +25,20 @@
 //          in one call with the next. What a document keeps of its last accepted text over the
 //          rejected ones, and what a rejected parse has to put back, is used again at the repair. The line of
 //          a run says how many rows were put back; fewer than the grammar's floor (FLOOR) fails the run.
+//   deep   a text nested to the nesting limit (parser-ir.ts DEPTH_LIMIT) or up to three levels below it, between
+//          snippets, edited mostly at its innermost place: tokens of a snippet typed there in one edit, a level
+//          put around it or taken away, the edit undone. A parse that passes the limit in an attempt it then drops
+//          is refused although it read the whole text, with everything a finished parse has done to the document.
+//          The nests are found by trial (nestsOf); a grammar none is found for is reported and skipped.
 // A mismatch is shrunk (edits dropped, the first edit folded into the text, chunks of the text
 // removed, while the same kind of mismatch remains) and printed as a REPRO line (the first two of a
 // grammar's generator; the run goes on with the next session and counts them all); the run then exits 1.
 //
-//   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|held|both] [--seed=N] [--edits=N]
+//   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|held|deep|both] [--seed=N] [--edits=N]
 //                           [--seconds=S] [--session=N] [--targets=go,rust] [--goal=NAME]
 //       --goal: every document and parse in that goal of the grammar (Grammar.goals), the goal's own texts (test/portable-cases.ts Case.goals)
 //       among the snippets; without it a document names none;
-//       --mode: both (the default) is all three; --edits: per grammar and mode (default 2000); --seconds: stop a grammar's mode early after
+//       --mode: both (the default) is all four; --edits: per grammar and mode (default 2000); --seconds: stop a grammar's mode early after
 //       S seconds; --targets: also replay every session through the Go / Rust total and strict
 //       documents (their states ≡ that target's own parseTotal / parse of each text; builds the
 //       native parsers); --grammars=all: every grammar of test/portable-cases.ts.
@@ -50,7 +55,7 @@ const edit = (start: number, end: number, text: string, more?: 1): Edit => (more
 const joined = (log: readonly Edit[], k: number): boolean => log[k]![3] === 1 && k + 1 < log.length;
 type Session = { t0: string; log: Edit[]; mode?: string };
 type Repro = Session & { grammar: string; mode: string; seed: number };
-type Mode = 'raw' | 'valid' | 'held';
+type Mode = 'raw' | 'valid' | 'held' | 'deep';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const SMOKE = process.argv.includes('--smoke');
@@ -382,8 +387,74 @@ function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
   return { e: [H.end, H.end, ' '], H: { ...H, end: H.end + 1, old: H.old + ' ', left: H.left - 1 } };
 }
 
+// ── the deep mode: texts at the nesting limit ──
+/** A nest: open and close repeated around core, tail after it; max: the most levels a parse accepts. */
+type Nest = { open: string; close: string; core: string; tail: string; max: number };
+const NESTERS = [['(', ')'], ['[', ']'], ['{', '}'], ['<i>', '</i>'], ['- ', ''], ['if (a) ', ''], ['<b><i>', '</i></b>']] as const;
+const nested = (n: Nest, levels: number): string => n.open.repeat(levels) + n.core + n.close.repeat(levels) + n.tail;
+const tooDeep = (lib: TsLib, text: string): boolean => { try { lib.parse(text); return false; } catch (e) { return /nesting/.test(String(e)); } };
+/** The grammar's nests: brackets and elements around a token or a snippet that a parse accepts at three levels and refuses for the limit at more. */
+function nestsOf(lib: TsLib, P: Pools): Nest[] {
+  const out: Nest[] = [], deep = (text: string): boolean => tooDeep(lib, text);
+  const cores = ['', ...new Set([...P.byKind.values()].flatMap((x) => x.slice(0, 3))), ...P.units.map((u) => u.trim()).filter((u) => u.length <= 12)].slice(0, 60);
+  for (const [open, close] of NESTERS) {
+    let found = 0;
+    for (const core of cores) for (const tail of ['', ';', '\n']) {
+      const n: Nest = { open, close, core, tail, max: 3 };
+      if (found >= 2 || freshOf(lib, nested(n, 3)) === null || !deep(nested(n, 400))) continue;
+      let hi = 400;
+      while (hi - n.max > 1) { const mid = (n.max + hi) >> 1; if (freshOf(lib, nested(n, mid)) !== null) n.max = mid; else hi = mid; }
+      out.push(n);
+      found++;
+      break;
+    }
+  }
+  return out;
+}
+/** A text of snippets around a nest at most three levels below its limit (one that parses, where 20 draws give one). */
+function deepText(rnd: (n: number) => number, P: Pools, lib: TsLib, N: Nest): string {
+  const mid = nested(N, N.max - (rnd(2) ? 0 : rnd(4)));
+  for (let c = 0; c < 20; c++) {
+    let a = '', b = '';
+    for (let n = rnd(3); n > 0; n--) a += pick(rnd, P.units);
+    for (let n = 1 + rnd(3); n > 0; n--) b += pick(rnd, P.units);
+    if (freshOf(lib, a + mid + '\n' + b) !== null) return a + mid + '\n' + b;
+  }
+  return mid;
+}
+/** The next edit of a deep text: three in four at its innermost place, and there one in two (after another such edit) takes the last one back. */
+function deepEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[], N: Nest): Edit {
+  if ((unitKind === 'inner' || unitKind === 'level') && undo.length && rnd(2)) return as('undo', undo[undo.length - 1]!);
+  const run = text.indexOf(N.open.repeat(8));
+  if (run < 0 || rnd(4) === 0) return unitEdit(rnd, P, lib, text, log, undo);
+  let a = run;
+  while (text.startsWith(N.open, a)) a += N.open.length;
+  const z = N.close === '' ? text.indexOf('\n', a) : text.indexOf(N.close.repeat(8), a), b = z < a ? a : z;
+  const w = rnd(8);
+  if (w === 0) return as('level', [a, b, N.open + text.slice(a, b) + N.close]);
+  if (w === 1) return as('level', [a - N.open.length, Math.min(text.length, b + N.close.length), text.slice(a, b)]);
+  // up to 16 candidates, the first that takes the text past the limit: a sign, alone or with a name after it, or one to six
+  // tokens of a snippet as they stand in it
+  const signs = P.ins.filter((x) => !/[\w\s]/.test(x)), names = P.ins.filter((x) => /^\w+$/.test(x));
+  let e: Edit = [b, b, ''];
+  for (let c = 0; c < 16; c++) {
+    let ins = signs.length ? pick(rnd, signs) : '';
+    if (rnd(2) && names.length) ins += pick(rnd, names);
+    if (rnd(3) === 0) {
+      const unit = pick(rnd, P.units);
+      let toks: ReturnType<TsLib['tokenize']> = [];
+      try { toks = lib.tokenize(unit); } catch { /* a snippet that lexes only in its place */ }
+      if (toks.length) { const i = rnd(toks.length); ins = unit.slice(toks[i]!.off, toks[Math.min(toks.length - 1, i + rnd(6))]!.end); }
+    }
+    const at = rnd(4);
+    e = at === 0 ? [a, a, ins] : at === 1 ? [a, b, ins] : [b, b, ins];
+    if (tooDeep(lib, cut(text, e))) break;
+  }
+  return as('inner', e);
+}
+
 // ── the run ──
-type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; cuts: number; cutCuts: number; ms: number; bad: number; repros: Repro[] };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; deep: number; cuts: number; cutCuts: number; ms: number; bad: number; repros: Repro[] };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
@@ -391,7 +462,9 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   // whether an edit is made in one call with the next: drawn apart, so the edits of a seed are the same with and without
   let st2 = st ^ 0x5bd1e995;
   const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
-  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, deep: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
+  const nests = mode === 'deep' ? nestsOf(lib, P) : [];
+  if (mode === 'deep' && !nests.length) { console.log(`${g.padEnd(20)} deep : no text of this grammar reaches the nesting limit by the brackets tried`); return S; }
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
     S.sessions++;
@@ -402,6 +475,8 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       if (mode === 'raw' || freshOf(lib, t0) !== null) break;
       if (tries === 19) t0 = pick(rnd, P.units);
     }
+    const N = nests.length ? pick(rnd, nests) : null;
+    if (N !== null) { perSession = Math.min(perSession, 8); t0 = deepText(rnd, P, lib, N); }
     // (held: half of the texts are one block or element, so that what lies behind a break is rows of a list inside a list)
     if (mode === 'held' && rnd(2) === 0) for (const [a, b] of WRAPS) if (freshOf(lib, a + t0 + b) !== null) { t0 = a + t0 + b; break; }
     const log: Edit[] = [], undo: Edit[] = [];
@@ -418,9 +493,14 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       undo.push([t0.length, docs.text.length, '']);
     }
     let ok = freshOf(lib, docs.text) !== null, H: Hold = null;
+    unitKind = '';
     for (let k = 0; k < perSession && S.edits < edits; k++) {
       let e: Edit, fresh: unknown;
       if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
+      else if (N !== null) {
+        e = deepEdit(rnd, P, lib, docs.text, log, undo, N);
+        S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
+      }
       else if (mode === 'held') {
         ({ e, H } = heldEdit(rnd, P, lib, docs.text, log, undo, H));
         S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
@@ -445,6 +525,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       if (!r) continue;
       if (r.ok) S.valid++;
       if (r.ok && ok) { S.vv++; S.reusedVv += r.reused; }
+      if (N !== null && !r.ok && tooDeep(lib, docs.text)) S.deep++;
       S.reused += r.reused; S.totalReused += r.totalReused; S.back += r.back;
       ok = r.ok;
       if (r.why) {
@@ -588,7 +669,7 @@ if (REPLAY !== undefined) {
 
 const seed = Number(arg('seed') ?? (SMOKE ? 7 : 1)) >>> 0;
 const grammars = SMOKE ? ['javascript'] : arg('grammars') === 'all' ? CASES.map((c) => c.grammar) : (arg('grammars')?.split(',') ?? EDIT_GATE_GRAMMARS);
-const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid', 'held'] : [arg('mode') as Mode];
+const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid', 'held', 'deep'] : [arg('mode') as Mode];
 const edits = Number(arg('edits') ?? (SMOKE ? 60 : 2000)), perSession = Number(arg('session') ?? 40), seconds = Number(arg('seconds') ?? 1e9);
 let bad = 0;
 let nativeBad = 0, weak = 0;
@@ -602,6 +683,7 @@ for (const g of grammars) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
     console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${mode === 'held' ? `; rows moved back ${s.back}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
+    if (mode === 'deep' && s.edits) console.log(`${g.padEnd(20)} deep  ${s.deep} of the edits left a text past the nesting limit`);
     if (s.cuts) console.log(`${g.padEnd(20)} ${mode.padEnd(5)} texts cut ${s.cuts}, ${s.cutCuts} of them typed into a text cut and not asked about`);
     bad += s.bad;
     const floor = mode === 'held' && s.edits >= 2000 && !s.bad ? (FLOOR[g] ?? 0) : 0;
