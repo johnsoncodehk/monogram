@@ -29,7 +29,7 @@ import { relexMode } from './relex-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -499,6 +499,24 @@ class LexScan {
     };
   }
 
+  // A pattern that begins with a choice, at p: the first units after which an attempt reads on only at some second units
+  // (continuesAt), and at another one has read two units. Without it the run below answers for a `.` of `a.b.c` (which may
+  // begin a number) with the end of the whole chain, for every `.` of it: the square of the chain's length.
+  private secondStops(p: TokenPattern): Stmt[] {
+    const bySecond = new Map<string, { second: CSet; first: CSet }>();
+    for (let c = 0; c < 128; c++) {
+      if (intersect(info(p).first, [[c, c]]).length === 0) continue;
+      const second = continuesAt(p, c);
+      if (intersect(second, complement([[0, 127]])).length > 0) continue;
+      const key = JSON.stringify(second);
+      bySecond.set(key, { second, first: union(bySecond.get(key)?.first ?? [], [[c, c]]) });
+    }
+    if (bySecond.size === 0) return [];
+    const stop = ret(add('p', I(2)));
+    return [if_(lt('p', len('s')), [let_('c0', code('p')), ...[...bySecond.values()].map(({ second, first }) => if_(inRanges('c0', first), second.length === 0 ? [stop]
+      : [if_(ge(add('p', I(1)), len('s')), [stop]), if_(not(inRanges(code(add('p', I(1))), second)), [stop])]))])];
+  }
+
   // The exclusive end of what a failed attempt of t at p read (tokLook: its failRead is more than
   // a few units). The fixed leading items of the pattern are walked as the matcher took them, so
   // an attempt that failed among them reports only what it read there; past them, the attempt
@@ -525,6 +543,7 @@ class LexScan {
             body.push(if_(ge('q', len('s')), [ret(add('q', I(1)))]), if_(not(inRanges(code('q'), classParts(it.items).narrow)), [ret(add('q', I(1)))]), set('q', add('q', I(1))));
           } else break;
         }
+        if (k === 0 && t.kind === 'pattern') body.push(...this.secondStops(t.pattern));
         const ex = examinedUnits({ type: 'seq', items: items.slice(k) });
         const stop = intersect(complement(ex), [[0, 0xffff]]);
         const stopUnits = stop.flatMap(([a, b]) => (b - a < 8 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [-1]));

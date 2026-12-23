@@ -1608,6 +1608,9 @@ const riBpOf = (rebind: boolean, whole: boolean, opAt: boolean, slash: number): 
   let_('fm', int(eng('form'))),
   if_(eng('capped'), [ret(tru)]),
   let_('tc', eng('tail'), 'bool'),
+  // What the led tests read of the engine: the left operand's first leaf. The loop puts nodes around it and never changes it, and a
+  // target may have to walk down to it: once per turn is the square of a chain's length.
+  let_('head', call('enHeadLid', v('sb'))),
   while_(tru, [
     let_('kid', call('enPeekKid')),
     if_(lt(v('kid'), n(0)), [brk]),
@@ -1615,8 +1618,6 @@ const riBpOf = (rebind: boolean, whole: boolean, opAt: boolean, slash: number): 
     let_('lid', call('enPeekLid')),
     let_('nl', call('enPeekNl'), 'bool'),
     let_('prog', fls, 'bool'),
-    // What the led tests read of the engine: the left operand's first leaf.
-    let_('head', call('enHeadLid', v('sb'))),
     let_('j', n(0)),
     let_('x', add(sec(P_LED), n(1))),
     while_(and(lt(v('j'), T(sec(P_LED))), not(v('prog'))), [

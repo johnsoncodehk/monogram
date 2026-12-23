@@ -31,6 +31,10 @@ export const LOOK_EDIT_DOCS: { doc: string; ins: string[] }[] = [
   { doc: 'x = 1._ ;', ins: ['5', '1'] },
   { doc: 'x = 1._1_ ;', ins: ['5'] },
   { doc: 'x = 1.', ins: ['_5', '_', '5', 'e'] },
+  // A `.` with no digit after it was read with the one unit after it: a digit typed there (or the unit before one deleted) makes a number.
+  { doc: 'x = a.b.1..c;', ins: ['5', '.', '_'] },
+  // ... and a `.` with a digit after it, which does not make one yet (`.1e`), was read up to the unit after the `e`.
+  { doc: 'x = a.b.1e;', ins: ['5', '_'] },
   { doc: 'a = 0', ins: ['xF', 'x', 'F', 'n'] },
   { doc: 'a = 1', ins: ['e+5', 'e5', 'e+'] },
   { doc: 'x = a\\u0041;', ins: ['b', '{', '}', '\\', 'u'] },
