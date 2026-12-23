@@ -1058,12 +1058,12 @@ function windowRelexStepFn(m: RelexMode): Fn {
             : [if_(eq(mi(at('oldToks', 'i'), 'end'), ST), [BREAK])]),
           if_(eq(mi(at('oldToks', 'i'), 'td'), I(0)), [set('rb', 'i'), BREAK]),
         ]),
-        // A root region: none of those is at depth 0 (a tag's tokens are, its text after it is):
+        // None of those is at depth 0 (the edit is inside an element or a template, or after a tag in a root region):
         // the anchor is the last one before them at depth 0 (the walk back below).
-        ...(m.root ? [if_(lt('rb', I(0)), [
+        if_(lt('rb', I(0)), [
           set('rb', 'rb0'),
           while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
-        ])] : []),
+        ]),
       ]),
     );
   }

@@ -720,6 +720,12 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
       const init = head + 'let a = 1;\nf(a);\n'.repeat(80);
       return { init, batches: [[[head.length + 688, head.length + 689, '9']]], large: true, maxRelexed: 15 };
     }),
+    // An edit inside an element or a template's hole, no token near it at depth 0: the window begins before that element or
+    // template, as many tokens in a text four times as long. (It began at the start of the text.)
+    ...['x = <a b="c">t {y}</a>;\n', 'x = `t${f(y)}`;\n'].flatMap((tail) => [80, 320].map((n) => ({ tail, n }))).map(({ tail, n }): EditScenario => {
+      const init = 'let a = 1;\nf(a);\n'.repeat(n) + tail, at = init.lastIndexOf('y');
+      return { init, batches: [[[at, at + 1, 'z']]], large: true, maxRelexed: 24 };
+    }),
   ],
   templatejs: [
     { init: '`a${x}b`;', batches: [[[4, 5, 'y']]] },

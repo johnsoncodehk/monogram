@@ -391,8 +391,9 @@ nodes. The element reading of a type-position `<T>(x: T) => T` never rejoins, so
 ## Relex
 
 The rule is the template rule, unchanged: a window restarts at a token recorded at depth 0
-(outside every frame) and resyncs only at depth 0 on both sides; the frame stack is never
-reconstructed. Every token inside an undecided type-parameter signature, and the token that
+(outside every frame), the last one before the edit however far back it is, and resyncs only at
+depth 0 on both sides; the frame stack is never reconstructed. So an edit inside an element or a
+template relexes that whole outermost one. Every token inside an undecided type-parameter signature, and the token that
 decides it, records one level deeper (the signature is lexer state, as a frame is).
 
 A token is also decided by what its lexer READ: its match, and the failed attempts before it at
@@ -431,8 +432,7 @@ anchor. Root region: the interpreter's lexer keeps the root frame on the stack, 
 a markup file records depth > 0 in the interpreter (it has no relex). The portable relex counts
 the root frame only while it holds a tag (`relexRootDepth`): the root's children are depth 0 (the
 state "root children, no open frame" is the lexers' start: lexFrom pushes the root frame on an
-empty stack), and when the tokens right before an edit are in a tag the anchor is the last
-depth-0 token before them.
+empty stack).
 
 `test/incremental-grammars.ts` has the exhaustive frame class: every one-character insertion of
 the characters that open, close or change a frame, and every deletion, at every offset of
