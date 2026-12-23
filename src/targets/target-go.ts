@@ -1769,7 +1769,7 @@ ${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, re := ${guess
 ${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tcut := p.cc >= 0; if cut { p.toks = p.cf }\n' : ''}${recovery ? `\tif p.tot {
 \t\tq := p.relexKept(); p.rlx++
 \t\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}
-${rb ? '\t\tif cut { p.cf, p.toks = p.toks, p.capCut() }\n' : ''}\t\tp.toksNew()
+${rb ? '\t\tif cut { p.cf = p.toks; p.toks = p.capCut() }\n' : ''}\t\tp.toksNew()
 \t\treturn q, 0
 \t}
 ` : ''}\tu := p.toks
@@ -1779,7 +1779,7 @@ ${rb ? '\t\tif cut { p.cf, p.toks = p.toks, p.capCut() }\n' : ''}\t\tp.toksNew()
 \tfor q < len(u) && q < len(t) && u[q] == t[q] { q++ }
 \tif err != nil { p.lxBad = true } else { for r < len(u)-q && r < len(t)-q && u[len(u)-1-r] == t[len(t)-1-r] { r++ } }
 \tp.toks = t; p.rlx++${recovery ? '\n\tp.kp = append(p.kp, keptToks{0, nil, p.kg, u}); p.kg = p.enGen(); p.kpTrim() // (HELD EXTENTS: a strict parse leaves whole lists; kg -1: the first may be that of a total lex, with other tokens)' : ''}
-${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.cf, p.toks, r = t, p.capCut(), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
+${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.cf = t; p.toks, r = p.capCut(), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
 \treturn q, r
 }
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.

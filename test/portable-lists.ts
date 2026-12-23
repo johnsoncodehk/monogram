@@ -70,6 +70,16 @@ const CONFLICTS: Record<string, [string, number][]> = { regexjs: [['return /aa/a
 // finish; the gates' emission, recovery 'verify', stops at the re-lex in every target). Every runner gives one tree.
 const SIGNATURE_SLASHES: Record<string, string[]> = { typescriptreact: ['<T>(()(p={/ /))=>/', '<T>( x = {} / (1 / 2) => 3', 'let f: { <T>(x: { [{} / (1 / 2]: any }): T }'] };
 
+// Broken texts whose `/` is demanded in its other form inside a re-bind's capped operand (`q ? (b/) : …`, read up to
+// a `:`), and the steps their recovery may take: about twice the most it takes (395; 30,260). Fails when the
+// capped operand keeps the tokens from before the demand: the parser then demands the same slash again, one call
+// deeper each time, without end (Go did: its emitted `p.cf, p.toks = p.toks, p.capCut()` cut the old list).
+const CAPPED: [string, number][] = [
+  ['x = q ? (b/) : (x) => ({} / 1);', 800],
+  ['export default a ? (b/) : <T, U>(/* c */b = a / 2,({}<a b={({}/) / b / li?: A.B, [a]: 1 /* ( */): string => { return 1 };', 60_000],
+];
+const CAPPED_SLASHES: Record<string, [string, number][]> = { typescript: CAPPED, typescriptreact: CAPPED };
+
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8Batches(init: string, batches: EditBatch[]): EditBatch[] {
   const u8 = (s: string, jsIdx: number) => Buffer.byteLength(s.slice(0, jsIdx), 'utf8');
@@ -413,6 +423,14 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
       const got = total(r), want = total(runners[0]!);
       if (got === want && !got.startsWith('crash')) continue;
       gate.failures++; console.log(`  ${c.grammar}/${r.label}: total parse of ${JSON.stringify(src)} ${got.startsWith('crash') ? got.slice(0, 400) : "differs from the TypeScript target's"}`);
+    }
+
+    for (const [src, most] of CAPPED_SLASHES[c.grammar] ?? []) {
+      const total = (x: Runner): [string, number] => { try { const t = x.total([src])[0]!; return [JSON.stringify([t.cst, t.errors, t.strict]), t.steps]; } catch (e) { return [`crash: ${(e as Error).message.slice(0, 300)}`, 0]; } };
+      const [got, steps] = total(r), [want] = total(runners[0]!);
+      const wrong = got.startsWith('crash') ? got : got !== want ? "differs from the TypeScript target's" : steps < 1 || steps > most ? `took ${steps} steps, expected at most ${most}` : '';
+      if (wrong) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: total parse of ${JSON.stringify(src)} ${wrong}`); }
+      else console.log(`  ${c.grammar}/${r.label}: a slash demanded in a capped operand of ${JSON.stringify(src.slice(0, 32))}: ${steps} steps, at most ${most}`);
     }
 
     for (const d of r.runOnStack ? DEEP[c.grammar] ?? [] : []) {
