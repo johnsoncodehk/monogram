@@ -260,6 +260,7 @@ const sexpr: Lowering = {
     vList: (cx, l) => cx.atom(form('list-value', l.c), 'val_any', 'val_any'),
     vNewList: (cx) => cx.atom(form('make-value-list'), 'vals_any', 'vals_any', { owned: true }),
     vPush: (_cx, l, r) => [form('value-push!', l, r.c)],
+    vListOn: (cx, base, l) => cx.atom(form('list-append', base.c, l.c), 'val_any', 'val_any'),
     vItems: (cx, r) => cx.atom(form('list-items', r.c), 'vals_any', 'vals_any'),
     vIs: (_cx, r, val) => at(form('value-is?', r.c, val === null ? 'null' : typeof val === 'boolean' ? (val ? '#t' : '#f') : JSON.stringify(val))),
     vPresent: (_cx, r) => at(form('present?', r.c)),
@@ -312,7 +313,7 @@ function census(fns: Fn[]): Map<string, number> {
     if (e.k === 'tab') bump('table-ref');
     if (e.k === 'call' && sigs.get(e.fn)?.method) bump('send');
     // Shape values (algo-ir's own section): each its form; a node's / record's fields one each.
-    const SHAPE_HEAD: Partial<Record<Expr['k'], string>> = { vConst: 'val', vAbsent: 'absent', vText: 'val-text', mkNode: 'make-node', mkRecord: 'make-value-record', vList: 'list-value', vNewList: 'make-value-list', vItems: 'list-items', vIs: 'value-is?', vPresent: 'present?', vNeed: 'need', vMissing: 'missing' };
+    const SHAPE_HEAD: Partial<Record<Expr['k'], string>> = { vConst: 'val', vAbsent: 'absent', vText: 'val-text', mkNode: 'make-node', mkRecord: 'make-value-record', vList: 'list-value', vNewList: 'make-value-list', vListOn: 'list-append', vItems: 'list-items', vIs: 'value-is?', vPresent: 'present?', vNeed: 'need', vMissing: 'missing' };
     if (SHAPE_HEAD[e.k]) bump(SHAPE_HEAD[e.k]!);
     if (e.k === 'mkNode' || e.k === 'mkRecord') for (const f of e.fields) { bump('node-field'); ex(f.e); }
     for (const v of Object.values(e)) {

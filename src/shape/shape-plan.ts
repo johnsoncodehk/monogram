@@ -336,6 +336,23 @@ function eachTerm(t: unknown, f: (t: Term) => void): void {
   if (typeof (t as { t?: unknown }).t === 'string') f(t as Term);
   for (const x of Object.values(t)) eachTerm(x, f);
 }
+/** How often one evaluation of a term reads the value of the child (or, `bound`, of the variable) `name`: a test of its kind
+ * or arm reads no value, and what stands in a loop counts as twice. */
+function readsOf(t: unknown, name: string, bound = false): number {
+  if (t === null || typeof t !== 'object') return 0;
+  const all = (x: unknown): number => (x === null || typeof x !== 'object' ? 0 : Object.values(x).reduce((n: number, y) => n + readsOf(y, name, bound), 0));
+  const most = (xs: unknown[]): number => Math.max(0, ...xs.map((x) => readsOf(x, name, bound)));
+  const y = t as Term;
+  switch (y.t) {
+    case 'armOf': case 'present': return 0;
+    case 'onKind': case 'branch': return most([...Object.values(y.cases), y.t === 'onKind' ? y.else : undefined]);
+    case 'match': return readsOf(y.on, name, bound) + most([...Object.values(y.cases), y.else]);
+    case 'if': return readsOf(y.cond, name, bound) + most([y.then, y.else]);
+    case 'map': return 2 * readsOf(y.body, name, bound);
+    case 'fold': return readsOf(y.init, name, bound) + 2 * readsOf(y.body, name, bound);
+    default: return ('name' in y && y.name === name && y.t !== 'let' && (y.t === 'var') === bound ? 1 : 0) + all(y);
+  }
+}
 const inhReads = (t: unknown): Set<string> => { const out = new Set<string>(); eachTerm(t, (x) => { if (x.t === 'inh') out.add(x.attr); }); return out; };
 
 /** A READER-APPLIED TOP (docs/SHAPE.md "Inherited equations"): an arm term `let(x, X, iff(c, W[x],
@@ -529,7 +546,11 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
       const ownSyn = new Set(synDecls.flatMap(([, d], k) => (d.rules[r.name]?.[arm] !== undefined ? [k] : [])));
       const templates = new Map<RuleExpr, number>();
       sites.templates = templates;
-      const compiler = () => new ArmCompiler(shape, info, num, positional(r, key, info), key.startsWith('led') ? 1 : 0, marked, cooks, cx, eqs, at, readStats, ownSyn, usedRecs, wants, strided, templates);
+      // The left operand of a led arm is read by this arm only: the engine builds the arm once it is accepted, and puts what
+      // it built in the operand's place. (A re-bound arm, and one of a rule with variants, can be built again.)
+      const i = Number(key.slice(3)), leftOnce = key.startsWith('led') && r.kind === 'pratt' && (r.ledRebind[i] ?? null) === null && variants(r.name).length === 0
+        && [term, ...synDecls.map(([, d]) => d.rules[r.name]?.[arm]), ...eqs.values()].reduce((n: number, t) => n + readsOf(t instanceof Map ? [...t.values()] : t, 'left'), 0) === 1;
+      const compiler = () => new ArmCompiler(shape, info, num, positional(r, key, info), key.startsWith('led') ? 1 : 0, marked, cooks, cx, eqs, at, readStats, ownSyn, usedRecs, wants, strided, templates, leftOnce);
       // The arm's synthesized attributes and threads (a reason it cannot is the arm's reason too).
       let attrWhy: string | undefined;
       for (const [k, [attr, d]] of synDecls.entries()) {
@@ -730,7 +751,7 @@ function fieldsMayMiss(fns: Fn[], dropped: Set<Expr>): Map<string, Set<string>> 
     const miss = (e: Expr): boolean => {
       if (dropped.has(e)) return false;
       switch (e.k) {
-        case 'vNeed': case 'vConst': case 'vAbsent': case 'vText': case 'vList': return false;
+        case 'vNeed': case 'vConst': case 'vAbsent': case 'vText': case 'vList': case 'vListOn': return false;
         case 'mkNode': case 'mkRecord': return e.fields.some((x) => miss(x.e));
         // (a node's own fields were checked when it was built; what a printer finds no kind for it checks itself)
         case 'vField': return false;
@@ -949,7 +970,7 @@ function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExp
 // ── Terms to construct plans ──
 // A scope: the arm, a branch, or one iteration (`base`: the repetitions consumed to reach it), over
 // the slots lo..hi (algo-ir variables), with the variables bound around it.
-type Bound = { val: string; start: string; end: string };
+type Bound = { val: string; start: string; end: string; own?: boolean };   // own: a list that the reader may extend in place
 // `origin`: the variable a fixed offset (Pos.lo) counts from (the arm's slot b; an iteration's first
 // slot); `hiOk`: hi is the arm's last slot + 1 (Pos.hi counts back from it); `taken`: the branches
 // (grammar items) known taken in this scope (a branch case's).
@@ -991,9 +1012,12 @@ class ArmCompiler {
   private tpl: TemplateView | null = null;
   /** The template arm (AttrCx.templateArm) that builds each template reference of this arm. */
   private templates: Map<RuleExpr, number>;
+  /** The arm's left operand is read by one term of it, once, and by nothing else. */
+  private leftOnce: boolean;
   // The list items read by stride (a list with no marker): none may be marked by a later plan.
   private strided: Set<RuleExpr>;
-  constructor(shape: Shape, info: ArmInfo, num: Numbering, pos: Map<RuleExpr, number>, lo0: number, marked: Map<RuleExpr, number>, cooks: Set<CookFn>, cx: AttrCx, eqs: Eqs, at: Positions | null, reads: ReadStats, ownSyn: Set<number>, usedRecs: Set<number> = new Set(), wants: Wants = { all: false, tags: new Set() }, strided: Set<RuleExpr> = new Set(), templates: Map<RuleExpr, number> = new Map()) {
+  constructor(shape: Shape, info: ArmInfo, num: Numbering, pos: Map<RuleExpr, number>, lo0: number, marked: Map<RuleExpr, number>, cooks: Set<CookFn>, cx: AttrCx, eqs: Eqs, at: Positions | null, reads: ReadStats, ownSyn: Set<number>, usedRecs: Set<number> = new Set(), wants: Wants = { all: false, tags: new Set() }, strided: Set<RuleExpr> = new Set(), templates: Map<RuleExpr, number> = new Map(), leftOnce = false) {
+    this.leftOnce = leftOnce;
     this.templates = templates;
     this.shape = shape; this.info = info; this.num = num; this.pos = pos; this.lo0 = lo0; this.marked = marked; this.cooks = cooks; this.cx = cx; this.eqs = eqs;
     this.at = at; this.reads = reads; this.ownSyn = ownSyn; this.usedRecs = usedRecs; this.wants = wants; this.strided = strided;
@@ -1548,7 +1572,12 @@ class ArmCompiler {
       case 'list': {
         const l = this.tmp();
         out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'vNewList' } });
-        for (const x of t.items) {
+        // A list that begins with all of another one that is made already: the other is extended (a union's members; what a
+        // `fold` has gathered).
+        const lead = t.items[0], on = lead !== undefined && 'spread' in lead && t.items.length > 1 ? lead.spread : undefined;
+        const held = on?.t === 'var' ? this.lookupVar(s, on.name)?.own : on?.t === 'field' ? this.leftOnce && on.name === 'left' : undefined;
+        const base = held === undefined ? undefined : this.bindVal(this.val(on!, s, out), out);
+        for (const x of base === undefined ? t.items : t.items.slice(1)) {
           if ('spread' in x) {
             const sv = this.bindVal(this.val(x.spread, s, out), out), e = this.tmp();
             out.push({ k: 'forEach', v: e, list: { k: 'vItems', e: v(sv) }, body: [{ k: 'vPush', list: l, e: v(e) }] });
@@ -1558,6 +1587,7 @@ class ArmCompiler {
             out.push({ k: 'vPush', list: l, e: v(e) });
           }
         }
+        if (base !== undefined) return { k: 'vListOn', base: v(base), e: v(l), own: held! };
         return { k: 'vList', e: v(l) };
       }
       case 'match': {
@@ -1615,7 +1645,7 @@ class ArmCompiler {
           return { k: 'vList', e: v(l) };
         }
         const init = this.bindVal(this.val(t.init, s, out), out);
-        const acc: Bound = { val: init, start: this.tmp(), end: this.tmp() };
+        const acc: Bound = { val: init, start: this.tmp(), end: this.tmp(), own: t.init.t === 'list' && readsOf(t.body, t.acc, true) <= 1 };
         if (t.init.t === 'child') {
           out.push({ k: 'let', name: acc.start, ty: 'int', init: this.spanEdge(s, t.init.name, 'start', out) });
           out.push({ k: 'let', name: acc.end, ty: 'int', init: this.spanEdge(s, t.init.name, 'end', out) });

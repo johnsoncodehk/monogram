@@ -1042,7 +1042,14 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     const m = matched(n);
     return { info: m.info, base: [], frame: m.frame, vars: new Map(), m, node: n, inh };
   }
+  // A node's value in each context it was asked for in: a term can read one child several times (`onKind`, then `field`), and
+  // evaluated again each time, a union of n members, which nests n deep, took 2^n evaluations.
+  const values = new WeakMap<CstNode, { inh: Inh; val: ShapeValue | undefined }[]>();
+  const sameContext = (a: Inh, b: Inh): boolean => Object.keys(inhs).every((k) => a[k] === b[k]
+    || (Array.isArray(a[k]) && Array.isArray(b[k]) && a[k].length === b[k].length && a[k].every((x, i) => x === (b[k] as ShapeValue[])[i])));
   function valueOf(n: CstNode, inh: Inh): ShapeValue | undefined {
+    const known = values.get(n) ?? [];
+    for (const x of known) if (sameContext(x.inh, inh)) return x.val;
     const s = scopeOf(n, inh);
     const t = spec.rules[n.rule]?.[s.m.info.arm];
     if (t === undefined) throw new ShapeUnmapped(n.rule, s.m.info.arm);
@@ -1052,6 +1059,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
     for (const attr of nodesAttrs) {
       if ((inh[attr] as ShapeValue[]).length > 0 && !placed.get(n)?.has(attr)) throw new ShapeUnmapped(n.rule, `${s.m.info.arm} (handed ${attr})`);
     }
+    values.set(n, [...known, { inh, val }]);
     return val;
   }
   function synOf(n: CstNode, attr: string): Scalar {

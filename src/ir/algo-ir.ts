@@ -127,6 +127,10 @@ export type Expr =
   // plan nest last-in first-out: each is opened, filled and closed (vList) inside the one plan step
   // that builds it, an item pushed only after its own value is complete (src/shape/shape-plan.ts).
   | { k: 'vNewList' }
+  // The list of the elements of the list value `base` followed by those of the value list `e`, in time that does not grow
+  // with `base` when lists are extended one after the other (a union's members, each operator adding one). `base` keeps its
+  // own elements for whoever else reads it, unless `own`: nothing reads it, or what holds it, after this.
+  | { k: 'vListOn'; base: Expr; e: Expr; own: boolean }
   // The elements of a list value (a value list; a spread item reads it).
   | { k: 'vItems'; e: Expr }
   // Whether a value is the scalar v (bool); whether it is a value at all (not absent).
@@ -447,6 +451,7 @@ export interface ShapeLowering {
   vWith(cx: Cx, e: R, fields: [string, R][], start: R, end: R, kinds: string[], where: string): R;
   vList(cx: Cx, l: R): R;
   vNewList(cx: Cx): R;
+  vListOn(cx: Cx, base: R, l: R, own: boolean): R;
   vPush(cx: Cx, l: string, r: R): Lines;
   vItems(cx: Cx, e: R): R;
   vIs(cx: Cx, e: R, v: string | number | boolean | null): Printed;
@@ -760,6 +765,11 @@ class Printer implements Cx {
         return this.shapeL().vList(this, l);
       }
       case 'vNewList': return this.shapeL().vNewList(this);
+      case 'vListOn': {
+        const l = this.expr(e.e);
+        if (!isValList(l.ty)) throw new Error('algo-ir: vListOn of a non-value list');
+        return this.shapeL().vListOn(this, this.valR(e.base), l, e.own);
+      }
       case 'vItems': return this.shapeL().vItems(this, this.valR(e.e));
       case 'vIs': return { ...this.shapeL().vIs(this, this.valR(e.e), e.v), ty: 'bool', nat: 'bool' };
       case 'vPresent': return { ...this.shapeL().vPresent(this, this.valR(e.e)), ty: 'bool', nat: 'bool' };

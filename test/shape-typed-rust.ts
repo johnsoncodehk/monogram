@@ -5,7 +5,7 @@
 // does: a typed Rust build that differs from the reference (a construct, a type, a writer).
 // Needs rustc (on this box through the rustlink wrapper: PATH=$SHARED/rustlink/bin:$PATH).
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
@@ -14,8 +14,9 @@ import { rustTarget } from '../src/targets/target-rust.ts';
 import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
-import { absent, branch, c, child, cook, fold, iff, list, map, match, node, onKind, or, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
-import { alt, token, rule, defineGrammar, many, many1, not, opt, plus, oneOf, range, sep, arm, field } from '../src/api.ts';
+import { absent, branch, c, child, cook, field as of, fold, iff, list, map, match, node, onKind, or, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
+import type { Term } from '../src/shape/shape2-schema.ts';
+import { alt, token, rule, defineGrammar, many, many1, not, opt, plus, oneOf, range, sep, arm, field, left } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
 import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -164,6 +165,105 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
     P: { program: node('P', { body: child('item') }) },
   } }), ['c { }', 'c ^ a { }', 'c ^ a, { }', 'c ^ a, b { }', 'c ^ a, (b), c, { }', 'c ^ { }', 'c ^ _ { }', 'c ^ a _ (b), c ^ (c) _ { }', 'c ^ (a) { x; } c _ b { }', 'c ^ , { }', 'c a { }',
     'c { ! a; }', 'c { ! ? * + a; b; }', 'c { ! - a; - ? * a; + - ! ? b; - c; ! - ?; }', 'c { ! - a; - ? * a; + - ! ? b; - c; }', 'c { ! * ; }', 'c { x; @ - a - b; @; y; }', 'c { x; @ - a - b; @ - c - d }', 'c { @ - a }', 'c { @ }', 'c { @ - }', 'c { #a.b; #a . b.c; #a.b.c.d; }', 'c { #a; }', 'c ^ a { ! x; } c { ? y; }', '']);
+}
+
+// A list that begins with all of another (the members of a union, to which each operator adds one; what a `fold` gathers) extends
+// that one. Copied for every member, 32,000 members took the TypeScript parser 13 seconds, and more than 5,800 made the Rust
+// parser panic (shape-plan.ts vListOn). The rows: short, and past the length from which a copy is given room; members that make
+// lists of their own in between; and the same union read again after one alternative with it was given up.
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const T = rule(($) => [arm('name', field('id', ID)), arm('tuple', '<', sep(field('of', $), ','), '>'), arm('group', '(', field('inner', $), ')'), arm('or', $, '|', not('|'), field('next', $))], { prec: [left('|')] });
+  const S = rule(() => [arm('one', field('a', T), '!'), arm('two', field('b', T), '?'), arm('all', '=', many(field('item', T)), ';')]);
+  const P = rule(() => [arm('program', many(field('item', S)))]);
+  const g = defineGrammar({ name: 'liston', tokens: { WS, ID }, rules: { T, S, P }, entry: P });
+  // (`kept`: the node also holds the members its left operand had, so that list must stay as it is)
+  const shapeOf = (name: string, more: Record<string, Term>) => defineShape(g, { name, rules: {
+    T: { name: node('Name', { name: text('id') }), tuple: node('Tuple', { of: child('of') }), group: node('Group', { inner: child('inner') }),
+      or: node('Or', { types: onKind('left', { Or: list(spread(of('left', 'types')), child('next')) }, list(child('left'), child('next'))), ...more }) },
+    S: { one: node('One', { a: child('a') }), two: node('Two', { b: child('b') }), all: node('All', { items: fold('item', list(), 'acc', list(spread(v('acc')), child('item'))) }) },
+    P: { program: node('P', { body: child('item') }) },
+  } });
+  const shape = shapeOf('liston-ast', {}), kept = shapeOf('listkept-ast', { before: onKind('left', { Or: of('left', 'types') }, absent) });
+  const union = (n: number, member: (i: number) => string): string => Array.from({ length: n }, (_, i) => member(i)).join(' | ');
+  const plain = (): string => 'a', mixed = (i: number): string => (i % 3 === 0 ? '<a, b | c>' : i % 7 === 0 ? `(${union(20, (j) => (j % 2 ? '<b>' : 'c'))})` : 'd');
+  const texts = ['a | b!', 'a | b | c?', 'a | <b, c> | d | <e>?', ...[15, 16, 17, 33, 60].flatMap((n) => [plain, mixed].map((m) => `${union(n, m)}?`)), `(${union(40, mixed)}) | a!`,
+    `= a <b> ${'a <b, c> '.repeat(30)}(a | b);`, `= ${'a '.repeat(40)};`, '= ;', 'a | b', 'a | | b!'];
+  check('liston', shape, texts);
+  check('listkept', kept, texts);
+  // The TypeScript parser, which extends the array itself: its trees, and how many items it moves as the union doubles.
+  const build = async (name: string, s: AnyShape) => { const file = join(TMP, `${name}.ts`); writeFileSync(file, emitParser(g, tsTarget, { shape: s })); return import(pathToFileURL(file).href); };
+  const ts = await build('liston', shape), tsKept = await build('listkept', kept);
+  for (const [m, sh, name] of [[ts, shape, 'liston'], [tsKept, kept, 'listkept']] as const) for (const src of texts) {
+    let got: string;
+    try { const x = m.parse(src); got = x === null ? 'R' : `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(x))))}`; } catch (e) { got = /Parse error|Unexpected|syntax/i.test(String(e)) ? 'R' : String(e); }
+    rows++; kinds.set(`${name} ts`, (kinds.get(`${name} ts`) ?? 0) + 1);
+    if (got !== want(sh, src)) { failures++; console.error(`✗ ${name} (ts) ${JSON.stringify(src).slice(0, 120)}:\n    ${got.slice(0, 200)}`); }
+  }
+  const moved = (src: string): number => {
+    const { push, concat } = Array.prototype;
+    let n = 0;
+    Array.prototype.push = function (...x) { n += x.length; return push.apply(this, x); };
+    Array.prototype.concat = function (...x: any[]) { n += this.length; return concat.apply(this, x); };
+    try { return ts.parse(src).body[0].a.types.length === src.split(' | ').length || src.includes('<') ? n : NaN; } finally { Object.assign(Array.prototype, { push, concat }); }
+  };
+  const sizes = [1000, 2000], words = typedRustLines('liston', shape, sizes.flatMap((n) => [plain, mixed].map((m) => `${union(n, m)}!`))).map((l) => Number(l.split('\t')[2]));
+  for (const [k, m] of [plain, mixed].entries()) {
+    const at = sizes.map((n) => moved(`${union(n, m)}!`)), ws = sizes.map((_, i) => words[2 * i + k]!);
+    rows += 2; kinds.set('liston linear', (kinds.get('liston linear') ?? 0) + 2);
+    if (!(at[1]! < 2.5 * at[0]!)) { failures++; console.error(`✗ liston (ts): ${sizes} members move ${at} items`); }
+    if (!(ws[1]! < 2.5 * ws[0]!)) { failures++; console.error(`✗ liston: ${sizes} members take ${ws} words of lists`); }
+  }
+  // No parse gives up an alternative after it has extended a list that the next one extends too (a node is built once its arm is
+  // accepted), so the Rust builder's method is called here: lists made, extended (often the same one twice), and all taken back
+  // to an earlier state, at random; after each step every list that is left has its own items. Then counted: extended a million
+  // times, with another list made each time, it takes at most a fixed number of words an item.
+  const dir = join(TMP, 'liston-model'), main = join(dir, 'main.rs'), bin = join(dir, 'main');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(main, `${emitParser(g, rustTarget, { shape })}
+fn main() {
+    let (mut a, mut x, mut item) = (Ast::default(), 88172645463325252u64, 0u64);
+    let mut rnd = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 16) as usize % n };
+    let mut lists: Vec<(W, Vec<W>)> = Vec::new();
+    let mut marks: Vec<((usize, usize), usize)> = Vec::new();
+    let (mut extended, mut undone, mut twice) = (0, 0, 0);
+    let mut last = usize::MAX;
+    for step in 0..60000 {
+        match rnd(20) {
+            0..=2 => marks.push((a.checkpoint(), lists.len())),
+            3 if !marks.is_empty() => { let at = rnd(marks.len()); a.restore(marks[at].0); lists.truncate(marks[at].1); marks.truncate(at + 1); undone += 1; }
+            4 if !marks.is_empty() => { marks.pop(); }
+            5 | 6 => { let n = rnd(24); let at = a.ls.len(); let mut own = Vec::new(); for _ in 0..n { item += 1; a.ls.push(item); own.push(item); } lists.push((a.w_list(at), own)); }
+            _ if !lists.is_empty() => {
+                // (one of the newest, or the one that was extended last, again)
+                let i = if last < lists.len() && rnd(3) == 0 { twice += 1; last } else { lists.len() - 1 - rnd(lists.len().min(3)) };
+                last = i;
+                let (from, mut own) = lists[i].clone();
+                let at = a.ls.len();
+                for _ in 0..1 + rnd(4) { item += 1; a.ls.push(item); own.push(item); }
+                lists.push((a.w_list_on(from, at), own));
+                extended += 1;
+            }
+            _ => {}
+        }
+        // (the newest ones each time, all of them now and then)
+        let from = if step % 500 == 0 { 0 } else { lists.len().saturating_sub(12) };
+        for (w, own) in &lists[from..] { assert!(w_items(&a.slab, *w).eq(own.iter().copied()), "step {step}: a list does not have its own items"); }
+        if a.slab.len() > 200000 { a.slab.clear(); lists.clear(); marks.clear(); }
+    }
+    println!("{}", extended > 20000 && undone > 1000 && twice > 5000);
+    let mut b = Ast::default();
+    let mut w = b.w_list(0);
+    for i in 0..1000000u64 { b.ls.push(i); w = b.w_list_on(w, 0); b.ls.push(7); b.w_list(0); }
+    println!("{}", w as usize & 0xFF_FFFF == 1000000 && b.slab.len() <= 6000000 && w_items(&b.slab, w).eq(0..1000000));
+}
+`);
+  cachedRustc(['-A', 'warnings', '-C', 'opt-level=1', '-C', 'debug-assertions=on', '--edition', '2021', main, '-o', bin], { timeout: 600_000 });
+  let got: string;
+  try { got = execFileSync(bin, { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim(); } catch (e) { got = String((e as { stderr?: Buffer }).stderr).slice(0, 300); }
+  rows += 2; kinds.set('liston model', 2);
+  if (got !== 'true\ntrue') { failures++; console.error(`✗ liston, lists extended, undone and extended again: ${got}`); }
 }
 
 // The nesting limit (parser-ir.ts DepthPlan): the typed parser prints a step that several arms share in place, where the CST

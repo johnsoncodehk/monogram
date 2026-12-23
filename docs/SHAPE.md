@@ -249,8 +249,10 @@ the child beforehand. Nothing is handed down, so every target builds it, in one 
   kind writes these fields, `absent` when it has nothing for them: a node never gains a field.
 
 `export declare function f(): void;` is so one FunctionDeclaration: the arm of `export` takes the declaration it
-wraps and gives it `modifiers` and the start of `export`. The right-nested `A | (B | C)` of the grammar is flattened by
-the parent, which reads `field('right', 'types')` when the right side is a UnionType.
+wraps and gives it `modifiers` and the start of `export`. The left-nested `(A | B) | C` of the grammar is flattened by
+the parent, which reads `field('left', 'types')` when the left side is a UnionType. A list that begins with all items of another one
+(`list(spread(field('left', 'types')), child('type'))`, and a `fold` that gathers a list) extends that list and does not copy it, so a union costs the same for
+each member however long it is.
 
 A template with holes is built the same way in every target: its head, then each hole's expression with the text
 after it (the `substitution` case of the template's `branch`), as an arm of its own.
@@ -311,7 +313,7 @@ treatments from the spec; neither is a term the author writes:
   its leading blanks). `<a.b-c>` is a name by the JSX specification, and its AST is built; tsc rejects the text.
 - **Types.** A TypeReference's name is an EntityName: `A.B<T>` is built from the TypeReference `A`, whose name the
   parent reads (`field`; over a `typeof`, the TypeQuery with its type arguments). A union / intersection is
-  right-nested in the grammar and flat in tsc: the parent takes over the members of its right operand.
+  left-nested in the grammar and flat in tsc: the parent takes over the members of its left operand.
 - **Not in the subset (tsc).** A text that holds one of these has no AST, and the parser says which it is; never a wrong node:
   - a dotted namespace name, `namespace A.B {}`: tsc nests the modules to the right, `fold` nests to the left;
   - an optional chain in a decorator (`@a?.b`), a decorator on an object's member, a JSDoc function type (`function(x): T`),

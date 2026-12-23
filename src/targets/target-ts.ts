@@ -2379,6 +2379,7 @@ const tsLowering: Lowering = {
     // The array is the value itself (the node's field): built in place.
     vNewList: (cx) => cx.atom('[]', 'vals_any', 'vals_any', { owned: true }),
     vPush: (_cx, l, r) => [`${l}.push(${r.c});`],
+    vListOn: (cx, base, l, own) => cx.atom(`${own ? '_listOn' : '_listOf'}(${base.c} as ShapeValue[], ${l.c})`, 'val_any', 'val_any'),
     vItems: (cx, r) => cx.atom(`(${r.c} as ShapeValue[])`, 'vals_any', 'vals_any'),
     vIs: (_cx, r, val) => ({ c: `${tsWrap(r, 4)} === ${val === null ? 'null' : JSON.stringify(val)}`, prec: 3 }),
     vPresent: (_cx, r) => ({ c: `${tsWrap(r, 4)} !== undefined`, prec: 3 }),
@@ -3336,6 +3337,10 @@ class _Missing { where: string; why: string; constructor(where: string, why: str
 function _missing(where: string, why: string): any { return new _Missing(where, why); }
 ${/"k":"(vField|vWith)"/.test(JSON.stringify(plan.fns)) ? `/** The node v, of one of \`kinds\`; any other makes the value missing. */
 function _ofKind(v: any, kinds: string[], where: string): any { if (!kinds.includes(v[${J(plan.nodeKeys.kind)}])) _throwM(_missing(where, 'unsupported')); return v; }
+` : ''}${JSON.stringify(plan.fns).includes('"own":true') ? `/** The values of \`base\`, then those of \`more\`: onto \`base\`, which nothing else reads (an observer of every node does). */
+function _listOn(base: ShapeValue[], more: ShapeValue[]): ShapeValue[] { if (_built !== null) return base.concat(more); for (const x of more) base.push(x); return base; }
+` : ''}${JSON.stringify(plan.fns).includes('"own":false') ? `/** The values of \`base\`, then those of \`more\`, in a list of their own. */
+function _listOf(base: ShapeValue[], more: ShapeValue[]): ShapeValue[] { return base.concat(more); }
 ` : ''}// A child read that is missing makes the reading arm's value missing too (finS catches it): only the
 // root's read, parse(), throws, as the evaluator throws when a unit's evaluation reads one.
 function _need(v: any): any { if (v instanceof _Missing) throw v; return v; }

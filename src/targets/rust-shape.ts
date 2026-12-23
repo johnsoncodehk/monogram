@@ -24,6 +24,8 @@ import { DIRECT_EXTERNS } from '../shape/direct-plan.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 import { recordKey, shapeTypes, type FieldType, type KindDecl, type ShapeTypes, type TypeRef } from '../shape/shape-types.ts';
+/** How long a list is before a copy of it is given room to grow (Ast::w_list_on): what most unions have costs no more than its words. */
+const ROOM = 16;
 
 export type RsShape = {
   plan: ShapePlan; types: ShapeTypes; entry: string;
@@ -316,6 +318,8 @@ export const rsShapeLowering: ShapeLowering = {
   vNewList: (cx) => cx.atom('self.ls.len()', 'vals_any', 'vals_any', { owned: true }),
   vPush: (_cx, _l, r) => [/^\w+$/.test(r.c) ? `self.ls.push(${r.c});` : `{ let w: W = ${r.c}; self.ls.push(w); }`],
   vList: (cx, l) => cx.atom(`self.w_list(${l.c})`, 'val_any', 'val_any'),
+  // (`own` is not needed: a list's length is its reader's, so what is written behind it is seen by no other)
+  vListOn: (cx, base, l) => cx.atom(`self.w_list_on(${base.c}, ${l.c})`, 'val_any', 'val_any'),
   // Borrows the slab only: a spread pushes onto ls while it reads.
   vItems: (cx, e) => cx.atom(`w_items(&self.slab, ${e.c})`, 'vals_any', 'vals_any', { owned: false }),
   vIs: (_cx, e, v) => (v === null ? { c: `${e.c} == W_NULL`, prec: 3 } : typeof v === 'string' ? { c: `self.w_is_str(${e.c}, ${constW(v)}, ${rsBytes(v)})`, prec: 100 } : typeof v === 'number' ? { c: `${e.c} == w_num(${f64Lit(v)})`, prec: 3 } : { c: `${e.c} == ${v ? 'W_TRUE' : 'W_FALSE'}`, prec: 3 }),
@@ -742,7 +746,41 @@ impl<'s> Ast<'s> {
         self.slab.extend_from_slice(&self.ls[start..]);
         self.ls.truncate(start);
         T_LIST | (s as u64) << 24 | n as u64
-    }${fns.includes('w_list_in(') ? `
+    }${fns.includes('w_list_on(') ? `
+    /// The items of the list x, then those on ls from start (ls cut back to start). x stays as it is for any other reader:
+    /// a list is its start and its length, and only words behind x are written, which no list holds that is still read.
+    /// Where x ends the slab, it grows there. Else it is copied, from ${ROOM} items on with as much room again behind it: the word
+    /// before such a list holds how many items were written and how many fit, so a second list made from the same x (the
+    /// first was given up, or is kept) finds more written than x has, and is copied. Lists extended one after the other so
+    /// cost a fixed number of words an item.
+    fn w_list_on(&mut self, x: W, start: usize) -> W {
+        const T_ROOM: u64 = 0xFFF8_0000_0000_0000; // (no item's: a number that is not one is written as f64::NAN)
+        let (s, n) = if x & TAGM == T_LIST { ((x >> 24) as usize & 0xFF_FFFF, x as usize & 0xFF_FFFF) } else { (0, 0) };
+        let (k, e) = (self.ls.len() - start, self.slab.len());
+        let room = |used: usize, fit: usize| T_ROOM | (used as u64) << 24 | fit as u64;
+        let mut at = s;
+        if n >= ${ROOM} && s > 0 && s + n < e && self.slab[s - 1] & TAGM == T_ROOM {
+            let fit = self.slab[s - 1] as usize & 0xFF_FFFF;
+            if self.slab[s - 1] == room(n, fit) && n + k <= fit {
+                self.slab[s + n..s + n + k].copy_from_slice(&self.ls[start..]);
+                self.slab[s - 1] = room(n + k, fit);
+                self.ls.truncate(start);
+                return T_LIST | (s as u64) << 24 | (n + k) as u64;
+            }
+        }
+        let mut end = 0;
+        if s + n != e {
+            let fit = if n >= ${ROOM} && e + 1 + 2 * (n + k) < 0x100_0000 { 2 * (n + k) } else { 0 };
+            if fit > 0 { self.slab.push(room(n + k, fit)); end = e + 1 + fit; }
+            at = self.slab.len();
+            self.slab.extend_from_within(s..s + n);
+        }
+        assert!(at + n + k < 0x100_0000, "shape: the list slab exceeds 2^24 words");
+        self.slab.extend_from_slice(&self.ls[start..]);
+        if end > 0 { self.slab.resize(end, W_ABSENT); }
+        self.ls.truncate(start);
+        T_LIST | (at as u64) << 24 | (n + k) as u64
+    }` : ''}${fns.includes('w_list_in(') ? `
     /// The list of ls[lo, hi), left on ls.
     fn w_list_in(&mut self, lo: usize, hi: usize) -> W {
         let s = self.slab.len();
