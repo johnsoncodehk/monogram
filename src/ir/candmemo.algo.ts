@@ -42,7 +42,8 @@
 
    The extent: maxLook is zeroed at the attempt's start and the value it had folded back at its end
    (as the recognize memo does), so at a failure max(maxLook, peekEnd) is the attempt's own furthest
-   peek: a document's row records exactly what its parse examined (test/look-extent.ts). Nothing the
+   peek: a document's row records exactly what its parse examined (test/look-extent.ts). (Put aside it is an index
+   into a token list the attempt may leave: trail.algo.ts HELD EXTENTS.) Nothing the
    memo DECIDES reads it: a plain parse in Rust keeps no look extent, and keeps the same records.
 
    Which failures are kept: those of a run in which failed work reached eight tokens or more past the
@@ -66,8 +67,9 @@ import { type int, type idx, type bool } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `rebind`: the grammar has a re-bind, whose capped operand runs on a
    prefix of the token list (rebind.algo.ts rbScanFrom): no record is read or written under one.
-   `log`: it has slash forms (a demand log). `mk`: it has a markup container (an element-name register). */
-declare const $: { rebind: bool; log: bool; mk: bool };
+   `log`: it has slash forms (a demand log). `mk`: it has a markup container (an element-name register).
+   `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS). */
+declare const $: { rebind: bool; log: bool; mk: bool; hold: bool };
 
 /* The storage: the newest record in the bucket of first cell s (-1 none) and its replacement, the bucket count
    (0 before the first record), the buckets doubled (at least 64, all -1), cell f of record r (written
@@ -104,6 +106,11 @@ export declare function lgSet(k: int, v: int): void;
 export declare function lgPush(v: int): void;
 // @rare @method
 export declare function relexOff(o: int): void;
+/* The log's length again, for what only the parser that recovers has (TypeScript reads it in place). */
+// @method @reads
+export declare function lgNow(): int;
+// @method
+export declare function lookMap(m: int, e: int): int;
 
 /* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: one past
    the furthest start kept this run (no lookup at or past it), the furthest place a failed site stopped
@@ -174,7 +181,17 @@ export function cfmHit(k: int): bool {
       if ($.mk) same = cfmRGet(r, 9) === cfmMk();
       if ($.log) {
         if (same) same = cfmRGet(r, 7) === cfmLog(lgLen(), false);
-        if (same && cfmRGet(r, 8) !== cfmRGet(r, 7)) cfmRedo(cfmRGet(r, 7), cfmRGet(r, 8));
+        if (same && cfmRGet(r, 8) !== cfmRGet(r, 7)) {
+          if ($.hold) {
+            let ml: int = maxLook;
+            let m: int = lgNow();
+            cfmRedo(cfmRGet(r, 7), cfmRGet(r, 8));
+            if (lgNow() > m) ml = lookMap(m, ml);
+            maxLook = ml;
+          } else {
+            cfmRedo(cfmRGet(r, 7), cfmRGet(r, 8));
+          }
+        }
       }
       if (same) {
         let e: int = cfmRGet(r, 3);
@@ -193,6 +210,13 @@ export function cfmHit(k: int): bool {
 // @inline @method
 export function cfmEnd(k: int, s: int, m: int, ml: int, ok: bool): bool {
   if (!ok) cfmFail(k, s, m);
+  if ($.hold) {
+    if (lgNow() > m) {
+      let e: int = lookMap(m, ml);
+      if (e > maxLook) maxLook = e;
+      return ok;
+    }
+  }
   if (ml > maxLook) maxLook = ml;
   return ok;
 }
@@ -207,6 +231,13 @@ export function cfmEndCut(k: int, s: int, m: int, ml: int, ok: bool): bool {
       if (pos > cfmFar) cfmFar = pos;
     } else {
       cfmFail(k, s, m);
+    }
+  }
+  if ($.hold) {
+    if (lgNow() > m) {
+      let e: int = lookMap(m, ml);
+      if (e > maxLook) maxLook = e;
+      return ok;
     }
   }
   if (ml > maxLook) maxLook = ml;

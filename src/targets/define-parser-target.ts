@@ -43,7 +43,7 @@ export interface SharedAlgorithms {
   // The mixfix operand re-bind (src/ir/rebind-family.ts) for one engine form: its free function
   // (`free`, once per module) or its method; `L`: the engine form's lowering, where the target
   // spells a method's receiver per form (default: the target's lowering).
-  rebindFamily(ir: ParserIR, part: 'free' | 'methods', L?: Lowering): string;
+  rebindFamily(ir: ParserIR, part: 'free' | 'methods', L?: Lowering, recovery?: boolean): string;
   // The demand form's re-parse (src/ir/reparse-family.ts): its method for one engine form.
   reparseFamily(L?: Lowering): string;
   // The compaction of a document's arena when its reclaim rule fires (src/ir/arena-family.ts): its
@@ -151,7 +151,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
-    rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined),
+    rebindFamily: (ir, part, L, recovery = false) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined, recovery && ir.slash !== undefined),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
     arenaFamily: (L) => emitArenaFamily(L ?? lowering()),
     walkFamily: (part, L) => ({ live: emitLiveFamily, shift: emitShiftFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),

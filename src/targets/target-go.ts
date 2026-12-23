@@ -142,6 +142,8 @@ let SITE_TF = false;
 // DIRECT engine (its strict tree's arena: an adopted row's node is in it), through a second print of the shared
 // interpreter over that engine (recovE); ParseTotal keeps the builder engine's (recov), over any Builder.
 let REC_ROWS_GO = false;
+// (target-ts.ts HOLD)
+let HOLD_GO = false;
 // The entry repetition's iteration body (entrySteps), which the recovering parse's enIter runs through site.
 let ENTRY_ITER_GO = '';
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
@@ -1766,7 +1768,7 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \tlxBad bool
 \tlxE *lexErr
 \trlx int
-${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tlgi []int\n\tgid int\n' : ''}`;
+${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int\n\tlgi []int\n\tgid int\n' : ''}`;
 // The trail's externs (trail.algo.ts) and the parse's edges, in Go (the family's receiver is `cu`: the
 // algorithm names a local p). A demand relexes the WHOLE text with the
 // log (the stream is a pure function of text and log, so it equals TS's window relex); the prefix and suffix
@@ -1784,7 +1786,12 @@ function trailRuntimeGo(ir: ParserIR, recovery: boolean): string {
   return `${recovery ? `func (p *cursor) enGen() int { if len(p.lg) == 0 { return 0 }; return p.lgi[len(p.lg)-1] }
 func (p *cursor) enOff(i int) int { l := p.toks; ${rb ? 'if p.cc >= 0 { l = p.cf }; ' : ''}if i < 0 { return -1 }; if i < len(l) { return int(l[i].Off) }; return 2147483647 }
 func (p *cursor) enAt(o int) int { a, b := 0, len(p.toks); for a < b { m := (a + b) >> 1; if int(p.toks[m].Off) < o { a = m + 1 } else { b = m } }; return a }
-` : ''}func (p *cursor) lgLen() int { return len(p.lg) }
+func (p *cursor) lgGen(m int) int { if m == 0 { return 0 }; return p.lgi[m-1] }
+func (p *cursor) kpGen(e int) int { return p.kp[e].g }
+func (p *cursor) kpOld(m, _, _ int) { t, _ := lexInto(p.tx, nil, &lexStacks{lg: p.lg[:m:m]}, p.tot); p.kp = append(p.kp, keptToks{0, append([]int(nil), p.lg[:m]...), p.lgGen(m), t}) }
+func (p *cursor) kpToks(e int) int { return len(p.kp[e].t) }
+func (p *cursor) kpTok(e, i int) int { return int(p.kp[e].t[i].Off) }
+` : ''}func (p *cursor) lgLen() int { return len(p.lg) }${recovery ? '\nfunc (p *cursor) lgNow() int { return len(p.lg) }' : ''}
 func (p *cursor) lgAt(k int) int { return p.lg[k] }
 func (p *cursor) lgSet(k, v int) { p.lg[k] = v${recovery ? '; p.gid++; p.lgi[k] = p.gid' : ''} }
 func (p *cursor) lgPush(v int) { if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
@@ -1802,33 +1809,33 @@ ${rb ? '\t\tif cut { p.cf, p.toks = p.toks, p.capCut() }\n' : ''}\t\tp.toksNew()
 \tq, r := 0, 0
 \tfor q < len(u) && q < len(t) && u[q] == t[q] { q++ }
 \tif err != nil { p.lxBad = true } else { for r < len(u)-q && r < len(t)-q && u[len(u)-1-r] == t[len(t)-1-r] { r++ } }
-\tp.toks = t; p.rlx++
+\tp.toks = t; p.rlx++${recovery ? '\n\tp.kp = append(p.kp, keptToks{0, nil, p.kg, u}); p.kg = p.enGen(); p.kpTrim() // (HELD EXTENTS: a strict parse leaves whole lists; kg -1: the first may be that of a total lex, with other tokens)' : ''}
 ${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.cf, p.toks, r = t, p.capCut(), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
 \treturn q, r
 }
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
-type keptToks struct { o int; l []int; t []Tok }
-func (p *cursor) kpEnd() { p.kp, p.kl = nil, nil }
+type keptToks struct { o int; l []int; g int; t []Tok }
+func (p *cursor) kpEnd() { p.kp, p.kl, p.kg = nil, nil, 0 }
 func (p *cursor) kpCount() int { return len(p.kp) }
 func (p *cursor) kpOff(e int) int { return p.kp[e].o }
 func (p *cursor) kpSum() int { n := 0; for _, x := range p.kp { n += len(x.t) }; return n }
 func (p *cursor) kpLen(e int) int { if e < 0 { return len(p.kl) }; return len(p.kp[e].l) }
 func (p *cursor) kpAt(e, k int) int { if e < 0 { return p.kl[k] }; return p.kp[e].l[k] }
-func (p *cursor) kpKeep(o, i int) { p.kp = append(p.kp, keptToks{o, p.kl, append([]Tok(nil), p.toks[i:]...)}) }
+func (p *cursor) kpKeep(o, i int) { p.kp = append(p.kp, keptToks{o, p.kl, p.kg, append([]Tok(nil), p.toks[i:]...)}) }
 func (p *cursor) kpTake(e, c int) {
 	t := make([]Tok, 0, c+len(p.kp[e].t)); t = append(t, p.toks[:c]...); p.toks = append(t, p.kp[e].t...)
 	p.kp = append(append([]keptToks(nil), p.kp[:e]...), p.kp[e+1:]...)
 }
 func (p *cursor) kpLex() int { u, q := p.toks, 0; p.toks, _ = lexInto(p.tx, nil, &lexStacks{lg: p.lg}, true); for q < len(u) && q < len(p.toks) && u[q] == p.toks[q] { q++ }; return q }
 func (p *cursor) kpSame(i int) int { t, q := p.kp[len(p.kp)-1].t, i; for q < len(p.toks) && q-i < len(t) && p.toks[q] == t[q-i] { q++ }; return q }
-func (p *cursor) kpNow() { p.kl = append([]int(nil), p.lg...) }
+func (p *cursor) kpNow() { p.kl, p.kg = append([]int(nil), p.lg...), p.enGen() }
 func (p *cursor) kpCut() { p.kp = append([]keptToks(nil), p.kp[1:]...) }
 ${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := lexInto(p.tx, nil, &lexStacks{lg: p.lg}, true); if len(t) != len(p.toks) { panic("a kept token list is not what the text lexes to") }; for i := range t { if t[i] != p.toks[i] { panic("a kept token list is not what the text lexes to") } } }\n` : ''}` : ''}func (p *cursor) toksNew() {${rb ? ' p.rbmNew();' : ''}${hasBracketCells(ir) ? ` p.${goLib('bmOpen')}();` : ''}${sk ? ' p.slLo, p.slHi, p.slOk = 0, 0, false' : ''} }
 ${rb ? `func (p *cursor) capCut() []Tok { p.toks = p.cf; return p.toks[:p.rbAt(p.cc)] }
 func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.cc, p.rlx; if c < 0 { p.cf = full }; p.cc = p.rbOff(i); p.toks = full[:i]; return }
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut() } }
 ` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
-func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
+func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd(); p.kg = -1' : ''} }
 func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
@@ -2670,7 +2677,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	if p.ob != nil {
 		if r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rHint); r >= 0 && p.siteAdopt(r, rid, run${REC_ROWS_GO ? ', -1, -1' : ''}) { return true }
 	}
-	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd
+	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd${HOLD_GO ? '\n\tsm := len(p.lg)' : ''}
 	p.lookReset()
 	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
 	// dup: the site call around this one started at this token: no row, siteSeek could not find it.
@@ -2704,7 +2711,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1|hq<<2)
 		p.th[tn0] = h
 	} else { p.tn = tn0 }
-	if svP > svM { svM = svP }
+	if svP > svM { svM = svP }${HOLD_GO ? '\n\tif len(p.lg) > sm { svM = p.lookMap(sm, svM) }' : ''}
 	if ext > svM { svM = ext }
 	p.maxLook = svM
 	return ok
@@ -3086,7 +3093,7 @@ func (p *${recv}) demand_${r.name}(op, form, p0, stop int) bool {
 const markCellsGo = (recv: string): string => `func (p *${recv}) rbMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
 func (p *${recv}) rbReset(q, sb, nb, kb int) { ${goBuildOf(recv).resetTo()} }
 `;
-function rebindRuntimeGo(recv: string, ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
+function rebindRuntimeGo(recv: string, ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   if (!hasRebind(ir)) return '';
   const sites = [...(RB_SITES.get(ids)?.get(recv) ?? new Map<string, number>()).keys()].map((k) => JSON.parse(k) as string[]);
   return `
@@ -3103,13 +3110,13 @@ ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${
 \t}
 \treturn false
 }
-${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv)).replace(RBM_NEW, '')}`;
+${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv), recovery).replace(RBM_NEW, '')}`;
 }
 // The failure memo (candmemo-family.ts) on the cursor: the buckets (a power of two of int32: the
 // newest record in each, -1 none) and the records (cfmCells int32 each), both grown with the records up to the store's
 // maximum, never with the text; the store travels with the workspace, a document or an engine from parse to parse,
 // each parse dropping what the last one kept (cfmOpen).
-function candMemoCursorGo(ir: ParserIR): string {
+function candMemoCursorGo(ir: ParserIR, recovery: boolean): string {
   if (!hasFailMemo(ir)) return '';
   return `
 type cfmStore struct {
@@ -3140,12 +3147,24 @@ func (p *cursor) cfmIn(k int) (ml int) {
 	ml, p.maxLook = p.maxLook, 0
 	return
 }
+${ir.slash && recovery ? `// Here an extent put aside may have to be taken back (trail.algo.ts HELD EXTENTS): cfmEnd is the frequent end, a success that
+// left no demand and read as far as the text before it (cost 80); cfmShut is the whole of it, and calls cfmFail only where it does something.
 func (p *cursor) cfmEnd(k int, s int, m int, ml int, ok bool) bool {
+	if ok && len(p.lg) == m && ml <= p.maxLook { return ok }
+	return p.cfmShut(k, s, m, ml, ok)
+}
+func (p *cursor) cfmShut(k int, s int, m int, ml int, ok bool) bool {
+	if !ok { if p.pos > p.cfmFar || p.cfmFar-s >= 8 { p.cfmFail(k, s, m) } }
+	if len(p.lg) > m { ml = p.lookMap(m, ml) }
+	p.maxLook = max(ml, p.maxLook)
+	return ok
+}
+` : `func (p *cursor) cfmEnd(k int, s int, m int, ml int, ok bool) bool {
 	if !ok { p.cfmFail(k, s, m) }
 	p.maxLook = max(ml, p.maxLook)
 	return ok
 }
-${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd'])}`;
+`}${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd'], recovery)}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
 // read, its memo cleared, the context word, and rbBracket.
@@ -3279,7 +3298,7 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
 \tdrops [256]bool // the leaf types b never keeps (dropsOf): such a leaf is not offered
 \tscratch []int32${ENTRY_SITES ? '\n\tsiteTab // an entry group\'s row table (a DocWith over a Builder that shifts records and adopts)' : ''}`;
   // Everything that may call a library helper first (goLib), the library after.
-  const runtimeRest = `${rebindRuntimeGo(recv, ir, ids, shared)}${demandFnsGo(recv, ir, ids, ar, shared)}`;
+  const runtimeRest = `${rebindRuntimeGo(recv, ir, ids, shared, recovery)}${demandFnsGo(recv, ir, ids, ar, shared)}`;
   const tail = `${matchTemplateW}${lookFnsR(ir, ids, ENGINE_GO_W, false)}`;
   const tailR = `${sharedFnsR(ir, ids, ENGINE_GO_W, false)}${ruleFnsW}`;
   const subs = sharedFnsGo(ir, ids, ar, ENGINE_GO_W);
@@ -4356,7 +4375,7 @@ ${ir.slash ? `func (rv *${RV}) riRbCapped(led, i, d int) bool { full, c, r := rv
 func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []Diagnostic) {${ir.slash ? `
 	// (as recoverFrom: the strict run's demands relexed its list; the recovering parse begins at the total lex's again)
 	if p.lgAny { p.toks, _ = lexInto(src, nil, &lexStacks{}, true); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }
-	p.lgOpen(src); p.tot = true` : ''}
+	p.lgOpen(src); p.tot, p.kg = true, 0` : ''}
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()${tplCookedUsed(ir) ? '\n\tp.tfEnd, p.tq = 0, 0' : ''}
@@ -4519,7 +4538,7 @@ type TotalAlign struct {
 func (p *parserW) begin(src string, toks []Tok, b Builder${G(', g Goal')}) {
 	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${hasFailMemo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 	recordToks(b, p.toks)${ir.slash ? `
-	p.lgOpen(src); p.tot = true // (total tokens: a demand lexes totally again, as runW's of a soft text)` : ''}
+	p.lgOpen(src); p.tot, p.kg = true, 0 // (total tokens: a demand lexes totally again, as runW's of a soft text)` : ''}
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
 // recovery region follows the default module unchanged, so runW cannot call it).
@@ -4834,7 +4853,7 @@ func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32
 	b.Restore(0, 0)${ir.slash ? `
 	// (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
 	if p.lgAny { p.toks, _ = lexInto(src, nil, &lexStacks{}, true); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }
-	p.lgOpen(src); p.tot = true` : ''}
+	p.lgOpen(src); p.tot, p.kg = true, 0` : ''}
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
@@ -4890,7 +4909,7 @@ export const goTarget = defineParserTarget({
     SITE_WORD = ir.sites !== null && ir.sites.word;
     TRAIL_VERIFY = opts.recovery === 'verify';
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
-    REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI;
+    REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI; HOLD_GO = REC_ROWS_GO && ir.slash !== undefined;
     ENTRY_ITER_GO = '';
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -4904,7 +4923,7 @@ export const goTarget = defineParserTarget({
     // engine's rules and the runtime pieces; then the cursor (whose recognizers every engine calls).
     const recovery = opts.recovery ? recoveryRegionGo(ir, shared, opts.recovery === 'verify') : '';
     const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
-    const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}${candMemoCursorGo(ir)}`;
+    const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared, !!opts.recovery)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}${candMemoCursorGo(ir, !!opts.recovery)}`;
     // Whether the template piece t, its lead delimiter lead bytes, has a cooked value (the span
     // scanner, strict: lex-family.ts tplSpan); a piece without one is recorded (rejectDiag).
     const tplCooked = tplCookedUsed(ir) ? `// tplEsc is the offset of the first backslash in the template piece's text from at that begins no

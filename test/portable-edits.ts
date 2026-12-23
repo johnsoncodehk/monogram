@@ -141,6 +141,8 @@ NEST_EDIT_DOCS.push({ doc: 'class A{c;x(){}\ny}', ins: [' '] });
 // (types: members of an interface and of an object type, a class and a function in a namespace)
 const NEST_EDIT_DOCS_TS: { doc: string; ins: string[] }[] = [
   { doc: 'interface I { m(): void; get a(): T }\nnamespace N { class D<T> { private x: T; f(): void { let y: { k: 1; l(): T }; y } } }\nz;', ins: NEST_INS },
+  // `...` typed at the end: the arrow head tried at `(` leaves a slash read as a division, and the document kept a row the edit had made stale.
+  { doc: 'x=(a={}/1/3', ins: ['...'] },
 ];
 // (JSX: elements in nested statements, a block in an attribute's and a child's expression)
 const NEST_EDIT_DOCS_JSX: { doc: string; ins: string[] }[] = [
@@ -228,6 +230,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
   // name and of a top-level entry glued to the one before (test/fixtures/adjjs.ts).
   adjjs: [{ doc: 'a.b;.c;x;', ins: [' ', '.', 'a'] }],
+  // A regex the parse asks for, in a grammar without slash skips: the total document of the TypeScript target threw a
+  // ReferenceError when it put back a token list (kpOld named the slash lists, which are not emitted here).
+  regexjs: [{ doc: 'y/[\\]]/', ins: [' '] }],
   // A template language whose attributes are tokens and rules (test/fixtures/vuetpl.ts): edits that
   // split and join a directive's glued parts, open and close a tag, make text of a keyword (`v-if`),
   // and open and close an interpolation.
@@ -305,6 +310,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     // an unterminated token after a type-parameter signature: the strict lex of the edited text, which stops at it, wrote
     // the tokens it read ahead into the document's own list (Go)
     { doc: '<b>(</"', ins: [' '] },
+    // an attempt that left a slash read as a division, inside a longer one: how far the longer one had read was an index
+    // into the tokens from before, so a rule remembered and the same rule read again put the repairs at two places
+    { doc: 'x (({}/{} / /</r(/=1;', ins: [','] },
   ],
   javascriptreact: ['let s = `a${b}c${`${d}`}`;\nx = 1;', "let a = <><p>It's</p>{`${<b/>}`}</>;\nx</*c*/y;", 'x = <a/> / 2; y = <b c={1}>t</b>;',
     // the lexer's guess (a regex `/ 2, '/`) leaves a quote no token begins with, the parser's forms lex: a

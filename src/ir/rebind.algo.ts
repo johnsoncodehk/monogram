@@ -22,8 +22,9 @@ import { type int, type idx, type bool, $when, $anyEq } from './algo-ts-prelude.
    `memo`: rbLed keeps a failed greedy operand (the native forms'). `opens` / `closes`: the literal
    ids of the brackets (parser-ir.ts rebindBrackets). `relex`: the grammar has slash forms, so a parse
    may re-lex the token list under a scan (a demand in a capped operand or in the rest): the scan keeps
-   its candidate and its end as text offsets and maps them back to indices after each try. */
-declare const $: { held: bool; memo: bool; relex: bool; opens: readonly int[]; closes: readonly int[] };
+   its candidate and its end as text offsets and maps them back to indices after each try. `hold`: with
+   `memo`, the parser that recovers in such a grammar (trail.algo.ts HELD EXTENTS). */
+declare const $: { held: bool; memo: bool; relex: bool; hold: bool; opens: readonly int[]; closes: readonly int[] };
 
 /* Each engine form's part: a mark of the position, the children list and the builder, as four
    ints (what the form's mark holds), and the undo to one; the position; the literal id of token i. */
@@ -58,6 +59,10 @@ export declare function rbCtx(): int;
 export declare function cfmCapOpen(): int;
 // @method
 export declare function cfmCapClose(h: int): void;
+// @method @reads
+export declare function lgNow(): int;
+// @method
+export declare function lookMap(m: int, e: int): int;
 
 /* The engine's fields: the cursor's look extent (cursor.algo.ts), and rbLed's: the depth of its
    calls (0: outside every one), the epoch of the outermost, the capped operands open. */
@@ -215,6 +220,7 @@ export function rbLedIn(led: int, sep: int, d: int): bool {
   }
   if (!hit) {
     let ml: idx = $when($.memo, maxLook);
+    let m0: int = $when($.hold, lgNow());
     if ($.memo) maxLook = 0;
     let ok: bool = rbStep(led, 1, d);
     g = rbPos();
@@ -227,7 +233,16 @@ export function rbLedIn(led: int, sep: int, d: int): bool {
         rbmPut(led, i, 3, peekEnd);
         rbmPut(led, i, 4, c);
       }
-      if (ml > maxLook) maxLook = ml;
+      if ($.hold) {
+        if (lgNow() > m0) {
+          let e: idx = lookMap(m0, ml);
+          if (e > maxLook) maxLook = e;
+        } else {
+          if (ml > maxLook) maxLook = ml;
+        }
+      } else {
+        if (ml > maxLook) maxLook = ml;
+      }
     }
     if (!ok) return false;
     if (sepOk) return rbStep(led, 3, d);

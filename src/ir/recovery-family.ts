@@ -245,13 +245,13 @@ const markFns = (rows: boolean, slash: boolean, arena: boolean): Fn[] => {
   return [
     method('enMark', [], ['int'], [
       { k: 'letCall', names: ['q', 'sb', ...ARENA_CELLS(arena)], call: call('rbMark') },
-      pushE('marks', v('q'), v('sb'), RM_LEN, ...(rows ? [int(eng('tn'))] : []), ...(arena ? [v('nb'), v('kb')] : []), ...(slash ? [call('lgLen')] : [])),
+      pushE('marks', v('q'), v('sb'), RM_LEN, ...(rows ? [int(eng('tn'))] : []), ...(arena ? [v('nb'), v('kb')] : []), ...(slash ? [call('lgNow')] : [])),
       ret(sub(lenE('marks'), n(size))),
     ]),
     // Everything since mark k undone (the mark kept): the demands first, whose undoing re-lexes the text back. In a strict
     // run they stay for the attempt around to undo, as natively: the log is part of a kept failure's key (candmemo.algo.ts).
     method('enReset', [['k', 'int']], [], [
-      ...(slash ? [if_(and(ne(rm(RM_REC), n(0)), gt(call('lgLen'), m(size - 1))), [run('undo', m(size - 1))])] : []),
+      ...(slash ? [if_(and(ne(rm(RM_REC), n(0)), gt(call('lgNow'), m(size - 1))), [run('undo', m(size - 1))])] : []),
       run('rbReset', m(0), m(1), ...(arena ? [m(nb), m(nb + 1)] : [n(0), n(0)])),
       rmCut(m(MK_RM)),
       ...(rows ? [setE('tn', m(MK_TN))] : []),
@@ -289,10 +289,10 @@ const rowFns = (rows: RecRows, rebind: boolean, slash: boolean, arena: boolean):
       if_(not(eng('rec')), [ret(n(-1))]),
       { k: 'letCall', names: ['q', 'sb', ...ARENA_CELLS(arena)], call: call('rbMark') },
       let_('tn0', int(eng('tn'))),
-      ...(slash ? [let_('lm', call('lgLen'))] : []),
+      ...(slash ? [let_('lm', call('lgNow'))] : []),
       run('lookReset'),
       if_(and(call('enIterSite'), gt(POS, v('p'))), [ret(n(1))]),
-      ...(slash ? [if_(gt(call('lgLen'), v('lm')), [run('undo', v('lm'))])] : []),
+      ...(slash ? [if_(gt(call('lgNow'), v('lm')), [run('undo', v('lm'))])] : []),
       run('rbReset', v('q'), v('sb'), ...(arena ? [v('nb'), v('kb')] : [n(0), n(0)])),
       setE('tn', v('tn0')),
       ret(n(0)),
@@ -656,7 +656,7 @@ const riSl = method('riSl', [['r', 'int'], ['j', 'int']], ['int'], [
   let_('a', call('riSlA', v('r'))),
   if_(or(lt(v('a'), n(0)), lt(v('j'), n(0))), [ret(n(-1))]),
   if_(eq(T(add(add(v('a'), n(2)), v('j'))), n(0)), [ret(n(-1))]),
-  ret(call('lgLen')),
+  ret(call('lgNow')),
 ]);
 // Rule r's NUD at a slash literal lid: the regex token demanded there (trail.algo.ts demand), as the native NUD's entry does.
 const riSlNudOf = (slash: number): Fn => method('riSlNud', [['r', 'int'], ['lid', 'int']], ['bool'], [
@@ -676,11 +676,12 @@ const riSlLedOf = (slash: number): Fn => method('riSlLed', [['r', 'int'], ['kid'
   ret(call('demand', n(0))),
 ]);
 const TRAIL_EXTERNS: Fn[] = [
-  pext('lgLen', [], ['int'], true),
+  pext('lgNow', [], ['int'], true),
   pext('won', [['b', 'bool'], ['best', 'idx'], ['t', 'int']], ['bool']),
   pext('ended', [['t', 'int']]),
   pext('undo', [['t', 'int']]),
   pext('demand', [['rx', 'int']], ['bool']),
+  pext('lookMap', [['m', 'int'], ['e', 'int']], ['int']),
   // The text offset token i begins at (past the last: a value above every offset; before the first: -1; a re-bind's cut list is read
   // whole), and the first token that begins at or after offset o. The state of the log of demands (0: empty): two
   // equal states hold the same demands, so the token stream is the same.
@@ -698,6 +699,10 @@ const alt3 = (i: Expr): Expr => add(add(i, i), i);
 // candidate reads the token at the frame's position, riCand going back to it), and whether a key
 // refusal was recorded there (rf).
 const keyLocals: Stmt[] = [let_('tl', call('enPeekLid')), set('tl', add(v('tl'), v('tl'))), let_('tk', call('enPeekKid')), set('tk', add(add(v('tk'), v('tk')), n(1))), let_('rf', fls, 'bool')];
+// A run measured: the extent read before it put aside in `lk`, and the run's own, `x`, taken and the larger of the two set. A demand
+// in the run leaves another token list, so in a grammar with slash forms the one put aside is held (trail.algo.ts HELD EXTENTS).
+const lookAside = (slash: number, lk = 'lk'): Stmt[] => [let_(lk, LOOK_END), ...(slash < 0 ? [] : [let_('lm', call('lgNow'))]), run('enLookSet', n(0))];
+const lookFold = (slash: number, lk = 'lk', x = 'x'): Stmt[] => [let_(x, LOOK_END), ...(slash < 0 ? [] : [if_(gt(call('lgNow'), v('lm')), [set(lk, call('lookMap', v('lm'), v(lk)))])]), if_(gt(v(lk), v(x)), [run('enLookSet', v(lk))])];
 // Whether an alternative's key ky (2 lid, 2 kid + 1; -1 none) is one the token lacks: then its guard
 // refuses the token (riGuardIn returns 1: a first-token test fails), so the frame does not run it.
 const keyOut = (ky: Expr): Expr => and(ge(ky, n(0)), ne(ky, v('tl')), ne(ky, v('tk')));
@@ -851,7 +856,7 @@ const keptOp = (cuts: boolean, slash: boolean): Stmt => op(REC_S_KEPT, [
   setE('steps', sub(eng('steps'), n(1))),   // (no step of the grammar)
   if_(ne(rm(RM_REC), n(0)), [ret(call('riList', S3R, v('d')))]),
   let_('ks', POS),
-  let_('km', slash ? call('lgLen') : n(0)),
+  let_('km', slash ? call('lgNow') : n(0)),
   let_('ml', call('cfmIn', S1)),
   if_(lt(v('ml'), n(0)), [ret(fls)]),
   let_('ok', call('riList', S3R, v('d')), 'bool'),
@@ -997,11 +1002,10 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
             // (the block's examined extent, measured as riNat measures a frame's, is a failure past
             // the block's end as the kept frames' are: riKept; a row's own that does not reach past
             // the block's end lies at or before it, where the next iteration fails or goes on)
-            let_('rk', LOOK_END),
-            run('enLookSet', n(0)),
+            // (rows adopted, nothing parsed: no demand)
+            ...lookAside(-1, 'rk'),
             run('enRun', v('rr'), v('rg'), v('rl')),
-            let_('rx', LOOK_END),
-            if_(gt(v('rk'), v('rx')), [run('enLookSet', v('rk'))], [run('enLookSet', v('rx'))]),
+            ...lookFold(-1, 'rk', 'rx'),
             run('riKept', v('rx')),
           ]),
         ]),
@@ -1094,11 +1098,9 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // repair at its token is refused only where it would flip the verdict.
   op(REC_S_LOOK, [
     let_('lo', POS),
-    let_('lk', LOOK_END),
-    run('enLookSet', n(0)),
+    ...lookAside(slash ? 0 : -1),
     let_('ok', eq(call('enLook', S1), eq(S2, n(1))), 'bool'),
-    let_('x', LOOK_END),
-    if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+    ...lookFold(slash ? 0 : -1),
     if_(v('ok'), [run('riWin', v('lo'), v('x'))]),
     ret(v('ok')),
   ]),
@@ -1596,9 +1598,9 @@ const ledWon: Stmt[] = [
 const riBpOf = (rebind: boolean, whole: boolean, opAt: boolean, slash: number): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   let_('start', POS),
   let_('sb', call('enSh')),
-  ...(slash < 0 ? [] : [let_('lm', call('lgLen'))]),
+  ...(slash < 0 ? [] : [let_('lm', call('lgNow'))]),
   { k: 'letCall', names: ['ok', 'leftOff'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d'), ...(whole ? [v('own')] : [])) },
-  if_(not(v('ok')), [...(slash < 0 ? [] : [if_(and(ge(call('riSlA', v('r')), n(0)), gt(call('lgLen'), v('lm'))), [run('undo', v('lm'))])]), ret(fls)]),
+  if_(not(v('ok')), [...(slash < 0 ? [] : [if_(and(ge(call('riSlA', v('r')), n(0)), gt(call('lgNow'), v('lm'))), [run('undo', v('lm'))])]), ret(fls)]),
   let_('fm', int(eng('form'))),
   if_(eng('capped'), [ret(tru)]),
   let_('tc', eng('tail'), 'bool'),
@@ -2166,13 +2168,11 @@ const riKeptOf = (slash: number): Fn => method('riKept', [['x', 'int']], [], [
 ]);
 // The native call of rule r (bp < 0) or Pratt rule r at bp: ok, and x, one past the farthest token it
 // examined (the examined extent before it is kept: the larger of the two).
-const natCall: Stmt[] = [
-  let_('lk', LOOK_END),
-  run('enLookSet', n(0)),
+const natCall = (slash: number): Stmt[] => [
+  ...lookAside(slash),
   let_('ok', fls, 'bool'),
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),
-  let_('x', LOOK_END),
-  if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+  ...lookFold(slash),
 ];
 const riNatOf = (slash: number): Fn => method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
   if_(eq(rm(RM_REC), n(0)), [ret(n(NAT_FAILED))]),
@@ -2180,7 +2180,7 @@ const riNatOf = (slash: number): Fn => method('riNat', [['r', 'int'], ['bp', 'in
   let_('k', call('enMark')),
   // The engine's flags as the native call found them, put back when it is undone, so the interpreted frame starts where the native one did.
   ...saveSt,
-  ...natCall,
+  ...natCall(slash),
   if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(n(NAT_KEPT))]),
   let_('e', off(slash, POS)),
   undo('k'),
@@ -2192,8 +2192,8 @@ const riNatOf = (slash: number): Fn => method('riNat', [['r', 'int'], ['bp', 'in
 // end is a window (riWin), as a passed lookahead's is: a repair there would change the tokens its
 // match was decided on (`{ static export type⏎x = 1 }` in TypeScript: the member matched `static
 // export type` because `x` follows; a `,` supplied before `x` makes that member no parse).
-const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
-  ...natCall,
+const riNatKeepOf = (slash: number): Fn => method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
+  ...natCall(slash),
   if_(v('ok'), [run('riKept', v('x')), run('riWin', POS, v('x'))]),
   ret(v('ok')),
 ]);
@@ -2329,7 +2329,7 @@ const riAttemptsOf = (slash: number, deep = (x: Stmt): Stmt[] => (slash < 0 ? [x
 // Invariant: the node begins at the position (for DEEP, the first token of the scope whose attempts went past the
 // limit) and ends at a probed token where el parses strictly within the limit. Only text past the limit changes:
 // elsewhere no probe goes past it and a SKIP node probes every token as before.
-const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
+const riSkipOf = (slash: number): Fn => method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
   let_('p0', POS),
   let_('c', call('enSh')),
   let_('kind', n(DK_SKIP)),
@@ -2341,14 +2341,13 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
     if_(and(ge(v('el'), n(0)), or(lt(v('sync'), n(0)), call('riSig', v('sync')))), [
       let_('p1', POS),
       let_('k', call('enMark')),
-      let_('lk', LOOK_END),
-      run('enLookSet', n(0)),
+      ...lookAside(slash),
       run('depReset'),
       let_('ok', call('riStep', v('el'), n(0)), 'bool'),
       let_('p2', POS),
-      let_('x', LOOK_END),
-      if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+      // (undone first: the extent is then an index of the tokens the skip goes on with)
       undo('k'),
+      ...lookFold(slash),
       set('e', eng('deepAt')),
       if_(and(v('ok'), gt(v('p2'), v('p1')), lt(v('e'), n(0))), [brk]),
       // (x: one past the last token examined; one that looked at the end of input examined the last token)
@@ -2437,8 +2436,10 @@ const riTotalOf = (slash: number): Fn => method('riTotal', [], [], [
         run('enUnmark', v('k')),
         let_('ok', fls, 'bool'),
         if_(ge(v('pp'), n(0)), [
+          // (up: the reset to the unit before undoes the demands that unit made, and p is an index of the tokens with them)
+          let_('up', off(slash, v('p'))),
           run('enReset', n(0)),
-          set('ok', call('riAttempts', v('el'), off(slash, v('p')))),
+          set('ok', call('riAttempts', v('el'), v('up'))),
           // (it matched before, so it matches again: natively when attempt 0 matched it, riIter)
           if_(not(v('ok')), [setE('pos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), off(slash, v('pp')))), [])])]),
           run('enUnmark', n(0)),
@@ -2762,10 +2763,9 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean, slash: num
   let_('tb0', TN),
   let_('f0', rm(RM_FAIL)),
   let_('n0', rm(RM_KEPT)),
-  let_('lk', LOOK_END),
   rmSet(n(RM_FAIL), n(-1)),
   rmSet(n(RM_KEPT), n(-1)),
-  run('enLookSet', n(0)),
+  ...lookAside(slash),
   // The nesting limit: the run gets the levels left, rr, handed out DEPTH_QUANT at a time (the
   // engine's slow path), so the budget it ends with, h, bounds the levels it reached; then the budget
   // is what it was (or h, the levels handed out). A run that went past the limit is not kept.
@@ -2787,8 +2787,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean, slash: num
   let_('kf', rm(RM_KEPT)),
   failKept(slash, v('f0')),
   if_(gt(v('n0'), rm(RM_KEPT)), [rmSet(n(RM_KEPT), v('n0'))]),
-  let_('x', LOOK_END),
-  if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+  ...lookFold(slash),
   let_('st', n(2)),
   if_(v('ok'), [set('st', n(1))], [
     if_(and(eq(POS, v('p')), eq(call('enSh'), v('sh0')), eq(RM_LEN, v('len0')), eq(TN, v('tb0'))), [set('st', n(0))]),
@@ -2856,7 +2855,7 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
   const root = markup !== null && markup.back < 0 ? markup : null;
   if (slash >= 0 && (root !== null || flags)) throw new Error('recovery: a grammar with slash forms and a root region\'s markup container or indentation is not supported');
   return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHead, riMoWinOf(slash), riMoFloorOk, riMoFindOf(root !== null), riMoKeepOf(root !== null), riMoReplayOf(root !== null, slash), riMemoOf(verify, root !== null, measure, slash), ...(verify ? [riMoCheckOf(root !== null)] : []), riUndo, riBestSet, riTry, riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, slash), riListOf(slash >= 0 && follow), ...(kept ? CFM_EXTERNS(cuts) : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen, kept, slash >= 0), ...(root ? [riMkNameOf(root), riMkIsEndOf(root), riMkOpenIs, riMkPastOf(slash), riMkLast, riMkEndOk, riMkEnd, riMkExtOf(root), riMkTagOk, riMkTagDo] : markup ? [riMkPastOf(slash), riEndName, riMkKid] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, cuts, preCaps, slash), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, opAt, slash),
-    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeep, riUnitOf(whole, slash), riAttemptsOf(slash), riSkip, riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash), riNatKeepOf(slash), riUnitOf(whole, slash), riAttemptsOf(slash), riSkipOf(slash), riIter, riWbAdvOf(slash), riTotalOf(slash), riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0).filter((f) => f.name !== 'rbMark' && f.name !== 'rbReset').map((f): Fn => ({ ...f, of: 'parse' })), ...RB_EXTERNS_INTERP] : [])];
 }
 

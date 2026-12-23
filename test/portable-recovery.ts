@@ -451,16 +451,21 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
 // measure pass's outcomes): every outcome it reads back is interpreted again and compared (the TS
 // target's verifying emission, EmitOptions.recovery 'verify', which throws on a difference), on every
 // input of the recovery class. A difference is a key input the memo misses.
+// With slash forms, SLASH_LEFT too. There an attempt fails (an arrow head) and leaves its slash a division, so the token
+// list its caller goes on with has another count (trail.algo.ts HELD EXTENTS); one edited token of a valid text does not
+// make that. In the last text, which is valid, the strict parse makes such a list again beside its own.
+const SLASH_LEFT = ['/>/;export default<a.b/a={({}/[]()</', '<a b={({}/f/>()}`', 't=({[k({}/[]()</);', 'function{<a a={({}/ /(/}>{/*c}', 'y = (({} / 1) / 2);'];
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
   const lib = await import(file) as { parseTotal(src: string, b: unknown): unknown; cstBuilder: unknown };
   const bad: string[] = [];
-  for (const src of srcs) {
-    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (String(e).includes('rule memo')) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+  const texts = slashLexOf(grammar) === null ? srcs : [...srcs, ...SLASH_LEFT];
+  for (const src of texts) {
+    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }
-  for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again — ${b}`);
-  console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${srcs.length} inputs`);
+  for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again, or a kept token list from the text's — ${b}`);
+  console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${texts.length} inputs`);
   gate.failures += bad.length;
 }
 

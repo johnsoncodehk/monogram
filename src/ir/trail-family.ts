@@ -8,6 +8,7 @@ import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as TR from './trail.algo.gen.ts';
 
 const trailFns = (empty: boolean, verify: boolean, total: boolean, memo: boolean): Fn[] => [
+  ...(total ? [TR.lgGen(), TR.kpGen(), TR.kpOld(), TR.kpToks(), TR.kpTok(), TR.enOff(), TR.enAt(), TR.lookMap(), TR.kpTrim()] : []),
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(), ...(memo ? [TR.cfmCut()] : []),
   TR.rxAt(), TR.demand(), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
   ...(total ? [TR.kpCount(), TR.kpSum(), TR.kpOff(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
@@ -16,11 +17,11 @@ const trailFns = (empty: boolean, verify: boolean, total: boolean, memo: boolean
 export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;
 
 // (the @rare functions that only @rare ones call: Rust needs no attribute on them)
-const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle', 'lgBefore', 'kpDiff']);
+const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle', 'lgBefore', 'kpDiff', 'lookMap', 'kpTrim']);
 
 // `only`: the methods it admits (Rust prints rxAt on the lexer's half of the trail, the rest on the parser). `empty`:
 // a candidate's fast test compares the log's length with 0, not with its mark (Rust: the compare then loads no
-// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `total`: the parser that recovers, whose re-lexes keep the lists they leave (relexKept). `memo`: the grammar has
+// second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `total`: the parser that recovers, whose re-lexes keep the lists they leave (relexKept) and whose extents put aside are HELD EXTENTS. `memo`: the grammar has
 // failure-memo sites (parser-ir.ts planFailMemo), which number the log's states.
 export function emitTrailFamily(L: Lowering, memo: boolean, only?: (name: string) => boolean, empty = false, verify = false, total = false): string {
   return printFns(L, trailFns(empty, verify, total, memo).map((f) => (empty && INNER.has(f.name) ? { ...f, rare: false } : f)), [], [], [], only && ((f) => only(f.name)), false, TR.ENGINE_FIELDS);

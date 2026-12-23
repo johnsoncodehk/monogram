@@ -430,7 +430,7 @@ const preSiteFnsRs = (): string => `
         }
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
-        self.look_reset();
+${HOLD_RS ? '        let sm = self.tr.lg.len();\n' : ''}        self.look_reset();
         // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
         // dup: the site call around this one started at this token: no row, site_seek could not find it.
         // An open slot holds s0 absolute (site_row writes the row as the table holds it at close), a closed
@@ -466,7 +466,7 @@ const preSiteFnsRs = (): string => `
             self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind | hq << 2);
             self.st.th[tn0] = h;
         } else { self.st.tn = tn0; }
-        self.max_look = if ext > sv { ext } else { sv };
+${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, sv as isize) as _; }\n' : ''}        self.max_look = if ext > sv { ext } else { sv };
         ok
     }
     /// Old row r taken as the node at the position, and with it (run) the rows of the iterations after
@@ -618,6 +618,8 @@ let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(
 // recovery build of a grammar with nested sites (not a multi-slot entry group: its flat table records nothing
 // while recovering, owed there as in the TypeScript target).
 let REC_ROWS_RS = false;
+// (target-ts.ts HOLD)
+let HOLD_RS = false;
 // The entry repetition's iteration body (entryStepsRs), which the recovering parse's en_iter runs through site.
 let ENTRY_ITER_RS = '';
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
@@ -1079,7 +1081,7 @@ function rsSlashParam(ir: ParserIR, text: string): string {
   return `${text.replace(from, `$1${sk ? 'mut ' : ''}tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>)>, kl: Vec<isize>, lgi: Vec<isize>, gid: isize' : ''}, conf: isize }
+struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize' : ''}, conf: isize }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -2505,7 +2507,7 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 // newest record in each, -1 none) and the records (cfmCells i32 each), both grown with the records up to the
 // store's maximum, never with the text. The store (CfmStore) travels with a document or the builder's workspace
 // from parse to parse, as the bracket matches' cells do; each parse drops what the last one kept (cfm_open).
-function candMemoRuntimeRs(ir: ParserIR): string {
+function candMemoRuntimeRs(ir: ParserIR, recovery: boolean): string {
   if (!hasFailMemo(ir)) return '';
   return `
     fn cfm_b_get(&self, s: isize) -> isize { self.cfm.cfb[(s as usize) & (self.cfm.cfb.len() - 1)] as isize }
@@ -2520,7 +2522,7 @@ function candMemoRuntimeRs(ir: ParserIR): string {
     }
     fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
     fn cfm_bud(&self) -> isize { self.bud }${ir.container ? '\n    fn cfm_mk(&self) -> isize { self.mk as isize }' : ''}
-${emitCandMemoFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
+${emitCandMemoFamily(rustLowering, ir, [], recovery).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 // The trail's externs (trail.algo.ts; its state: rsSlashParam) and the end of a parse.
 // relex_win: a demand relexes the WHOLE text with the log (the stream is a pure function of the two) into a new list, cut
@@ -2535,8 +2537,18 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean): string {
   return `${recovery ? `    fn en_gen(&self) -> isize { if self.tr.lg.is_empty() { 0 } else { self.tr.lgi[self.tr.lg.len() - 1] } }
     fn en_off(&self, i: isize) -> isize { if i < 0 { return -1; } match self.toks.get(i as usize)${rb ? '.or_else(|| self.tr.cf.get(i as usize - self.toks.len()))' : ''} { Some(t) => t.off as isize, None => 2147483647 } }
     fn en_at(&self, o: isize) -> isize { self.toks.partition_point(|t| (t.off as isize) < o) as isize }
+    fn lg_gen(&self, m: isize) -> isize { if m == 0 { 0 } else { self.tr.lgi[m as usize - 1] } }
+    fn kp_gen(&self, e: isize) -> isize { self.tr.kp[e as usize].3 }
+    fn kp_old(&mut self, m: isize, _: isize, _: isize) {
+        let (lg, mut t, mut stk) = (self.tr.lg[..m as usize].to_vec(), Vec::new(), LexStacks::default());
+        stk.tr.lg = lg.clone(); stk.tr.tot = self.tr.tot;
+        if self.tr.tot { lex_into_t(self.src, &mut t, &mut stk); } else { let _ = lex_into(self.src, &mut t, &mut stk); }
+        self.tr.kp.push((0, lg, t, self.lg_gen(m)));
+    }
+    fn kp_toks(&self, e: isize) -> isize { self.tr.kp[e as usize].2.len() as isize }
+    fn kp_tok(&self, e: isize, i: isize) -> isize { self.tr.kp[e as usize].2[i as usize].off as isize }
 ` : ''}    ${RS_INLINE}
-    fn lg_len(&self) -> isize { self.tr.lg.len() as isize }
+    fn lg_len(&self) -> isize { self.tr.lg.len() as isize }${recovery ? `\n    ${RS_INLINE}\n    fn lg_now(&self) -> isize { self.tr.lg.len() as isize }` : ''}
     fn lg_at(&self, k: isize) -> isize { self.tr.lg[k as usize] }
     fn lg_set(&mut self, k: isize, v: isize) { self.tr.lg[k as usize] = v;${recovery ? ' self.tr.gid += 1; self.tr.lgi[k as usize] = self.tr.gid;' : ''} }
     fn lg_push(&mut self, v: isize) { self.tr.any = true;${sitesRs() ? ' self.st.adopt = false;' : ''}${recovery ? ' self.tr.gid += 1; self.tr.lgi.truncate(self.tr.lg.len()); self.tr.lgi.push(self.tr.gid);' : ''} self.tr.lg.push(v); }
@@ -2560,7 +2572,9 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         self.tr.lx_e = e;
         let u = std::mem::replace(&mut self.toks, t);
         let q = u.iter().zip(&self.toks).take_while(|(a, b)| a == b).count();
-        if self.tr.gs.is_none() { self.tr.gs = Some(u); }
+        ${recovery ? `// (HELD EXTENTS: a strict parse leaves whole lists; not the first, which may be a total lex's, of other tokens)
+        if self.tr.gs.is_none() { self.tr.gs = Some(u); } else if X && !self.tr.tot { self.tr.kp.push((0, Vec::new(), u, self.tr.kg)); self.kp_trim(); }
+        self.tr.kg = self.en_gen();` : 'if self.tr.gs.is_none() { self.tr.gs = Some(u); }'}
         q
     }
 ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
@@ -2569,12 +2583,12 @@ ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); 
     fn kp_sum(&self) -> isize { self.tr.kp.iter().map(|x| x.2.len() as isize).sum() }
     fn kp_len(&self, e: isize) -> isize { if e < 0 { self.tr.kl.len() as isize } else { self.tr.kp[e as usize].1.len() as isize } }
     fn kp_at(&self, e: isize, k: isize) -> isize { if e < 0 { self.tr.kl[k as usize] } else { self.tr.kp[e as usize].1[k as usize] } }
-    fn kp_keep(&mut self, o: isize, i: usize) { self.tr.kp.push((o, std::mem::take(&mut self.tr.kl), self.toks[i..].to_vec())); }
-    fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
+    fn kp_keep(&mut self, o: isize, i: usize) { self.tr.kp.push((o, std::mem::take(&mut self.tr.kl), self.toks[i..].to_vec(), self.tr.kg)); }
+    fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t, _) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
     fn kp_same(&self, i: usize) -> usize { i + self.tr.kp[self.tr.kp.len() - 1].2.iter().zip(&self.toks[i..]).take_while(|(a, b)| a == b).count() }
-    fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); }
+    fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); self.tr.kg = self.en_gen(); }
     fn kp_cut(&mut self) { self.tr.kp.remove(0); }
-    fn kp_end(&mut self) { self.tr.kp = Vec::new(); self.tr.kl.clear(); }
+    fn kp_end(&mut self) { self.tr.kp = Vec::new(); self.tr.kl.clear(); self.tr.kg = 0; }
 ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
         let mut t = Vec::new();
@@ -2601,7 +2615,7 @@ ${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slas
 const markCellsRs = (): string => `    fn rb_mark(&mut self) -> (isize, isize, isize, isize) { let m = self.${rsLib('mark')}(); (m.pos as isize, m.sb as isize, m.ck.0 as isize, m.ck.1 as isize) }
     fn rb_reset(&mut self, p: isize, s: isize, c: isize, e: isize) { self.reset(Mark { pos: p as usize, sb: s as usize, ck: (c as usize, e as usize) }); }
 `;
-function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
+function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   if (!hasRebind(ir)) return '';
   const sites = [...(RB_SITES.get(ids) ?? new Map<string, number>()).keys()].map((k) => JSON.parse(k) as string[]);
   const n = sites.length;
@@ -2627,7 +2641,7 @@ ${sites.flatMap((st, i) => st.map((c, k) => `            ${i * 4 + k} => ${c},`)
             _ => false,
         }
     }
-${shared.rebindFamily(ir, 'methods').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
+${shared.rebindFamily(ir, 'methods', undefined, recovery).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 // ── The typed build's Pratt rules ──
 // A Pratt rule's NUD and loop hand over a VALUE, in two registers: (its word, its flags). Flags: bit 0, it matched; bit
@@ -3652,7 +3666,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
-  const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared), candMemoFns = candMemoRuntimeRs(ir);
+  const rebindFns = rebindRuntimeRs(ir, ids, shared, recovery), demandFns = demandFnsRs(ir, ids, ar, shared), candMemoFns = candMemoRuntimeRs(ir, recovery);
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
   // a row's key holds the context word (the site function, printed with the library: siteFnsRs)
   if (SITE_WORD_RS && sitesRs()) rsLib('ctx');
@@ -4980,7 +4994,7 @@ export const rustTarget = defineParserTarget({
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
-    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS;
+    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined;
     ENTRY_ITER_RS = '';
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
