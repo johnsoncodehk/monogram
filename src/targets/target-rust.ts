@@ -3444,7 +3444,10 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     toks: Vec<AlignMeta>,
     tk: Vec<Tok>,${shared.relexTakes(ir) ? `
     // the relex's long readers (relex-family.ts relexLookSplice), kept with the token lists
-    look: Vec<isize>,` : ''}
+    look: Vec<isize>,` : ''}${shared.relexHolds(ir) ? `
+    // While the text does not lex: the last text that did (toks, tk and root are its), whose range [at, to) the text replaces by
+    // another (relex-family.ts relexHolds).
+    base: String, at: usize, to: usize,` : ''}
     lex_err: Option<SyntaxError>,
     align: Option<Align>,
     validate: bool,${G('\n    gw: u8,')}
@@ -3464,7 +3467,7 @@ impl<B: Builder + Default> Doc<B> {
         let (toks, tk, err${slResRs(ir, 'sl')}) = ${initToks('&text')};
         ${ir.slash ? '' : `let lexes = err.is_none();
         let lex_err = err.map(|e| lex_error(&text, e));
-        `}let mut d = Doc { text, toks: if ${ir.slash ? 'err.is_none()' : 'lexes'} { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} ${ir.slash ? 'lex_err: None' : 'lex_err'}, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
+        `}let mut d = Doc { ${shared.relexHolds(ir) ? 'base: if lexes { String::new() } else { text.clone() }, at: 0, to: 0, ' : ''}text, toks: if ${ir.slash ? 'err.is_none()' : 'lexes'} { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} ${ir.slash ? 'lex_err: None' : 'lex_err'}, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
         ${ir.slash ? 'let b = std::mem::take(&mut d.b);\n        d.reparse_fresh(tk, b, err);' : `doc_keep_tk(&mut d.b, &mut d.tk, if lexes { tk } else { Vec::new() });
         if lexes { d.reparse_fresh(); }`}
         d
@@ -3513,23 +3516,44 @@ ${sitesRs() ? `        if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some()); }
     pub fn text(&self) -> &str { &self.text }
     pub fn alignment(&self) -> Option<&Align> { self.align.as_ref() }
     pub fn builder(&self) -> &B { &self.b }
-    pub fn root_handle(&self) -> Option<B::H> { self.root }
+    pub fn root_handle(&self) -> Option<B::H> { ${shared.relexHolds(ir) ? 'if self.lex_err.is_some() { return None; } ' : ''}self.root }
     /// The lexer error of the current text (None when it lexes): the Doc then has no tree.
     pub fn lex_error(&self) -> Option<&SyntaxError> { self.lex_err.as_ref() }
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
         // A lexer error in the relex is the text's own (the relexed stream equals a fresh lex:
-        // relex-family.ts): the text is rejected and the Doc keeps no token stream (the next edit
-        // relexes it all).
+        // relex-family.ts): the text is rejected${shared.relexHolds(ir) ? ', and the Doc keeps the last text that lexed, with its tokens and tree, for the next edit' : ` and the Doc keeps no token stream (the next edit
+        // relexes it all)`}.
 ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists and changes them in place: a malformed edit panics
         // here, while the document still holds them (the call checks again: its rule for every caller).
         check_edits(&self.text, edits);
+` : ''}${shared.relexHolds(ir) ? `        // While the text does not lex, the edit is made on the last text that did: what this one differs from it in and the call's edits as
+        // one edit of it (self.text is that one until the relex is done).
+        let (todo, now);
+        let relex: &[Edit] = if self.lex_err.is_some() {
+            let mut all = Vec::with_capacity(edits.len() + 1);
+            all.push(Edit { start: self.at, end: self.to, text: self.text[self.at..self.to + self.text.len() - self.base.len()].to_string() });
+            all.extend(edits.iter().map(|e| Edit { start: e.start, end: e.end, text: e.text.clone() }));
+            let (next, a, b, till) = join_edits(&self.base, &all, 0);
+            todo = [Edit { start: a as usize, end: b as usize, text: next[a as usize..till as usize].to_string() }];
+            self.text = std::mem::take(&mut self.base); now = Some(next);
+            &todo
+        } else { now = None; edits };
 ` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
         let old_tk: Vec<Tok> = if self.validate { ${docTkRs}.clone() } else { Vec::new() };
-` : ''}        let stepped = ${shared.relexEdits(ir, ir.slash ? { ...RS_RELEX_ARGS, tk: 'match self.tr.gs.take() { Some(t) => t, None => doc_take_tk(&mut self.b, &mut self.tk) }' } : RS_RELEX_ARGS)};
+` : ''}        let stepped = ${shared.relexEdits(ir, shared.relexHolds(ir) ? { ...RS_RELEX_ARGS, edits: 'relex' } : ir.slash ? { ...RS_RELEX_ARGS, tk: 'match self.tr.gs.take() { Some(t) => t, None => doc_take_tk(&mut self.b, &mut self.tk) }' } : RS_RELEX_ARGS)};
         let (${sitesRs() ? 'old_text' : '_'}, ntoks, relexed, prefix, suffix, align_ok) = match stepped {
             ${shared.relexTakes(ir) ? '(text, toks, tk, look, n, p, s, ok, None) => { self.toks = toks; self.look = look;' : '(text, toks, tk, n, p, s, ok, None) => { self.toks = toks;'} self.lex_err = None; (std::mem::replace(&mut self.text, text), tk, n as usize, p, s, ok) }
-            (${shared.relexTakes(ir) ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
+            ${shared.relexHolds(ir) ? `(base, toks, tk, look, steps, at, to, _, Some(e)) => {
+                self.text = match now { Some(t) => t, None => apply_edits(&self.text, edits) };
+                self.lex_err = Some(lex_error(&self.text, e));
+                self.toks = toks; self.look = look;
+                doc_keep_tk(&mut self.b, &mut self.tk, tk);
+                self.base = base; self.at = at; self.to = to;
+                // (an edit of the call was made before the one it stopped in: the tree is not that text's)
+                if steps > 0 { self.root = None; }
+                let v = if self.validate { Some(true) } else { None };
+` : `(${shared.relexTakes(ir) ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
                 self.text = apply_edits(&self.text, edits);
 ${ir.slash ? '' : '                self.lex_err = Some(lex_error(&self.text, e));\n'}                self.toks = Vec::new();${shared.relexTakes(ir) ? `
                 self.look = Vec::new();` : ''}
@@ -3538,7 +3562,7 @@ ${ir.slash ? '' : '                self.lex_err = Some(lex_error(&self.text, e))
                 let v = if self.validate { Some(true) } else { None };
                 let tv = if self.validate && B::SUPPORTS_TREE_EQ { Some(self.b.check_tree_eq(&self.text, self.root${G(', self.gw')})) } else { None };` : `self.root = None;
                 doc_keep_tk(&mut self.b, &mut self.tk, Vec::new());
-                let v = if self.validate { Some(true) } else { None };`}
+                let v = if self.validate { Some(true) } else { None };`}`}
                 self.align = Some(Align { old_n, new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: ${ir.slash ? 'tv' : 'if B::SUPPORTS_TREE_EQ { v } else { None }'} });
                 return;
             }
@@ -3549,7 +3573,7 @@ ${editParse}
 }
 impl Doc<CstBuilder> {
     pub fn cst_json(&self) -> Option<String> {
-        let root = self.root?;
+        let root = self.root_handle()?;
         if self.last_pos != self.b.toks.len() { return None; }
         let mut out = String::new();
         write_json_arena(&self.b.nodes, &self.b.kids, &self.b.toks, root, &mut out);

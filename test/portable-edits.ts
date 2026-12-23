@@ -68,9 +68,13 @@ const expectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
   return { ...hit.align };
 };
 const computeExpectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
-  const oldText = applyEdits(init, batches.slice(0, -1));
-  const text = applyEdits(oldText, batches.slice(-1));
-  return computeAlign(oldText, oracleToks(g, oldText), text, oracleToks(g, text), JSON.stringify(g.rules).includes('"type":"adjacent"'));
+  const text = applyEdits(init, batches);
+  // (a text that does not lex has no tokens: the document's are those of the last one before it that did)
+  let k = batches.length - 1, oldText = applyEdits(init, batches.slice(0, k)), oldToks: AlignMeta[] | null = null;
+  while (oldToks === null) {
+    try { oldToks = oracleToks(g, oldText); } catch (error) { if (k === 0) throw error; oldText = applyEdits(init, batches.slice(0, --k)); }
+  }
+  return computeAlign(oldText, oldToks, text, oracleToks(g, text), JSON.stringify(g.rules).includes('"type":"adjacent"'));
 };
 
 type EditScenario = {
@@ -623,6 +627,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'a: b\nc: d\n', batches: [[[3, 3, '"'], [5, 5, '"']]] },
     { init: 'a: b\nc: d\n', batches: [[[4, 4, '"'], [3, 3, '"']]] },
     { init: 'a: b\nc: d\ne: f\n', batches: [[[3, 3, '['], [10, 10, ']'], [5, 6, ','], [7, 8, ':']]] },
+    // A string being typed: the text does not lex until it is closed. The document keeps the tokens and the entries of the last one that did.
+    { init: 'k:\n  - a: 1\n    b: c\n'.repeat(80), batches: [[[808, 808, '"']], [[810, 810, 'x']], [[0, 0, '#\n']], [[813, 813, '"']]] },
+    { init: 'k:\n  - a: 1\n    b: c\n'.repeat(80), batches: [[[808, 808, '"']], [[810, 810, 'x']], [[811, 811, '"']]], maxRelexed: 24, minReused: 230 },
     { init: 'a: b  \n  c\nd: e\n', batches: [[[5, 6, '#']]] },
     { init: 'a: b #\n  c\nd: e\n', batches: [[[5, 6, ' ']]] },
     { init: 'a: [b,\n c]\nd: e\n', batches: [[[6, 7, ' ']]] },
@@ -835,6 +842,8 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   html: [
     // One call of two edits, the text between them does not lex (quotes put around an attribute's value); the elements before are reused.
     { init: '<i>0</i><b>1</b><p a=x>y</p>', batches: [[[21, 21, '"'], [23, 23, '"']]], minReused: 1 },
+    // The same in two calls: the text between them is one of the document, which keeps the elements of the last text that lexed.
+    { init: '<i>0</i><b>1</b><p a=x>y</p>', batches: [[[21, 21, '"']], [[23, 23, '"']]], minReused: 1 },
     // The typed character re-parses the elements around it; every other element of the page is reused.
     { init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
     // A node's end decided by the tokens after it: `<p>` ends at `<ul` (an omitted end tag) and not at `<xl`. Its own

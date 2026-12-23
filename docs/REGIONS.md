@@ -708,6 +708,9 @@ start and that many at the end); a document reports a failure as `streamEq` fals
 The text between two edits of a call is no text of the document, and need not lex (quotes put around a word are two
 edits). Where the lexer stops in one, that edit and the rest of the call are made again as ONE edit of the text before
 it (`joinEdits`), from the same lists: a step that returns an error has not changed them.
+A strict document of a grammar without slash forms does the same from call to call (`relexHolds`): while its text does not lex
+it keeps the lists, the tree and the row table of the last text that did, and the range in which the two texts differ. The
+next call is made on that text, the range and the call's edits as one edit, so every statement above holds between those two texts.
 An indent grammar's lexer (yaml) is not one step per token, so its window is a run of the whole lexer resumed from a kept
 token: a token's metadata says whether the lexer can be restarted after it (`td` 0) and how high the indent stack is
 there (`fd`), both fields idle in that mode and written at the document's first edit, so opening one pays nothing for them, and the stack's columns are read back from the INDENT tokens. Where a restart is

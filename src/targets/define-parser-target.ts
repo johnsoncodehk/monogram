@@ -9,7 +9,7 @@ import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, tagUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, changesState } from '../ir/lex-family.ts';
-import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes } from '../ir/relex-family.ts';
+import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexHolds, relexTakes } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
@@ -27,6 +27,8 @@ export interface SharedAlgorithms {
   relexEdits(ir: ParserIR, a: RelexArgs): string;
   // Whether that call takes the document's lists (a target that moves a list out of its document checks the edits first).
   relexTakes(ir: ParserIR): boolean;
+  // Whether the strict document keeps its tokens and tree while its text does not lex (relex-family.ts relexHolds).
+  relexHolds(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
   // of its relexEdits (arguments as relexEdits').
   relexTotal(ir: ParserIR): string;
@@ -150,6 +152,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       return emitRelexFamily(ir, lowering());
     },
     relexTakes,
+    relexHolds,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),

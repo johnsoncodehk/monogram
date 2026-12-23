@@ -15,9 +15,9 @@
   "rust": 10
  },
  "html": {
-  "typescript": 496,
-  "go": 496,
-  "rust": 496
+  "typescript": 501,
+  "go": 501,
+  "rust": 501
  },
  "indententries": {
   "typescript": 38,
@@ -70,8 +70,8 @@
   "rust": 725
  },
  "yaml": {
-  "typescript": 250,
-  "go": 250,
-  "rust": 250
+  "typescript": 611,
+  "go": 611,
+  "rust": 611
  }
 }

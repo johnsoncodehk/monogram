@@ -2300,6 +2300,19 @@ func binDem_${r.name}(tgt bool, op uint16) uint8 { if tgt && (${F.dem.map((l) =>
 var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 }
 
+// A Doc that keeps its tokens and tree while its text does not lex (relex-family.ts relexHolds): what the last text that did
+// and this one differ in, and the call's edits, as one edit of that one.
+const GO_HOLD = `	todo := edits
+	if d.lexErr != nil {
+		oldText = d.base
+		next, a, b, till := joinEdits(d.base, append([]Edit{{Start: d.at, End: d.to, Text: d.text[d.at : d.to+len(d.text)-len(d.base)]}}, edits...), 0)
+		todo = []Edit{{Start: a, End: b, Text: next[a:till]}}
+	}
+`;
+const goHoldFields = `
+	// while the text does not lex: the last text that did (toks, tk and root are its), whose range [at, to) the text replaces by another
+	base string
+	at, to int`;
 // The relex of an edit (both Docs). A lexer error in the relex is the text's own (the relexed
 // stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream, after
 // `clear` empties what the Doc keeps of its tree.
@@ -2308,14 +2321,16 @@ var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 // reparse (a Doc of a grammar with slash forms): the text whose relex fails is parsed on the tokens before the
 // error, as Parse does (its root returned; d.lexErr the lex's error in the forms it demanded); its lists stay
 // empty and its row table holds none (the next edit relexes it all).
-const goEditBody = (relexCall: string, clear: string, treeEq: boolean, takes: boolean, reparse: string | null = null) => `\ttext, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
-\tif lerr != nil { text = applyEdits(oldText, edits) }
+const goEditBody = (relexCall: string, clear: string, treeEq: boolean, takes: boolean, holds: boolean, reparse: string | null = null) => `${holds ? GO_HOLD : ''}\ttext, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
+${holds ? '\tif lerr != nil { d.base, d.at, d.to, text = text, prefix, suffix, applyEdits(d.text, edits) } else { d.base = "" }' : '\tif lerr != nil { text = applyEdits(oldText, edits) }'}
 \td.text = text
 \td.lexErr = nil
 \tif lerr != nil {
 \t\td.lexErr = lexError(d.text, lerr)
-${clear}
-\t\td.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
+${holds ? `\t\td.toks, d.tk, d.look = toks, tk, look
+\t\t// (an edit of the call was made before the one it stopped in: the tree is not that text's)
+\t\tif relexed > 0 { d.root = -1 }` : `${clear}
+\t\td.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}`}
 ${reparse ?? ''}\t\ta := &Align{OldN: oldN}
 \t\tif d.validate { t := true; a.StreamEq = &t${treeEq ? `; ${reparse === null ? 'a.TreeEq = &t' : 'q := p.checkTreeEq(d.text, d.root); a.TreeEq = &q'}` : ''} }
 \t\td.align = a
@@ -2328,7 +2343,7 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
   const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
-  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir),
+  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: shared.relexHolds(ir) ? 'todo' : 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir), shared.relexHolds(ir),
     ir.slash ? `\t\t_, ptk, _${slResGo(ir)} := scanMetaToks(d.text)
 \t\tp.lxBad = true${SITES ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}
 \t\td.root = p.parse(d.text, ptk)
@@ -2936,7 +2951,7 @@ ${treeEqFn}${siteFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
-type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}${shared.relexHolds(ir) ? `${goHoldFields}\n` : ' '}}
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }${G(`
 // NewDocGoal is NewDoc whose every parse, edits included, begins in goal g.
@@ -2950,7 +2965,7 @@ func newDocCst(src string, b *CstBuilder${G(', g Goal')}) *Doc {
 	toks := d.tk
 	// A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
 	// relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
-${ir.slash ? '' : '\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }\n'}	// The arena grows as the parse fills it, as in ParseWith and in every edit: a reservation before
+${ir.slash ? '' : `\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err);${shared.relexHolds(ir) ? ' d.base = src;' : ''} return d }\n`}	// The arena grows as the parse fills it, as in ParseWith and in every edit: a reservation before
 	// the parse, from the token count alone, is neither a fit nor a bound (6183a29, PR #126); the
 	// growth measures how many nodes a token of this text makes (grown).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
@@ -2960,14 +2975,14 @@ ${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0)\n' : ''}${ir.slash ? '\tif d.e.lxE 
 }
 // CstJSON renders the Doc's current tree ("" when its text does not parse).
 func (d *Doc) CstJSON() string {
-	if d.root < 0 { return "" }
+	if d.Root() < 0 { return "" }
 	var buf strings.Builder
 	writeJSONWith(d.e.nodes, d.e.kids, d.e.toks, d.root, &buf)
 	return buf.String()
 }
 func (d *Doc) SetValidate(v bool) { d.validate = v }
 func (d *Doc) Text() string { return d.text }
-func (d *Doc) Root() int32 { return d.root }
+func (d *Doc) Root() int32 { ${shared.relexHolds(ir) ? 'if d.lexErr != nil { return -1 }; ' : ''}return d.root }
 func (d *Doc) Align() *Align { return d.align }
 // LexError is the lexer error of the current text (nil when it lexes): the Doc then has no tree.
 func (d *Doc) LexError() *SyntaxError { return d.lexErr }
@@ -3395,7 +3410,7 @@ func parseWithToksW(text string, tk []Tok, b Builder${G(', g Goal')}) (h int32, 
 
   // A text that does not lex: no tree, no entries (the next edit parses afresh).
   const lexClear = '\t\td.root = -1';
-  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), lexClear, false, goTarget.shared.relexTakes(ir));
+  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: goTarget.shared.relexHolds(ir) ? 'todo' : 'edits', check: 'd.validate' }), lexClear, false, goTarget.shared.relexTakes(ir), goTarget.shared.relexHolds(ir));
 
   return `${shiftHandleFn}${ENTRY_SITES ? '' : parseWithToksW}${parseDocW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
@@ -3419,7 +3434,7 @@ type DocWith struct {${hasFailMemo(ir) ? '\n\tcfm      cfmStore // the failure m
 	lexErr   *SyntaxError
 	align    *Align
 	validate bool
-	b        Builder${entriesFields}${G('\n\tgoal     Goal')}
+	b        Builder${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${entriesFields}${G('\n\tgoal     Goal')}
 }
 
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
@@ -3444,7 +3459,7 @@ func newDocWithIn(src string, b Builder, g Goal) *DocWith {`)}
 	var err *lexErr
 	d.toks, d.tk, err${slResGo(ir)} = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
-	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }
+	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err);${goTarget.shared.relexHolds(ir) ? ' d.base = src;' : ''} return d }
 	${ENTRY_SITES ? 'h, ok, _ := d.parseW(false, 0, 0, 0, 0)' : `h, ok := parseWithToksW(src, d.tk, b${G(', g')})`}
 	if ok {
 		d.root = h
@@ -3456,7 +3471,7 @@ func newDocWithIn(src string, b Builder, g Goal) *DocWith {`)}
 
 func (d *DocWith) SetValidate(v bool) { d.validate = v }
 func (d *DocWith) Text() string       { return d.text }
-func (d *DocWith) Root() int32        { return d.root }
+func (d *DocWith) Root() int32        { ${goTarget.shared.relexHolds(ir) ? 'if d.lexErr != nil { return -1 }; ' : ''}return d.root }
 func (d *DocWith) Align() *Align      { return d.align }
 func (d *DocWith) LexError() *SyntaxError { return d.lexErr }
 

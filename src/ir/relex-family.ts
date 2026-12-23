@@ -97,6 +97,8 @@ export interface RelexMode {
   // indent mode, an error of INDENT_ERRORS (hardLexKinds) stops it. The functions are the strict ones'
   // with the suffix `Total`, printed beside them (emitRelexTotal).
   total?: boolean;
+  // A document keeps its tokens and its tree while its text does not lex (relexHolds).
+  hold: boolean;
 }
 
 export function relexMode(ir: ParserIR): RelexMode {
@@ -109,6 +111,7 @@ export function relexMode(ir: ParserIR): RelexMode {
   if (window && ir.elements?.root && (newline || regex)) throw new Error('portable: a root region with a regex context or a newline config: the relex meta has no room for the root word');
   return {
     window,
+    hold: window && !ir.slash,
     newline,
     regex,
     ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
@@ -323,7 +326,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, hold: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -1299,6 +1302,11 @@ export const relexEditsTotalArgs = (ir: ParserIR, a: Parameters<typeof relexEdit
 /** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
 export const relexTakes = (ir: ParserIR): boolean => relexMode(ir).window;
 
+/** Whether a strict document keeps its tokens and its tree while its text does not lex: they are those of the last text that did (its
+ * base), and the text is the base with one range replaced. The next call is made on the base, that range and its edits as one
+ * (joinEdits). Not with slash forms: there the tokens before the error are parsed, and may demand another reading of what it stopped at. */
+export const relexHolds = (ir: ParserIR): boolean => relexMode(ir).hold;
+
 export const RELEX_EDITS = 'relexEdits';
 /** The total document's relexEdits (emitRelexTotal); its call takes relexEditsArgs's arguments. */
 export const RELEX_EDITS_TOTAL = 'relexEditsTotal';
@@ -1328,7 +1336,7 @@ const copyMetas = (name: string, from: string): Stmt[] => [for_('j', I(0), len(f
 function relexEditsFn(m: RelexMode): Fn {
   const doc = m.total
     ? 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, its flagged tokens, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one and the flagged tokens a fresh count\'s, the lexer error or none). With a lexer error the lists are unspecified.'
-    : 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one, the lexer error or none). With a lexer error the lists are unspecified.';
+    : `Apply edits to a document's (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, tokens relexed, the alignment's prefix and suffix,\nwhether check found it to be the computed one, the lexer error or none).${m.hold ? '\nWith a lexer error: the text and the lists before the edit the lexer stopped in (they are each other\'s), and in place of the count and the alignment how many\nedits of the call they hold and the range of that text the rest of the call replaces.' : ' With a lexer error the lists are unspecified.'}`;
   // a total relex: the document's flagged tokens (lex-family.ts lexFlags), taken and returned (empty with a lexer error)
   const FL = m.total ? ['flags'] : [];
   const params: Fn['params'] = [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'look', ty: 'ints', take: true }, ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'edits', ty: 'edits' }, { name: 'check', ty: 'bool' }];
@@ -1351,6 +1359,8 @@ function relexEditsFn(m: RelexMode): Fn {
       ],
     };
   }
+  const hold = m.hold && !m.total;
+  const stopped: (string | Ex)[] = hold ? ['steps', 'start', 'end'] : ['relexed', I(0), I(0)];
   // A text between two edits of a call is no text of the document, so it need not lex: where the lexer stops in one, that edit and the
   // rest of the call are one edit of the text before it (the step leaves its lists as they were when it returns an error).
   const joinRest = (names: string[], lists: string[], check: Ex[]): Stmt[] => [
@@ -1359,6 +1369,7 @@ function relexEditsFn(m: RelexMode): Fn {
       set('relexed', add('relexed', 'stepRelexed')),
       { k: 'setCall', names, call: call(nm(m, 'windowRelexStep'), 'curText', ...lists, 'all', 'from', 'to', { k: 'substr', s: x('all'), a: x('from'), b: x('till') }, ...check) } as Stmt,
       set('next', 'all'),
+      ...(hold ? [set('start', 'from'), set('end', 'to')] : []),
       set('left', I(0)),
     ]),
   ];
@@ -1379,6 +1390,7 @@ function relexEditsFn(m: RelexMode): Fn {
       let_('orig', 'metas', newList('metas')),
       if_('check', copyMetas('orig', 'toks')),
       { k: 'forEach', v: 'e', list: x('edits'), body: [
+        ...(hold ? [let_('steps', 'int', sub(len('edits'), 'left'))] : []),
         set('left', sub('left', I(1))),
         { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'curText', 'e') },
         let_('ins', 'str', { k: 'editText', e: x('e') }),
@@ -1388,13 +1400,13 @@ function relexEditsFn(m: RelexMode): Fn {
         ...(looks(m) ? [
           { k: 'letCall', names: ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', 'look', ...FL, 'next', 'start', 'end', 'ins', 'check') } as Stmt,
           ...joinRest(['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err'], ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : [])], ['check']),
-          if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'relexed', I(0), I(0), 'ok', 'err')]),
+          if_(failed('err'), [ret(hold ? 'curText' : 'next', 'stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), ...stopped, 'ok', 'err')]),
           set('look', 'stepLook'),
           if_({ k: 'not', e: x('stepOk') }, [set('ok', F)]),
         ] : [
           { k: 'letCall', names: ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', ...FL, 'next', 'start', 'end', 'ins') } as Stmt,
           ...joinRest(['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err'], ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : [])], []),
-          if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'look', ...(m.total ? ['stepFlags'] : []), 'relexed', I(0), I(0), 'ok', 'err')]),
+          if_(failed('err'), [ret(hold ? 'curText' : 'next', 'stepToks', 'stepTk', 'look', ...(m.total ? ['stepFlags'] : []), ...stopped, 'ok', 'err')]),
         ]),
         set('toks', 'stepToks'),
         set('tk', 'stepTk'),

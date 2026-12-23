@@ -240,8 +240,10 @@ register moves at the lexer loop's merges, not element work.
 - **An incremental `Doc`** exists for any text: a text
   that does not lex, at creation as after an edit, gives a Doc with no tree and no tokens whose
   lexer error is its accessor's value (offset and message, the values `tokenize` reports), and
-  its next edit relexes the whole text. A text the parser refuses has no tree either; ask `parse`
-  for that error.
+  its next edit relexes the whole text. In a grammar without regular expression literals (a `/` that the
+  parser has to tell apart) a text that an edit leaves unable to lex costs less: the document keeps the tokens and the tree of
+  the last text that did lex, without giving them out, and the next edit starts from those; its alignment (`oldN`, `prefix`,
+  `suffix`) then counts against that text. A text the parser refuses has no tree either; ask `parse` for that error.
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);
   - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&SyntaxError>`.

@@ -1895,8 +1895,8 @@ export const cstBuilder: Builder<Cst> = {
 
 /** The library's entry points over the engine: parse, parseWith, and the incremental Doc. */
 // createDoc().edit: a lexer error in the relex is the text's own (the relexed stream equals a fresh
-// lex: relex-family.ts), so the text is rejected and the Doc keeps no token stream (the next edit
-// relexes it all).
+// lex: relex-family.ts), so the text is rejected. The Doc then keeps the last text that lexed, with its tokens
+// and tree, for the next edit (relexHolds), or with slash forms no token stream (the next edit relexes it all).
 function docRuntime(ir: ParserIR, recovery: boolean): string {
   const sites = SITES;
   return `// The one handle slot i holds, when it holds exactly one (a root; a reused top-level entry).
@@ -2008,7 +2008,10 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
   let [prevToks, tk, lexErr${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToks(src);${hasSlashSkips(ir) ? ' _sl = sl; _slOf = tk;' : ''}${tsTarget.shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
-  let look: number[] = [];` : ''}
+  let look: number[] = [];` : ''}${tsTarget.shared.relexHolds(ir) ? `
+  // While the text does not lex: the last text that did (its tokens and tree are kept, root() gives none), whose range [at, to) the
+  // text replaces by another (relex-family.ts relexHolds).
+  let base = src, at = 0, to = 0;` : ''}
   let align: Align | null = null;
   let root: H | null = null;
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
@@ -2032,28 +2035,37 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   }`}
   return {
     text(): string { return text; },
-    root(): H | null { return root; },
+    root(): H | null { return ${tsTarget.shared.relexHolds(ir) ? 'lexErr === null ? root : null' : 'root'}; },
     align(): Align | null { return align; },
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): ParseError | null { return lexErr === null ? null : lexError(text, lexErr); },
     edit(edits: Edit[]): H | null {
       _enter(${ir.goals ? 'goal' : ''}); try {
-      const oldText = text, oldN = prevToks.length;
+      ${tsTarget.shared.relexHolds(ir) ? `const oldText = lexErr === null ? text : base, oldN = prevToks.length;
+      let todo = edits;
+      if (lexErr !== null) {
+        const next = joinEdits(base, [{ start: at, end: to, text: text.slice(at, to + text.length - base.length) }, ...edits], 0), a = joinEdits_r1;
+        todo = [{ start: a, end: joinEdits_r2, text: next.slice(a, joinEdits_r3) }];
+      }` : 'const oldText = text, oldN = prevToks.length;'}
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, ${tsTarget.shared.relexTakes(ir) ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: 'edits', check: 'validate' })};
-      text = nextErr === null ? nextText : applyEdits(oldText, edits);
+      const [nextText, nextToks, nextTk, ${tsTarget.shared.relexTakes(ir) ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: tsTarget.shared.relexHolds(ir) ? 'todo' : 'edits', check: 'validate' })};
+      text = nextErr === null ? nextText : applyEdits(${tsTarget.shared.relexHolds(ir) ? 'text' : 'oldText'}, edits);
       prevToks = nextToks;
       tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${tsTarget.shared.relexTakes(ir) ? `
       look = nextLook;` : ''}
       lexErr = nextErr;
       if (lexErr !== null) {
-        prevToks = [];
+        ${tsTarget.shared.relexHolds(ir) ? `base = nextText; at = prefix; to = suffix;
+        // (an edit of the call was made before the one it stopped in: the tree is not that text's)
+        if (relexed > 0) {
+          root = null;${sites ? ' st.tb = null; st.th = [];' : ''}
+        }` : `prevToks = [];
         tk = [];${tsTarget.shared.relexTakes(ir) ? `
         look = [];` : ''}
         root = null;${sites ? `
-        st.tb = null; st.th = [];` : ''}${ir.slash ? `
+        st.tb = null; st.th = [];` : ''}`}${ir.slash ? `
         _src = text; _lxBad = true; root = parseWithToks(scanMetaToks(text)[1], builder); lexErr = _lxE; _busy = false;` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? ${ir.slash ? `checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''})` : 'true'} : null } : lexReject;
