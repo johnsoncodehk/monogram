@@ -340,11 +340,12 @@ async function measure(grammar: Parameters<typeof emitParser>[0], dir: string, i
     const m = await import(file);
     counts.set('ts', inputs.map((src): Count => {
       let nodes = 0;
-      const root = m.parseWith(src, {
+      let ok = true;
+      try { m.parseWith(src, {
         leaf: (tt: string, kid: number, lid: number, off: number, end: number) => m.cstBuilder.leaf(tt, kid, lid, off, end),
         node: (rule: string, children: unknown[], off: number, end: number) => { nodes++; return m.cstBuilder.node(rule, children, off, end); },
-      });
-      return { toks: root === null ? 0 : m.tokenize(src).length, nodes };
+      }); } catch { ok = false; }
+      return { toks: ok ? m.tokenize(src).length : 0, nodes };
     }));
   }
 
@@ -382,7 +383,7 @@ func main() {
 		}
 		src := string(b)
 		c := &counting{CstBuilder: &parser.CstBuilder{}}
-		if _, ok := parser.ParseWith(src, c); !ok {
+		if _, err := parser.ParseWith(src, c); err != nil {
 			fmt.Printf("0\\t%d\\n", c.nodes)
 			continue
 		}
@@ -433,8 +434,8 @@ fn main() {
         let src = std::fs::read_to_string(&f).unwrap();
         let mut c = Counting::default();
         match parse_with(&src, &mut c) {
-            Some(_) => println!("{}\\t{}", tokenize(&src).unwrap().len(), c.nodes),
-            None => println!("0\\t{}", c.nodes),
+            Ok(_) => println!("{}\\t{}", tokenize(&src).unwrap().len(), c.nodes),
+            Err(_) => println!("0\\t{}", c.nodes),
         }
     }
 }
@@ -540,7 +541,7 @@ const READS_GROWTH = 1.5;
   if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
   writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
   const m = await import(file);
-  const perToken = (s: string): number | null => { m.reads.n = 0; return m.parse(s) === null ? null : m.reads.n / m.tokenize(s).length; };
+  const perToken = (s: string): number | null => { m.reads.n = 0; try { m.parse(s); } catch { return null; } return m.reads.n / m.tokenize(s).length; };
   let worst = 0;
   for (const [n, make] of Object.entries(YAML_CONSTRUCTS)) {
     const half = perToken(make(DEEP / 2)), deep = perToken(make(DEEP));
@@ -640,7 +641,7 @@ const ONE_ERROR_READS = 3;
     writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
     const m = await import(file);
     const text = 'x; '.repeat(400);
-    m.reads.n = 0; const ok = m.parse(text) !== null; const strict = m.reads.n / m.tokenize(text).length;
+    m.reads.n = 0; let ok = true; try { m.parse(text); } catch { ok = false; } const strict = m.reads.n / m.tokenize(text).length;
     m.reads.n = 0; const t = m.parseTotal(text + '}', m.cstBuilder); const total = m.reads.n / m.tokenizeTotal(text + '}').length;
     if (!ok || t.errors.length !== 1) { check(`${g} ts: 400 statements are accepted, and with a stray '}' after them recovered with one diagnostic`, false, `${t.errors.length} diagnostics`); continue; }
     worst = Math.max(worst, total / strict);

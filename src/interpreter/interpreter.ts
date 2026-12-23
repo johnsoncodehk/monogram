@@ -1627,19 +1627,12 @@ export function createParser(grammar: Grammar) {
     }
     const result = parseRule(entry);
     if (total) tokenize(source, new Map(log));   // the forms the parse demanded must lex (throws the lexer's error)
-    // A piece a cooked reference refused, where no match reached past it: the parse's error.
-    if ((!result || pos < tokens.length) && tplFailTok >= 0 && tplFailTok >= maxPos) {
-      throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`);
-    }
-    if (!result) {
-      const tok = peek();
-      throw new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`);
-    }
-    // Check all input consumed
-    if (pos < tokens.length) {
-      const tok = tokens[pos];
-      throw new Error(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`);
-    }
+    const tok = tokens[pos];
+    const error = !result ? new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`)
+      : tok ? new Error(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`) : null;
+    // A piece a cooked reference refused, where no match reached past it: the parse's error (its cause: the place it stopped at).
+    if (error && tplFailTok >= 0 && tplFailTok >= maxPos) throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`, { cause: error });
+    if (!result || error) throw error;
     return result;
 
     // Diagnostic: when backtracking reached further than the reported error

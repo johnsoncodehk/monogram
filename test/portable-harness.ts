@@ -110,10 +110,10 @@ if (!HAS_GO) console.log('  go: (toolchain absent — skipped)');
 if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 
 // Each variant says the other's field is absent, so a reader may ask either variant for it.
-export type Outcome = { ok: true; cst: string; err?: undefined } | { ok: false; err?: string; cst?: undefined };
+export type Outcome = { ok: true; cst: string; err?: undefined } | { ok: false; err?: string; stop?: string; cst?: undefined };
 export function runProc(cmd: string, args: string[], src: string): Outcome {
   const r = spawnSync(cmd, args, { input: src, encoding: 'utf8', maxBuffer: 32 << 20 });
-  if (r.status !== 0) return { ok: false, err: r.stderr ?? '' };
+  if (r.status !== 0) return { ok: false, err: (r.stderr ?? '').replace(/\n$/, '') };
   try { return { ok: true, cst: canon(JSON.parse(r.stdout)) }; }
   catch { return { ok: false, err: 'bad json' }; }
 }
@@ -123,7 +123,7 @@ export function runTokSpans(cmd: string, args: string[], src: string): string | 
   return r.stdout;
 }
 // A native runner's `batch` mode: NUL-separated inputs in, one line per input out — the CST
-// JSON, "-" for a rejected input, "!" and the message for a lexer error. An input holding a NUL
+// JSON, or "!" and the message of the error. An input holding a NUL
 // cannot travel that way and runs alone.
 export function runBatch(cmd: string, srcs: string[], goal?: string): Outcome[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
@@ -136,7 +136,6 @@ export function runBatch(cmd: string, srcs: string[], goal?: string): Outcome[] 
   return srcs.map((src): Outcome => {
     if (src.includes('\0')) return runProc(cmd, [], src);
     const line = lines[li++];
-    if (line === '-') return { ok: false };
     if (line.startsWith('!')) return { ok: false, err: line.slice(1) };
     return { ok: true, cst: canon(JSON.parse(line)) };
   });
@@ -207,7 +206,7 @@ export type TsLib = {
 export type TsTotalDoc = {
   edit(edits: { start: number; end: number; text: string }[]): void; text(): string;
   tokens(): { off: number; end: number; kid: number; lid: number; nl: boolean }[]; lexDiagnostics(): { offset: number; end: number; message: string }[];
-  lexError(): { off: number } | null; align(): { relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean } | null;
+  lexError(): { offset: number } | null; align(): { relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean } | null;
   root(): unknown; errors(): TsTotal['errors']; strict(): TsTotal['errors'][number] | undefined;
 };
 // A total document's state (the emit option `recovery`: createTotalDoc / NewTotalDoc / TotalDoc),
@@ -220,7 +219,7 @@ export type TotalState = { r: number; e: number; t: number[]; d: [number, number
 const diagRow = (e: TsTotal['errors'][number]): DiagRow => [e.offset, e.end, e.message, e.related?.offset ?? -1, e.related?.end ?? -1, e.related?.message ?? ''];
 function tsTotalState(d: TsTotalDoc, r: number, s: boolean, u: number): TotalState {
   const st = d.strict();
-  return { r, e: d.lexError()?.off ?? -1, t: d.tokens().flatMap((k) => [k.off, k.end, k.kid, k.lid, k.nl ? 1 : 0]), d: d.lexDiagnostics().map((g) => [g.offset, g.end, g.message]), s, x: d.root() === null ? null : canon(d.root()), g: d.errors().map(diagRow), p: st ? diagRow(st) : null, u };
+  return { r, e: d.lexError()?.offset ?? -1, t: d.tokens().flatMap((k) => [k.off, k.end, k.kid, k.lid, k.nl ? 1 : 0]), d: d.lexDiagnostics().map((g) => [g.offset, g.end, g.message]), s, x: d.root() === null ? null : canon(d.root()), g: d.errors().map(diagRow), p: st ? diagRow(st) : null, u };
 }
 export function tsTotalEdit(lib: TsLib, json: string): TotalState[] {
   const { init, batches } = JSON.parse(json) as { init: string; batches: [number, number, string][][] };
@@ -263,11 +262,13 @@ export const __tok_spans = (src: string): string | null => {
 `;
 // A builder that keeps nothing but shifts, so a ts Doc given it takes the builder engine.
 export const TS_PROBE_BUILDER = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
+/** The interpreter's error as an emitted parse() gives it: for a template's invalid escape, the place the parse stopped at (docs/TARGETS.md). */
+export const parseErr = (e: unknown) => { const c = (e as Error).cause; return errText(c instanceof Error ? c : e); };
 export const errText = (e: unknown) => String((e as Error)?.message ?? e);
 export function tsRun(lib: TsLib, src: string, goal?: string): Outcome {
   try {
     const root = goal !== undefined ? lib.parse(src, { goal }) : lib.parse(src);
-    return root === null ? { ok: false } : { ok: true, cst: canon(root) };
+    return { ok: true, cst: canon(root) };
   } catch (e) { return { ok: false, err: errText(e) }; }
 }
 export function tsEditSession(lib: TsLib, json: string, fast: boolean): EditOutcome {
@@ -592,12 +593,20 @@ export const LINE_TERMINATORS: string[] = ['\n', '\r', '\u2028', '\u2029', '\r\n
   `x${t}++y`, `a = \`x${t}y\`;`, `a = \`\${b // c${t}}\`;`, `/* c${t} */ x`,
 ]);
 
+/** The interpreter's hint past the primary error: how far the parse got (the emitted parse() keeps no such place). */
+export const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
+/** parse()'s error of src as the oracle says it: offsets in UTF-16 units (utf8: the target counts bytes), the primary error only. */
+export function primaryErr(err: string, src: string, utf8: boolean): string {
+  const at = (b: number): number => Buffer.from(src).subarray(0, b).toString().length;
+  return err.replace(FARTHEST_HINT, '').replace(/ at offset (\d+)/, (_, n: string) => ` at offset ${utf8 ? at(Number(n)) : n}`).replaceAll('\n', ' ');
+}
+
 /** Primary lexer-error text shared with the generated lexer (lexer.ts). */
 export function primaryLexMsg(err?: string): string | null {
   if (!err) return null;
   const u = err.match(/Unterminated template literal at offset \d+|Invalid escape sequence in template at offset \d+|Invalid identifier escape at offset \d+: '[^']*'/);
   if (u) return u[0];
-  const c = err.match(/Unexpected character at offset \d+: '[\s\S]'/);
+  const c = err.match(/Unexpected character at offset \d+: '[\s\S]'/u);
   return c ? c[0] : null;
 }
 
@@ -656,7 +665,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       const key = goal === undefined ? src : `${goal}\0${src}`;
       let o = memo.get(key);
       if (o === undefined) {
-        try { o = { ok: true, cst: canon(oracle.parse(src, goal !== undefined ? { goal } : undefined)) }; } catch (e) { o = { ok: false, err: errText(e) }; }
+        try { o = { ok: true, cst: canon(oracle.parse(src, goal !== undefined ? { goal } : undefined)) }; } catch (e) { o = { ok: false, err: errText(e), stop: parseErr(e) }; }
         memo.set(key, o);
       }
       return o;

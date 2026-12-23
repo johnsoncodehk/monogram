@@ -37,7 +37,7 @@ const TMP = scratchDir('incremental-grammars');
 type Edit = { start: number; end: number; text: string };
 type TsCst = { rule?: string; offset: number; end: number; children?: TsCst[] };
 type TsDiag = { offset: number; end: number; message: string };
-type TotalDoc = { root(): TsCst | null; errors(): TsDiag[]; strict(): TsDiag | undefined; tokens(): unknown[]; lexError(): { off: number } | null; edit(edits: Edit[]): void };
+type TotalDoc = { root(): TsCst | null; errors(): TsDiag[]; strict(): TsDiag | undefined; tokens(): unknown[]; lexError(): { offset: number } | null; edit(edits: Edit[]): void };
 type TsEm = { createTotalDoc(s: string): TotalDoc; parseTotal(s: string, b: unknown): { root: TsCst | null; errors: TsDiag[]; strict?: TsDiag }; tokenizeTotal(s: string): unknown[]; cstBuilder: unknown };
 
 // One engine's documents as the gate drives them: a session document opened on a text and edited,
@@ -79,7 +79,7 @@ function tsEngine(em: TsEm): Engine {
           if (le === null) return { stopped: false, tree: root !== null, bad: null };
           const bad = root !== null ? 'a tree where the total lex stops'
             : errs.length !== 1 ? `${errs.length} diagnostics where the total lex stops`
-            : errs[0]!.offset !== le.off ? `its diagnostic at ${errs[0]!.offset}, the error at ${le.off}` : null;
+            : errs[0]!.offset !== le.offset ? `its diagnostic at ${errs[0]!.offset}, the error at ${le.offset}` : null;
           return { stopped: true, tree: false, bad };
         },
       };

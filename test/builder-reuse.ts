@@ -88,7 +88,7 @@ const readPairs = (out: string) => out.trim().split('\n').map((l) => l.split('\t
   const file = join(dir, 'parser.ts');
   writeFileSync(file, emitParser(grammar, tsTarget));
   const m = await import(file);
-  const json = (src: string, mod: typeof m) => { try { const r = mod.parseWith(src, mod.cstBuilder); return r === null ? 'REJECT' : JSON.stringify(r); } catch { return 'REJECT'; } };
+  const json = (src: string, mod: typeof m) => { try { return JSON.stringify(mod.parseWith(src, mod.cstBuilder)); } catch { return 'REJECT'; } };
   const rows: string[][] = [];
   for (const [k, n] of seqNames.entries()) {
     const reused = SEQUENCES[n]!.map((src) => json(src, m));
@@ -99,7 +99,7 @@ const readPairs = (out: string) => out.trim().split('\n').map((l) => l.split('\t
   // A builder that keeps no node at all: an accepted parse has no root to hand back, which the
   // engine reports loudly (a broken builder contract), never as a reject.
   const dropAll = { leaf: () => null, node: () => null };
-  const dropped = (src: string) => { try { return m.parseWith(src, dropAll) === null ? 'REJECT' : 'ROOT'; } catch (e) { return /no node for the root/.test(String(e)) ? 'NOROOT' : 'REJECT'; } };
+  const dropped = (src: string) => { try { m.parseWith(src, dropAll); return 'ROOT'; } catch (e) { return /no node for the root/.test(String(e)) ? 'NOROOT' : 'REJECT'; } };
   for (const n of seqNames) for (const src of SEQUENCES[n]!)
     check(`ts dropAll: ${JSON.stringify(src.slice(0, 30))} is reported as ${oracleVerdict(src) ? 'a builder with no root' : 'a reject'}`, dropped(src) === (oracleVerdict(src) ? 'NOROOT' : 'REJECT'), dropped(src));
 }
@@ -135,11 +135,11 @@ import (
 func parseJSON(src string, b parser.Builder) (s string) {
 	defer func() {
 		if r := recover(); r != nil {
-			if _, lex := r.(*parser.LexError); lex { s = "REJECT" } else { s = fmt.Sprint("PANIC ", r) }
+			s = fmt.Sprint("PANIC ", r)
 		}
 	}()
-	h, ok := parser.ParseWith(src, b)
-	if !ok { return "REJECT" }
+	h, err := parser.ParseWith(src, b)
+	if err != nil { return "REJECT" }
 	switch x := b.(type) {
 	case *parser.CstBuilder:
 		return parser.CstJSONWith(x, h)
@@ -167,10 +167,10 @@ func (dropAll) Restore(int, int)                              {}
 func dropped(src string) (s string) {
 	defer func() {
 		if r := recover(); r != nil {
-			if _, lex := r.(*parser.LexError); lex { s = "REJECT" } else if strings.Contains(fmt.Sprint(r), "no node for the root") { s = "NOROOT" } else { s = fmt.Sprint("PANIC ", r) }
+			if strings.Contains(fmt.Sprint(r), "no node for the root") { s = "NOROOT" } else { s = fmt.Sprint("PANIC ", r) }
 		}
 	}()
-	if _, ok := parser.ParseWith(src, dropAll{}); !ok { return "REJECT" }
+	if _, err := parser.ParseWith(src, dropAll{}); err != nil { return "REJECT" }
 	return "ROOT"
 }
 
@@ -211,15 +211,15 @@ else {
   const rfile = join(dir, 'reuse.rs');
   writeFileSync(rfile, emitParser(grammar, rustTarget) + `
 fn parse_json(src: &str, b: &mut CstBuilder) -> String {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse_with(src, b))) {
-        Ok(Some(h)) => cst_json_with(b, h),
-        _ => "REJECT".to_string(),
+    match parse_with(src, b) {
+        Ok(h) => cst_json_with(b, h),
+        Err(_) => "REJECT".to_string(),
     }
 }
 fn parse_slim(src: &str, b: &mut SlimBuilder) -> String {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse_with(src, b))) {
-        Ok(Some(h)) => slim_json_with(b, h),
-        _ => "REJECT".to_string(),
+    match parse_with(src, b) {
+        Ok(h) => slim_json_with(b, h),
+        Err(_) => "REJECT".to_string(),
     }
 }
 // DropAll keeps nothing: an accepted parse has no root to hand back, which parse_with reports by
@@ -237,11 +237,11 @@ impl Builder for DropAll {
 }
 fn dropped(src: &str) -> &'static str {
     match std::panic::catch_unwind(|| parse_with(src, &mut DropAll::default())) {
-        Ok(Some(_)) => "ROOT",
-        Ok(None) => "REJECT",
+        Ok(Ok(_)) => "ROOT",
+        Ok(Err(_)) => "REJECT",
         Err(e) => {
             let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-            if m.contains("no node for the root") { "NOROOT" } else { "REJECT" }
+            if m.contains("no node for the root") { "NOROOT" } else { "PANIC" }
         }
     }
 }
@@ -757,13 +757,13 @@ fn slim_line(src: &str) -> String {
     match std::panic::catch_unwind(|| {
         let mut s = SlimBuilder::new();
         match parse_with(src, &mut s) {
-            Some(h) if h < 0 => {
-                let toks = lex(src);
+            Ok(h) if h < 0 => {
+                let toks = lex_all(src).0;
                 let (ti, tt) = decode_leaf(h);
                 format!("LEAF {{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], toks[ti as usize].off, leaf_end(&toks, ti, tt))
             }
-            Some(h) => format!("NODE {}", slim_json_with(&s, h)),
-            None => "REJECT".to_string(),
+            Ok(h) => format!("NODE {}", slim_json_with(&s, h)),
+            Err(_) => "REJECT".to_string(),
         }
     }) {
         Ok(l) => l,
@@ -818,7 +818,7 @@ fn main() {
                 println!("fail missing align[{}]", i); std::process::exit(1);
             }
             let mut fresh = SlimBuilder::new();
-            let fh = parse_with(doc.text(), &mut fresh);
+            let fh = parse_with(doc.text(), &mut fresh).ok();
             match (doc.root_handle(), fh) {
                 (Some(dr), Some(fr)) => {
                     let ja = slim_json_with(doc.builder(), dr);
@@ -892,7 +892,7 @@ fn main() {
         let mut b = CstBuilder::new();
         let root = parse_with(src, &mut b);
         match (a.as_ref(), root) {
-            (Some((p, r)), Some(rw)) => {
+            (Ok((p, r)), Ok(rw)) => {
                 let mut ja = String::new();
                 write_json(p, *r, &mut ja);
                 let jb = cst_json_with(&b, rw);
@@ -901,7 +901,7 @@ fn main() {
                     if bad <= 3 { eprintln!("mismatch[{}]: {:?}", i, src); }
                 }
             }
-            (None, None) => {}
+            (Err(a), Err(b)) if *a == b => {}
             _ => { bad += 1; if bad <= 3 { eprintln!("accept[{}]: {:?}", i, src); } }
         }
     }
@@ -931,7 +931,7 @@ if (!haveRustc()) {
     const grammar: Grammar = (await import(c.path)).default;
     const rfile = `${RUST_TMP}/${c.grammar}.rs`;
     const bin = `${RUST_TMP}/${c.grammar}`;
-    writeFileSync(rfile, emitParser(grammar, rustTarget) + rustHarness);
+    writeFileSync(rfile, emitParser(grammar, rustTarget) + (grammar.goals ? rustHarness.replaceAll(/(?<![.\w])parse\((\w+(?:\.text\(\))?)\)/g, 'parse_in($1, 0)') : rustHarness));
     try {
       cachedRustc([...RUSTC_LINTS, rfile, '-o', bin], { stdio: 'pipe', timeout: 120_000 });
     } catch (e) {
@@ -1101,8 +1101,8 @@ func slimLine(src string) (s string) {
 		if r := recover(); r != nil { s = fmt.Sprint("PANIC ", r) }
 	}()
 	b := &SlimBuilder{}
-	h, ok := ParseWith(src, b)
-	if !ok { return "REJECT" }
+	h, err := ParseWith(src, b)
+	if err != nil { return "REJECT" }
 	if h < 0 {
 		ti, tt := decodeLeaf(h)
 		return fmt.Sprintf("LEAF {\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], b.Toks[ti].Off, leafEnd(b.Toks, ti, tt))
@@ -1178,10 +1178,10 @@ func main() {
 				}
 			}
 			freshB := &SlimBuilder{}
-			fh, fok := ParseWith(doc.Text(), freshB)
+			fh, ferr := ParseWith(doc.Text(), freshB)
 			dw := doc.(*DocWith)
 			j1 := SlimJSONWith(dw.b.(*SlimBuilder), doc.Root())
-			if !fok {
+			if ferr != nil {
 				fmt.Printf("fail fresh[%d]\\n", i)
 				os.Exit(1)
 			}
@@ -1215,13 +1215,14 @@ func main() {
 		}
 		mb := doc.(*DocWith).b.(*MirrorBuilder)
 		fresh := &MirrorBuilder{}
-		fh, fok := ParseWith(doc.Text(), fresh)
-		if !fok {
+		fh, ferr := ParseWith(doc.Text(), fresh)
+		if ferr != nil {
 			fmt.Println("fail fresh")
 			os.Exit(1)
 		}
-		j1 := MirrorJSONWith(mb, lex(doc.Text()), doc.Root())
-		j2 := MirrorJSONWith(fresh, lex(doc.Text()), fh)
+		toks, _ := lexAll(doc.Text())
+		j1 := MirrorJSONWith(mb, toks, doc.Root())
+		j2 := MirrorJSONWith(fresh, toks, fh)
 		if j1 != j2 {
 			fmt.Println("fail mirror≠fresh")
 			os.Exit(1)
@@ -1239,27 +1240,29 @@ func main() {
 	useMirror := mode == "eq-mirror"
 	for i, src := range inputs {
 		e := &engine{}
-		a := e.parse(src, lex(src))
+		toks, lexErr := lexAll(src)
+		a := int32(-1)
+		if lexErr == nil { a = e.parse(src, toks) }
 		var rw int32
-		var ok bool
+		var err error
 		var jb string
 		if useMirror {
 			b := &MirrorBuilder{}
-			rw, ok = ParseWith(src, b)
-			if ok && a >= 0 {
-				jb = MirrorJSONWith(b, lex(src), rw)
+			rw, err = ParseWith(src, b)
+			if err == nil && a >= 0 {
+				jb = MirrorJSONWith(b, toks, rw)
 			}
 		} else {
 			b := &CstBuilder{}
-			rw, ok = ParseWith(src, b)
-			if ok && a >= 0 {
+			rw, err = ParseWith(src, b)
+			if err == nil && a >= 0 {
 				jb = CstJSONWith(b, rw)
 			}
 		}
-		if (a < 0) != !ok {
+		if (a < 0) != (err != nil) {
 			bad++
 			if bad <= 3 {
-				fmt.Fprintf(os.Stderr, "accept[%d]: %q a=%d ok=%v\\n", i, src, a, ok)
+				fmt.Fprintf(os.Stderr, "accept[%d]: %q a=%d err=%v\\n", i, src, a, err)
 			}
 			continue
 		}

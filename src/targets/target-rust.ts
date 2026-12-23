@@ -965,30 +965,25 @@ const rsFail = (at: string, kind: string, off: string, end: string): string => `
 const RS_LEX_ERR = `/// A lexer error (relex-family.ts LexErr): its kind, offset and end; lex_error spells its message.
 #[derive(Clone, Copy)]
 struct LexErr { kind: isize, off: isize, end: isize }
-/// Input the lexer cannot tokenize: where, and the message.
+/// A text the grammar does not derive: where it stops, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LexError { pub off: usize, pub msg: String }
-impl std::fmt::Display for LexError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.msg) }
+pub struct SyntaxError { pub offset: usize, pub message: String }
+impl std::fmt::Display for SyntaxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.message) }
 }
-impl std::error::Error for LexError {}
-/// The LexError of the lexer's error e in src.
-#[cold] #[inline(never)] fn lex_error(src: &str, e: LexErr) -> LexError {
+impl std::error::Error for SyntaxError {}
+/// The SyntaxError of e in src.
+#[cold] #[inline(never)] fn lex_error(src: &str, e: LexErr) -> SyntaxError {
     let off = e.off as usize;
-    let msg = match e.kind {
+    let message = match e.kind {
         0 => format!("Unexpected character at offset {}: '{}'", off, _char_at(src, off).map(|(ch, _)| ch).unwrap_or(src.as_bytes()[off] as char)),
         1 => format!("Invalid identifier escape at offset {}: '{}'", off, &src[off..e.end as usize]),
         _ => format!("Unterminated template literal at offset {}", off),
     };
-    LexError { off, msg }
+    SyntaxError { offset: off, message }
 }
 `;
-// (with slash forms a parse takes the tokens before a lex error: parse_lx)
-const RS_LEX = `/// The tokens of src; a lexer error panics with its message.
-fn lex(src: &str) -> Vec<Tok> {
-    match lex_all(src) { (toks, None) => toks, (_, Some(e)) => panic!("{}", lex_error(src, e).msg) }
-}
-`;
+// (with slash forms a parse takes the tokens before a lex error)
 // The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
 // the input needs (room.algo.ts).
 // The run of white space after a line break: breaks and tabs by their own test first (a file indented
@@ -1084,7 +1079,7 @@ function rsSlashParam(ir: ParserIR, text: string): string {
   return `${text.replace(from, `$1${sk ? 'mut ' : ''}tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>)>, kl: Vec<isize>, lgi: Vec<isize>, gid: isize, conf: isize' : ''} }
+struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>)>, kl: Vec<isize>, lgi: Vec<isize>, gid: isize' : ''}, conf: isize }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -1757,7 +1752,7 @@ ${uniClassRs ? `${RS_INLINE} fn ${uniClassRs}(cp: isize) -> isize { _uni_class(c
     e
 }
 ` : ''}`;
-  const rxConsts = `${RS_LEX_ERR}${ir.slash ? RS_LEX.replace('fn lex(', '#[allow(dead_code)] // (for runners)\nfn lex(') : RS_LEX}${nlRs ? '' : RS_WS_RUN}${lexUtf8Helpers}${rxBitTables}${tplLidConsts}${nlRs ? nlRs.consts : ''}`;
+  const rxConsts = `${RS_LEX_ERR}${nlRs ? '' : RS_WS_RUN}${lexUtf8Helpers}${rxBitTables}${tplLidConsts}${nlRs ? nlRs.consts : ''}`;
   const pavHot = rx ? rsLidAny(ids, rx.postfixAfterValue, 'lid') : 'false';
   // The span itself is the shared family's scanner; this reads which delimiter ended it.
   // (interp, end), or (false, -1) where the source ends first. The lexer scans every piece
@@ -1908,7 +1903,7 @@ ${roomRs()}`;
   const loopBody = `        let c = b[pos] as u32;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
-  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${RS_LEX}${lexUtf8Helpers}`, recovery, shared.relexTakes(ir));
+  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${lexUtf8Helpers}`, recovery, shared.relexTakes(ir));
   if (el) {
     return elementLexerRust(ir, ids, shared, {
       head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`,
@@ -2589,7 +2584,7 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
     }
 ` : ''}` : ''}    fn toks_new(&mut self) {${rb ? ' self.rbm_new();' : ''}${rsNeed('memo') ? ' self.mm_toks = (0, 0);' : ''}${rsNeed('bm_at') ? ' self.bm = bm_open(&mut self.bm, &mut self.bm_log); self.bm_none = usize::MAX;' : ''}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0;' : ''} }
     fn lg_conflict(&mut self, o: isize) {
-        if self.deep_at < 0 { self.deep_at = ${rb ? 'self.rb_at(o)' : 'self.toks.partition_point(|t| (t.off as isize) < o) as isize'}; self.bud -= ${DEPTH_STICKY};${recovery ? ' self.tr.conf = 1;' : ''} }
+        if self.deep_at < 0 { self.deep_at = ${rb ? 'self.rb_at(o)' : 'self.toks.partition_point(|t| (t.off as isize) < o) as isize'}; self.bud -= ${DEPTH_STICKY}; self.tr.conf = 1; }
     }
     // (sl!'s one test: won or ended)
     #[cold] #[inline(never)]
@@ -3366,7 +3361,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         write_json_arena(nodes, kids, toks_a, r, &mut b);
         b
     } else { String::new() };
-    let fresh = ${ir.slash ? `parse_lx(text, ${G('gw', '0')}).unwrap_or(None)` : G('parse_in(text, gw)', 'parse(text)')};
+    let fresh = ${G('parse_in(text, gw)', 'parse(text)')}.ok();
     match (root_ok, fresh) {
         (false, None) => true,
         (true, Some((p, fr))) => {
@@ -3483,7 +3478,7 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     tk: Vec<Tok>,${shared.relexTakes(ir) ? `
     // the relex's long readers (relex-family.ts relexLookSplice), kept with the token lists
     look: Vec<isize>,` : ''}
-    lex_err: Option<LexError>,
+    lex_err: Option<SyntaxError>,
     align: Option<Align>,
     validate: bool,${G('\n    gw: u8,')}
     b: B,${rsNeed('bm_at') ? '\n    // the bracket matches\' cells its parsers use (Parser::bm), kept from parse to parse\n    bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${rsNeed('cfm') ? '\n    // the failure memo\'s store its parsers use (Parser::cfm), kept from parse to parse\n    cfm: CfmStore,' : ''}${ir.slash ? `
@@ -3553,7 +3548,7 @@ ${sitesRs() ? `        if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some()); }
     pub fn builder(&self) -> &B { &self.b }
     pub fn root_handle(&self) -> Option<B::H> { self.root }
     /// The lexer error of the current text (None when it lexes): the Doc then has no tree.
-    pub fn lex_error(&self) -> Option<&LexError> { self.lex_err.as_ref() }
+    pub fn lex_error(&self) -> Option<&SyntaxError> { self.lex_err.as_ref() }
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
         // A lexer error in the relex is the text's own (the relexed stream equals a fresh lex:
@@ -3592,16 +3587,6 @@ impl Doc<CstBuilder> {
         let mut out = String::new();
         write_json_arena(&self.b.nodes, &self.b.kids, &self.b.toks, root, &mut out);
         Some(out)
-    }
-    pub fn parse(&self) -> Option<(Parser, i32)> {
-        // Fresh independent parse (does not touch Doc arena) — used by non-edit callers.${ir.slash ? `
-        parse_lx(&self.text, ${G('self.gw', '0')}).unwrap_or(None)` : `
-        let toks = self.b.toks.clone();
-        let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', null, 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-        match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
-            _ => None,
-        }`}
     }
 }`;
 }
@@ -4126,7 +4111,7 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     log.clear();
     std::mem::take(bm)
 }
-` : ''}${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc private_interfaces); the CST modules' text is pinned by their byte-identity gates */}struct Parser<${rsLt()}B: Builder = CstBuilder, const X: bool = true> {
+` : ''}struct Parser<${rsLt()}B: Builder = CstBuilder, const X: bool = true> {
     toks: Vec<Tok>,
     pos: usize,
     /// One past the furthest token the current entry's parse has examined, as far as recorded:
@@ -4213,6 +4198,14 @@ impl<${rsLt()}B: Builder, const X: bool> Parser<${rsLt()}B, X> {
     ${RS_INLINE}
     #[allow(dead_code)]
     fn enter(&mut self) -> bool { self.bud -= 1; self.bud >= 0 || self.deep(1) }
+    // A parse's end: the root the entry rule gave, or why the text has none (its lex error first).
+    fn verdict(&mut self, src: &str, r: Option<Spanned<B::H>>) -> Result<B::H, SyntaxError> {${ir.slash ? `
+        if !self.lex_end() { return Err(lex_error(src, self.tr.lx_e.take().unwrap())); }` : ''}
+        match r {
+            Some(fr) if self.pos == self.toks.len() && self.deep_at < 0 => Ok(fr.root()),
+            _ => { let (at, why) = reject_at(src, &self.toks, self.pos, self.deep_at${ir.slash ? ', self.tr.conf' : ''}); Err(SyntaxError { offset: at as usize, message: format!("Parse error at offset {}: {}", at, why) }) }
+        }
+    }
 ${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parser that runs again (total parsing).
     fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1;${ir.slash ? ' self.tr.conf = 0;' : ''} }
 ` : ''}    /// The look extent (max_look, peek_end), kept where X: a parser whose extents nothing reads writes
@@ -4649,24 +4642,20 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default, const X: bool>(${rsLt() ? "src
     ${rsNeed('cfm') ? 'let mut g = ' : ''}ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', rsNeed('bm_at') || rsNeed('cfm') ? 'ws' : null, 'gw')} b: owned, scratch: ws.scratch } }${rsNeed('cfm') ? ';\n    g.p.cfm_open();\n    g' : ''}
 }
 
-pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B::H> {${G(` parse_with_goal(src, b, None) }
+/// The tree of src, built with b: its root's handle, or the error of a text the grammar does not derive.
+pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Result<B::H, SyntaxError> {${G(` parse_with_goal(src, b, None) }
 /// parse_with of a parse that begins in \`goal\`.
-pub fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Option<B::H> {`)}
+pub fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}
     // (nothing reads a plain parse's look extent: Parser's X)
     let mut g = parse_begin::<B, false>(${rsLt() ? 'src, ' : ''}b${G(', goal_word(goal)')});
     let p = &mut g.p;
     ${SLASH_RS ? `let e = lex_into(src, &mut p.toks, &mut g.lex);
     std::mem::swap(&mut p.tr, &mut g.lex.tr);
-    p.tr.lx_e = e;` : 'if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { panic!("{}", lex_error(src, e).msg); }'}${SHAPE_RS ? `
+    p.tr.lx_e = e;` : 'if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { return Err(lex_error(src, e)); }'}${SHAPE_RS ? `
     p.b.lexed(src, &p.toks);` : ''}
     p.scratch.clear();
-    ${SLASH_RS ? `let r = p.${rsRootCall(ir)}();
-    if !p.lex_end() { panic!("{}", lex_error(src, p.tr.lx_e.take().unwrap()).msg); }
-    let root = match r {` : `let root = match p.${rsRootCall(ir)}() {`}
-        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()),
-        _ => None,
-    };
-    root
+    let r = p.${rsRootCall(ir)}();
+    p.verdict(src, r)
 }
 
 /// Returns a parse's buffers to the builder parse_with took them from, when the parse ends.
@@ -5052,7 +5041,7 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
     const entryMetaStruct = entrySitesRs() ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
     const arenaIdTables = renderArenaIdTablesRust(recovery ? withReservedRules(ar) : ar);
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
-// Public API: tokenize(src) -> Result<Vec<Token>, LexError> (the lexer alone; tokens borrow only src), parse_with /
+// Public API: tokenize(src) -> Result<Vec<Token>, SyntaxError> (the lexer alone; tokens borrow only src), parse_with /
 // Doc (CST). Compile as a library (rustc --crate-type lib) or include via \`mod\`.
 // Stack: input nested deeper than ${ir.depth.limit} levels is rejected (\`unexpected nesting\`), so a parse needs at most
 // 2 MB of stack in an optimised build and about 8 MB in a debug build (opt-level 0): a Linux main thread's usual
@@ -5138,7 +5127,7 @@ pub struct Token<'a> { pub kind: &'static str, pub text: &'a str, pub off: usize
 /// The lexer alone: a fresh Vec the caller owns (Rust keeps no globals, so nothing else is touched),
 /// or the error of input the lexer cannot tokenize (its offset and message: "Unexpected character
 /// at offset …", "Unterminated template literal at offset …").
-pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
+pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, SyntaxError> {
     match lex_all(src) {
         (toks, None) => Ok(toks.into_iter().map(|t| Token { kind: tok_kind(&t), text: tok_text(src, &t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }).collect()),
         (_, Some(e)) => Err(lex_error(src, e)),
@@ -5146,28 +5135,13 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 }
 // The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
 // Library callers use parse_with / Doc.
-${G(`#[allow(dead_code)] // (for runners; the library calls parse_in)
-`, ir.slash ? '#[allow(dead_code)] // (for runners; the library calls parse_lx)\n' : '')}fn parse(src: &str) -> Option<(Parser, i32)> {${G(` parse_in(src, 0) }
-fn parse_in(src: &str, gw: u8) -> Option<(Parser, i32)> {`)}
-${ir.slash ? `    match parse_lx(src, ${G('gw', '0')}) { Ok(r) => r, Err(e) => panic!("{}", lex_error(src, e).msg) }
-}
-fn parse_lx(src: &str, ${G('gw', '_gw')}: u8) -> Result<Option<(Parser, i32)>, LexErr> {
+fn ${G('parse_in(src: &str, gw: u8)', 'parse(src: &str)')} -> Result<(Parser, i32), SyntaxError> {
     let (toks, e) = lex_all(src);
-    let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''} p.tr.lx_e = e;
+${ir.slash ? '' : '    if let Some(e) = e { return Err(lex_error(src, e)); }\n'}    let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}${ir.slash ? ' p.tr.lx_e = e;' : ''}
     let r = p.${rsRootCall(ir)}();
-    if !p.lex_end() { return Err(p.tr.lx_e.take().unwrap()); }
-    Ok(match r {
-        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
-        _ => None,
-    })
+    let h = p.verdict(src, r)?;
+    Ok((p, h))
 }
-` : `    let mut p = Parser::<_, true> { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-    match p.${rsRootCall(ir)}() {
-        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
-        _ => None,
-    }
-}
-`}
 ${docEditBlockRust(ir, shared)}
 ${emitParseWithHelpers(ir)}
 `;
@@ -5345,14 +5319,14 @@ ${shared.relexTotal(ir)}
 ${recoveryEngineRust(ir, shared, verify)}
 /// A diagnostic: a span of the source (byte offsets), its message, and a related location.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic { pub off: usize, pub end: usize, pub message: String, pub related: Option<Related> }
+pub struct Diagnostic { pub offset: usize, pub end: usize, pub message: String, pub related: Option<Related> }
 /// A diagnostic's related location.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Related { pub off: usize, pub end: usize, pub message: String }
+pub struct Related { pub offset: usize, pub end: usize, pub message: String }
 #[cold]
 fn diagnostic_of(src: &str, d: Diag) -> Diagnostic {
-    let related = if d.rel_off >= 0 { Some(Related { off: d.rel_off as usize, end: d.rel_end as usize, message: diag_related() }) } else { None };
-    Diagnostic { off: d.off as usize, end: d.end as usize, message: diag_message(src, d), related }
+    let related = if d.rel_off >= 0 { Some(Related { offset: d.rel_off as usize, end: d.rel_end as usize, message: diag_related() }) } else { None };
+    Diagnostic { offset: d.off as usize, end: d.end as usize, message: diag_message(src, d), related }
 }
 /// The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lex_flags): its
 /// unterminated tokens and identifiers with an invalid escape (lex_diags).
@@ -5426,7 +5400,7 @@ pub struct TotalDoc {
     text: String, toks: Vec<AlignMeta>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''}
     // the flagged tokens (lex_flags: an unknown character, or a token with a lexer diagnostic), kept by the relex
     flags: Vec<isize>,
-    lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,${G(' gw: u8,')}
+    lex_err: Option<SyntaxError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,${G(' gw: u8,')}
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder,${rsNeed('bm_at') ? ' bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${rsNeed('cfm') ? ' cfm: CfmStore,' : ''}${ir.slash ? ' tr: Trail,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
@@ -5455,7 +5429,7 @@ impl TotalDoc {
     pub fn text(&self) -> &str { &self.text }
     pub fn alignment(&self) -> Option<&TotalAlign> { self.align.as_ref() }
     /// The error the total lex of the current text stops at (None when there is none).
-    pub fn lex_error(&self) -> Option<&LexError> { self.lex_err.as_ref() }
+    pub fn lex_error(&self) -> Option<&SyntaxError> { self.lex_err.as_ref() }
     /// The document's tokens: a fresh Vec the caller owns.
     pub fn tokens(&self) -> Vec<Token<'_>> {
         self.b.toks.iter().map(|t| Token { kind: tok_kind(t), text: tok_text(&self.text, t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }).collect()
@@ -5524,7 +5498,7 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
             let e = lex_all(&self.text).1.unwrap_or(e);
             let end = if e.end > e.off { e.end as usize } else { e.off as usize };
             let le = lex_error(&self.text, e);
-            self.errs = vec![Diagnostic { off: le.off, end, message: le.msg, related: None }];
+            self.errs = vec![Diagnostic { offset: le.offset, end, message: le.message, related: None }];
             return 0;
         }
         let mut toks = std::mem::take(&mut self.b.toks);
@@ -5640,7 +5614,7 @@ pub fn parse_total_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal:
 fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
 ${ir.slash ? `    if let Some(e) = p.tr.lx_e {   // (the text's lex error in the forms the run demanded)
         let le = lex_error(src, e);
-        return Diagnostic { off: le.off, end: std::cmp::max(e.end as usize, le.off), message: le.msg, related: None };
+        return Diagnostic { offset: le.offset, end: std::cmp::max(e.end as usize, le.offset), message: le.message, related: None };
     }
 ` : ''}    let look = p.look_end();
     diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}, p.deep_at${ir.slash ? ', p.tr.conf' : ''}))
@@ -5655,7 +5629,7 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     if let Some(e) = lex_into(src, &mut p.toks, lex) {
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
-        return Diagnostic { off: le.off, end, message: le.msg, related: None };
+        return Diagnostic { offset: le.offset, end, message: le.message, related: None };
     }
 `}    p.scratch.clear();
     let ck = p.b.checkpoint();
@@ -5682,7 +5656,7 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
-        return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0, 0));
+        return (None, vec![Diagnostic { offset: le.offset, end, message: le.message, related: None }], None, (0, 0, 0, 0));
     } }
 `}    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
     // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
@@ -5736,7 +5710,7 @@ ${ir.slash ? `    // (it demands slash forms as the strict run does, from the to
     let mut i = ${RM_DIAGS};
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2]))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
-    for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
+    for d in lexd { let k = errs.iter().position(|x| x.offset >= d.offset).unwrap_or(errs.len()); errs.insert(k, d); }
     (Some(root), errs, (rv.steps as usize, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize, rv.scanned as usize))
 }
 `;
@@ -5798,16 +5772,16 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
             out.push('"');
         }
         fn row(g: &Diagnostic, out: &mut String) {
-            out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out);
-            match &g.related { Some(r) => { out.push_str(&format!(",{},{},", r.off, r.end)); js(&r.message, out); } None => out.push_str(",-1,-1,\\"\\"") }
+            out.push_str(&format!("[{},{},", g.offset, g.end)); js(&g.message, out);
+            match &g.related { Some(r) => { out.push_str(&format!(",{},{},", r.offset, r.end)); js(&r.message, out); } None => out.push_str(",-1,-1,\\"\\"") }
             out.push(']');
         }
         fn state(d: &mut TotalDoc, r: isize, s: bool, u: isize, out: &mut String) {
-            let e = d.lex_error().map_or(-1, |e| e.off as isize);
+            let e = d.lex_error().map_or(-1, |e| e.offset as isize);
             out.push_str(&format!("{{\\"r\\":{},\\"e\\":{},\\"s\\":{},\\"t\\":[", r, e, s));
             for (i, k) in d.tokens().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("{},{},{},{},{}", k.off, k.end, k.kid, k.lid, k.nl as u8)); }
             out.push_str("],\\"d\\":[");
-            for (i, g) in d.lex_diagnostics().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out); out.push(']'); }
+            for (i, g) in d.lex_diagnostics().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("[{},{},", g.offset, g.end)); js(&g.message, out); out.push(']'); }
             out.push_str("],\\"x\\":");
             match d.cst_json() { Some(j) => js(&j, out), None => out.push_str("null") }
             out.push_str(",\\"g\\":[");
@@ -5849,8 +5823,8 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
             out.push_str(if root.is_some() { "[true,[" } else { "[false,[" });
             for (i, e) in errs.iter().enumerate() {
                 if i > 0 { out.push(','); }
-                out.push_str(&format!("[{},{},", e.off, e.end)); js(&e.message, &mut out);
-                match &e.related { Some(r) => { out.push_str(&format!(",{},{},", r.off, r.end)); js(&r.message, &mut out); } None => out.push_str(",-1,-1,\\"\\""), }
+                out.push_str(&format!("[{},{},", e.offset, e.end)); js(&e.message, &mut out);
+                match &e.related { Some(r) => { out.push_str(&format!(",{},{},", r.offset, r.end)); js(&r.message, &mut out); } None => out.push_str(",-1,-1,\\"\\""), }
                 out.push(']');
             }
             out.push_str("],");
@@ -5858,8 +5832,8 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
             out.push_str(&format!(",{},{},{},", steps, attempts, amax));
             match &strict {
                 Some(e) => {
-                    out.push_str(&format!("[{},{},", e.off, e.end)); js(&e.message, &mut out);
-                    match &e.related { Some(r) => { out.push_str(&format!(",{},{},", r.off, r.end)); js(&r.message, &mut out); } None => out.push_str(",-1,-1,\\"\\""), }
+                    out.push_str(&format!("[{},{},", e.offset, e.end)); js(&e.message, &mut out);
+                    match &e.related { Some(r) => { out.push_str(&format!(",{},{},", r.offset, r.end)); js(&r.message, &mut out); } None => out.push_str(",-1,-1,\\"\\""), }
                     out.push(']');
                 }
                 None => out.push_str("null"),
@@ -6050,30 +6024,16 @@ fn main() {
         print!("{}", out);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
-    // the parser rejects, or "!" and the message for one that panicked (a lexer error panics).
-    // One process start for a whole corpus.
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
+    // message of the error. One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {${RG(`
         // batch <goal>: every input parsed in that goal
         let gw = match args.get(2).map(|a| a.as_str()) { None => 0,${(opts.goals ?? []).map((n) => ` Some(${J(n)}) => goal_word(Some(Goal::${n[0]!.toUpperCase()}${n.slice(1)})),`).join('')} Some(n) => panic!("unknown goal {}", n) };`)}
-        std::panic::set_hook(Box::new(|_| {}));
         let mut out = String::new();
         for s in src.split('\\0') {
-            let line = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut one = String::new();
-                match ${RG('parse_in(s, gw)', 'parse(s)')} {
-                    Some((p, root)) => write_json(&p, root, &mut one),
-                    None => one.push('-'),
-                }
-                one
-            }));
-            match line {
-                Ok(l) => out.push_str(&l),
-                Err(e) => {
-                    out.push('!');
-                    if let Some(m) = e.downcast_ref::<String>() { out.push_str(&m.replace('\\n', " ")); }
-                    else if let Some(m) = e.downcast_ref::<&str>() { out.push_str(&m.replace('\\n', " ")); }
-                }
+            match ${RG('parse_in(s, gw)', 'parse(s)')} {
+                Ok((p, root)) => write_json(&p, root, &mut out),
+                Err(e) => { out.push('!'); out.push_str(&e.message.replace('\\n', " ")); }
             }
             out.push('\\n');
         }
@@ -6125,7 +6085,7 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
                     }
                     out.push(']');
                 }
-                Err(e) => { out.push('!'); out.push_str(&e.msg.replace('\\n', " ")); }
+                Err(e) => { out.push('!'); out.push_str(&e.message.replace('\\n', " ")); }
             }
             out.push('\\n');
         }
@@ -6133,8 +6093,8 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
         return;
     }
     if args.get(1).map(|a| a.as_str()) == Some("tok-spans") {
-        match parse(&src) {
-            Some((p, root)) => {
+        match ${RG('parse_in(&src, 0)', 'parse(&src)')} {
+            Ok((p, root)) => {
                 let nd = &p.b.nodes[root as usize];
                 for i in 0..nd.kid_count {
                     let kv = p.b.kids[nd.kid_start as usize + i as usize];
@@ -6148,13 +6108,13 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
                 }
                 println!("total\t0\t{}", p.pos);
             }
-            None => { eprintln!("parse error"); std::process::exit(1); }
+            Err(e) => { eprintln!("{}", e); std::process::exit(1); }
         }
         return;
     }
-    match parse(&src) {
-        Some((p, root)) => { let mut out = String::new(); write_json(&p, root, &mut out); print!("{}", out); }
-        None => { eprintln!("parse error"); std::process::exit(1); }
+    match ${RG('parse_in(&src, 0)', 'parse(&src)')} {
+        Ok((p, root)) => { let mut out = String::new(); write_json(&p, root, &mut out); print!("{}", out); }
+        Err(e) => { eprintln!("{}", e); std::process::exit(1); }
     }
 }
 `;

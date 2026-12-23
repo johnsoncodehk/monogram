@@ -6,10 +6,14 @@
 // global allocator (count-alloc.rs, put before this file) armed only around the parse and the drop of what it built.
 // Buffer lengths and capacities the parse leaves behind in the Parser (patched into parse_with).
 static PB: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4]; // scratch len, scratch cap, entries len, entries cap
+// (until the landing after 2026-12's `Result` one is measured: a base built before it answers Option)
+trait Root { fn root(self) -> Option<i32>; }
+impl Root for Option<i32> { fn root(self) -> Option<i32> { self } }
+impl<E> Root for Result<i32, E> { fn root(self) -> Option<i32> { self.ok() } }
 // One parse_with + drop of what it built, as one bench iteration in bench-tail.rs.
 fn fault_parse(src: &str) -> usize {
     let mut b = CstBuilder::default();
-    let r = parse_with(src, &mut b);
+    let r = parse_with(src, &mut b).root();
     let n = b.nodes.len() + r.map_or(0, |_| 1);
     drop(std::hint::black_box(b));
     n
@@ -81,7 +85,7 @@ fn count_main() {
     let src = std::fs::read_to_string(path).unwrap();
     // lex alone, armed: its allocation traffic
     ARMED.store(true, Relaxed);
-    let t = lex(&src);
+    let t = lex_all(&src).0;
     let ntok = t.len();
     drop(t);
     ARMED.store(false, Relaxed);
@@ -91,7 +95,7 @@ fn count_main() {
     // the parse, armed
     ARMED.store(true, Relaxed);
     let mut b = CstBuilder::default();
-    let r = parse_with(&src, &mut b);
+    let r = parse_with(&src, &mut b).root();
     ARMED.store(false, Relaxed);
     let retained = A_LIVE.load(Relaxed);
     let parse_copy = (A_PEAK_COPY.load(Relaxed), A_COPIED.load(Relaxed));

@@ -147,7 +147,8 @@ for (const [g, inputs] of GRAMMARS) {
     let tokens: Tok[];
     try { tokens = lib.tokenize(text).map((t) => ({ kid: t.kid, lid: t.lid, off: t.off, end: t.end, nl: t.nl })); } catch { continue; }
     n++;
-    const want = lib.parse(text);
+    let want: unknown = null;
+    try { want = lib.parse(text); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     const got = run(tokens, text);
     checks += got.checked; cleanChecks += got.cleanChecked; leavesChecks += got.leavesChecked;
     if (got.accept) accepted++;

@@ -32,7 +32,7 @@ const grammar = (await import('../typescript.ts')).default;
 const dir = scratchDir('portable-split');
 writeFileSync(join(dir, 'parser.ts'), emitParser(grammar, tsTarget));
 const ts = (await import(join(dir, 'parser.ts'))) as { parse(s: string): unknown };
-const ref = (s: string) => { const c = ts.parse(s); return c === null ? '' : JSON.stringify(c); };
+const ref = (s: string) => { try { return JSON.stringify(ts.parse(s)); } catch { return ''; } };
 
 const SPLIT = 'let x: Array<Array<number>> = y; foo(bar);\nlet z: Map<string, Set<number>>= q;\nconst w = 1;\n';
 const SAMPLES = [
@@ -348,18 +348,18 @@ func main() {
 		lexed, err := Tokenize(src)
 		if err != nil { os.Exit(3) }
 		b := &denseB{CstBuilder: &CstBuilder{}, lexed: lexed}
-		if _, ok := ParseWith(src, b); !ok { os.Exit(3) }
+		if _, err := ParseWith(src, b); err != nil { os.Exit(3) }
 		out.Dense = append(out.Dense, denseWork{Toks: len(lexed), Bad: b.bad, Work: map[string]int{"builder nodes": b.nodes, "builder leaves": b.leaves}})
 	}
 	for _, s := range in.Samples {
 		out.Doc = append(out.Doc, NewDoc(s).CstJSON())
 		cb := &CstBuilder{}
 		pw := ""
-		if h, ok := ParseWith(s, cb); ok { pw = CstJSONWith(cb, h) }
+		if h, err := ParseWith(s, cb); err == nil { pw = CstJSONWith(cb, h) }
 		out.ParseWith = append(out.ParseWith, pw)
 		sb := &spanB{}
 		sp := ""
-		if h, ok := ParseWith(s, sb); ok { sp = spanJSON(sb, h) }
+		if h, err := ParseWith(s, sb); err == nil { sp = spanJSON(sb, h) }
 		out.Span = append(out.Span, sp)
 	}
 	for _, ses := range in.Sessions {
@@ -528,9 +528,9 @@ fn main() {
         let d: Doc = Doc::new(s.to_string());
         docs.push(q(&d.cst_json().unwrap_or_default()));
         let mut b = CstBuilder::default();
-        pws.push(q(&match parse_with(s, &mut b) { Some(h) => cst_json_with(&b, h), None => String::new() }));
+        pws.push(q(&match parse_with(s, &mut b) { Ok(h) => cst_json_with(&b, h), Err(_) => String::new() }));
         let mut sb = SpanB::default();
-        let r = parse_with(s, &mut sb);
+        let r = parse_with(s, &mut sb).ok();
         spans.push(q(&sb.to_json(r)));
     }
     let mut ses = Vec::new();
@@ -558,7 +558,7 @@ fn main() {
     for n in [${DENSE_N}, ${4 * DENSE_N}] {
         let src = ${rlit(DENSE_LINE)}.repeat(n);
         let mut b = DenseB { lexed: tokenize(&src).unwrap().iter().map(|t| (t.off as u32, t.end as u32)).collect(), ..Default::default() };
-        if parse_with(&src, &mut b).is_none() { std::process::exit(3); }
+        if parse_with(&src, &mut b).is_err() { std::process::exit(3); }
         dense.push(format!("{{\\"toks\\":{},\\"bad\\":{},\\"work\\":{{\\"builder nodes\\":{},\\"builder leaves\\":{}}}}}", b.lexed.len(), b.bad, b.nodes, b.leaves));
     }
     println!("{{\\"Doc\\":[{}],\\"ParseWith\\":[{}],\\"Span\\":[{}],\\"Sessions\\":[{}],\\"Dense\\":[{}]}}", docs.join(","), pws.join(","), spans.join(","), ses.join(","), dense.join(","));

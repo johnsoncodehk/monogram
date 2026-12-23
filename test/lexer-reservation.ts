@@ -50,8 +50,8 @@ const ORDINARY = CORPORA['ordinary code (src/editor/gen-textmate.ts)']!;
 const FAILING: Record<string, string> = {
   'rejected by the parser': 'let = ;',
   'rejected with the lexer stacks non-empty (inside `${`, an open bracket)': 'x = `a${ f((',
-  'the lexer panics inside a template': 'f(1, `a${ g(`b',
-  'the lexer panics on a character it cannot lex': 'f((1, \u0001',
+  'the lexer fails inside a template': 'f(1, `a${ g(`b',
+  'the lexer fails on a character it cannot lex': 'f((1, \u0001',
 };
 
 let ok = 0, fail = 0;
@@ -71,7 +71,7 @@ const ordFile = join(dir, 'ordinary.ts');
 writeFileSync(ordFile, ORDINARY);
 const failFiles = failNames.map((n, i) => { const f = join(dir, `fail${i}.ts`); writeFileSync(f, FAILING[n]!); return f; });
 // One line per failing input: `<allocations>\t<bytes>` of the parse of ORDINARY after it, then 1 if
-// the failing parse panicked (a lexer error), 0 if it returned a reject.
+// the error of the failing parse is the lexer's, 0 if it is the parser's.
 const afterFail = new Map<string, number[][]>();
 const readAfter = (out: string) => out.trim().split('\n').map((l) => l.split('\t').map(Number));
 
@@ -116,20 +116,18 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args[0] == "--after" {
         // args[1] is the ordinary input, the rest are inputs a parse fails on.
-        std::panic::set_hook(Box::new(|_| {}));
         let good = std::fs::read_to_string(&args[1]).unwrap();
         for f in &args[2..] {
             let bad = std::fs::read_to_string(f).unwrap();
             let mut b = CstBuilder::default();
-            parse_with(&good, &mut b);
-            parse_with(&good, &mut b);
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse_with(&bad, &mut b)));
-            assert!(!matches!(r, Ok(Some(_))), "{} was accepted", f);
-            let panicked = r.is_err() as u8;
+            parse_with(&good, &mut b).unwrap();
+            parse_with(&good, &mut b).unwrap();
+            let e = parse_with(&bad, &mut b).unwrap_err();
+            let lexer = !e.message.starts_with("Parse error") as u8;
             let (a0, b0) = (LR_ALLOCS.load(Relaxed), LR_BYTES.load(Relaxed));
-            parse_with(&good, &mut b);
+            parse_with(&good, &mut b).unwrap();
             let (a1, b1) = (LR_ALLOCS.load(Relaxed), LR_BYTES.load(Relaxed));
-            println!("{}\\t{}\\t{}", a1 - a0, b1 - b0, panicked);
+            println!("{}\\t{}\\t{}", a1 - a0, b1 - b0, lexer);
         }
         return;
     }
@@ -137,14 +135,14 @@ fn main() {
         let src = std::fs::read_to_string(&f).unwrap();
         let base = LR_LIVE.load(Relaxed);
         LR_PEAK.store(base, Relaxed);
-        let t = lex(&src);
+        let t = lex_all(&src).0;
         let peak = LR_PEAK.load(Relaxed) - base;
         // The second and third parse of the same input with the builder the first one used.
         let mut b = CstBuilder::default();
-        parse_with(&src, &mut b);
+        parse_with(&src, &mut b).unwrap();
         let (a0, b0) = (LR_ALLOCS.load(Relaxed), LR_BYTES.load(Relaxed));
-        parse_with(&src, &mut b);
-        parse_with(&src, &mut b);
+        parse_with(&src, &mut b).unwrap();
+        parse_with(&src, &mut b).unwrap();
         let (a1, b1) = (LR_ALLOCS.load(Relaxed), LR_BYTES.load(Relaxed));
         println!("{}\\t{}\\t{}\\t{}\\t{}\\t{}", t.len(), t.capacity(), peak, std::mem::size_of::<Tok>(), a1 - a0, b1 - b0);
     }
@@ -168,7 +166,7 @@ import "unsafe"
 
 // LexShape lexes src and reports the token slice's length, capacity and element size.
 func LexShape(src string) (int, int, int) {
-	t := lex(src)
+	t, _ := lexAll(src)
 	return len(t), cap(t), int(unsafe.Sizeof(Tok{}))
 }
 `);
@@ -235,16 +233,6 @@ func measure(f func()) (int64, int64) {
 	return n1 - n0, b1 - b0
 }
 
-func failParse(src string, b *parser.CstBuilder) (ok, panicked bool) {
-	defer func() {
-		if recover() != nil {
-			ok, panicked = false, true
-		}
-	}()
-	_, ok = parser.ParseWith(src, b)
-	return ok, false
-}
-
 func read(f string) string {
 	b, err := os.ReadFile(f)
 	if err != nil {
@@ -259,19 +247,19 @@ func main() {
 		return
 	}
 	if os.Args[1] == "--after" {
-		// Parse good twice with one builder, then bad (which must fail, by a reject or a lexer
-		// panic), and report the allocations and bytes of a further parse of good with that builder.
+		// Parse good twice with one builder, then bad (which must fail, in the parser or in
+		// the lexer), and report the allocations and bytes of a further parse of good with that builder.
 		good := read(os.Args[2])
 		for _, f := range os.Args[3:] {
 			b := &parser.CstBuilder{}
 			parser.ParseWith(good, b)
 			parser.ParseWith(good, b)
-			ok, panicked := failParse(read(f), b)
-			if ok {
+			_, err := parser.ParseWith(read(f), b)
+			if err == nil {
 				panic("accepted: " + f)
 			}
 			p := 0
-			if panicked {
+			if !strings.HasPrefix(err.Error(), "Parse error") {
 				p = 1
 			}
 			ra, rb := measure(func() { parser.ParseWith(good, b) })
@@ -317,11 +305,11 @@ for (const [label, cs] of counts) names.forEach((n, i) => {
   const c = cs[i]!;
   check(`${label}: ${n} — second and third parse with a reused builder allocate nothing`, c.reAllocs === 0, `${c.reAllocs} allocations, ${c.reBytes} B`);
 });
-// … also right after a parse that failed, by a reject or by a lexer error (which the parse entry
-// raises: the lexer returns it, so its stacks stay with the builder).
+// … also right after a parse that failed, by a reject or by a lexer error (the lexer
+// returns it, so its stacks stay with the builder).
 for (const [label, rows] of afterFail) failNames.forEach((n, i) => {
-  const [allocs, bytes, panicked] = rows[i]!;
-  check(`${label}: ${n} — the parse ${n.includes('panics') ? 'panics' : 'returns a reject'}`, (panicked === 1) === n.includes('panics'));
+  const [allocs, bytes, lexer] = rows[i]!;
+  check(`${label}: ${n} — the error is the ${n.includes('lexer fails') ? 'lexer' : 'parser'}'s`, (lexer === 1) === n.includes('lexer fails'));
   check(`${label}: after a failed parse (${n}), a parse of ordinary code with the same builder allocates nothing`, allocs === 0, `${allocs} allocations, ${bytes} B`);
 });
 const [ref, ...others] = [...counts];

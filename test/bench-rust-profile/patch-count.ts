@@ -47,8 +47,11 @@ const ent = hasEntries ? ['p.entries.len() as u64', 'p.entries.capacity() as u64
 const pbStore = `    PB[0].store(p.scratch.len() as u64, Relaxed); PB[1].store(p.scratch.capacity() as u64, Relaxed); PB[2].store(${ent[0]}, Relaxed); PB[3].store(${ent[1]}, Relaxed);\n`;
 if (!hasEntries && !src.includes('EntryMeta')) src += '\n#[allow(dead_code)] type EntryMeta = ();\n';
 const pw = '    *b = p.b;\n    if let Some(t) = b.toks_mut() { *t = p.toks; }\n';
+// (before the landing after 2026-12-23's, which measures against a master with the first of the two: `root`, not a Result)
+const pwResult = '    p.verdict(src, r)\n}\n';
 const pwGuard = '    };\n    root\n}\n\n/// Returns a parse\'s buffers';
 if (src.split(pw).length === 2) src = src.replace(pw, pbStore + pw);
+else if (src.split(pwResult).length === 2) src = src.replace(pwResult, pbStore + pwResult);
 else if (src.split(pwGuard).length === 2) src = src.replace(pwGuard, '    };\n' + pbStore + '    root\n}\n\n/// Returns a parse\'s buffers');
 else throw new Error('parse_with tail not found exactly once');
 writeFileSync(out, src);

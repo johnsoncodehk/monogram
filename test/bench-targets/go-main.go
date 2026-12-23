@@ -36,12 +36,21 @@ var sink any
 // toggleCollect is CALLGRIND_TOGGLE_COLLECT (callgrind.h: VG_USERREQ_TOOL_BASE('C','T') + 2).
 func toggleCollect() { vgRequest(&[6]uint64{0x43540002}) }
 
+// accepted reads ParseWith's second result: an error, or (until the landing after 2026-12's `error`
+// one is measured: a base built before it) a bool.
+func accepted(r any) bool {
+	if ok, old := r.(bool); old {
+		return ok
+	}
+	return r == nil
+}
+
 //go:noinline
 func measured(src string, b parser.Builder) bool {
 	toggleCollect()
-	_, ok := parser.ParseWith(src, b)
+	_, r := parser.ParseWith(src, b)
 	toggleCollect()
-	return ok
+	return accepted(r)
 }
 
 func verdict(ok bool) {
@@ -123,9 +132,9 @@ func main() {
 		if mode == "fresh" {
 			bb = &parser.CstBuilder{}
 		}
-		_, ok := parser.ParseWith(src, bb)
+		_, r := parser.ParseWith(src, bb)
 		sink = bb
-		return ok
+		return accepted(r)
 	}
 	if mode == "check" {
 		verdict(once())

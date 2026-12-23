@@ -17,8 +17,9 @@
 
 import { type Expr, type Fn, type Lowering, type EngineField, type Num, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
+import { REJECT_END, rejectDeep } from './reject-family.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
-import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
+import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_S_CUT, REC_S_KEPT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
@@ -119,11 +120,11 @@ const diagMessageOf = (labels: DiagLabels, cooked: boolean, mk: MkIds | null, sl
       ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'ruleText', args: [fld(v('d'), 'arg')] }] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_SKIP)), then: [
-      { k: 'if', c: bin('eq', fld(v('d'), 'arg'), fld(v('d'), 'off')), then: [ret(s('unexpected end of input'))] },
+      { k: 'if', c: bin('eq', fld(v('d'), 'arg'), fld(v('d'), 'off')), then: [ret(s(REJECT_END))] },
       ret({ k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'arg') }, s("'")] }),
     ] },
-    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_EOF)), then: [ret(s('unexpected end of input'))] },
-    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_DEEP)), then: [ret(s(`unexpected nesting: deeper than ${DEPTH_LIMIT} levels`))] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_EOF)), then: [ret(s(REJECT_END))] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_DEEP)), then: [ret(s(rejectDeep()))] },
     ...(slash < 0 ? [] : [{ k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_FORM)), then: [ret(s(SLASH_CONFLICT))] } as Stmt]),
     ...(cooked ? [{ k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_TPLESC)), then: [ret(s('invalid escape sequence in template'))] } as Stmt] : []),
     { k: 'let', name: 'text', ty: 'str', init: { k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'end') }, s("'")] } },

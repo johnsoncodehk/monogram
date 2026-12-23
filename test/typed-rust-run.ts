@@ -24,7 +24,7 @@ fn main() {
             rest = r;
             let line = match std::panic::catch_unwind(|| match parse_shape(src) {
                 Ok(a) => format!("A\\t{}\\t{}", a.to_json(), a.slab.len()),
-                Err(e) if e == "syntax error" => "R\\t".to_string(),
+                Err(ShapeError::Syntax(e)) => format!("R\\t{}", e),
                 Err(e) => format!("M\\t{}", e),
             }) { Ok(l) => l, Err(e) => format!("P\\t{}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()) };
             println!("{}", line.replace('\\n', " "));
@@ -44,8 +44,8 @@ export function utf16Offsets(v: unknown, src: string): unknown {
     ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, (k === 'start' || k === 'end') && typeof y === 'number' ? (at.get(y) ?? y) : walk(y)])) : x;
   return walk(v);
 }
-/** One line a source, from the typed parser of `shape` (compiled once per `name`): `A\t<the AST as JSON>\t<the words its lists take>` accepted, `R\t` a
- * syntax error, `M\t<why>` a missing value, `P\t<message>` a panic (a lex error is one). */
+/** One line a source, from the typed parser of `shape` (compiled once per `name`): `A\t<the AST as JSON>\t<the words its lists take>` accepted, `R\t<message>`
+ * a syntax error, `M\t<why>` a missing value, `P\t<message>` a panic. */
 export function typedRustLines(name: string, shape: Shape, srcs: string[]): string[] {
   // (a directory each: the build cache reads every .rs file beside the crate root)
   const dir = join(TYPED_TMP, name), file = join(dir, 'main.rs'), bin = join(dir, 'main');

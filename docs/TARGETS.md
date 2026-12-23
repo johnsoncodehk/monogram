@@ -14,7 +14,7 @@ writeFileSync('parser.ts', emitParser(grammar, tsTarget));   // or goTarget / ru
 
 // in the emitted TypeScript module:
 const tokens = tokenize(src);   // the lexer alone: a fresh array the caller owns
-const cst    = parse(src);      // lex + parse; null when the input is rejected
+const cst    = parse(src);      // lex + parse; throws a SyntaxError where the grammar does not derive the text
 ```
 
 ## Per target
@@ -22,8 +22,8 @@ const cst    = parse(src);      // lex + parse; null when the input is rejected
 | target | output | tokenizer | parser |
 | --- | --- | --- | --- |
 | `tsTarget` | one `.ts` module | `tokenize(src): Token[]` | `parse(src)` → plain-object CST of spans (`Leaf { tokenType, offset, end }`, `Node { rule, children, offset, end }`), `parseWith`, `createDoc` (incremental) |
-| `goTarget` | `package parser` | `Tokenize(src) ([]Token, error)` — a `*LexError` on malformed input | `ParseWith`, `NewDoc` (incremental; each `Doc` owns its tree, read via `CstJSON`; different `Doc`s may be used from concurrent goroutines) |
-| `rustTarget` | one library crate file | `tokenize(src) -> Result<Vec<Token>, LexError>` — `Err` on malformed input (`LexError { off, msg }`, a `std::error::Error`); since f5a1c3e, before which it panicked | `parse_with`, `Doc` (incremental) |
+| `goTarget` | `package parser` | `Tokenize(src) ([]Token, error)` — a `*SyntaxError` on malformed input | `ParseWith(src, b) (root, error)`, `NewDoc` (incremental; each `Doc` owns its tree, read via `CstJSON`; different `Doc`s may be used from concurrent goroutines) |
+| `rustTarget` | one library crate file | `tokenize(src) -> Result<Vec<Token>, SyntaxError>` | `parse_with(src, &mut b) -> Result<root, SyntaxError>`, `Doc` (incremental) |
 
 `tokenize` never touches parser state: its result is independent of every tree, handle and
 earlier result, and a parse is unaffected by any tokenize call before or after it.
@@ -204,17 +204,47 @@ register moves at the lexer loop's merges, not element work.
 
 ## Errors and tokens
 
-- Lexical errors: the TS `tokenize` throws; Go's `Tokenize` returns a `*LexError`; Rust's
-  `tokenize` returns `Err(LexError)` (since f5a1c3e; it panicked before). The parse entry points
-  keep their form: TS `parse` throws, Go `ParseWith` panics with the `*LexError`, Rust
-  `parse_with` / `parse` panic with the message. An incremental `Doc` exists for any text: a text
+- **A text the grammar does not derive** gives one error, whether the lexer or the parser stops at it:
+  its place `offset` and its `message`. Each target hands it over as its language does, and no text
+  of up to 2^25 tokens makes a parse or `tokenize` panic (beyond that, 33 MB of source or more, Go panics and
+  Rust's tree is wrong; a defined error for it is being built):
+
+  ```ts
+  try { const cst = parse(src); } catch (e) { if (!(e instanceof SyntaxError)) throw e; /* (e as ParseError).offset, e.message */ }
+  ```
+  ```go
+  root, err := ParseWith(src, b)   // err is a *SyntaxError{Offset, Message}
+  if err != nil { … }
+  ```
+  ```rust
+  match parse_with(src, &mut b) { Ok(root) => …, Err(e) => … }   // e: SyntaxError { offset, message }
+  ```
+
+  `tokenize` gives the same error for what the lexer alone refuses. A typed AST's `parse_shape` gives
+  `Err(ShapeError::Syntax(e))`, and `ShapeError::Missing` where the grammar derives the text but the
+  shape leaves out its value (TS: `ShapeMissing` thrown).
+- **What `offset` counts:** UTF-16 units in TypeScript (`src[offset]`), bytes in Go (`src[offset]`) and
+  Rust (`&src[offset..]`, always a character's first byte). In `é; é é;` the second statement is at 3 in
+  TypeScript, at 4 in Go and Rust. The number inside the message is the same one.
+- **What it points at:** the message is the reference interpreter's, without its hint
+  (`[farthest: …]`). A parser that backtracks reports where the last thing it completed ends: for
+  `a; b = ;` that is `b`, the start of the statement that failed, not the `;` where it failed.
+  `parse` keeps no farther place, since Rust's parser would pay for it in every parse. For a place to
+  underline, and more than one error, use total parsing (below): its `strict` is this same error with the
+  farthest place as `related`, and its `errors` are the repairs, whose first is often elsewhere and in
+  other words (`expected …`): on broken JavaScript and TypeScript the first repair is mostly later in the text.
+- **One difference to the interpreter:** a tagless template with an escape no string can hold. In ``x = `\x0`;`` the
+  interpreter and total parsing's `strict` name the escape (offset 5, `invalid escape sequence in template`), which
+  is the better place; `parse` reports where it stopped (offset 0, `unexpected 'x'`). The
+  escape is the error only where nothing got past it, and `parse` does not keep how far it got.
+- **An incremental `Doc`** exists for any text: a text
   that does not lex, at creation as after an edit, gives a Doc with no tree and no tokens whose
   lexer error is its accessor's value (offset and message, the values `tokenize` reports), and
-  its next edit relexes the whole text. TS `createDoc`, Go `NewDoc` / `NewDocWith` and Rust
-  `Doc::new` threw / panicked on such a text before (until `land/sound-doc-total`):
-  - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → `{ off, message }` (null when it lexes);
-  - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*LexError{Off, Msg}` (nil when it lexes);
-  - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&LexError>` (`off`, `msg`).
+  its next edit relexes the whole text. A text the parser refuses has no tree either; ask `parse`
+  for that error.
+  - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
+  - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);
+  - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&SyntaxError>`.
   A recovering emission (`{ recovery: true }`) does not change this for the `Doc`, which parses
   strictly; its `parseTotal` lexes totally (below).
   Inside the portable lexers an error is a returned value, never a throw or panic used for
@@ -365,8 +395,8 @@ register moves at the lexer loop's merges, not element work.
   every other leaf is exactly one.
 - Go and Rust CST leaves index the token stream, which a `CstBuilder` keeps (Go `Toks`;
   Rust's `cst_json_with` / `slim_json_with` read it from the builder).
-- Byte-based Go/Rust use UTF-8 offsets: identical to the JS interpreter's for ASCII; for
-  non-ASCII text the offset units differ.
+- Every other offset (a node, a leaf, a token, an edit, a diagnostic) counts what an error's does:
+  UTF-16 units in TypeScript, bytes in Go and Rust. For ASCII text they are the same.
 
 ## The builder contract
 
@@ -375,7 +405,7 @@ a node for the root, the entry rule, of every accepted parse. The built-in build
 `CstBuilder`, and `SlimBuilder`, which keeps the root even with no child. A builder that keeps
 nothing for the root is a programming error and fails loudly: Go panics (`errNoRoot`), Rust
 panics (`Spanned::root`), TS throws (`runW`). It is never reported as a reject. A rejected input
-still returns `ok == false` / `None` / `null`, whatever the builder.
+still gives its error, whatever the builder.
 
 To ask only whether a text parses, no target has an entry that builds nothing. The cheapest
 existing way:
@@ -383,11 +413,10 @@ existing way:
 - Go: `ParseWith(src, cst)` with one `*CstBuilder` kept across calls. It runs the direct
   engine, not the `Builder` interface, and allocates nothing after warm-up. At #180 it was
   182.7M instructions on checker.ts against 212.8M for a kept `SlimBuilder` (profile job, `Go
-  Ir reuse` and `Go Ir builder`). A lexer error panics with `*LexError`, so the caller
-  recovers it as "does not parse".
+  Ir reuse` and `Go Ir builder`).
 - Rust: `parse_with(src, &mut b)` with one `CstBuilder` kept across calls; it allocates nothing
-  after warm-up. A lexer error panics.
-- TS: `parse(src) !== null`, which builds the plain-object CST. A lexer error throws.
+  after warm-up.
+- TS: `parse(src)`, which builds the plain-object CST and throws where the text does not parse.
 
 A builder callback may call back into the parser library only where the target keeps its parser
 state per call. Go and Rust do: every public entry (`ParseWith`, `NewDoc`, `Doc.Edit`, `Tokenize`,
@@ -415,8 +444,7 @@ emptied with their capacity kept: the scratch stack, the top-level entry list, t
 bracket and template stacks (Rust: the builder's `Workspace`, which a custom builder can hand
 over through `Builder::workspace_mut`).
 
-This holds also after a rejected parse or a lexer error (since f5a1c3e also in Rust, where a
-lexer panic used to drop the lexer's two small stacks). The CST of the earlier parse is
+This holds also after a parse that gave an error. The CST of the earlier parse is
 gone: its handles must not be read after the new parse.
 
 Cost model:

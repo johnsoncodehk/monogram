@@ -53,7 +53,7 @@ function missingToken(tree: Cst | null, text: string): string | null {
   return null;
 }
 const countMissing = (n: Cst): number => n.children === undefined ? 0 : (n.rule === '$missing' ? 1 : 0) + n.children.reduce((a, c) => a + countMissing(c), 0);
-const strictRejects = (text: string): boolean => { try { return em.parse(text) === null; } catch { return true; } };
+const strictRejects = (text: string): boolean => { try { em.parse(text); return false; } catch { return true; } };
 
 // ── 1. valid corpus: the total document ≡ the strict parse, no errors ──
 const VALID: string[] = [

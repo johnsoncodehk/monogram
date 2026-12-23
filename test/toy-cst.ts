@@ -15,7 +15,7 @@ import { scratchDir } from './scratch.ts';
 const file = `${scratchDir('toy-cst')}/toy.ts`;
 writeFileSync(file, emitParser(toyGrammar, tsTarget));
 const mod = await import(pathToFileURL(file).href) as { parse: (src: string) => unknown };
-const accepts = (src: string): boolean => mod.parse(src) !== null;
+const accepts = (src: string): boolean => { try { mod.parse(src); return true; } catch { return false; } };
 
 let pass = 0, fail = 0;
 const check = (ok: boolean, label: string) => {

@@ -42,7 +42,7 @@ const J = JSON.stringify;
 /** A Rust string literal. */
 const rsStr = (s: string): string => J(s).replace(/\\u([0-9a-fA-F]{4})/g, '\\u{$1}');
 
-const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'LexError', 'Kind', 'Nodes', 'OfTag', 'Span', 'Doc', 'CstBuilder', 'SlimBuilder']);
+const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'SyntaxError', 'ShapeError', 'Kind', 'Nodes', 'OfTag', 'Span', 'Doc', 'CstBuilder', 'SlimBuilder']);
 /** The bytes of a string as a Rust byte string literal (UTF-8). */
 const rsBytes = (s: string): string => `b"${[...new TextEncoder().encode(s)].map((c) => (c === 0x22 || c === 0x5c ? `\\${String.fromCharCode(c)}` : c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`)).join('')}"`;
 /** A type name in Rust (a kind, union, enum or record). */
@@ -863,9 +863,15 @@ impl<'s> Builder for Ast<'s> {
         scratch.insert(c, m);
     }
 }
-/// The shape's AST of \`src\`: Err on a syntax error, or when the root's value is missing (an arm
-/// the shape leaves out, or one this parser builds no value for, was read).
-pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
+/// Why a text has no AST: the grammar does not derive it, or the value of its root is one the shape leaves out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShapeError { Syntax(SyntaxError), Missing(&'static str) }
+impl std::fmt::Display for ShapeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { match self { ShapeError::Syntax(e) => e.fmt(f), ShapeError::Missing(m) => write!(f, "shape: {}", m) } }
+}
+impl std::error::Error for ShapeError {}
+/// The shape's AST of \`src\`.
+pub fn parse_shape(src: &str) -> Result<Ast<'_>, ShapeError> {
     let mut a = Ast::default();
     parse_shape_into(src, &mut a)?;
     // One parse: the token buffer kept for a next parse is not held by the AST it returns.
@@ -873,18 +879,14 @@ pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
     Ok(a)
 }
 /** parse_shape into \`a\`, emptied first: its nodes, slab and buffers keep their capacity. */
-pub fn parse_shape_into<'s>(src: &'s str, a: &mut Ast<'s>) -> Result<(), String> {
+pub fn parse_shape_into<'s>(src: &'s str, a: &mut Ast<'s>) -> Result<(), ShapeError> {
     a.src = src;
     a.ys = SH_SYN0;
     a.slab.clear(); a.ls.clear();${st.wide ? ' a.wide.clear();' : ''} a.owned.clear(); a.nd.clear();
-    match parse_with(src, a) {
-        Some(h) => {
-            if h.w & TAGM == T_MISS { return Err(format!("shape: {}", SH_CONST[h.w as u32 as usize])); }
-            a.root = h.w;
-            Ok(())
-        }
-        None => Err("syntax error".to_string()),
-    }
+    let h = parse_with(src, a).map_err(ShapeError::Syntax)?;
+    if h.w & TAGM == T_MISS { return Err(ShapeError::Missing(SH_CONST[h.w as u32 as usize])); }
+    a.root = h.w;
+    Ok(())
 }
 impl<'s> Ast<'s> {
 }

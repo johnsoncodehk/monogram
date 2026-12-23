@@ -139,7 +139,7 @@ if (yaml) {
   const file = join(scratchDir('nullable-rules'), 'yaml.ts');
   writeFileSync(file, emitParser(yaml, tsTarget));
   const em = await import(file + '?v=' + Date.now());
-  const eOk = (s: string) => { try { return em.parse(s) !== null; } catch { return false; } };
+  const eOk = (s: string) => { try { em.parse(s); return true; } catch { return false; } };
   for (const s of accept) check(`yaml accepts ${JSON.stringify(s)} (interpreter + emitted)`, iOk(s) && eOk(s));
   for (const s of reject) check(`yaml rejects ${JSON.stringify(s)} (interpreter + emitted)`, !iOk(s) && !eOk(s));
 

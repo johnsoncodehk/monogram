@@ -38,6 +38,7 @@
 
 import { type ParserIR, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
+import { rejectFn } from './reject-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
 import { type CharSet, type Expr, type Fn, type ListTy, type Lowering, type MetaFlag, type MetaInt, type RecordDecl, type Stmt, type TokInt, type Ty, printFns } from './algo-ir.ts';
@@ -1417,7 +1418,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
 
 export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
   const { fns, sets } = relexFamily(relexMode(ir));
-  return printFns(lowering, fns, sets, [LEX_ERR]);
+  return printFns(lowering, [...fns, rejectFn(ir.slash !== undefined)], sets, [LEX_ERR]);
 }
 
 // The total relex's own functions: the ones whose lexing differs. The helpers they call (edit

@@ -2,7 +2,7 @@
 import type { Grammar } from '../src/grammar/types.ts';
 import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
-import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
+import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, FARTHEST_HINT, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
 import { checkContract, damage, slashLexOf, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
@@ -124,7 +124,6 @@ const SINGLE_RECORD_FILE = new URL('./recovery-single.json', import.meta.url);
 const SINGLE_RECORD: Record<string, string[]> = JSON.parse(readFileSync(SINGLE_RECORD_FILE, 'utf8'));
 const SINGLE_WRITE = process.argv.includes('--write');
 const singleMeasured: Record<string, string[]> = {};
-const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
 // position (each supplied token is where the derivation needs it), but the substituted token is
 // read by an operator loop that ended before it: in `for (() of x);` the parse supplies '=>'

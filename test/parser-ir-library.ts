@@ -5,7 +5,7 @@
 //          CST from parse() nor a createDoc() session notices interleaved tokenize() calls.
 //   Go   — built as `package parser` inside a module and imported by a separate main package:
 //          parser.Tokenize / parser.ParseWith; a caller-owned *CstBuilder is untouched by Tokenize;
-//          malformed input yields a *LexError; the package exports only its API. Each Doc owns
+//          malformed input yields a *SyntaxError; the package exports only its API. Each Doc owns
 //          its tree: interleaved Docs / ParseWith calls never disturb another Doc's incremental
 //          edit (≡ a fresh Doc, with reuse), and Docs used from concurrent goroutines (built
 //          with the race detector when available) match the sequential results. Parser/lexer
@@ -91,7 +91,7 @@ const dir = scratchDir('portable-library');
   // a Doc exists for a text that does not lex: no tree, and the lexer error tokenize reports
   const dBad = m.createDoc(BAD_LEX);
   const be = dBad.lexError();
-  check('ts: createDoc of an unlexable text has no tree and its lexError()', dBad.root() === null && be !== null && be.message === refLexError && be.off === BAD_LEX.indexOf('#') && d.lexError() === null, json(be));
+  check('ts: createDoc of an unlexable text has no tree and its lexError()', dBad.root() === null && be !== null && be.message === refLexError && be.offset === BAD_LEX.indexOf('#') && d.lexError() === null, json(be));
 }
 // One parse at a time (TS): the parse state is the module's, so an entry called from a builder
 // callback while a parse of the same module runs throws, before it touches that state; tokenize
@@ -157,7 +157,7 @@ else {
   writeFileSync(join(gdir, 'parser', 'parser.go'), goSrc);
   // The exported surface is the tokenizer, the Doc/builder API and the tables a custom
   // Builder needs — no generated rule helper or lexer constant.
-  const GO_API = new Set(['Tokenize', 'Token', 'LexError', 'Error', 'Tok', 'Node', 'Edit', 'Align', 'Doc', 'NewDoc', 'DocWith', 'NewDocWith', 'Document',
+  const GO_API = new Set(['Tokenize', 'Token', 'SyntaxError', 'LexError', 'Error', 'Tok', 'Node', 'Edit', 'Align', 'Doc', 'NewDoc', 'DocWith', 'NewDocWith', 'Document',
     'SetValidate', 'Text', 'Root', 'Builder', 'Shifter', 'CstBuilder', 'SlimBuilder', 'Checkpoint', 'Restore', 'Leaf', 'Finish', 'SpanOf', 'HeadSpan', 'Shift',
     'ParseWith', 'CstJSONWith', 'SlimJSONWith', 'CstJSON', 'TT_NAMES', 'RULE_NAMES',
     // A builder that keeps the engine's buffers between parses (Rust: Builder::workspace_mut, Workspace).
@@ -191,21 +191,21 @@ import (
 
 func main() {
 \tb := &parser.CstBuilder{}
-\th, ok := parser.ParseWith(${lit(A)}, b)
+\th, err := parser.ParseWith(${lit(A)}, b)
 \tnodes := append([]parser.Node(nil), b.Nodes...)
 \tkids := append([]int32(nil), b.Kids...)
 \tt1, _ := parser.Tokenize(${lit(B)})
 \tt1[0].Text = "MUTATED"
 \tt2, _ := parser.Tokenize(${lit(B)})
 \tbad, lexErr := parser.Tokenize(${lit(BAD_LEX)})
-\tvar le *parser.LexError
+\tvar le *parser.SyntaxError
 \tlexMsg, lexOff := "", -1
-\tif errors.As(lexErr, &le) { lexMsg, lexOff = le.Msg, le.Off }
+\tif errors.As(lexErr, &le) { lexMsg, lexOff = le.Message, le.Offset }
 \ttA, _ := parser.Tokenize(${lit(A)})
 \tunchanged := reflect.DeepEqual(nodes, b.Nodes) && reflect.DeepEqual(kids, b.Kids)
 \tb2 := &parser.CstBuilder{}
-\th2, ok2 := parser.ParseWith(${lit(A)}, b2)
-\tsame := h == h2 && ok2 && reflect.DeepEqual(b.Nodes, b2.Nodes) && reflect.DeepEqual(b.Kids, b2.Kids)
+\th2, err2 := parser.ParseWith(${lit(A)}, b2)
+\tsame := h == h2 && err2 == nil && reflect.DeepEqual(b.Nodes, b2.Nodes) && reflect.DeepEqual(b.Kids, b2.Kids)
 \tbig := strings.Repeat("let q = [1, 2, 3];\\n", 40)
 \tbigEdit := []parser.Edit{{Start: len(big), End: len(big), Text: "let w = 2;\\n"}}
 \taEdit := []parser.Edit{{Start: ${EDIT.start}, End: ${EDIT.end}, Text: ${lit(EDIT.text)}}}
@@ -227,7 +227,7 @@ func main() {
 \townSrc := dNull.Root() < 0 && parser.NewDoc(${lit(NLL + ' ')}).Root() < 0 && parser.NewDoc(${lit(NLL_OTHER + ' ')}).Root() >= 0
 \tvar badDocs []any
 \tfor _, bd := range []parser.Document{parser.NewDoc(${lit(BAD_LEX)}), parser.NewDocWith(${lit(BAD_LEX)}, &parser.SlimBuilder{})} {
-\t\tif e := bd.LexError(); e != nil && bd.Root() < 0 { badDocs = append(badDocs, map[string]any{"msg": e.Msg, "off": e.Off}) }
+\t\tif e := bd.LexError(); e != nil && bd.Root() < 0 { badDocs = append(badDocs, map[string]any{"msg": e.Message, "off": e.Offset}) }
 \t}
 \tbadDocs = append(badDocs, dA.LexError() == nil)
 \tvar wg sync.WaitGroup
@@ -252,9 +252,9 @@ func main() {
 \twg.Wait()
 \tvar ltRejected []string
 \tfor _, s := range []string{${LT_ACCEPT.map(lit).join(', ')}} {
-\t\tif _, ok := parser.ParseWith(s, &parser.SlimBuilder{}); !ok { ltRejected = append(ltRejected, s) }
+\t\tif _, err := parser.ParseWith(s, &parser.SlimBuilder{}); err != nil { ltRejected = append(ltRejected, s) }
 \t}
-\tjson.NewEncoder(os.Stdout).Encode(map[string]any{"ltRejected": ltRejected, "ok": ok, "unchanged": unchanged, "same": same, "tokensA": tA, "tokensB": t2, "badNil": bad == nil, "lexMsg": lexMsg, "lexOff": lexOff,
+\tjson.NewEncoder(os.Stdout).Encode(map[string]any{"ltRejected": ltRejected, "ok": err == nil, "unchanged": unchanged, "same": same, "tokensA": tA, "tokensB": t2, "badNil": bad == nil, "lexMsg": lexMsg, "lexOff": lexOff,
 \t\t"isoA": isoA, "isoBig": isoBig, "ownB": ownB, "ownSrc": ownSrc, "badConc": badConc.Load(), "badDocs": badDocs})
 }
 `);
@@ -271,7 +271,7 @@ func main() {
       check('go: a mutated Tokenize result does not leak into the next call', json(lower(out.tokensB)) === json(ref(B)));
       check('go: a caller-owned CstBuilder is untouched by Tokenize', out.unchanged === true);
       check('go: ParseWith after Tokenize(other) ≡ ParseWith alone', out.same === true);
-      check('go: Tokenize returns a *LexError (nil tokens) on malformed input', out.badNil === true && out.lexMsg === refLexError && out.lexOff === BAD_LEX.indexOf('#'), `${out.lexMsg} @${out.lexOff}`);
+      check('go: Tokenize returns a *SyntaxError (nil tokens) on malformed input', out.badNil === true && out.lexMsg === refLexError && out.lexOff === BAD_LEX.indexOf('#'), `${out.lexMsg} @${out.lexOff}`);
       check('go: a Doc edit after other Docs / ParseWith ≡ a fresh Doc, with reuse', out.isoA === true && out.isoBig === true);
       check('go: NewDocWith(*CstBuilder) builds its tree into that builder', out.ownB === true);
       check('go: a Doc reparsing after a rejected text reads its own source, not the last parsed one', out.ownSrc === true);
@@ -311,7 +311,7 @@ func (r reBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) 
 \t\tnested++
 \t\tif t, _ := parser.Tokenize(${lit(B)}); !reflect.DeepEqual(t, wantTok) { badNest++ }
 \t\tcb := &parser.CstBuilder{}
-\t\tif h, ok := parser.ParseWith(${lit(A)}, cb); !ok || parser.CstJSONWith(cb, h) != wantA0 { badNest++ }
+\t\tif h, err := parser.ParseWith(${lit(A)}, cb); err != nil || parser.CstJSONWith(cb, h) != wantA0 { badNest++ }
 \t\td := parser.NewDoc(${lit(A)}); d.Edit(aEdit)
 \t\tif d.CstJSON() != wantA { badNest++ }
 \t}
@@ -326,11 +326,11 @@ func main() {
 \twantA = parser.NewDoc(${lit(EDITED)}).CstJSON()
 \tnested = 6
 \tref := reBuilder{&parser.CstBuilder{}}
-\thRef, okRef := parser.ParseWith(${lit(A)}, ref)
+\thRef, errRef := parser.ParseWith(${lit(A)}, ref)
 \tnested = 0
 \trb := reBuilder{&parser.CstBuilder{}}
-\th1, ok1 := parser.ParseWith(${lit(A)}, rb)
-\touter := ok1 && okRef && h1 == hRef && reflect.DeepEqual(rb.Nodes, ref.Nodes) && reflect.DeepEqual(rb.Kids, ref.Kids)
+\th1, err1 := parser.ParseWith(${lit(A)}, rb)
+\touter := err1 == nil && errRef == nil && h1 == hRef && reflect.DeepEqual(rb.Nodes, ref.Nodes) && reflect.DeepEqual(rb.Kids, ref.Kids)
 \tnParse := nested
 \tnested = 6
 \trefB := reBuilder{&parser.CstBuilder{}}
@@ -386,10 +386,10 @@ fn main() {
     let _ = tokenize(b);
     let fresh: Doc = Doc::new(${lit(EDITED)}.to_string());
     let edit_eq = d.cst_json().is_some() && d.cst_json() == fresh.cst_json();
-    let lex_msg = match tokenize(${lit(BAD_LEX)}) { Ok(_) => String::new(), Err(e) => e.msg };
+    let lex_msg = match tokenize(${lit(BAD_LEX)}) { Ok(_) => String::new(), Err(e) => e.message };
     let after_panic = toks_json(&tokenize(b).unwrap());
     let bad: Doc = Doc::new(${lit(BAD_LEX)}.to_string());
-    let bad_doc = match bad.lex_error() { Some(e) if bad.root_handle().is_none() && d.lex_error().is_none() => format!("{{\\"msg\\":{:?},\\"off\\":{}}}", e.msg, e.off), _ => "null".to_string() };
+    let bad_doc = match bad.lex_error() { Some(e) if bad.root_handle().is_none() && d.lex_error().is_none() => format!("{{\\"msg\\":{:?},\\"off\\":{}}}", e.message, e.offset), _ => "null".to_string() };
     println!("{{\\"unchanged\\":{},\\"editEq\\":{},\\"tokensA\\":{},\\"tokensB\\":{},\\"lexMsg\\":{:?},\\"afterPanic\\":{},\\"badDoc\\":{}}}", unchanged, edit_eq, toks_json(&tokenize(a).unwrap()), toks_json(&t2), lex_msg, after_panic, bad_doc);
 }
 `);
@@ -402,7 +402,7 @@ fn main() {
     check('rust: tokenize returns an independent Vec', json(out.tokensB) === json(ref(B)));
     check('rust: a Doc is untouched by tokenize', out.unchanged === true);
     check('rust: Doc edit with tokenize interleaved ≡ fresh Doc', out.editEq === true);
-    check('rust: tokenize returns Err(LexError) with the lexer message on malformed input', out.lexMsg === refLexError, out.lexMsg);
+    check('rust: tokenize returns Err(SyntaxError) with the lexer message on malformed input', out.lexMsg === refLexError, out.lexMsg);
     check('rust: tokenize works after a lexer error', json(out.afterPanic) === json(ref(B)));
     check('rust: Doc::new of an unlexable text has no tree and its lex_error()', json(out.badDoc) === json({ msg: refLexError, off: BAD_LEX.indexOf('#') }), json(out.badDoc));
   } catch (e) {

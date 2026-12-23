@@ -527,7 +527,7 @@ for (const g of GRAMMARS) {
     nativeNested.push({ label: 'go', rows: (i) => splitRows(out[i]![2]) });
   }
   if (HAS_RUST) {
-    const runner = rustTarget.emitRunner?.() ?? '';
+    const runner = rustTarget.emitRunner?.(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}) ?? '';
     if (!runner.includes('\nfn main() {')) throw new Error('rust runner: no main to replace');
     const rsSrc = emitParser(grammar, rustTarget);
     writeFileSync(`${dir}/main.rs`, rsSrc + runner.replace('\nfn main() {', '\n#[allow(dead_code)]\nfn runner_main() {') + rustProbe(rsSrc));

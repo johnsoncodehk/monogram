@@ -766,10 +766,12 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
     writeFileSync(file, emitParser(shape.source, tsTarget, { shape }));
     try { return await import(file); } finally { rmSync(file); }
   };
+  // The interpreter's message without its hints (how far a longer parse got, what it expected there).
+  const primary = (m: string): string => m.replace(/( after successful parse)?( \[farthest[^]*\])?$/, '');
   const same = (m: { parse(s: string): unknown }, shape: AnyShape, src: string): boolean => {
     let got: unknown, want: unknown;
-    try { got = m.parse(src); } catch (e) { got = `throws ${(e as Error).constructor.name}`; }
-    try { want = evaluateShape(shape, createParser(shape.source).parse(src), src); } catch (e) { want = /Parse error/.test(String(e)) ? null : `throws ${(e as Error).constructor.name}`; }
+    try { got = m.parse(src); } catch (e) { got = e instanceof SyntaxError ? e.message : `throws ${(e as Error).constructor.name}`; }
+    try { want = evaluateShape(shape, createParser(shape.source).parse(src), src); } catch (e) { want = / at offset \d/.test(String(e)) ? primary((e as Error).message) : `throws ${(e as Error).constructor.name}`; }
     return JSON.stringify(got) === JSON.stringify(want);
   };
   const calcM = await emitted(calcExample, 'calc');
@@ -840,7 +842,7 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   for (const d of [4, 16]) {
     let n = 0;
     t.observeBuilt(() => { n++; });
-    assert.ok(t.parse('(a '.repeat(d) + 'b' + ')]'.repeat(d / 2)) !== null);
+    t.parse('(a '.repeat(d) + 'b' + ')]'.repeat(d / 2));
     t.observeBuilt(null);
     // (a level: its Group, its head and the item it is)
     assert.equal(n, 3 * d + 1, `arms that begin alike, ${d} levels: each node is built once`); passed++;

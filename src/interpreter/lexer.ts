@@ -1276,7 +1276,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`      pos += 1;`);
   emit(`      ${CONT}`);
   emit(`    }`);
-  emit(`    throw new Error("Unexpected character at offset " + pos + ": '" + source[pos] + "'");`);
+  emit(`    throw new Error("Unexpected character at offset " + pos + ": '" + String.fromCodePoint(source.codePointAt(pos)) + "'");`);
   emit(`  }`);
   if (speculating) {
     emit(`  break;`);

@@ -99,6 +99,8 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'look-extent', args: ['test/look-extent.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'lexer-work', args: ['test/lexer-work.ts'] },
   { group: 'emit-parity', name: 'lexer-reservation', args: ['test/lexer-reservation.ts'] },
+  // every public function on text that does not parse, three targets and the typed Rust AST (needs go and rustc)
+  { group: 'emit-parity', name: 'bad-input', args: ['test/bad-input.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'alloc-work', args: ['test/alloc-work.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'builder-reuse', args: ['test/builder-reuse.ts'] },
   { group: 'emit-parity', name: 'define-parser-target', args: ['test/define-parser-target.ts'], reads: ['src/emit.ts'] },
@@ -187,7 +189,7 @@ const CI_JOBS: Record<string, string[]> = {
   // gates that build their own Go / Rust programs
   'native-a': ['emit-parity/shape-typed-rust', 'conformance/shape-typed-tsc', 'emit-parity/builder-reuse', 'emit-parity/alloc-work', 'emit-parity/parser-ir-library', 'emit-parity/look-extent'],
   'native-b': ['emit-parity/portable-targets/edits-small', 'core/cst-text-invariant', 'core/incremental-grammars', 'conformance/shape2-oracle', 'emit-parity/portable-work',
-    'emit-parity/emit-standalone', 'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/lexer-work', 'emit-parity/lex-family'],
+    'emit-parity/emit-standalone', 'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/bad-input', 'emit-parity/lexer-work', 'emit-parity/lex-family'],
 };
 const DEFAULT_JOB = 'rest';
 // the type check of the whole project runs in this job

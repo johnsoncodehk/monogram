@@ -10,7 +10,7 @@
 > TYPED data ([`src/shape/shape-types.ts`](../src/shape/shape-types.ts) derives the types: a struct per node
 > kind, an enum per union of kinds, closed string enums, lists, records; any site with no typed
 > form is a `ShapeTypeError` listing every one; [`src/targets/rust-shape.ts`](../src/targets/rust-shape.ts) prints
-> them: `Id<Kind>`, `parse_shape(src)` -> `Ast` with `root()`, `get(id)`, `items(list)`, `text(string)` and
+> them: `Id<Kind>`, `parse_shape(src)` -> `Result<Ast, ShapeError>`, the `Ast` with `root()`, `get(id)`, `items(list)`, `text(string)` and
 > `to_json()`; see "Reading the typed Rust AST"), for a shape with no inherited attribute (the typed target refuses variants; tsc's shape has none).
 > Gate `shape-typed-rust`: the typed AST's JSON ≡ the evaluator. The first generation (a
 > positional spec taken by `emitTs` / `emitRust` with `{ shape }`) is deleted; git history has it.

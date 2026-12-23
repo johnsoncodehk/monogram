@@ -197,7 +197,7 @@ func MeasureAllocs(src string, mode string) AllocOut {
 	before := profileBySite()
 	var m0, m1 runtime.MemStats
 	runtime.ReadMemStats(&m0)
-	_, ok := ParseWith(src, b)
+	_, err := ParseWith(src, b)
 	runtime.ReadMemStats(&m1)
 	after := profileBySite()
 	sites := map[string][2]int64{}
@@ -232,7 +232,7 @@ func MeasureAllocs(src string, mode string) AllocOut {
 	runtime.ReadMemStats(&r1)
 	replayNodes, replayKids, replayToks = nil, nil, nil
 	res := uint64(cap(nodes))*uint64(unsafe.Sizeof(Node{})) + uint64(cap(kids))*4 + uint64(cap(toks))*uint64(unsafe.Sizeof(Tok{}))
-	return AllocOut{ok, len(toks), len(nodes), m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, r1.TotalAlloc - r0.TotalAlloc, sites}
+	return AllocOut{err == nil, len(toks), len(nodes), m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, r1.TotalAlloc - r0.TotalAlloc, sites}
 }
 `;
 const GO_MAIN = `package main

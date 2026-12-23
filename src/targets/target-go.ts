@@ -1678,7 +1678,13 @@ const CURSOR_LOWERING_GO = (): Lowering => goLoweringFor('p', 'cursor');
 function depthRuntimeGo(ir: ParserIR, recovery: boolean): string {
   // (no deep in a grammar without a counted rule and without total parsing: nothing would call it)
   const reset = `// depReset: a parse's start (depth 0, nothing past the limit).
-func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1${recovery && ir.slash ? '; p.conf = 0' : ''} }
+// failed is the error of a parse of src that gave no tree: its lex error e, or where it stopped.
+func (p *cursor) failed(src string, e *lexErr) *SyntaxError {
+	if e != nil { return lexError(src, e) }
+	at, why := rejectAt(src, p.toks, p.pos, p.deepAt${ir.slash ? ', p.conf' : ''})
+	return &SyntaxError{Offset: at, Message: fmt.Sprintf("Parse error at offset %d: %s", at, why)}
+}
+func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1${ir.slash ? '; p.conf = 0' : ''} }
 `;
   if (ir.depth.sites === 0 && !recovery) return reset;
   return `${reset}// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
@@ -1821,7 +1827,7 @@ ${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := lexInto(p.tx, nil, &lexSt
 ${rb ? `func (p *cursor) capCut() []Tok { p.toks = p.cf; return p.toks[:p.rbAt(p.cc)] }
 func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.cc, p.rlx; if c < 0 { p.cf = full }; p.cc = p.rbOff(i); p.toks = full[:i]; return }
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut() } }
-` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}${recovery ? '; p.conf = 1' : ''} } }
+` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
 func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
 func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
@@ -1833,7 +1839,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 ${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? '\tsl []int32 // the slash tokens\' indices (cursor.algo.ts slAt), the lexer\'s where slOk, else made from toks when asked (slLen)\n\tslOk bool\n\tslLo, slHi int // the stretch between them (cursor.algo.ts slashIn)\n' : ''}${ir.slash ? trailFieldsGo(ir, recovery) : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
-\tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${recovery && ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
+\tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
 ${hasFailMemo(ir) ? `\tcfmStore // the failure memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi, cfmFar${hasRebind(ir) ? ', cfmOff' : ''}${ir.slash ? ', cfmLn, cfmLs' : ''} int // one past the furthest start kept this run, the furthest place a failed site stopped${hasRebind(ir) ? ', the re-bind caps open' : ''}${ir.slash ? ', the log\'s state as last asked' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 ${depthRuntimeGo(ir, recovery)}
@@ -2952,7 +2958,7 @@ ${treeEqFn}${siteFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
-type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }${G(`
 // NewDocGoal is NewDoc whose every parse, edits included, begins in goal g.
@@ -2986,7 +2992,7 @@ func (d *Doc) Text() string { return d.text }
 func (d *Doc) Root() int32 { return d.root }
 func (d *Doc) Align() *Align { return d.align }
 // LexError is the lexer error of the current text (nil when it lexes): the Doc then has no tree.
-func (d *Doc) LexError() *LexError { return d.lexErr }
+func (d *Doc) LexError() *SyntaxError { return d.lexErr }
 func (d *Doc) Edit(edits []Edit) (ret int32) {
 	p := &d.e
 	defer d.publish()
@@ -3409,7 +3415,7 @@ type Document interface {
 	Root() int32
 	Align() *Align
 	// The lexer error of the current text (nil when it lexes): the Doc then has no tree.
-	LexError() *LexError
+	LexError() *SyntaxError
 	Edit(edits []Edit) int32
 }
 
@@ -3420,7 +3426,7 @@ type DocWith struct {${hasFailMemo(ir) ? '\n\tcfm      cfmStore // the failure m
 	toks     []alignMeta
 	tk       []Tok // the lexer's tokens, one per toks (as Doc's)${goTarget.shared.relexTakes(ir) ? `
 	look     []int // the relex's long readers (as Doc's)` : ''}
-	lexErr   *LexError
+	lexErr   *SyntaxError
 	align    *Align
 	validate bool
 	b        Builder${entriesFields}${G('\n\tgoal     Goal')}
@@ -3462,7 +3468,7 @@ func (d *DocWith) SetValidate(v bool) { d.validate = v }
 func (d *DocWith) Text() string       { return d.text }
 func (d *DocWith) Root() int32        { return d.root }
 func (d *DocWith) Align() *Align      { return d.align }
-func (d *DocWith) LexError() *LexError { return d.lexErr }
+func (d *DocWith) LexError() *SyntaxError { return d.lexErr }
 
 func (d *DocWith) Edit(edits []Edit) (ret int32) {
 	oldText, oldN := d.text, len(d.toks)
@@ -3704,29 +3710,29 @@ ${wMethods}
 // parseWithCst: concrete hot path — the native engine building into the builder's arena.
 // Keeps ParseWith(CstBuilder) within the additive-prefix / byte-equal contract
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
-func parseWithCst(src string, b *CstBuilder${G(', g Goal')}) (int32, bool) {
+func parseWithCst(src string, b *CstBuilder${G(', g Goal')}) (int32, error) {
 \tw := &b.ws
 \tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
-${ir.slash ? `\tp.lxBad${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { panic(lexError(src, err)) }'}
+${ir.slash ? `\tp.lxBad${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
 \th := p.parse(src, toks)
 \tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${hasBracketCells(ir) ? `
 \t// (the bracket matches' cells are the workspace's, as the builder engine's: kept for the next parse)
-\tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}${hasFailMemo(ir) ? '\n\tw.w.cfmStore = p.cfmStore // (the memo\'s store and epoch likewise)' : ''}${ir.slash ? '\n\tif p.lxE != nil { panic(lexError(src, p.lxE)) }' : ''}
-\tif h < 0 { return 0, false }
-\treturn h, true
+\tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}${hasFailMemo(ir) ? '\n\tw.w.cfmStore = p.cfmStore // (the memo\'s store and epoch likewise)' : ''}
+\tif h < 0 { return 0, p.failed(src, ${ir.slash ? 'p.lxE' : 'nil'}) }
+\treturn h, nil
 }
 // parseWithW: a builder that parsed before is reused as parse_with does in the Rust target: its
 // arena is emptied, its token buffer (the built-in builders') and Workspace are emptied and reused
 // (capacity kept), so nothing of the previous parse stays reachable and nothing is allocated again.
-func parseWithW(src string, b Builder${G(', g Goal')}) (int32, bool) {
+func parseWithW(src string, b Builder${G(', g Goal')}) (int32, error) {
 \tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''}${G(', g')})
-\tif err != nil { panic(lexError(src, err)) }
-\tok = ok && p.pos == len(p.toks)
+\tvar bad error
+\tif err != nil || !ok || p.pos != len(p.toks) { bad = p.failed(src, err) }
 \tp.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
-\tif !ok { return 0, false }
+\tif bad != nil { return 0, bad }
 \tif !fr.present { panic(errNoRoot) }
-\treturn fr.h, true
+\treturn fr.h, nil
 }
 // runW: one parse of src with b in b's workspace; the caller drops p's input and builder.
 func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}) (*parserW, spanned, bool, *lexErr) {
@@ -3758,10 +3764,10 @@ const errNoRoot = "the builder kept no node for the root rule of an accepted par
 
 // ParseWith runs the builder-driven parse. *CstBuilder uses the concrete hot path (the native
 // engine); other Builders (e.g. *SlimBuilder) use interface parserW.
-// ok=false is reject (distinct from a leaf handle, which may also be negative).
-func ParseWith(src string, b Builder) (h int32, ok bool) {${G(` return ParseWithGoal(src, b, 0) }
+// A text the grammar does not derive has no root (0) and a *SyntaxError.
+func ParseWith(src string, b Builder) (h int32, err error) {${G(` return ParseWithGoal(src, b, 0) }
 // ParseWithGoal is ParseWith of a parse that begins in goal g.
-func ParseWithGoal(src string, b Builder, g Goal) (h int32, ok bool) {`)}
+func ParseWithGoal(src string, b Builder, g Goal) (h int32, err error) {`)}
 \tif cb, is := b.(*CstBuilder); is {
 \t\treturn parseWithCst(src, cb${G(', g')})
 \t}
@@ -4131,13 +4137,13 @@ const GO_BATCH_TRIVIA = `	if len(os.Args) > 1 && os.Args[1] == "batch-trivia" {
 const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-edit" {
 		row := func(e *Diagnostic) []interface{} {
 			if e == nil { return nil }
-			r := []interface{}{e.Off, e.End, e.Message, -1, -1, ""}
-			if e.Related != nil { r[3], r[4], r[5] = e.Related.Off, e.Related.End, e.Related.Message }
+			r := []interface{}{e.Offset, e.End, e.Message, -1, -1, ""}
+			if e.Related != nil { r[3], r[4], r[5] = e.Related.Offset, e.Related.End, e.Related.Message }
 			return r
 		}
 		state := func(d *TotalDoc, r int, s bool, u int) map[string]interface{} {
 			e := -1
-			if d.LexError() != nil { e = d.LexError().Off }
+			if d.LexError() != nil { e = d.LexError().Offset }
 			t := []int{}
 			for _, k := range d.Tokens() {
 				nl := 0
@@ -4145,7 +4151,7 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 				t = append(t, k.Off, k.End, int(k.Kid), int(k.Lid), nl)
 			}
 			ds := [][]interface{}{}
-			for _, g := range d.LexDiagnostics() { ds = append(ds, []interface{}{g.Off, g.End, g.Message}) }
+			for _, g := range d.LexDiagnostics() { ds = append(ds, []interface{}{g.Offset, g.End, g.Message}) }
 			g := [][]interface{}{}
 			for i := range d.Errors() { g = append(g, row(&d.Errors()[i])) }
 			var x interface{}
@@ -4183,16 +4189,16 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 			h, ok, errs, strict, w := ParseTotalWork(s, cb)
 			rows := make([][]interface{}, 0, len(errs))
 			for _, e := range errs {
-				row := []interface{}{e.Off, e.End, e.Message, -1, -1, ""}
-				if e.Related != nil { row[3], row[4], row[5] = e.Related.Off, e.Related.End, e.Related.Message }
+				row := []interface{}{e.Offset, e.End, e.Message, -1, -1, ""}
+				if e.Related != nil { row[3], row[4], row[5] = e.Related.Offset, e.Related.End, e.Related.Message }
 				rows = append(rows, row)
 			}
 			cst := ""
 			if ok { cst = CstJSONWith(cb, h) }
 			var srow []interface{}
 			if strict != nil {
-				srow = []interface{}{strict.Off, strict.End, strict.Message, -1, -1, ""}
-				if strict.Related != nil { srow[3], srow[4], srow[5] = strict.Related.Off, strict.Related.End, strict.Related.Message }
+				srow = []interface{}{strict.Offset, strict.End, strict.Message, -1, -1, ""}
+				if strict.Related != nil { srow[3], srow[4], srow[5] = strict.Related.Offset, strict.Related.End, strict.Related.Message }
 			}
 			line, _ := json.Marshal([]interface{}{ok, rows, cst, w.Steps, w.Attempts, w.MaxAttempts, srow, w.Scanned})
 			b.Write(line); b.WriteByte('\\n')
@@ -4414,7 +4420,7 @@ func (p *engine) assertRows(st *siteDoc, root int32) {
 // diagEq / diagsEq: two diagnostics (lists) equal, related locations by value (validate: TotalAlign.TreeEq).
 func diagEq(a, b *Diagnostic) bool {
 	if a == nil || b == nil { return a == b }
-	if a.Off != b.Off || a.End != b.End || a.Message != b.Message || (a.Related == nil) != (b.Related == nil) { return false }
+	if a.Offset != b.Offset || a.End != b.End || a.Message != b.Message || (a.Related == nil) != (b.Related == nil) { return false }
 	return a.Related == nil || *a.Related == *b.Related
 }
 func diagsEq(a, b []Diagnostic) bool {
@@ -4474,18 +4480,18 @@ ${shared.recoveryFamily(ir, true, verify, recRowsGo(ir), goLoweringFor('rv', 're
 ${recoveryEngineGo(ir, shared, verify, true)}` : ''}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {
-\tOff, End int
-\tMessage  string
-\tRelated  *Related
+\tOffset, End int
+\tMessage     string
+\tRelated     *Related
 }
 // Related is a diagnostic's related location.
 type Related struct {
-\tOff, End int
-\tMessage  string
+\tOffset, End int
+\tMessage     string
 }
 func diagnosticOf(src string, d diag) Diagnostic {
-	out := Diagnostic{Off: d.Off, End: d.End, Message: diagMessage(src, d)}
-	if d.RelOff >= 0 { out.Related = &Related{Off: d.RelOff, End: d.RelEnd, Message: diagRelated()} }
+	out := Diagnostic{Offset: d.Off, End: d.End, Message: diagMessage(src, d)}
+	if d.RelOff >= 0 { out.Related = &Related{Offset: d.RelOff, End: d.RelEnd, Message: diagRelated()} }
 	return out
 }
 // lexDiagnostics is the lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags
@@ -4541,7 +4547,7 @@ type TotalDoc struct {
 	text string; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''}
 	// the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
 	flags []int
-	lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
+	lexErr *SyntaxError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)${REC_ROWS_GO ? `; a text that lexes is recovered in e
 	// too (st.rec: its table is the recovered tree's, which the next edit adopts from)` : ''}
@@ -4570,7 +4576,7 @@ func (d *TotalDoc) SetValidate(v bool) { d.validate = v }
 func (d *TotalDoc) Text() string { return d.text }
 func (d *TotalDoc) Align() *TotalAlign { return d.align }
 // LexError is the error the total lex of the current text stops at (nil when there is none).
-func (d *TotalDoc) LexError() *LexError { return d.lexErr }
+func (d *TotalDoc) LexError() *SyntaxError { return d.lexErr }
 // Tokens is the document's tokens: a fresh slice the caller owns.
 func (d *TotalDoc) Tokens() []Token {
 	toks := ${ir.slash ? 'd.treeToks()' : 'd.tk'}
@@ -4649,7 +4655,7 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 		if _, se := lexAll(d.text); se != nil { e = se }
 		end := e.End
 		if end < e.Off { end = e.Off }
-		d.errs = []Diagnostic{{Off: e.Off, End: end, Message: lexError(d.text, e).Msg}}
+		d.errs = []Diagnostic{{Offset: e.Off, End: end, Message: lexError(d.text, e).Message}}
 		return 0
 	}
 	toks := d.tk
@@ -4746,7 +4752,7 @@ func strictOfW(src string, b Builder${G(', g Goal')}) *Diagnostic {
 	if se != nil {
 		end := se.End
 		if end < se.Off { end = se.Off }
-		return &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
+		return &Diagnostic{Offset: se.Off, End: end, Message: lexError(src, se).Message}
 	}
 	if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
 	return rejected(src, &ps.cursor, okS)
@@ -4755,7 +4761,7 @@ func strictOfW(src string, b Builder${G(', g Goal')}) *Diagnostic {
 func lexDiag(src string, e *lexErr) *Diagnostic {
 	end := e.End
 	if end < e.Off { end = e.Off }
-	return &Diagnostic{Off: e.Off, End: end, Message: lexError(src, e).Msg}
+	return &Diagnostic{Offset: e.Off, End: end, Message: lexError(src, e).Message}
 }
 func rejectedLx(src string, p *cursor, entryOk bool) *Diagnostic {
 	if p.lxE != nil { return lexDiag(src, p.lxE) }
@@ -4780,7 +4786,7 @@ ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && 
 		if _, se := lexAll(src); se != nil { err = se }
 		end := err.End
 		if end < err.Off { end = err.Off }
-		return 0, false, []Diagnostic{{Off: err.Off, End: end, Message: lexError(src, err).Msg}}, nil, w
+		return 0, false, []Diagnostic{{Offset: err.Off, End: end, Message: lexError(src, err).Message}}, nil, w
 	}
 `}	// The lexer's diagnostics (an unterminated token; a character no token begins with is a token
 	// the repairs skip): none for a text that lexes.
@@ -4816,7 +4822,7 @@ func totalErrs(src string, toks []Tok, rm []int, lexd []Diagnostic) (errs []Diag
 	for i := ${RM_DIAGS}; i+2 < len(rm); i += 3 { errs = append(errs, diagnosticOf(src, repairDiag(toks, rm[i], rm[i+1], rm[i+2]))) }
 	for _, d := range lexd {
 		k := 0
-		for k < len(errs) && errs[k].Off < d.Off { k++ }
+		for k < len(errs) && errs[k].Offset < d.Offset { k++ }
 		errs = append(errs, Diagnostic{})
 		copy(errs[k+1:], errs[k:])
 		errs[k] = d
@@ -4987,35 +4993,26 @@ type Token struct {
 \tKid, Lid   uint16
 ${ir.indent ? '\tFl         uint8 // an indent grammar\'s token flags beyond Nl (comment 2, multi-line flow 4)\n' : ''}}
 
-// LexError reports input the lexer cannot tokenize. Tokenize returns it; ParseWith and the
-// Doc constructors panic with it.
-type LexError struct {
-\tOff int
-\tMsg string
+// SyntaxError is the error of a text the grammar does not derive: where it stops (a byte offset), and why.
+type SyntaxError struct {
+\tOffset  int
+\tMessage string
 }
 
-func (e *LexError) Error() string { return e.Msg }
+func (e *SyntaxError) Error() string { return e.Message }
 
-// lexError is the LexError of the lexer's error e in src.
-func lexError(src string, e *lexErr) *LexError {
+func lexError(src string, e *lexErr) *SyntaxError {
 \tswitch e.Kind {
-${ir.indent ? INDENT_ERRORS.map((x) => `\tcase ${x.kind}:\n\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("${x.head}${x.quote ? " '%s'" : ''} at offset %d", ${x.quote ? 'src[e.Off:e.End], ' : ''}e.Off)}\n`).join('') : ''}\tcase 0:
+${ir.indent ? INDENT_ERRORS.map((x) => `\tcase ${x.kind}:\n\t\treturn &SyntaxError{Offset: e.Off, Message: fmt.Sprintf("${x.head}${x.quote ? " '%s'" : ''} at offset %d", ${x.quote ? 'src[e.Off:e.End], ' : ''}e.Off)}\n`).join('') : ''}\tcase 0:
 \t\tr, _ := utf8.DecodeRuneInString(src[e.Off:])
-\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unexpected character at offset %d: '%c'", e.Off, r)}
+\t\treturn &SyntaxError{Offset: e.Off, Message: fmt.Sprintf("Unexpected character at offset %d: '%c'", e.Off, r)}
 \tcase 1:
-\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid identifier escape at offset %d: '%s'", e.Off, src[e.Off:e.End])}
+\t\treturn &SyntaxError{Offset: e.Off, Message: fmt.Sprintf("Invalid identifier escape at offset %d: '%s'", e.Off, src[e.Off:e.End])}
 \t}
-\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
+\treturn &SyntaxError{Offset: e.Off, Message: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
 }
 
-// lex is the tokens of src; a lexer error panics (*LexError).
-func lex(src string) []Tok {
-\ttoks, err := lexAll(src)
-\tif err != nil { panic(lexError(src, err)) }
-\treturn toks
-}
-
-// Tokenize is the lexer alone: a fresh slice the caller owns.
+// Tokenize is the lexer alone: a fresh slice the caller owns, or a *SyntaxError.
 func Tokenize(src string) ([]Token, error) {
 \tslim, lerr := lexAll(src)
 \tif lerr != nil { return nil, lexError(src, lerr) }
@@ -5215,15 +5212,15 @@ func goalNamed(n string) Goal {
 \tfor i, m := range [...]string{${(opts.goals ?? []).map((n) => J(n)).join(', ')}} { if m == n { return Goal(i + 1) } }
 \tpanic("unknown goal " + n)
 }
-`)}${opts.slash ? `// parseText is the engine's parse of src (the runner's): a lexer error panics (*LexError).
-func (p *engine) parseText(src string) int32 {
-\ttoks, err := lexAll(src)
-\tp.lxBad = err != nil
-\tr := p.parse(src, toks)
-\tif p.lxE != nil { panic(lexError(src, p.lxE)) }
-\treturn r
+`)}// parseText is the engine's parse of src (the runner's): its root, or the error.
+func (p *engine) parseText(src string) (int32, *SyntaxError) {
+	toks, err := lexAll(src)
+	${opts.slash ? 'p.lxBad = err != nil' : 'if err != nil { return -1, lexError(src, err) }'}
+	root := p.parse(src, toks)
+	if root < 0 { return root, p.failed(src, ${opts.slash ? 'p.lxE' : 'nil'}) }
+	return root, nil
 }
-` : ''}func main() {
+func main() {
 \t// Stacks capped at 4 MB (Go's default is 1 GB, which hides a recursion over a tree's depth until a text a hundred
 \t// times deeper): the gates' deep trees (test/portable-edits.ts DEEP) then fail on a walk that recursed. The
 \t// rules' own nesting in every gate input stays far below what 4 MB holds (about 4,000 rule entries).
@@ -5258,30 +5255,18 @@ func (p *engine) parseText(src string) int32 {
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
-\t// the parser rejects, or "!" and the message for a lexer error. One process start for a
-\t// whole corpus.
+${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
+\t// message of the error. One process start for a whole corpus.
 \tif len(os.Args) > 1 && os.Args[1] == "batch" {${RG(`
 \t\t// batch <goal>: every input parsed in that goal
 \t\tvar g Goal
 \t\tif len(os.Args) > 2 { g = goalNamed(os.Args[2]) }`)}
 \t\tvar b strings.Builder
 \t\tfor _, s := range strings.Split(src, "\\x00") {
-\t\t\tfunc() {
-\t\t\t\tmark := b.Len()
-\t\t\t\tdefer func() {
-\t\t\t\t\tif r := recover(); r != nil {
-\t\t\t\t\t\tle, ok := r.(*LexError)
-\t\t\t\t\t\tif !ok { panic(r) }
-\t\t\t\t\t\tkept := b.String()[:mark]; b.Reset(); b.WriteString(kept)
-\t\t\t\t\t\tb.WriteString("!" + strings.ReplaceAll(le.Msg, "\\n", " ") + "\\n")
-\t\t\t\t\t}
-\t\t\t\t}()
-\t\t\t\tp := &engine{}${RG('; p.goal = g')}
-\t\t\t\troot := ${opts.slash ? 'p.parseText(s)' : 'p.parse(s, lex(s))'}
-\t\t\t\tif root < 0 || p.pos != len(p.toks) { b.WriteString("-\\n"); return }
-\t\t\t\tp.writeJSON(root, &b); b.WriteByte('\\n')
-\t\t\t}()
+\t\t\tp := &engine{}${RG('; p.goal = g')}
+\t\t\troot, err := p.parseText(s)
+\t\t\tif err != nil { b.WriteString("!" + strings.ReplaceAll(err.Message, "\\n", " ") + "\\n"); continue }
+\t\t\tp.writeJSON(root, &b); b.WriteByte('\\n')
 \t\t}
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
@@ -5323,9 +5308,9 @@ ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${
 \t}
 \tif len(os.Args) > 1 && os.Args[1] == "tok-spans" {
 \t\tp := &engine{}
-\t\troot := ${opts.slash ? 'p.parseText(src)' : 'p.parse(src, lex(src))'}
-\t\tif root < 0 || p.pos != len(p.toks) {
-\t\t\tfmt.Fprintf(os.Stderr, "parse error (pos %d/%d)\\n", p.pos, len(p.toks))
+\t\troot, err := p.parseText(src)
+\t\tif err != nil {
+\t\t\tfmt.Fprintln(os.Stderr, err)
 \t\t\tos.Exit(1)
 \t\t}
 \t\tnd := &p.nodes[root]
@@ -5343,9 +5328,9 @@ ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${
 \t\treturn
 \t}
 \tp := &engine{}
-\troot := ${opts.slash ? 'p.parseText(src)' : 'p.parse(src, lex(src))'}
-\tif root < 0 || p.pos != len(p.toks) {
-\t\tfmt.Fprintf(os.Stderr, "parse error (pos %d/%d)\\n", p.pos, len(p.toks))
+\troot, err := p.parseText(src)
+\tif err != nil {
+\t\tfmt.Fprintln(os.Stderr, err)
 \t\tos.Exit(1)
 \t}
 \tvar b strings.Builder

@@ -4,9 +4,9 @@
 // tsc's JSX conformance cases for the JSX ones). Every engine gives each input the oracle's verdict
 // and, when it accepts, the oracle's CST byte for byte; every lexer gives the oracle lexer's token
 // stream (kind, text, newline-before; text rather than offsets, whose units differ by target), or
-// fails on it as the oracle lexer does; literal ids are the table's; the Doc path ≡ a fresh parse.
+// fails on it as the oracle lexer does; every rejected input gives the oracle's error, place and words; literal ids are the table's; the Doc path ≡ a fresh parse.
 import { buildLexIdPlan, elementTokens, portableIR } from '../src/ir/parser-ir.ts';
-import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, unLid, type TokStream } from './portable-harness.ts';
+import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, primaryErr, unLid, type TokStream } from './portable-harness.ts';
 import { CASES } from './portable-cases.ts';
 import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 
@@ -48,12 +48,11 @@ for (const p of await prepareAll()) {
       let bad = 0;
       inputs.forEach((input, i) => {
         const w = want[i], g = got[i];
-        let what = '';
+        let what = '', detail = '';
         if (w.ok !== g.ok) what = `oracle ${w.ok ? 'accepts' : 'rejects'}, ${r.label} ${g.ok ? 'accepts' : 'rejects'}`;
         else if (w.ok && g.ok && w.cst !== cstInOracleForm(g.cst, input.src, r.utf8Edits)) what = 'both accept, the CSTs differ';
-        // A target that died in its lexer agrees with the oracle only when the oracle's
-        // rejection is a lexer error too (its parser's own rejections all begin `Parse error`).
-        else if (!w.ok && !g.ok && g.err !== undefined && g.err !== '' && r.label !== 'typescript' && (w.err ?? '').startsWith('Parse error')) what = `oracle rejects in its parser, ${r.label} failed before parsing (${g.err})`;
+        // The same error: where, and in the same words.
+        else if (!w.ok && !g.ok && primaryErr(g.err ?? '', input.src, r.utf8Edits) !== primaryErr(w.stop ?? '', input.src, false)) { what = 'both reject, the errors differ'; detail = ` (${JSON.stringify(primaryErr(g.err ?? '', input.src, r.utf8Edits))}, the oracle's ${JSON.stringify(w.stop)})`; }
         else if (gotToks[i] !== 'NUL' && wantToks[i] !== unLid(gotToks[i]!)) what = wantToks[i] === null ? `oracle lexer fails, ${r.label} lexes` : gotToks[i] === null ? `oracle lexes, ${r.label} lexer fails` : 'token streams differ';
         if (!what) return;
         const k = known.findIndex((e, j) => mine[j] && (e.inputs ? e.inputs.includes(input.src) : e.oracleLexError!.test(lexErr[i])));
@@ -61,9 +60,9 @@ for (const p of await prepareAll()) {
         bad++;
         const key = `${input.kind}: ${what}`;
         by.set(key, (by.get(key) ?? 0) + 1);
-        if (samples.length < 12) samples.push(`${key} — ${JSON.stringify(input.src.length > 100 ? input.src.slice(0, 100) + '…' : input.src)}`);
+        if (samples.length < 12) samples.push(`${key}${detail} — ${JSON.stringify(input.src.length > 100 ? input.src.slice(0, 100) + '…' : input.src)}`);
       });
-      console.log(`  ${c.grammar}/${r.label}: corpus ${inputs.length - bad}/${inputs.length} ≡ oracle (verdict + CST + token stream)`);
+      console.log(`  ${c.grammar}/${r.label}: corpus ${inputs.length - bad}/${inputs.length} ≡ oracle (verdict + CST + error + token stream)`);
       known.forEach((e, k) => {
         if (!mine[k]) return;
         console.log(`      expected-fail: ${knownHits[k]} inputs disagree${e.inputs ? ` (of ${e.inputs.length} listed)` : ''} — ${e.reason}`);

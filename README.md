@@ -236,11 +236,11 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
 | Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
 
-**Changed interface (Rust):** the emitted Rust parser's `tokenize(src)` returns
-`Result<Vec<Token>, LexError>` since `f5a1c3e`; before, it returned `Vec<Token>` and panicked on
-input it cannot tokenize. `parse_with` and `parse` still panic. In every target a `Doc` created
-from a text that does not lex has no tree (it panicked / threw before); the other TS and Go
-surfaces are unchanged ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
+**Text that does not parse:** every parse entry gives one error with an `offset` and a `message`, in each
+language's own way: TypeScript `parse(src)` throws a `SyntaxError`, Go `ParseWith(src, b)` returns an
+`error` (`*SyntaxError`), Rust `parse_with(src, &mut b)` returns `Result<_, SyntaxError>`. No text of up to
+2^25 tokens (33 MB or more of source) makes them panic. Until 2026-12-23 a rejected text gave `null` / `false` / `None` with no place, and in Go and
+Rust a character the lexer does not know stopped the program ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
 
 **Nesting limit and stack:** every target rejects input nested deeper than 145 levels
 (`unexpected nesting: deeper than 145 levels`, the same verdict and position in TS, Go and Rust)
