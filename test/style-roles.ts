@@ -302,6 +302,19 @@ function withEntities(text: string, start: number, end: number, role: string, ad
 }
 
 // ── HTML (parse5) ────────────────────────────────────────────────────────────────────────────
+// Where a `<` can be text: an element whose content is no markup.
+const RAW_TEXT = new Set(['title', 'textarea', 'iframe', 'noembed', 'noframes', 'noscript', 'xmp', 'plaintext']);
+const HTML_TAG = /<\/?[A-Za-z](?:"[^"]*"|'[^']*'|[^>"'])*>|<!--[\s\S]*?-->|<[!?/][^>]*>/g;
+/** The pieces of a text node's span that are text. The tree builder drops tags that close or open nothing (`</li>` alone,
+ *  a second `<!DOCTYPE>`) and moves text over tags, and parse5 then gives the text on both sides of a tag as one span with the tag in it. */
+function* textPieces(text: string, start: number, end: number, parent: string): Iterable<[number, number]> {
+  // the offset parse5 gives a text that begins with a character reference is that of the reference's end
+  const ref = /&(?:#\d+|#[xX][\da-fA-F]+|\w+)$/.exec(text.slice(Math.max(0, start - 40), start));
+  if (ref && text[start] === ';') start -= ref[0].length;
+  let q = start;
+  if (!RAW_TEXT.has(parent)) for (const m of text.slice(start, end).matchAll(HTML_TAG)) { yield [q, start + m.index]; q = start + m.index + m[0].length; }
+  yield [q, end];
+}
 function htmlRoles(text: string): RoleToken[] {
   const out: RoleToken[] = [];
   const tag = (loc: any, name: string, open: number): void => {
@@ -314,8 +327,7 @@ function htmlRoles(text: string): RoleToken[] {
     else if (loc && n.nodeName === '#text') {
       const embedded = parent === 'script' ? 'html.script' : parent === 'style' ? 'html.style' : undefined;
       if (embedded) out.push({ start: loc.startOffset, end: loc.endOffset, role: embedded, parent });
-      // parse5 widens a text node over tags it moved text across: such a span is not all text
-      else if (!/<\/?(body|html)\b/i.test(text.slice(loc.startOffset, loc.endOffset))) withEntities(text, loc.startOffset, loc.endOffset, 'text', (start, end, role) => { if (end > start) out.push({ start, end, role, parent }); });
+      else for (const [from, to] of textPieces(text, loc.startOffset, loc.endOffset, parent)) withEntities(text, from, to, 'text', (start, end, role) => { if (end > start) out.push({ start, end, role, parent }); });
     } else if (loc && n.tagName) {
       if (loc.startTag) {
         tag(loc.startTag, n.tagName, 1);
