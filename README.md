@@ -272,8 +272,8 @@ cost model: [docs/TARGETS.md](docs/TARGETS.md).
   record were retired: test262 is JavaScript's oracle, below).
 - **JavaScript against test262**: JavaScript is checked against test262, the language's conformance
   suite (24,677 syntax tests, gate `conformance/test262`, [docs/TEST262.md](docs/TEST262.md)).
-  Parser and checks together get 24,664 of them right (99.9%): 20,192 of the 20,200 valid tests are accepted and
-  4,472 of the 4,477 invalid ones rejected, by the grammar or by the early errors
+  Parser and checks together get 24,667 of them right (99.96%): 20,192 of the 20,200 valid tests are accepted and
+  4,475 of the 4,477 invalid ones rejected, by the grammar or by the early errors
   [`javascript.checks.ts`](javascript.checks.ts) checks on the parsed tree (strict mode, invalid assignment targets,
   names declared twice or not at all, labels, the patterns and flags of regular expressions). The checks run on the interpreter's tree: the emitted
   TypeScript, Go and Rust parsers do not run them yet, and the parser alone gets 22,391 right (90.7%).

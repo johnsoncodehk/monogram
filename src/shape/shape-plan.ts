@@ -1439,7 +1439,7 @@ class ArmCompiler {
   }
   private val1(t: Term, s: CScope, out: Stmt[]): Expr {
     switch (t.t) {
-      case 'name': case 'union': case 'repeated': case 'within': case 'without': case 'count': case 'less': throw new Error(`\`${t.t}\` is an operator of a checks spec`);   // the loader refuses it in a shape
+      case 'name': case 'union': case 'repeated': case 'within': case 'without': case 'count': case 'less': case 'trailing': throw new Error(`\`${t.t}\` is an operator of a checks spec`);   // the loader refuses it in a shape
       case 'const': return { k: 'vConst', v: t.value };
       case 'absent': return { k: 'vAbsent' };
       case 'inh': {

@@ -13,7 +13,7 @@
 // `checkTree` is the REFERENCE evaluator: over the interpreter's CST, small and obviously correct,
 // not fast. It reads each node through the arm the parser took (`parse(text, { arms: true })`
 // records it on the node: decided once, by the parser); a tree without arms is refused.
-import { createParser, type CstNode, type ParseError } from '../interpreter/interpreter.ts';
+import { createParser, isOverflow, tooDeep, type CstNode, type ParseError } from '../interpreter/interpreter.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { evaluator, loadSpec, type Shape } from './shape2-eval.ts';
 import type { Check, ChecksSpec, EmbeddedCheck, Scalar } from './shape2-schema.ts';
@@ -37,8 +37,12 @@ const withNone = <A extends { type: string }>(attrs: Record<string, A> = {}): Re
 /** Every diagnostic of `checks` on the tree `root` of `src`, in document order (a node's own before
  * its descendants'). `root` must carry its arms (`parse(src, { arms: true })`). `context` is what
  * the text does not say: the values of inherited attributes at the root, by name, in place of
- * their defaults (JavaScript's `goal`: a text does not say whether it is a script or a module). */
+ * their defaults (JavaScript's `goal`: a text does not say whether it is a script or a module). A tree or a
+ * regular expression nested deeper than the stack holds is no verdict: it throws a TooDeepError. */
 export function checkTree(checks: Checks, root: CstNode, src: string, context: Record<string, Scalar> = {}): Diagnostic[] {
+  try { return check(checks, root, src, context); } catch (e) { throw isOverflow(e) ? tooDeep(root.offset, e) : e; }
+}
+function check(checks: Checks, root: CstNode, src: string, context: Record<string, Scalar>): Diagnostic[] {
   const inhs: Record<string, { type: string; values?: readonly string[] }> = checks.spec.inherited ?? {};
   for (const [k, x] of Object.entries(context)) {
     const want = Object.hasOwn(inhs, k) ? inhs[k]!.type : undefined;
@@ -66,7 +70,7 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
         }
         if ('leaf' in ch) {
           const at = ev.span(n, ch.leaf);
-          if (at) for (const d of embedded(ch, src.slice(at.start, at.end), ev.at(n, ch.goal) as string)) out.push({ ...d, id: ch.id, offset: d.offset + at.start, end: d.end + at.start, ...(d.related ? { related: { offset: d.related.offset + at.start, end: d.related.end + at.start } } : {}) });
+          if (at) for (const d of embedded(ch, src.slice(at.start, at.end), ev.at(n, ch.goal) as string, at.start)) out.push({ ...d, id: ch.id, offset: d.offset + at.start, end: d.end + at.start, ...(d.related ? { related: { offset: d.related.offset + at.start, end: d.related.end + at.start } } : {}) });
           continue;
         }
         if (ev.at(n, ch.when) !== true) continue;
@@ -83,7 +87,7 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
 /** The parser of an embedded check's grammar, made at the first text it reads. */
 const parsers = new WeakMap<Grammar, ReturnType<typeof createParser>['parse']>();
 /** What a leaf's text breaks of its own grammar (schema `EmbeddedCheck`), in the text's own offsets. */
-function embedded(ch: EmbeddedCheck, text: string, goal: string): Diagnostic[] {
+function embedded(ch: EmbeddedCheck, text: string, goal: string, start: number): Diagnostic[] {
   const own = ch.as as Checks, grammar = own.shape.source;
   let parse = parsers.get(grammar);
   if (!parse) parsers.set(grammar, parse = createParser(grammar).parse);
@@ -91,6 +95,7 @@ function embedded(ch: EmbeddedCheck, text: string, goal: string): Diagnostic[] {
   try { tree = parse(text, { goal, arms: true }); }
   catch (e) {
     const at = (e as ParseError).at;
+    if ('tooDeep' in (e as object)) throw tooDeep(start, e);
     if (at === undefined) throw e;   // no verdict on the text
     const met = String.fromCodePoint(text.codePointAt(at) ?? 0);
     return [{ id: ch.id, message: at < text.length ? `\`${met}\` cannot stand here` : 'the text ends too early', offset: at, end: Math.min(text.length, at + met.length) }];

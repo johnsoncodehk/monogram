@@ -21,7 +21,7 @@ that a "use strict" directive, a class or module code sets). A `module` test is 
 other test with `script`, once; a test that test262 runs both sloppy and strict is checked in both modes and
 agrees only if both verdicts are right. `"use strict";` is prepended for `onlyStrict`.
 
-**24664 of 24677 agree (99.9%)**, the parser and the checks together.
+**24667 of 24677 agree (100.0%)**, the parser and the checks together.
 
 The parser alone: 22391 of 24677 (90.7%). This is the figure for the emitted parsers (TypeScript, Go,
 Rust): they do not run the checks yet. It is the interpreter's verdict, which the gates `portable-targets/*` hold them to.
@@ -39,7 +39,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `directive-prologue` | 62 | 51 | 11 | 0 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9114 | 2041 | 1 | 0 | 0 |
+| `expressions` | 11156 | 9114 | 2042 | 0 | 0 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 26 | 0 | 0 | 0 |
 | `global-code` | 42 | 28 | 14 | 0 | 0 | 0 |
@@ -55,7 +55,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 1510 | 4 | 0 | 0 |
+| `statements` | 9399 | 7885 | 1512 | 2 | 0 | 0 |
 | `types` | 113 | 102 | 11 | 0 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -65,7 +65,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 6 | 0 | 0 | 0 |
-| **total** | **24677** | **20192** | **4472** | **5** | **8** | **0** |
+| **total** | **24677** | **20192** | **4475** | **2** | **8** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -96,14 +96,12 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | 3 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-in/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-of/dstr/obj-rest-before-comma-invalid.js` |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | 2 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/statements/async-function/let-newline-await-in-async-function.js`<br>`language/statements/let/syntax/let-newline-yield-in-generator-function.js` |
 
 | verdict | files |
 |---|---:|
-| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 5 |
+| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 2 |
 
-- `accept/assignment-target` — Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md). What is left is a comma after an object's rest (`({ ...a, } = b)`): the tree does not hold that comma, so no check can see it.
 - `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.
 
 ## TypeScript: `typescript.ts` on the valid tests
@@ -135,10 +133,9 @@ means the pass must collect the names each scope (or class) declares.
 
 | class | files | needs | what the checker reads |
 |---|---:|---|---|
-| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 
-Tree alone: 5 files; scope analysis: 0 files.
+Tree alone: 2 files; scope analysis: 0 files.
 
 ## Calibration: production parsers on the same files
 
@@ -151,9 +148,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 24664 | 99.9% | 20192 (100.0%) | 4472 (99.9%) |
+| `javascript.ts` (interpreter) | 24667 | 100.0% | 20192 (100.0%) | 4475 (100.0%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 5 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 3, tsc's parser + binder 3.
+Of the 2 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 0, tsc's parser + binder 0.

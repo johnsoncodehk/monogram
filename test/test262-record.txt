@@ -12,10 +12,6 @@ annexB/language/comments/single-line-html-open.js
 ## accept/await-yield-binding-identifier
 language/statements/async-function/let-newline-await-in-async-function.js
 language/statements/let/syntax/let-newline-yield-in-generator-function.js
-## accept/assignment-target
-language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js
-language/statements/for-in/dstr/obj-rest-before-comma-invalid.js
-language/statements/for-of/dstr/obj-rest-before-comma-invalid.js
 ## ts/by-design
 language/literals/numeric/legacy-octal-integer.js
 language/literals/numeric/non-octal-decimal-integer.js

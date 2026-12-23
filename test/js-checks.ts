@@ -170,6 +170,8 @@ const patterns: [string, boolean][] = [
   // properties: a script Unicode may add later is not ours to refuse
   ['/\\p{Lu}\\p{gc=Lu}\\p{Any}\\p{sc=Greek}/u', false], ['/\\p{Script=NotYetAdded}/u', false], ['/\\p{gc=Foo}/u', true], ['/\\p{Lu=Lu}/u', true], ['/\\p{Script}/u', true],
 ];
+// The comma after the rest of an object: an error of a pattern alone, and of the rest alone
+cases.push(['({ ...a, } = b);', 'assignment-target'], ['({ c, ...a, } = b);', 'assignment-target'], ['({ d: { ...a, } } = b);', 'assignment-target'], ['({ ...a } = b);', ''], ['({ c, } = b);', ''], ['({ ...a, });', ''], ['({ c: d = { ...a, } } = b);', '']);
 cases.push(...patterns.map(([src, wrong]): [string, string] => [`x = ${src};`, wrong ? 'regexp-pattern' : '']));
 // The place a diagnostic names, and the earlier one that makes it an error.
 const places: [string, string][] = [
@@ -193,6 +195,12 @@ for (const [src, want, context] of cases) {
 // A pattern is parsed in time linear in its length: twice the nesting is about twice the rule calls. Every bracket opens
 // arms that begin alike (`(`, `(?:`, `(?=`; the three forms of a `v` class), so one more arm read twice per level
 // would double the work at each.
+// Nested deeper than the stack: an error of its own, not a verdict and not a bare RangeError.
+for (const src of [`a = /${'('.repeat(9000)}b${')'.repeat(9000)}/;`, `${'('.repeat(9000)}b${')'.repeat(9000)};`]) {
+  let got = 'no error';
+  try { checkTree(checks, parse(src, { arms: true }), src); } catch (e) { got = (e as { tooDeep?: true }).tooDeep ? '' : String(e).slice(0, 80); }
+  if (got) { bad++; console.log(`✗ 9,000 nested brackets: ${got}, want a TooDeepError`); }
+}
 process.env.PROF = '1';
 const calls = (n: number, open: string, close: string, flags: string, goal: string): number => {
   const p = createParser(regexp);

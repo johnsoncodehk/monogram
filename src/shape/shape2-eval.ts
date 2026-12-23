@@ -363,7 +363,9 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
           if (j2 < 0) break;
           its.push(it);
           j = j2;
-          if (!isLit(e.delimiter, kids[j])) break;
+          const d = kids[j];
+          if (!isLit(e.delimiter, d)) { f.caps.delete(e); break; }
+          f.caps.set(e, { k: 'leaf', leaf: d });   // the delimiter no element follows (`trailing`)
           j++;
         }
         f.iters.set(e, its);
@@ -834,6 +836,11 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
       case 'within': case 'without': need(e.of, 'of', 'names'); need(e.in, 'in', 'names'); return 'names';
       case 'count': need(e.of, 'of', 'names'); return 'number';
       case 'less': need(e.a, 'a', 'number'); need(e.b, 'b', 'number'); return 'bool';
+      case 'trailing': {
+        const r = slotOf(e.name, 'trailing');
+        if (r && r.slot.quants[r.scope.base.length]?.type !== 'sep') err(w, `trailing(${e.name}): ${e.name} is not the element of a delimited list of this scope`);
+        return 'bool';
+      }
       case 'present': {
         // `present(v)` of a variable bound to a nodes attribute: whether the list is non-empty.
         if (typeof e.name === 'string' && hasVar(s, e.name)) {
@@ -1344,6 +1351,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
       }
       case 'count': return Bag.size(names(t.of, s));
       case 'less': { const a = ev(t.a, s), b = ev(t.b, s); return typeof a === 'number' && typeof b === 'number' && a < b; }
+      case 'trailing': { const r = resolve(s, t.name).scope; return r.frame.caps.has(slotIn(r.info, t.name)!.quants[r.base.length]!); }
       case 'present': {
         const b = lookupVar(s, t.name);
         if (b) return (b.value as ShapeValue[]).length > 0;   // a nodes variable: non-empty

@@ -159,7 +159,11 @@ export type Term =
    * (false where either is absent). They lower to the size every pair of a bag's arena keeps (names.ts), and
    * to `<` over the type of a `number` attribute. */
   | { t: 'count'; of: Term }
-  | { t: 'less'; a: Term; b: Term };
+  | { t: 'less'; a: Term; b: Term }
+  /** A checks spec only (CHECK_OPS): whether the list `name` is the element of (`sep`) ends in a delimiter,
+   * which the tree holds and no name reaches (`{ ...a, }`). It lowers to how the binding loop of the list
+   * ended: after a delimiter, not after an element. */
+  | { t: 'trailing'; name: string };
 
 export type TermTag = Term['t'];
 
@@ -202,9 +206,10 @@ export const OPERATORS: Record<TermTag, { dep: 'synthesized' | 'inherited'; synA
   without: { dep: 'synthesized', synAttr: false },
   count: { dep: 'synthesized', synAttr: false },
   less: { dep: 'synthesized', synAttr: false },
+  trailing: { dep: 'synthesized', synAttr: true },
 };
 /** The operators of a checks spec only (over names, and over numbers): no shape builds a value from them. */
-export const CHECK_OPS: ReadonlySet<TermTag> = new Set<TermTag>(['name', 'union', 'repeated', 'within', 'without', 'count', 'less']);
+export const CHECK_OPS: ReadonlySet<TermTag> = new Set<TermTag>(['name', 'union', 'repeated', 'within', 'without', 'count', 'less', 'trailing']);
 
 /** The closed set of leaf cooking functions: each a pure function of one leaf's source text.
  * Every printer will implement exactly these (shape2-eval.ts holds the reference definitions). */
@@ -397,6 +402,7 @@ export const within = (of: Term, names: Term): Term => ({ t: 'within', of, in: n
 export const without = (of: Term, names: Term): Term => ({ t: 'without', of, in: names });
 export const count = (of: Term): Term => ({ t: 'count', of });
 export const less = (a: Term, b: Term): Term => ({ t: 'less', a, b });
+export const trailing = (name: string): Term => ({ t: 'trailing', name });
 export const own = (of: Term): OwnEq => ({ t: 'own', of });
 export const thread = (init: Term, acc: string, next: Term): ThreadEq => ({ t: 'thread', init, acc, next });
 

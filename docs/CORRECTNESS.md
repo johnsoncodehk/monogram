@@ -22,8 +22,10 @@ flags name. Four limits:
 
 - The value of `\p{Script=…}` is not checked: Unicode adds scripts every year, and a list here would refuse new ones.
   Every other property name and value is one ECMA-262 lists itself.
-- Groups nested in groups more than about 100 deep end the checks with a stack overflow (a RangeError) under Node's default
-  stack: 100 pass, 200 do not. (JavaScript's own parentheses: 500 pass, 800 do not.)
+- Groups nest about 350 deep under Node's default stack (JavaScript's own parentheses 700): each passes four rules of the
+  grammar where a parenthesis passes one, and the interpreter's depth is the stack's. A text nested deeper, a pattern or a
+  program, is no verdict: `parse` and `checkTree` throw a `RangeError` with `tooDeep: true`. `node --stack-size` moves the
+  limit. The generated parsers have a fixed one, 145 levels.
 - A pattern the program puts together (`new RegExp(text)`) is a string to the checks.
 - In that grammar whitespace is text, so it declares `whitespace: 'token'`. The interpreter reads that; the TypeScript,
   Go and Rust targets and the tree-sitter generator skip whitespace between tokens and refuse such a grammar by name. This

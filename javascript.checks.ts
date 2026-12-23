@@ -43,7 +43,7 @@
 // function body that is strict from outside.
 import grammar, { reservedWords } from './javascript.ts';
 import regexp from './regexp.checks.ts';
-import { defineChecks, name, own, repeated, union, unionOf, within, without, type Check, type OwnEq } from './src/checks.ts';
+import { defineChecks, name, own, repeated, trailing, union, unionOf, within, without, type Check, type OwnEq } from './src/checks.ts';
 import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, orElse, present, syn, text, v, type Term } from './src/shape.ts';
 
 const T = c(true), F = c(false), none = union();
@@ -530,7 +530,8 @@ const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'paramet
   const isPattern = is(target, 'assign', 'element', 'rest'), LAST = 'a rest element is the last one of a pattern, with no comma after it';
   const rest = (name: string) => is(orElse(armOf(name), c('')), 'spreadElement');
   check('Expr', 'array', AT, LAST, and(isPattern, is(fold('comma', iff(rest('element'), c('rest'), c('ok')), 'p', match(v('p'), { ok: iff(rest('elementRest'), c('rest'), c('ok')) }, c('bad'))), 'bad')));
-  check('Expr', 'object', AT, LAST, and(isPattern, is(fold('property', c('ok'), 'p', match(v('p'), { ok: iff(is(armOf('property'), 'spread'), c('rest'), c('ok')) }, c('bad'))), 'bad')));
+  const props = fold('property', c('ok'), 'p', match(v('p'), { ok: iff(is(armOf('property'), 'spread'), c('rest'), c('ok')) }, c('bad')));
+  check('Expr', 'object', AT, LAST, and(isPattern, or(is(props, 'bad'), and(trailing('property'), is(props, 'rest')))));
   for (const arm of [...Object.keys(PROP_ARMS), 'computedList']) check('Prop', arm, AT, 'a pattern has no methods', written);
   const strictName = (leaf: string) => and(written, inh('strict'), is(cook('identifierName', leaf), 'eval', 'arguments'));
   check('Expr', 'ident', SM, '`eval` and `arguments` cannot be assigned to in strict mode code', strictName('ident'), 'ident');
