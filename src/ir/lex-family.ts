@@ -1041,15 +1041,20 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const dirBegin = (at: Ex): Expr => and(lt(at, len('s')), any([...new Set(D!.open.map((r) => r.lit.charCodeAt(0)))].map((u) => eq(code(at), I(u)))));
   const callLook = (names: [string, string], fn: string, at: Ex): Stmt => ({ k: 'setCall', names, call: { k: 'call', fn, args: [x('s'), x(at), x('look')] } });
   const ws = D || e.signature ? b.exact({ type: 'repeat', body: JS_WS, min: 0, greedy: true }) : '';
+  // The ASCII blanks at v walked in place, the space first and an indentation by two; at the first other unit c: `then`.
+  const blanks = intersect(info(JS_WS).first, [[0, 127]]).reverse();
+  const blankRun = (v: string, then: Stmt[]): Stmt => while_(lt(v, len('s')), [let_('c', code(v)), if_(not(inRanges('c', blanks)), then), set(v, add(v, I(1))), while_(hasAt(v, '  '), [set(v, add(v, I(2)))])]);
+  // The units code's skip tokens begin with.
+  const codeSkips = (): number[] => [...new Set(scannedTokens(ir).filter((t) => t.skip).flatMap((t) => scanCopy(t.name, 'code trivia').bytes))];
   if (D || e.signature) {
     // Code trivia after a directive literal, or a type-parameter list: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read recorded, as the scan matcher's).
     const skips = scannedTokens(ir).filter((t) => t.skip).map((t) => scanCopy(t.name, 'code trivia'));
-    const blanks = intersect(info(JS_WS).first, [[0, 127]]).reverse(), begins = [...new Set(skips.flatMap((k) => k.bytes))];
+    const begins = codeSkips();
     const body: Stmt[] = [let_('look', 'look0'), let_('p', 'p0'), let_('more', I(1)), while_(ne('more', I(0)), [
       set('more', I(0)),
-      // (the indentation of an element's children, at every tag: ASCII blanks in place, the space first; the others the class's)
-      while_(lt('p', len('s')), [let_('c', code('p')), if_(not(inRanges('c', blanks)), [if_(ge('c', I(128)), [set('p', call(ws, 'p'))]), BREAK]), set('p', add('p', I(1)))]),
+      // (the indentation of an element's children, at every tag: ASCII blanks in place, the others the class's)
+      blankRun('p', [if_(ge('c', I(128)), [set('p', call(ws, 'p'))]), BREAK]),
       if_(and(lt('p', len('s')), any(begins.map((u) => eq(code('p'), I(u))))), [
         let_('moved', I(0)),
         ...skips.map((k, i) => if_(and(eq('moved', I(0)), k.begin('p')), [
@@ -1385,7 +1390,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // THE GUESS at the text s[p..] after a tag `<Name>` opened from code (interpreter lexer.ts lxSigGuess): 0 no
     // parameter list can begin there; 1 one can, but it is taken for text; 2 it is taken for a signature, 3 the same with neither its closer nor a
     // close tag in the rest of the text (no element can stand there). And how far that was read. It reads a bounded stretch, and a wrong guess costs a demand (trail.algo.ts), never a reading.
-    const sg = e.signature, L1 = litLen(sg.open), W1 = I(sg.open.charCodeAt(0)), W2 = I(sg.close.charCodeAt(0));
+    const sg = e.signature, L1 = litLen(sg.open), W1n = sg.open.charCodeAt(0), W1 = I(W1n), W2 = I(sg.close.charCodeAt(0));
     if (sg.open.length !== 1 || sg.close.length !== 1) throw new Error('portable: elements.typeParameters.signature: brackets of one unit only');
     const rd = b.readEnd({ kind: 'pattern', name: 'ElSure', pattern: sg.certain, skip: false }), rb = b.readEnd({ kind: 'pattern', name: 'ElBegin', pattern: sg.begin, skip: false });
     const ru = b.readEnd({ kind: 'pattern', name: 'ElUnclosed', pattern: sg.unclosed, skip: false });
@@ -1393,7 +1398,9 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     const triv = (names: [string, string], at: Ex, look: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_TRIVIA_FN, args: [x('s'), x(at), x(look)] } });
     const more = (r: Ex): Stmt => if_(gt(r, 're'), [set('re', r)]);
     fns.push({ name: EL_GUESS_FN, doc: 'What the text at p after a tag `<Name>` is taken for: 0 text (no parameter list can begin there), 1 text, 2 a\nsignature, 3 one that nothing in the rest of the text closes; and how far it was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body: [
-      triv(['q', 're'], 'p', I(0)),
+      // (most texts are an indentation before a child: told by the first unit that is no blank)
+      let_('q0', 'p'), blankRun('q0', [if_(and(gt('c', I(Math.max(W1n, ...codeSkips()))), lt('c', I(128))), [retN(I(0), add('q0', I(1)))]), BREAK]),
+      triv(['q', 're'], 'q0', I(0)),
       more(add('q', L1)),
       if_(not(hasAt('q', sg.open)), [retN(I(0), 're')]),
       triv(['a', 'l2'], add('q', L1), 're'),
