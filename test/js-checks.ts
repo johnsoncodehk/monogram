@@ -17,7 +17,7 @@ import regexp from '../regexp.ts';
 
 const { parse } = createParser(grammar);
 const B = String.fromCharCode(92);   // a backslash, for the escaped spellings
-const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
+export const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   ['a?.b`c`;', 'optional-chain-template'], ['a?.b.c`d`;', 'optional-chain-template'], ['a.b`c`;', ''], ['(a?.b)`c`;', ''], ['a?.`c`;', 'optional-chain-template'],
   ['const x;', 'declaration-without-initializer'], ['for (const x of y);', ''], ['for (const x;;);', 'declaration-without-initializer'], ['const x = 1, y;', 'declaration-without-initializer'],
   ['let x;', ''], ['for (const x in y);', ''], ['export const x;', 'declaration-without-initializer'], ['{ using x; }', 'declaration-without-initializer'],
@@ -27,7 +27,7 @@ const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   ['class A extends B { "constructor"() { super(); } }', ''], ['class A extends B { static constructor() { super(); } }', 'super-new-target'],
   ['class A extends B { constructor(a = super()) { () => super(); } }', ''], ['class A extends B { constructor() { function f() { super(); } } }', 'super-new-target'],
   ['class A { x = super.y; static { super.z; new.target; } }', ''], ['function f() { `${new.target}`; }', ''], ['`${new.target}`;', 'super-new-target'],
-  ['new.target;', 'super-new-target'], ['function f() { new.target; () => new.target; }', ''], ['() => new.target;', 'super-new-target'], ['new.target; () => new.target;', '', 'commonjs'],
+  ['new.target;', 'super-new-target'], ['new new A; new A; new A.b(1);', ''], ['function f() { new.target; () => new.target; }', ''], ['() => new.target;', 'super-new-target'], ['new.target; () => new.target;', '', 'commonjs'],
   ['class A extends (class extends B { constructor() { super(); } }) { constructor() { super(); } }', ''],
   ['function f(a = 1) { "use strict"; }', 'use-strict-with-non-simple-parameters'], ['function f(a) { "use strict"; }', ''], ['(a, ...b) => { "x"; "use strict"; };', 'use-strict-with-non-simple-parameters'],
   ['function f(a = 1) { x; "use strict"; }', ''], ['function f({a}) { "use\\u0020strict"; }', ''], ['({ set s([a]) { "use strict"; } });', 'use-strict-with-non-simple-parameters'],
@@ -174,7 +174,7 @@ const patterns: [string, boolean][] = [
 cases.push(['({ ...a, } = b);', 'assignment-target'], ['({ c, ...a, } = b);', 'assignment-target'], ['({ d: { ...a, } } = b);', 'assignment-target'], ['({ ...a } = b);', ''], ['({ c, } = b);', ''], ['({ ...a, });', ''], ['({ c: d = { ...a, } } = b);', '']);
 cases.push(...patterns.map(([src, wrong]): [string, string] => [`x = ${src};`, wrong ? 'regexp-pattern' : '']));
 // The place a diagnostic names, and the earlier one that makes it an error.
-const places: [string, string][] = [
+export const places: [string, string][] = [
   ['a: { b; a: c; }', 'a@8 <- a@0'], ['a: { break b; }', 'b@11'], ['a: { break; }', 'break;@5'],
   ['let a; b; let a;', 'a@14 <- a@4'], ['let a, a, a;', 'a@7 <- a@4, a@10 <- a@4'], ['{ let f; function f() {} }', 'f@18 <- f@6'], ['{ function f() {} let f; }', 'f@22 <- f@11'], ['function g(a) { let a; }', 'a@20 <- a@11'],
   ['class A { #a; b; #a() {} }', '#a@17 <- #a@10'], ['class A { get #a() {} static set #a(b) {} }', '#a@33 <- #a@14'], ['class A { static set #a(b) {} get #a() {} }', '#a@34 <- #a@21'], ['class A { m() { this.#a; } }', '#a@21'],

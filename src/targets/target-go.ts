@@ -18,6 +18,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
+import type { Checks } from '../shape/checks.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
@@ -4117,7 +4118,7 @@ ${[...ones, ...wides].join('\n')}
     cat: (cx, parts) => ({ ...cx.atom(parts.map((r) => goWrap(r, 7)).join(' + '), 'str', 'str'), prec: 6 }),
     // The decoded table is a field of the recovery engine, set when a run starts from the table decoded
     // once per process (intTable).
-    tab: (cx, name, i) => cx.atom(`rv.tab${name}[${i.c}]`, 'int', 'int'),
+    tab: (cx, name, i) => cx.atom(`${rv}.tab${name}[${i.c}]`, 'int', 'int'),
   },
   stmt: {
     comment: (text) => [`// ${text}`],
@@ -5029,6 +5030,153 @@ func Trivia(src string, a, b int) []int { return lexTrivia(src, a, b) }
 `;
 }
 
+// The checks region (EmitOptions.checks): Check, the diagnostics of a grammar's static semantics on a finished tree.
+// The evaluator is shared (src/ir/check.algo.ts); this prints its tree access over the arena, its map of names and the entry.
+function checksRegionGo(ir: ParserIR, shared: SharedAlgorithms, checks: Checks, recovery: boolean): string {
+  const plan = shared.checkPlan(checks, ir), { ar } = plan, fam = shared.checkFamily(plan, recovery, !recovery, goLoweringFor('ck', 'checker'));
+  const strs = plan.inputs.filter((i) => i.type === 'string');
+  for (const i of plan.inputs) if (i.type === 'bool' && Math.floor(plan.root / 2 ** i.shift) % 2) throw new Error(`goTarget: the inherited attribute ${i.name} is true by default: a field of CheckContext left out is false`);
+  const lit = ar.ruleNames.length + ar.ttNames.length;
+  return `
+// ── Checks: ${checks.spec.name} ──
+${fam.table}
+${strs.map((i) => `// Check${exported(i.name)} is what a CheckContext says of ${i.name}; 0: nothing (${i.values!.find((v) => v.id === Math.floor(plan.root / 2 ** i.shift) % (i.mask + 1))?.text}).
+type Check${exported(i.name)} uint8
+const (
+${i.values!.map((v) => `\tCheck${exported(i.name)}${exported(v.text)} Check${exported(i.name)} = ${v.id}`).join('\n')}
+)
+`).join('')}
+// CheckContext is what a caller knows of the text the tree is of; the zero value is ${checks.spec.name}'s default.
+type CheckContext struct {
+${plan.inputs.map((i) => `\t${exported(i.name)} ${i.type === 'bool' ? 'bool' : `Check${exported(i.name)}`}`).join('\n')}
+}
+// CheckDiagnostic is one thing the grammar's rules cannot say: the check's id, its message and the span it names (UTF-8 bytes).
+// RelatedOffset, RelatedEnd: the earlier place that makes this one an error, -1 when there is none.
+type CheckDiagnostic struct {
+	ID, Message                string
+	Offset, End                int
+	RelatedOffset, RelatedEnd int
+}
+var checkMessages = [...][2]string{${plan.messages.map((m) => `{${J(m.id)}, ${J(m.message)}}`).join(', ')}}
+// checker is one check's state (its engine fields: check.algo.ts), over a builder's arena.
+type checker struct {
+	ckSrc string
+	nodes []Node
+	kids []int32
+	toks []Tok
+	rows, needs []int32 // per node its row, and its conditions
+	names []string
+	ids map[string]int
+	tabckT []int
+	ckBh, ckBa, ckKh, ckVm, ckPc, ckNk, ckLo, ckHi, ckFv, ckAcc, ckCr, ckCc, ckMo, ckMs, ckAt, ckCa, ckCv, ckE0, ckE1 int
+	ckSv, ckKs, ckCx, ckSt, ckDg, ckBg, ckBs, ckBl, ckMk, ckBf []int
+}
+func (ck *checker) ckOpen(h int) int { return int(ck.nodes[h].KidCount) }
+func (ck *checker) ckKids(h int) int { return int(ck.nodes[h].KidCount) }
+func (ck *checker) ckFirst(h int) int { return int(ck.nodes[h].KidStart) }
+func (ck *checker) ckKidAt(p int) int { return int(ck.kids[p]) }
+func (ck *checker) ckNextEsc(i int) int {
+	if e := strings.IndexByte(ck.ckSrc[i:], '\\\\'); e >= 0 { return i + e }
+	return len(ck.ckSrc)
+}
+func (ck *checker) ckKid(h int, i int) int { return int(ck.kids[int(ck.nodes[h].KidStart)+i]) }
+func (ck *checker) ckRule(h int) int { return int(ck.nodes[h].RuleId) }
+func (ck *checker) ckSym(x int) int {
+	if x >= 0 { return int(ck.nodes[x].RuleId) }
+	ti, tt := decodeLeaf(int32(x))
+	if tt == ${ttIdOf(ar, '$keyword')} || tt == ${ttIdOf(ar, '$punct')} { return ${lit} + int(ck.toks[ti].Lid) }
+	return ${ar.ruleNames.length} + int(tt)
+}
+func (ck *checker) ckOff(x int) int {
+	if x >= 0 { off, _ := cstKidOffEnd(ck.nodes, ck.kids, ck.toks, int32(x)); return int(off) }
+	ti, _ := decodeLeaf(int32(x))
+	return int(ck.toks[ti].Off)
+}
+func (ck *checker) ckEnd(x int) int {
+	if x >= 0 { _, end := cstKidOffEnd(ck.nodes, ck.kids, ck.toks, int32(x)); return int(end) }
+	ti, tt := decodeLeaf(int32(x))
+	return int(leafEnd(ck.toks, ti, tt))
+}
+func (ck *checker) ckRow(h int) int { return int(ck.rows[h]) }
+func (ck *checker) ckRowSet(h int, r int) { ck.rows[h] = int32(r) }
+func (ck *checker) ckNeed(h int) int { return int(ck.needs[h]) }
+func (ck *checker) ckNeedSet(h int, n int) { ck.needs[h] = int32(n) }
+${recovery ? `func (ck *checker) ckBroken(h int) bool { return ck.nodes[h].RuleId >= ${ar.ruleNames.length} }\n` : ''}func (ck *checker) ckNameAt(a int, b int) int {
+	s := ck.ckSrc[a:b]
+	i := ck.ids[s]
+	if i == 0 { ck.names = append(ck.names, s); i = len(ck.names); ck.ids[s] = i }
+	return i
+}
+func (ck *checker) ckNameOf() int {
+	// (half of a surrogate pair alone is no UTF-8: the key keeps which it is, the name shows U+FFFD)
+	var key, name []byte
+	for _, c := range ck.ckBf {
+		name = utf8.AppendRune(name, rune(c))
+		if c >= 0xd800 && c < 0xe000 { key = append(key, byte(0xe0|c>>12), byte(0x80|c>>6&63), byte(0x80|c&63)) } else { key = utf8.AppendRune(key, rune(c)) }
+	}
+	i := ck.ids[string(key)]
+	if i == 0 { ck.names = append(ck.names, string(name)); i = len(ck.names); ck.ids[string(key)] = i }
+	return i
+}
+${fam.methods}
+// Check is every static error of the tree root that ParseWith(src, b) gave, in the order of the text (a node's own before
+// its descendants').${recovery ? ` A tree with a repair (ParseTotal) is an error: what is
+// missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without its
+// end) has a whole tree, which is checked.` : ''}
+func Check(src string, b *CstBuilder, root int32, ctx CheckContext) ([]CheckDiagnostic${recovery ? ', error' : ''}) {
+	word := ${plan.root}
+${plan.inputs.map((i) => i.type === 'bool'
+    ? `\tif ctx.${exported(i.name)} { word |= ${2 ** i.shift} }`
+    : `\tif ctx.${exported(i.name)} != 0 { word = word&^${i.mask * 2 ** i.shift} | int(ctx.${exported(i.name)})<<${i.shift} }`).join('\n')}
+	ck := &checker{ckSrc: src, nodes: b.Nodes, kids: b.Kids, toks: b.Toks, rows: make([]int32, len(b.Nodes)), needs: make([]int32, len(b.Nodes)), ckKh: -1, ids: map[string]int{}, tabckT: tabckTDecoded(), ckCa: -1, ckBg: []int{0, 0, 0, 0}, ckSv: []int{0}}
+	${recovery ? `if bad := ck.ckUp(int(root)); bad >= 0 { return nil, fmt.Errorf("check: the tree has a repair at offset %d (check the tree of a text that parses)", ck.ckOff(bad)) }` : 'ck.ckUp(int(root))'}
+	ck.ckDown(int(root), word)
+	out := make([]CheckDiagnostic, 0, len(ck.ckDg)/6)
+	for d := ck.ckDg; len(d) > 0; d = d[6:] {
+		m := &checkMessages[d[0]]
+		text := m[1]
+		if d[5] > 0 { text = strings.ReplaceAll(text, "{name}", ck.names[d[5]-1]) }
+		out = append(out, CheckDiagnostic{ID: m[0], Message: text, Offset: d[1], End: d[2], RelatedOffset: d[3], RelatedEnd: d[4]})
+	}
+	return out${recovery ? ', nil' : ''}
+}
+`;
+}
+// batch-check: records in, "\0--\0" between them (a text may hold a NUL), one line per record out: the check's diagnostics as a JSON array of [id, message, offset,
+// end, related offset, related end], or "!" and the parse's error (with recovery: the total parse's tree is checked, "!" and the refusal of a repaired one). A record is a line "name=value name=value ..." (the parse's
+// goal as \`parse\`, then the check's context) and the text.
+const goBatchCheck = (opts: EmitOptions): string => !opts.checks ? '' : `	if len(os.Args) > 1 && os.Args[1] == "batch-check" {
+		var b strings.Builder
+		for _, r := range strings.Split(src, "\\x00--\\x00") {
+			head, s, _ := strings.Cut(r, "\\n")
+			var ctx CheckContext
+${opts.goals ? '\t\t\tvar g Goal\n' : ''}			for _, kv := range strings.Fields(head) {
+				k, v, _ := strings.Cut(kv, "=")
+				switch k + "=" + v {
+${(opts.goals ?? []).map((g) => `				case "parse=${g}": g = goalNamed("${g}")\n`).join('')}${Object.entries(opts.checks.spec.inherited ?? {}).filter(([, d]) => 'copy' in d && d.copy && d.type !== 'names').map(([k, d]) => d.type === 'bool'
+    ? `				case "${k}=true": ctx.${exported(k)} = true\n				case "${k}=false":\n`
+    : ((d as { values?: readonly string[] }).values ?? []).map((v) => `				case "${k}=${v}": ctx.${exported(k)} = Check${exported(k)}${exported(v)}\n`).join('')).join('')}				default: panic("batch-check: " + kv)
+				}
+			}
+			cb := &CstBuilder{}
+			root, err := ${opts.goals ? 'ParseWithGoal(s, cb, g)' : 'ParseWith(s, cb)'}
+${opts.recovery ? `			if err != nil {
+				cb = &CstBuilder{}
+				if h, ok, _, _ := ${opts.goals ? 'ParseTotalGoal(s, cb, g)' : 'ParseTotal(s, cb)'}; ok { root, err = h, nil }
+			}
+` : ''}			if err != nil { b.WriteString("!" + strings.ReplaceAll(err.Error(), "\\n", " ") + "\\n"); continue }
+			ds${opts.recovery ? ', err' : ''} := Check(s, cb, root, ctx)
+${opts.recovery ? `			if err != nil { b.WriteString("!" + err.Error() + "\\n"); continue }
+` : ''}			rows := make([][6]interface{}, len(ds))
+			for i, d := range ds { rows[i] = [6]interface{}{d.ID, d.Message, d.Offset, d.End, d.RelatedOffset, d.RelatedEnd} }
+			j, _ := json.Marshal(rows)
+			b.Write(j); b.WriteByte('\\n')
+		}
+		os.Stdout.WriteString(b.String())
+		return
+	}
+`;
+
 export const goTarget = defineParserTarget({
   name: 'go',
   ext: 'go',
@@ -5099,7 +5247,7 @@ package parser
 import (
 \t"fmt"
 ${lexText.includes('bits.') ? '\t"math/bits"\n' : ''}\t"strings"
-${recovery.includes('sync.') ? '\t"sync"\n' : ''}\t"unicode/utf8"
+${recovery.includes('sync.') || opts.checks ? '\t"sync"\n' : ''}\t"unicode/utf8"
 )
 
 // Slim hot-path token (kind/text via kindStr / src[Off:End]).
@@ -5291,7 +5439,7 @@ ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq
 
 ${docEdit}
 ${builderAddon}
-${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`);
+${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}${opts.checks ? checksRegionGo(ir, shared, opts.checks, !!opts.recovery) : ''}`);
   },
   emitRunner(opts: EmitOptions = {}): string {
   // the runner's goal plumbing, for a grammar with goals (EmitOptions.goals)
@@ -5403,7 +5551,7 @@ func main() {
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
+${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}${goBatchCheck(opts)}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
 \t// message of the error. One process start for a whole corpus.
 \tif len(os.Args) > 1 && os.Args[1] == "batch" {${RG(`
 \t\t// batch <goal>: every input parsed in that goal

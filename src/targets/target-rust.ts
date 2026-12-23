@@ -21,6 +21,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
+import type { Checks } from '../shape/checks.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
@@ -4989,6 +4990,150 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
 // instructions per refused call, PR #184), more than the guard's test on each iteration.
 export const FACTS: PortableFacts = { calleeFirstGuards: true };
 
+// The checks region (EmitOptions.checks): check, the diagnostics of a grammar's static semantics on a finished tree.
+// The evaluator is shared (src/ir/check.algo.ts); this prints its tree access over the arena, its map of names and the entry.
+function checksRegionRust(ir: ParserIR, shared: SharedAlgorithms, checks: Checks, recovery: boolean): string {
+  const plan = shared.checkPlan(checks, ir), { ar } = plan, fam = shared.checkFamily(plan, recovery, !recovery);
+  const lit = ar.ruleNames.length + ar.ttNames.length;
+  const pascal = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
+  // (a method; unpack_ints, printed with them in a module that has no other table, is none)
+  const at = fam.methods.indexOf('// The int table packed in s'), methods = at < 0 ? fam.methods : fam.methods.slice(0, at), free = at < 0 ? '' : fam.methods.slice(at);
+  return `
+// ── Checks: ${checks.spec.name} ──
+${fam.table}
+static TAB_CK_T: std::sync::OnceLock<Vec<isize>> = std::sync::OnceLock::new();
+${plan.inputs.filter((i) => i.type === 'string').map((i) => `/// What a CheckContext says of ${i.name}.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check${pascal(i.name)} { ${i.values!.map((v) => `${pascal(v.text)} = ${v.id}`).join(', ')} }
+`).join('')}/// What a caller knows of the text the tree is of; the default is ${checks.spec.name}'s.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckContext { ${plan.inputs.map((i) => `pub ${rsIdent(snake(i.name))}: ${i.type === 'bool' ? 'bool' : `Check${pascal(i.name)}`}`).join(', ')} }
+impl Default for CheckContext {
+    fn default() -> Self { CheckContext { ${plan.inputs.map((i) => { const v = Math.floor(plan.root / 2 ** i.shift) % (i.mask + 1); return `${rsIdent(snake(i.name))}: ${i.type === 'bool' ? v === 1 : `Check${pascal(i.name)}::${pascal(i.values!.find((x) => x.id === v)!.text)}`}`; }).join(', ')} } }
+}
+/// One thing the grammar's rules cannot say: the check's id, its message and the span it names (UTF-8 bytes); related: the
+/// earlier place that makes this one an error.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CheckDiagnostic { pub id: &'static str, pub message: String, pub offset: usize, pub end: usize, pub related: Option<(usize, usize)> }
+const CHECK_MESSAGES: &[(&str, &str)] = &[${plan.messages.map((m) => `(${J(m.id)}, ${J(m.message)})`).join(', ')}];
+/// One check's state (its engine fields: check.algo.ts), over a builder's arena. rows: per node its row. needs: its conditions.
+struct Checker<'a> {
+    ck_src: &'a str, nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], rows: Vec<i32>, needs: Vec<i32>, ck_ba: isize, ck_kh: isize, ck_vm: isize, names: Vec<std::borrow::Cow<'a, str>>,
+    ids: std::collections::HashMap<std::borrow::Cow<'a, [u8]>, isize>, tab: &'static [isize; ${plan.table.length}],
+    ck_bh: isize, ck_pc: isize, ck_nk: isize, ck_lo: isize, ck_hi: isize, ck_fv: isize, ck_acc: isize, ck_cr: isize, ck_cc: isize, ck_mo: isize, ck_ms: isize, ck_at: isize, ck_ca: isize, ck_cv: isize, ck_e0: isize, ck_e1: isize,
+    ck_sv: Vec<isize>, ck_ks: Vec<isize>, ck_cx: Vec<isize>, ck_st: Vec<isize>, ck_dg: Vec<isize>, ck_bg: Vec<isize>, ck_bs: Vec<isize>, ck_bl: Vec<isize>, ck_mk: Vec<isize>, ck_bf: Vec<isize>,
+}
+impl<'a> Checker<'a> {
+    ${RS_INLINE}
+    fn t_ck_t(&self, i: isize) -> isize { self.tab[i as usize] }
+    fn ck_open(&mut self, h: isize) -> isize { self.nodes[h as usize].kid_count as isize }
+    fn ck_kids(&self, h: isize) -> isize { self.nodes[h as usize].kid_count as isize }
+    fn ck_first(&self, h: isize) -> isize { self.nodes[h as usize].kid_start as isize }
+    fn ck_kid_at(&self, p: isize) -> isize { self.kids[p as usize] as isize }
+    fn ck_next_esc(&self, i: isize) -> isize { self.ck_src[i as usize..].find('\\\\').map_or(self.ck_src.len() as isize, |e| i + e as isize) }
+    fn ck_kid(&self, h: isize, i: isize) -> isize { self.kids[self.nodes[h as usize].kid_start as usize + i as usize] as isize }
+    fn ck_rule(&self, h: isize) -> isize { self.nodes[h as usize].rule_id as isize }
+    fn ck_sym(&self, x: isize) -> isize {
+        if x >= 0 { return self.nodes[x as usize].rule_id as isize; }
+        let (ti, tt) = decode_leaf(x as i32);
+        if tt == ${ttIdOf(ar, '$keyword')} || tt == ${ttIdOf(ar, '$punct')} { ${lit} + self.toks[ti as usize].lid as isize } else { ${ar.ruleNames.length} + tt as isize }
+    }
+    fn ck_span(&self, x: isize) -> (isize, isize) {
+        let (off, end) = SpanRead { nodes: self.nodes,${VOIDS_RS ? ' kids: self.kids,' : ''} toks: self.toks }.of(x as i32);
+        (off as isize, end as isize)
+    }
+    fn ck_off(&self, x: isize) -> isize {
+        if x >= 0 { self.ck_span(x).0 } else { self.toks[decode_leaf(x as i32).0 as usize].off as isize }
+    }
+    fn ck_end(&self, x: isize) -> isize {
+        if x >= 0 { return self.ck_span(x).1; }
+        let (ti, tt) = decode_leaf(x as i32);
+        leaf_end(self.toks, ti, tt) as isize
+    }
+    fn ck_row(&self, h: isize) -> isize { self.rows[h as usize] as isize }
+    fn ck_row_set(&mut self, h: isize, r: isize) { self.rows[h as usize] = r as i32; }
+    fn ck_need(&self, h: isize) -> isize { self.needs[h as usize] as isize }
+    fn ck_need_set(&mut self, h: isize, n: isize) { self.needs[h as usize] = n as i32; }
+${recovery ? `    fn ck_broken(&self, h: isize) -> bool { self.nodes[h as usize].rule_id >= ${ar.ruleNames.length} }\n` : ''}    fn ck_name_at(&mut self, a: isize, b: isize) -> isize {
+        let s: &'a str = &self.ck_src[a as usize..b as usize];
+        if let Some(&i) = self.ids.get(s.as_bytes()) { return i; }
+        self.names.push(s.into());
+        self.ids.insert(s.as_bytes().into(), self.names.len() as isize);
+        self.names.len() as isize
+    }
+    fn ck_name_of(&mut self) -> isize {
+        // (half of a surrogate pair alone is no UTF-8: the key keeps which it is, the name shows U+FFFD)
+        let (mut key, mut name) = (Vec::new(), String::new());
+        for &c in &self.ck_bf {
+            match char::from_u32(c as u32) {
+                Some(ch) => { name.push(ch); key.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()); }
+                None => { name.push('\u{fffd}'); key.extend_from_slice(&[0xe0 | (c >> 12) as u8, 0x80 | (c >> 6 & 63) as u8, 0x80 | (c & 63) as u8]); }
+            }
+        }
+        if let Some(&i) = self.ids.get(key.as_slice()) { return i; }
+        self.names.push(name.into());
+        self.ids.insert(key.into(), self.names.len() as isize);
+        self.names.len() as isize
+    }
+${methods.trimEnd().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+}
+${free}
+/// Every static error of the tree \`root\` that parse_with(src, b) gave, in the order of the text (a node's own before its
+/// descendants').${recovery ? ` A tree with a repair (parse_total) is an error: what is
+/// missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without its
+/// end) has a whole tree, which is checked.` : ''}
+pub fn check(src: &str, b: &CstBuilder, root: i32, context: CheckContext) -> ${recovery ? 'Result<Vec<CheckDiagnostic>, String>' : 'Vec<CheckDiagnostic>'} {
+    let word: isize = ${[plan.at.init, ...plan.inputs.map((i) => `(context.${rsIdent(snake(i.name))} as isize) << ${i.shift}`)].join(' | ')};
+    let mut ck = Checker { ck_src: src, nodes: &b.nodes, kids: &b.kids, toks: &b.toks, rows: vec![0; b.nodes.len()], needs: vec![0; b.nodes.len()], ck_ba: 0, ck_kh: -1, ck_vm: 0, names: Vec::new(), ids: std::collections::HashMap::new(), tab: std::convert::TryFrom::try_from(TAB_CK_T.get_or_init(|| unpack_ints(TABS_CK_T)).as_slice()).expect("the table of the checks"),
+        ck_bh: -1, ck_pc: 0, ck_nk: 0, ck_lo: 0, ck_hi: 0, ck_fv: 0, ck_acc: 0, ck_cr: 0, ck_cc: 0, ck_mo: 0, ck_ms: 0, ck_at: 0, ck_ca: -1, ck_cv: 0, ck_e0: 0, ck_e1: 0,
+        ck_sv: vec![0], ck_ks: Vec::new(), ck_cx: Vec::new(), ck_st: Vec::new(), ck_dg: Vec::new(), ck_bg: vec![0; 4], ck_bs: Vec::new(), ck_bl: Vec::new(), ck_mk: Vec::new(), ck_bf: Vec::new() };
+    ${recovery ? `let bad = ck.ck_up(root as isize);
+    if bad >= 0 { return Err(format!("check: the tree has a repair at offset {} (check the tree of a text that parses)", ck.ck_off(bad))); }` : 'ck.ck_up(root as isize);'}
+    ck.ck_down(root as isize, word);
+    let out = ck.ck_dg.chunks_exact(6).map(|d| {
+        let (id, m) = CHECK_MESSAGES[d[0] as usize];
+        CheckDiagnostic { id, message: if d[5] > 0 { m.replace("{name}", &ck.names[d[5] as usize - 1]) } else { m.to_string() }, offset: d[1] as usize, end: d[2] as usize, related: if d[3] < 0 { None } else { Some((d[3] as usize, d[4] as usize)) } }
+    }).collect();
+    ${recovery ? 'Ok(out)' : 'out'}
+}
+`;
+}
+// batch-check: records in, one line per record out: as the Go runner's.
+const rsBatchCheck = (opts: EmitOptions): string => {
+  if (!opts.checks) return '';
+  const pascal = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
+  return `    if args.get(1).map(|a| a.as_str()) == Some("batch-check") {
+        let mut out = String::new();
+        for r in src.split("\\0--\\0") {
+            let (head, s) = r.split_once('\\n').unwrap();
+            let mut ctx = CheckContext::default();
+${opts.goals ? '            let mut g: Option<Goal> = None;\n' : ''}            for kv in head.split_whitespace() {
+                match kv {
+${(opts.goals ?? []).map((g) => `                    "parse=${g}" => g = Some(Goal::${pascal(g)}),\n`).join('')}${Object.entries(opts.checks.spec.inherited ?? {}).filter(([, d]) => 'copy' in d && d.copy && d.type !== 'names').map(([k, d]) => d.type === 'bool'
+    ? `                    "${k}=true" => ctx.${rsIdent(snake(k))} = true,\n                    "${k}=false" => ctx.${rsIdent(snake(k))} = false,\n`
+    : ((d as { values?: readonly string[] }).values ?? []).map((v) => `                    "${k}=${v}" => ctx.${rsIdent(snake(k))} = Check${pascal(k)}::${pascal(v)},\n`).join('')).join('')}                    _ => panic!("batch-check: {}", kv),
+                }
+            }
+            let mut cb = CstBuilder::new();
+            let parsed = ${opts.goals ? 'parse_with_goal(s, &mut cb, g)' : 'parse_with(s, &mut cb)'}.map_err(|e| e.message.to_string());
+${opts.recovery ? `            let parsed = parsed.or_else(|e| { cb = CstBuilder::new(); ${opts.goals ? 'parse_total_goal(s, &mut cb, g)' : 'parse_total(s, &mut cb)'}.0.ok_or(e) });
+            match parsed.and_then(|root| check(s, &cb, root, ctx)) {
+                Ok(ds) => {` : `            match parsed {
+                Ok(root) => {
+                    let ds = check(s, &cb, root, ctx);`}
+                    let rows: Vec<String> = ds.iter().map(|d| { let (a, b) = d.related.map_or((-1, -1), |(a, b)| (a as isize, b as isize)); format!("[{:?},\\"{}\\",{},{},{},{}]", d.id, d.message.replace('\\\\', "\\\\\\\\").replace('"', "\\\\\\""), d.offset, d.end, a, b) }).collect();
+                    out.push('['); out.push_str(&rows.join(",")); out.push(']');
+                }
+                Err(e) => { out.push('!'); out.push_str(&e.replace('\\n', " ")); }
+            }
+            out.push('\\n');
+        }
+        print!("{}", out);
+        return;
+    }
+`;
+};
+
 export const rustTarget = defineParserTarget({
   name: 'rust',
   trail: true,
@@ -5025,7 +5170,7 @@ export const rustTarget = defineParserTarget({
     RS_TOTAL = !!opts.recovery; TRAIL_VERIFY = opts.recovery === 'verify';
     try {
       const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
-      return dropUnreferencedRs(dropUncalledBackRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : '')));
+      return dropUnreferencedRs(dropUncalledBackRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : '') + (opts.checks ? checksRegionRust(ir, shared, opts.checks, !!opts.recovery) : '')));
     } finally { RS_TOTAL = false; TRAIL_VERIFY = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
@@ -6085,7 +6230,7 @@ fn main() {
         print!("{}", out);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}${rsBatchCheck(opts)}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, or "!" and the
     // message of the error. One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {${RG(`
         // batch <goal>: every input parsed in that goal

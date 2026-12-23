@@ -231,6 +231,7 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | Portable parsers: TypeScript, Go, Rust | `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects. Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
 | Incremental `Doc` | TS `createDoc`, Go `NewDoc`, Rust `Doc` | Every edited re-parse equals a fresh parse, gated. |
 | Total parsing with diagnostics | `emitParser(grammar, target, { recovery: true })`: TS `parseTotal` / `createTotalDoc`, and the Go / Rust equivalents: a tree plus diagnostics for every text, also after an edit | All six grammars ([TARGETS](docs/TARGETS.md)). |
+| Checks (JavaScript's early errors) | `emitParser(grammar, target, { checks })`: one more function, `check`, over the finished tree | JavaScript ([`javascript.checks.ts`](javascript.checks.ts)); TypeScript, Go and Rust, each checked against the reference evaluator on every test262 test. The regular expressions' check is not emitted yet ([TARGETS](docs/TARGETS.md#checks)). |
 | TextMate grammar + VS Code language configuration | `node src/cli.ts` | All six grammars; compared with the official grammars below. |
 | tree-sitter grammar + highlight queries | `node src/cli.ts` | Builds to wasm in CI; TypeScript query accuracy gated. |
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
@@ -275,8 +276,9 @@ cost model: [docs/TARGETS.md](docs/TARGETS.md).
   Parser and checks together get 24,667 of them right (99.96%): 20,192 of the 20,200 valid tests are accepted and
   4,475 of the 4,477 invalid ones rejected, by the grammar or by the early errors
   [`javascript.checks.ts`](javascript.checks.ts) checks on the parsed tree (strict mode, invalid assignment targets,
-  names declared twice or not at all, labels, the patterns and flags of regular expressions). The checks run on the interpreter's tree: the emitted
-  TypeScript, Go and Rust parsers do not run them yet, and the parser alone gets 22,391 right (90.7%).
+  names declared twice or not at all, labels, the patterns and flags of regular expressions). The parser alone gets 22,391
+  right (90.7%). The emitted TypeScript, Go and Rust parsers have the checks with the option `checks`, all but the one of
+  regular expressions, and get 24,497 right (99.3%) ([TARGETS](docs/TARGETS.md#checks)).
   The TypeScript grammar parses 20,190 of the valid tests; the 10 it rejects,
   tsc rejects too.
 - **Where Monogram departs from `tsc` on purpose**, following the ECMAScript productions:

@@ -15,6 +15,8 @@ import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkI
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitArenaFamily, emitCountFamily, emitJsonFamily, emitLiveFamily, emitShiftFamily, emitSpanFamily } from '../ir/arena-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
+import { type CheckPlan, checkPlan, emitCheckFamily, leftOutNote } from '../shape/check-family.ts';
+import type { Checks } from '../shape/checks.ts';
 import { printFns } from '../ir/algo-ir.ts';
 import { planShape, type ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
@@ -125,6 +127,10 @@ export interface SharedAlgorithms {
   // and its construct plans printed (refused for a target whose Lowering has no `shape`).
   shapePlan(shape: Shape, ir: ParserIR): ShapePlan;
   shapeFamily(plan: ShapePlan): string;
+  // The emit option `checks` (src/shape/check-family.ts): what a target prints beside the evaluator (its tree access, its
+  // name map, its entry), and the evaluator's methods over L's receiver with its one table (`unpack`: and its decoder).
+  checkPlan(checks: Checks, ir: ParserIR): CheckPlan;
+  checkFamily(plan: CheckPlan, recovery: boolean, unpack?: boolean, L?: Lowering): { methods: string; table: string };
 }
 
 export interface TargetDefinition {
@@ -199,6 +205,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     uniIdent: (ir) => (hasUniPrefix(ir) ? lowering().ident(UNI_IDENT) : null),
     scanLids: (ir) => lexScanFamily(ir).lids,
     shapePlan: planShape,
+    checkPlan,
+    checkFamily: (plan, recovery, unpack, L) => emitCheckFamily(L ?? lowering(), plan, recovery, unpack),
     shapeFamily: (plan) => {
       if (!lowering().shape) throw new Error(`defineParserTarget: target ${def.name} prints no shape values (Lowering.shape): it cannot emit a shape-building parser yet`);
       return printFns(lowering(), plan.fns);
@@ -215,7 +223,10 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     shared,
     emitParser: (grammar, opts = {}) => {
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
-      return def.emitParser(grammar, shared, opts);
+      if (opts.checks && opts.shape) throw new Error('portable: the emit options `checks` and `shape` together: the checks read the tree, which a shape-building parser does not build');
+      if (opts.checks && opts.checks.shape.source !== grammar) throw new Error('portable: the checks were defined on another grammar object than the one emitted');
+      // (what the checks do not find is said under the file's first line)
+      return def.emitParser(grammar, shared, opts).replace('\n', () => '\n' + leftOutNote(opts.checks));
     },
   };
   if (def.emitRunner) target.emitRunner = def.emitRunner;

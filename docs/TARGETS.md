@@ -526,6 +526,58 @@ pattern means what its regex means: the emitted scanners back up out of a choice
 that regex would ([`src/grammar/lex-match-plan.ts`](../src/grammar/lex-match-plan.ts)), and
 [`test/lex-family.ts`](../test/lex-family.ts) checks every scanner against its token's regex.
 
+## Checks
+
+`emitParser(grammar, target, { checks })`, with checks written with `defineChecks`
+([`javascript.checks.ts`](../javascript.checks.ts): JavaScript's early errors), emits a parser with one more function,
+`check`. It reads the finished tree and reports what the grammar's rules cannot say (`let a; let a;`, `1 = x`, an
+undeclared `#name`), with the same id, message and places as `checkTree` on the interpreter's tree:
+
+```ts
+import grammar from './javascript.ts';
+import checks from './javascript.checks.ts';
+writeFileSync('parser.ts', emitParser(grammar, tsTarget, { checks }));
+```
+
+| target | the call |
+| --- | --- |
+| `tsTarget` | `check(root, src, { goal: 'module' })`: the diagnostics, offsets in UTF-16 units |
+| `goTarget` | `Check(src, b, root, CheckContext{Goal: CheckGoalModule})`, `b` the `CstBuilder` of the parse; offsets in bytes |
+| `rustTarget` | `check(src, &b, root, CheckContext { goal: CheckGoal::Module, ..Default::default() })`; offsets in bytes |
+
+The context is what a text does not say of itself: the attributes the spec hands down from the root (JavaScript's
+`goal`, `strict`). A parse in a goal and its check are told the goal separately.
+
+- **With `recovery`, a tree with a repair is refused** (TypeScript throws, Go returns an error, Rust an `Err`): what is
+  missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without
+  its end) has a whole tree, and that is checked. Without `recovery` there is no such tree, and Go's and Rust's `check`
+  returns the diagnostics alone.
+- **Left out:** a check that reads a token as a text of another grammar (`leaf` in the spec). In `javascript.checks.ts`
+  that is `regexp-pattern`, one check: a wrong regular expression is found by the interpreter's `checkTree` only. The
+  head of the generated file names every check it leaves out.
+- `checks` together with `shape` is refused: a parser that builds a shape has no tree to read.
+
+With the option an emitted parser gets 24,497 of test262's 24,677 tests right (99.27 %: `parse` or `check` reports an
+error exactly where the suite expects one); `parse` alone gets 22,391 right (90.74 %).
+
+What it costs, on `typescript.js` (9.1 MB, 930,582 nodes; GitHub's Linux runner). Instructions are counted with
+callgrind; a time is the median of five runs without it:
+
+| | parse | `check` | `check` / parse, instructions | code added | memory while it runs |
+| --- | --- | --- | --- | --- | --- |
+| Rust | 361 M instructions, 68 ms | 531 M, 60 ms | 1.47 | 94 kB | 20.0 MB at its peak (the tree: 66.3 MB) |
+| Go | 603 M, 80 ms | 683 M, 77 ms | 1.13 | 72 kB | 51.7 MB allocated in all |
+| TypeScript | 351 ms | 449 ms | not counted | 79 kB | not measured |
+
+On `acorn.js` (0.24 MB) the ratio of the instructions is 1.14 in Rust and 0.99 in Go. A check is asked twice: on the way up
+from the leaves whether it can hold on a node at all and in which contexts, on the way down only where it can; of the
+930,582 nodes 19,748 are visited then. A text that breaks many rules costs more.
+
+A parser emitted without the option is the same to the byte as before the option existed, and a parse costs nothing more
+with it. The evaluator is one shared program ([`src/ir/check.algo.ts`](../src/ir/check.algo.ts)) over a table made from
+the spec ([`src/shape/checks-plan.ts`](../src/shape/checks-plan.ts)); its stacks are its own, so a deep tree does not
+end it. Gates: `checks-emit`, `checks-emit/test262`.
+
 ## AST shapes
 
 `emitParser(grammar, tsTarget | rustTarget, { shape })`, with a shape written with `defineShape`,

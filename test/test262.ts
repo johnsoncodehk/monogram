@@ -31,65 +31,22 @@
 //  Both print what moved against the committed record, per class (files leaving it, files
 //  entering it), short enough to quote in the landing's commit message.
 // ─────────────────────────────────────────────────────────────────────────────
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
 import ts from 'tsc-oracle';
-import { parse as parseYaml } from 'yaml';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { checkTree } from '../src/checks.ts';
 import { isInputError } from './input-error.ts';
-import { CLASSES, UNKNOWN, classify, type CauseClass, type TestInfo, type Verdict } from './test262-classes.ts';
+import { fixtures, PIN, type Run, type Test, tests } from './test262-corpus.ts';
+import { CLASSES, UNKNOWN, classify, type CauseClass, type Verdict } from './test262-classes.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RECORD = join(ROOT, 'test/test262-record.txt');
 const DOC = join(ROOT, 'docs/TEST262.md');
-const PIN = readFileSync(join(ROOT, 'test/test262.sha'), 'utf8').trim();
-const CORPUS = '/tmp/test262';
-const DIRS = ['test/language', 'test/annexB/language'];
 const WRITE = process.argv.includes('--write');
 const WRITE_CMD = 'node test/test262.ts --write';
-
-if (!DIRS.every((d) => existsSync(join(CORPUS, d)))) {
-  console.error(`✗ NOT RUN: the pinned test262 corpus is absent at ${CORPUS} (${DIRS.join(', ')}).`);
-  console.error('  Provision it as CI does (.github/workflows/ci.yml, "Clone the pinned test262 corpus").');
-  process.exit(1);
-}
-const head = readFileSync(join(CORPUS, '.git/HEAD'), 'utf8').trim();
-if (head !== PIN) {
-  console.error(`✗ NOT RUN: ${CORPUS} is at ${head}, the pin (test/test262.sha) is ${PIN}. Re-clone it.`);
-  process.exit(1);
-}
-
-// ── the corpus ──
-type Goal = 'script' | 'module';
-interface Run { goal: Goal; strict: boolean; text: string }
-interface Test extends TestInfo { expect: 'accept' | 'reject'; runs: Run[] }
-const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => {
-  const f = join(d, e.name);
-  return e.isDirectory() ? walk(f) : e.name.endsWith('.js') ? [f] : [];
-});
-const loadErrors: string[] = [];
-let fixtures = 0;
-const tests: Test[] = [];
-for (const dir of DIRS) for (const f of walk(join(CORPUS, dir)).sort()) {
-  const path = f.slice(CORPUS.length + 1);
-  if (path.endsWith('_FIXTURE.js')) { fixtures++; continue; }   // a module another test imports, not a test
-  const full = readFileSync(f, 'utf8');
-  const m = /\/\*---([\s\S]*?)---\*\//.exec(full);
-  if (!m) { loadErrors.push(`${path}: no front matter`); continue; }
-  const meta = (parseYaml(m[1]) ?? {}) as { flags?: string[]; features?: string[]; description?: string; negative?: { phase?: string; type?: string } };
-  const flags = meta.flags ?? [];
-  const neg = meta.negative;
-  if (neg && neg.phase === 'parse' && neg.type !== 'SyntaxError') { loadErrors.push(`${path}: a parse-phase negative of type ${neg.type}`); continue; }
-  const runs: Run[] = flags.includes('module') ? [{ goal: 'module', strict: true, text: full }]
-    : flags.includes('onlyStrict') ? [{ goal: 'script', strict: true, text: `"use strict";\n${full}` }]
-    : flags.includes('noStrict') || flags.includes('raw') ? [{ goal: 'script', strict: false, text: full }]
-    : [{ goal: 'script', strict: false, text: full }, { goal: 'script', strict: true, text: `"use strict";\n${full}` }];
-  tests.push({ path, flags, features: meta.features ?? [], description: String(meta.description ?? ''), src: full.slice(m.index + m[0].length), expect: neg?.phase === 'parse' ? 'reject' : 'accept', runs });
-}
-if (loadErrors.length) { for (const e of loadErrors) console.error(`✗ ${e}`); process.exit(1); }
 
 // ── the parsers ──
 type V = 'accept' | 'reject';

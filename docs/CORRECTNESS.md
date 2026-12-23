@@ -6,7 +6,8 @@ what `tsc`'s parser accepts, and static semantics (early errors, checker rules) 
 consumer's job, not the parser's. JavaScript's consumer is [`javascript.checks.ts`](../javascript.checks.ts):
 the early errors written so far, as checks over the grammar's names (`defineChecks`,
 [`src/checks.ts`](../src/checks.ts)), evaluated over a parsed tree; the test262 gate counts a
-text they raise a diagnostic on as rejected.
+text they raise a diagnostic on as rejected. A TypeScript, Go or Rust parser emitted with the option `checks` has them
+as a function of its own ([TARGETS.md](TARGETS.md#checks)), all but the regular expressions' below.
 
 What a scope declares is an attribute of the tree there, a bag of names
 ([`src/shape/names.ts`](../src/shape/names.ts)). Bags are joined, not copied, so the checks' time follows
@@ -28,8 +29,9 @@ flags name. Four limits:
   limit. The generated parsers have a fixed one, 145 levels.
 - A pattern the program puts together (`new RegExp(text)`) is a string to the checks.
 - In that grammar whitespace is text, so it declares `whitespace: 'token'`. The interpreter reads that; the TypeScript,
-  Go and Rust targets and the tree-sitter generator skip whitespace between tokens and refuse such a grammar by name. This
-  ends when the checks are emitted: they need the second parser in each target.
+  Go and Rust targets and the tree-sitter generator skip whitespace between tokens and refuse such a grammar by name. So
+  the emitted checks leave `regexp-pattern` out and say so in the head of the generated file. This ends when a target's
+  lexer reads whitespace as text: the check needs the second parser beside the first.
 
 ## The line between syntax and static semantics
 

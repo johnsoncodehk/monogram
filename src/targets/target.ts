@@ -5,6 +5,7 @@
 // src/emit.ts is the public surface: this module and every target.
 import type { Grammar } from '../grammar/types.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
+import type { Checks } from '../shape/checks.ts';
 
 // What a portable target emits beyond the default module. `recovery`: total parsing's entry
 // `parseTotal` (docs/TARGETS.md "Errors and tokens"); without it the module has no such symbol and
@@ -16,9 +17,11 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
 // memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck), and every re-lex of a slash is checked to have
 // left the tokens before it as they were (trail.algo.ts `verify`).
+// `checks`: a grammar's static semantics (src/checks.ts `defineChecks`), as an entry `check` over a parsed tree: the
+// diagnostics the reference evaluator `checkTree` gives (src/ir/check.algo.ts); the checks must be defined on `grammar`.
 // goals (a runner's only): the grammar's goal names (Grammar.goals), for the runner's `batch <goal>` mode.
 // slash (a runner's only): the grammar has slash forms, so the Go runner parses through the library's parseText.
-export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; goals?: readonly string[]; slash?: boolean }
+export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; checks?: Checks; goals?: readonly string[]; slash?: boolean }
 
 export interface Target {
   name: string;

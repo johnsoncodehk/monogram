@@ -119,6 +119,9 @@ const GATES: Gate[] = [
   { group: 'conformance', name: 'js', args: ['test/js-conformance.ts'] },
   { group: 'conformance', name: 'js-checks', args: ['test/js-checks.ts'] },
   { group: 'conformance', name: 'test262', args: ['test/test262.ts'], tier: 'ci' },
+  // the emit option `checks`: the emitted `check` ≡ the reference evaluator, on js-checks' texts and on test262 (needs go and rustc)
+  { group: 'conformance', name: 'checks-emit', args: ['test/checks-emit.ts'] },
+  { group: 'conformance', name: 'checks-emit/test262', args: ['test/checks-emit.ts', '--test262'], tier: 'ci' },
   // the interpreter's verdict against tsc / acorn on 30k inputs generated from the grammars' tables (~15 s)
   { group: 'conformance', name: 'verdict-scan', args: ['test/verdict-scan.ts'], tier: 'ci' },
   { group: 'conformance', name: 'tsx', args: ['test/tsx-conformance.ts'] },
@@ -185,7 +188,7 @@ const CI_JOBS: Record<string, string[]> = {
   // typescriptreact's edits (113 s), the longest gate, with the shards that build the same grammars
   'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/wide-2'],
   // typescript's and javascript's edits, javascript's wide corpus, recovery-3, test262
-  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-3', 'emit-parity/portable-targets/wide-1', 'conformance/test262'],
+  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-3', 'emit-parity/portable-targets/wide-1', 'conformance/test262', 'conformance/checks-emit', 'conformance/checks-emit/test262'],
   // the small grammars, whose Go / Rust builds corpus-2 and lists share
   'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
   // gates that build their own Go / Rust programs

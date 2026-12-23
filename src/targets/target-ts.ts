@@ -16,6 +16,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
+import type { Checks } from '../shape/checks.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
@@ -2553,6 +2554,96 @@ export function trivia(src: string, a: number, b: number): number[] { return lex
 `;
 }
 
+// The checks region (EmitOptions.checks): `check`, the diagnostics of a grammar's static semantics on a finished tree.
+// The evaluator is shared (src/ir/check.algo.ts); this prints its tree access over Leaf / Node objects (a table of the
+// nodes and leaves met on the way up: the children of one node side by side; a leaf is -1 - its place), its map of names
+// and the entry.
+function checksRegionTs(ir: ParserIR, shared: SharedAlgorithms, checks: Checks, recovery: boolean): string {
+  const plan = shared.checkPlan(checks, ir), { ids, ar } = plan, fam = shared.checkFamily(plan, recovery, !recovery);
+  const map = (xs: readonly string[], from: number, skip = 0): string => `new Map<string, number>(${J(xs.slice(skip))}.map((s, i) => [s, i + ${from + skip}]))`;
+  const opt = (i: (typeof plan.inputs)[number]): string => (i.type === 'bool' ? 'boolean' : i.values!.map((v) => J(v.text)).join(' | '));
+  return `
+// ── Checks: ${checks.spec.name} ──
+${fam.table}
+const _CK_RULES = ${map(ar.ruleNames, 0)};
+const _CK_KINDS = ${map(ar.ttNames, ar.ruleNames.length)};
+const _CK_LITS = ${map(ids.lids, ar.ruleNames.length + ar.ttNames.length, 1)};
+const _CK_MSG: readonly (readonly [id: string, message: string])[] = ${J(plan.messages.map((m) => [m.id, m.message]))};
+let ckSrc = '', ckBh = -1, ckBa = 0, ckKh = -1, ckVm = 0, ckPc = 0, ckNk = 0, ckLo = 0, ckHi = 0, ckFv = 0, ckAcc = 0, ckCr = 0, ckCc = 0, ckMo = 0, ckMs = 0, ckAt = 0, ckCa = -1, ckCv = 0, ckE0 = 0, ckE1 = 0;
+let ckSv: number[] = [], ckKs: number[] = [], ckCx: number[] = [], ckSt: number[] = [], ckDg: number[] = [], ckBg: number[] = [], ckBs: number[] = [], ckBl: number[] = [], ckMk: number[] = [], ckBf: number[] = [];
+// The tree's nodes and leaves, per node its first child's place and its row; the names, numbered from 1.
+let _ckN: Cst[] = [], _ckF: number[] = [], _ckR: number[] = [], _ckW: number[] = [], _ckNames: string[] = [], _ckIds = new Map<string, number>();
+function ckOpen(h: number): number {
+  const kids = (_ckN[h] as Node).children;
+  _ckF[h] = _ckN.length;
+  for (const k of kids) { _ckN.push(k); _ckF.push(0); _ckR.push(0); _ckW.push(0); }
+  return kids.length;
+}
+function ckKids(h: number): number { return (_ckN[h] as Node).children.length; }
+function ckKid(h: number, i: number): number { const x = _ckF[h]! + i; return (_ckN[x] as Node).rule === undefined ? -1 - x : x; }
+function ckFirst(h: number): number { return _ckF[h]!; }
+function ckKidAt(x: number): number { return (_ckN[x] as Node).rule === undefined ? -1 - x : x; }
+function ckRule(h: number): number { return _CK_RULES.get((_ckN[h] as Node).rule) ?? -1; }
+function ckSym(x: number): number {
+  if (x >= 0) return ckRule(x);
+  const l = _ckN[-1 - x] as Leaf;
+  return (l.tokenType === '$keyword' || l.tokenType === '$punct' ? _CK_LITS.get(ckSrc.slice(l.offset, l.end)) : _CK_KINDS.get(l.tokenType)) ?? -1;
+}
+function ckOff(x: number): number { return _ckN[x < 0 ? -1 - x : x]!.offset; }
+function ckEnd(x: number): number { return _ckN[x < 0 ? -1 - x : x]!.end; }
+function ckRow(h: number): number { return _ckR[h]!; }
+function ckRowSet(h: number, r: number): void { _ckR[h] = r; }
+function ckNeed(h: number): number { return _ckW[h]!; }
+function ckNeedSet(h: number, n: number): void { _ckW[h] = n; }
+${recovery ? `function ckBroken(h: number): boolean { const r = (_ckN[h] as Node).rule; return r === '$error' || r === '$missing'; }
+` : ''}function _ckName(s: string): number {
+  let i = _ckIds.get(s);
+  if (i === undefined) _ckIds.set(s, i = _ckNames.push(s));
+  return i;
+}
+function ckNameAt(a: number, b: number): number { return _ckName(ckSrc.slice(a, b)); }
+function ckNextEsc(i: number): number { const e = ckSrc.indexOf('\\\\', i); return e < 0 ? ckSrc.length : e; }
+function ckNameOf(): number { let s = ''; for (const c of ckBf) s += String.fromCodePoint(c); return _ckName(s); }
+${fam.methods}
+/** What a caller knows of the text the tree is of; what is left out has the default of ${checks.spec.name}. */
+export interface CheckContext { ${plan.inputs.map((i) => `${i.name}?: ${opt(i)}`).join('; ')} }
+/** One thing the grammar's rules cannot say: the check's id, its message and the span it names. \`related\`: the earlier place that
+ * makes this one an error (the first declaration of a name declared twice). */
+export interface CheckDiagnostic { id: string; message: string; offset: number; end: number; related?: { offset: number; end: number } }
+/** Every static error of the tree \`root\` that parse(src) gave, in the order of the text (a node's own before its descendants').
+ * ${recovery ? 'A tree with a repair (parseTotal) is refused, it throws: what is missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without its end) has a whole tree, which is checked.' : 'The tree must be the parse\'s own: a changed one is not checked for what the grammar allows.'} */
+export function check(root: Node, src: string, context: CheckContext = {}): CheckDiagnostic[] {
+  if (_tab_ckT.length === 0) _tab_ckT = unpackInts(_TABS_ckT);
+  let word = ${plan.root};
+${plan.inputs.map((i) => i.type === 'bool'
+    ? `  if (context.${i.name} !== undefined) word = word & ~${i.mask * 2 ** i.shift} | (context.${i.name} ? ${2 ** i.shift} : 0);`
+    : `  if (context.${i.name} !== undefined) {
+    const v = ${i.values!.map((v) => `context.${i.name} === ${J(v.text)} ? ${v.id} : `).join('')}-1;
+    if (v < 0) throw new Error('check: ${i.name} is one of ${i.values!.map((v) => v.text).join(', ')}, not ' + JSON.stringify(context.${i.name}));
+    word = word & ~${i.mask * 2 ** i.shift} | v << ${i.shift};
+  }`).join('\n')}
+  ckSrc = src; ckMo = 0; ckMs = 0; ckCa = -1; ckE0 = ckE1 = 0;
+  ckBg = [0, 0, 0, 0]; ckSv = [0]; ckDg = []; _ckN = [root]; _ckF = [0]; _ckR = [0]; _ckW = [0]; ckKh = -1;
+  try {
+    ${recovery ? `const bad = ckUp(0);
+    if (bad >= 0) throw new Error('check: the tree has a repair at offset ' + ckOff(bad) + ' (check the tree of a text that parses)');` : 'ckUp(0);'}
+    ckDown(0, word);
+    const out: CheckDiagnostic[] = [];
+    for (let i = 0; i < ckDg.length; i += 6) {
+      const [id, message] = _CK_MSG[ckDg[i]!]!, n = ckDg[i + 5]!;
+      const d: CheckDiagnostic = { id, message: n > 0 ? message.replaceAll('{name}', () => _ckNames[n - 1]!) : message, offset: ckDg[i + 1]!, end: ckDg[i + 2]! };
+      if (ckDg[i + 3]! >= 0) d.related = { offset: ckDg[i + 3]!, end: ckDg[i + 4]! };
+      out.push(d);
+    }
+    return out;
+  } finally {
+    // (nothing of the tree or its text is kept)
+    ckSrc = ''; _ckN = []; _ckF = []; _ckR = []; _ckW = []; _ckNames = []; _ckIds = new Map(); ckSv = []; ckKs = []; ckCx = []; ckSt = []; ckDg = []; ckBg = []; ckBs = []; ckBl = []; ckMk = []; ckBf = [];
+  }
+}
+`;
+}
+
 export const tsTarget = defineParserTarget({
   name: 'typescript',
   ext: 'ts',
@@ -2569,7 +2660,7 @@ export const tsTarget = defineParserTarget({
     }
     const rec = !!opts.recovery;
     TRAIL_VERIFY = opts.recovery === 'verify';
-    try { return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '')); } finally { TRAIL_VERIFY = false; }
+    try { return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '') + (opts.checks ? checksRegionTs(ir, shared, opts.checks, rec) : '')); } finally { TRAIL_VERIFY = false; }
   },
 });
 

@@ -14,16 +14,20 @@ export type int = number;
 export type bool = boolean;
 export type idx = number;
 export type lid = number;
+export type str = string;
 // A token (algo-ir.ts TokInt: its int fields) and the token list.
 export type tok = { readonly off: int; readonly end: int; readonly kid: int; readonly lid: lid; readonly fl: int };
 export type toks = readonly tok[];
+// A list of ints a method keeps in the engine (an engine field only), and a constant int table (`declare const T: table`).
+export type ints = int[];
+export type table = readonly int[];
 
 // An engine field (algo-ir.ts EngineField): `declare let name: ty;` at the top level of a source;
 // a method reads it by its name and assigns it (`name = e`).
 
 // ── Generation-time constructs (resolved when the generated module is instantiated) ──
 // A source declares its generation-time inputs as `declare const $: { … }` (a `bool` member is a
-// flag `if ($.flag)` tests; a `readonly int[]` member a list).
+// flag `if ($.flag)` tests; an `int` member a constant; a `readonly int[]` member a list).
 
 // `let x: T = $when($.flag, init)`: a local that exists only where `$.flag` holds; every use of it
 // is inside an `if ($.flag)`.
