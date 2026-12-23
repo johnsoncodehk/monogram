@@ -1676,7 +1676,9 @@ export function elementInnerName(e: ElementPlan, ids: LexIdPlan, count: string, 
   if (!e.tagInner.length) return null;
   const { notAfter, values } = e.tagInner[0]!;
   if (e.tagInner.some((t) => t.notAfter.join() !== notAfter.join() || t.values.join() !== values.join())) throw new Error('portable: inner tag tokens with different tests');
-  return [`${count} >= 2`, `${tok(2, 'end')} == ${tok(1, 'off')}`, ...notAfter.map((l) => `${tok(2, 'lid')} != ${lidOf(ids, l)}`), ...values.map((v) => `${tok(2, 'kid')} != ${kidOf(ids, v)}`)].join(' && ');
+  // (the unit is the last token's last one; where a longer literal ends with it, `--`, the token is asked to be the unit alone)
+  const longer = e.tagInner.some((t) => ids.lids.some((l) => l.length > 1 && l.charCodeAt(l.length - 1) === t.after));
+  return [`${count} >= 2`, `${tok(2, 'end')} == ${tok(1, 'off')}`, ...(longer ? [`${tok(1, 'end')} == ${tok(1, 'off')} + 1`] : []), ...notAfter.map((l) => `${tok(2, 'lid')} != ${lidOf(ids, l)}`), ...values.map((v) => `${tok(2, 'kid')} != ${kidOf(ids, v)}`)].join(' && ');
 }
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its

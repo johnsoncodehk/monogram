@@ -690,7 +690,9 @@ const JSX_NAMES = {
     'x = <a><b></c></a>;', 'x = <a><b></b></>;', 'x = <a>{<b></c>}</a>;', 'x = <ab></a>;',
     // `:` and `.` are not mixed, and a name has one `:` (the JSX specification and tsc)
     'x = <a:b.c/>;', 'x = <a.b:c/>;', 'x = <a:b:c/>;', 'x = <a:b.c></a:b.c>;', 'x = <a.b></a:b>;', 'x = <a:b></a.b>;', 'x = <t a.b/>;', 'x = <t a:b:c/>;', 'x = <t a:b.c/>;',
-    'x = <a b-1.5/>;', 'x = <a b- 1/>;', 'x = <a -1/>;', 'x = <a b-1e+5/>;', 'x = <a b:1c/>;', 'x = <a.1b/>;', 'x = <a-1></a-2>;', 'x = <a b="c"-1/>;'],
+    'x = <a b-1.5/>;', 'x = <a b- 1/>;', 'x = <a -1/>;', 'x = <a b-1e+5/>;', 'x = <a b:1c/>;', 'x = <a.1b/>;', 'x = <a-1></a-2>;', 'x = <a b="c"-1/>;',
+    // `--` is one token, no hyphen of a name: what follows is lexed as after any other token (the error is at the `1`)
+    'x = <a b--1p/>;'],
 };
 export const CASES: Case[] = [
   {
