@@ -2288,6 +2288,12 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   // A tag's end that a total lex made (elementTotalFns): `expected '>'` where it stands. (An element's: the parser's, which names it.)
   const E = elementBalances(ir, true) ? ir.elements! : null;
   if (E) checks.push(if_(and(eq('ld_a', 'ld_b'), or(eq('ld_kid', I(0)), eq('ld_kid', I(kidOf(ids, E.selfClose))))), [diag(dk.missLit, I(lidOf(ids, E.tagClose)))]));
+  // An attribute's string it ended before the closing quote (lexElString): the kind's own scanner reads another end there.
+  const cut = E ? E.tagTokens.filter((n) => openForm(ir.tokens.find((t) => t.name === n) as LexTok) !== null && !openTokens(ir).some((t) => t.name === n)) : [];
+  cut.forEach((n, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, n))), [
+    ...inlineFn(fnOf(scannerName(n)), ['s', 'ld_a'], `ld_c${j}`, UNSET),
+    if_(ne(`ld_c${j}`, 'ld_b'), [diag(dk.unterm, 'ld_kid')]),
+  ])));
   const made = (i: Ex): Stmt[] => (E ? [if_(and(eq(tok(i, 'kid'), I(kidOf(ids, E.closeTag))), eq(tok(i, 'off'), tok(i, 'end'))), [ret(T)])] : []);
   // The gap after the last token: whitespace and skip tokens, and an unterminated one where it ends.
   const skipKinds = triviaKinds(ir);
