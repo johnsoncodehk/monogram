@@ -33,7 +33,7 @@ import { type bool, type idx, type int, type lid, type toks, $when } from './alg
    the tokens before its slash as they were (relexAt).
    `memo`: the failure memo (candmemo.algo.ts) numbers the log's states: told where entries go.
    (HELD EXTENTS, below, are printed for the parser that recovers.) */
-declare const $: { empty: bool; verify: bool; memo: bool; steps: bool };
+declare const $: { empty: bool; verify: bool; memo: bool; steps: bool; total: bool };
 
 declare let pos: idx;
 declare let toks: toks;
@@ -185,12 +185,31 @@ export function rxAt(o: int, d: bool): bool {
   return soAt(soK - 1) - (o << 1) === 1;
 }
 
+/* A total parse runs, and no regex token can be read at offset o: asked for one there, the lexer reads what it reads
+   for a division. */
+// @method @reads
+export declare function rxNone(o: int): bool;
+
 /* Demand form rx (1: the regex token, 0: division) of the slash at pos: false where it lexes the same
-   (the demand is dropped). */
+   (the demand is dropped).
+   `total`: where no regex can be read the text is not lexed again. The attempts of a repair ask for one at every `/` of
+   the tags behind the error (`<` typed before a statement of a file of icons: 1,420 times), and each took a whole lex.
+   The demand is logged all the same, so a document drops the rows of a parse that made one, as after any other: whether a
+   regex can be read rests on text behind the slash. (A precaution: a row is a piece that parsed without an error, and no
+   text is known where such a piece rests on this answer.) `verify` lexes, and stops where a token changed. */
 // @rare @method
 export function demand(rx: int): bool {
   let o: int = toks[pos].off;
   lgPush((o << 1) + rx);
+  if ($.total) {
+    if (rx === 1 && rxNone(o)) {
+      if ($.verify) {
+        if (relexAt(o)) lgMoved(o);
+      }
+      lgCut(lgLen() - 1);
+      return false;
+    }
+  }
   if (relexAt(o)) return true;
   lgCut(lgLen() - 1);
   return false;

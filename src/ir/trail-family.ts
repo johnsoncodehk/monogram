@@ -10,7 +10,7 @@ import * as TR from './trail.algo.gen.ts';
 const trailFns = (empty: boolean, verify: boolean, total: boolean, memo: boolean, recode: boolean, steps: boolean): Fn[] => [
   ...(total ? [TR.lgGen(), TR.kpGen(), TR.kpOld(), TR.kpToks(), TR.kpTok(), TR.enOff(), TR.enAt(), ...(steps ? [TR.kpStep()] : []), TR.lookMap({ steps }), TR.kpTrim()] : []),
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(), ...(memo ? [TR.cfmCut()] : []),
-  TR.soLen(), TR.soAt(), TR.soSet(), TR.soPush(), TR.soMake(), TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
+  TR.soLen(), TR.soAt(), TR.soSet(), TR.soPush(), TR.soMake(), TR.rxAt(), ...(total ? [TR.rxNone()] : []), TR.demand({ total, verify }), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
   ...(total ? [TR.kpCount(), TR.kpSum(), TR.kpOff(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
   TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop({ memo }), TR.settle(), TR.undo({ memo }), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
 ];

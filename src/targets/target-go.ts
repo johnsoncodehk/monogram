@@ -1842,6 +1842,12 @@ func (p *cursor) winLex(o int) (t []Tok, q, r int) {
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
 type keptToks struct { o int; l []int; g int; t []Tok }
 func (p *cursor) kpEnd() { p.kp, p.kl, p.kg = nil, nil, 0 }
+func (p *cursor) rxNone(pos int) bool {
+	if !p.tot { return false }
+	src := p.tx
+${goBlock(goTarget.shared.scanInline(ir, ir.slash!.regex, { s: 'src', p: 'pos', out: 'e' })).join('\n')}
+	return e < 0
+}
 func (p *cursor) kpCount() int { return len(p.kp) }
 func (p *cursor) kpOff(e int) int { return p.kp[e].o }
 func (p *cursor) kpSum() int { n := 0; for _, x := range p.kp { n += len(x.t) }; return n }

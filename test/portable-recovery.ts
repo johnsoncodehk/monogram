@@ -456,7 +456,9 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
 // make that. In the last three texts, which are valid, the strict parse
 // re-lexes once, twice side by side, and inside a stretch already re-lexed; each is also a document that a character is typed into and deleted from.
 const SLASH_LEFT = ['/>/;export default<a.b/a={({}/[]()</', '<a b={({}/f/>()}`', 't=({[k({}/[]()</);', 'function{<a a={({}/ /(/}>{/*c}', 'y = (({} / 1) / 2);',
-  'y = (({} / 1) / 2) + (({} / 3) / 4);', 'f((({} / (({} / 1) / 2)) / 3) / 4, ({} / 5)) / 6;'];
+  'y = (({} / 1) / 2) + (({} / 3) / 4);', 'f((({} / (({} / 1) / 2)) / 3) / 4, ({} / 5)) / 6;',
+  // (a `<` before a statement with tags: a regex is demanded at each `/` behind it and none can be read, until a second `/` stands on the line)
+  '<a = c(<g><p d="a" /></g>, p);\nb = 1;'];
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
@@ -464,7 +466,7 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
   const bad: string[] = [];
   const texts = slashLexOf(grammar) === null ? srcs : [...srcs, ...SLASH_LEFT];
   for (const src of texts) {
-    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }
   // (what a run keeps of its re-lexes ends with it: after an edit the next run must not find it)
   for (const src of slashLexOf(grammar) === null ? [] : SLASH_LEFT) for (let p = 0; p <= src.length; p++) {
@@ -475,7 +477,7 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
         const now = text === '' ? src : src.slice(0, p) + text + src.slice(p), t = lib.parseTotal(now, lib.cstBuilder);
         if (JSON.stringify([doc.root(), doc.errors()]) !== JSON.stringify([t.root, t.errors])) bad.push(JSON.stringify(now) + ' (as a document)');
       }
-    } catch (e) { if (/rule memo|token list/.test(String(e))) bad.push(`${JSON.stringify(src)} edited at ${p}`); }
+    } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(`${JSON.stringify(src)} edited at ${p}`); }
   }
   for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again, or a kept token list from the text's — ${b}`);
   console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${texts.length} inputs`);

@@ -2910,6 +2910,7 @@ ${recovery ? `  const w = _kr ?? []; _kw = null; _kr = null; _ks.push({ g: _kg, 
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept), and the log the live list was lexed in.
 let _kp: { o: number; l: number[]; g: number; t: Tok[] }[] = [], _kl: number[] = [], _kg = 0;
 function kpEnd(): void { _kp = []; _kl = []; _kg = 0; _ks = []; _ksn = 0; }
+function rxNone(o: number): boolean { return _tot && ${tsTarget.shared.scanner(ir.slash!.regex)}(_src, o) < 0; }
 function kpCount(): number { return _kp.length; }
 function kpOff(e: number): number { return _kp[e]!.o; }
 function kpSum(): number { let n = 0; for (const x of _kp) n += x.t.length; return n; }

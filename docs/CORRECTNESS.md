@@ -122,6 +122,14 @@ ordinary files (888 of `node_modules`, 330 of this repository), in 3 of 5,696 fi
 the parser asked for at the last such `/` before it; a chain then takes two lexes, a text in which the two forms alternate gains
 nothing. **Trigger:** a real file with more than 100 such slashes, or a report.
 
+A total parse asks for the other form too: where a `<` typed before a statement with tags makes all that follows a tag, a repair asks
+for a regular expression at each `/`. Where none can be read, which is nearly everywhere, the text is not lexed again
+(`src/ir/trail.algo.ts`, `demand`). What stays is a statement with two such `/` **on one line**: there the text from the first to the
+second reads as a regular expression. Tokens lexed for the one key `<`, as a multiple of the text's, for `n` statements
+`export const I = createIcon(<g strokeWidth="1.5"><path d="a" /></g>, p);`: 27, 54 and 108 for `n` = 25, 50 and 100 (counted in the
+TypeScript parser that recovers); with each tag on a line of its own 1.0 for all three. **Exit:** the lexer's state is kept at the slashes, so
+that a demand lexes from there. **Trigger:** a real file, not a minified one, whose key lexes more than 10 times its tokens.
+
 ## Known cost: a total parse of nested broken text changes its token list very often
 
 Where the attempts of a total parse nest, each asks for its slashes again, and each request puts another token list in place: mostly one

@@ -2613,6 +2613,7 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         self.tr.kg = self.en_gen();` : 'if self.tr.gs.is_none() { self.tr.gs = Some(u); }'}
     }
 ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
+    fn rx_none(&self, o: isize) -> bool { self.tr.tot && ${rustTarget.shared.scanner(ir.slash!.regex)}(self.src, o) < 0 }
     fn kp_count(&self) -> isize { self.tr.kp.len() as isize }
     fn kp_off(&self, e: isize) -> isize { self.tr.kp[e as usize].0 }
     fn kp_sum(&self) -> isize { self.tr.kp.iter().map(|x| x.2.len() as isize).sum() }
