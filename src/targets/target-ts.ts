@@ -1910,7 +1910,7 @@ export const cstBuilder: Builder<Cst> = {
 // lex: relex-family.ts), so the text is rejected. The Doc then keeps the last text that lexed, with its tokens
 // and tree, for the next edit (relexHolds), or with slash forms no token stream (the next edit relexes it all).
 function docRuntime(ir: ParserIR, recovery: boolean): string {
-  const sites = SITES, H = tsTarget.shared.relexHolds(ir), takes = tsTarget.shared.relexTakes(ir);
+  const sites = SITES, H = tsTarget.shared.relexHolds(ir), takes = tsTarget.shared.relexTakes(ir), stop = H && ir.slash !== undefined;
   const drop = `root = null;${sites ? ' st.tb = null; st.th = [];' : ''}`;
   return `// The one handle slot i holds, when it holds exactly one (a root; a reused top-level entry).
 function _soleOk(i: number): boolean { const k = _sp[i * _SW + 5]; return k === 1 || k === 2 && (_hs[i] as any[]).length === 1; }
@@ -2083,7 +2083,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate' })};
+      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr${stop ? ', lexed, kept' : ''}] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate' })};
       text = nextErr === null ? nextText : applyEdits(${H ? 'text' : 'oldText'}, edits);
       prevToks = nextToks;
       tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${takes ? `
@@ -2096,19 +2096,19 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         // (stopped after an edit: what the table's text shares is unknown)
         if (relexed > 0) { ${drop} }` : `prevToks = []; tk = [];${takes ? ' look = [];' : ''} ${drop}`}
         ${ir.slash ? `// (the parse of the tokens before the error may demand a slash form)
-        list = scanMetaToks(text)[1]; _lxBad = true; _lxK = nextErr;` : 'live = false;'}
+        ${stop ? 'list = tk.slice(0, kept).concat(lexed);' : 'list = scanMetaToks(text)[1];'} _lxBad = true; _lxK = nextErr;` : 'live = false;'}
       }${sites ? ` else {
         st.p = Math.min(st.p, prefix); st.s = Math.min(st.s, suffix, st.n - st.p, tk.length - st.p);
       }${FLAT_SITES ? `
       if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);` : ENTRY_SITES ? `
       if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);` : ''}` : ''}
       // The parse that adopts is the parse: what it rejects is rejected (no second parse).
-      const reused = ${ir.slash ? '' : 'bad ? 0 : '}reparse(list${sites ? (ir.slash ? `, bad ? 0 : st.p, bad ? 0 : st.s` : ', st.p, st.s') : ', 0, 0'});
+      const reused = ${ir.slash ? '' : 'bad ? 0 : '}reparse(list${sites ? (ir.slash ? `, bad ? ${stop ? 'Math.min(st.p, kept)' : '0'} : st.p, bad ? 0 : st.s` : ', st.p, st.s') : ', 0, 0'});
       align = { ...core, reused: bad ? 0 : reused };
       if (validate) {
         _busy = false;
         // (streamEq also holds the alignment's check: the relex's own against the computed one)
-        try { align.streamEq = bad || (alignOk && checkStreamEq(text, prevToks, tk)); } catch { align.streamEq = false; }
+        try { align.streamEq = ${stop ? 'alignOk && checkStreamEq(text, prevToks, list, nextErr)' : 'bad || (alignOk && checkStreamEq(text, prevToks, tk))'}; } catch { align.streamEq = false; }
         // treeEq: the tree against a fresh parse's, with cstBuilder only; any other builder's
         // handles are opaque, so it reports null (rust SUPPORTS_TREE_EQ=false).
         align.treeEq = isCst ? checkTreeEq(text, (live ? root : null) as unknown as Node | null${ir.goals ? ', goal' : ''}) : null;

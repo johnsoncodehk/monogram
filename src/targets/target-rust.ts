@@ -3454,7 +3454,7 @@ ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv
         ${sitesRs() ? '(reused, live_ok)' : '(0, true)'}
     }
 `;
-  const holds = shared.relexHolds(ir), takes = shared.relexTakes(ir);
+  const holds = shared.relexHolds(ir), takes = shared.relexTakes(ir), stop = holds && ir.slash !== undefined;
   const reArgs = (list: string, prefix: string, suffix: string, err: string, first = false): string => `${list}${sitesRs() ? `, ${prefix}, ${suffix}` : ''}${ir.slash ? `, ${err}` : ''}, ${first}`;
   const drop = `self.root = None;${sitesRs() ? ' self.st.ok = false; self.st.th.clear();' : ''}`;
   const docExtraField = `${sitesRs() ? '\n    st: Sites<B::H>,' : ''}${rowToksRs() ? '\n    // (validation) the tokens of the text the table is of\n    held_tk: Option<Vec<Tok>>,' : ''}`;
@@ -3573,8 +3573,8 @@ ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists a
         } else { now = None; edits };
 ` : ''}        let stepped = ${shared.relexEdits(ir, { ...RS_RELEX_ARGS, ...(holds ? { edits: 'relex' } : {}), ...(ir.slash ? { tk: 'match self.tr.gs.take() { Some(t) => t, None => doc_take_tk(&mut self.b, &mut self.tk) }' } : {}) })};
         let (ntoks, relexed, prefix, suffix, align_ok) = match stepped {
-            ${takes ? '(text, toks, tk, look, n, p, s, ok, None' : '(text, toks, tk, n, p, s, ok, None'}) => { self.toks = toks;${takes ? ' self.look = look;' : ''} self.lex_err = None; self.text = text; (tk, n as usize, p, s, ok) }
-            ${holds ? `(base, toks, tk, look, steps, at, to, _, Some(e)) => {
+            ${takes ? '(text, toks, tk, look, n, p, s, ok, None' : '(text, toks, tk, n, p, s, ok, None'}${stop ? ', ..' : ''}) => { self.toks = toks;${takes ? ' self.look = look;' : ''} self.lex_err = None; self.text = text; (tk, n as usize, p, s, ok) }
+            ${holds ? `(base, toks, ${stop ? 'mut tk' : 'tk'}, look, steps, at, to, ${stop ? 'ok' : '_'}, Some(e)${stop ? ', lexed, kept' : ''}) => {
                 self.text = match now { Some(t) => t, None => apply_edits(&self.text, edits) };
                 self.toks = toks; self.look = look;
                 self.stuck = true; self.base = base; self.at = at; self.to = to;
@@ -3582,10 +3582,18 @@ ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists a
                 if steps > 0 { ${drop} }
                 self.live = false;
                 let v = if self.validate { Some(true) } else { None };
-                self.lex_err = Some(lex_error(&self.text, e));
+${stop ? `                // The tokens before the error, in the list's room (what followed is put back)
+                let rest = tk.split_off(kept);
+                tk.extend(lexed);
+                let v = if self.validate { Some(ok && check_stream_eq(&self.text, &self.toks, &tk, Some(e))) } else { v };
+                self.reparse(${reArgs('tk', 'kept.min(self.st.p)', '0', 'Some(e)')});
+                let tv = if self.validate && B::SUPPORTS_TREE_EQ { Some(self.b.check_tree_eq(&self.text, self.root_handle()${G(', self.gw')})) } else { None };
+                let list = match &mut self.tr.gs { Some(t) => t, None => self.b.toks_mut().unwrap_or(&mut self.tk) };
+                list.truncate(kept); list.extend(rest);
+` : `                self.lex_err = Some(lex_error(&self.text, e));
                 doc_keep_tk(&mut self.b, &mut self.tk, tk);
                 let tv = if B::SUPPORTS_TREE_EQ { v } else { None };
-` : `(${takes ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
+`}` : `(${takes ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
                 self.text = apply_edits(&self.text, edits);
                 self.toks = Vec::new();${takes ? `
                 self.look = Vec::new();` : ''}
@@ -3608,7 +3616,7 @@ ${sitesRs() ? `        self.st.p = self.st.p.min(prefix);
         let (reused, live_ok) = self.reparse(${reArgs('ntoks', 'self.st.p', 'self.st.s', 'None')});
 ` : `        let (reused, live_ok) = self.reparse(${reArgs('ntoks', '0', '0', 'None')});
 `}        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
-        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, ${docTkRs})) } else { None };
+        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, ${docTkRs}${stop ? ', None' : ''})) } else { None };
         // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ { Some(live_ok && self.b.check_tree_eq(&self.text, self.root_handle()${G(', self.gw')})) } else { None };
         self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });

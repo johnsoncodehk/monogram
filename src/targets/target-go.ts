@@ -2366,10 +2366,10 @@ const reparseGo = (ir: ParserIR, sites: boolean): string => `toks []Tok${sites ?
 const reparseCall = (ir: ParserIR, sites: boolean, toks: string, prefix: string, suffix: string, bad: string, lerr: string): string =>
   `d.reparse(${toks}${sites ? `, ${prefix}, ${suffix}` : ''}${ir.slash ? `, ${bad}, ${lerr}` : ''})`;
 const goEditBody = (ir: ParserIR, shared: SharedAlgorithms, sites: boolean, cst: boolean): string => {
-  const takes = shared.relexTakes(ir), holds = shared.relexHolds(ir), slash = ir.slash !== undefined;
+  const takes = shared.relexTakes(ir), holds = shared.relexHolds(ir), slash = ir.slash !== undefined, stop = holds && slash;
   const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate' });
   const drop = `d.root = -1${sites ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}`;
-  return `${holds ? GO_HOLD : ''}	text, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
+  return `${holds ? GO_HOLD : ''}	text, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr${stop ? ', lexed, kept' : ''} := ${relexCall}
 	if lerr != nil { ${holds ? 'd.stuck, d.base, d.at, d.to, text = true, text, prefix, suffix, applyEdits(d.text, edits)' : 'text = applyEdits(oldText, edits)'} }${holds ? ' else if d.stuck { d.stuck, d.base = false, "" }' : ''}
 	d.text = text
 	if lerr != nil {
@@ -2379,11 +2379,15 @@ ${holds ? `		d.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look'
 		if relexed > 0 { ${drop} }` : `		d.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
 		${drop}`}
 		d.live = false
-${slash ? `		_, stopped, whole${slResGo(ir)} := scanMetaToks(text)
+${stop ? `		// The tokens before the error, in the list's room (what they cover is put back)
+		cover := append([]Tok(nil), tk[kept:min(len(tk), kept+len(lexed))]...)
+		stopped := append(tk[:kept], lexed...)
+		${reparseCall(ir, sites, 'stopped', 'min(d.st.p, kept)', '0', 'true', 'lerr')}
+` : slash ? `		_, stopped, whole${slResGo(ir)} := scanMetaToks(text)
 		${reparseCall(ir, sites, 'stopped', '0', '0', 'true', 'whole')}
 ` : ''}		a := &Align{OldN: oldN}
-		if d.validate { t := true; a.StreamEq = &t${cst ? `; q := ${slash ? 'd.e.checkTreeEq(text, d.Root())' : 'true'}; a.TreeEq = &q` : ''} }
-		d.align = a
+		if d.validate { t := ${stop ? 'alignOk && checkStreamEq(text, toks, stopped, lerr)' : 'true'}; a.StreamEq = &t${cst ? `; q := ${slash ? 'd.e.checkTreeEq(text, d.Root())' : 'true'}; a.TreeEq = &q` : ''} }
+${stop ? '		copy(tk[kept:], cover)\n' : ''}		d.align = a
 		return d.Root()
 	}
 	d.lexErr = nil
@@ -2398,7 +2402,7 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
   const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
-  const editBody = goEditBody(ir, shared, SITES, true);
+  const editBody = goEditBody(ir, shared, SITES, true), stopArg = shared.relexHolds(ir) && ir.slash ? ', nil' : '';
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
   // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
   // against what the tree holds of it NOW (one walk counts both): the node list against the live
@@ -3091,7 +3095,7 @@ ${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
 		// (StreamEq also holds the alignment's check: the relex's own against the computed one)
-		v := alignOk && checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
+		v := alignOk && checkStreamEq(d.text, d.toks, d.tk${stopArg}); a.StreamEq = &v
 		// (TreeEq also holds the check of the reclaim rule's kept counts against the walk's)
 		t := liveOk && d.e.checkTreeEq(d.text, d.Root()); a.TreeEq = &t
 	}
@@ -3489,7 +3493,7 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 }
 `;
 
-  const editBody = goEditBody(ir, goTarget.shared, ENTRY_SITES, false);
+  const editBody = goEditBody(ir, goTarget.shared, ENTRY_SITES, false), stopArg = goTarget.shared.relexHolds(ir) && ir.slash ? ', nil' : '';
 
   return `${shiftHandleFn}${parseDocW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
@@ -3555,7 +3559,7 @@ func (d *DocWith) Edit(edits []Edit) (ret int32) {
 ${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := alignOk && liveOk && checkStreamEq(d.text, d.toks, d.tk)
+		v := alignOk && liveOk && checkStreamEq(d.text, d.toks, d.tk${stopArg})
 		a.StreamEq = &v
 		// Non-CST builders: treeEq reports nil (rust SUPPORTS_TREE_EQ=false).
 	}

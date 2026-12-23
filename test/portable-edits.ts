@@ -716,9 +716,11 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '12+34+56', batches: [[[2, 3, '']]] },
   ],
   javascript: [
-    // Calls one after another whose texts do not parse (a bracket left open), then an edit before the open place: the first text that
-    // parses again takes the statements from the last one that did.
+    // Calls one after another whose texts do not lex or do not parse (a string left open; a bracket left open; both), the
+    // second and third row with an edit before the open place: the first text that parses again takes the statements from the last one that did.
+    { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '"']], [[11, 11, 'b']], [[12, 12, '"']]], reused: 3 },
     { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '(']], [[0, 1, 'ff']], [[12, 12, ')']]], reused: 2 },
+    { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '["']], [[0, 0, 'q;\n']], [[15, 15, '"']], [[16, 16, ']']]], reused: 2 },
     // One call of two edits, the text between them does not lex (a template made of a name): the tokens and the statements around it are kept.
     { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '`'], [11, 11, '`']]], maxRelexed: 5, reused: 3 },
     // The document's kept tokens across edits (relex-family.ts: kept, lexed, shifted): an identifier made a

@@ -715,17 +715,21 @@ per old token and ends where the two stacks agree.
 The text between two edits of a call is no text of the document, and need not lex (quotes put around a word are two
 edits). Where the lexer stops in one, that edit and the rest of the call are made again as ONE edit of the text before
 it (`joinEdits`), from the same lists: a step that returns an error has not changed them.
-A strict document of a grammar without slash forms does the same from call to call (`relexHolds`): while its text does not lex
-it keeps the lists of the last text that did, and the range in which the two texts differ. The
-next call is made on that text, the range and the call's edits as one edit, so every statement above holds between those two texts.
+A strict document does the same from call to call (`relexHolds`): while its text does not lex it keeps the lists of the last text
+that did, and the range in which the two texts differ. The next call is made on that text, the range and the call's edits as one
+edit, so every statement above holds between those two texts. In a grammar with slash forms the parse of a text that does not lex can
+still be asked for: a form it demands may give the text another lexing. So `relexEdits` also returns the tokens it lexed before it
+stopped and how many old ones stand before them (`RelexMode.stop`), and each target parses exactly those. The kept lists hold no slash
+state: they are the lexer's own reading, and a demand belongs to one parse (its log, its own list).
 
-A strict document also keeps its tree and row table while its text is REJECTED: it lexes and does not parse, or (without slash forms) does not lex. The
+A strict document also keeps its tree and row table while its text is REJECTED, whether it does not lex or lexes and does not parse. The
 table is then of an older text than the lists: `st.p` and `st.s` compose what the two share (the table's text to the lists', the lists' to
 the new text) into a prefix and a suffix the two certainly share. The rejected parse adopts from the table as any other, and a node adopted after
 the edit is moved in place, so it is moved back: nested rows moved are listed (`siteShift`'s blocks), each moved once, and the nodes the
 parse made are cut off the arena. The table is dropped where that list is not complete or the alignment is not known:
 an entry run taken to the end of the text (unlisted; a parse that got there and was still rejected is rare), a call that stopped
-after the first of several edits, and, as for an accepted text, a parse that demanded a slash form and was accepted. With slash forms a text that does not lex drops it too: the document then has no lists.
+after the first of several edits, and, as for an accepted text, a parse that demanded a slash form and was accepted.
+Before the lexer's error nothing after the edit is adopted, so nothing is moved there.
 
 An indent grammar's lexer (yaml) is not one step per token, so its window is a run of the whole lexer resumed from a kept
 token: a token's metadata says whether the lexer can be restarted after it (`td` 0) and how high the indent stack is
