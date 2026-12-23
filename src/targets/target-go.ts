@@ -5140,8 +5140,8 @@ func totalErrs(src string, toks []Tok, rm []int, lexd []Diagnostic) (errs []Diag
 // recoverFrom is the recovering parse of p's tokens (after begin or a strict run).
 func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {
 	b.Restore(0, 0)${ir.slash ? `
-	// (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
-	if p.lgAny { t, _ := lexInto(src, nil, ${lexReadsGoal(ir) ? 'p.lexIn()' : '&lexStacks{}'}, true); p.setToks(t); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }
+	// (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again: the tree's, also where it demands none)
+	if p.lgAny { t, _ := lexInto(src, nil, ${lexReadsGoal(ir) ? 'p.lexIn()' : '&lexStacks{}'}, true); p.setToks(t); recordToks(b, p.toks); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }
 	p.lgOpen(src); p.tot, p.kg = true, 0` : ''}
 	p.pos = 0
 	p.scratch = p.scratch[:0]

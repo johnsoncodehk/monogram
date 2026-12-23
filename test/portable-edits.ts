@@ -585,6 +585,9 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // rows that read was over are no longer adoptable at the next keystroke (states ≡ parseTotal at every keystroke).
   typescript: [...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2312)],
   javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2234)],
+  // (Go's parseTotal, not the edit: the strict parse reads the text after the last `>` in the form it needs, the recovery skips all of
+  // it, and the tree named the strict parse's tokens: it ended a byte early. The document of the same text was right.)
+  typescriptreact: [{ name: 'a text the recovery skips past the nesting limit', init: `${'<i>'.repeat(DEPTH_LIMIT + 1)}${'</i>'.repeat(DEPTH_LIMIT + 1)}\ninterface I{<>()`, batches: [[[3 * (DEPTH_LIMIT + 1), 3 * (DEPTH_LIMIT + 1), '{}']]] }],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
