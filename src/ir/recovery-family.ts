@@ -413,6 +413,10 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (riNat, riMeasure) and the look-back's `upto`; the memo's key holds the log's state (enGen). An index at or
 // before the position stays what it was: no demand changes a token before the slash it is made at.
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_FIRED = 12, RM_CUTF = 13, RM_GEN = 14, RM_KEEP = 15, RM_PASS = 16, RM_CHECK = 17, RM_BARS = 18, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// A top-level entry that ran out of its RM_MAX_BARS bars is given up, and what follows is read from inside the construct it was: the methods
+// of a class, as statements. Each of them would fail once more and run out of its bars too, so each gets RM_AFTER_BARS, until
+// RM_CLEAN entries in a row matched without an attempt (riTotal). (A class of 30 short methods with `foo(` typed in it: 0.22 s, with this 0.06 s.)
+const RM_AFTER_BARS = 1, RM_CLEAN = 2;
 // riNat's outcome: the native call failed, or matched and was kept; otherwise (>= 0) it matched, ending
 // at that token, and was undone (interpret the frame).
 export const NAT_FAILED = -1, NAT_KEPT = -2;
@@ -2279,7 +2283,7 @@ const riUnitOf = (whole: boolean, slash: number): Fn => method('riUnit', [['el',
   ]),
 ]);
 // The attempts at one scope: attempt 0 strict, each next one with one more bar; whether one matched
-// (its nodes and repairs kept; a failed one undone).
+// (its nodes and repairs kept; a failed one undone). cap: the bars it places at most.
 // From KEEP_AT bars on a scope's attempts keep their outcomes, matches too, and across attempts. In a damaged method body
 // (`{` typed before `a( p ) { b; } ...`) the next method is reached by three routes, in the inserted arrow's body, in the
 // block after the call and beside that block, and each interpreted every later method again: the work of one attempt doubled per
@@ -2300,7 +2304,7 @@ const riAttemptsOf = (slash: number, across: boolean, verify: boolean, deep = (x
     let_('f', v('g')),
     if_(and(v('kx'), lt(v('kb'), n(0)), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
     let_('nb', rm(RM_NB)),
-    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS)), and(gt(v('nb'), n(0)), bin('le', v('f'), rmAt(add(n(RM_BARS - 1), v('nb')))))), [
+    if_(or(lt(v('f'), n(0)), ge(v('nb'), v('cap')), and(gt(v('nb'), n(0)), bin('le', v('f'), rmAt(add(n(RM_BARS - 1), v('nb')))))), [
       // The attempts stopped (no failure past the last bar). Where a bar was placed from a kept
       // extent, they go back to the first such bar and place the ordinary failure of its attempt
       // there, with kept extents placing no bar from then on: the bars that follow are the ones
@@ -2313,7 +2317,7 @@ const riAttemptsOf = (slash: number, across: boolean, verify: boolean, deep = (x
     ]),
     rmSet(add(n(RM_BARS), v('nb')), v('f')),
     rmSet(n(RM_NB), add(v('nb'), n(1))),
-  ]; return method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool'], [
+  ]; return method('riAttempts', [['el', 'int'], ['upto', 'int'], ['cap', 'int']], ['bool'], [
   rmSet(n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
   // (kx: kept extents place bars; kb, kg: the first bar placed from one, and the attempt's own failure)
@@ -2457,29 +2461,35 @@ const riTotalOf = (slash: number, across: boolean, verify: boolean): Fn => metho
   let_('sync', R(TR(4))),
   let_('sb', call('enSh')),
   if_(lt(v('el'), n(0)), [
-    if_(not(call('riAttempts', n(-1), n(0))), [run('riSkip', n(-1), n(-1)), run('enWin', v('entry'), v('sb'), n(0), v('sb'))]),
+    if_(not(call('riAttempts', n(-1), n(0), n(RM_MAX_BARS))), [run('riSkip', n(-1), n(-1)), run('enWin', v('entry'), v('sb'), n(0), v('sb'))]),
   ], [
     let_('pp', n(-1)),
+    // (cap: the bars the next scope's attempts place at most; run: the entries in a row that matched without one)
+    let_('cap', n(RM_MAX_BARS)),
+    let_('run', n(0)),
     while_(ge(call('enPeekKid'), n(0)), [
       let_('p', POS),
       let_('k', call('enMark')),
       rmSet(n(RM_DEEP), n(-1)),
       let_('l', RM_LEN),
-      if_(or(call('riIter', v('el'), v('p'), v('k')), call('riAttempts', v('el'), off(slash, v('p')))), [
+      let_('it', call('riIter', v('el'), v('p'), v('k')), 'bool'),
+      if_(v('it'), [inc('run'), if_(ge(v('run'), n(RM_CLEAN)), [set('cap', n(RM_MAX_BARS))])], [set('run', n(0))]),
+      if_(or(v('it'), call('riAttempts', v('el'), off(slash, v('p')), v('cap'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
         run('riWbAdv', v('p'), v('l')),
         ...(across ? [rmSet(n(RM_KEEP), n(0))] : []),
       ], [
         run('enUnmark', v('k')),
+        if_(ge(rm(RM_NB), v('cap')), [set('cap', n(RM_AFTER_BARS))]),
         let_('ok', fls, 'bool'),
         if_(ge(v('pp'), n(0)), [
           // (up: the reset to the unit before undoes the demands that unit made, and p is an index of the tokens with them)
           let_('up', off(slash, v('p'))),
           run('enReset', n(0)),
-          set('ok', call('riAttempts', v('el'), v('up'))),
+          set('ok', call('riAttempts', v('el'), v('up'), v('cap'))),
           // (it matched before, so it matches again: natively when attempt 0 matched it, riIter)
-          if_(not(v('ok')), [setE('pos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), off(slash, v('pp')))), [])])]),
+          if_(not(v('ok')), [setE('pos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), off(slash, v('pp')), n(RM_MAX_BARS))), [])])]),
           run('enUnmark', n(0)),
         ]),
         if_(not(v('ok')), [run('riSkip', v('el'), v('sync'))]),
