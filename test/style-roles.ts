@@ -99,8 +99,11 @@ export const STATES: Record<string, string[]> = {
   'html.attribute': ['entity.other.attribute-name', 'invalid.deprecated'],
   text: ['', 'meta.title'],
   'yaml.key': ['entity.name.tag'],
+  // Text without double quotes: plain, in a block or in single quotes. VS Code's light themes have one colour for these (blue) and
+  // another for a string in double quotes, so `string` alone would let a plain value have either.
+  'yaml.text': ['string.unquoted.plain.out', 'string.unquoted.plain.in', 'string.unquoted.block', 'string.quoted.single'],
   'yaml.key.quoted': ['entity.name.tag', 'string.quoted', 'punctuation.definition.string'],   // both true: a key, and a string
-  'yaml.anchor': ['variable.other.anchor', 'entity.name.type.anchor'],          // both name an anchor
+  'yaml.anchor': ['variable.other.anchor'],                                     // a name, as the alias that asks for it; a type has another colour
   'yaml.alias': ['variable.other.alias'],
   'yaml.document': ['entity.other.document'],
   'yaml.block': ['keyword.control.flow.block-scalar', 'storage.modifier.chomping-indicator', 'constant.numeric'],   // `|-`, `>2`: indicator, chomping, indentation
@@ -343,13 +346,16 @@ const YAML: Record<string, string> = {
 };
 function yamlRoles(text: string): RoleToken[] {
   const tokens = yamlOracle(text), escapes = tokens.filter((t) => t.role === 'escape'), out: RoleToken[] = [];
+  // the one escape of a string in single quotes, `''`: the oracle does not name it
+  for (const t of tokens) if (t.role === 'lit.string' && text[t.start] === "'") for (const m of text.slice(t.start + 1, t.end - 1).matchAll(/''/g)) escapes.push({ ...t, role: 'escape', start: t.start + 1 + m.index, end: t.start + 3 + m.index });
   for (const t of tokens) {
-    const role = t.role === 'tag.name' && /["']/.test(text[t.start]!) ? 'yaml.key.quoted' : YAML[t.role];
+    const role = t.role === 'tag.name' && /["']/.test(text[t.start]!) ? 'yaml.key.quoted' : t.role === 'lit.string' && text[t.start] !== '"' ? 'yaml.text' : YAML[t.role];
     if (role === undefined) throw new Error(`role ${t.role} has no row`);
     let q = t.start;                                                                       // an escape is cut out of the scalar that holds it
     if (role !== 'escape') for (const e of escapes) if (e.start >= t.start && e.end <= t.end) { if (e.start > q) out.push({ start: q, end: e.start, role, parent: '' }); q = e.end; }
     if (t.end > q) out.push({ start: q, end: t.end, role, parent: '' });
   }
+  for (const e of escapes) if (!tokens.includes(e)) out.push({ start: e.start, end: e.end, role: 'escape', parent: '' });
   return out.sort((a, b) => a.start - b.start);
 }
 

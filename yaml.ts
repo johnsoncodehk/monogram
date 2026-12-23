@@ -61,7 +61,7 @@ const DQ_ESC = seq('\\', altPattern(
 ));
 const DQuote = token(seq('"', star(altPattern(DQ_ESC, noneOf('"', '\\'))), '"'), { string: true, scope: 'string.quoted.double' });
 const SQuote = token(seq("'", star(altPattern(seq("'", "'"), noneOf("'"))), "'"), { string: true, scope: 'string.quoted.single' });
-const Anchor = token(seq('&', plus(noneOf(whitespace, '[', ']', '{', '}', ','))), { scope: 'entity.name.type.anchor' });
+const Anchor = token(seq('&', plus(noneOf(whitespace, '[', ']', '{', '}', ','))), { scope: 'variable.other.anchor' });
 const Alias = token(seq('*', plus(noneOf(whitespace, '[', ']', '{', '}', ','))), { scope: 'variable.other.alias' });
 const Tag = token(seq('!', altPattern(seq('<', star(noneOf('>')), '>'), star(noneOf(whitespace, '[', ']', '{', '}', ',')))), { scope: 'storage.type.tag' });
 // The `%YAML` version directive has a FIXED arity: exactly one `major.minor` parameter (§6.8.1).
@@ -208,23 +208,25 @@ const NUM_BODY = altPattern(
 // regardless, while a standalone `null` still reads as the constant from the leaf.
 const Num = token(
   seq(NUM_BODY, VALUE_END),
-  { scope: 'string.unquoted constant.numeric', blockPattern: seq(NUM_BODY, VALUE_END_BLOCK) },
+  { scope: 'string.unquoted.plain.out constant.numeric', blockPattern: seq(NUM_BODY, VALUE_END_BLOCK) },
 );
 // Boolean / null plain scalars (core schema). Types by appearance; a `!␣`-tagged value is no longer
 // special-cased (see the NUM_BODY note above — the lookbehind guard was removed for portability).
 const BOOLNULL_BODY = altPattern('true', 'True', 'TRUE', 'false', 'False', 'FALSE', 'null', 'Null', 'NULL', '~');
 const BoolNull = token(
   seq(BOOLNULL_BODY, VALUE_END),
-  { scope: 'string.unquoted constant.language', blockPattern: seq(BOOLNULL_BODY, VALUE_END_BLOCK) },
+  { scope: 'string.unquoted.plain.out constant.language', blockPattern: seq(BOOLNULL_BODY, VALUE_END_BLOCK) },
 );
 
 // Plain scalar. Leading char: a non-indicator, OR one of `- ? :` when followed by a non-space
 // (so `-1`, `?x`, `::v` are plain, but `- `, `? `, `: ` stay indicators). Body: the shared
 // PLAIN_BODY (any non `:`/`,`/flow char, plus `:` not before space/`,`/`]`/`}`, plus a `#` glued
 // to a non-space) — so `http://x`, `key:val` and `this is#not` are single plain scalars.
+// `.plain.out` is VS Code's name for it, and themes ask for the whole name: under Light+ a plain value is blue, as text in
+// a block and in single quotes is, and any other `string.unquoted` is red.
 const Plain = token(
   seq(PLAIN_HEAD, PLAIN_BODY),
-  { scope: 'string.unquoted', blockPattern: seq(PLAIN_HEAD_BLOCK, PLAIN_BODY_BLOCK) },
+  { scope: 'string.unquoted.plain.out', blockPattern: seq(PLAIN_HEAD_BLOCK, PLAIN_BODY_BLOCK) },
 );
 
 // A Scalar is any of the above scalar SHAPES. The key / number / boolean tokens are finer

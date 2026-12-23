@@ -16,7 +16,7 @@
 (squote_key) @constructor
 (dquote) @string
 (squote) @string
-(anchor) @type
+(anchor) @variable
 (alias) @variable
 (tag) @keyword
 (block_scalar) @string

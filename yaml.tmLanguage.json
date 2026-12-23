@@ -9,7 +9,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-yqkb"
+          "include": "#comment-list-obbv"
         }
       ]
     },
@@ -19,7 +19,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-yqkb"
+          "include": "#comment-list-obbv"
         }
       ]
     }
@@ -120,7 +120,7 @@
       "applyEndPatternLast": true
     },
     "anchor": {
-      "name": "entity.name.type.anchor.yaml",
+      "name": "variable.other.anchor.yaml",
       "match": "&[^\\t\\n\\f\\r \\[\\]{},]+"
     },
     "alias": {
@@ -352,10 +352,10 @@
           "include": "#punctuation"
         },
         {
-          "include": "#alias"
+          "include": "#anchor"
         },
         {
-          "include": "#anchor"
+          "include": "#alias"
         }
       ]
     },
@@ -595,7 +595,7 @@
       "patterns": [
         {
           "match": "\\G[\\t ]+(?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*",
-          "name": "string.unquoted.yaml"
+          "name": "string.unquoted.plain.out.yaml"
         },
         {
           "include": "#docstart-to-docend"
@@ -705,7 +705,7 @@
         },
         {
           "match": "(?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))+",
-          "name": "string.unquoted.yaml"
+          "name": "string.unquoted.plain.out.yaml"
         }
       ]
     },
@@ -716,15 +716,15 @@
         {
           "begin": "\\G",
           "end": "(?=(?>[\\t ]++|\\G)#)",
-          "name": "string.unquoted.yaml",
+          "name": "string.unquoted.plain.out.yaml",
           "patterns": [
             {
               "match": "\\G[\\t ]++",
-              "name": "string.unquoted.yaml"
+              "name": "string.unquoted.plain.out.yaml"
             },
             {
               "match": "[\\t ]++$",
-              "name": "string.unquoted.yaml"
+              "name": "string.unquoted.plain.out.yaml"
             }
           ]
         },
@@ -818,10 +818,10 @@
           "include": "#punctuation"
         },
         {
-          "include": "#alias"
+          "include": "#anchor"
         },
         {
-          "include": "#anchor"
+          "include": "#alias"
         },
         {
           "include": "#block-plain-item"
@@ -838,7 +838,7 @@
       "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-item-list-iuwe"
+          "include": "#blockscalar-item-list-umdl"
         }
       ]
     },
@@ -859,7 +859,7 @@
       "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-item-list-iuwe"
+          "include": "#blockscalar-item-list-umdl"
         }
       ]
     },
@@ -867,7 +867,7 @@
       "match": "\\G([\\t ]++|[\\t ]+(?= \\t*+(?:[#\\r\\n]|$)))(?=[^\\t\\r\\n#])(?!(?:#|(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:(?:[\\t ]|$)))((?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*)",
       "captures": {
         "2": {
-          "name": "string.unquoted.yaml"
+          "name": "string.unquoted.plain.out.yaml"
         }
       }
     },
@@ -997,12 +997,12 @@
     "flow-plain": {
       "begin": "(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))",
       "end": "(?=[\\t ]*(?::(?=[\\s\\[\\],{}]|$)|[\\[\\],{}])|(?:^|[\\t ])#)",
-      "name": "string.unquoted.yaml"
+      "name": "string.unquoted.plain.out.yaml"
     },
     "flow-key-plain": {
       "begin": "\\G(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))",
       "end": "(?=[\\t ]*(?::(?=[\\s\\[\\],{}]|$)|[\\[\\],{}])|(?:^|[\\t ])#)",
-      "name": "string.unquoted.yaml entity.name.tag.yaml"
+      "name": "string.unquoted.plain.out.yaml entity.name.tag.yaml"
     },
     "flow-node": {
       "patterns": [
@@ -1034,10 +1034,10 @@
           "match": "((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))",
           "captures": {
             "1": {
-              "name": "string.unquoted.yaml constant.numeric.yaml"
+              "name": "string.unquoted.plain.out.yaml constant.numeric.yaml"
             },
             "2": {
-              "name": "string.unquoted.yaml constant.language.yaml"
+              "name": "string.unquoted.plain.out.yaml constant.language.yaml"
             }
           }
         },
@@ -1197,13 +1197,13 @@
           "name": "entity.other.document.end.yaml"
         },
         "4": {
-          "name": "string.unquoted.yaml constant.numeric.yaml"
+          "name": "string.unquoted.plain.out.yaml constant.numeric.yaml"
         },
         "5": {
-          "name": "string.unquoted.yaml constant.language.yaml"
+          "name": "string.unquoted.plain.out.yaml constant.language.yaml"
         },
         "6": {
-          "name": "string.unquoted.yaml"
+          "name": "string.unquoted.plain.out.yaml"
         }
       }
     },
@@ -1214,13 +1214,13 @@
           "name": "entity.name.tag.yaml"
         },
         "2": {
-          "name": "string.unquoted.yaml constant.numeric.yaml"
+          "name": "string.unquoted.plain.out.yaml constant.numeric.yaml"
         },
         "3": {
-          "name": "string.unquoted.yaml constant.language.yaml"
+          "name": "string.unquoted.plain.out.yaml constant.language.yaml"
         },
         "4": {
-          "name": "string.unquoted.yaml"
+          "name": "string.unquoted.plain.out.yaml"
         }
       }
     },
@@ -1255,7 +1255,7 @@
         }
       ]
     },
-    "blockscalar-item-list-iuwe": {
+    "blockscalar-item-list-umdl": {
       "patterns": [
         {
           "include": "#blockscalar-item"
@@ -1324,10 +1324,10 @@
           "include": "#punctuation"
         },
         {
-          "include": "#alias"
+          "include": "#anchor"
         },
         {
-          "include": "#anchor"
+          "include": "#alias"
         },
         {
           "include": "#block-plain-item"
@@ -1339,7 +1339,7 @@
       "while": "\\G",
       "contentName": "string.unquoted.block.yaml"
     },
-    "comment-list-yqkb": {
+    "comment-list-obbv": {
       "patterns": [
         {
           "include": "#comment"
@@ -1405,10 +1405,10 @@
           "include": "#punctuation"
         },
         {
-          "include": "#alias"
+          "include": "#anchor"
         },
         {
-          "include": "#anchor"
+          "include": "#alias"
         }
       ]
     },
@@ -1722,7 +1722,7 @@
           "name": "punctuation.definition.map.key.yaml"
         },
         "3": {
-          "name": "entity.name.type.anchor.yaml"
+          "name": "variable.other.anchor.yaml"
         },
         "4": {
           "name": "storage.type.tag.yaml"

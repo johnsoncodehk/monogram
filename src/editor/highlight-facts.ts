@@ -1406,7 +1406,7 @@ export function detectExplicitKey(grammar: Grammar): { indicator: string; keySco
   // `(?:<pat>[\t ]+)*` group inserted between the indicator's whitespace and the key body — so a
   // node decorated by any run of anchors/tags still resolves the trailing scalar as the key.
   // The prefix tokens are grouped BY SCOPE so §2b can emit one CAPTURING group per scope (anchor →
-  // entity.name.type.anchor, tag → storage.type.tag): a `*`-repeated capture takes the LAST match,
+  // variable.other.anchor, tag → storage.type.tag): a `*`-repeated capture takes the LAST match,
   // which scopes the common single `? &a key` / `? !!t key` correctly (a rare multi-decorator run
   // scopes only its last anchor + last tag — acceptable). Derived from the grammar; empty when the
   // family has no such prefix token (most grammars).

@@ -742,7 +742,7 @@
       [
         "&[^\\t\\n\\f\\r \\[\\]{},]+",
         {
-          "token": "type.identifier",
+          "token": "variable",
           "switchTo": "@value"
         }
       ],

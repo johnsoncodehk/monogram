@@ -116,7 +116,7 @@ export const cases: Issue12Case[] = [
     should: (s) => /entity\.name\.tag/.test(s), why: 'the body of the scalar is indented deeper than the entry\'s keys' },
   { id: 'E2', title: 'its value is a value',
     src: 'rules:\n- expr: |\n    sum(a)\n  record: b:c\n', at: 'b:c', col: 0,
-    should: (s) => /string\.unquoted\.yaml/.test(s), why: 'a plain scalar' },
+    should: (s) => /string\.unquoted\.plain\.out\.yaml/.test(s), why: 'a plain scalar' },
   { id: 'E3', title: 'the same in a compact nest, where the outer entry goes on',
     src: '- - expr: |\n      sum(a)\n    size: 12\n    list: [a]\n', at: '12', col: 0,
     should: (s) => /constant\.numeric/.test(s), why: 'the entry\'s next key and its value, two levels deep' },
