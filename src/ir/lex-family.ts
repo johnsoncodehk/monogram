@@ -29,7 +29,7 @@ import { relexMode } from './relex-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -942,6 +942,8 @@ export function templateLiterals(ir: Pick<ParserIR, 'tpl'>, lits: readonly strin
 // entered from code pushes 6 (an element frame in an open tag).
 export const EL_FRAME_FN = 'lexElFrame';
 export const EL_OPENS_FN = 'lexElOpens';
+export const EL_PLAIN_FN = 'lexElPlain';
+export const EL_HEAD_FN = 'lexElHead';
 export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw';
 export const EL_TAG_START_FN = 'lexElTagStart';
@@ -979,6 +981,24 @@ const rawRet = (close: string, kid: Ex): Stmt[] => [
   if_(gt('r', 'look'), [set('look', 'r')]),
   retN('q', kid, 'look'),
 ];
+
+// The first units of what the frame step lexes inside a tag, where a word is not among it (JSX: a tag's names, blanks and `=`
+// are the ordinary scan's): the targets ask EL_PLAIN_FN before the step, so a token it has nothing for costs one test.
+// Null where the step lexes the tag's names itself (a root region: nearly every token of a tag is its own), or where one
+// of its tokens may begin beyond ASCII.
+export function tagUnits(ir: ParserIR): CSet | null {
+  const e = ir.elements, word = ir.identToken && ir.tokens.find((t) => t.name === ir.identToken);
+  if (!e || !word) return null;
+  const units = new Set([e.tagClose, ...(e.selfClose ? [e.closeMarker] : []), ...(e.tagOpenInTag ? [e.tagOpen] : []), ...(e.holeOpen ? [e.holeOpen] : [])].map((l) => l.charCodeAt(0)));
+  for (const name of [...e.tagTokens, ...(e.root ? [e.root.tagName] : []), ...(e.root?.inert?.tagTokens ?? []).map((t) => t.token)]) {
+    const fb = lexTokFirstBytes(ir.tokens.find((t) => t.name === name)!);
+    if (!fb || fb.nonAscii) return null;
+    fb.bytes.forEach((u) => units.add(u));
+  }
+  const all = union([...units].map((u) => [u, u]), e.tagBlank ?? []);
+  const ws = lexTokFirstBytes(word)?.bytes ?? [];
+  return ws.length > 0 && ws.every((u) => !all.some(([lo, hi]) => lo <= u && u <= hi)) ? all : null;
+}
 
 function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const ids = buildLexIdPlan(ir);
@@ -1281,12 +1301,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     ];
     return afterEq ? [if_('afterEq', tryIt)] : tryIt;
   })));
-  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
+  // (a token with a few first units, an attribute string's quotes, is tried only at one of them)
+  const few = (name: string): boolean => { const fb = lexTokFirstBytes(tokOf(name)); return !!fb && !fb.nonAscii && fb.bytes.length <= 4; };
+  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(few(name) ? [mayBegin(name)] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
       ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', ...LK)
       : tok(`g${i}`, kidE(name), 0, tf, 0, 'angle')]),
-    ...(tagLooks[i] ? [if_(mayBegin(name), [let_(`r${i}`, call(readEndName(name), 'p')), if_(gt(`r${i}`, 'look'), [set('look', `r${i}`)])])] : []),
+    ...(tagLooks[i] ? wrapIf(few(name) ? null : mayBegin(name), [let_(`r${i}`, call(readEndName(name), 'p')), if_(gt(`r${i}`, 'look'), [set('look', `r${i}`)])]) : []),
   ])));
   tag.push(
     ...(e.selfClose ? [if_(and(and(eq('sb', I(1)), eq('angle', I(0))), hasAt('p', e.closeMarker + e.tagClose)), [
@@ -1334,23 +1356,41 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       NO,
     ],
   });
+  const own = tagUnits(ir);
+  if (own) {
+    // (the frame's sub-state, bits 2-3: 1 and 2 a tag, 3 a directive; a few units are compared, more are looked up)
+    const sb: Expr = { k: 'bin', op: 'band', a: x('fr'), b: I(12) };
+    fns.push({ name: EL_PLAIN_FN, doc: 'Whether the element frame fr stands in a tag, at a unit c that begins nothing the frame step lexes there.', params: [{ name: 'fr', ty: 'int' }, { name: 'c', ty: 'int' }], ret: ['bool'],
+      body: [{ k: 'return', es: [and(e.directives ? and(ne(sb, I(0)), ne(sb, I(12))) : ne(sb, I(0)), not(own.length <= 3 ? inRanges('c', own) : inSet(b.unitSet(own), 'c')))] }] });
+  }
   if (e.entry === 'operand' && e.head) {
     // The type-parameter veto at a tagOpen at p where an operand may start: (EL_NOT: a type-parameter
     // list | EL_OPEN: an element, and where what decided it was read to (exclusive, len + 1 at the end).
-    const body: Stmt[] = [let_('q', add('p', L)), let_('re', I(0))];
-    const look = (name: string, pat: Parameters<LexScan['pattern']>[0], verdict: number): void => {
-      const rd = b.readEnd({ kind: 'pattern', name, pattern: pat, skip: false });
-      fns.push(rd);
-      body.push(
-        let_(`r_${name}`, call(rd.name, 'q')), if_(gt(`r_${name}`, 're'), [set('re', `r_${name}`)]),
-        // the regex's own match (with its backtracking), as the interpreter's LX_TP_HEAD
-        if_(ge(call(b.exact(pat), 'q'), I(0)), [retN(I(verdict), 're')]),
-      );
-    };
+    // One pass over the name (lex-match-plan.ts leadIn): most `<` stand before a name that no list's rest follows, and the
+    // unit that shows it is the last one read (`no`: q is that unit's position, or the end of the text).
+    const h = leadIn(e.head), rest = b.readEnd({ kind: 'pattern', name: 'ElHead', pattern: h.rest, skip: false });
+    const no: Stmt = retN(I(EL_OPEN), add('q', I(1)));
+    // (the longest range first: the letters)
+    const is = (c: string, rs: CSet): Expr => inRanges(c, [...rs].sort((m, n) => n[1] - n[0] - (m[1] - m[0]) || n[0] - m[0]));
+    const unit = (c: string, rs: CSet): Stmt[] => [if_(ge('q', len('s')), [no]), let_(c, code('q')), if_(not(is(c, rs)), [no])];
+    const step = (s: { k: 'run' | 'unit'; set: CSet }, i: number): Stmt[] => (s.k === 'unit' ? [...unit(`c${i}`, s.set), set('q', add('q', I(1)))]
+      : [while_(lt('q', len('s')), [let_('c', code('q')), if_(not(is('c', s.set)), [BREAK]), set('q', add('q', I(1)))])]);
+    fns.push(rest, {
+      name: EL_HEAD_FN, doc: 'Whether a type-parameter list goes on from its name at p0, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p0', ty: 'int' }], ret: ['int', 'int'],
+      body: [let_('q', 'p0'), ...h.walk.flatMap(step), ...unit('cn', h.then),
+        let_('re', call(rest.name, 'q')), if_(ge(call(b.exact(h.rest), 'q'), I(0)), [retN(I(EL_NOT), 're')]), retN(I(EL_OPEN), 're')],
+    });
+    const body: Stmt[] = [];
     // (the second of two adjacent ones, `x << y` or `f<<T>() => T>(y)`: decided by the unit before it, a token's own)
-    if (e.doubled) { if (e.tagOpen.length !== 1) throw new Error('portable: elements: a composed double tagOpen of more than one unit'); body.push(if_(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(e.tagOpen.charCodeAt(0)))), [retN(I(EL_NOT), 're')])); }
-    look('ElHead', e.head, EL_NOT);
-    body.push(retN(I(EL_OPEN), 're'));
+    if (e.doubled) { if (e.tagOpen.length !== 1) throw new Error('portable: elements: a composed double tagOpen of more than one unit'); body.push(if_(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(e.tagOpen.charCodeAt(0)))), [retN(I(EL_NOT), I(0))])); }
+    body.push(let_('q', add('p', L)), ...h.lead.flatMap(step));
+    const headAt = (names: [string, string], at: Ex): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn: EL_HEAD_FN, args: [x('s'), x(at)] } });
+    // (with the optional word taken, then as a name itself: the second pass reads what the word's test read)
+    if (h.opt !== null) body.push(let_('m', call(b.exact(h.opt), 'q')), if_(ge('m', I(0)), [
+      headAt(['v0', 'r0'], 'm'), if_(eq('v0', I(EL_NOT)), [retN(I(EL_NOT), 'r0')]),
+      headAt(['v1', 'r1'], 'q'), if_(gt('r0', 'r1'), [retN('v1', 'r0')]), retN('v1', 'r1'),
+    ]));
+    body.push(headAt(['v', 're'], 'q'), retN('v', 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
   if (e.rawText.length) {

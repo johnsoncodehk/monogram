@@ -52,9 +52,10 @@ const idStart = oneOf(range('a', 'z'), range('A', 'Z'), '_', '$');
 const idCont = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '$');
 // Blanks only: a pattern that skips comments can pass every unit, so each tag would count as read to the end of the
 // text, and each edit would lex the rest again; a list with a comment in its head is the parser's to tell too.
-// (After `extends` the blanks are refused with the others: the blank run must not give one back.)
+// (The name is the whole run, or `<Textends a>` is `T` with a constraint. After `extends` the blanks are refused with the
+// others: the blank run must not give one back.)
 const typeParameterHead = seq(
-  ws, optPattern(seq('const', plus(oneOf(' ', '\t', '\n', '\r')))), idStart, star(idCont), ws,
+  ws, optPattern(seq('const', plus(oneOf(' ', '\t', '\n', '\r')))), idStart, star(idCont), notFollowedBy(idCont), ws,
   altPattern(',', seq('=', notFollowedBy(oneOf('=', '>'))), seq('extends', notFollowedBy(idCont), ws, notFollowedBy(oneOf(' ', '\t', '\n', '\r', '=', '>', '/')))),
 );
 // What a parameter list can begin with after its `(`, and what only a parameter list does: `(x: T`,

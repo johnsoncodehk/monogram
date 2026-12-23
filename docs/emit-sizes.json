@@ -16,27 +16,27 @@
   "rust+recovery": 580498
  },
  "typescriptreact": {
-  "ts": 422629,
-  "ts+recovery": 557996,
-  "go": 674506,
-  "go+recovery": 860984,
-  "rust": 561137,
-  "rust+recovery": 745723
+  "ts": 422601,
+  "ts+recovery": 557968,
+  "go": 674020,
+  "go+recovery": 860498,
+  "rust": 560768,
+  "rust+recovery": 745354
  },
  "javascriptreact": {
-  "ts": 305726,
-  "ts+recovery": 434110,
-  "go": 476054,
-  "go+recovery": 650710,
-  "rust": 428636,
-  "rust+recovery": 605897
+  "ts": 306213,
+  "ts+recovery": 434597,
+  "go": 476398,
+  "go+recovery": 651054,
+  "rust": 429002,
+  "rust+recovery": 606263
  },
  "textdialect": {
-  "ts": 131245,
-  "ts+recovery": 224163,
-  "go": 179187,
-  "go+recovery": 306949,
-  "rust": 224508,
-  "rust+recovery": 354656
+  "ts": 131573,
+  "ts+recovery": 224491,
+  "go": 179482,
+  "go+recovery": 307244,
+  "rust": 224796,
+  "rust+recovery": 354944
  }
 }

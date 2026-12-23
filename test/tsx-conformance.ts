@@ -121,6 +121,8 @@ const validTsx: string[] = [
   `const a = <b>// (a: b)</b>;`,
   // an attribute named `extends`, blanks and comments after it
   `const a = [<a extends = "b" />, <a extends />, <a extends /* c */ = "b" />, <a //,\nb />];`,
+  // a tag name that ends in `extends` is a name, whole
+  `const a = [<Textends a="b" />, <aextends b>t</aextends>];`,
   // an attribute string is the tag's own token: no escapes, may span lines (tsc's scanJsxAttributeValue)
   `let a = <a b="\\" c="d" />;`,
   `let a = <a b='\\' c='it"s' d="it's" />;`,

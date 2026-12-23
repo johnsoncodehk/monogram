@@ -1312,7 +1312,9 @@ ${enter}            }
   const inName = elementInnerName(el, ids, 'st.acc.len()', (i, f) => `st.acc[st.acc.len() - ${i}].${f}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
-  const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2 {
+  // (a unit the frame has nothing for is the ordinary scan's at once)
+  const plain = shared.elementPlain(ir);
+  const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2${plain ? ` && !${plain}(fr as isize, b[pos] as isize)` : ''} {
 ${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
 ` : ''}${inName !== null ? `            let in_name = ${inName};
 ` : ''}            let (fe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''}) = ${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}${inName !== null ? 'in_name, ' : ''}st.la_end${ia ? ', st.inert_at' : ''}${dirs ? ', st.paren_head.len() as isize' : ''});

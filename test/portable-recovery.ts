@@ -591,11 +591,11 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
 // day's master it was 555, 550 + 5 (the 5: `x << <a/>` was rejected, no longer).
 // - leaves: the recovery interpreter, run without repairs, offers the builder more leaves than the native parse (verdict and
 //   tree are the same): it tries the arrow `<T>(…) =>` at an element, which the native parse rules out by up to four tokens
-//   (Guard.paths; the recovery tables do not carry it). Work, no wrong result. 26 of them come with the rows of the JSX name
-//   forms (portable-cases.ts, JSX_NAMES).
+//   (Guard.paths; the recovery tables do not carry it). Work, no wrong result. 29 of them come with rows of JSX names
+//   (portable-cases.ts: 26 with JSX_NAMES, 3 with a name that ends in `extends`).
 const KNOWN_FAILING: Record<string, { what: string; is: RegExp; record: number | string[] }[]> = {
   typescriptreact: [
-    { what: 'leaves', is: /^interpreter \(depth 125\): \d+ leaves offered, the native parse \d+ — /, record: 488 },
+    { what: 'leaves', is: /^interpreter \(depth 125\): \d+ leaves offered, the native parse \d+ — /, record: 491 },
   ],
 };
 // The repairs of inputs read by hand, for every runner: [input, its diagnostics [offset, end, message]].

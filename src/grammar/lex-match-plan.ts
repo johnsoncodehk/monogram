@@ -579,6 +579,44 @@ function commits(p: TokenPattern, c: Cont, lazy: boolean): boolean {
   }
 }
 
+/** A pattern that one pass over s decides without a way back: `lead` (runs of a class, each ending where the class does),
+ *  at most one optional item `opt` (which the pass may take or not), `walk` (single units and runs), then `rest`, which
+ *  begins with one of the units `then`. A pass that stands at a unit its item cannot take has shown that this way matches
+ *  nowhere, having read that unit last. `opt` begins like the walk and is made of units the walk takes, so a pass without
+ *  it reads at least what an attempt at it did. Throws for a pattern of another form. */
+export type LeadStep = { k: 'run' | 'unit'; set: CSet };
+export function leadIn(p: TokenPattern): { lead: LeadStep[]; opt: TokenPattern | null; walk: LeadStep[]; rest: TokenPattern; then: CSet } {
+  const no = (why: string): never => { throw new Error(`a pattern read in one pass: ${why}: ${JSON.stringify(p).slice(0, 200)}`); };
+  const items = typeof p !== 'string' && p.type === 'seq' ? p.items : [p];
+  const ascii = (s: CSet): boolean => subset(s, [[0, 127]]);
+  const cls = (b: TokenPattern): CSet | null => (typeof b !== 'string' && b.type === 'charClass' && ascii(info(b).first) ? info(b).first : null);
+  const lead: LeadStep[] = [], walk: LeadStep[] = [];
+  let opt: TokenPattern | null = null, k = 0;
+  for (; k < items.length; k++) {
+    const it = items[k]!, last = walk[walk.length - 1];
+    if (typeof it === 'string') break;
+    if (it.type === 'charClass' && cls(it)) { walk.push({ k: 'unit', set: cls(it)! }); continue; }
+    if (it.type === 'repeat' && it.greedy && it.min === 0) {
+      const run = it.max === undefined ? cls(it.body) : null;
+      if (run && exitsWhereBodyStops(it.body, contOf(items.slice(k + 1), ACCEPT))) { (walk.length || opt ? walk : lead).push({ k: 'run', set: run }); continue; }
+      if (it.max === 1 && opt === null && walk.length === 0 && !info(it.body).nullable) { opt = it.body; continue; }
+    }
+    // (behind the run of the class it refuses it holds)
+    if (it.type === 'lookahead' && it.negate && last?.k === 'run' && cls(it.body) && subset(cls(it.body)!, last.set)) continue;
+    break;
+  }
+  const rest: TokenPattern = { type: 'seq', items: items.slice(k) }, i = info(rest);
+  if (i.nullable || !ascii(i.first)) no('what follows its first runs may be empty, or begin beyond ASCII');
+  if (opt !== null) {
+    // a literal of units the walk takes, then one run
+    const [lit, run, ...more] = typeof opt !== 'string' && opt.type === 'seq' ? opt.items : [];
+    const [u, r] = walk;
+    if (typeof lit !== 'string' || more.length > 0 || typeof run !== 'object' || run.type !== 'repeat' || run.min !== 1 || run.max !== undefined || !cls(run.body)
+      || u?.k !== 'unit' || r?.k !== 'run' || !subset(info(lit).chars, intersect(u.set, r.set)) || !exitsWhereBodyStops(run.body, contOf(items.slice(items.findIndex((it) => typeof it !== 'string' && it.type === 'repeat' && it.max === 1) + 1), ACCEPT))) no('its optional item is no word of the units behind it with one run after');
+  }
+  return { lead, opt, walk, rest, then: i.first };
+}
+
 /** Whether p has at most one end from any start at which the continuation c can go on (with
  *  no continuation given: at most one end at all). */
 export function oneEnd(p: TokenPattern, c: Cont = ANY): boolean {

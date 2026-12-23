@@ -1112,7 +1112,9 @@ ${enter}\t\t\t}
   const inName = elementInnerName(el, ids, 'len(*acc)', (i, f) => `(*acc)[len(*acc)-${i}].${f[0]!.toUpperCase() + f.slice(1)}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
-  const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
+  // (a unit the frame has nothing for is the ordinary scan's at once)
+  const plain = shared.elementPlain(ir);
+  const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2${plain ? ` && !${plain}(templateStack[len(templateStack)-1], int(src[pos]))` : ''} {
 \t\t\tfr := templateStack[len(templateStack)-1]
 \t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, es[esAngle], ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}${inName !== null ? `${inName}, ` : ''}es[esLook]${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
 \t\t\tes[esLook] = fla${ia ? '; inertAt = fia' : ''}

@@ -1635,7 +1635,7 @@ export const CASES: Case[] = [
       'x = <li>(a: b), c</li>;', 'x = <li>/* c */ (a: b), c</li>;', 'x = <a.b>(a?: b); c</a.b>;', 'interface I { <T>(x); }',
       // a comment before the bracket is skipped or is text, whole; comments in a list's head; an attribute `extends`
       'x = <b>// (a: b)</b>;', 'x = </* c */T /* </T> */ extends U>(b = "</T>") => 1;', 'x = <const/* c */T, // d\n>(b) => 1;',
-      'x = <a extends = "b" />;', 'x = <a extends />;', 'x = <a extends /* c */ = "b">t</a>;', 'x = <a //,\nb />;',
+      'x = <a extends = "b" />;', 'x = <a extends />;', 'x = <Textends a="b"/>;', 'x = <aextends b>t</aextends>;', 'x = <a extends /* c */ = "b">t</a>;', 'x = <a //,\nb />;',
       // `<<` is two `<`: the second opens no element, the operand after it may
       'x << <a/>;', 'x << / /> y;', '<p>{x << <a>b</a>}</p>;',
       // a template literal type in a tag's type arguments: its closer brings the tag frame back on top

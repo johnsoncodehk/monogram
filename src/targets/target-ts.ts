@@ -391,7 +391,9 @@ ${enter}      }
   const inName = elementInnerName(el, ids, 'toks.length', (i, f) => `toks[toks.length - ${i}].${f}`);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
-  const frameStep = `    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 2) {
+  // (a unit the frame has nothing for is the ordinary scan's at once)
+  const plain = shared.elementPlain(ir);
+  const frameStep = `    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 2${plain ? ` && !${plain}(templateStack[templateStack.length - 1], src.charCodeAt(pos))` : ''}) {
       const fr = templateStack[templateStack.length - 1];
       ${tsTake(['fe', 'fk', 'fl', 'ft', 'fp', 'fa', 'fla', ...(ia ? ['fia'] : [])], shared.elementFn('frame'), `src, pos, fr, tagAngle, ${elementReadsEq(el) ? 'toks.length > 0 && toks[toks.length - 1].lid === LID_EQ, ' : ''}${inName !== null ? `${inName}, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', parenHead.length' : ''}`)}
       laEnd = fla;${ia ? ' inertAt = fia;' : ''}
