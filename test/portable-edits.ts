@@ -607,7 +607,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x\na\n  b\nc\nd', batches: [[[3, 3, '\n']]] },
     { init: Array.from({ length: 30 }, (_, i) => `k${String.fromCharCode(97 + (i % 26))}\n  v`).join('\n'), batches: [[[40, 41, 'q']]], minReused: 5 },
   ],
-  // yaml (no reuse plan: every edit re-parses the whole text): a comment that replaces white space of
+  // yaml (rows for entries, items and documents): a comment that replaces white space of
   // its length before a plain scalar's continuation (the comment flag ends the scalar), and a line
   // break inside a flow that becomes a blank (the multi-line flow flag of the token after it).
   yaml: [
@@ -619,6 +619,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '::\n-: x\n', batches: [[[4, 4, ' ']]] },
     // The windowed relex (src/ir/indent-family.ts "The lexer restarted"). One word of 80 entries relexes a few lines.
     { init: 'k:\n  - a: 1\n    b: c\n'.repeat(80), batches: [[[807, 807, 'x']]], maxRelexed: 24 },
+    { init: 'k:\n  - a: 1\n    b: c\n'.repeat(80), batches: [[[808, 808, 'x']]], maxRelexed: 24, minReused: 237 },
+    // An entry's nested nodes are reused at another depth, under another kind of parent, and beside a flow whose entry changed.
+    { init: 'a:\n  b:\n    c: 1\n    d: 2\n  e: 3\nf: 4\n', batches: [[[3, 5, '- ']], [[3, 5, '  ']]] },
+    { init: 'a: {b: [c, {d: e}], f: g}\nh: &x\n  i: j\n  k: *x\nl: |\n  m\nn: o\n', batches: [[[4, 5, 'q']], [[34, 34, ' ']], [[34, 35, '']]] },
     // Each condition of a restart, by the edit that gives another tree without it:
     // a line scan that began at an unterminated quote passes its line feed (`it's`: the edit makes the entry nest);
     { init: "a:\n- it's\n- foo\nb: 1\n", batches: [[[15, 15, ': x']]] },

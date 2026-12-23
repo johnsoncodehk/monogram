@@ -782,8 +782,12 @@ export type IndentPlan = {
 // A leading `adjacent` is allowed: the gap before a node's first token is the same in the old and
 // the new stream wherever a node is adopted (before the edit both tokens are unchanged; after it
 // the alignment keeps each suffix token's gap: reuse-family.ts `glued`).
-// Grammar-level: no site in an indent grammar (the indent state is inherited) or with a measure
-// memo, and no nested site in a grammar with an entry group.
+// - take a step of a kind SITE_READS does not name: what such a step reads of its caller is not known.
+// An indent grammar is judged by these conditions like any other: its indent stack is the lexer's, and the parser reads the
+// Indent, Dedent and Newline TOKENS it made (SITE_READS: every step kind reads tokens from its position on, the word or the register).
+// Nor does a measure memo (markPicks): a kept end lives in the frame that found it and brings back what its run read, so a row's ext is the
+// same with it.
+// Grammar-level: no nested site in a grammar with a multi-slot entry group.
 //
 // ENTRY GROUP (SitePlan.entry, entryGroupOf): a grammar whose entry rule is one repetition of rule
 // calls (plan A: `star(rule)` / `star(alt(rule, ...))`), or an optional head rule and a repetition of
@@ -797,7 +801,7 @@ export type IndentPlan = {
 // the frame around them (html's `mkTest more` reads the parent's element name: whether this start
 // tag ends the parent) and must run before the lookup; adopting before them gives a wrong tree
 // (test/portable-edits.ts, html: `<dd>` renamed `<p>` over a `<div>` child).
-// So in the entry group the callee conditions above do not apply (a Pratt rule, a template, an indent grammar, a measure memo are
+// So in the entry group the callee conditions above do not apply (a Pratt rule, a template are
 // all fine), the callees run in their PLAIN form (nothing below makes a row, so no frame below has
 // to put the table back), and only the entry rule has a recording form. The row at a token is found
 // by a binary search on token end (reuse-family.ts siteSeek): no per-token index is built.
@@ -865,9 +869,21 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
   for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${entryName} calls ${c.name} as a target-context child or a demand twin`);
   return group;
 }
-function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string): SitePlan | null {
+// What a step reads that the parse before it left, by its kind: the proof planSites rests on. `tokens`: tokens from its position on, their
+// kinds, literals and flags (`sameLine`: the token AT the position, the comment and multi-line-flow flags of an indent grammar too), which
+// the alignment that decides what an edit kept compares (relex-family.ts relexAlign), the gap before the first one included
+// (`adjacent`); `node`: the node its own body just made; `word`: the context word in force (a row's key: SitePlan.word); `name`: the
+// element-name register; `steps`: nothing itself, the steps in it or of the rule it calls do. A new kind of step has to be named here
+// to compile, and one that is not is refused where a callee reaches it.
+export const SITE_READS: Record<StepOp['t'], 'tokens' | 'node' | 'word' | 'name' | 'steps'> = {
+  lit: 'tokens', tok: 'tokens', altlit: 'tokens', ahead: 'tokens', look: 'tokens', follow: 'tokens', sameLine: 'tokens', adjacent: 'tokens',
+  assignTarget: 'node', when: 'word', aheadCtx: 'word', mkTest: 'name',
+  rule: 'steps', ruleBp: 'steps', star: 'steps', opt: 'steps', sep: 'steps', alt: 'steps', seq: 'steps', ctx: 'steps', mk: 'steps', cut: 'steps',
+};
+export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string): SitePlan | null {
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
+  // (a multi-slot entry group's iterations are its only sites)
   if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
@@ -881,8 +897,11 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     return set;
   };
   // Reads the inherited context word.
-  const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => (s.t === 'when' && s.goal === undefined) || s.t === 'aheadCtx' || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
+  const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => (SITE_READS[s.t] === 'word' && !(s.t === 'when' && s.goal !== undefined)) || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
   const ctx = fix((r, has) => r.alts.some((a) => ctxIn(a, has)));
+  // Takes a step whose reads are not known (a grammar without one: no rule does; else a Pratt rule is taken to).
+  const oddIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => SITE_READS[s.t] === undefined || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || subSteps(s).some((b) => oddIn(b, has)));
+  const odd = rules.some((r) => ruleBodies(r).some((b) => oddIn(b, () => false))) ? fix((r, has) => r.alts.some((a) => oddIn(a, has))) : new Set<string>();
   // Reads the inherited element-name register: `opened` once this body's own `open` ran.
   const mkIn = (steps: Step[], has: (n: string) => boolean, inMk: boolean, opened0: boolean): boolean => {
     let opened = opened0;
@@ -906,6 +925,7 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     if (r.pick !== undefined) return 'a pick rule';
     if (r.emptyAlt !== undefined) return 'has the entry\'s empty alternative';
     if (mk.has(name)) return 'reads the inherited element-name register';
+    if (odd.has(name)) return 'takes a step whose reads are not known (SITE_READS)';
     return null;
   };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
@@ -2559,7 +2579,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
   const group0 = entryGroupOf(rules, findEntryRule(grammar));
-  const sites = planSites(rules, indent ? 'an indent grammar' : memo.length ? 'a measure memo' : group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar));
+  const sites = planSites(rules, group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar));
   // A cut candidate printed at several keys runs its arm as one step (PrattRule.nudCut's run), printed once per key.
   const runs = rules.flatMap((r) => (r.kind === 'pratt' ? (r.nudCut ?? []).flatMap((c) => (c.keys!.length > 1 ? c.keys!.map(() => [(c.run ??= { t: 'seq', steps: cutRunSteps(r, c.arm) })]) : [])) : []));
   const shared = shareSteps([

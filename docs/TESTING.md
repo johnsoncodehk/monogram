@@ -290,7 +290,7 @@ the total lex reports) only as far as raw edits make them; a builder other than 
 document of Go and Rust (their total document only with `--targets`, not nightly). Every grammar of
 `test/portable-cases.ts` with a total document can be driven (`--grammars=`); a grammar that
 declares target contexts (python's, the pattern fixtures) has none and is skipped with a line saying
-so. yaml's documents reuse no rows, so on yaml it checks the relex and the re-parse only.
+so.
 
 ## 2. Metrics — `npm run coverage:table`
 

@@ -147,6 +147,33 @@ const dir = scratchDir('portable-library');
   }
 }
 
+// Which rules an indent grammar's documents reuse is computed from what their steps read (parser-ir.ts planSites), not from the
+// grammar being one: a block whose steps read tokens is a site; one that reads the context word is a site whose key holds the word;
+// one that reads another register of the parse around it, or takes a step the planner does not know, is refused (no grammar can
+// state one with an indent section, so the step is put into the planned rules here).
+{
+  const { portableIR, planSites } = await import('../src/ir/parser-ir.ts');
+  const api = await import('../src/api.ts');
+  const { token, rule, defineGrammar, many, opt, plus, range, never, when, ctx } = api;
+  const toy = (word: boolean) => {
+    const Indent = token(never(), {}), Dedent = token(never(), {}), Newline = token(never(), {});
+    const Word = token(plus(range('a', 'z')), { scope: 'variable.other' });
+    const Item: ReturnType<typeof rule> = rule(() => [[Word, opt(word ? when('+deep', '!') : '!'), opt(':', Indent, Block, Dedent)]]);
+    const Block: ReturnType<typeof rule> = rule(() => [[Item, many(Newline, Item)]]);
+    const Doc = rule(() => [[Block], [word ? ctx({ deep: true }, '-', Block) : '-']]);
+    return defineGrammar({ name: 'indenttoy', scopeName: 'source.indenttoy', tokens: { Indent, Dedent, Newline, Word }, prec: [], ...(word ? { params: { deep: false } } : {}), rules: { Doc, Item, Block }, entry: Doc, indent: { indentToken: 'Indent', dedentToken: 'Dedent', newlineToken: 'Newline' } });
+  };
+  const plain = portableIR(toy(false)), word = portableIR(toy(true));
+  check('sites: an indent grammar whose steps read tokens is planned', plain.sites?.rules.includes('Item') === true && plain.sites.word === false, json(plain.sites));
+  check('sites: one whose steps read the context word has the word in its key', word.sites?.rules.includes('Item') === true && word.sites.word === true, json(word.sites));
+  for (const [what, step] of [['the element-name register', { t: 'mkTest', op: 'same' }], ['a step it does not know', { t: 'column' }]] as const) {
+    const rules = structuredClone(plain.rules);
+    (rules.find((r) => r.name === 'Block') as unknown as { alts: unknown[][] }).alts[0]!.unshift(step);
+    const got = planSites(rules, null, null, 'Doc');
+    check(`sites: an indent grammar whose block reads ${what} is refused`, got !== null && got.rules.length === 0 && got.refused.some((x) => x.rule === 'Item'), json(got));
+  }
+}
+
 // ── Go ──
 if (!have('go')) console.log('  go: (toolchain not found — skipped)');
 else {

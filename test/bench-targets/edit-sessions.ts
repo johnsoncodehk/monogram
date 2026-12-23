@@ -31,8 +31,7 @@ export const SESSIONS: Session[] = [
   { name: 'ts-broken', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' if (ok) { foo(a.b); }', rounds: 1, open: 11 },
   { name: 'html-strict', grammar: 'html', input: 'html-text.html', kind: 'doc', typed: 'hello world', rounds: 16, open: 5 },
   { name: 'html-broken', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<p>hi</p>', rounds: 1, open: 7 },
-  // (an indent grammar has no reuse of its tree yet: each keystroke allocates one, so few rounds hold several compactions)
-  { name: 'yaml-strict', grammar: 'yaml', input: 'services.yaml', kind: 'doc', typed: 'hello world', rounds: 2, open: 5, after: /value: fast/g },
+  { name: 'yaml-strict', grammar: 'yaml', input: 'services.yaml', kind: 'doc', typed: 'hello world', rounds: 10, open: 5, after: /value: fast/g },
   { name: 'yaml-broken', grammar: 'yaml', input: 'services.yaml', kind: 'total', typed: ', {a: b}', rounds: 1, open: 5, after: /ports: \[80, \d+/g },
 ];
 

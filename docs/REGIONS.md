@@ -823,7 +823,7 @@ compaction renumbers the same way.
   what an edit still does over the whole file, below).
 - Incremental tree reuse has one mechanism in every grammar and target: reuse SITES (a row per node
   made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in `src/ir/reuse-family.ts`):
-  nested sites (html, the Vue fixtures) or an entry group (the entry rule's repetition: plan A, an
+  nested sites (html, the Vue fixtures, yaml) or an entry group (the entry rule's repetition: plan A, an
   iteration one rule call: javascript, typescript, …; plan B, a head rule then token-led segments:
   envspec, envtpl, where an iteration that leaves other than one child is a head row after its slot
   rows and the head before the repetition is a site of its own). The older top-level entry driver
@@ -1035,8 +1035,11 @@ compaction renumbers the same way.
   5 with the bound tightened). A first attempt at the tighter bound (lex-match-plan.ts `ovr`,
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
-- An indent grammar (yaml) has no reuse plan (`planSites` refuses its nested nodes): an edit relexes a window but parses the whole
-  text again. Next in the edit-cost work, right after the windowed relex.
+- A YAML flow sequence's items make no rows (`planSites` refuses `FlowSeqEntry`: a rule that recognizes before it builds, a pick rule), so an edit
+  parses the whole sequence it stands in again. Trigger: a report of editing cost on JSON-like text.
+- A YAML text the lexer stops in (an unclosed flow before a line at its indentation, a tab: `INDENT_ERRORS`) leaves its document without tokens, so every
+  keystroke until the text lexes again reads it from its start, and the one that repairs it lexes and parses all of it: 12 of the 16 keystrokes of the
+  `yaml-broken` session. Exit: the document keeps the tokens before the error; trigger: the next work on typing cost.
 - A YAML document that is one flow collection (JSON-like text) holds no token the lexer can be restarted after, so an edit in it
   relexes the whole text, as before. Exit: the flow depth and its column kept as restart state; trigger: a report of
   editing cost on such a file.
