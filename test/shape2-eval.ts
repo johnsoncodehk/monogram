@@ -757,7 +757,7 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
 {
   const { emitParser } = await import('../src/targets/target.ts');
   const { tsTarget } = await import('../src/targets/target-ts.ts');
-  const { token, rule, defineGrammar, many, plus, oneOf, range, arm, field } = await import('../src/api.ts');
+  const { token, rule, defineGrammar, many, many1, plus, oneOf, range, arm, field } = await import('../src/api.ts');
   const { child, node, text } = await import('../src/shape/shape2-schema.ts');
   const at = join(tmpdir(), `shape2-built-${process.pid}`);
   type AnyShape = Parameters<typeof evaluateShape>[0];
@@ -800,12 +800,24 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   const m = await emitted(shape, 'losing');
   const built: string[] = [];
   m.observeBuilt((id: number, off: number, end: number) => built.push(`${m.shapeArms[id].rule}.${m.shapeArms[id].arm}@${off}:${end}`));
-  const v = m.parse('x! y');
+  const lost = m.parse('x! y');
   m.observeBuilt(null);
   assert.ok(same(m, shape, 'x! y'), 'the losing-candidate grammar: emitted ≡ evaluateShape'); passed++;
   assert.ok(built.includes('S.short@0:1'), `the losing candidate S.short at x is built (${built.join(' ')})`); passed++;
-  assert.ok(!JSON.stringify(v).includes('"Short","start":0'), 'and is in no value the parse returns'); passed++;
+  assert.ok(!JSON.stringify(lost).includes('"Short","start":0'), 'and is in no value the parse returns'); passed++;
   console.log(`  emitted shape-building parser: calc ≡ evaluateShape; losing candidate built and dropped (${built.join(' ')})`);
+
+  // A FOLD OVER A ONE-OR-MORE LIST that stands directly in an arm: `x+` is `x x*` in the engine, and the first `x` is an iteration as the
+  // others are, also where it is a sequence (`. name`; left out once: `a.b` was `a`, without an error).
+  {
+    const Chain = rule(() => [arm('chain', field('head', ID), many1('.', field('name', ID)))]);
+    const cg = defineGrammar({ name: 'chain', tokens: { WS, ID }, rules: { Chain }, entry: Chain });
+    const cs = defineShape(cg, { name: 'chain-ast', rules: { Chain: {
+      chain: fold('name', node('Id', { name: text('head') }, { from: 'head', to: 'head' }), 'acc', node('Dot', { of: v('acc'), name: text('name') }, { from: 'acc', to: 'name' })),
+    } } });
+    const cm = await emitted(cs, 'chain');
+    for (const src of ['a.b', 'a . b.c', 'a.b.c.d', 'a', 'a.']) { assert.ok(same(cm, cs, src), `a fold over a one-or-more list: emitted ≡ evaluateShape on ${JSON.stringify(src)}`); passed++; }
+  }
 
   // ARMS THAT BEGIN ALIKE (parser-ir.ts AltShare, shapeShares): `( head item* )` and `( head item* ]`, where an item is a
   // group again. Their common start is read once, and the arm whose end matched is built: the first, the second, one in the

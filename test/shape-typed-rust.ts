@@ -14,8 +14,8 @@ import { rustTarget } from '../src/targets/target-rust.ts';
 import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
-import { absent, c, child, cook, fold, iff, node, present, syn, text, v } from '../src/shape/shape2-schema.ts';
-import { alt, token, rule, defineGrammar, many, many1, opt, plus, oneOf, range, arm, field } from '../src/api.ts';
+import { absent, branch, c, child, cook, fold, iff, list, map, match, node, onKind, or, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
+import { alt, token, rule, defineGrammar, many, many1, not, opt, plus, oneOf, range, sep, arm, field } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
 import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -131,6 +131,39 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
     D: { dashes: node('Dashes', {}), stmt: child('stmt') },
     P: { program: node('P', { body: child('stmt') }) },
   } }), ['<a;', '<a b c.d;', '<a.b+c+d.e f;', '<a>/b;', '<a.b c d>e f.g/h.i+j;', '<a b>c;', 'x;', 'x - a!;', 'x - a - b! - c - d;', 'x - a - b;', 'x - a - b!- ;', '( - a -;', '( - a - b -;', '( -;', '( +;', '<a <b;', '']);
+}
+
+// Lists whose elements have several forms, each with its own values (`^ …` and `_ …`), and a list inside such an element: read whole, or after
+// a first element that has a name of its own, or empty. An element ends with its last token, a separator after the inner list too (`^ a,`).
+// Marks are one of four alternatives at one place. At `@ - a }` the last member is given up at the `}`: what it
+// put in its list must be gone from the list of members. The first of the one or more parts of `#a.b.c;` is a part as the others are. (src/shape/direct-plan.ts: a clause of a class, a member's modifiers.)
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const E = rule(() => [arm('name', field('id', ID)), arm('paren', '(', field('inner', E), ')')]);
+  const el = (): any => alt([not('_'), field('base', E)]);
+  const els = (): any => field('els', alt(arm('list', not(alt(ID, '(')), sep(field('rest', el()), ',')), arm('first', field('first', el()), opt(',', sep(field('rest', el()), ',')))));
+  const C = rule(() => [
+    arm('clauses', 'c', many(field('clause', alt(arm('up', field('word', '^'), els()), arm('down', field('word', '_'), els())))), '{', many(field('member', M)), opt('@', many('-', field('rest', E))), '}'),
+  ]);
+  const marks = (name: string): any => many(field(name, alt(['!', not(';')], ['?', not(';')], ['*', not(';')], ['+', not(';')])));
+  const M = rule(() => [arm('member', marks('mark'), opt('-', marks('after')), field('name', ID), ';'), arm('group', '@', many('-', field('of', E)), ';'), arm('chain', '#', field('head', ID), many1('.', field('part', ID)), ';')]);
+  const P = rule(() => [arm('program', many(field('item', C)))]);
+  const g = defineGrammar({ name: 'listforms', tokens: { WS, ID }, rules: { E, C, M, P }, entry: P });
+  const wrapped = (name: string) => branch(name, { e: onKind('base', { Paren: child('base') }, node('Wrap', { of: child('base') }, { from: 'base', to: 'base' })) });
+  const clause = (word: string) => {
+    const of = (types: any, to: string) => node('Clause', { word: c(word), types }, { from: 'word', to });
+    return branch('els', { list: iff(present('rest'), of(map('rest', wrapped('rest')), 'els'), of(list(), 'word')), first: of(list(wrapped('first'), spread(map('rest', wrapped('rest')))), 'els') });
+  };
+  const words = (name: string) => spread(map(name, match(text(name), { '!': c('Bang'), '?': c('Ask'), '*': c('Star'), '+': c('Plus') })));
+  check('listforms', defineShape(g, { name: 'listforms-ast', rules: {
+    E: { name: node('Id', { name: text('id') }), paren: node('Paren', { of: child('inner') }) },
+    C: { clauses: node('Class', { clauses: iff(present('clause'), map('clause', branch('clause', { up: clause('Up'), down: clause('Down') })), absent), members: child('member'), rest: child('rest') }) },
+    M: { member: node('Member', { marks: iff(or(present('mark'), present('after')), list(words('mark'), words('after')), absent), name: text('name') }), group: node('Group', { of: child('of') }),
+      chain: node('Chain', { name: fold('part', node('Id', { name: text('head') }, { from: 'head', to: 'head' }), 'acc', node('Dot', { of: v('acc'), name: text('part') }, { from: 'acc', to: 'part' })) }) },
+    P: { program: node('P', { body: child('item') }) },
+  } }), ['c { }', 'c ^ a { }', 'c ^ a, { }', 'c ^ a, b { }', 'c ^ a, (b), c, { }', 'c ^ { }', 'c ^ _ { }', 'c ^ a _ (b), c ^ (c) _ { }', 'c ^ (a) { x; } c _ b { }', 'c ^ , { }', 'c a { }',
+    'c { ! a; }', 'c { ! ? * + a; b; }', 'c { ! - a; - ? * a; + - ! ? b; - c; ! - ?; }', 'c { ! - a; - ? * a; + - ! ? b; - c; }', 'c { ! * ; }', 'c { x; @ - a - b; @; y; }', 'c { x; @ - a - b; @ - c - d }', 'c { @ - a }', 'c { @ }', 'c { @ - }', 'c { #a.b; #a . b.c; #a.b.c.d; }', 'c { #a; }', 'c ^ a { ! x; } c { ? y; }', '']);
 }
 
 // The nesting limit (parser-ir.ts DepthPlan): the typed parser prints a step that several arms share in place, where the CST

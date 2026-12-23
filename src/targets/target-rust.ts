@@ -644,6 +644,12 @@ const memoCondRs = (site: number | null, cond: string, recv: 'self' | 'p' = 'sel
 // (the demand log's length at the start, `km`: a grammar with slash forms)
 const memoStartRs = (site: string | number): string => `${SLASH_RS ? 'let km = self.lg_len(); ' : ''}let ml = self.cfm_in(${site});`;
 const memoEndRs = (site: string | number, start: string, ok: string): string => `self.cfm_end(${site}, ${start}, ${SLASH_RS ? 'km' : '0'}, ml, ${ok})`;
+// The same frame around the steps of an attempt built from locals, which ends in more than one place: `start` before them (in a block of its
+// own), `end(ok)` where they matched and where they failed; `known`: the attempt is known to fail here. n: a number no frame around has.
+const memoFrameRs = (site: number, n: number | string): { start: string; end: (ok: boolean) => string; known: string } => {
+  const own = (x: string): string => x.replace(/\b(km|ml)\b/g, `$1_${n}`);
+  return { start: `let cs_${n} = self.pos as isize; ${own(memoStartRs(site))} `, end: (ok) => `${own(memoEndRs(site, `cs_${n}`, String(ok)))};`, known: `ml_${n} < 0` };
+};
 // A candidate that may read a slash (Cand.slash): its comparison settles it first (trail.algo.ts won), and where it
 // is not taken its demands are undone (ended), to its mark, the log's length at its start: the `sl!` macro
 // (macrosRs) around the frame's condition, so the frames have no hooked forms of their own.
@@ -2645,6 +2651,7 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
     switch (x.f) {
       case 'val': return part(x.at, 'v'); case 'off': return part(x.at, 'o'); case 'end': return part(x.at, 'e'); case 'tag': return part(x.at, 't');
       case 'syn': return `syn_word(${part(x.at, 'f')}, ${synBitRs(x.k)})`; case 'arm': return `(T_STRI | SH_ARM_NAME[(${part(x.at, 'f')} >> 16) as usize] as u64)`;
+      case 'iend': return 'self.toks[self.pos - 1].end';
       default: return `${x.f}${x.at}`;   // (a list's: its locals)
     }
   };
@@ -2652,7 +2659,7 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
   const plan = (name: string, args: string[], after = ''): string => {
     const own = args.filter((x) => x.includes('self.'));
     const c = `a.${name}(${args.map((x) => (x.includes('self.') ? `x${own.indexOf(x)}` : x)).join(', ')})`;
-    const w = `self.b.with(|a| ${after === '' ? c : `{ let w = ${c}; ${after} w }`})`;
+    const w = `self.b.with(move |a| ${after === '' ? c : `{ let w = ${c}; ${after} w }`})`;
     return own.length ? `{ ${own.map((x, k) => `let x${k} = ${x}; `).join('')}${w} }` : w;
   };
   // Whether a branch's guard on the token it was taken on is all its first capture asks.
@@ -2728,9 +2735,10 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
       case 'opt': {
         const k = labels++, [mark, undo] = marks(k, c, c.body);
         first = null;
-        const body = within(c, () => run(c.body, c.clean ? `break 'o${k};` : `break 'o${k} false;`, nested));
+        const body = within(c, () => run(c.body, c.clean && c.memo === null ? `break 'o${k};` : `break 'o${k} false;`, nested));
         first = null; last = '';
-        const tries = c.clean ? `'o${k}: { ${body} }` : `${mark}if !'o${k}: { ${body} true } { ${undo}}`;
+        const m = c.memo === null ? null : memoFrameRs(c.memo, k), ran = `'o${k}: { ${body} true }`;
+        const tries = m !== null ? `${mark}${m.start}if ${m.known} || { let ok = ${ran}; ${m.end(true).replace('true', 'ok')} !ok } { ${undo}}` : c.clean ? `'o${k}: { ${body} }` : `${mark}if !${ran} { ${undo}}`;
         return c.guard === null || leafFirst(c.body) ? `{ ${tries} }` : `if self.${rsLib('ahead')}(${c.guard}, true) { ${tries} }`;
       }
       case 'alt': {
@@ -2738,14 +2746,15 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
         if (conds?.every((x) => x !== null) && c.branches.every((b) => b.clean)) { first = null; last = ''; return `if !(${conds.join(' || ')}) { ${fail} }`; }
         const tries = c.branches.map((b, i) => {
           // (a chosen branch that fails: the attempt around puts back what it took, or it does)
-          const alone = !c.predictive || !(b.clean || undone === 'all'), out = alone ? `break 'b${k}_${i};` : fail, [mark, undo] = alone ? marks(labels++, b, b.body, split) : ['', ''];
+          const alone = b.memo !== null || !c.predictive || !(b.clean || undone === 'all'), out = alone ? `break 'b${k}_${i};` : fail, [mark, undo] = alone ? marks(labels++, b, b.body, split) : ['', ''];
+          const m = b.memo === null ? null : memoFrameRs(b.memo, labels++), matched = m === null ? '' : `${m.end(true)} `;
           first = b.first === null ? null : onlyFirst(b.body, b.first) ? 'known' : 't';
           tk = 'u';
           const saved = decls, own: string[] = [];
           if (split) decls = own;
-          const steps = alone ? within(b, () => run(b.body, out, split ? decl : nested, close)) : run(b.body, out, split ? decl : nested, close), body = split ? `${declared(own)}${steps}` : `${steps} break 'a${k};`;
+          const steps = alone ? within(b, () => run(b.body, out, split ? decl : nested, `${matched}${close}`)) : run(b.body, out, split ? decl : nested, close), body = split ? `${declared(own)}${steps}` : `${steps} ${matched}break 'a${k};`;
           decls = saved;
-          const t = alone ? `${mark}'b${k}_${i}: { ${body} } ${undo}${c.predictive ? fail : ''}` : body;
+          const t = alone ? `${mark}${m === null ? '' : `${m.start}if !(${m.known}) { `}'b${k}_${i}: { ${body} } ${m === null ? '' : `${m.end(false)} } `}${undo}${c.predictive ? fail : ''}` : body;
           if (b.first !== null) return `if let Some(u) = ft${k} { if ${[...b.first.lits.map((l) => `u.lid == ${lidOf(o.ids, l)}`), ...b.first.toks.map((x) => `u.kid == ${kidOf(o.ids, x)}`)].join(' || ')} { ${t}} }`;
           return b.set === null || leafFirst(b.body) ? (mark === '' ? t : `{ ${t}}`) : `if self.${rsLib('ahead')}(${b.set}, true) { ${t}}`;
         });
@@ -2764,16 +2773,18 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
         first = null;
         const saved = decls;
         decls = own;
-        const body = within(c, () => run(c.body, c.clean ? `break 'l${i};` : `break 'i${i} false;`, null));
+        const m = c.memo === null ? null : memoFrameRs(c.memo, i);
+        const body = within(c, () => run(c.body, c.clean && m === null ? `break 'l${i};` : `break 'i${i} false;`, null));
         decls = saved;
         first = null; last = '';
         const word = (x: Source): string => (x.f === 'val' || x.f === 'syn' || x.f === 'arm' ? arg(x) : `${arg(x)} as u64`);
         const words = l === undefined ? [] : [...(l.elem ? ['w'] : []), ...l.words.map(word)];
         const elem = l?.elem ? ` let w = ${plan(l.elem.fn.name, l.elem.from.map(arg))};${wants('miss') ? ` if miss${n} == 0 && w & TAGM == T_MISS { miss${n} = w; }` : ''}` : '';
-        const push = `${wants('lend') ? ` lend${n} = self.toks[self.pos - 1].end;` : ''}${elem}${inner ? ` self.b.with(|a| a.ls.truncate(it${i}));` : ''}${l === undefined ? '' : words.length > 1 ? ` self.${rsLib('keep_n')}([${words.join(', ')}]);` : ` self.${rsLib('keep')}(${words[0] ?? '0'});`}`;
+        const push = `${wants('lend') ? ` lend${n} = self.toks[self.pos - 1].end;` : ''}${elem}${inner ? ` self.b.with(move |a| a.ls.truncate(it${i}));` : ''}${l === undefined ? '' : words.length > 1 ? ` self.${rsLib('keep_n')}([${words.join(', ')}]);` : ` self.${rsLib('keep')}(${words[0] ?? '0'});`}`;
         const each = `${inner ? `let it${i} = ${lsLenRs()}; ` : ''}${declared(own)}`;
         const guard = c.guard === null || (leafFirst(c.body) && !sep) ? null : `self.${rsLib('ahead')}(${c.guard}, true)`;
-        const once = c.clean ? `${each}${body}${push}` : `${mark}if !'i${i}: { ${each}${body}${push} true } { ${undo}break; }`;
+        const ran = `'i${i}: { ${each}${body}${push} true }`;
+        const once = m !== null ? `${mark}${m.start}if ${m.known} || { let ok = ${ran}; ${m.end(true).replace('true', 'ok')} !ok } { ${undo}break; }` : c.clean ? `${each}${body}${push}` : `${mark}if !${ran} { ${undo}break; }`;
         const loop = `'l${i}: loop { ${guard !== null && !sep ? `if !${guard} { break; } ` : ''}${once}${sep ? ` if !self.${rsLib('match_sep')}(${lidOf(o.ids, c.delim!)}) { break; }` : ''} }`;
         // (every iteration takes a token)
         const none = c.some ? ` if self.pos == at${i} { ${fail} }` : '';
@@ -2801,14 +2812,17 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
   return { list, code: run0.replace(/let (c\w+) = [tu]; (?!if)/g, (m, c0) => (run0.includes(`${c0}.`) ? m : '')) };
 }
 /** A committed arm built from its captures, its value `return`ed from the rule's value function; failing, what it advanced
- * is undone (undo: and what it built). state: what the frame leaves for the caller. */
-function directArmRs(d: DirectPlan, id: number, o: Omit<DirectSiteRs, 'fail' | 'end' | 'undone'>, state: string, undo: boolean, slash = false): string {
-  const x = directSiteRs(d, id, { ...o, fail: "break 'd;", undone: undo ? 'all' : 'pos', end: (value, flags) => `${state} return (${value(o.first === null ? 'self.toks[save].off' : 't.off')}, ${flags});` }), fails = x.code.includes("break 'd;"), body = x.code;
-  return `{ let save = self.pos;${undo ? ' let ck = self.b.checkpoint();' : ''}${slash ? ' let lm = self.lg_len();' : ''}${x.list ? ` let ls = ${lsLenRs()};` : ''} ${fails ? `'d: { ${body} }${slash ? ' self.ended(lm);' : ''} ${undoRs3('save', undo ? 'ck' : null, x.list ? 'ls' : null)}` : body} }`;
+ * is undone (undo: and what it built). state: what the frame leaves for the caller. memo: its failure-memo site (memoCondRs), whose
+ * frame is around the steps: they run unless the arm is known to fail here, and how they ended is told to the memo. */
+function directArmRs(d: DirectPlan, id: number, o: Omit<DirectSiteRs, 'fail' | 'end' | 'undone'>, state: string, undo: boolean, slash = false, memo: number | null = null): string {
+  const m = memo === null ? null : memoFrameRs(memo, 'a');
+  const x = directSiteRs(d, id, { ...o, fail: "break 'd;", undone: undo ? 'all' : 'pos', end: (value, flags) => `${m === null ? '' : `${m.end(true)} `}${state} return (${value(o.first === null ? 'self.toks[save].off' : 't.off')}, ${flags});` }), fails = x.code.includes("break 'd;"), body = x.code;
+  if (m !== null && !fails) throw new Error(`rust: arm ${id} is a memo site and cannot fail`);
+  return `{ let save = self.pos;${undo ? ' let ck = self.b.checkpoint();' : ''}${slash ? ' let lm = self.lg_len();' : ''}${x.list ? ` let ls = ${lsLenRs()};` : ''} ${m === null ? '' : m.start}${fails ? `${m === null ? '' : `if !(${m.known}) { `}'d: { ${body} }${m === null ? '' : ` ${m.end(false)} }`}${slash ? ' self.ended(lm);' : ''} ${undoRs3('save', undo ? 'ck' : null, x.list ? 'ls' : null)}` : body} }`;
 }
-type PrattPartsRs = { F: ReturnType<typeof prattForms>; B: ReturnType<typeof binaryForms>; lf: (f: string) => string; rowAt: (lid: string) => string; won: (c: NudCand) => string; preGated: boolean; L: PrattLowering };
+type PrattPartsRs = { F: ReturnType<typeof prattForms>; B: ReturnType<typeof binaryForms>; lf: (f: string) => string; rowAt: (lid: string) => string; won: (c: NudCand) => string; preGated: boolean; L: PrattLowering; fns: string[] };
 /** What the typed build prints otherwise than the CST build (prattRule). */
-function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, { F, B, lf, rowAt, won, preGated, L }: PrattPartsRs): Partial<PrattLowering> {
+function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, { F, B, lf, rowAt, won, preGated, L, fns }: PrattPartsRs): Partial<PrattLowering> {
   const id = (key: string): number => SHAPE_RS!.plan.armId(r.name, key);
   const lv = r.lv?.prefix || r.lv?.binary;
   const operand = (counted: true | undefined, bp: string): string => (counted ? `self.${r.name}_v_lv(${bp})` : `self.${r.name}_v(${bp})`);
@@ -2860,8 +2874,14 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
       return `{ self.pos += 1; ${directSiteRs(d, id(`nud${i}`), site({ held: new Map([[0, { o: 't.off', e: 't.end' }]]), end: (value, flags) => `${state} return (${value('t.off', 't.end')}, ${flags});` })).code} }`;
     },
     commitSeq: (c) => {
-      const d = c.site === null && !c.nullable ? directRs(id(`nud${c.i}`), ids) : null;
-      if (d !== null) return directArmRs(d, id(`nud${c.i}`), site({ skip: skipOf(c.i), first: 't' }), `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`}`, c.undo, c.slash);
+      const d = !c.nullable ? directRs(id(`nud${c.i}`), ids) : null;
+      if (d !== null) {
+        const arm = directArmRs(d, id(`nud${c.i}`), site({ skip: skipOf(c.i), first: 't' }), `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`}`, c.undo, c.slash, c.site);
+        if (!c.undo) return arm;
+        // A function of its own: its locals would be in the frame of every token this one is entered for, a name above all.
+        fns.push(`    #[inline(never)]\n    fn ${r.name}_nud${c.i}(&mut self, t: Tok) -> (u64, u64) {\n        ${arm}\n        (0, 0)\n    }`);
+        return `{ let v = self.${r.name}_nud${c.i}(t); if v.1 != 0 { return v; } }`;
+      }
       return commitBodyRs(id(`nud${c.i}`), { ...c, cond: memoCondRs(c.site, c.cond) }, c.capKept ? `{ self.form = ${c.form}; self.tail = ${c.tail}; }` : c.form === '0' ? `nud ${c.tail} ${c.capped}` : `{ self.form = ${c.form}; self.tail = ${c.tail}; self.capped = ${c.capped}; }`, false, c.slash, true);
     },
     demand: { ...L.demand, nud: (test, bp) => { const ask = `if self.demand(1) { let lm = self.lg_len() - 1; let n = self.${r.name}_nud(${bp ? 'min_bp' : ''}); if n.1 == 0 { self.undo(lm); } return n; }`; return test === null ? ask : `        if ${test} { ${ask} }`; } },
@@ -2887,7 +2907,7 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
                ${saved}${ck}${x.list ? ` let ls = ${lsLenRs()};` : ''}
                 ${memo === null ? `'d: { ${body} }` : `${memoStartRs(memo)}
                 if ml >= 0 { 'd: { ${body} }${ended(false)} }`}
-                self.back(led_save);${undo}${x.list ? ' self.b.with(|a| a.ls.truncate(ls));' : ''}${leave}
+                self.back(led_save);${undo}${x.list ? ' self.b.with(move |a| a.ls.truncate(ls));' : ''}${leave}
             }` : `{${saved}${x.list ? ` let ls = ${lsLenRs()};` : ''} ${body} }`;
     },
     postfixToks: (kids) => `            match t.kid {
@@ -3114,8 +3134,9 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
     }`,
   };
   // (as descriptors: a getter prints only what is read)
-  if (SHAPE_RS) Object.defineProperties(L, Object.getOwnPropertyDescriptors(typedPrattRs(r, ir, ids, ar, { F, B, lf, rowAt, won, preGated, L })));
-  return prattShell(r, ir, ids, L);
+  const fns: string[] = [];
+  if (SHAPE_RS) Object.defineProperties(L, Object.getOwnPropertyDescriptors(typedPrattRs(r, ir, ids, ar, { F, B, lf, rowAt, won, preGated, L, fns })));
+  return prattShell(r, ir, ids, L) + fns.map((f) => `\n${f}`).join('');
 }
 
 
@@ -4246,16 +4267,16 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     fn take_tok(&mut self, kid: u16) -> Option<Tok> { match self.peek() { Some(t) if t.kid == kid => { self.pos += 1; Some(t) } _ => None } }` : ''}${rsNeed('ls_len') ? `
     // The list stack of the arms built from their children's values: its length, words onto it, an attempt undone.
     ${RS_INLINE}
-    fn ls_len(&mut self) -> usize { self.b.with(|a| a.ls.len()) }` : ''}${rsNeed('keep') ? `
+    fn ls_len(&mut self) -> usize { self.b.with(move |a| a.ls.len()) }` : ''}${rsNeed('keep') ? `
     ${RS_INLINE}
-    fn keep(&mut self, w: u64) { self.b.with(|a| a.ls.push(w)) }` : ''}${rsNeed('keep_n') ? `
+    fn keep(&mut self, w: u64) { self.b.with(move |a| a.ls.push(w)) }` : ''}${rsNeed('keep_n') ? `
     ${RS_INLINE}
-    fn keep_n<const N: usize>(&mut self, ws: [u64; N]) { self.b.with(|a| a.ls.extend_from_slice(&ws)) }` : ''}${rsNeed('undo_l') ? `
-    fn undo_l(&mut self, m: (usize, (usize, usize), usize)) { self.back(m.0); self.b.restore(m.1); self.b.with(|a| a.ls.truncate(m.2)); }` : ''}${rsNeed('undo_b') ? `
+    fn keep_n<const N: usize>(&mut self, ws: [u64; N]) { self.b.with(move |a| a.ls.extend_from_slice(&ws)) }` : ''}${rsNeed('undo_l') ? `
+    fn undo_l(&mut self, m: (usize, (usize, usize), usize)) { self.back(m.0); self.b.restore(m.1); self.b.with(move |a| a.ls.truncate(m.2)); }` : ''}${rsNeed('undo_b') ? `
     ${RS_INLINE}
     fn undo_b(&mut self, m: (usize, (usize, usize))) { self.back(m.0); self.b.restore(m.1); }` : ''}${rsNeed('at_l') ? `
     ${RS_INLINE}
-    fn at_l(&mut self) -> (usize, (usize, usize), usize) { (self.pos, self.b.checkpoint(), self.b.with(|a| a.ls.len())) }` : ''}${rsNeed('at_b') ? `
+    fn at_l(&mut self) -> (usize, (usize, usize), usize) { (self.pos, self.b.checkpoint(), self.b.with(move |a| a.ls.len())) }` : ''}${rsNeed('at_b') ? `
     ${RS_INLINE}
     fn at_b(&mut self) -> (usize, (usize, usize)) { (self.pos, self.b.checkpoint()) }` : ''}${rsNeed('match_sep') ? `
     /// match_lit, the token left out of the child stack.
