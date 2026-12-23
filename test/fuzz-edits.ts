@@ -388,23 +388,32 @@ function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
 }
 
 // ── the deep mode: texts at the nesting limit ──
-/** A nest: open and close repeated around core, tail after it; max: the most levels a parse accepts. */
-type Nest = { open: string; close: string; core: string; tail: string; max: number };
+/** A nest: open and close repeated around core, head before and tail after it; max: the most levels a parse accepts. */
+type Nest = { head: string; open: string; close: string; core: string; tail: string; max: number };
 const NESTERS = [['(', ')'], ['[', ']'], ['{', '}'], ['<i>', '</i>'], ['- ', ''], ['if (a) ', ''], ['<b><i>', '</i></b>']] as const;
-const nested = (n: Nest, levels: number): string => n.open.repeat(levels) + n.core + n.close.repeat(levels) + n.tail;
+const nested = (n: Nest, levels: number): string => n.head + n.open.repeat(levels) + n.core + n.close.repeat(levels) + n.tail;
 const tooDeep = (lib: TsLib, text: string): boolean => { try { lib.parse(text); return false; } catch (e) { return /nesting/.test(String(e)); } };
 /** The grammar's nests: brackets and elements around a token or a snippet that a parse accepts at three levels and refuses for the limit at more. */
 function nestsOf(lib: TsLib, P: Pools): Nest[] {
   const out: Nest[] = [], deep = (text: string): boolean => tooDeep(lib, text);
   const cores = ['', ...new Set([...P.byKind.values()].flatMap((x) => x.slice(0, 3))), ...P.units.map((u) => u.trim()).filter((u) => u.length <= 12)].slice(0, 60);
+  const add = (n: Nest): boolean => {
+    if (freshOf(lib, nested(n, 3)) === null || !deep(nested(n, 400))) return false;
+    let hi = 400;
+    while (hi - n.max > 1) { const mid = (n.max + hi) >> 1; if (freshOf(lib, nested(n, mid)) !== null) n.max = mid; else hi = mid; }
+    out.push(n);
+    return true;
+  };
+  // (an element of a snippet, nested where it stands: a grammar may take elements only inside something)
+  const seen = new Set<string>();
+  for (const u of P.units) for (const m of u.matchAll(/<([A-Za-z][\w-]*)>/g)) {
+    const close = `</${m[1]}>`, z = u.indexOf(close, m.index);
+    if (z >= 0 && seen.size < 4 && !seen.has(close) && add({ head: u.slice(0, m.index), open: m[0], close, core: u.slice(m.index, z + close.length), tail: u.slice(z + close.length), max: 3 })) seen.add(close);
+  }
   for (const [open, close] of NESTERS) {
     let found = 0;
     for (const core of cores) for (const tail of ['', ';', '\n']) {
-      const n: Nest = { open, close, core, tail, max: 3 };
-      if (found >= 2 || freshOf(lib, nested(n, 3)) === null || !deep(nested(n, 400))) continue;
-      let hi = 400;
-      while (hi - n.max > 1) { const mid = (n.max + hi) >> 1; if (freshOf(lib, nested(n, mid)) !== null) n.max = mid; else hi = mid; }
-      out.push(n);
+      if (found >= 2 || !add({ head: '', open, close, core, tail, max: 3 })) continue;
       found++;
       break;
     }
@@ -695,6 +704,23 @@ for (const g of grammars) {
       show(lib, m);
       console.log(`  replay: node test/fuzz-edits.ts${GOAL === undefined ? '' : ` --goal=${GOAL}`} --replay='${JSON.stringify(m).replace(/'/g, "'\\''")}'`);
     }
+  }
+  // At the limit the targets are also compared with one another: each has to count the same levels, and refuse a text at the same token.
+  const deepTexts = [...new Set(sessions.filter((s) => s.mode === 'deep').flatMap((s) => [s.t0, ...(sessionTexts(s) ?? [])]))].filter((t) => /^[\x00-\x7f]*$/.test(t));
+  if (deepTexts.length && nativeKinds(lib).includes('total')) for (const r of p.runners.slice(1)) {
+    let differ = 0;
+    for (let a = 0; a < deepTexts.length; a += 1000) {
+      const part = deepTexts.slice(a, a + 1000), want = p.runners[0]!.total(part);
+      let got: Total[];
+      try { got = r.total(part); } catch { continue; /* a text that crashes the runner: reported below */ }
+      part.forEach((text, k) => {
+        const x = want[k]!, y = got[k]!;
+        if (same([x.cst ?? null, x.errors, x.strict ?? null], [y.cst ?? null, y.errors, y.strict ?? null])) return;
+        if (differ++ < 2) console.log(`MISMATCH ${g}/${r.label} deep seed ${seed}: parseTotal of a text ≢ TypeScript's: strict ${JSON.stringify(y.strict ?? null)}, TypeScript's ${JSON.stringify(x.strict ?? null)}\n  text: ${JSON.stringify(text)}`);
+      });
+    }
+    nativeBad += differ;
+    console.log(`  ${g}/${r.label}: ${deepTexts.length} texts at the nesting limit parsed as TypeScript parses them${differ ? `: ${differ} DIFFER` : ''}`);
   }
   for (const r of p.runners.slice(1)) for (const kind of nativeKinds(lib)) {
     const t = Date.now(), firsts = nativeFirst(r, kind, sessions);

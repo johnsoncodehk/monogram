@@ -13,7 +13,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
 | inline choice | 128 | 65 | 0 | 63 | 0 | 63 |
 | star | 85 | 84 | 0 | 1 | 0 | 56 |
-| opt | 91 | 60 | 0 | 31 | 0 | 51 |
+| opt | 91 | 58 | 0 | 33 | 0 | 51 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
 
 | finding | count |
@@ -369,7 +369,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - BindingPattern (2 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
-- one token, no mark: 1 star, 2 opt, 1 sep
+- one token, no mark: 1 star, 1 sep
+- BindingPattern / array: `opt(ArrayBindingElement)`: by attempt
+- BindingPattern / array: `opt(ArrayBindingElement)`: by attempt
 
 ### Binding
 

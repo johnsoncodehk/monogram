@@ -1125,6 +1125,15 @@ export const DEPTH_ROW_SHIFT = Math.log2(DEPTH_QUANT) - 2;
 // a body before it consumed a token (a statement's expression, a declaration's binding) x4, a call
 // after a token (a bracket's inside, an `if` body) x1. (A led weighed as a single call made the
 // TypeScript plan count `as T`, `satisfies T`, `<T>x` instead of a method body inside an object type.)
+// Whether a body enters a level before it consumed a token (its first step that can consume is a counted call): whether it
+// is attempted then decides what the parse counts, so every target attempts it at the same tokens.
+const countsFirst = (steps: Step[]): boolean => {
+  for (const s of steps.flatMap((x) => (x.t === 'seq' || x.t === 'ctx' || x.t === 'mk' ? x.steps : [x]))) {
+    if (s.t === 'alt' ? s.branches.some(countsFirst) : 'lv' in s ? s.lv === true : countsFirst(stepKids(s))) return true;
+    if (s.t === 'lit' || s.t === 'altlit' || s.t === 'tok' || s.t === 'rule' || s.t === 'ruleBp' || s.t === 'alt' && s.branches.every((b) => b.length > 0)) return false;
+  }
+  return false;
+};
 type DepthSite = { arcs: [string, string][]; w: number; mark: () => void; self: boolean };
 export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], demand?: DemandIR): DepthPlan {
   const fixed: [string, string][] = [];
@@ -2659,8 +2668,19 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const voids = [...a.nullableRules].some((n) => n !== entry || grammar.rules.some((r) => refersTo(r.body, n)));
   // The goals: each one's context word and goal word, the two parts of the word its equations make.
   const goals = goalWords(grammar);
+  const depth = depthPlan(rules, lookaheads, shared, assignTargets?.demand);
+  // A guard only some targets take (ruleGuard) does not stand before a counted call: where it refuses, no level is
+  // entered, and the target would hold one level more than the others, which enter it before the rule refuses the token.
+  if (facts.calleeFirstGuards) {
+    const settle = (s: Step): void => {
+      if (s.t === 'star' || s.t === 'opt' || s.t === 'sep') { const body = stepKids(s); if (countsFirst(body) && seqFirst(body) === null) delete s.guard; }
+      stepKids(s).forEach(settle);
+    };
+    for (const b of [...rules, ...(assignTargets?.demand?.rd ?? [])].flatMap(ruleBodies)) b.forEach(settle);
+    for (const b of [...(assignTargets?.demand?.twins ?? []).map((t) => t.steps), ...lookaheads, shared]) b.forEach(settle);
+  }
   const gates = tokenGates(grammar);
-  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
+  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -2970,7 +2990,7 @@ export type StepLowering = {
   ids: LexIdPlan;
   builds: boolean;                               // a building form; else it recognizes: it keeps no list and computes no form
   records?: { rules: ReadonlySet<string>; shared: readonly boolean[] };   // a recording form: the rules and shared steps that have one (Forms.siteRules, siteShared)
-  noGuards?: true;                               // the target attempts bodies unguarded here (a guard only skips attempts that cannot match)
+  noGuards?: true;                               // the target attempts bodies unguarded here (a guard only skips attempts that cannot match); not those that enter a level first (countsFirst)
   inner(): StepLowering;                         // the lowering inside a body or a choice (a target whose closures take their own receiver)
   shared(id: number, rec: boolean): string;      // a call of ParserIR.shared[id] in this form (rec: its recording form)
   lit(lid: number): string;
@@ -3087,8 +3107,9 @@ export function stepExpr(s: Step, L: StepLowering): string {
 // A separator's accumulator step: nothing in a recognizing form.
 const accSep = (L: StepLowering): string => (L.builds ? L.accSep() : 'true');
 // An opt's or sep's one attempt, made only when its guard admits the next token (refused: true).
+const guardOf = (guard: number | undefined, body: Step[], L: StepLowering): number | undefined => (L.noGuards && !countsFirst(body) ? undefined : guard);
 const attempt = (guard: number | undefined, L: StepLowering, run: (guarded: boolean) => string): string =>
-  (guard === undefined || L.noGuards ? run(false) : `(!${L.ahead(guard, true)} || ${run(true)})`);
+  (guard === undefined ? run(false) : `(!${L.ahead(guard, true)} || ${run(true)})`);
 /** The step itself, printed in place (a shared step's function body; every other step's site). */
 export function stepBody(s: Step, L: StepLowering): string {
   switch (s.t) {
@@ -3111,11 +3132,11 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'star': {
       const I = L.inner(), st = s.step;
       const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I), I);
-      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, L.noGuards ? null : s.guard ?? null, markOf(s, L));
+      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, guardOf(s.guard, [st], L) ?? null, markOf(s, L));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
-    case 'opt': { const I = L.inner(), b = kept(s.fmemo, s.steps.map((x) => stepExpr(x, I)).join(' && '), I); return attempt(s.guard, L, (guarded) => L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, markOf(s, L), guarded)); }
-    case 'sep': { const I = L.inner(), b = `${s.accSep ? `${accSep(I)} && ` : ''}${kept(s.fmemo, stepExpr(s.elem, I), I)}`; return attempt(s.guard, L, (guarded) => L.sep(b, sepDelimLid(L.ids, s.delim), markOf(s, L), guarded)); }
+    case 'opt': { const I = L.inner(), b = kept(s.fmemo, s.steps.map((x) => stepExpr(x, I)).join(' && '), I); return attempt(guardOf(s.guard, s.steps, L), L, (guarded) => L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, markOf(s, L), guarded)); }
+    case 'sep': { const I = L.inner(), b = `${s.accSep ? `${accSep(I)} && ` : ''}${kept(s.fmemo, stepExpr(s.elem, I), I)}`; return attempt(guardOf(s.guard, [s.elem], L), L, (guarded) => L.sep(b, sepDelimLid(L.ids, s.delim), markOf(s, L), guarded)); }
     case 'altlit': return L.altlit(s.opts.map((o) => lidOf(L.ids, o.value)));
     case 'alt': {
       if (s.or === undefined) return L.inPlace('alt', stepStmts(s, L.inner()));

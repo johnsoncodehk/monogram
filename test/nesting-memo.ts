@@ -11,9 +11,9 @@
 //
 //   node test/nesting-memo.ts [--texts=600] [--seeds=1,2,3] [--targets=go,rust]
 //
-// `--targets`: the Go and the Rust parser on the same texts, each against itself without its memo (the nightly native job,
-// .github/workflows/fuzz-edits.yml: one build of each). Not against the TypeScript parser: near the limit the Rust one
-// counts levels otherwise on 5 of 6,000 such texts, with the memo and without.
+// `--targets`: the Go and the Rust parser on the same texts, each against itself without its memo and against the TypeScript
+// parser (the nightly native job, .github/workflows/fuzz-edits.yml: one build of each): every target counts the same levels, so
+// it refuses a text at the same token (parser-ir.ts countsFirst; Rust once counted one less at an empty array pattern).
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,7 +56,7 @@ const right = await parser('right', src), wrong = await Promise.all(Object.entri
 const noMemo = await parser('no-memo', swap(src, 'function cfmHit(k: number): boolean {', 'function cfmHit(k: number): boolean { if (k >= 0) return false;'));
 
 const NEST: [string, string][] = [['(', ')'], ['[', ']'], ['g(', ')'], ['(a, (', '))'], ['(b = (', ')) => 1'], ['`${', '}`'], ['h<A<', '>>(1)'], ['(class { m() { ', ' } });'], ['f(() => { ', ' });'], ['({ a: ', ' })'], ['{ ', ' }'], ['async (', ') => 1']];
-const texts: string[] = [], want: string[] = [], bad: string[] = [];
+const texts: string[] = [], want: string[] = [], ts: string[] = [], bad: string[] = [];
 for (const s of SEEDS) {
   let seed = s;
   const rnd = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 2147483648), pick = <T,>(x: T[]): T => x[Math.floor(rnd() * x.length)]!;
@@ -65,7 +65,7 @@ for (const s of SEEDS) {
     let a = rnd() < 0.5 ? '{ ' : '', b = rnd() < 0.5 ? ' }' : '';
     for (let k = 4 + Math.floor(rnd() * 8); k > 0; k--) { const [o, c] = pick(NEST); a += o; b = c + b; }
     const t = a + pick(['y', 'y', '', 'y q', '(y']) + b, w = noMemo(t), r = right(t);
-    texts.push(t); want.push(w);
+    texts.push(t); want.push(w); ts.push(r);
     if (r !== w) bad.push(`ts, seed ${s}: ${JSON.stringify(t)}\n    without the memo ${w.slice(0, 200)}\n    with it          ${r.slice(0, 200)}`);
     wrong.forEach((x, j) => { if (x.run(t) !== w) found[j]!++; });
   }
@@ -73,7 +73,7 @@ for (const s of SEEDS) {
   console.log(`nesting-memo: seed ${s}: ${TEXTS} texts, ${new Set(texts.slice(from)).size} distinct, ${want.slice(from).filter((w) => w.includes('deeper than')).length} past the limit; ${wrong.map((x, j) => `${x.n}: wrong on ${found[j]}`).join('; ')}`);
 }
 
-// Every text by both parsers: a line per text they disagree on, and the number of texts read.
+// Every text by both parsers: four lines per text where one of them or the TypeScript parser (the second file) differs, and the number of texts read.
 const GO = `package main
 
 import ("fmt"; "os"; "strings"; a "nestmemo/memo"; b "nestmemo/nomemo")
@@ -86,7 +86,8 @@ ${['a', 'b'].map((p) => `func ${p}Out(t string) string {
 }
 `).join('')}func main() {
 	f, _ := os.ReadFile(os.Args[1]); l := strings.Split(string(f), "\\n")
-	for _, t := range l { if x, y := aOut(t), bOut(t); x != y { fmt.Printf("%s\\n    without the memo %s\\n    with it          %s\\n", t, y, x) } }
+	g, _ := os.ReadFile(os.Args[2]); ts := strings.Split(string(g), "\\n")
+	for i, t := range l { if x, y := aOut(t), bOut(t); x != y || x != ts[i] { fmt.Printf("%s\\n    without the memo %s\\n    with it          %s\\n    TypeScript       %s\\n", t, y, x, ts[i]) } }
 	fmt.Println(len(l))
 }
 `;
@@ -99,12 +100,13 @@ ${['memo', 'nomemo'].map((p) => `fn ${p}_out(t: &str) -> String {
     o.join("|")
 }
 `).join('')}fn main() {
-    let f = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap(); let mut n = 0;
-    for t in f.split('\\n') { n += 1; let (x, y) = (memo_out(t), nomemo_out(t)); if x != y { println!("{t}\\n    without the memo {y}\\n    with it          {x}"); } }
+    let (f, g) = (std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap(), std::fs::read_to_string(std::env::args().nth(2).unwrap()).unwrap()); let mut n = 0;
+    for (t, ts) in f.split('\\n').zip(g.split('\\n')) { n += 1; let (x, y) = (memo_out(t), nomemo_out(t)); if x != y || x != ts { println!("{t}\\n    without the memo {y}\\n    with it          {x}\\n    TypeScript       {ts}"); } }
     println!("{n}");
 }
 `;
 writeFileSync(join(dir, 'texts'), texts.join('\n'));
+writeFileSync(join(dir, 'ts'), ts.join('\n'));
 for (const t of TARGETS) {
   const d = join(dir, t), bin = join(d, 'run'), go = t === 'go';
   mkdirSync(d);
@@ -116,10 +118,10 @@ for (const t of TARGETS) {
   }
   if (go) { writeFileSync(join(d, 'go.mod'), 'module nestmemo\n\ngo 1.21\n'); writeFileSync(join(d, 'main.go'), GO); cachedGoBuild(['-o', bin, '.'], { cwd: d }); }
   else { writeFileSync(join(d, 'main.rs'), RUST); cachedRustc(['-O', '--edition', '2021', '-o', bin, 'main.rs'], { cwd: d }); }
-  const got = execFileSync(bin, [join(dir, 'texts')], { encoding: 'utf8', maxBuffer: 1 << 29 }).trimEnd().split('\n'), read = +got.pop()!;
+  const got = execFileSync(bin, [join(dir, 'texts'), join(dir, 'ts')], { encoding: 'utf8', maxBuffer: 1 << 29 }).trimEnd().split('\n'), read = +got.pop()!;
   if (read !== texts.length) bad.push(`${t}: ${read} of ${texts.length} texts read`);
-  if (got.length) bad.push(`${t}: ${got.length / 3} texts, the first: ${got.slice(0, 3).map((l) => l.slice(0, 220)).join('\n  ')}`);
-  console.log(`nesting-memo: ${t}: ${read} texts, ${got.length / 3} other than without the memo`);
+  if (got.length) bad.push(`${t}: ${got.length / 4} texts, the first: ${got.slice(0, 4).map((l) => l.slice(0, 220)).join('\n  ')}`);
+  console.log(`nesting-memo: ${t}: ${read} texts, ${got.length / 4} other than without the memo or in TypeScript`);
 }
 if (bad.length) { console.error(`✗ nesting-memo: ${bad.length} wrong\n  ${bad.slice(0, 12).join('\n  ')}`); process.exit(1); }
 console.log('✓ nesting-memo: a remembered failure is used only where the levels it needs are left');

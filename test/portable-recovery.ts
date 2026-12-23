@@ -584,6 +584,8 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
     [nest('(', '1', ')', 145), [145, 146, DEEP], [[0, 291, DEEP]]],
     // a broken text past the limit (unclosed): one `$error` over the deep region, the rest parsed
     [nest('(', '1', '', 300), [145, 146, DEEP], [[0, 300, DEEP]]],
+    [`(${nest('[', '', ']', 144)}) => 1;`, null, []],
+    [`(${nest('[', '', ']', 145)}) => 1;`, [146, 147, DEEP], [[0, 295, DEEP]]],
   ],
   typescript: [
     [nest('(', '1', ')', 145), null, []],
@@ -591,6 +593,10 @@ const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [num
     [nest('(', '1', '', 300), [146, 147, DEEP], [[0, 300, DEEP]]],
     // the limit is passed at the end of the text: no token is there (Go and Rust panicked reading it)
     [nest('(', '', '', 146), [146, 146, DEEP], [[0, 146, DEEP]]],
+    // array patterns, the innermost empty: whether its element is tried at the `]` decides what is counted (countsFirst; Rust
+    // did not try it, and accepted a level more)
+    [`(${nest('[', '', ']', 145)}) => 1;`, null, []],
+    [`(${nest('[', '', ']', 146)}) => 1;`, [147, 148, DEEP], [[0, 297, DEEP]]],
     // a failure the parse remembers (candmemo.algo.ts) used with fewer levels left than its run reached: the text was
     // refused at its first `{`, with a `}` missing 103 times, and not at the limit
     [nest('{ ', `(b = (g(\`\${${nest('[', 'y q', ']', 38)}}\`))) => 1`, ' }', 103), [255, 256, DEEP], [[0, 304, DEEP], [307, 512, "unexpected '}'"]]],
