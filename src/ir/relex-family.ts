@@ -972,7 +972,7 @@ const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex, pMax: Ex = 
   call('relexAlign', oldText, oldToks, newText, newToks, I(-1), len(newToks), len(newToks), I(0), I(0), I(0), pMax);
 
 // The end of a windowed step: the document's two lists changed IN PLACE (the old tokens (rb, oIdx]
-// replaced by the window's, every token after them moved by delta in one pass over both lists), and
+// replaced by the window's, every token after them moved by delta), and
 // the step's alignment, taken from the window instead of computed over the file: the tokens up to
 // rb are kept and the ones after oIdx are the old ones moved, so relexAlign starts there and goes
 // on over the window's own tokens (an edit that leaves a token of the window as it was). It runs
@@ -995,10 +995,7 @@ function relexSpliceFn(): Fn {
       { k: 'spliceIn', list: 'toks', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('win'), n: x('wn') },
       { k: 'spliceIn', list: 'tk', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('scratch'), n: x('wn') },
       if_(ne('delta', I(0)), [
-        for_('j', add(add('rb', I(1)), 'wn'), len('toks'), [
-          { k: 'shiftAt', list: 'toks', i: x('j'), delta: x('delta') },
-          { k: 'shiftAt', list: 'tk', i: x('j'), delta: x('delta') },
-        ]),
+        { k: 'shiftFrom', lists: ['toks', 'tk'], from: add(add('rb', I(1)), 'wn'), delta: x('delta') },
       ]),
       ret('toks', 'tk', 'prefix', 'suffix'),
     ],

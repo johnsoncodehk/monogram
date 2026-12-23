@@ -158,9 +158,9 @@ export type Stmt =
   // Every element of a list (of the same type) pushed onto a local list, in order.
   | { k: 'extend'; list: string; from: Expr }
   // A local list (metas or toks) changed in place: its elements [a, b) replaced by the first n of `from` (a list of the
-  // same type; the elements after b move); element i moved by delta units (its off and end; its other fields kept).
+  // same type; the elements after b move). Two local lists of one length: their elements from `from` on moved by delta units (their off and end; their other fields kept).
   | { k: 'spliceIn'; list: string; a: Expr; b: Expr; from: Expr; n: Expr }
-  | { k: 'shiftAt'; list: string; i: Expr; delta: Expr }
+  | { k: 'shiftFrom'; lists: [string, string]; from: Expr; delta: Expr }
   // Meta i of a local list changed in place: its pd moved by dpd, its flags lc (flip's bit 0) and lb (bit 1) turned over.
   | { k: 'carryAt'; list: string; i: Expr; dpd: Expr; flip: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
@@ -525,9 +525,10 @@ export interface RelexLowering {
     setAt(id: string, i: string, val: string): Lines;
     push(cx: Cx, list: string, rs: R[]): Lines;
     truncate(cx: Cx, list: string, n: R): Lines;
-    // list = list with [a, b) replaced by from[0, n) (in place where the target can); list[i] moved by delta.
+    // list = list with [a, b) replaced by from[0, n) (in place where the target can); both lists' [from..] moved by delta, in ONE loop (it runs for every
+    // token after an edit, and memory is what it waits for: both are read at once).
     spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
-    shiftAt(cx: Cx, list: string, ty: ListTy, i: R, delta: R): Lines;
+    shiftFrom(cx: Cx, lists: { id: string; ty: ListTy }[], from: R, delta: R): Lines;
     carryAt(cx: Cx, list: string, i: R, dpd: R, flip: R): Lines;
     for(cx: Cx, v: string, from: R, to: R, body: Lines): Lines;
     forEach(v: string, list: string, body: Lines): Lines;
@@ -869,7 +870,8 @@ class Printer implements Cx {
         case 'set': mutable.add(s.name); reassigned.add(s.name); break;
         case 'setCall': for (const n of s.names) { mutable.add(n); reassigned.add(n); } break;
         case 'setAt': case 'push': case 'truncate': if (!s.eng) mutable.add(s.list); break;
-        case 'extend': case 'shiftAt': case 'carryAt': mutable.add(s.list); break;
+        case 'extend': case 'carryAt': mutable.add(s.list); break;
+        case 'shiftFrom': for (const l of s.lists) mutable.add(l); break;
         case 'spliceIn': mutable.add(s.list); reassigned.add(s.list); break;
         case 'setField': mutable.add(s.name); break;
         case 'run': {
@@ -962,11 +964,17 @@ class Printer implements Cx {
         if (!v || !isList(v.ty) || r.ty !== v.ty) throw new Error(`algo-ir: extend ${s.list} by ${r.ty}`);
         return this.recL().extend(this, this.id(s.list), r);
       }
-      case 'spliceIn': case 'shiftAt': {
+      case 'shiftFrom': {
+        const lists = s.lists.map((l) => {
+          const v = this.env.get(l);
+          if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks')) throw new Error(`algo-ir: shiftFrom of ${l}: an owned list of metas or toks`);
+          return { id: this.id(l), ty: v.ty };
+        });
+        return this.rx().stmt.shiftFrom(this, lists, this.expr(s.from), this.expr(s.delta));
+      }
+      case 'spliceIn': {
         const v = this.env.get(s.list);
-        // (spliceIn also of ints: every target's splice is its list's own; shiftAt moves a meta's or a token's positions)
-        if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks' && !(s.k === 'spliceIn' && v.ty === 'ints'))) throw new Error(`algo-ir: ${s.k} of ${s.list}: an owned list of metas or toks (spliceIn: or ints)`);
-        if (s.k === 'shiftAt') return this.rx().stmt.shiftAt(this, this.id(s.list), v.ty, this.expr(s.i), this.expr(s.delta));
+        if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks' && v.ty !== 'ints')) throw new Error(`algo-ir: spliceIn of ${s.list}: an owned list of metas, toks or ints`);
         const from = this.expr(s.from);
         if (from.ty !== v.ty) throw new Error(`algo-ir: spliceIn ${s.list} from ${from.ty}`);
         return this.rx().stmt.spliceIn(this, this.id(s.list), v.ty, this.expr(s.a), this.expr(s.b), from, this.expr(s.n));

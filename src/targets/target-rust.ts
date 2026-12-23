@@ -5071,7 +5071,9 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       push: (_cx, l, rs) => [rs.length === 1 ? `${l}.push(${rs[0]!.c});` : `${l}.extend_from_slice(&[${rs.map((r) => r.c).join(', ')}]);`],
       truncate: (cx, l, r) => [`${l}.truncate(${cx.coerce(r, 'usize')});`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
-      shiftAt: (cx, l, _ty, i, d) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.off = (e.off as isize + ${cx.coerce(d, 'isize')}) as u32; e.end = (e.end as isize + ${cx.coerce(d, 'isize')}) as u32; }`],
+      // (the slices zipped: no bounds check; one loop, both lists read at once: a loop per list took more time on a 9 MB text)
+      shiftFrom: (cx, lists, from, d) => ['{', `    let (from, by) = (${cx.coerce(from, 'usize')}, ${cx.coerce(d, 'isize')} as u32);`,
+        `    for (a, b) in ${lists[0]!.id}[from..].iter_mut().zip(&mut ${lists[1]!.id}[from..]) { ${['a', 'b'].map((e) => `${e}.off = ${e}.off.wrapping_add(by); ${e}.end = ${e}.end.wrapping_add(by);`).join(' ')} }`, '}'],
       carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.pd = (e.pd as isize + ${cx.coerce(d, 'isize')}) as u16; e.flags ^= (${cx.coerce(f, 'isize')} << 1) as u8; }`],
       for: (cx, v, from, to, body) => [`for ${v} in ${cx.coerce(from, 'isize')}..${cx.coerce(to, 'isize')} {`, ...rsBlock(body), '}'],
       forEach: (v, l, body) => [`for ${v} in ${l} {`, ...rsBlock(body), '}'],

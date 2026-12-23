@@ -4323,7 +4323,15 @@ func tab${name}Decoded() []int {
       truncate: (cx, l, r) => [`${l} = ${l}[:${cx.coerce(r, 'int')}]`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
       // (a meta's and a token's positions are stored in their own widths)
-      shiftAt: (cx, l, ty, i, d) => { const at = `${l}[${cx.coerce(i, 'int')}]`, by = cx.coerce(d, 'int'); return ty === 'metas' ? [`${at}.Off += int32(${by})`, `${at}.End += int32(${by})`] : [`${at}.Off = uint32(int(${at}.Off) + ${by})`, `${at}.End = uint32(int(${at}.End) + ${by})`]; },
+      // (four at a time: Go neither unrolls nor vectorizes, and the loop's own steps are more than the two additions)
+      shiftFrom: (cx, lists, from, d) => {
+        const T = (ty: string): string => (ty === 'metas' ? 'alignMeta' : 'Tok'), by = (at: string, ty: string): string => `${at}.Off += ${ty === 'metas' ? 'int32' : 'uint32'}(by); ${at}.End += ${ty === 'metas' ? 'int32' : 'uint32'}(by)`;
+        const [a, b] = [lists[0]!, lists[1]!], f = cx.coerce(from, 'int');
+        return ['{', `\ta, b, by := ${a.id}[${f}:], ${b.id}[${f}:], ${cx.coerce(d, 'int')}`,
+          '\tfor ; len(a) >= 4 && len(b) >= 4; a, b = a[4:], b[4:] {', `\t\tp, q := (*[4]${T(a.ty)})(a), (*[4]${T(b.ty)})(b)`,
+          ...[0, 1, 2, 3].map((i) => `\t\t${by(`p[${i}]`, a.ty)}; ${by(`q[${i}]`, b.ty)}`), '\t}',
+          `\tfor i := range a { ${by('a[i]', a.ty)}; ${by('b[i]', b.ty)} }`, '}'];
+      },
       carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at}.Pd += uint16(${cx.coerce(d, 'int')})`, `${at}.Flags ^= uint8(${cx.coerce(f, 'int')} << 1)`]; },
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],

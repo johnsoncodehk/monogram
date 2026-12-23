@@ -229,7 +229,7 @@ const sexpr: Lowering = {
       push: (_cx, l, rs) => [form('push!', l, ...rs.map((r) => r.c))],
       truncate: (_cx, l, r) => [form('truncate!', l, r.c)],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [form('splice!', l, a.c, b.c, from.c, n.c)],
-      shiftAt: (_cx, l, _ty, i, d) => [form('shift-nth!', l, i.c, d.c)],
+      shiftFrom: (_cx, lists, from, d) => [form('shift-from!', ...lists.map((l) => l.id), from.c, d.c)],
       carryAt: (_cx, l, i, d, f) => [form('carry-nth!', l, i.c, d.c, f.c)],
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
@@ -289,7 +289,7 @@ const HEAD: Partial<Record<Stmt['k'], string[]>> = {
   let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], truncate: ['truncate!'], setEng: ['set!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
   lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
-  spliceIn: ['splice!'], shiftAt: ['shift-nth!'], carryAt: ['carry-nth!'],
+  spliceIn: ['splice!'], shiftFrom: ['shift-from!'], carryAt: ['carry-nth!'],
 };
 function census(fns: Fn[]): Map<string, number> {
   const sigs = new Map(fns.map((f) => [f.name, f]));

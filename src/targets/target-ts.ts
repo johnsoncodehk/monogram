@@ -2521,7 +2521,8 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       truncate: (_cx, l, r) => [`${l}.length = ${r.c};`],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
       // (a Tok and a meta are objects the list holds: moved where they are)
-      shiftAt: (_cx, l, _ty, i, d) => [`${l}[${i.c}].off += ${d.c}; ${l}[${i.c}].end += ${d.c};`],
+      // (one loop: a token's Tok and meta lie side by side in memory, and a loop per list took twice the time on a 9 MB text)
+      shiftFrom: (_cx, lists, from, d) => [`for (let j = ${from.c}; j < ${lists[0]!.id}.length; j++) {`, ...lists.map((l) => `  ${l.id}[j].off += ${d.c}; ${l.id}[j].end += ${d.c};`), '}'],
       // (in a document's parse the list is a copy whose entries are the document's: the entry is copied first)
       carryAt: (_cx, l, i, d, f) => [`${SLASH_TS ? `if (_gm !== null) ${l}[${i.c}] = { ...${l}[${i.c}] }; ` : ''}${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${tsWrap(f, ATOM)} << 1;`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
