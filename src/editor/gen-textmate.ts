@@ -4789,6 +4789,8 @@ function finishedRules(of: Grammar): TmGrammar {
   };
   // … and a list of types also at a line that begins with a call: no type is a name and a `(`.
   const typeWords = [...typeLiterals].filter(isKeywordLiteral).map(escapeRegex);
+  // … and the head of a class at a line that begins with the word of an import or export.
+  const moduleAtLine = facts.moduleLists ? `|^(?=\\s*(?:${facts.moduleLists.heads.map(escapeRegex).join('|')})\\s)` : '';
   const callAtLine = typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${identPattern}\\s*\\()` : '';
   const listEnd = (foreign: string): string => (typeLines ? `|(?=[${foreign}])${callAtLine}${statementAtLine()}` : '');
   for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}');
@@ -5354,7 +5356,13 @@ function finishedRules(of: Grammar): TmGrammar {
     // it ends at a line that begins with `) {`.
     const round = nestedBracket(')')[0]?.include.slice(1), at = paramsInnerPatterns.findIndex((x) => 'include' in x && x.include === `#${round}`);
     if (round && at >= 0 && repository['decorator-call'] && facts.allLiterals.has('{')) {
-      repository['unfinished-call'] = { ...repository[round], end: `${repository[round].end}|^(?=\\s*\\)\\s*\\{)` };
+      // The lines below a call whose line ends in an argument (`foo(a,`) are still the list's own parameters. Any other `(` is
+      // code under a list that never closed: a rule inside, so that it is compiled only where such a `(` stands.
+      const body = '^(?=\\s*\\)\\s*\\{)';
+      repository['unfinished-call'] = {
+        ...repository[round], end: `${repository[round].end}|${body}`,
+        patterns: [{ begin: '\\G(?=[^(){}\\[\\]]+$)', end: `(?=\\))|${body}`, patterns: [{ include: '#parameter-list' }] }, ...repository[round].patterns ?? []],
+      };
       paramsInnerPatterns[at] = { include: '#unfinished-call' };
     }
     if (repository['decorator-call']) paramsInnerPatterns.unshift({ include: '#decorator-call' });
@@ -5603,7 +5611,7 @@ function finishedRules(of: Grammar): TmGrammar {
       };
       for (const kw of heritageWords) repository[`${kw}-heritage`] = emitKeywordRegion({
         kw, kwScope: `${getScope(scopeOverrides, kw)!}.${langName}`, wordEnd: true, notAfter: facts.memberAccessTexts,
-        end: `(?=[{;}]|\\b${heritageAhead})`, patterns: [{ include: '#heritage-bases' }],
+        end: `(?=[{;}]|\\b${heritageAhead})${moduleAtLine}`, patterns: [{ include: '#heritage-bases' }],
       });
     }
 
@@ -5652,7 +5660,7 @@ function finishedRules(of: Grammar): TmGrammar {
       }
 
       // (no `;` and no closing bracket stands in a head: `class A extends` typed above `import { a } from "a";`)
-      let end = '(?<=\\})|(?=[;)\\]}])';
+      let end = `(?<=\\})|(?=[;)\\]}])${moduleAtLine}`;
       const isTypeAlias = !decl.hasBody && decl.endHint === '=';
       if (isTypeAlias) {
         // Type alias: `type Foo = Type;` — scope covers the type body.
@@ -5888,7 +5896,7 @@ function finishedRules(of: Grammar): TmGrammar {
         ...signatureName.captures,
         [String((members ? 2 : 1) + signatureName.size)]: { name: `keyword.operator.optional.${langName}` },
       },
-      end: `(?<=\\})|(?=[;\\}])${signatureEndsAtLine}`,
+      end: `(?<=\\})|(?=[;,\\}])${signatureEndsAtLine}`,
       patterns: msInner,
     };
 
@@ -6518,9 +6526,11 @@ function finishedRules(of: Grammar): TmGrammar {
     // So is what only a type can be: a primitive's name alone, a type with arguments at the line's end, `T[]`.
     const primitives = [...scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x === 'support.type.primitive')).map(([k]) => escapeRegex(k));
     const typeOnly = hasTypeAnnotations && primitives.length ? `(?!\\s*(?:(?:${primitives.join('|')})\\s*(?:[${keyBefore}|&}]|$)|[${nameChars}.]++(?:\\[\\]${angleBracket ? '|<[^()]*>\\s*(?:,\\s*)?$' : ''})))` : '';
-    const key = `${keyStart}(?:${namedFunction}(${keyName})(?=\\s*${colon}\\s*(?:${functionValueAhead ?? '(?!)'}))|${notClause}(${keyName})|(${keyString})|(${keyNumber})${computed.join('')})\\s*(${colon})${keys.noValue.length ? `(?!\\s*(?:${keys.noValue.join('|')})\\b)` : ''}${typeOnly}${statement}`;
+    // (before what ends a value it is one, `{ input: object }`: a type's members have a rule of their own)
+    const named = typeOnly && `(?:\\s*(${primitives.filter(w => !facts.reservedWords.has(w)).join('|')})(?=\\s*[${keyBefore}}])|${typeOnly})`;
+    const key = `${keyStart}(?:${namedFunction}(${keyName})(?=\\s*${colon}\\s*(?:${functionValueAhead ?? '(?!)'}))|${notClause}(${keyName})|(${keyString})|(${keyNumber})${computed.join('')})\\s*(${colon})${keys.noValue.length ? `(?!\\s*(?:${keys.noValue.join('|')})\\b)` : ''}${statement}${named}`;
     // One rule for the three, as each rule more is one more to look for at every place.
-    const k = keys.listWords.length ? 3 : 0, m = k + 5 + 4 * computed.length;
+    const k = keys.listWords.length ? 3 : 0, colonAt = k + 5 + 4 * computed.length, m = colonAt + (named ? 1 : 0);
     // Such a line (`b?: C;`) is drawn as the member it is in its own body, so that a type or a class whose head is
     // unfinished keeps its colours. No value can be read into it: nothing is called or assigned there.
     const modifier = `(?:${[...scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x.startsWith('storage.modifier'))).map(([k]) => escapeRegex(k)).join('|') || '(?!)'})`;
@@ -6542,7 +6552,7 @@ function finishedRules(of: Grammar): TmGrammar {
         [k + 3]: { name: keyScope, patterns: keyTokenRules(true) }, [k + 4]: { name: keyScope, patterns: keyTokenRules(false) },
         ...Object.fromEntries(keys.computed.flatMap(({ open, close }, i) => [
           [k + 5 + 4 * i, bracket(open)], [k + 6 + 4 * i, { patterns: [{ include: '#names' }] }], [k + 7 + 4 * i, { patterns: [...nestedBracketsInValue(), { include: '$self' }] }], [k + 8 + 4 * i, bracket(close)]])),
-        [m]: keyColon,
+        [colonAt]: keyColon, ...named ? { [m]: { name: `variable.other.readwrite.${langName}` } } : {},
         ...member ? {
           [m + 1]: { name: `storage.modifier.${langName}` }, ...memberKey.captures,
           [m + 4]: { name: `keyword.operator.optional.${langName}` }, [m + 5]: { name: `keyword.operator.type.annotation.${langName}` },

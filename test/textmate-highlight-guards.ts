@@ -59,10 +59,18 @@ const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typ
 const cases: Case[] = [
   // A call being typed among parameters takes neither the list's `)` nor the body (the member below keeps its colours) …
   ...drawn('an unfinished call among parameters', 'punctuation.definition.block')('source.ts', ['class A {', '  constructor(', "    foo('abc", '    private readonly b: B', '  ) {', '    c(() => {', '      if (d) {', '        e();', '      }', '    });', '  }', '  f() {}', '}'], ['4 {', '11 {']),
+  // … the parameters below it stay parameters, and code below a list that never closed (a `(` with a bracket behind it) stays code …
+  ...params('source.ts', ['class A {', '  constructor(', '    foo(a,', '    b,', '    private c: D', '  ) {'], ['3 b', '4 c']),
+  ...params('source.tsx', ['f<{', "  foo('abc", '  a?: b;', '}>(({ c }) => ({', '  d: e,', '}));'], ['!4 d', '!4 e']),
   // … and an `if` whose `)` begins a line closes nothing around it: the name below is still one of the constructor's parameters.
   ...drawn('a head over lines inside a default value', 'variable.parameter')('source.ts', ['class A {', '  constructor(a = f(() => {', '    if (', '      b', '    ) {', '      d();', '    }', '  }), z: B) {', '  }', '}'], ['7 z']),
   // A clause's expression over lines ends in `): {`, which is no return type: the block holds statements.
   ...drawn('statements of a clause over lines', 'keyword.control')('source.ts', ['switch (a) {', '  case b(c) ||', '    d(e): {', '    f({', '      g: h,', '    });', '    break;', '  }', '}'], ['6 break']),
+  // A primitive's name behind an object's key is a value (`object` is a variable there), and a type in a member's place.
+  ...names('source.ts', ['f({', '  a: object,', '  b: { c: symbol },', '});'], ['1 object', '2 symbol']),
+  ...drawn('a primitive in a type', 'support.type.primitive')('source.ts', ['let a: { b: object, c: symbol };', 'x = {} as {', '  b: object,', '};'], ['0 object', '0 symbol', '2 object']),
+  // A comma ends a method in a type as a `;` does: what stands behind it is the next member.
+  ...drawn('members behind a method', 'variable.object.property')('source.ts', ['type A = { b(c: d): any, e: any, f: g };', 'interface A { b(): any, e: any }'], ['0 e', '0 f', '1 e']),
   // `default:` is a clause at the level of a `switch`'s body and a key anywhere else, whatever its line shows.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => drawn('`default` as a clause', 'keyword.control.switch')(scope,
     ['switch (a) {', '  case b: { c({ default: 1 }); }', '  default: {', '    d = {', '      default: e', '    };', '  }', '}', 'f = { default: g,', '  h: {', '    default: {', '    } } };',
@@ -76,6 +84,7 @@ const cases: Case[] = [
     ...drawn('names below an unfinished line of an import list', 'variable.other.readwrite')(scope, ['import {', '  a,', '  foo(`b${', '  document,', "} from 'c';"], ['3 document']),
     ...drawn('a string that opens a list', 'string.quoted')(scope, ['export {', '  "a",', '  b,', "} from 'c';"], ['1 a']),
     ...drawn('a name behind it', 'variable.other.readwrite')(scope, ['export {', '  "a",', '  document,', "} from 'c';"], ['2 document']),
+    ...drawn('an import below an unfinished class head', 'keyword.control')(scope, ['class A extends', 'import b from "b"', 'import { c } from "c"'], ['1 from', '2 from']),
     // A class head typed above an import ends with it, and one among the names of a pattern with the pattern.
     ...drawn('code below a class head in a pattern', 'punctuation.bracket.square')(scope, ['a(({', '  b,', '  class A', '  c,', '}) =>', '  d([', '    e(f),', '  ]));'], ['5 [', '7 ]']),
     ...drawn('code below an unfinished class head', 'punctuation.bracket.curly')(scope, ['class A extends', "import { a } from 'b';", 'if (c) {', '}'], ['2 {', '3 }']),

@@ -75,10 +75,23 @@ carries the records.
     grammar draws both so. Its count falls from 2,915 to 2,894, from 7,870 to 7,854 and from 2,141 to 2,135 (TypeScript; first set, second set, third sample). The generated grammar's count
     on the first set falls by 2; its count of the second set at `2663b79b` was not repeated. `test/style-leaks.ts` took a rule that matches no character, and only
     holds the rule that begins at the same place, for a region that never ended.
-  - *What is left, by cause* (the three samples, all four languages): 784 tokens.
-    363 are Flow syntax in `.js` files, a type syntax the JavaScript grammar does not have. 351 are said only by the lines below: parameters over several lines
-    whose `=>` stands behind the last one, type arguments that close on a later line, a label alone on its line. 42 are said by the lines above, where the
-    region that would remember them stays open when the code is unfinished. 28 are single places a line would tell.
+  - *What is left, by cause* (counted on 2026-12-23 over the four samples, in TypeScript, TSX, JavaScript and JSX): 792 tokens drawn wrong.
+
+    | What tells the right colour | Tokens | Projects | What they are |
+    |---|---:|---:|---|
+    | the line itself | 20 | 8 | `expect<[A] extends [B] ? true : false>()` 8; a library's name in `let a, document;` 3; `new X!(` 2; `extends X?.a` 2; `import.sync(` and `for await (async of` 2; `declare global` alone on its line 1; `set<T = any>(` 1; `Array.empty<number>,` 1 |
+    | lines above | 41 | 9 | a later name of a `const` or `var` list over several lines 33; a method called `delete` or `catch` 4; the branches of a conditional type 2; `empty: never` 1; a string continued with `\` 1 |
+    | lines below | 368 | 32 | type arguments that close further down and are not called 149, all in one project; parameters whose `=>` or `{` stands below 129; `extends A.B<` with its `>(` below 40; a function that ends in `}()` or `}.bind()` 17; a label alone on its line 12; a `<` or `>` whose partner is on another line 11; `x: (` 8; `require` with `.resolve(` below 2 |
+    | another language | 363 | 3 | Flow syntax in `.js` files |
+
+    Why they stay:
+
+    - *The line itself.* Each shape occurs in one or two projects, and each rule makes loading and colouring slower for every file. The one that was built and measured, names in a
+      `let` list, took 0.28% more instructions to load and 0.18% more to colour, for 3 tokens. A shape found in three projects is worth a rule.
+    - *Lines above.* A region would have to stay open from line to line to remember them. While code is being typed such a region also stays open over lines that do not belong to it,
+      and recolours them.
+    - *Lines below.* A TextMate grammar reads a line without the ones that follow, so no rule can tell.
+    - *Flow.* The JavaScript grammar does not have this syntax.
   - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
     or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
     in `test/style-roles.ts`).

@@ -1648,7 +1648,7 @@
           "name": "keyword.other.extends.js.jsx"
         }
       },
-      "end": "(?=[{;}]|\\b(?:extends)\\b)",
+      "end": "(?=[{;}]|\\b(?:extends)\\b)|^(?=\\s*(?:export|import)\\s)",
       "patterns": [
         {
           "include": "#heritage-bases"
@@ -1674,7 +1674,7 @@
           "include": "#declaration-params-list-xwez"
         }
       ],
-      "end": "(?<=\\})|(?=[;)\\]}])"
+      "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)"
     },
     "function-anon-declaration": {
       "name": "meta.function.js.jsx",
@@ -1716,7 +1716,7 @@
           "include": "$self"
         }
       ],
-      "end": "(?<=\\})|(?=[;)\\]}])"
+      "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)"
     },
     "class-anon-declaration": {
       "name": "meta.class.js.jsx",
@@ -1726,7 +1726,7 @@
           "name": "storage.type.class.js.jsx"
         }
       },
-      "end": "(?<=\\})|(?=[;)\\]}])",
+      "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)",
       "patterns": [
         {
           "include": "#extends-heritage"
@@ -1779,7 +1779,7 @@
           ]
         }
       },
-      "end": "(?<=\\})|(?=[;\\}])|^(?=\\s*(?!\\(|\\{|#!|//|/\\*)\\S)",
+      "end": "(?<=\\})|(?=[;,\\}])|^(?=\\s*(?!\\(|\\{|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#declaration-params-list-xwez"
