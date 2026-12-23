@@ -996,8 +996,9 @@ const rawRet = (close: string, kid: Ex): Stmt[] => [
 //   the hole's closer in the children: a closeTag for each element, unless the innermost one's end tag follows;
 //   a tag that starts where an open tag cannot hold one: the open tag's end first (its tagClose where the element's end
 //     tag follows, else a selfClose); before a name: the first tagOpen is a token of no kind;
-//   what an end tag cannot hold: its tagClose first;
-//   the end of input: the end of every tag and element.
+//   what an end tag cannot hold: its tagClose first.
+// At the end of input it makes none: what is open there is the parser's to end. (A made end tag there would leave the
+// brackets of a hole around it missing in the middle of the tokens, where each costs a repair of its own.)
 // The parser reads these tokens as any other; a zero-width closeTag stands without a name, which it supplies.
 // On a text the strict parse accepts none of them is made: its end tags name the innermost element.
 function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof buildLexIdPlan>): Fn[] {
@@ -1146,9 +1147,8 @@ function elementTotalFns(ir: ParserIR, e: ElementPlan, ids: ReturnType<typeof bu
       if_(eq('sb', I(0)), inText, [if_(eq('sb', I(1)), inOpen, inClose)]),
       act(0),
     ] });
-  fns.push({ name: EL_MADE_FN, doc: 'The token of lexElFix\'s answer (0 at the end of input: what ends the innermost tag or element of the frame fr): (kid, lid, the frame after it).', params: [{ name: 'act0', ty: 'int' }, { name: 'fr', ty: 'int' }], ret: ['int', 'int', 'int'], body: [
-    let_('act', 'act0'), let_('c', shr('fr', I(4))),
-    if_(eq('act', I(0)), [set('act', add(sub(shr('fr', I(2)), shl('c', I(2))), I(1)))]),
+  fns.push({ name: EL_MADE_FN, doc: 'The token of lexElFix\'s answer: (kid, lid, the frame after it).', params: [{ name: 'act', ty: 'int' }, { name: 'fr', ty: 'int' }], ret: ['int', 'int', 'int'], body: [
+    let_('c', shr('fr', I(4))),
     if_(eq('act', I(5)), [retN(I(0), I(0), 'fr')]),
     if_(eq('act', I(6)), [retN(I(0), lid(e.tagOpen), 'fr')]),
     let_('k', I(0)), let_('l', lid(e.tagClose)),

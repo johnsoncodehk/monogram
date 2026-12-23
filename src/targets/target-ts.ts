@@ -461,18 +461,6 @@ ${el.rawText.length ? `    if (templateStack.length > 0 && templateStack[templat
       laEnd = rl; emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}`;
-  // A total lex ends every tag, element and template hole still open at the end of input there, innermost first
-  // (lexElMade, tplEof); a hole of an element is the parser's to close.
-  const elEof = `  if (total && pos >= n) while (templateStack.length > 0) {
-    const f = templateStack[templateStack.length - 1];
-    if ((f & 3) === 2) {
-      ${tsTake(['ek', 'el', 'et'], shared.elementFn('made'), '0, f')}
-      emit(n, n, ek, el); err = { kind: 4, off: n, end: n };
-      if (et < 0) { templateStack.pop(); elEndAt = toks.length; } else templateStack[templateStack.length - 1] = et;
-      refresh(); continue;
-    }
-${p.tplEof === '' ? '    templateStack.pop(); refresh();\n' : `    if ((f & 3) !== 0) { templateStack.pop(); refresh(); continue; }\n${p.tplEof}`}  }
-`;
   // The plain rounds (code outside element frames) are the inner loop, whose only bound is
   // \`bound\`: the input's end while no element work is pending, so its condition is the plain
   // lexer's; one round (pos + 1) after the frame step lexed nothing; 0 once a round makes work (an
@@ -498,7 +486,7 @@ ${prevIsValue}${operandStarts}${hotState}${emitFn}${root ? `  // the root frame,
   if (templateStack.length === 0) { templateStack.push(${EL_ROOT_FRAME});${raw ? ' tagAt.push(-1);' : ''} }
 ` : ''}  refresh();
 ${loop}
-${bal ? elEof : p.tplEof}  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${bal ? ', opens' : ''}${ia ? ', inertAt' : ''}, err };
+${p.tplEof}  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${bal ? ', opens' : ''}${ia ? ', inertAt' : ''}, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];

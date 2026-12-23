@@ -1210,26 +1210,13 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \t}
 \t}
 `;
-  // A total lex ends every tag, element and template hole still open at the end of input there, innermost first
-  // (lexElMade, tplEof); a hole of an element is the parser's to close.
-  const elEof = `\tif total && pos >= n { for len(templateStack) > 0 {
-\t\tf := templateStack[len(templateStack)-1]
-\t\tif f&3 == 2 {
-\t\t\tek, el, et := ${shared.elementFn('made')}(0, f)
-\t\t\temit(n, n, uint16(ek), uint16(el)); err = &lexErr{Kind: 4, Off: n, End: n}
-\t\t\tif et < 0 { templateStack = templateStack[:len(templateStack)-1]; elEndAt = len(*acc) } else { templateStack[len(templateStack)-1] = et }
-\t\t\trefresh(); continue
-\t\t}
-\t\t${p.tplEof === '' ? '' : 'if f&3 != 0 { '}templateStack = templateStack[:len(templateStack)-1]; refresh()${p.tplEof === '' ? '' : `; continue }\n${p.tplEof}`}
-\t} }
-`;
   return `${p.head}${consts}${bal ? `// The start tags of a frame's elements: its open elements, and the tag that opens one.\nfunc lexElOpenN(f int) int { if f < 0 { return 0 }; if (f>>2)&3 == 1 { return f>>4 + 1 }; return f >> 4 }\n` : ''}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${bal ? 'opens []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${bal ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
 ` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tif limit > 0 { es[esFull] = len(*acc) + limit }
-${loop}${bal ? elEof : p.tplEof}lexFail:
+${loop}${p.tplEof}lexFail:
 \treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${bal ? ', opens' : ''}${ia ? ', inertAt' : ''}, err
 }
 ${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(bal ? [['opens', '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;

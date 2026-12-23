@@ -1413,18 +1413,6 @@ ${p.uniIdentOrPanic}
   const rxInit = rx ? 'base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), paren_head, last_close, last_bang, ' : '';
   const rxOut = rx ? 'let ((has_prev, prev_kid, prev_lid), (has_prev2, bp_lid)) = (st.prev(), st.prev2());\n    ' : '';
   const rxRet = rx ? 'prev_lid, prev_kid, bp_lid, has_prev, has_prev2, st.paren_head, st.last_close, st.last_bang, ' : '';
-  // A total lex ends every tag, element and template hole still open at the end of input there, innermost first
-  // (lexElMade, tplEof); a hole of an element is the parser's to close.
-  const elEof = `    if total && pos >= n { while let Some(&f) = st.template_stack.last() {
-        if f & 3 == 2 {
-            let (ek, el, et) = ${shared.elementFn('made')}(0, f as isize);
-            st.emit(n, n, ek as u16, el as u16); st.err = Some(LexErr { kind: 4, off: n as isize, end: n as isize });
-            if et < 0 { st.template_stack.pop(); st.el_end_at = st.acc.len() as isize; } else { *st.template_stack.last_mut().unwrap() = et as i64; }
-            st.refresh(); continue;
-        }
-        ${p.tplEof === '' ? '' : 'if f & 3 != 0 { '}st.template_stack.pop(); st.refresh();${p.tplEof === '' ? '' : ` continue; }\n${p.tplEof}`}
-    } }
-`;
   return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${bal ? 'opens: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${bal ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
     let b = src.as_bytes();
     let n = b.len();
@@ -1435,7 +1423,7 @@ ${root ? `    // the root frame, at the bottom of the stack: the file is its chi
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();
 ${loop}
-${bal ? elEof : p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${bal ? ', st.opens' : ''}${ia ? ', st.inert_at' : ''}, st.err)
+${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${bal ? ', st.opens' : ''}${ia ? ', st.inert_at' : ''}, st.err)
 }
 ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
