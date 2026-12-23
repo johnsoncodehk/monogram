@@ -453,16 +453,29 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
 // input of the recovery class. A difference is a key input the memo misses.
 // With slash forms, SLASH_LEFT too. There an attempt fails (an arrow head) and leaves its slash a division, so the token
 // list its caller goes on with has another count (trail.algo.ts HELD EXTENTS); one edited token of a valid text does not
-// make that. In the last text, which is valid, the strict parse makes such a list again beside its own.
-const SLASH_LEFT = ['/>/;export default<a.b/a={({}/[]()</', '<a b={({}/f/>()}`', 't=({[k({}/[]()</);', 'function{<a a={({}/ /(/}>{/*c}', 'y = (({} / 1) / 2);'];
+// make that. In the last three texts, which are valid, the strict parse
+// re-lexes once, twice side by side, and inside a stretch already re-lexed; each is also a document that a character is typed into and deleted from.
+const SLASH_LEFT = ['/>/;export default<a.b/a={({}/[]()</', '<a b={({}/f/>()}`', 't=({[k({}/[]()</);', 'function{<a a={({}/ /(/}>{/*c}', 'y = (({} / 1) / 2);',
+  'y = (({} / 1) / 2) + (({} / 3) / 4);', 'f((({} / (({} / 1) / 2)) / 3) / 4, ({} / 5)) / 6;'];
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
-  const lib = await import(file) as { parseTotal(src: string, b: unknown): unknown; cstBuilder: unknown };
+  const lib = await import(file) as { parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
   const bad: string[] = [];
   const texts = slashLexOf(grammar) === null ? srcs : [...srcs, ...SLASH_LEFT];
   for (const src of texts) {
     try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+  }
+  // (what a run keeps of its re-lexes ends with it: after an edit the next run must not find it)
+  for (const src of slashLexOf(grammar) === null ? [] : SLASH_LEFT) for (let p = 0; p <= src.length; p++) {
+    try {
+      const doc = lib.createTotalDoc(src);
+      for (const [end, text] of [[p, '/'], [p + 1, '']] as const) {
+        doc.edit([{ start: p, end, text }]);
+        const now = text === '' ? src : src.slice(0, p) + text + src.slice(p), t = lib.parseTotal(now, lib.cstBuilder);
+        if (JSON.stringify([doc.root(), doc.errors()]) !== JSON.stringify([t.root, t.errors])) bad.push(JSON.stringify(now) + ' (as a document)');
+      }
+    } catch (e) { if (/rule memo|token list/.test(String(e))) bad.push(`${JSON.stringify(src)} edited at ${p}`); }
   }
   for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again, or a kept token list from the text's — ${b}`);
   console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${texts.length} inputs`);

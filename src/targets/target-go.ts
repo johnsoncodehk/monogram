@@ -1743,7 +1743,7 @@ ${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''
 // log (the stream is a pure function of text and log, so it equals TS's window relex); the prefix and suffix
 // it returns are the old and new lists' common ends. The relex's list is new (never a document's or a
 // builder's buffer), with its slash list. A re-bind's capped operand reads a prefix of the list (rbCapped):
-// a demand there relexes the whole list (cf) and cuts it again at the innermost cap's offset (cc; capCut);
+// a demand there relexes the whole list (cf) and cuts it again at the innermost cap's offset (cc; capCut, given the whole list: it keeps that as cf);
 // a cut list's common suffix with the old is none. toksNew: the caches by token index start again.
 // lgOpen / lexEnd: a parse's start (its text) and end (lxE: the text's lex error in the forms it demanded,
 // nil where those lex; the demands at or past where it ended read no token it took and are undone first, as a
@@ -1769,7 +1769,7 @@ ${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, re := ${guess
 ${recovery ? `\t// (the failure registers are token indices: mapped by the offset they stood at)\n\tdpo${tf ? ', tfo' : ''} := p.enOff(p.deepAt)${tf ? ', p.enOff(p.tfEnd-1)' : ''}\n` : ''}${rb ? '\tcut := p.cc >= 0; if cut { p.toks = p.cf }\n' : ''}${recovery ? `\tif p.tot {
 \t\tq := p.relexKept(); p.rlx++
 \t\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}
-${rb ? '\t\tif cut { p.cf = p.toks; p.toks = p.capCut() }\n' : ''}\t\tp.toksNew()
+${rb ? '\t\tif cut { p.toks = p.capCut(p.toks) }\n' : ''}\t\tp.toksNew()
 \t\treturn q, 0
 \t}
 ` : ''}\tu := p.toks
@@ -1778,8 +1778,8 @@ ${rb ? '\t\tif cut { p.cf = p.toks; p.toks = p.capCut() }\n' : ''}\t\tp.toksNew(
 \tq, r := 0, 0
 \tfor q < len(u) && q < len(t) && u[q] == t[q] { q++ }
 \tif err != nil { p.lxBad = true } else { for r < len(u)-q && r < len(t)-q && u[len(u)-1-r] == t[len(t)-1-r] { r++ } }
-\tp.toks = t; p.rlx++${recovery ? '\n\tp.kp = append(p.kp, keptToks{0, nil, p.kg, u}); p.kg = p.enGen(); p.kpTrim() // (HELD EXTENTS: a strict parse leaves whole lists; kg -1: the first may be that of a total lex, with other tokens)' : ''}
-${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.cf = t; p.toks, r = p.capCut(), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
+\tp.toks = t; p.rlx++${recovery ? '\n\tp.kp = append(p.kp, keptToks{0, nil, p.kg, u}); p.kg = p.enGen(); p.kpTrim() // (HELD EXTENTS: a strict parse leaves whole lists, the first included: in the first run of parseTotal it is that of a total lex, and a text rejected there is parsed again)' : ''}
+${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd > 0 { p.tfEnd = p.enAt(tfo) + 1 }' : ''}\n` : ''}${rb ? '\tif cut { p.toks, r = p.capCut(t), 0 }\n' : ''}\tp.toksNew()${sk ? '; p.sl, p.slOk = stk.sl, true' : ''}
 \treturn q, r
 }
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept); kl: the log the live list was lexed in.
@@ -1800,11 +1800,11 @@ func (p *cursor) kpSame(i int) int { t, q := p.kp[len(p.kp)-1].t, i; for q < len
 func (p *cursor) kpNow() { p.kl, p.kg = append([]int(nil), p.lg...), p.enGen() }
 func (p *cursor) kpCut() { p.kp = append([]keptToks(nil), p.kp[1:]...) }
 ${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := lexInto(p.tx, nil, &lexStacks{lg: p.lg}, true); if len(t) != len(p.toks) { panic("a kept token list is not what the text lexes to") }; for i := range t { if t[i] != p.toks[i] { panic("a kept token list is not what the text lexes to") } } }\n` : ''}` : ''}func (p *cursor) toksNew() {${rb ? ' p.rbmNew();' : ''}${hasBracketCells(ir) ? ` p.${goLib('bmOpen')}();` : ''}${sk ? ' p.slLo, p.slHi, p.slOk = 0, 0, false' : ''} }
-${rb ? `func (p *cursor) capCut() []Tok { p.toks = p.cf; return p.toks[:p.rbAt(p.cc)] }
+${rb ? `func (p *cursor) capCut(full []Tok) []Tok { p.cf, p.toks = full, full; return full[:p.rbAt(p.cc)] }
 func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.cc, p.rlx; if c < 0 { p.cf = full }; p.cc = p.rbOff(i); p.toks = full[:i]; return }
-func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut() } }
+func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut(p.cf) } }
 ` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
-func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd(); p.kg = -1' : ''} }
+func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
 func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 // The other recorded tokens (sigRecGo; a text token a signature can begin in), where the list is made from the tokens.
@@ -4821,7 +4821,19 @@ ${ir.slash ? `		if h, ok := strictAcceptW(src, b${G(', g')}); ok { return h, tru
 		strict = strictOfW(src, b${G(', g')})
 		p, fr, entryOk, _ = runW(src, b, true${G(', g')})
 		lexd = lexDiagnostics(src, p.toks, lexFlags(src, p.toks))
-	}
+	}${ir.slash ? ` else if p.lgAny && !(entryOk && p.pos == len(p.toks)) {
+		// The run began with the total lex's tokens and went on, from its first demand, with the strict lex's. For some texts (an element
+		// that does not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start.
+		ps, fs, okS, se := runW(src, b, false${G(', g')})
+		if se == nil && okS && ps.pos == len(ps.toks) {
+			if !fs.present { panic(errNoRoot) }
+			return fs.h, true, nil, nil, w
+		}
+		if se != nil { strict = lexDiag(src, se) } else { strict = rejected(src, &ps.cursor, okS) }
+		ps.lgAny = true // (recoverFrom then lexes totally again)
+		h, errs, w = ps.recoverFrom(src, b, nil)
+		return h, true, errs, strict, w
+	}` : ''}
 	h, errs, s, w := p.totalFrom(src, b, fr, entryOk, err != nil, lexd)
 	if strict == nil { strict = s }
 	return h, true, errs, strict, w

@@ -2525,8 +2525,9 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         self.tr.lx_e = e;
         let u = std::mem::replace(&mut self.toks, t);
         let q = u.iter().zip(&self.toks).take_while(|(a, b)| a == b).count();
-        ${recovery ? `// (HELD EXTENTS: a strict parse leaves whole lists; not the first, which may be a total lex's, of other tokens)
-        if self.tr.gs.is_none() { self.tr.gs = Some(u); } else if X && !self.tr.tot { self.tr.kp.push((0, Vec::new(), u, self.tr.kg)); self.kp_trim(); }
+        ${recovery ? `// (HELD EXTENTS: a strict parse leaves whole lists. The first, at offset -1, is gs once it is no longer kept)
+        let first = self.tr.gs.is_none() && self.tr.kp.first().map_or(true, |x| x.0 == 0);
+        if X && !self.tr.tot { self.tr.kp.push((if first { -1 } else { 0 }, Vec::new(), u, self.tr.kg)); self.kp_trim(); } else if self.tr.gs.is_none() { self.tr.gs = Some(u); }
         self.tr.kg = self.en_gen();` : 'if self.tr.gs.is_none() { self.tr.gs = Some(u); }'}
         q
     }
@@ -2540,8 +2541,8 @@ ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); 
     fn kp_take(&mut self, e: isize, c: usize) { let (_, _, t, _) = self.tr.kp.remove(e as usize); self.toks.truncate(c); self.toks.extend(t);${sk ? ' self.tr.sl_ok = false;' : ''} }
     fn kp_same(&self, i: usize) -> usize { i + self.tr.kp[self.tr.kp.len() - 1].2.iter().zip(&self.toks[i..]).take_while(|(a, b)| a == b).count() }
     fn kp_now(&mut self) { self.tr.kl = self.tr.lg.clone(); self.tr.kg = self.en_gen(); }
-    fn kp_cut(&mut self) { self.tr.kp.remove(0); }
-    fn kp_end(&mut self) { self.tr.kp = Vec::new(); self.tr.kl.clear(); self.tr.kg = 0; }
+    fn kp_cut(&mut self) { let x = self.tr.kp.remove(0); if x.0 < 0 { self.tr.gs = Some(x.2); } }
+    fn kp_end(&mut self) { if self.tr.kp.first().map_or(false, |x| x.0 < 0) { self.kp_cut(); } self.tr.kp = Vec::new(); self.tr.kl.clear(); self.tr.kg = 0; }
 ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
         let mut t = Vec::new();
@@ -5696,7 +5697,20 @@ fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, ${ir
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}${ir.slash ? '    p.tr.tot = soft;   // (total tokens: a demand lexes totally again)\n' : ''}    let fr = p.parse_${ir.entry}();
 ${ir.slash ? `    let ok = p.lex_end();
 ` : ''}    if let Some(fr) = &fr { if ${ir.slash ? 'ok && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 { ${ir.slash ? 'if soft && p.tr.any { lexd = lex_diagnostics(src, &p.toks, &lex_flags(src, &p.toks)); } ' : ''}return (Some(fr.root()), lexd, None, (0, 0, 0, 0)); } }
-    let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
+${ir.slash ? `    if !soft && p.tr.any {
+        // The run began with the total lex's tokens and went on, from its first demand, with the strict lex's. For some texts (an element
+        // that does not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start.
+        p.b.restore(ck);
+        let t = p.tr.gs.take().unwrap_or_else(|| std::mem::take(&mut p.toks));
+        p.pos = 0;
+        p.look_reset();
+        p.capped = false; p.form = 0; p.tail = false; p.ctx = ${G(`p.gw & ${GOAL_CTX_RS}`, '0')};
+        let d = match strict_in(p, &mut LexStacks::default(), src) { Ok(h) => return (Some(h), Vec::new(), None, (0, 0, 0, 0)), Err(d) => d };
+        p.tr.gs = Some(t);
+        let (h, errs, w) = recover_toks(p, src, lexd, mo);
+        return (h, errs, Some(d), w);
+    }
+` : ''}    let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
     let (h, errs, w) = recover_toks(p, src, lexd, mo);
     (h, errs, strict, w)

@@ -33,7 +33,7 @@ import { type bool, type idx, type int, type lid, type toks, $when } from './alg
    the tokens before its slash as they were (relexAt).
    `memo`: the failure memo (candmemo.algo.ts) numbers the log's states: told where entries go.
    (HELD EXTENTS, below, are printed for the parser that recovers.) */
-declare const $: { empty: bool; verify: bool; memo: bool };
+declare const $: { empty: bool; verify: bool; memo: bool; steps: bool };
 
 declare let pos: idx;
 declare let toks: toks;
@@ -104,8 +104,8 @@ export declare function kpCheck(): void;
    Only the parser that recovers reads an extent after a demand (a bar, a window, the strict error's
    related token); a document keeps no row of a parse that demanded.
    lgGen: the id of the log's first m demands (0: none; an entry's id is new at each write: the same id, the same demands);
-   kpGen: that of entry e's log. kpOld: the text's tokens in the log's first m demands made again and kept, as entry
-   kpCount() - 1 (offset 0): lexed whole, or (the strict parse in TypeScript) in the window of the demands since, at offsets lo to hi.
+   kpGen: that of entry e's log. kpOld: the text's tokens in the log's first m demands lexed again, whole, and kept, as entry
+   kpCount() - 1 (offset 0); the demands since stand at offsets lo to hi.
    kpToks, kpTok: how many tokens entry e holds, and where its i-th begins. */
 // @method @reads
 export declare function lgGen(m: int): int;
@@ -235,11 +235,16 @@ export function relexAt(o: int): bool {
 /* The extent e put aside where the log held m demands, as an index of the live list. The tokens before
    the first slash demanded since (at d) are the same in both lists: e is one of them, or it is past the ones a kept
    entry leaves out, which are the live list's. A token no other than which begins at its offset is found by it; the
-   end, and what lies past it (the end of input looked at), by its distance from the end. */
+   end, and what lies past it (the end of input looked at), by its distance from the end. `steps`: a target whose
+   strict re-lex replaces a window of its list (TypeScript) keeps what each one replaced, and maps e through them. */
 // @rare @method
 export function lookMap(m: int, e: int): int {
   let d: int = lgEdge(m, true);
   if (enOff(e) <= d) return e;
+  if ($.steps) {
+    let j: int = kpStep(m, e);
+    if (j >= 0) return j;
+  }
   let g: int = lgGen(m);
   let x: int = kpCount() - 1;
   while (x >= 0 && (kpGen(x) !== g || kpOff(x) > d)) x = x - 1;
@@ -256,6 +261,10 @@ export function lookMap(m: int, e: int): int {
   if (o === 2147483647) return k + i - kpToks(x);
   return k;
 }
+
+/* e through the re-lexes since the log held m demands, by the tokens each replaced; -1 where those are not all kept. */
+// @method
+export declare function kpStep(m: int, e: int): int;
 
 /* The total parse's re-lex: the live list replaced by the log's; the count of leading tokens that stay.
    A text with an error fails in many attempts, and each undoes its demands and the next makes them

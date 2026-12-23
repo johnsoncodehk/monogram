@@ -311,6 +311,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     // a strict run that demanded a slash form examined tokens of a list that is gone: the related place of its error was
     // one past the examined extent in the document (whose run notes it per entry), and none in a fresh parse
     { doc: '<T extends U>(a=({})={}/b)=><b/>;c,{}/(/', ins: [' '] },
+    // an element that does not end: the total lexer and the strict one make different tokens of it, and a fresh parse began with
+    // the one's and went on with the other's: the related place of its error was an index into the wrong ones (the document had none)
+    { doc: '({}/(/<a>(/*):', ins: [' '] },
     // an unterminated token after a type-parameter signature: the strict lex of the edited text, which stops at it, wrote
     // the tokens it read ahead into the document's own list (Go)
     { doc: '<b>(</"', ins: [' '] },

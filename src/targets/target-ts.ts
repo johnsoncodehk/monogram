@@ -1943,7 +1943,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}let _ok = false;
 function runW<H>(builder: Builder<H>): H | null {
-  pos = 0;${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_kp.length > 0) kpEnd();' : ''}` : ''}
+  pos = 0;${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
   lookReset();
   _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
@@ -1958,7 +1958,7 @@ function runW<H>(builder: Builder<H>): H | null {
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
   _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `
   settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
-  _lg.length = 0;   // (the lexer reads the log only during a parse)
+  _lg.length = 0;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}   // (the lexer reads the log only during a parse)
   if (_lxE !== null) { _ok = false; return null; }` : ''}
   // Accepting or rejecting is the parser's verdict, never the builder's: an accepted parse whose
   // builder kept no single node for the root (the entry rule) breaks the builder contract.
@@ -2102,7 +2102,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
 }
 
 // The Doc's token metadata, the relex family and the edit-time checks.
-function docEditBlock(ir: ParserIR, shared: SharedAlgorithms): string {
+function docEditBlock(ir: ParserIR, shared: SharedAlgorithms, recovery: boolean): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${SITES ? `\n${shared.siteFamily(ir)}` : ''}\n`;
   // validate with cstBuilder: the tree against a fresh parse's, and (reusing entries) the recorded
@@ -2269,8 +2269,10 @@ function shift_align(m: AlignMeta, delta: number): AlignMeta {
 }
 // A document's token moved by delta (mk_tok's field order: one object shape for every Tok), and token equality.
 // list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
-function list_splice<T>(list: T[], a: number, b: number, from: T[], n: number): T[] {
-  if (n === b - a) { for (let i = 0; i < n; i++) list[a + i] = from[i]; return list; }
+${recovery && ir.slash ? `// _kw: a list whose replaced elements are wanted (relexWin); _kr, from index _ka on: those.
+let _kw: unknown = null, _kr: Tok[] | null = null, _ka = 0;
+` : ''}function list_splice<T>(list: T[], a: number, b: number, from: T[], n: number): T[] {
+${recovery && ir.slash ? '  if (list === _kw) { _ka = a; _kr = list.slice(a, b) as unknown as Tok[]; }\n' : ''}  if (n === b - a) { for (let i = 0; i < n; i++) list[a + i] = from[i]; return list; }
   if (n <= 4096) { list.splice(a, b - a, ...(n === from.length ? from : from.slice(0, n))); return list; }
   return list.slice(0, a).concat(from.slice(0, n), list.slice(b));
 }
@@ -2727,12 +2729,35 @@ function enAt(o: number): number { let a = 0, b = toks.length; while (a < b) { c
 ` : ''}let _lg: number[] = [], lgTaken = false, _mt: AlignMeta[] | null = null, _lk: number[] = [];
 ${recovery ? `function lgGen(m: number): number { return m === 0 ? 0 : _lgi[m - 1]!; }
 function kpGen(e: number): number { return _kp[e]!.g; }
-function kpOld(m: number, lo: number, hi: number): void {
-  const l = _lg.splice(m)${hasSlashSkips(ir) ? ', s = _sl, o = _slOf' : ''};
-  // (copies: it splices the lists it is given)
-  const w = _tot ? null : windowRelexStep(_src, _mt!.slice(), ${hasRebind(ir) ? '(_cc >= 0 ? _cf : toks)' : 'toks'}.slice(), _lk.slice(), _src, lo, hi + 1, _src.slice(lo, hi + 1), false);
-  const t = w !== null && w[7] === null ? w[1] : lexAll(_src, _tot)[0];
-  ${TRAIL_VERIFY ? 'const same = (a: Tok[]): void => { const u = lexAll(_src, _tot)[0]; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error(\'a token list is not what the text lexes to\'); };\n  same(t); ' : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l);${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''}${hasSlashSkips(ir) ? ' _sl = s; _slOf = o;' : ''}
+// The strict parse's re-lexes, one entry each: the id of the log its old list was lexed in, that list's count n, and its tokens w from index a on that
+// it replaced. They live as long as the run (kpEnd), together at most twice the live list's tokens and 65,536.
+let _ks: { g: number; n: number; a: number; w: Tok[] }[] = [], _ksn = 0;
+function kpStep(m: number, e: number): number {
+  const g = lgGen(m), l = ${hasRebind(ir) ? '(_cc >= 0 ? _cf : toks)' : 'toks'};
+  let x = _ks.length - 1, r = e;
+  while (x >= 0 && _ks[x]!.g !== g) x--;
+  if (x < 0) return -1;
+  for (; x < _ks.length; x++) {
+    const { n, a, w } = _ks[x]!, i = r - a;
+    if (i < 0) continue;
+    if (i < w.length && (i === 0 || w[i - 1]!.off !== w[i]!.off)) {
+      const o = w[i]!.off;
+      let b = l.length;
+      for (r = 0; r < b;) { const k = (r + b) >> 1; if (l[k]!.off < o) r = k + 1; else b = k; }
+      break;
+    }
+    if (i < w.length) { r += l.length - n; break; }
+    r += (x + 1 < _ks.length ? _ks[x + 1]!.n : l.length) - n;
+  }
+${TRAIL_VERIFY ? `  kpOld(m, 0, 0);
+  const t = _kp.pop()!.t, o = e < t.length && (e === 0 || t[e - 1]!.off !== t[e]!.off) ? t[e]!.off : 2147483647, k = l.findIndex((y) => y.off >= o);
+  const v = o === 2147483647 ? l.length + e - t.length : k < 0 ? l.length : k;
+  if (v !== r) throw new Error(\`a token list: extent \${e} is \${r} through the re-lexes, \${v} by the lists\`);
+` : ''}  return r;
+}
+function kpOld(m: number, _lo: number, _hi: number): void {
+  const l = _lg.splice(m)${hasSlashSkips(ir) ? ', s = _sl, o = _slOf' : ''}, t = lexAll(_src, _tot)[0];
+  ${TRAIL_VERIFY ? 'const same = (a: Tok[]): void => { const u = lexAll(_src, _tot)[0]; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error(\'a token list is not what the text lexes to\'); };\n  same(t); ' : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l);${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''} ${hasSlashSkips(ir) ? '_sl = s; _slOf = o;' : ''}
 }
 function kpToks(e: number): number { return _kp[e]!.t.length; }
 function kpTok(e: number, i: number): number { return _kp[e]!.t[i]!.off; }
@@ -2752,17 +2777,19 @@ function relexWin(o: number): number {${recovery ? `
     if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}
 ${cap ? '    if (cut) _cf = toks, toks = capCut();\n' : ''}    toksNew(); relexWin_r1 = 0; return q;
   }` : ''}
-${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false);
+${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  ${recovery ? 'const n = toks.length; _kw = toks; _kr = null;\n  ' : ''}const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false);
   let q = p, r = s;
   if (err === null) { _mt = m; toks = t; _lk = l; } else {
     const u = toks; [_mt, toks] = scanMetaToks(_src); _lk = []; _lxBad = true; r = 0;
-    for (q = 0; q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!);) q++;
+    for (q = 0; q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!);) q++;${recovery ? '\n    _ka = 0; _kr = u;' : ''}
   }
-${recovery ? `  if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}\n` : ''}${hasRebind(ir) ? '  if (cut) _cf = toks, toks = capCut(), r = 0;\n' : ''}  toksNew(); relexWin_r1 = r; return q;
+${recovery ? `  const w = _kr ?? []; _kw = null; _kr = null; _ks.push({ g: _kg, n, a: _ka, w }); _kg = enGen(); _ksn += w.length + 1;
+  while (_ksn > 2 * toks.length + 65536) _ksn -= _ks.shift()!.w.length + 1;
+` : ''}${recovery ? `  if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}\n` : ''}${hasRebind(ir) ? '  if (cut) _cf = toks, toks = capCut(), r = 0;\n' : ''}  toksNew(); relexWin_r1 = r; return q;
 }
 ${recovery ? `// The kept lists of a total parse (trail.algo.ts relexKept), and the log the live list was lexed in.
 let _kp: { o: number; l: number[]; g: number; t: Tok[] }[] = [], _kl: number[] = [], _kg = 0;
-function kpEnd(): void { _kp = []; _kl = []; _kg = 0; }
+function kpEnd(): void { _kp = []; _kl = []; _kg = 0; _ks = []; _ksn = 0; }
 function kpCount(): number { return _kp.length; }
 function kpOff(e: number): number { return _kp[e]!.o; }
 function kpSum(): number { let n = 0; for (const x of _kp) n += x.t.length; return n; }
@@ -2855,7 +2882,7 @@ function cfmRPut(r: number, f: number, v: number): void {
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }${ir.container ? '\nfunction cfmMk(): number { return _mk; }' : ''}
 ${emitCandMemoFamily(tsLowering, ir, [], recovery)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2904,7 +2931,7 @@ function parseTokens(tokens: Tok[]): Cst | null {
   return runW(cstBuilder);
 }
 `}
-${docEditBlock(ir, shared)}
+${docEditBlock(ir, shared, recovery)}
 ${docRuntime(ir, recovery)}
 // The lifted steps (lift), printed after every site that names one.
 ${liftedFns(ids)}`;
@@ -3025,7 +3052,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   if (err !== null) return { root: null, steps: 0 };
   toks = ts;`}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
-  pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false; if (_kp.length > 0) kpEnd();' : ''}
+  pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false; if (_ks.length + _kp.length > 0) kpEnd();' : ''}
   lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
@@ -3131,7 +3158,9 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 // parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
 // (lexd, its diagnostics: an unterminated token, an invalid escape in an identifier; a character
 // no token begins with is a token the repairs skip). The strict error of a soft text (strictOf) is
-// the caller's: it needs a strict lex.
+// the caller's: it needs a strict lex.${ir.slash ? `
+// A run that demanded a slash form began with the total lex's tokens and went on with the strict lex's. For some texts (an element that does
+// not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start (strictOf).` : ''}
 function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
   _rwork = [0, 0, 0, 0];
@@ -3141,7 +3170,8 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
 ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
-  const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
+  const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_mt !== null ? strictOf(src, builder) : _lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
+  if (strict !== undefined && 'root' in strict) return { root: strict.root, errors: [] };
   // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
   if (toks !== ts) { toks = ts; toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} } _tot = true; kpEnd();
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}

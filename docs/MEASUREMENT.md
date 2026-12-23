@@ -221,6 +221,7 @@ again one character per edit.
 |---|---|---|---|---:|---|
 | `ts-strict` | `typescript.ts` (75 KB), after a statement's `;` | strict | `helloWorldFoo`, 10 rounds | 260 | 1 (169) |
 | `ts-broken` | the same place | total | ` if (ok) { foo(a.b); }`, 1 round | 44 | 2 (23, 36) |
+| `ts-slash` | the same place (each `/` after `}` in brackets is lexed again as a division) | total | ` y = (({} / 1) / 2);`, 1 round | 40 | not counted |
 | `html-strict` | `html-text.html` (374 KB), inside a word of element text | strict | `hello world`, 16 rounds | 352 | 1 (249) |
 | `html-broken` | the same place | total | `<p>hi</p>`, 1 round | 18 | 3 (7, 11, 17) |
 | `tsx-strict` | `jsx-corpus.tsx` (169 KB), inside an element's text; refused while the typed tag is unfinished | strict | `<i a="b">(c)</i> d`, 1 round | 36 | not counted |

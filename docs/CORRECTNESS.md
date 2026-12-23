@@ -73,18 +73,10 @@ inputs that the productions reject. The parser rejects both:
 | `a ? b : () => {} ? c : d` | accept | reject | `ConditionalExpression : ShortCircuitExpression ? AssignmentExpression : AssignmentExpression`. The arrow is the first conditional's last AssignmentExpression. It cannot also be the ShortCircuitExpression that heads the second conditional, because an ArrowFunction is no ShortCircuitExpression. |
 | `() => {} ? c : d`, `a => {} ** c` | accept | reject | The same: an ArrowFunction is an AssignmentExpression only, never the operand of a conditional or a binary operator. |
 
-## Known gap: one note of a total parse
-
-`parseTotal` gives, beside the tree and its errors, the error `parse` would throw (`strict`), with a note of how far that parse
-had read (`related`, "the parse reached this far"). For a text that ends inside an element and has a slash read again as a
-division, as `({}/(/<a>(/*):` in TSX, the note stands at offset 12, which is wrong. A document's `strict()` on the same text has no
-note, which is right. The tree, the errors and the place of the strict error itself agree. The strict run begins with the tokens
-that recovery reads and changes to the ones `parse` reads at the first such slash; an extent from before counts in the first.
-
 ## Known cost: a `/` read again lexes the rest of the text
 
 Lexed tokens grow with the square of the length for `x = {} / {} / {} …` (1,000 links: 2.2 million tokens, counted in the
-TypeScript parser that recovers) and for many lines `y = (({} / 1) / 2);` (1,000 lines: 10 million): each `/` guessed to begin a
+TypeScript parser that recovers) and for many lines `y = (({} / 1) / 2);` (1,000 lines: 5 million): each `/` guessed to begin a
 regular expression is a change up to the end of the text.
 
 ## The engines' mechanisms, one by one
