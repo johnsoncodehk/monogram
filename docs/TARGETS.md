@@ -17,6 +17,10 @@ const tokens = tokenize(src);   // the lexer alone: a fresh array the caller own
 const cst    = parse(src);      // lex + parse; throws a SyntaxError where the grammar does not derive the text
 ```
 
+The TypeScript module begins with `// @ts-nocheck`: your compiler's settings (`strict`, `noUncheckedIndexedAccess`, ...)
+do not judge the generated code, and what you import from it keeps its declared types. This project's own gate removes
+the line and checks the module under `--strict`.
+
 ## Per target
 
 | target | output | tokenizer | parser |
@@ -27,10 +31,11 @@ const cst    = parse(src);      // lex + parse; throws a SyntaxError where the g
 
 ### Reading the tree
 
-In TypeScript the tree is plain objects. In Rust a parse gives a handle of its root, and the builder reads
-it. This program is complete: it prints every node's rule, every leaf's kind and text, depth first
-([`walk-tree.rs`](../test/fixtures/walk-tree.rs); the gate `builder-reuse` compiles it outside the generated
-file and compares what it prints with the interpreter's tree).
+In TypeScript the tree is plain objects. In Rust and Go a parse gives a handle of its root, and the builder
+reads it. These two programs are complete and print the same: every node's rule, every leaf's kind and
+text, depth first ([`walk-tree.rs`](../test/fixtures/walk-tree.rs), [`walk-tree.go`](../test/fixtures/walk-tree.go);
+the gate `builder-reuse` compiles them outside the generated file and compares what they print with the
+interpreter's tree).
 
 ```rust
 // Prints the tree of a text, depth first: a node's rule, a leaf's kind and its text.
@@ -62,6 +67,57 @@ fn main() {
 
 `b.cst(handle)` works for the `CstBuilder` and the `SlimBuilder`, and for a document: its `builder()` and
 `root_handle()`, or a `TotalDoc`'s `tree()`. A node and a leaf both have `offset()` and `end()`.
+
+```go
+// Prints the tree of a text, depth first: a node's rule, a leaf's kind and its text.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"example/parser" // the generated file, in a package of its own
+)
+
+func main() {
+	for _, path := range os.Args[1:] {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		src, b := string(text), &parser.CstBuilder{}
+		root, err := parser.ParseWith(src, b)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		// (a list, not a recursion: the tree of `a + b + c + …` is as deep as the sum is long)
+		type item struct {
+			at    int32
+			depth int
+		}
+		for todo := []item{{root, 0}}; len(todo) > 0; {
+			it := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			if kind, leaf := b.LeafType(it.at); leaf {
+				off, end := b.SpanOf(it.at, b.Toks)
+				fmt.Printf("%*s%s %q\n", it.depth, "", kind, src[off:end])
+				continue
+			}
+			nd := b.Nodes[it.at]
+			fmt.Printf("%*s%s\n", it.depth, "", parser.RULE_NAMES[nd.RuleId])
+			kids := b.Kids[nd.KidStart : nd.KidStart+nd.KidCount]
+			for i := len(kids) - 1; i >= 0; i-- {
+				todo = append(todo, item{kids[i], it.depth + 1})
+			}
+		}
+	}
+}
+```
+
+In Go a leaf is a handle below 0: `b.LeafType(h)` gives its kind (and false for a node, `b.Nodes[h]`), `b.SpanOf(h, b.Toks)`
+its place, for both builders. A document's tree is `b, root, ok := doc.Tree()` (`TotalDoc.Tree` likewise), read before the
+document's next `Edit`. `b.Nodes` can hold more than the tree (nodes of a reading that lost): walk from the root.
 
 `tokenize` never touches parser state: its result is independent of every tree, handle and
 earlier result, and a parse is unaffected by any tokenize call before or after it.

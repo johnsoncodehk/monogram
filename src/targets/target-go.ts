@@ -3085,6 +3085,12 @@ func (d *Doc) CstJSON() string {
 func (d *Doc) SetValidate(v bool) { d.validate = v${SITES ? '; d.e.vtk = nil; if v && d.live { d.e.vtk = append([]Tok{}, d.e.toks...) }' : ''} }
 func (d *Doc) Text() string { return d.text }
 func (d *Doc) Root() int32 { if !d.live { return -1 }; return d.root }
+// Tree is the tree of the current text: the builder that reads it and the handle of its root; false when the text
+// has none (LexError, or ParseWith's error). Both are the document's own: read them before its next Edit.
+func (d *Doc) Tree() (*CstBuilder, int32, bool) {
+	if d.Root() < 0 { return nil, -1, false }
+	return d.b, d.root, true
+}
 func (d *Doc) Align() *Align { return d.align }
 // LexError is the lexer error of the current text (nil when it lexes): the Doc then has no tree.
 func (d *Doc) LexError() *SyntaxError { return d.lexErr }
@@ -3685,6 +3691,13 @@ func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tok
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
 ${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd', 'off')}\t*scratch = append((*scratch)[:sb], int32(n))
 }
+// LeafType tells a leaf of the tree from a node: the kind of the leaf h, or false of a node (Nodes[h]).
+func (b *CstBuilder) LeafType(h int32) (string, bool) { return leafType(h) }
+func leafType(h int32) (string, bool) {
+\tif h >= 0 { return "", false }
+\t_, tt := decodeLeaf(h)
+\treturn TT_NAMES[tt], true
+}
 func (b *CstBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
 \treturn cstKidOffEnd(b.Nodes, b.Kids, toks, h)
 }
@@ -3774,6 +3787,7 @@ func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, to
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
 ${putSlimGo()}\t*scratch = append((*scratch)[:sb], int32(n))
 }
+func (b *SlimBuilder) LeafType(h int32) (string, bool) { return leafType(h) }
 func (b *SlimBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
 \tif h < 0 {
 \t\tti, tt := decodeLeaf(h)

@@ -5,7 +5,10 @@
 //   1. have no import / require / dynamic import / import.meta and no producer filesystem path;
 //   2. type-check ALONE under `tsc --strict` plus noUnusedLocals, noUnusedParameters,
 //      allowUnusedLabels: false, allowUnreachableCode: false, from a temp directory outside the
-//      repository: an emitted module contains nothing unused;
+//      repository: an emitted module contains nothing unused. A module tells a consumer's compiler to
+//      check nothing in it (`// @ts-nocheck`); the gate removes that line first;
+//   2b. as emitted, give a consumer under strict settings no error, and keep their exported types
+//      (a parser that builds a shape too);
 //   3. the highlighter modules run from there (no monogram source reachable) and give the
 //      golden spans and HTML below.
 // That a module's verdict and CST equal the interpreter's is the portable-targets gates'; that
@@ -13,13 +16,15 @@
 //
 //   node test/emit-standalone.ts
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
 import { emitHighlighter } from '../src/emit.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import type { Grammar } from '../src/grammar/types.ts';
+import calc from './fixtures/namedcalc.ts';
+import calcShape from './fixtures/shape-namedcalc.ts';
 import { scratchDir } from './scratch.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -97,10 +102,16 @@ const FORBIDDEN: [string, RegExp][] = [
   const dir = scratchDir('standalone-ts-target');
   check('temp dir is outside the repository', !resolve(dir).startsWith(ROOT));
   const files: string[] = [];
+  // The files as emitted, for the consumer's check below (2b): the modules checked here are without the line.
+  const asEmitted = join(dir, 'as-emitted');
+  mkdirSync(asEmitted, { recursive: true });
+  const NOCHECK = '\n// @ts-nocheck\n';
   const write = (file: string, src: string) => {
+    check(`${file}: tells a consumer's compiler to check nothing in it`, src.split(NOCHECK).length === 2);
+    writeFileSync(join(asEmitted, file), src);
     for (const [what, re] of FORBIDDEN) check(`${file}: no ${what}`, !re.test(src));
     check(`${file}: no producer path`, !src.includes(ROOT) && !src.includes(HERE) && !/\/(?:Users|home)\/[^\s'"`]/.test(src));
-    writeFileSync(join(dir, file), src);
+    writeFileSync(join(dir, file), src.replace(NOCHECK, '\n'));
     files.push(file);
   };
   for (const [name, path] of PORTABLE) {
@@ -119,6 +130,27 @@ const FORBIDDEN: [string, RegExp][] = [
     const errs = log.split('\n').filter((l) => l.startsWith(`${f}(`));
     check(`tsTarget ${f}: type-checks alone (tsc --strict, nothing unused)`, log === '' || (attributed && errs.length === 0), errs.slice(0, 10).join('\n') || log.slice(0, 600));
   }
+
+  // 2b. What a consumer's compiler says of the files as emitted, under more than `--strict` asks
+  // (`tsc --init` turns noUncheckedIndexedAccess on). The `@ts-expect-error` line fails the run where an
+  // exported type has become `any`.
+  writeFileSync(join(asEmitted, 'calc-shaped.ts'), emitParser(calc, tsTarget, { shape: calcShape }));
+  writeFileSync(join(asEmitted, 'consumer.ts'), `import { parse, createDoc, tokenize, type Cst, type Token } from './typescript.ts';
+import { parse as shaped, type ShapeValue } from './calc-shaped.ts';
+export const tree: Cst = parse('x');
+export const doc = createDoc('x');
+export const tokens: Token[] = tokenize('x');
+export const value: ShapeValue = shaped('x;');
+// @ts-expect-error a tree is no number
+export const wrong: number = parse('x');
+// @ts-expect-error nor is a shape's value one
+export const wrongShape: boolean[] = shaped('x;') as ShapeValue;
+`);
+  let consumer = '';
+  try {
+    execFileSync(TSC, ['--strict', '--noUncheckedIndexedAccess', '--exactOptionalPropertyTypes', '--noEmit', '--target', 'ES2022', '--module', 'ES2022', '--moduleResolution', 'Bundler', '--lib', 'ES2022', '--allowImportingTsExtensions', 'consumer.ts'], { cwd: asEmitted, stdio: 'pipe' });
+  } catch (e) { consumer = String((e as { stdout?: Buffer }).stdout ?? e) || String(e); }
+  check('a consumer under strict settings has no error from an emitted module, and sees its types', consumer === '', consumer.slice(0, 600));
 
   // The direct highlighter's spans, written out so that a change of a role shows in review: a
   // declaration name, a type reference and type parameter, a member key and a property access,

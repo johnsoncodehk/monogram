@@ -669,9 +669,10 @@ console.log('\nbuilder-api: ts createDoc builder / shift contracts');
 // (each path in full: test/gate-deps.ts derives the gate's files from the text)
 const OWN_RS = readFileSync(new URL('./fixtures/own-builder.rs', import.meta.url), 'utf8');
 const WALK_RS = readFileSync(new URL('./fixtures/walk-tree.rs', import.meta.url), 'utf8');
+const WALK_GO = readFileSync(new URL('./fixtures/walk-tree.go', import.meta.url), 'utf8');
 const TARGETS_MD = readFileSync(new URL('../docs/TARGETS.md', import.meta.url), 'utf8');
-for (const [name, code] of [['own-builder.rs', OWN_RS], ['walk-tree.rs', WALK_RS]] as const)
-  check(`docs/TARGETS.md shows test/fixtures/${name}`, TARGETS_MD.includes('```rust\n' + code + '```'));
+for (const [name, lang, code] of [['own-builder.rs', 'rust', OWN_RS], ['walk-tree.rs', 'rust', WALK_RS], ['walk-tree.go', 'go', WALK_GO]] as const)
+  check(`docs/TARGETS.md shows test/fixtures/${name}`, TARGETS_MD.includes('```' + lang + '\n' + code + '```'));
 const OUTSIDE = CASES.filter((c) => c.grammar === 'calc' || c.grammar === 'javascript');
 type Outside = { label: string; files: string[]; want: Record<string, string[]> };
 /** The accepted seeds of a case as files in dir, and what each example prints of them, from the interpreter's trees. */
@@ -1006,6 +1007,25 @@ if (!haveRustc()) {
     check('rust 2MB corpus parse_with ≡ parse', out === 'ok 1', out);
   }
 
+  // What a user's compiler says of the files as emitted, as a library and as a module of a program that only parses: nothing,
+  // even with every warning an error. (Every other build takes the file's allow line out first: build-cache.ts.)
+  {
+    const shape = (await import('./fixtures/shape-namedcalc.ts')).default, named = (await import('./fixtures/namedcalc.ts')).default;
+    const calc: Grammar = (await import(OUTSIDE.find((c) => c.grammar === 'calc')!.path)).default;
+    for (const [name, code, call] of [['tree', emitParser(calc, rustTarget, { recovery: true }), 'let mut b = parser::CstBuilder::new(); let _ = parser::parse_with("", &mut b);'],
+      ['shape', emitParser(named, rustTarget, { shape }), '']] as const) {
+      const dir = join(RUST_TMP, `quiet-${name}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'parser.rs'), code);
+      writeFileSync(join(dir, 'main.rs'), `mod parser;\nfn main() { ${call} }\n`);
+      for (const [as, args] of [['a library', ['--crate-type', 'lib', '--crate-name', 'parser', 'parser.rs']], ['a module', ['main.rs', '-o', 'main']]] as const) {
+        let said = '';
+        try { cachedRustc(['-D', 'warnings', '--edition', '2021', ...args], { cwd: dir, stdio: 'pipe', timeout: 120_000 }); } catch (e) { said = String((e as { stderr?: unknown }).stderr ?? e); }
+        check(`rust ${name}: ${as} compiles without a warning`, said === '', said.slice(0, 600));
+      }
+    }
+  }
+
   // The examples of docs/TARGETS.md, each compiled against the emitted file as a library (every harness above is appended to
   // that file, so a private name in the public API does not show there).
   for (const c of OUTSIDE) {
@@ -1330,6 +1350,24 @@ if (!haveGo()) {
     const prefix = emitted.slice(0, emitted.indexOf('// ─── Builder API'));
     check('go CST prefix nonempty', prefix.length > 1000,
       createHash('sha256').update(prefix).digest('hex').slice(0, 12));
+  }
+
+  for (const c of OUTSIDE) {
+    const grammar: Grammar = (await import(c.path)).default;
+    const dir = join(GO_TMP, `outside-${c.grammar}`), texts = await outsideTexts(c, grammar, dir);
+    for (const d of ['parser', 'cmd/walk', 'cmd/slim']) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, 'go.mod'), 'module example\n\ngo 1.21\n');
+    writeFileSync(join(dir, 'parser/parser.go'), emitParser(grammar, goTarget));
+    writeFileSync(join(dir, 'cmd/walk/main.go'), WALK_GO);
+    writeFileSync(join(dir, 'cmd/slim/main.go'), WALK_GO.replaceAll('CstBuilder', 'SlimBuilder'));
+    // The same walk over a document's tree (`Doc.Tree`): the example with its parse replaced.
+    const parsed = 'src, b := string(text), &parser.CstBuilder{}\n\t\troot, err := parser.ParseWith(src, b)\n\t\tif err != nil {\n\t\t\tfmt.Println(err)';
+    const fromDoc = WALK_GO.replace(parsed, 'src := string(text)\n\t\tb, root, ok := parser.NewDoc(src).Tree()\n\t\tif !ok {\n\t\t\tfmt.Println("no tree")');
+    check('go: the walk over a document is made from the example', fromDoc !== WALK_GO);
+    mkdirSync(join(dir, 'cmd/doc'), { recursive: true });
+    writeFileSync(join(dir, 'cmd/doc/main.go'), fromDoc);
+    texts.want.doc = texts.want.walk!;
+    checkOutside('go', texts, dir, () => {}, ['walk', 'slim', 'doc'], (name) => cachedGoBuild(['-o', name, `./cmd/${name}`], { cwd: dir, timeout: 180_000 }));
   }
 
   const goBins = new Map<string, string>();

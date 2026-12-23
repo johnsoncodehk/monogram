@@ -105,6 +105,12 @@ export const RUSTC_PATH = toolVersion('sh', ['-c', 'command -v rustc']);
  * Allowed and owed: the two style lints of the group, unused_parens and unused_braces (the printer
  * still writes redundant parentheses and braces). */
 export const RUSTC_LINTS = ['-D', 'unused', '-A', 'unused_parens', '-A', 'unused_braces'];
+/** An emitted Rust file allows its own lints (a user's build is silent); a build that judges the
+ * generator takes that line out of the file first. cachedRustc does it for a build with `-D unused`. */
+export function judgeEmittedRust(file: string): void {
+  const src = readFileSync(file, 'utf8'), judged = src.replace(/^#!\[allow\([^\]\n]*\)\]\n/gm, '');
+  if (judged !== src) writeFileSync(file, judged);
+}
 
 /** rustc flags that make its output independent of the build's directories (see below). */
 export const RUSTC_PATH_FLAGS = (...dirs: string[]): string[] => [...new Set(dirs)].map((d) => `--remap-path-prefix=${d}=.`);
@@ -160,6 +166,7 @@ export function cachedRustc(args: string[], opts: ExecFileSyncOptions = {}): voi
   const roots = args.filter((a) => a.endsWith('.rs')).map((a) => resolve(cwd, a));
   const externs = args.flatMap((a, i) => (args[i - 1] === '--extern' && a.includes('=') ? [resolve(cwd, a.split('=')[1]!)] : []));
   const beside = (r: string) => sourcesUnder(dirname(r), (f) => f.endsWith('.rs')).filter((f) => dirname(f) === dirname(r));
+  if (args.some((a, i) => a === 'unused' && args[i - 1] === '-D')) for (const f of roots.flatMap(beside)) judgeEmittedRust(f);
   const inputs = [...new Set([...roots.flatMap(beside), ...externs])];
   const lib = args.includes('--crate-type') && args[args.indexOf('--crate-type') + 1] === 'lib';
   const outputs = outputOf(args).length ? outputOf(args) : lib ? [`lib${args[args.indexOf('--crate-name') + 1]}.rlib`] : [];

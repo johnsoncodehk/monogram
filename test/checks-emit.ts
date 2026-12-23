@@ -19,7 +19,7 @@ import grammar from '../javascript.ts';
 import checks from '../javascript.checks.ts';
 import { isInputError } from './input-error.ts';
 import { cases, places } from './js-checks.ts';
-import { type Build, buildAll, buildKey, GO_VERSION, RUSTC_LINTS, RUSTC_PATH, RUSTC_VERSION } from './build-cache.ts';
+import { type Build, buildAll, buildKey, GO_VERSION, judgeEmittedRust, RUSTC_LINTS, RUSTC_PATH, RUSTC_VERSION } from './build-cache.ts';
 import { asGoMain } from './go-main.ts';
 import { HAS_GO, HAS_RUST, TARGETS_ONLY } from './portable-harness.ts';
 import { goBuild, scratchDir } from './scratch.ts';
@@ -116,7 +116,7 @@ if (HAS_GO && wanted('go')) {
 }
 if (HAS_RUST && wanted('rust')) {
   const main = emitParser(grammar, rustTarget, opts) + rustTarget.emitRunner!(runner);
-  builds.push(['rust', { key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'checks', main), build: (out) => { writeFileSync(join(out, 'main.rs'), main); execFileSync('rustc', [...RUSTC_LINTS, join(out, 'main.rs'), '-o', join(out, 'p')], { stdio: ['ignore', 'ignore', 'inherit'] }); } }]);
+  builds.push(['rust', { key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'checks', main), build: (out) => { writeFileSync(join(out, 'main.rs'), main); judgeEmittedRust(join(out, 'main.rs')); execFileSync('rustc', [...RUSTC_LINTS, join(out, 'main.rs'), '-o', join(out, 'p')], { stdio: ['ignore', 'ignore', 'inherit'] }); } }]);
 }
 buildAll(builds.map(([, b]) => b)).forEach((out, k) => {
   const [target] = builds[k]!;

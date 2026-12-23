@@ -3034,7 +3034,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   // The operator row (parser-ir prattOpRow): one load per LED iteration, the index masked to the
   // table's power-of-two length (in range by construction: no bounds check).
   const row = prattOpRow(r, ids, ir.slash);
-  const rowAt = (lid: string) => `Self::${r.name}_ROW[(${lid} as usize) & ${row.size - 1}]`;
+  // (the rule's id keeps two rules apart whose names differ in case only)
+  const rowConst = `${r.name.toUpperCase()}_${rid}_ROW`;
+  const rowAt = (lid: string) => `Self::${rowConst}[(${lid} as usize) & ${row.size - 1}]`;
   // The postfix and binary nodes' forms (parser-ir prattForms); lf masks the low bits.
   const F = prattForms(r, ir, ids);
   const lf = (f: string) => lowRs(ir, f);
@@ -3171,7 +3173,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
         self.${r.name}_bp(${bp ? '0' : ''})
     }
     /// The operator row per lid (parser-ir prattOpRow: binary lbp / rbp / flags, postfix lbp / target, composite lead, led index).
-    const ${r.name}_ROW: [u32; ${row.size}] = [${row.rows.join(', ')}];
+    const ${rowConst}: [u32; ${row.size}] = [${row.rows.join(', ')}];
 ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Option<(i64, bool, u8)> { match op { ${preArms}, _ => None } }
 ` : '' /* no prefix operator: no prefix arm calls it */}`,
     // Rust's `loop` takes no label here: a led's `continue` / `break` are the innermost loop's.
@@ -3901,7 +3903,7 @@ ${macrosRs(rsMacroUses, SHAPE_RS !== null)}
 
 ${SHAPE_RS ? '' : `#[derive(Default)]
 pub struct CstBuilder {
-    pub nodes: Vec<Node>,
+    nodes: Vec<Node>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
     ws: Workspace<i32>,${sitesRs() ? '\n    live: Live,' : ''}${VOIDS_RS ? '\n    // (whether nodes may hold one without a token below the root, since the builder was made or its arena compacted)\n    voids: bool,' : ''}
@@ -4054,7 +4056,7 @@ ${shared.spanFamily('span', VOIDS_RS).split('\n').map((l) => (l ? `    ${l}` : l
 struct SlimNode { n: Node, offset: u32, end: u32 }
 #[derive(Default)]
 pub struct SlimBuilder {
-    pub nodes: Vec<SlimNode>,
+    nodes: Vec<SlimNode>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
     ws: Workspace<i32>,
@@ -5263,7 +5265,10 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
 // Stack: input nested deeper than ${ir.depth.limit} levels is rejected (\`unexpected nesting\`), so a parse needs at most
 // 2 MB of stack in an optimised build and about 8 MB in a debug build (opt-level 0): a Linux main thread's usual
 // size; a spawned thread that parses in a debug build needs \`std::thread::Builder::new().stack_size(8 << 20)\`.
-#![allow(non_snake_case)]
+// The names of rules are kept in function names, and the printer writes some parentheses, braces and assignments
+// nothing needs; a program that calls a part of the module leaves the rest unused. These lints and no others
+// (\`unknown_lints\`: for a compiler that does not have one of them yet).
+#![allow(unknown_lints, non_snake_case, unused_parens, unused_braces, unused_variables, unused_assignments, unused_labels, unreachable_code, dead_code)]
 
 // Slim hot-path token (16B): kind/text reconstructed via KIND_STR / src[off..end].
 #[repr(C)]
@@ -5365,7 +5370,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, SyntaxError> {
 }
 ${SHAPE_RS ? '' : `// The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
 // Library callers use parse_with / Doc.
-fn ${G('parse_in(src: &str, gw: u8)', 'parse(src: &str)')} -> Result<(Parser, i32), SyntaxError> {
+fn ${G('parse_in(src: &str, gw: u8)', 'parse(src: &str)')} -> Result<(Parser${rsLt() ? "<'_>" : ''}, i32), SyntaxError> {
     let (toks, e) = lex_all(src);
 ${ir.slash ? '' : '    if let Some(e) = e { return Err(lex_error(src, e)); }\n'}    let mut p = Parser::<_, true> { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', null, 'gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}${ir.slash ? ' p.tr.lx_e = e;' : ''}
     let r = p.${rsRootCall(ir)}();
