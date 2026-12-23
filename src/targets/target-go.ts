@@ -101,6 +101,8 @@ type GoUndo = { take: string; undo: string; sb: string; save: string };
 // branch, a commit, a full-mark body, a longest suffix). mark / reset and every plain-form function
 // are those of a grammar without sites: Parse pays nothing for the sites.
 let SITES = false;
+// Whether a node without a token can be a child of the module's trees (Node.Void): ParserIR.voids, or its recovery.
+let VOIDS_GO = false;
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // An entry group (SitePlan.entry): the sites are the iterations of the entry repetition, in both
 // engines (`sparse<Entry>`, `sparse<Entry>W`). With nested sites below it (code grammars: statements,
@@ -321,8 +323,9 @@ const ENGINE_GO: GoBuild = {
   ty: 'int32', none: '-1', ok: (n) => n,
   res: (v) => v, hit: (v) => `${v} >= 0`, miss: (v) => `${v} < 0`,
   push: (v) => `p.scratch = append(p.scratch, ${v})`,
-  off: (v) => `int(p.nodes[${v}].Offset)`, tokStart: (v) => `int(p.nodes[${v}].TokStart)`,
-  fin: (rid, sb, off, ts) => `p.finish(${rid}, ${sb}, ${off}, ${ts})`,
+  off: () => '', tokStart: (v) => `int(p.nodes[${v}].TokStart)`,
+  // (no offset: a node without a child takes its first token's, engine.finish)
+  fin: (rid, sb, _off, ts) => `p.finish(${rid}, ${sb}, ${ts})`,
   spans: false, leaf: (tt) => `p.${goLib('pushLeaf')}(${tt}, uint32(p.pos))`, kidTt: 'uint8(t.Kid)',
   ckpt: 'nb := len(p.nodes); kb := len(p.kids)', get ckptMove() { return SLASH_LC_GO ? `nb, kb = p.${goLib('arenaE')}()` : 'nb = len(p.nodes); kb = len(p.kids)'; },   // (one method with slash forms, as lostGo)
   drop: (rows = false) => lostGo(rows), undo: (rows) => (rows ? UNDO_GO_S : UNDO_GO),
@@ -792,7 +795,7 @@ func grown[T any](s []T, need, done, total, most int) []T {
 }
 // nodeRoom makes room for one more node of need kids.
 //go:noinline
-func nodeRoom(nodes *[]Node, kids *[]int32, need, done, total int) {
+func nodeRoom[N any](nodes *[]N, kids *[]int32, need, done, total int) {
 	if len(*nodes) == cap(*nodes) { *nodes = grown(*nodes, 1, done, total, 8) }
 	if need > cap(*kids)-len(*kids) { *kids = grown(*kids, need, done, total, 8) }
 }
@@ -831,13 +834,18 @@ const RX_STATE_GO: [string, string, string][] = [['pl', 'uint16', ''], ['pk', 'u
 const nodeSlotGo = (nodes: string, kids: string, count: string, at: string): string => `\tn, k := len(${nodes}), len(${kids})
 \tif n == cap(${nodes}) || ${count} > cap(${kids})-k { nodeRoom(&${nodes}, &${kids}, ${count}, ${at}) }
 `;
-const putNodeGo = (nodes: string, kids: string, tokStart: string, tokEnd: string): string => `\tto := ${kids}[:k+len(s)]
+// off: the offset of a node without a child, which such a node keeps as its (empty) kid range's start.
+const putNodeGo = (nodes: string, kids: string, tokStart: string, tokEnd: string, off: string): string => putGo(nodes, kids) + `\tnd.RuleId, nd.KidStart, nd.KidCount, nd.TokStart, nd.TokEnd = ruleId, uint32(k), uint32(len(s)), ${tokStart}, ${tokEnd}
+\tif len(s) == 0 { nd.KidStart = ${off}${VOIDS_GO ? `; nd.Void, ${nodes.slice(0, nodes.indexOf('.'))}.voids = true, true } else if last := s[len(s)-1]; last < 0 { nd.Void = false } else { nd.Void = ${nodes}[last].Void }` : ' }'}
+`;
+// A SlimBuilder's node: its span is its own (the builder drops tokens at the ends of a node).
+const putSlimGo = (): string => putGo('b.Nodes', 'b.Kids') + '\tnd.RuleId, nd.KidStart, nd.KidCount, nd.TokStart, nd.TokEnd, nd.Offset, nd.End = ruleId, uint32(k), uint32(len(s)), tokStart, tokEnd, off, end\n';
+const putGo = (nodes: string, kids: string): string => `\tto := ${kids}[:k+len(s)]
 \t${kids} = to
 \tto = to[k:]; to = to[:len(s)] // (its length is s's: no bounds test per kid)
 \tfor i := range to { to[i] = s[i] }
 \t${nodes} = ${nodes}[:n+1]
 \tnd := &${nodes}[n]
-\tnd.RuleId, nd.KidStart, nd.KidCount, nd.Offset, nd.End, nd.TokStart, nd.TokEnd = ruleId, uint32(k), uint32(len(s)), off, end, ${tokStart}, ${tokEnd}
 `;
 const GO_HAS_LINE_TERM = `// lexHasLineTerm is whether s holds a line terminator (LF, CR, U+2028, U+2029).
 func lexHasLineTerm(s string) bool {
@@ -2459,14 +2467,14 @@ func (p *engine) walk() arenaWalk { return arenaWalk{nodes: p.nodes, kids: p.kid
 // An adopted subtree moved in place (a leaf: its new handle), its walk on top of the scratch st (the caller's: one
 // that appends to a copy of p.scratch gives that copy, so the walk does not overwrite what it appended).
 func (p *engine) shift(st *[]int32, h int32, byteDelta, tokDelta int) int32 {
-	w := arenaWalk{nodes: p.nodes, kids: p.kids, st: st}
-	return int32(w.arShift(int(h), byteDelta, tokDelta))
+	w := arenaWalk{nodes: p.nodes, kids: p.kids, st: st${VOIDS_GO ? ', voids: p.voids, bd: byteDelta' : ''}}
+	return int32(w.arShift(int(h), tokDelta))
 }
 // ── The compaction (src/ir/arena-family.ts): when the rule fires, the live tree slid to the front of the arena ──
-${shared.arenaFamily(goLoweringFor('p', 'engine'))}
+${shared.arenaFamily(VOIDS_GO, goLoweringFor('p', 'engine'))}
 // Its externs over this engine's arena, its forwarding list (cfwd, dropped by arCut) and the old rows (ob / oh: the
 // document's table, which siteBegin gave the edit).
-func (p *engine) arKidStart(i int) int { return int(p.nodes[i].KidStart) }
+${VOIDS_GO ? 'func (p *engine) arVoidsSet(on bool) { p.voids = on }\n' : ''}func (p *engine) arKidStart(i int) int { return int(p.nodes[i].KidStart) }
 func (p *engine) arKidCount(i int) int { return int(p.nodes[i].KidCount) }
 func (p *engine) arKid(s int) int { return int(p.kids[s]) }
 func (p *engine) arKidSet(s, x int) { p.kids[s] = int32(x) }
@@ -2606,13 +2614,13 @@ func (p *engine) siteIter(F func() bool, rid int) bool {
 				id = 0
 				if h < 0 { ti, _ := decodeLeaf(h); ts = int(ti) } else { ts = int(p.nodes[h].TokStart) }
 			}
-			off, end := cstKidOffEnd(p.nodes, p.toks, h)
+			off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
 			p.siteRow(tn+j, ts, p.pos, ext, 1, int(off), int(end), 0, 0, id, 1)
 			p.th[tn+j] = h
 		}
 		if k != 1 {
 			off, end := 0, 0 // (no span without a child: nothing reads a head row's span)
-			if k > 0 { o, _ := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb]); _, e := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb+k-1]); off, end = int(o), int(e) }
+			if k > 0 { o, _ := cstKidOffEnd(p.nodes, p.kids, p.toks, p.scratch[sb]); _, e := cstKidOffEnd(p.nodes, p.kids, p.toks, p.scratch[sb+k-1]); off, end = int(o), int(e) }
 			p.siteRow(tn+k, s0, p.pos, ext, k+1, off, end, 0, 0, rid, 3)
 			p.th[tn+k] = 0
 			k++
@@ -2620,8 +2628,8 @@ func (p *engine) siteIter(F func() bool, rid int) bool {
 		p.tn = tn + k` : `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
-		nd := &p.nodes[h]
-		p.siteRow(p.tn, s0, p.pos, ext, 1, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
+		off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
+		p.siteRow(p.tn, s0, p.pos, ext, 1, int(off), int(end), 0, 0, rid, 1)
 		p.th[p.tn] = h
 		p.tn++`}
 	}
@@ -2663,7 +2671,7 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	p.pos = int(p.tb[(tn+count)*${W}-${W - 1}])
 }
 // validate: the entry group's rows against the old tree: one row per root child, in order, the
-// rows partitioning the tokens, each row's node and span its child's.
+// rows partitioning the tokens, each row's node and span its child's (over the tokens before the edit, vtk).
 func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 	old := &p.nodes[oldRoot]
 	rows := len(st.th)${ENTRY_MULTI ? `
@@ -2686,9 +2694,9 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		h := p.kids[old.KidStart+kid]
 		kid++
 		if st.th[i] != h { panic("slot entry " + fmt.Sprint(i)) }
-		// (a leaf's span is its token's, and the edit has relexed the tokens: its token index is checked)
+		// (a leaf's token index is checked)
 		ts := uint32(0)
-		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else if nd := &p.nodes[h]; uint32(tb[o+4]) != nd.Offset || uint32(tb[o+5]) != nd.End { panic("span entry " + fmt.Sprint(i)) } else { ts = nd.TokStart }
+		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else if off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h); uint32(tb[o+4]) != off || uint32(tb[o+5]) != end { panic("span entry " + fmt.Sprint(i)) } else { ts = p.nodes[h].TokStart }
 		if uint32(tb[o]) != ts { panic("tokens entry " + fmt.Sprint(i)) }
 	}
 	if sub != 0 || kid != old.KidCount { panic("entry count vs root kids: " + fmt.Sprint(kid) + " vs " + fmt.Sprint(old.KidCount)) }` : `
@@ -2699,8 +2707,9 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		if tb[o] > tb[o+1] || tb[o+2] < tb[o+1] || (i > 0 && tb[o-${W}+1] != tb[o]) { panic("tok span entry " + fmt.Sprint(i)) }
 		if tb[o+3] != 1 || tb[o+9]&3 != 1 || st.th[i] != h || h < 0 { panic("slot entry " + fmt.Sprint(i)) }
 		nd := &p.nodes[h]
-		if uint32(tb[o+4]) != nd.Offset { panic("off entry " + fmt.Sprint(i)) }
-		if uint32(tb[o+5]) != nd.End { panic("end entry " + fmt.Sprint(i)) }
+		off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h)
+		if uint32(tb[o+4]) != off { panic("off entry " + fmt.Sprint(i)) }
+		if uint32(tb[o+5]) != end { panic("end entry " + fmt.Sprint(i)) }
 		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("tokens entry " + fmt.Sprint(i)) }
 	}`}
 }
@@ -2744,8 +2753,8 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	if dup { if !(ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''}) { p.tn = tn0 } } else if ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''} {
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
-		nd := &p.nodes[h]
-		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1|hq<<2)
+		off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
+		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(off), int(end), 0, 0, rid, 1|hq<<2)
 		p.th[tn0] = h
 	} else { p.tn = tn0 }
 	if svP > svM { svM = svP }${HOLD_GO ? '\n\tif len(p.lg) > sm { svM = p.lookMap(sm, svM) }' : ''}
@@ -2894,7 +2903,8 @@ func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
 		h := st.th[i]
 		if h < 0 || int(h) >= len(in) || !in[h] { panic("row " + fmt.Sprint(i) + ": its node is not in the tree") }
 		nd := &p.nodes[h]
-		if uint32(tb[o+4]) != nd.Offset || uint32(tb[o+5]) != nd.End || uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
+		off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h)
+		if uint32(tb[o+4]) != off || uint32(tb[o+5]) != end || uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
 		if len(open) > 0 {
 			q := open[len(open)-1]
 			qo := q * ${W}
@@ -3041,7 +3051,7 @@ func (d *Doc) Edit(edits []Edit) (ret int32) {
 	p := &d.e
 	defer d.publish()
 	oldText, oldN := d.text, len(d.toks)
-${editBody}
+${SITES ? '\t// (validate: the rows are checked over the tokens before the edit)\n\tif d.validate { p.vtk = append(p.vtk[:0], p.toks...) }\n' : ''}${editBody}
 ${editParse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
@@ -3426,8 +3436,8 @@ ${ir.slash ? '\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE)
 
   const shiftHandleFn = `
 func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
-	w := arenaWalk{nodes: b.Nodes, kids: b.Kids, st: &b.ws.scratch}
-	return int32(w.arShift(int(h), byteDelta, tokDelta))
+	w := arenaWalk{nodes: b.Nodes, kids: b.Kids, st: &b.ws.scratch${VOIDS_GO ? ', voids: b.voids, bd: byteDelta' : ''}}
+	return int32(w.arShift(int(h), tokDelta))
 }
 `;
 
@@ -3629,7 +3639,7 @@ type spanned struct {
 // Leaves index Toks, the token stream of the builder's last tree.
 type CstBuilder struct {
 \tNodes []Node
-\tKids  []int32
+${VOIDS_GO ? '\tvoids bool // whether Nodes may hold one without a token below the root (since the builder was made)\n' : ''}\tKids  []int32
 \tToks  []Tok
 \tws    Workspace
 }
@@ -3659,17 +3669,17 @@ func (b *CstBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32
 // Finish is a byte-twin of native finish (always creates a node, present=true).
 func (b *CstBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', 'int(tokEnd), len(toks)')}\ts := (*scratch)[sb:]
-\toff, end := fallbackOff, fallbackOff
-${kidsSpanGo}${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = (*scratch)[:sb]
-\treturn int32(n), off, true
+${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd', 'fallbackOff')}\t*scratch = (*scratch)[:sb]
+\t${VOIDS_GO ? 'if len(s) > 0 && tokStart == tokEnd { fallbackOff, _ = cstKidOffEnd(b.Nodes, b.Kids, toks, int32(n)) } else ' : ''}if len(s) > 0 { fallbackOff = toks[tokStart].Off }
+\treturn int32(n), fallbackOff, true
 }
 
 func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
-${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = append((*scratch)[:sb], int32(n))
+${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd', 'off')}\t*scratch = append((*scratch)[:sb], int32(n))
 }
 func (b *CstBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
-\treturn cstKidOffEnd(b.Nodes, toks, h)
+\treturn cstKidOffEnd(b.Nodes, b.Kids, toks, h)
 }
 func (b *CstBuilder) HeadSpan(h int32, toks []Tok) (uint32, uint32) {
 \tid := h
@@ -3679,21 +3689,28 @@ func (b *CstBuilder) HeadSpan(h int32, toks []Tok) (uint32, uint32) {
 \t\t\treturn toks[ti].Off, leafEnd(toks, ti, tt)
 \t\t}
 \t\tnd := &b.Nodes[id]
-\t\tif nd.KidCount == 0 { return nd.Offset, nd.End }
+\t\tif nd.KidCount == 0 { return nd.KidStart, nd.KidStart }
 \t\tid = b.Kids[nd.KidStart]
 \t}
 }
-func cstKidOffEnd(nodes []Node, toks []Tok, kid int32) (uint32, uint32) {
+// cstKidOffEnd is where a kid of an arena begins and ends (src/ir/arena-family.ts arSpan: from the tokens it covers).
+func cstKidOffEnd(nodes []Node, kids []int32, toks []Tok, kid int32) (uint32, uint32) {
 \tif kid < 0 {
 \t\tti, tt := decodeLeaf(kid)
 \t\treturn toks[ti].Off, leafEnd(toks, ti, tt)
 \t}
-\tnd := &nodes[kid]
-\treturn nd.Offset, nd.End
+\toff, end := arSpan(nodes, kids, toks, int(kid))
+\treturn uint32(off), uint32(end)
 }
 
+// SlimNode is a SlimBuilder's node. It keeps its span: the builder drops punctuation, so a node may begin after the
+// first token it covers and end before the last.
+type SlimNode struct {
+\tNode
+\tOffset, End uint32
+}
 type SlimBuilder struct {
-\tNodes []Node
+\tNodes []SlimNode
 \tKids  []int32
 \tToks  []Tok
 \tws    Workspace
@@ -3738,7 +3755,7 @@ func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOf
 \t\tif h := s[0]; h < 0 { ti, _ := decodeLeaf(h); return h, toks[ti].Off, true } else { return h, b.Nodes[h].Offset, true }
 \t}
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(s)', 'int(tokEnd), len(toks)')}\toff, end := fallbackOff, fallbackOff
-${kidsSpanGo}${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = (*scratch)[:sb]
+${kidsSpanGo}${putSlimGo()}\t*scratch = (*scratch)[:sb]
 \treturn int32(n), off, true
 }
 func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
@@ -3748,7 +3765,7 @@ func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, to
 \t// The root keeps its node with no child: an accepted parse always has a root (ParseWith).
 \tif count == 0 && ruleId != ${entryRid} { *scratch = (*scratch)[:sb]; return }
 ${nodeSlotGo('b.Nodes', 'b.Kids', 'len(*scratch)-sb', '0, 0')}\ts := (*scratch)[sb:]
-${putNodeGo('b.Nodes', 'b.Kids', 'tokStart', 'tokEnd')}\t*scratch = append((*scratch)[:sb], int32(n))
+${putSlimGo()}\t*scratch = append((*scratch)[:sb], int32(n))
 }
 func (b *SlimBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
 \tif h < 0 {
@@ -3847,11 +3864,19 @@ func writeJSONWith(nodes []Node, kids []int32, toks []Tok, id int32, b *strings.
 }
 // arenaWalk: an arena (an engine's or a builder's) as the walks over a finished tree read it (src/ir/arena-family.ts,
 // loops over an explicit stack: a tree is as deep as its text makes it): the stack st (its owner's, reused: the
-// engine's parse scratch, a builder's walk), liveAfter's marks m, the JSON dump's tokens and text.
-type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; toks []Tok; out *strings.Builder }
+// engine's parse scratch, a builder's walk), liveAfter's marks m, the JSON dump's
+// tokens and text (slim: the nodes with the spans of a SlimBuilder's tree).
+type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; toks []Tok; out *strings.Builder; slim []SlimNode${VOIDS_GO ? '; voids bool; bd int' : ''} }
 ${SITES ? goTarget.shared.walkFamily('live', goWalkLowering()) : ''}
-${goTarget.shared.walkFamily('shift', goWalkLowering())}
+${goTarget.shared.spanFamily('shift', VOIDS_GO, goWalkLowering())}
+${goTarget.shared.spanFamily('span', VOIDS_GO, goSpanLowering())}
 ${goTarget.shared.walkFamily('json', goWalkLowering())}
+func (w *arenaWalk) arShiftNode(i, tokDelta int) (int, int) {
+	nd := &w.nodes[i]
+	nd.TokStart += uint32(tokDelta)
+	nd.TokEnd += uint32(tokDelta)
+	return int(nd.KidStart), int(nd.KidCount)
+}
 // The walk's stack grown to hold slot n - 1: a new array with every slot of the old one (the owner's below its length,
 // the walk's above it), handed to the owner at its length unchanged (so the memory is kept for the next walk).
 //go:noinline
@@ -3874,7 +3899,11 @@ func (w *arenaWalk) jsLeaf(h int) {
 \tfmt.Fprintf(w.out, "{\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], w.toks[ti].Off, leafEnd(w.toks, ti, tt))
 }
 func (w *arenaWalk) jsComma() { w.out.WriteByte(',') }
-func (w *arenaWalk) jsClose(i int) { fmt.Fprintf(w.out, "],\\"offset\\":%d,\\"end\\":%d}", w.nodes[i].Offset, w.nodes[i].End) }
+func (w *arenaWalk) jsClose(i int) {
+\tvar off, end int
+\tif w.slim != nil { off, end = int(w.slim[i].Offset), int(w.slim[i].End) } else { off, end = arSpan(w.nodes, w.kids, w.toks, i) }
+\tfmt.Fprintf(w.out, "],\\"offset\\":%d,\\"end\\":%d}", off, end)
+}
 
 ${docWithBlock}
 // recordToks hands the built-in builders the parse stream their leaves index.
@@ -3903,7 +3932,11 @@ func CstJSONWith(b *CstBuilder, root int32) string {
 }
 func SlimJSONWith(b *SlimBuilder, root int32) string {
 \tvar buf strings.Builder
-\twriteJSONWith(b.Nodes, b.Kids, b.Toks, root, &buf)
+\tnodes := make([]Node, len(b.Nodes))
+\tfor i := range nodes { nodes[i] = b.Nodes[i].Node }
+\tvar st []int32
+\tw := arenaWalk{nodes: nodes, slim: b.Nodes, kids: b.Kids, toks: b.Toks, out: &buf, st: &st}
+\tw.arJson(int(root))
 \treturn buf.String()
 }
 `;
@@ -3952,7 +3985,27 @@ const GO_WALK_INLINE: Record<string, (a: string[]) => string> = {
   wkPut2: ([t, x, y]) => `if (${t})+1 >= len(st) { st = w.wkGrow((${t}) + 2) }; st[${t}] = int32(${x}); st[(${t})+1] = int32(${y})`,
   wkAt: ([t]) => `int(st[${t}])`,
   wkCut: () => '',
-  arShiftNode: ([i, bd, td]) => `{ nd := &w.nodes[${i}]; nd.Offset = uint32(int32(nd.Offset) + int32(${bd})); nd.End = uint32(int32(nd.End) + int32(${bd})); nd.TokStart = uint32(int32(nd.TokStart) + int32(${td})); nd.TokEnd = uint32(int32(nd.TokEnd) + int32(${td})) }`,
+  arShiftPlace: ([i]) => `w.nodes[${i}].KidStart = uint32(int32(w.nodes[${i}].KidStart) + int32(w.bd))`,
+  arPlaces: () => '(w.voids && w.bd != 0)',
+};
+// A node's span: a function over the lists, not a method of arenaWalk (making one per call cost 49 instructions a node).
+const GO_SPAN_INLINE: Record<string, (a: string[]) => string> = {
+  arKidStart: ([i]) => `int(nodes[${i}].KidStart)`,
+  arKidCount: ([i]) => `int(nodes[${i}].KidCount)`,
+  arKid: ([s]) => `int(kids[${s}])`,
+  arTokStart: ([i]) => `int(nodes[${i}].TokStart)`,
+  arTokEnd: ([i]) => `int(nodes[${i}].TokEnd)`,
+  arVoid: ([i]) => `nodes[${i}].Void`,
+  arTokOff: ([t]) => `int(toks[${t}].Off)`,
+  arTokStop: ([t]) => `int(toks[${t}].End)`,
+};
+const goSpanLowering = (): Lowering => {
+  const L = goLoweringFor('w', 'arenaWalk');
+  return {
+    ...L,
+    expr: { ...L.expr, call: (name, args, method) => GO_SPAN_INLINE[name]?.(args) ?? L.expr.call(name, args, method) },
+    stmt: { ...L.stmt, fn: (f) => L.stmt.fn({ ...f, method: false, params: [{ name: 'nodes', type: '[]Node' }, { name: 'kids', type: '[]int32' }, { name: 'toks', type: '[]Tok' }, ...f.params] }) },
+  };
 };
 const goWalkLowering = (): Lowering => {
   const L = goLoweringFor('w', 'arenaWalk');
@@ -4291,7 +4344,6 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
   // leaf push, finish, the arena's mark and undo).
   const RV = E ? 'recovE' : 'recov', PT = E ? 'engine' : 'parserW', NT = E ? 'E' : '';
   const callR = (c: string): string => (E ? `rv.p.${goLib('callRule')}(${c})` : `rv.p.${goLib('callRuleW')}(${c})`);
-  const nodeOff = (n: string): string => (E ? `int(rv.p.nodes[${n}].Offset)` : `int(${n}.off)`);
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
   // The native dispatch (recovery-family.ts nativeCases): a switch, or a package-level table
   // `name` of the method expressions of type `ty` (a hole: nil); `use` spells the result of the
@@ -4388,9 +4440,12 @@ func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, 
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
 ${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enFin(r, sb, off, tok int) {
-	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), sb, off, tok)
-	${E ? 'rv.p.scratch = append(rv.p.scratch, n)' : 'if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }'}
-	rv.finOff = ${nodeOff('n')}
+	n := rv.p.${E ? 'finish(uint16(r), sb, tok)' : 'finishW(uint16(r), sb, off, tok)'}
+	${E ? `rv.p.scratch = append(rv.p.scratch, n)
+	if nd := &rv.p.nodes[n]; nd.KidCount == 0 { nd.KidStart = uint32(off) }
+	first, _ := cstKidOffEnd(rv.p.nodes, rv.p.kids, rv.p.toks, n)
+	rv.finOff = int(first)` : `if n.present { rv.p.scratch = append(rv.p.scratch, n.h) }
+	rv.finOff = int(n.off)`}
 }
 func (rv *${RV}) enOpLid() int {
 	p := rv.p
@@ -4466,7 +4521,8 @@ func (p *engine) assertRows(st *siteDoc, root int32) {
 			h := th[i]
 			if h < 0 || int(h) >= len(in) || !in[h] { panic("row " + fmt.Sprint(i) + ": its node is not in the tree") }
 			nd := &p.nodes[h]
-			if uint32(t[4]) != nd.Offset || uint32(t[5]) != nd.End || uint32(t[0]) != nd.TokStart || uint32(t[1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
+			off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
+			if uint32(t[4]) != off || uint32(t[5]) != end || uint32(t[0]) != nd.TokStart || uint32(t[1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
 			if j, ok := seen[h]; ok {
 				around := false
 				for _, q := range open { if q == j { around = true } }
@@ -4990,6 +5046,7 @@ export const goTarget = defineParserTarget({
     GOALS = ir.goals !== undefined;
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
+    VOIDS_GO = !!opts.recovery || ir.voids;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = ir.sites !== null && ir.sites.word;
     TRAIL_VERIFY = opts.recovery === 'verify';
@@ -5050,10 +5107,12 @@ type Tok struct {
 \tKid, Lid uint16
 \tNl       bool
 ${ir.indent ? '\tFl       uint8 // an indent grammar\'s token flags beyond Nl (indent-family.ts TOK_COMMENT / TOK_FLOW)\n' : ''}}
-// Arena node: an int32 index into nodes; children are a flat range in kids (node indices or encoded leaf refs).
+// Arena node: an int32 index into nodes; children are a flat range in kids (node indices or encoded leaf refs). It
+// covers the tokens [TokStart, TokEnd); where it begins and ends in the text follows from them (SpanOf). A node without
+// a child covers no token: its KidStart is its offset.
 type Node struct {
 \tRuleId uint16
-\tKidStart, KidCount, Offset, End, TokStart, TokEnd uint32
+${VOIDS_GO ? '\tVoid bool // its last leaf is a node without a child: it ends there, not at its last token\n' : ''}\tKidStart, KidCount, TokStart, TokEnd uint32
 }
 type bp struct{ lbp, rbp int; tgt, noUnary, ok bool }
 type preOp struct{ rbp int; tgt bool; form uint8; ok bool }
@@ -5073,7 +5132,7 @@ type engine struct {
 \ttail bool  // whether the node the last nud_ call returned closes the access tail
 \tsrc string
 \tnodes []Node
-\tkids []int32
+${VOIDS_GO ? '\tvoids bool // whether nodes may hold one without a token below the root (since they were emptied or compacted)\n' : ''}\tkids []int32
 \tscratch []int32
 \tarenaBaseline int
 ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim): the nodes and kid slots of the tree at
@@ -5083,6 +5142,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \teditK int
 \tliveFor int32
 \tliveMark []uint64
+\tvtk []Tok // validate: the tokens before the edit
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
 ` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
@@ -5149,26 +5209,9 @@ ${cursor}
 ${engineRuntime}
 // Wrap the scratch entries [sb:] as one node's children (flattened into kids); truncate scratch.
 // tokStart is the parse-consumption start (entry pos / leftmost operand), tokEnd is pos at finish.
-func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
+func (p *engine) finish(ruleId uint16, sb, tokStart int) int32 {
 ${nodeSlotGo('p.nodes', 'p.kids', 'len(p.scratch)-sb', 'p.pos, len(p.toks)')}\ts := p.scratch[sb:]
-\toff, end := uint32(fallbackOff), uint32(fallbackOff)
-\tif len(s) > 0 {
-\t\tfirst := s[0]
-\t\tlast := s[len(s)-1]
-\t\tif first < 0 {
-\t\t\tti, _ := decodeLeaf(first)
-\t\t\toff = uint32(p.toks[ti].Off)
-\t\t} else {
-\t\t\toff = p.nodes[first].Offset
-\t\t}
-\t\tif last < 0 {
-\t\t\tti, _ := decodeLeaf(last)
-\t\t\tend = uint32(p.toks[ti].End)
-\t\t} else {
-\t\t\tend = p.nodes[last].End
-\t\t}
-\t}
-${putNodeGo('p.nodes', 'p.kids', 'uint32(tokStart)', 'uint32(p.pos)')}\tp.scratch = p.scratch[:sb]
+${putNodeGo('p.nodes', 'p.kids', 'uint32(tokStart)', 'uint32(p.pos)', 'uint32(p.offAt(tokStart))')}\tp.scratch = p.scratch[:sb]
 \treturn int32(n)
 }
 ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
@@ -5214,11 +5257,9 @@ ${goLibFn('headLeafText', `func (p *engine) headLeafText(id int32) string {
 \t\t\treturn p.src[t.Off:t.End]
 \t\t}
 \t\tnd := &p.nodes[id]
-\t\tif nd.KidCount == 0 { break }
+\t\tif nd.KidCount == 0 { return "" }
 \t\tid = p.kids[nd.KidStart]
 \t}
-\tnd := &p.nodes[id]
-\treturn p.src[nd.Offset:nd.End]
 }
 `)}${goLibFn('_inW', `func _inW(ws []string, s string) bool { for _, w := range ws { if w == s { return true } }; return false }
 `)}
@@ -5232,7 +5273,7 @@ ${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}\n` : ''}\tp.lookR
 \tp.depReset()
 ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
-\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0
+\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0${VOIDS_GO ? '; p.voids = false' : ''} }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
 \tvar root int32
 \tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }

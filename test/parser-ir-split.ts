@@ -229,7 +229,7 @@ type lf struct{ tt uint16; off, end uint32 }
 // spanB is a consumer builder (not *CstBuilder, so a Doc on it runs the parserW path) whose
 // leaves keep their source spans.
 type spanB struct {
-	N []Node
+	N []SlimNode
 	K []int32
 	L []lf
 }
@@ -252,7 +252,7 @@ func (b *spanB) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart
 	b.K = append(b.K, (*scratch)[sb:]...)
 	n := len(*scratch) - sb
 	*scratch = (*scratch)[:sb]
-	b.N = append(b.N, Node{RuleId: ruleId, KidStart: uint32(ks), KidCount: uint32(n), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
+	b.N = append(b.N, SlimNode{Node: Node{RuleId: ruleId, KidStart: uint32(ks), KidCount: uint32(n), TokStart: tokStart, TokEnd: tokEnd}, Offset: off, End: end})
 	*scratch = append(*scratch, int32(len(b.N)-1))
 }
 func (b *spanB) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
@@ -512,8 +512,6 @@ impl Builder for DenseB {
     }
     fn span_of(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.span_of(h, toks) }
     fn head_span(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.head_span(h, toks) }
-    fn note_look(&mut self, h: i32, max_look: u32) { self.inner.note_look(h, max_look) }
-    fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta { self.inner.entry_meta(h, max_look, toks) }
     fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
     fn toks(&self) -> Option<&Vec<Tok>> { self.inner.toks() }
     fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { self.inner.toks_mut() }

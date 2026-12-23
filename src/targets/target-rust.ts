@@ -37,6 +37,11 @@ const J = (v: unknown) => JSON.stringify(v);
 // of typescript: 25.6 KB, one level of parentheses 36.8 KB, 54 levels overflowed a 2 MB thread).
 // Rust has no cfg for the optimisation level; debug_assertions is its default proxy (on exactly when
 // opt-level is 0 unless set: cargo's dev and test profiles), so an optimised build keeps the attribute.
+// It is for a helper of a few instructions. A LOOP inlined into another loop takes its registers, and the
+// source does not show it: the walk of a moved subtree (arena.algo.ts arShiftWalk) inside site_adopt's loop
+// over the rows cost a key in a broken HTML text 3 % more instructions than the walk as a function of its
+// own (Callgrind, profile runs 51307654944 and 51314524363), and what it cost was counted as site_adopt's. So: the test that
+// mostly answers is inlined (arShift), the loop behind it is not (`@cold` in algo-TS: inline(never)).
 export const RS_INLINE = '#[cfg_attr(not(debug_assertions), inline(always))]';
 // Rust strings are indexed by UTF-8 byte: every offset and length printed here is in bytes.
 const UNITS: TextUnits = 'utf8';
@@ -324,15 +329,15 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
         }
         open.push(i);
     }${ENTRY_SITES_RS ? `
-    b.validate_entries(&ents, root);` : ''}
+    b.validate_entries(&ents, root, toks);` : ''}
 }
 `;
 // validate: the document's rows against its tree before an edit's parse (a flat entry table: its
 // entries, Builder::validate_entries; nested rows: assert_rows_vs_nodes).
-// (nested rows are checked over the tokens before the edit, `old_tk`: the relex has taken the document's; rowToksRs)
-const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r);` : `assert_rows_vs_nodes(&${b}, &old_tk, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
-// Whether rowCheckRs reads old_tk: a copy of the tokens before the edit, made only with validation (sites and not flat).
-const rowToksRs = (): boolean => sitesRs() && !FLAT_RS;
+// (they are checked over the tokens before the edit, `old_tk`: the relex has taken the document's; rowToksRs)
+const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r, &old_tk);` : `assert_rows_vs_nodes(&${b}, &old_tk, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
+// Whether rowCheckRs reads old_tk: a copy of the tokens before the edit, made only with validation.
+const rowToksRs = (): boolean => sitesRs();
 // The parser's side: a site's call of a rule (from a recording form), or an entry group's iteration.
 const siteFnsRs = (): string => (FLAT_RS ? entrySiteFnsRs() : preSiteFnsRs());
 // A row's slot is what the iteration left on the child list: one handle (kind 1), or none when the
@@ -587,6 +592,8 @@ const ckptRs = (p: string) => `let m = ${p}.${rsLib('mark')}();`;
 // function are those of a grammar without sites: a parse without a document pays nothing for them.
 // (No site grammar has a Pratt rule: planSites; a Pratt rule has no recording form.)
 let SITES_RS = false;
+// Whether a node without a token can be a child of the module's trees (Node::void): ParserIR.voids, or its recovery.
+let VOIDS_RS = false;
 // An entry group (SitePlan.entry): the sites are the iterations of the entry repetition and the
 // entry rule alone has a recording form (`sparse_<Entry>`, its repetition's body a site: site_iter);
 // its callees are called in their plain form. Nested sites or an entry group, never both.
@@ -702,21 +709,18 @@ const rsNeed = (name: string): boolean => rsLibUses.has(name);
 // context-gated prefix or lead test, ctx_word with context words, the recovery engine) and `src`
 // (head_leaf_text and a markup container's tests read it). Without `src` nothing borrows the input, so the struct, its impls
 // and the guard that holds it take no lifetime: rsLt is the lifetime argument, `'a, ` or nothing.
-// Spanned's `off` / `tok_start` likewise (read by a Pratt rule's finish and the recovery engine).
+// Spanned's `tok_start` likewise (read by a Pratt rule's finish).
 // The Pratt frame's state (capped, form, tail): read by Pratt rules, target
 // contexts and the recovery engine; a grammar with none of them has no such fields.
 const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,${hasNudCuts(ir) ? ' cut_hit: false,' : ''}` : '');
-// A finish's (handle, offset, present) as Spanned: bound by name where a Pratt rule reads the span
-// (the offset then always is), else by position, so that a module's recovery form (which reads
-// the offset) only adds tokens to it (test/portable-lists.ts, the default prefix).
-const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
-const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
+// A finish's (handle, offset, present) as Spanned.
+const rsFinSpanned = (): string => rsSpanned('h', 'tok_start as u32', 'present');
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
 const rsParserInit = (src: string, own: string | null = null, gw = '0'): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0, cfm_far: 0,${SLASH_RS ? ' cfm_ln: 0, cfm_ls: 0,' : ''}${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${SLASH_RS ? ` tr: ${own === 'self' ? 'self.tr.open()' : 'Trail::default()'},` : ''}${rsNeed('ctx') ? G(` ctx: ${gw} & ${GOAL_CTX_RS},`, ' ctx: 0,') : ''}${G(` gw: ${gw},`)}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('won_arm') ? ' won_arm: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
-const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
-  `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
+const rsSpanned = (h: string, tok: string, present: string): string =>
+  `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // A node-valued call's result (Spanned v) appended to the child list: the one way a Pratt rule makes a node a
 // child (Parser::push_node, which tests whether the builder kept a node for it).
 const pushRs = (v: string): string => `self.${rsLib('push_node')}(${v});`;
@@ -3036,7 +3040,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const lost = lostRs;
   // The bp frame's left operand is `left`, the node returned by the NUD or the last led, pushed by each arm that
   // takes it (the typed build holds its value instead: typedPrattRs).
-  const finK = (key: string) => `left = ${finRs(aid(r.name, key, rid), `sb, left.${rsLib('span_off') && 'off'} as usize, left.${rsLib('span_tok') && 'tok_start'} as usize`)};`;
+  const finK = (key: string) => `left = ${finRs(aid(r.name, key, rid), `sb, self.off_at(left.${rsLib('span_tok') && 'tok_start'} as usize), left.tok_start as usize`)};`;
   const L: PrattLowering = {
     steps: rsSteps(ids, 'self', false, false),   // no body guards in Pratt arms (see rsSteps)
     ifAll: ifRs,
@@ -3053,7 +3057,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudTpl: (c, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
             ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`)}; self.ctx = _c;
             `}match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`) : '_m'} {
-                Some(n) if ${beatsRs(c)} => { ${pushRs('n')} best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(c)} }
+                Some(n) if ${beatsRs(c)} => { ${pushRs('n')} best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), `sb, self.off_at(n.${rsLib('span_tok') && 'tok_start'} as usize), n.tok_start as usize`)}); ${won(c)} }
                 _ => { ${lost} ${endSlRs(c.slash)}}
             }
             self.back(save);
@@ -3270,41 +3274,40 @@ ${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
     ${RS_INLINE} fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
 }
 /// A builder's arena moved by arShift (arena-family.ts), its stack the builder's workspace scratch.
-struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32> }
+struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32>${VOIDS_RS ? ', voids: bool, bd: isize' : ''} }
 impl ArenaWalk<'_> {
-${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
-    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+${shared.spanFamily('shift', VOIDS_RS).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     ${RS_INLINE} fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
     ${RS_INLINE} fn wk_len(&self) -> isize { self.st.len() as isize }
     ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(self.st, t, x, y) }
     ${RS_INLINE} fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
     ${RS_INLINE} fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
-    ${RS_INLINE} fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
+    ${RS_INLINE} fn ar_shift_node(&mut self, i: isize, tok_delta: isize) -> (isize, isize) {
         let nd = &mut self.nodes[i as usize];
-        nd.offset = (nd.offset as isize + byte_delta) as u32;
-        nd.end = (nd.end as isize + byte_delta) as u32;
         nd.tok_start = (nd.tok_start as isize + tok_delta) as u32;
         nd.tok_end = (nd.tok_end as isize + tok_delta) as u32;
-        nd.ext = (nd.ext as isize + tok_delta) as u32;
+        (nd.kid_start as isize, nd.kid_count as isize)
     }
-    ${RS_INLINE} fn ar_shift_leaf(&self, h: isize, tok_delta: isize) -> isize {
+${VOIDS_RS ? `    ${RS_INLINE} fn ar_shift_place(&mut self, i: isize) { let nd = &mut self.nodes[i as usize]; nd.kid_start = (nd.kid_start as isize + self.bd) as u32; }
+    ${RS_INLINE} fn ar_places(&self) -> bool { self.voids && self.bd != 0 }
+` : ''}    ${RS_INLINE} fn ar_shift_leaf(&self, h: isize, tok_delta: isize) -> isize {
         let (ti, tt) = decode_leaf(h as i32);
         encode_leaf((ti as isize + tok_delta) as u32, tt) as isize
     }
 }
 /// The compaction (src/ir/arena-family.ts) when the reclaim rule fires: a builder's arena, the document's rows
 /// before the edit (tb: their ints, th: their nodes), and the forwarding list (made by the pass, dropped after it).
-struct Compact<'a> { nodes: &'a mut Vec<Node>, kids: &'a mut Vec<i32>, live: &'a mut Live, tb: &'a [i32], th: &'a mut [i32], fwd: Vec<i32> }
+struct Compact<'a> {${VOIDS_RS ? " voids: &'a mut bool," : ''} nodes: &'a mut Vec<Node>, kids: &'a mut Vec<i32>, live: &'a mut Live, tb: &'a [i32], th: &'a mut [i32], fwd: Vec<i32> }
 impl Compact<'_> {
-${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${shared.arenaFamily(VOIDS_RS).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     // Its externs over the builder's arena, the forwarding list and the rows.
     ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     ${RS_INLINE} fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
-    ${RS_INLINE} fn ar_kids_down(&mut self, from: isize, to: isize, n: isize) { self.kids.copy_within(from as usize..(from + n) as usize, to as usize); }
+${VOIDS_RS ? `    ${RS_INLINE} fn ar_voids_set(&mut self, on: bool) { *self.voids = on; }
+` : ''}    ${RS_INLINE} fn ar_kids_down(&mut self, from: isize, to: isize, n: isize) { self.kids.copy_within(from as usize..(from + n) as usize, to as usize); }
     ${RS_INLINE} fn ar_move(&mut self, from: isize, to: isize, ks: isize) { let mut nd = self.nodes[from as usize]; nd.kid_start = ks as u32; self.nodes[to as usize] = nd; }
     // (the arena is now the tree, its root the last node: the rule's counts are the arena's)
     fn ar_cut(&mut self, n: isize, k: isize) {
@@ -3323,12 +3326,12 @@ ${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 ` : '';
   // validate (CstBuilder::validate_entries): the entry group's rows against the old tree: one row
   // per root child, in order, the rows partitioning the tokens, each row's node, span and tokens its
-  // child's, its ext past its tokens.
+  // child's, its ext past its tokens (toks: the tokens before the edit).
   // Multi-slot rows (EntryGroup.multi): one entry per site row, kid_count its slots; the entries
   // partition the tokens, take the root's children in order, every child inside its entry's tokens, a
-  // first / last child that is a node at its entry's start / span (a leaf's span is its token's, and
-  // the edit has relexed the tokens: its token index is checked).
-  const entryAssertRs = ENTRY_MULTI_RS ? `fn assert_entries_vs_kids(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+  // first / last child that is a node at its entry's start / span.
+  const entryAssertRs = ENTRY_MULTI_RS ? `fn assert_entries_vs_kids(entries: &[EntryMeta], b: &CstBuilder, toks: &[Tok], old_root: i32) {
+    let (nodes, kids) = (&b.nodes[..], &b.kids[..]);
     let old = &nodes[old_root as usize];
     let (mut k, kend) = (old.kid_start as usize, (old.kid_start + old.kid_count) as usize);
     for i in 0..entries.len() {
@@ -3342,14 +3345,15 @@ ${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
             assert!(ts >= e.tok_start && te <= e.tok_end && (j > k || ts == e.tok_start), "kid {} of entry {}", j - k, i);
         }
         if n > 0 {
-            if kids[k] >= 0 { assert_eq!(e.off, nodes[kids[k] as usize].offset, "off entry {}", i); }
-            if kids[k + n - 1] >= 0 { assert_eq!(e.end, nodes[kids[k + n - 1] as usize].end, "end entry {}", i); }
+            if kids[k] >= 0 { assert_eq!(e.off, b.span_of(kids[k], toks).0, "off entry {}", i); }
+            if kids[k + n - 1] >= 0 { assert_eq!(e.end, b.span_of(kids[k + n - 1], toks).1, "end entry {}", i); }
         }
         k += n;
     }
     assert_eq!(k, kend, "entry count vs root kids");
 }
-` : `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+` : `fn assert_entries_vs_nodes(entries: &[EntryMeta], b: &CstBuilder, toks: &[Tok], old_root: i32) {
+    let (nodes, kids) = (&b.nodes[..], &b.kids[..]);
     let old = &nodes[old_root as usize];
     assert_eq!(entries.len(), old.kid_count as usize, "entry count vs root kids");
     for i in 0..entries.len() {
@@ -3361,8 +3365,7 @@ ${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
         assert_eq!(e.kid_count, 1, "slot entry {}", i);
         assert_eq!(e.tok_start, nd.tok_start, "tok_start entry {}", i);
         assert_eq!(e.tok_end, nd.tok_end, "tok_end entry {}", i);
-        assert_eq!(e.off, nd.offset, "off entry {}", i);
-        assert_eq!(e.end, nd.end, "end entry {}", i);
+        assert_eq!((e.off, e.end), b.span_of(kid, toks), "span entry {}", i);
     }
 }
 `;
@@ -3662,9 +3665,9 @@ fn in_ctx_words(ctx: u8, t: &Tok) -> bool { ${words.map((w) => `(ctx & ${w.bit} 
 
 // The library methods the recovery engine (recoveryRegionRust's Recov, printed after the library)
 // calls among those printed by need.
-const RECOV_LIB_USES = ['ahead', 'ctx_word', 'second_in', 'match_comp', 'head_leaf_text', 'ctx', 'span_off', 'match_lit', 'match_tok', 'mark', 'call_rule', 'op_read'];
+const RECOV_LIB_USES = ['ahead', 'ctx_word', 'second_in', 'match_comp', 'head_leaf_text', 'ctx', 'match_lit', 'match_tok', 'mark', 'call_rule', 'op_read'];
 function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB: boolean, shared: SharedAlgorithms, recovery: boolean): string {
-  // The Builder trait's entry methods (validate_entries, entry_meta) and CstBuilder's side of them:
+  // The Builder trait's entry method (validate_entries) and CstBuilder's side of it:
   // the public surface of a grammar with an entry group.
   const api = entrySitesRs();
   DEPTH_INIT_RS = ir.depth.limit;
@@ -3726,6 +3729,8 @@ ${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid
 
   const punctId = ttIdOf(ar, '$punct');
   // The leaf types SlimBuilder never keeps (its leaf's match).
+  // Node::void of the node over scratch[sb..].
+  const voidRs = VOIDS_RS ? '\n        let void = match scratch[sb..].last() { None => true, Some(&h) => h >= 0 && self.nodes[h as usize].void };' : '';
   const slimDropMatch = ['$punct', '$keyword', '$operator'].map((n) => ttIdOf(ar, n)).join(' | ');
 
   return `// ─── Builder API ─────────────────────────────────────────────────────────────
@@ -3768,9 +3773,9 @@ pub trait Builder {
     /// Rule id of a rule-node handle (reuse finish). Default 0.
     ${RS_INLINE}
     fn rule_id_of(&self, _h: Self::H) -> u16 { 0 }
-${api ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
+${api ? `    /// The entry group's rows against the tree and its tokens (CstBuilder). Default no-op.
     ${RS_INLINE}
-    fn validate_entries(&self, _entries: &[EntryMeta], _root: Self::H) {}
+    fn validate_entries(&self, _entries: &[EntryMeta], _root: Self::H, _toks: &[Tok]) {}
 ` : ''}    /// treeEq oracle (CstBuilder). Default true (unused when SUPPORTS_TREE_EQ=false).
     ${RS_INLINE}
     fn check_tree_eq(&self, _text: &str, _root: Option<Self::H>${G(', _gw: u8')}) -> bool { true }
@@ -3822,18 +3827,7 @@ ${api ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
     ${RS_INLINE} fn checkpoint(&self) -> (usize, usize) { (0, 0) }
     ${RS_INLINE} fn restore(&mut self, _ck: (usize, usize)) {}
     fn dummy_h() -> Self::H;
-    /// Record lookahead watermark on a finished kid (shape-A reuse). Default no-op.
-    ${RS_INLINE} fn note_look(&mut self, _h: Self::H, _max_look: u32) {}
-${api ? `    /// Build EntryMeta for an entry handle; CstBuilder also stamps Node.ext (note_look fused).
-    ${RS_INLINE}
-    fn entry_meta(&mut self, h: Self::H, max_look: u32, toks: &[Tok]) -> EntryMeta {
-        let (tok_start, tok_end) = self.tok_range(h);
-        let mut ext = tok_end;
-        if max_look > ext { ext = max_look; }
-        let (off, end) = self.span_of(h, toks);
-        EntryMeta { tok_start, tok_end, ext, off, end, kid_count: 1 }
-    }
-` : ''}    /// Token span of handle h (leaf encoding or rule node).
+    /// Token span of handle h (leaf encoding or rule node).
     fn tok_range(&self, h: Self::H) -> (u32, u32);${SHAPE_RS ? `
     /// A shape's look at the token table, once after the lexer (rust-shape.ts: escaped identifiers).
     ${RS_INLINE} fn lexed(&mut self, _src: &str, _toks: &[Tok]) {}
@@ -3876,7 +3870,7 @@ struct CfmStore { cfb: Vec<i32>, cfr: Vec<i32>, n: isize }
 ` : ''}
 /// Parser-side span+handle frame. Span fields are independent of H (Pratt never reads H for spans).
 #[derive(Clone, Copy)]
-struct Spanned<H: Copy> { h: H,${rsNeed('span_off') ? ' off: u32,' : ''}${rsNeed('span_tok') ? ' tok_start: u32,' : ''} present: bool }
+struct Spanned<H: Copy> { h: H,${rsNeed('span_tok') ? ' tok_start: u32,' : ''} present: bool }
 impl<H: Copy> Spanned<H> {
     /// The root of an accepted parse. Accepting or rejecting is the parser's verdict, never the
     /// builder's, so a builder that kept no node for the entry rule breaks the contract (the
@@ -3907,7 +3901,7 @@ pub struct CstBuilder {
     pub nodes: Vec<Node>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
-    ws: Workspace<i32>,${sitesRs() ? '\n    live: Live,' : ''}
+    ws: Workspace<i32>,${sitesRs() ? '\n    live: Live,' : ''}${VOIDS_RS ? '\n    // (whether nodes may hold one without a token below the root, since the builder was made or its arena compacted)\n    voids: bool,' : ''}
 }
 impl CstBuilder {
     pub fn new() -> Self { Self::default() }
@@ -3926,8 +3920,9 @@ impl Builder for CstBuilder {
     ${RS_INLINE}
     fn dummy_h() -> i32 { 0 }
 ${api ? `    ${RS_INLINE}
+    #[allow(unused_variables)] // (byte_delta: read where a node without a token can be a child)
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch${VOIDS_RS ? ', voids: self.voids, bd: byte_delta' : ''} }.ar_shift(h as isize, tok_delta) as i32
     }
     ${RS_INLINE}
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3939,7 +3934,7 @@ ${api ? `    ${RS_INLINE}
     }
     fn edit_room(&mut self, root: i32, baseline: usize) { edit_room_arena(&mut self.nodes, &mut self.kids, &mut self.live, root, baseline); }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
-        Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
+        Some(Compact {${VOIDS_RS ? ' voids: &mut self.voids,' : ''} nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
     }
     ${RS_INLINE}
     fn arena_len(&self) -> usize { self.nodes.len() }
@@ -3951,8 +3946,8 @@ ${api ? `    ${RS_INLINE}
     ${RS_INLINE}
     fn rule_id_of(&self, h: i32) -> u16 { self.nodes[h as usize].rule_id }
     ${RS_INLINE}
-    fn validate_entries(&self, entries: &[EntryMeta], root: i32) {
-        assert_entries_vs_${shapeB ? 'kids' : 'nodes'}(entries, &self.nodes, &self.kids, root);
+    fn validate_entries(&self, entries: &[EntryMeta], root: i32, toks: &[Tok]) {
+        assert_entries_vs_${shapeB ? 'kids' : 'nodes'}(entries, self, toks, root);
     }
     ${RS_INLINE}
     fn check_tree_eq(&self, text: &str, root: Option<i32>${G(', gw: u8')}) -> bool {
@@ -3960,8 +3955,9 @@ ${api ? `    ${RS_INLINE}
     }
 ` : `${sitesRs() ? `    // Reuse sites: a node the document adopts is moved in place (its handle stays).
     ${RS_INLINE}
+    #[allow(unused_variables)] // (byte_delta: read where a node without a token can be a child)
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch${VOIDS_RS ? ', voids: self.voids, bd: byte_delta' : ''} }.ar_shift(h as isize, tok_delta) as i32
     }
     ${RS_INLINE}
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3973,7 +3969,7 @@ ${api ? `    ${RS_INLINE}
     }
     fn edit_room(&mut self, root: i32, baseline: usize) { edit_room_arena(&mut self.nodes, &mut self.kids, &mut self.live, root, baseline); }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
-        Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
+        Some(Compact {${VOIDS_RS ? ' voids: &mut self.voids,' : ''} nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
     }
 ` : ''}    ${RS_INLINE}
     fn arena_len(&self) -> usize { self.nodes.len() }
@@ -3997,31 +3993,26 @@ ${api ? `    ${RS_INLINE}
         fallback_off: u32, tok_start: u32, tok_end: u32, toks: &[Tok],
     ) -> (i32, u32, bool) {
         let nn = scratch.len();
-        let kid_start = self.kids.len();
-        let (offset, end) = if nn > sb {
-            let (o0, _) = Self::kid_off_end(&self.nodes, toks, scratch[sb]);
-            let (_, e1) = Self::kid_off_end(&self.nodes, toks, scratch[nn - 1]);
-            (o0, e1)
-        } else {
-            (fallback_off, fallback_off)
-        };
+        let kid_start = if nn > sb { self.kids.len() as u32 } else {${VOIDS_RS ? ' self.voids = true;' : ''} fallback_off };${voidRs}
         copy_kids(&mut self.kids, &scratch[sb..nn], tok_end as usize, toks.len());
         scratch.truncate(sb);
-        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset, end, tok_start, tok_end, ext: 0 }, tok_end as usize, toks.len(), 8);
-        ((self.nodes.len() - 1) as i32, offset, true)
+        put(&mut self.nodes, Node { rule_id,${VOIDS_RS ? ' void,' : ''} kid_start, kid_count: (nn - sb) as u32, tok_start, tok_end }, tok_end as usize, toks.len(), 8);
+        // (get: no panic, so nothing is read where the caller does not use the offset)
+        ((self.nodes.len() - 1) as i32, ${VOIDS_RS ? 'if nn > sb && tok_start == tok_end { self.span_of((self.nodes.len() - 1) as i32, toks).0 } else ' : ''}if nn > sb { toks.get(tok_start as usize).map_or(0, |t| t.off) } else { fallback_off }, true)
     }
     ${RS_INLINE}
-    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16, off: u32, end: u32, tok_start: u32, tok_end: u32) {
+    fn node(&mut self, scratch: &mut Vec<i32>, sb: usize, rule_id: u16, off: u32, _end: u32, tok_start: u32, tok_end: u32) {
         let nn = scratch.len();
-        let kid_start = self.kids.len();
+        let kid_start = if nn > sb { self.kids.len() as u32 } else {${VOIDS_RS ? ' self.voids = true;' : ''} off };${voidRs}
         copy_kids(&mut self.kids, &scratch[sb..nn], 0, 0);
         scratch.truncate(sb);
-        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: (nn - sb) as u32, offset: off, end, tok_start, tok_end, ext: 0 }, 0, 0, 8);
+        put(&mut self.nodes, Node { rule_id,${VOIDS_RS ? ' void,' : ''} kid_start, kid_count: (nn - sb) as u32, tok_start, tok_end }, 0, 0, 8);
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
     fn span_of(&self, h: i32, toks: &[Tok]) -> (u32, u32) {
-        Self::kid_off_end(&self.nodes, toks, h)
+        if h < 0 { let (ti, tt) = decode_leaf(h); (toks[ti as usize].off, leaf_end(toks, ti, tt)) }
+        else { SpanRead { nodes: &self.nodes,${VOIDS_RS ? ' kids: &self.kids,' : ''} toks }.of(h) }
     }
     ${RS_INLINE}
     fn head_span(&self, h: i32, toks: &[Tok]) -> (u32, u32) {
@@ -4029,53 +4020,38 @@ ${api ? `    ${RS_INLINE}
         loop {
             if id < 0 { let (ti, tt) = decode_leaf(id); return (toks[ti as usize].off, leaf_end(toks, ti, tt)); }
             let nd = &self.nodes[id as usize];
-            if nd.kid_count == 0 { return (nd.offset, nd.end); }
+            if nd.kid_count == 0 { return (nd.kid_start, nd.kid_start); }
             id = self.kids[nd.kid_start as usize];
         }
     }
     ${RS_INLINE}
-    fn note_look(&mut self, h: i32, max_look: u32) {
-        if h >= 0 {
-            let nd = &mut self.nodes[h as usize];
-            let mut ext = nd.tok_end;
-            if max_look > ext { ext = max_look; }
-            nd.ext = ext;
-        }
-    }
-${api ? `    ${RS_INLINE}
-    fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta {
-        if h < 0 {
-            let (ti, _) = decode_leaf(h);
-            let t = &toks[ti as usize];
-            let tok_end = ti + 1;
-            let mut ext = tok_end;
-            if max_look > ext { ext = max_look; }
-            EntryMeta { tok_start: ti, tok_end, ext, off: t.off, end: t.end, kid_count: 1 }
-        } else {
-            let nd = &mut self.nodes[h as usize];
-            let mut ext = nd.tok_end;
-            if max_look > ext { ext = max_look; }
-            nd.ext = ext;
-            EntryMeta { tok_start: nd.tok_start, tok_end: nd.tok_end, ext, off: nd.offset, end: nd.end, kid_count: 1 }
-        }
-    }
-` : ''}    ${RS_INLINE}
     fn tok_range(&self, h: i32) -> (u32, u32) {
         if h < 0 { let (ti, _) = decode_leaf(h); (ti, ti + 1) }
         else { let nd = &self.nodes[h as usize]; (nd.tok_start, nd.tok_end) }
     }
 }
-impl CstBuilder {
-    ${RS_INLINE}
-    fn kid_off_end(nodes: &[Node], toks: &[Tok], kid: i32) -> (u32, u32) {
-        if kid < 0 { let (ti, tt) = decode_leaf(kid); (toks[ti as usize].off, leaf_end(toks, ti, tt)) }
-        else { let nd = &nodes[kid as usize]; (nd.offset, nd.end) }
-    }
+/// Where a node of an arena begins and ends (arena-family.ts arSpan: from the tokens it covers).
+struct SpanRead<'a> { nodes: &'a [Node],${VOIDS_RS ? " kids: &'a [i32]," : ''} toks: &'a [Tok] }
+impl SpanRead<'_> {
+    ${RS_INLINE} fn of(&self, h: i32) -> (u32, u32) { let (off, end) = self.ar_span(h as isize); (off as u32, end as u32) }
+${shared.spanFamily('span', VOIDS_RS).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }${VOIDS_RS ? `
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn ar_void(&self, i: isize) -> bool { self.nodes[i as usize].void }` : ''}
+    ${RS_INLINE} fn ar_tok_start(&self, i: isize) -> isize { self.nodes[i as usize].tok_start as isize }
+    ${RS_INLINE} fn ar_tok_end(&self, i: isize) -> isize { self.nodes[i as usize].tok_end as isize }
+    ${RS_INLINE} fn ar_tok_off(&self, t: isize) -> isize { self.toks[t as usize].off as isize }
+    ${RS_INLINE} fn ar_tok_stop(&self, t: isize) -> isize { self.toks[t as usize].end as isize }
 }
 
+/// A SlimBuilder's node. It keeps its span: the builder drops punctuation, so a node may begin after the first token
+/// it covers and end before the last.
+#[derive(Clone, Copy)]
+struct SlimNode { n: Node, offset: u32, end: u32 }
 #[derive(Default)]
 pub struct SlimBuilder {
-    pub nodes: Vec<Node>,
+    pub nodes: Vec<SlimNode>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
     ws: Workspace<i32>,
@@ -4096,10 +4072,10 @@ impl Builder for SlimBuilder {
     ${RS_INLINE}
     fn arena_len(&self) -> usize { self.nodes.len() }
     ${RS_INLINE}
-    fn rule_id_of(&self, h: i32) -> u16 { if h < 0 { 0 } else { self.nodes[h as usize].rule_id } }
+    fn rule_id_of(&self, h: i32) -> u16 { if h < 0 { 0 } else { self.nodes[h as usize].n.rule_id } }
     ${RS_INLINE}
     fn root_kid_at(&self, root: i32, idx: usize) -> i32 {
-        let old = &self.nodes[root as usize];
+        let old = &self.nodes[root as usize].n;
         self.kids[old.kid_start as usize + idx]
     }
     ${RS_INLINE}
@@ -4122,7 +4098,7 @@ impl Builder for SlimBuilder {
         let kid_start = self.kids.len();
         copy_kids(&mut self.kids, &scratch[sb..nn], 0, 0);
         scratch.truncate(sb);
-        put(&mut self.nodes, Node { rule_id, kid_start: kid_start as u32, kid_count: count as u32, offset: off, end, tok_start, tok_end, ext: 0 }, 0, 0, 8);
+        put(&mut self.nodes, SlimNode { n: Node { rule_id,${VOIDS_RS ? ' void: false,' : ''} kid_start: kid_start as u32, kid_count: count as u32, tok_start, tok_end }, offset: off, end }, 0, 0, 8);
         scratch.push((self.nodes.len() - 1) as i32);
     }
     ${RS_INLINE}
@@ -4136,14 +4112,14 @@ impl Builder for SlimBuilder {
         loop {
             if id < 0 { let (ti, tt) = decode_leaf(id); return (toks[ti as usize].off, leaf_end(toks, ti, tt)); }
             let nd = &self.nodes[id as usize];
-            if nd.kid_count == 0 { return (nd.offset, nd.end); }
-            id = self.kids[nd.kid_start as usize];
+            if nd.n.kid_count == 0 { return (nd.offset, nd.end); }
+            id = self.kids[nd.n.kid_start as usize];
         }
     }
     ${RS_INLINE}
     fn tok_range(&self, h: i32) -> (u32, u32) {
         if h < 0 { let (ti, _) = decode_leaf(h); (ti, ti + 1) }
-        else { let nd = &self.nodes[h as usize]; (nd.tok_start, nd.tok_end) }
+        else { let nd = &self.nodes[h as usize].n; (nd.tok_start, nd.tok_end) }
     }
 }
 
@@ -4330,7 +4306,7 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     /// finish of engine arm A (an accept site's const argument: Builder::finish_arm).
     ${RS_INLINE}
     fn fin<const A: u16>(&mut self, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
-        ${rsFinBind()} = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks);
+        let (h, _, present) = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks);
         ${rsFinSpanned()}
     }
     /// finish of engine arm A (a Pratt rule's), its value handed over: nothing is pushed.
@@ -4391,11 +4367,11 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
         let sb = self.scratch.len();
         if !self.parse_${ir.entry}() { return None; }
         let present = self.scratch.len() > sb;
-        Some(${rsSpanned('if present { self.scratch.pop().unwrap() } else { B::dummy_h() }', '0', '0', 'present')})
+        Some(${rsSpanned('if present { self.scratch.pop().unwrap() } else { B::dummy_h() }', '0', 'present')})
     }` : ''}
     ${RS_INLINE}
     fn finish(&mut self, rule_id: u16, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
-        ${rsFinBind()} = self.b.finish(
+        let (h, _, present) = self.b.finish(
             &mut self.scratch, sb, rule_id, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks,
         );
         ${rsFinSpanned()}
@@ -4725,7 +4701,8 @@ pub fn cst_json_with(b: &CstBuilder, root: i32) -> String {
 
 pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
     let mut out = String::new();
-    write_json_arena(&b.nodes, &b.kids, &b.toks, root, &mut out);
+    let nodes: Vec<Node> = b.nodes.iter().map(|x| x.n).collect();
+    JsonWalk { nodes: &nodes, slim: &b.nodes, kids: &b.kids, toks: &b.toks, out: &mut out, st: Vec::new() }.ar_json(root as isize);
     out
 }
 `;
@@ -5022,6 +4999,7 @@ export const rustTarget = defineParserTarget({
     GOALS_RS = ir.goals !== undefined; GOAL_CTX_RS = ir.goalCtx ?? 0;
     ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
+    VOIDS_RS = !!opts.recovery || ir.voids;
     FLAT_RS = ENTRY_SITES_RS && !hasSites(ir);
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
@@ -5080,10 +5058,7 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
     const ar = buildArenaIdPlan(ir, ids);
     SLASH_RS = ir.slash !== undefined;
     const shapeB = ir.sites?.entry?.multi === true;
-    // EntryMeta: what Builder::entry_meta returns, for a grammar with an entry group; nothing reads it
-    // in a grammar without one. The Builder trait's validate_entries / entry_meta are part of the
-    // public surface a third-party builder implements (the document validates the entry group's rows
-    // through validate_entries).
+    // EntryMeta: a row of the entry group, as a document made with validate gives them to Builder::validate_entries.
     const entryMetaStruct = entrySitesRs() ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
     const arenaIdTables = renderArenaIdTablesRust(recovery ? withReservedRules(ar) : ar);
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
@@ -5104,8 +5079,10 @@ const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 // Rule nodes only — leaf kids are negative i32 encodings in \`kids\` / \`scratch\`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Node { rule_id: u16, kid_start: u32, kid_count: u32, offset: u32, end: u32, tok_start: u32, tok_end: u32, ext: u32 }
-const _: () = assert!(std::mem::size_of::<Node>() == 32);
+// It covers the tokens [tok_start, tok_end); where it begins and ends in the text follows from them (span_of). A node
+// without a child covers no token: its kid_start is its offset.${VOIDS_RS ? ' void: its last leaf is such a node: it ends there,\n// not at its last token.' : ''}
+struct Node { rule_id: u16,${VOIDS_RS ? ' void: bool,' : ''} kid_start: u32, kid_count: u32, tok_start: u32, tok_end: u32 }
+const _: () = assert!(std::mem::size_of::<Node>() == 20);
 ${entryMetaStruct}
 ${rsLexFull('lex_into', recovery ? rsTotalParam(rsSlashParam(ir, lexer(ir, ids, shared, true))) : rsSlashParam(ir, lexer(ir, ids, shared, false)))}
 
@@ -5136,7 +5113,7 @@ ${emitParserMachine(ir, ids, ar, shapeB, shared, recovery)}${hasRebind(ir) ? sha
 
 // The tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
 fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &mut String) {
-    JsonWalk { nodes, kids, toks, out, st: Vec::new() }.ar_json(id as isize);
+    JsonWalk { nodes, slim: &[], kids, toks, out, st: Vec::new() }.ar_json(id as isize);
 }
 /// x, y at slots t, t + 1 of a walk's stack (its top t: a pop leaves the length, wk_cut restores it).
 ${RS_INLINE}
@@ -5145,7 +5122,8 @@ fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
     if t + 2 <= st.len() { st[t] = x as i32; st[t + 1] = y as i32; } else { st.truncate(t); st.extend_from_slice(&[x as i32, y as i32]); }
 }
 /// An arena as the JSON dump reads it, its stack its own (the dump makes a string: not a keystroke's path).
-struct JsonWalk<'a> { nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], out: &'a mut String, st: Vec<i32> }
+/// (slim: the nodes with the spans of a SlimBuilder's tree.)
+struct JsonWalk<'a> { nodes: &'a [Node], slim: &'a [SlimNode], kids: &'a [i32], toks: &'a [Tok], out: &'a mut String, st: Vec<i32> }
 impl JsonWalk<'_> {
 ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
@@ -5162,7 +5140,10 @@ ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
         self.out.push_str(&format!("{{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], self.toks[ti as usize].off, leaf_end(self.toks, ti, tt)));
     }
     ${RS_INLINE} fn js_comma(&mut self) { self.out.push(','); }
-    fn js_close(&mut self, i: isize) { let nd = &self.nodes[i as usize]; self.out.push_str(&format!("],\\"offset\\":{},\\"end\\":{}}}", nd.offset, nd.end)); }
+    fn js_close(&mut self, i: isize) {
+        let (off, end) = match self.slim.get(i as usize) { Some(s) => (s.offset, s.end), None => SpanRead { nodes: self.nodes,${VOIDS_RS ? ' kids: self.kids,' : ''} toks: self.toks }.of(i as i32) };
+        self.out.push_str(&format!("],\\"offset\\":{},\\"end\\":{}}}", off, end));
+    }
 }
 fn write_json(p: &Parser, id: i32, out: &mut String) {
     write_json_arena(&p.b.nodes, &p.b.kids, &p.toks, id, out);
@@ -5298,7 +5279,7 @@ ${REC_ROWS_RS ? `${iterBody === '' ? '' : `    fn en_iter_site(&mut self) -> boo
 ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n' : ''}    fn en_fin(&mut self, r: isize, sb: isize, off: isize, tok: isize) {
         let n = self.p.finish(r as u16, sb as usize, off as usize, tok as usize);
         if n.present { self.p.scratch.push(n.h); }
-        self.fin_off = n.off as isize;
+        self.fin_off = if n.present { self.p.b.span_of(n.h, &self.p.toks).0 as isize } else { off };
     }
     fn en_op_lid(&mut self) -> isize { let t = self.p.peek().unwrap(); let (lid, n, end) = self.p.op_read(t); self.op_n = n; self.op_end = end; lid as isize }
     fn en_leaf_op_n(&mut self) { let (n, end) = (self.op_n, self.op_end); let p = &mut *self.p; let t = p.toks[p.pos]; p.push_leaf(${op}, p.pos as u32, t.off, end); p.pos += n; }
@@ -5307,7 +5288,7 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     fn en_head_lid(&mut self, sb: isize) -> isize {
         let sb = sb as usize;
         if sb >= self.p.scratch.len() { return 0; }
-        let f = ${rsSpanned('self.p.scratch[sb]', '0', '0', 'true')};
+        let f = ${rsSpanned('self.p.scratch[sb]', '0', 'true')};
         lid_of(self.p.head_leaf_text(&f).as_bytes()) as isize
     }
 ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }

@@ -841,13 +841,11 @@ compaction renumbers the same way.
   envspec, envtpl, where an iteration that leaves other than one child is a head row after its slot
   rows and the head before the repetition is a site of its own). The older top-level entry driver
   (`reusePlanOf`, `entryShell`, the engines' `EntryMeta` records, each target's `tryReuseW`) is
-  deleted (`land/tree-reuse-plan-b`). Owed: the Rust `Builder` trait keeps `validate_entries` /
-  `entry_meta` and `EntryMeta` (a third-party builder implements them; removing them breaks it):
-  the document validates the entry group's rows through `validate_entries` (one `EntryMeta` per
-  entry row, `kid_count` its slots; with nested sites the outermost rows, the nested ones checked
-  beside it through `tok_range` / `span_of`), and `entry_meta` / `note_look` are no longer called by the
-  engine. Trigger: the next breaking change of the Rust `Builder` trait, which removes the two
-  uncalled methods and gives `validate_entries` the rows themselves.
+  deleted (`land/tree-reuse-plan-b`). The Rust `Builder`
+  trait keeps one method of it, `validate_entries`: a document made with `validate` gives it the
+  entry group's rows (`EntryMeta`: one per entry row, `kid_count` its slots; with nested sites the
+  outermost rows, the nested ones checked beside it through `tok_range` / `span_of`) and the tokens
+  before the edit.
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
@@ -947,12 +945,11 @@ compaction renumbers the same way.
   (`assertRowsVsNodes`) and Rust (`assert_rows_vs_nodes`) for every grammar with nested sites (code
   and markup: the outermost rows in token order), and in TypeScript for a grammar with an entry
   group only (a TypeScript markup document's rows are checked by the edit gates' trees alone).
-  Rust checks through the `Builder` trait, which it may not change: every row's tokens and span
+  Rust checks through the `Builder` trait: every row's tokens and span
   against its node (`tok_range`, `span_of`), the nesting, and the entry rows as the entry list
   (`validate_entries`: CstBuilder checks them against the root's children); that a NESTED row's node
-  is in the tree (Go walks the tree for it) the trait cannot say. Trigger for both: the next
-  breaking change of the Rust `Builder` trait (it gives `validate_entries` the rows themselves, the
-  item above), and for TypeScript's markup case a TypeScript markup document edited with
+  is in the tree (Go walks the tree for it) the trait cannot say. Triggers: for Rust
+  the next change of `validate_entries` (it then gets the nested rows too), and for TypeScript's markup case a TypeScript markup document edited with
   validation in a gate that its trees do not cover.
 - Every emitted parser carries its document: there is no emission without `createDoc`, and since
   this landing the rules that hold sites exist twice in a code grammar's TypeScript parser (a

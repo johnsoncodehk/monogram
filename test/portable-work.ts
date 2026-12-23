@@ -403,8 +403,6 @@ func main() {
   if (haveRust) {
     const rfile = join(dir, 'work.rs');
     const rsrc = emitParser(grammar, rustTarget);
-    // A grammar without incremental reuse (yaml) has no EntryMeta and no reuse hooks on Builder.
-    const reuse = rsrc.includes('fn entry_meta(');
     writeFileSync(rfile, rsrc + `
 #[derive(Default)]
 struct Counting { inner: CstBuilder, nodes: u64 }
@@ -423,9 +421,7 @@ impl Builder for Counting {
     }
     fn span_of(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.span_of(h, toks) }
     fn head_span(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.head_span(h, toks) }
-${reuse ? `    fn note_look(&mut self, h: i32, max_look: u32) { self.inner.note_look(h, max_look) }
-    fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta { self.inner.entry_meta(h, max_look, toks) }
-` : ''}    fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
+    fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
     fn toks(&self) -> Option<&Vec<Tok>> { self.inner.toks() }
     fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { self.inner.toks_mut() }
 }

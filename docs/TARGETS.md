@@ -418,6 +418,23 @@ register moves at the lexer loop's merges, not element work.
   every other leaf is exactly one.
 - Go and Rust CST leaves index the token stream, which a `CstBuilder` keeps (Go `Toks`;
   Rust's `cst_json_with` / `slim_json_with` read it from the builder).
+- A Go or Rust CST node says which tokens it covers (Go `TokStart`, `TokEnd`), not its offsets: they
+  are its first token's start and its last token's end. `SpanOf` (Rust `span_of`) gives both, for a
+  node and for a leaf, and `HeadSpan` (`head_span`) those of its first leaf:
+
+  ```go
+  root, err := ParseWith(src, b)          // b: a *CstBuilder
+  if err != nil { … }
+  nd := b.Nodes[root]                     // a node: 20 bytes; its name is RULE_NAMES[nd.RuleId]
+  for _, kid := range b.Kids[nd.KidStart : nd.KidStart+nd.KidCount] {
+      off, end := b.SpanOf(kid, b.Toks)   // kid: a node, or (below 0) a leaf
+      fmt.Println(src[off:end])
+  }
+  ```
+
+  A node without a child covers no token (an empty file; in total parsing also a missing piece):
+  `SpanOf` gives its place twice. A `SlimBuilder`'s node also has `Offset` and `End` of its own,
+  because that builder drops the punctuation a node may begin or end with.
 - Every other offset (a node, a leaf, a token, an edit, a diagnostic) counts what an error's does:
   UTF-16 units in TypeScript, bytes in Go and Rust. For ASCII text they are the same.
 

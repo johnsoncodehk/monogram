@@ -13,7 +13,7 @@ import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexE
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
-import { emitArenaFamily, emitCountFamily, emitJsonFamily, emitLiveFamily, emitShiftFamily } from '../ir/arena-family.ts';
+import { emitArenaFamily, emitCountFamily, emitJsonFamily, emitLiveFamily, emitShiftFamily, emitSpanFamily } from '../ir/arena-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
 import { printFns } from '../ir/algo-ir.ts';
 import { planShape, type ShapePlan } from '../shape/shape-plan.ts';
@@ -50,11 +50,14 @@ export interface SharedAlgorithms {
   reparseFamily(L?: Lowering): string;
   // The compaction of a document's arena when its reclaim rule fires (src/ir/arena-family.ts): its
   // method arCompact over the receiver L names (Go and Rust; the externs are the target's).
-  arenaFamily(L?: Lowering): string;
+  arenaFamily(voids: boolean, L?: Lowering): string;
   // The walks over a finished tree (src/ir/arena-family.ts), loops over an explicit stack: the reclaim rule's counts
-  // (`live`), the move of an adopted subtree (`shift`), the whole count alone (`count`), the JSON dump (`json`), as
+  // (`live`), the whole count alone (`count`), the JSON dump (`json`), as
   // methods over the receiver L names.
-  walkFamily(part: 'live' | 'shift' | 'count' | 'json', L?: Lowering): string;
+  walkFamily(part: 'live' | 'count' | 'json', L?: Lowering): string;
+  // What the walks and readers of positions need to know: whether a node without a token can be a child (`voids`:
+  // ParserIR.voids, or a module with recovery): the move of an adopted subtree (`shift`), a node's span (`span`).
+  spanFamily(part: 'shift' | 'span', voids: boolean, L?: Lowering): string;
   // The token scanners, the tokens they cover, and the printed name of the scanner a dispatch
   // site calls for a token. A lowering with `spliceInline` gets the scanner's statements for its
   // dispatch site instead (`out` declared and holding the scanner's result).
@@ -161,8 +164,9 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L, recovery = false) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined, recovery && ir.slash !== undefined),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
-    arenaFamily: (L) => emitArenaFamily(L ?? lowering()),
-    walkFamily: (part, L) => ({ live: emitLiveFamily, shift: emitShiftFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),
+    arenaFamily: (voids, L) => emitArenaFamily(L ?? lowering(), voids),
+    walkFamily: (part, L) => ({ live: emitLiveFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),
+    spanFamily: (part, voids, L) => ({ shift: emitShiftFamily, span: emitSpanFamily })[part](L ?? lowering(), voids),
     recoveryFamily: (ir, methods, verify = false, rows = null, L) => {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);

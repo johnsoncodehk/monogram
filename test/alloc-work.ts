@@ -133,8 +133,16 @@ type AllocOut struct {
 
 // Package-level so the replay's appends escape to the heap as the parse's do.
 var replayNodes []Node
+var replaySlim []SlimNode
 var replayKids []int32
 var replayToks []Tok
+
+func regrow[T any](to *[]T, n int) {
+	var zero T
+	for i := 0; i < n; i++ {
+		*to = append(*to, zero)
+	}
+}
 
 func profileBySite() map[string][2]int64 {
 	runtime.GC()
@@ -207,21 +215,24 @@ func MeasureAllocs(src string, mode string) AllocOut {
 			sites[k] = d
 		}
 	}
-	var nodes []Node
+	var count, capacity int // of the nodes
+	var size uintptr
 	var kids []int32
 	var toks []Tok
 	switch x := b.(type) {
 	case *CstBuilder:
-		nodes, kids, toks = x.Nodes, x.Kids, x.Toks
+		count, capacity, size, kids, toks = len(x.Nodes), cap(x.Nodes), unsafe.Sizeof(Node{}), x.Kids, x.Toks
 	case *SlimBuilder:
-		nodes, kids, toks = x.Nodes, x.Kids, x.Toks
+		count, capacity, size, kids, toks = len(x.Nodes), cap(x.Nodes), unsafe.Sizeof(SlimNode{}), x.Kids, x.Toks
 	}
 	// The replay: what append growth from empty to the result's final lengths costs in this runtime.
 	var r0, r1 runtime.MemStats
 	runtime.ReadMemStats(&r0)
-	replayNodes, replayKids, replayToks = nil, nil, nil
-	for range nodes {
-		replayNodes = append(replayNodes, Node{})
+	replayNodes, replaySlim, replayKids, replayToks = nil, nil, nil, nil
+	if size == unsafe.Sizeof(Node{}) {
+		regrow(&replayNodes, count)
+	} else {
+		regrow(&replaySlim, count)
 	}
 	for range kids {
 		replayKids = append(replayKids, 0)
@@ -230,9 +241,9 @@ func MeasureAllocs(src string, mode string) AllocOut {
 		replayToks = append(replayToks, Tok{})
 	}
 	runtime.ReadMemStats(&r1)
-	replayNodes, replayKids, replayToks = nil, nil, nil
-	res := uint64(cap(nodes))*uint64(unsafe.Sizeof(Node{})) + uint64(cap(kids))*4 + uint64(cap(toks))*uint64(unsafe.Sizeof(Tok{}))
-	return AllocOut{err == nil, len(toks), len(nodes), m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, r1.TotalAlloc - r0.TotalAlloc, sites}
+	replayNodes, replaySlim, replayKids, replayToks = nil, nil, nil, nil
+	res := uint64(capacity)*uint64(size) + uint64(cap(kids))*4 + uint64(cap(toks))*uint64(unsafe.Sizeof(Tok{}))
+	return AllocOut{err == nil, len(toks), count, m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, r1.TotalAlloc - r0.TotalAlloc, sites}
 }
 `;
 const GO_MAIN = `package main

@@ -15,6 +15,10 @@
    above does not hold, are each target's externs. */
 import { type bool, type int } from './algo-ts-prelude.ts';
 
+/* Generation-time input. `voids`: a node without a token can be a child (ParserIR.voids: a rule other than the entry
+   matches nothing; or a recovering parse, which puts one where a piece is missing). */
+declare const $: { voids: bool };
+
 /* The arena: node i's kid range, kid slot s read and written, kids [from, from + n)
    copied down to `to` (to <= from), node `from` moved to id `to` with its kid range starting at ks, and
    the lists cut to n nodes and k kid slots (the reclaim rule's counts and baseline become theirs). */
@@ -32,6 +36,21 @@ export declare function arKidsDown(from: int, to: int, n: int): void;
 export declare function arMove(from: int, to: int, ks: int): void;
 // @method
 export declare function arCut(n: int, k: int): void;
+/* The tokens node i covers, [first, end), whether its last leaf is a node without a token (Node's void), and the
+   offsets token t begins and ends at. */
+// @method @reads
+export declare function arTokStart(i: int): int;
+// @method @reads
+export declare function arTokEnd(i: int): int;
+// @method @reads
+export declare function arVoid(i: int): bool;
+/* Records whether the arena may hold such a node below its root. */
+// @method
+export declare function arVoidsSet(on: bool): void;
+// @method @reads
+export declare function arTokOff(t: int): int;
+// @method @reads
+export declare function arTokStop(t: int): int;
 /* The forwarding list: n zeros made; entry i read and written (0: not in the tree; else the new id + 1,
    or 1 while the node is found and not yet moved). arCut drops it. */
 // @method
@@ -55,10 +74,31 @@ export declare function rowNodeSet(r: int, x: int): void;
 // @method
 export declare function arCheck(ok: bool, what: int): void;
 
+/* Where node i begins and ends. A node says which tokens it covers, not its offsets: they are its first token's and its
+   last token's. A node without a child covers no token; its kid range is empty, so the range's start says its place in
+   the text. A node whose last leaf is such a node ends at that place, and one that covers no token at all begins at its
+   first leaf's. */
+// @method @reads
+export function arSpan(i: int): [int, int] {
+  if (arKidCount(i) === 0) return [arKidStart(i), arKidStart(i)];
+  if ($.voids) {
+    if (arVoid(i)) {
+      let z: int = i;
+      while (arKidCount(z) > 0) z = arKid(arKidStart(z) + arKidCount(z) - 1);
+      if (arTokStart(i) < arTokEnd(i)) return [arTokOff(arTokStart(i)), arKidStart(z)];
+      let y: int = i;
+      while (arKidCount(y) > 0) y = arKid(arKidStart(y));
+      return [arKidStart(y), arKidStart(z)];
+    }
+  }
+  return [arTokOff(arTokStart(i)), arTokStop(arTokEnd(i) - 1)];
+}
+
 // The tree at root slid to the front of the arena, the rows' nodes moved with it: the root's new id.
 // @method @cold
 export function arCompact(root: int): int {
   fwdOpen(root + 1);
+  if ($.voids) arVoidsSet(false);
   fwdSet(root, 1);
   // (down from the root: a node is found before its kids are read; nothing above the root is in the tree)
   let i: int = root;
@@ -85,15 +125,23 @@ export function arCompact(root: int): int {
     if (fwdAt(i) !== 0) {
       let s: int = arKidStart(i);
       let n: int = arKidCount(i);
-      arCheck(k <= s, 2);
-      arKidsDown(s, k, n);
-      let q: int = k;
-      while (q < k + n) {
-        let c: int = arKid(q);
-        if (c >= 0) arKidSet(q, fwdAt(c) - 1);
-        q = q + 1;
+      if (n === 0) {
+        // (its range's start is its place in the text)
+        arMove(i, j, s);
+        if ($.voids) {
+          if (i < root) arVoidsSet(true);
+        }
+      } else {
+        arCheck(k <= s, 2);
+        arKidsDown(s, k, n);
+        let q: int = k;
+        while (q < k + n) {
+          let c: int = arKid(q);
+          if (c >= 0) arKidSet(q, fwdAt(c) - 1);
+          q = q + 1;
+        }
+        arMove(i, j, k);
       }
-      arMove(i, j, k);
       j = j + 1;
       fwdSet(i, j);
       k = k + n;
@@ -146,10 +194,17 @@ export declare function wkCut(base: int): void;
 export declare function lvMark(i: int): void;
 // @method @reads
 export declare function lvMarked(i: int): bool;
-/* The move of an adopted subtree: node i's positions moved by the deltas, and a leaf handle's token moved
-   (the handle it becomes). */
+/* The move of an adopted subtree: node i's tokens moved by tokDelta (its first kid slot and their count: one read
+   of the node for all of it), and a leaf handle's token moved (the handle it becomes). */
 // @method
-export declare function arShiftNode(i: int, byteDelta: int, tokDelta: int): void;
+export declare function arShiftNode(i: int, tokDelta: int): [int, int];
+// (node i without a child: its place in the text moved by the bytes the edit put before it)
+// @method
+export declare function arShiftPlace(i: int): void;
+/* Whether a place can have to move: there are such bytes, and the arena may hold a node without a child (one was
+   made since it was emptied or compacted) below its root. */
+// @method @reads
+export declare function arPlaces(): bool;
 // @method @reads
 export declare function arShiftLeaf(h: int, tokDelta: int): int;
 /* The JSON dump's text: a node opened (its rule and the children's `[`), a leaf, the comma between two
@@ -242,15 +297,30 @@ export function arLiveOld(root: int): [int, int] {
   }
 }
 
-// The subtree at h moved by the deltas, in place: its handle (a leaf's is a new one).
-// @method
-export function arShift(h: int, byteDelta: int, tokDelta: int): int {
+/* (the walk is a function of its own: with it in the loop over the adopted rows, a key in a broken HTML text took
+   3 % more instructions in Rust) */
+// The subtree at h moved, in place: its handle (a leaf's is a new one).
+// @inline @method
+export function arShift(h: int, tokDelta: int): int {
   if (h < 0) return arShiftLeaf(h, tokDelta);
-  arShiftNode(h, byteDelta, tokDelta);
+  /* (a tree says offsets only at its nodes that cover no token: without those, nothing moves with the bytes alone) */
+  if ($.voids) {
+    if (tokDelta === 0 && !arPlaces()) return h;
+  } else {
+    if (tokDelta === 0) return h;
+  }
+  arShiftWalk(h, tokDelta);
+  return h;
+}
+// @cold @method
+export function arShiftWalk(h: int, tokDelta: int): void {
+  let [s, k] = arShiftNode(h, tokDelta);
+  if ($.voids) {
+    if (k === 0) arShiftPlace(h);
+  }
   let base: int = wkLen();
   let t: int = base;
-  let s: int = arKidStart(h);
-  let e: int = s + arKidCount(h);
+  let e: int = s + k;
   while (true) {
     while (s < e) {
       let c: int = arKid(s);
@@ -258,10 +328,10 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
       if (c < 0) {
         arKidSet(s - 1, arShiftLeaf(c, tokDelta));
       } else {
-        // (the kid range read before the node is written: one read of the node for both)
-        let m: int = arKidCount(c);
-        let cs: int = arKidStart(c);
-        arShiftNode(c, byteDelta, tokDelta);
+        let [cs, m] = arShiftNode(c, tokDelta);
+        if ($.voids) {
+          if (m === 0) arShiftPlace(c);
+        }
         if (m > 0) {
           if (s < e) {
             wkPut2(t, s, e);
@@ -274,7 +344,7 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
     }
     if (t === base) {
       wkCut(base);
-      return h;
+      return;
     }
     t = t - 2;
     s = wkAt(t);

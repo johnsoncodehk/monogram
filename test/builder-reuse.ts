@@ -726,7 +726,7 @@ impl Builder for MirrorBuilder {
     #[inline(always)] fn arena_len(&self) -> usize { Builder::arena_len(&self.inner) }
     #[inline(always)] fn root_kid_at(&self, root: i32, idx: usize) -> i32 { Builder::root_kid_at(&self.inner, root, idx) }
     #[inline(always)] fn rule_id_of(&self, h: i32) -> u16 { Builder::rule_id_of(&self.inner, h) }
-    #[inline(always)] fn validate_entries(&self, e: &[EntryMeta], root: i32) { Builder::validate_entries(&self.inner, e, root) }
+    #[inline(always)] fn validate_entries(&self, e: &[EntryMeta], root: i32, t: &[Tok]) { Builder::validate_entries(&self.inner, e, root, t) }
     #[inline(always)] fn checkpoint(&self) -> (usize, usize) { self.inner.checkpoint() }
     #[inline(always)] fn restore(&mut self, ck: (usize, usize)) { self.inner.restore(ck) }
     #[inline(always)] fn leaf(&mut self, scratch: &mut Vec<i32>, tt: u16, ti: u32, off: u32, end: u32) -> bool { self.inner.leaf(scratch, tt, ti, off, end) }
@@ -738,8 +738,6 @@ impl Builder for MirrorBuilder {
     }
     #[inline(always)] fn span_of(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.span_of(h, toks) }
     #[inline(always)] fn head_span(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.head_span(h, toks) }
-    #[inline(always)] fn note_look(&mut self, h: i32, max_look: u32) { self.inner.note_look(h, max_look) }
-    #[inline(always)] fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta { self.inner.entry_meta(h, max_look, toks) }
     #[inline(always)] fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
     #[inline(always)] fn toks(&self) -> Option<&Vec<Tok>> { self.inner.toks() }
     #[inline(always)] fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { self.inner.toks_mut() }
@@ -1023,52 +1021,31 @@ func (b *MirrorBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uin
 	*scratch = append(*scratch, encodeLeaf(tokIdx, uint8(ttId)))
 	return true
 }
-func (b *MirrorBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (int32, uint32, bool) {
-	nn := len(*scratch)
-	kidStart := len(b.Kids)
-	off, end := fallbackOff, fallbackOff
-	if nn > sb {
-		o0, _ := cstKidOffEnd(b.Nodes, toks, (*scratch)[sb])
-		_, e1 := cstKidOffEnd(b.Nodes, toks, (*scratch)[nn-1])
-		off, end = o0, e1
-	}
-	b.Kids = append(b.Kids, (*scratch)[sb:nn]...)
-	*scratch = (*scratch)[:sb]
-	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-	return int32(len(b.Nodes) - 1), off, true
+// as: the arena as a CstBuilder writes and reads it (the engine sees a *MirrorBuilder: the interface path).
+func (b *MirrorBuilder) as(f func(*CstBuilder)) {
+	cb := &CstBuilder{Nodes: b.Nodes, Kids: b.Kids}
+	f(cb)
+	b.Nodes, b.Kids = cb.Nodes, cb.Kids
+}
+func (b *MirrorBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff, tokStart, tokEnd uint32, toks []Tok) (h int32, off uint32, ok bool) {
+	b.as(func(cb *CstBuilder) { h, off, ok = cb.Finish(scratch, sb, ruleId, fallbackOff, tokStart, tokEnd, toks) })
+	return
 }
 func (b *MirrorBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
-	nn := len(*scratch)
-	kidStart := len(b.Kids)
-	b.Kids = append(b.Kids, (*scratch)[sb:nn]...)
-	*scratch = (*scratch)[:sb]
-	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
-	*scratch = append(*scratch, int32(len(b.Nodes)-1))
+	b.as(func(cb *CstBuilder) { cb.Node(scratch, sb, ruleId, off, end, tokStart, tokEnd) })
 }
-func (b *MirrorBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
-	return cstKidOffEnd(b.Nodes, toks, h)
+func (b *MirrorBuilder) SpanOf(h int32, toks []Tok) (off, end uint32) {
+	b.as(func(cb *CstBuilder) { off, end = cb.SpanOf(h, toks) })
+	return
 }
-func (b *MirrorBuilder) HeadSpan(h int32, toks []Tok) (uint32, uint32) {
-	id := h
-	for {
-		if id < 0 {
-			ti, _ := decodeLeaf(id)
-			t := &toks[ti]
-			return t.Off, t.End
-		}
-		nd := &b.Nodes[id]
-		if nd.KidCount == 0 {
-			return nd.Offset, nd.End
-		}
-		id = b.Kids[nd.KidStart]
-	}
+func (b *MirrorBuilder) HeadSpan(h int32, toks []Tok) (off, end uint32) {
+	b.as(func(cb *CstBuilder) { off, end = cb.HeadSpan(h, toks) })
+	return
 }
 // Shift implements Shifter — third-party incremental reuse without *CstBuilder identity.
 func (b *MirrorBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
-	cb := &CstBuilder{Nodes: b.Nodes, Kids: b.Kids}
-	out := cb.Shift(h, byteDelta, tokDelta)
-	b.Nodes, b.Kids = cb.Nodes, cb.Kids
-	return out
+	b.as(func(cb *CstBuilder) { h = cb.Shift(h, byteDelta, tokDelta) })
+	return h
 }
 func MirrorJSONWith(b *MirrorBuilder, toks []Tok, root int32) string {
 	var buf strings.Builder
