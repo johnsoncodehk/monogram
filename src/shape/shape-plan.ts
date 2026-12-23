@@ -1364,10 +1364,11 @@ class ArmCompiler {
     this.wants.all = true;
     return call('namedEnd', v(it.lo), v(it.hi));
   }
-  /** The iterations of the repetition holding `over`: a loop over its markers. */
-  private iterations(s: CScope, over: string, out: Stmt[], each: (it: CScope, body: Stmt[], item: RuleExpr) => void): void {
+  /** The iterations of the repetition holding `over`: a loop over its markers, from the last one with `right`. */
+  private iterations(s: CScope, over: string, out: Stmt[], each: (it: CScope, body: Stmt[], item: RuleExpr) => void, right = false): void {
     const r = this.resolve(s, over);
     if (this.tpl !== null && r.rest[0] === this.tpl.iter) {
+      if (right) no(`a fold from the right over a template's parts (${over})`);
       // A template's holes: the hole's slot, then its part's, up to the last slot.
       const m = this.tmp(), loop: Stmt[] = [], hi = v(this.armScope.hi);
       out.push({ k: 'let', name: m, ty: 'idx', init: bin('add', v('b'), int(1)) });
@@ -1384,6 +1385,18 @@ class ArmCompiler {
     const body = q.type === 'sep' ? q.element : (q as { body: RuleExpr }).body;
     if (!this.marked.has(body)) this.marked.set(body, -2 - this.marked.size);
     const mt = this.marked.get(body)!;
+    const scope = (lo: string, hi: string): CScope => ({ info: r.scope.info, base: [...r.scope.base, ...r.rest.slice(0, at + 1)], lo, hi, outer: s, vars: new Map(), arm: false, origin: lo, hiOk: false, taken: new Set() });
+    if (right) {
+      // Each marker is searched for from the one after it (from the end: the last); an iteration ends where that one is.
+      const m = this.tmp(), hi = this.tmp(), lo = this.tmp(), iw = this.bounds(r.scope, q), before = (): Expr => call('slotFindLast', iw.lo, v(hi), int(mt), int(mt));
+      this.reads.scan++;
+      out.push({ k: 'let', name: hi, ty: 'idx', init: iw.hi }, { k: 'let', name: m, ty: 'int', init: before() });
+      const loop: Stmt[] = [{ k: 'let', name: lo, ty: 'idx', init: bin('add', v(m), int(1)) }];
+      each(scope(lo, hi), loop, body);
+      loop.push({ k: 'set', name: hi, e: v(m) }, { k: 'set', name: m, e: before() });
+      out.push({ k: 'while', c: bin('ge', v(m), int(0)), body: loop });
+      return;
+    }
     const m = this.tmp(), nx = this.tmp(), ih = this.tmp();
     // The first marker: at the repetition's fixed position when it has one (absent: no iteration);
     // the next: past one iteration's slots when the body leaves a fixed number (and a separated
@@ -1401,7 +1414,7 @@ class ArmCompiler {
     ];
     const lo = this.tmp();
     loop.push({ k: 'let', name: lo, ty: 'idx', init: bin('add', v(m), int(1)) });
-    each({ info: r.scope.info, base: [...r.scope.base, ...r.rest.slice(0, at + 1)], lo, hi: ih, outer: s, vars: new Map(), arm: false, origin: lo, hiOk: false, taken: new Set() }, loop, body);
+    each(scope(lo, ih), loop, body);
     loop.push({ k: 'set', name: m, e: v(nx) });
     out.push({ k: 'while', c: bin('ge', v(m), int(0)), body: loop });
   }
@@ -1656,11 +1669,15 @@ class ArmCompiler {
         this.iterations(s, t.over, out, (it, body, item) => {
           it.vars.set(t.acc, acc);
           const nv = this.val(t.body, it, body);
+          if (t.right) {
+            body.push({ k: 'set', name: init, e: nv }, { k: 'set', name: acc.start, e: call('valStart', v(init), v(acc.start)) }, { k: 'set', name: acc.end, e: call('valEnd', v(init), v(acc.end)) });
+            return;
+          }
           this.reads.list++;
           const fe = this.bindInt(this.namedEndOf(it, item), body);
           body.push({ k: 'set', name: init, e: nv });
           body.push({ k: 'if', c: bin('gt', v(fe), v(acc.end)), then: [{ k: 'set', name: acc.end, e: v(fe) }] });
-        });
+        }, t.right);
         return v(init);
       }
       case 'let': {

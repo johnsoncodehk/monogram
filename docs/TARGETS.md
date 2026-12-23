@@ -259,7 +259,22 @@ register moves at the lexer loop's merges, not element work.
   optimised build** (a spawned thread's default) and **about 8 MB in a debug build** (opt-level
   0, cargo's dev and test profiles: no stack slot is shared, so frames are several times larger).
   8 MB is a Linux main thread's usual stack; a debug build that parses on a spawned thread gives
-  it that size (`std::thread::Builder::new().stack_size(8 << 20)`). Measured on CI for every
+  it that size (`std::thread::Builder::new().stack_size(8 << 20)`), or lets Cargo optimise the parser alone, which needs no
+  larger stack: a package of its own for the emitted file, and in the `Cargo.toml` of the workspace
+
+  ```toml
+  [profile.dev.package.my-parser]   # cargo build, cargo test; the name of the parser's package
+  opt-level = 1
+  ```
+
+  The typed TypeScript and TSX parsers (option `shape`) take at most 0.3 MB with it at 145 levels, over 894 kinds of nest, with debug
+  assertions on or off, and up to 4.6 MB without it. It costs compile time: 57 seconds and not
+  13 (measured on a CI machine), after each change of the parser and not after a change of your own package. The setting is
+  the package's: an emitted file that is a module of your own package is optimised only with the whole package, and so is what a generic
+  function of the parser (`parse_with`, with a builder of yours) becomes in yours. **Known limit:** without it, a text inside the nesting limit
+  can abort a debug build on a 2 MB thread, which is what a test of `cargo test` runs on. For the typed parser that begins at about 66 levels
+  of the costliest nests (calculated from the stack that 145 levels take).
+  Measured on CI for every
   shape of the depth table (63 shape and grammar pairs over javascript, typescript,
   typescriptreact, html and vue templates; the 11 flat chains, such as `a && b && …`, are not
   nesting and never rejected; each of the other 52 at one less than its first rejected depth, at

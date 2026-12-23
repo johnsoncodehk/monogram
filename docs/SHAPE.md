@@ -143,6 +143,8 @@ Before 2026-12-22 every kind had its own list with a number for a name, and the 
   finds nearly all of them and panics with a message that says so. A release build does not check: `get` panics, or gives a node whose
   fields mean nothing, whose ids may lead in a circle, so a walk that starts there may not end. It is never undefined behaviour. An
   id cannot be made by hand: its number is private.
+- A debug build needs far more stack than an optimised one: a text nested deeply (some from about 66 levels) aborts a test of `cargo test`, which has 2 MB.
+  Two lines in your `Cargo.toml` avoid that ([Errors and tokens](TARGETS.md#errors-and-tokens)).
 - `Id` is `Eq` and `Hash`, for a table with facts about nodes beside the tree. Two ids are comparable only within one tree and one kind.
 - A tool that parses many texts keeps one `Ast` and calls `parse_shape_into`: its buffers are reused. With `parse_shape` the C library may give
   the memory back to the system after every parse and fetch it again, which costs up to half of the time, depending on the size of the text.
@@ -318,9 +320,17 @@ treatments from the spec; neither is a term the author writes:
   parent reads (`field`; over a `typeof`, the TypeQuery with its type arguments). A union / intersection is
   left-nested in the grammar and flat in tsc: the parent takes over the members of its left operand.
 - **Not in the subset (tsc).** A text that holds one of these has no AST, and the parser says which it is; never a wrong node:
-  - a dotted namespace name, `namespace A.B {}`: tsc nests the modules to the right, `fold` nests to the left;
   - an optional chain in a decorator (`@a?.b`), a decorator on an object's member, a JSDoc function type (`function(x): T`),
-    `implements` of a class expression after `new` or `extends`, a template after an optional chain, `declare let` with no name.
+    `implements` of a class expression after `new` or `extends`, `extends new C<T>` without
+    parentheses (whose type arguments tsc gives to `new` or to the class, by whether a line ends there), a template after an optional chain, `declare let` with no name.
+
+  Of the 6,125 conformance files in TypeScript that are compared, nine are not equal to tsc; of the 241 in TSX and JSX, none.
+  - No AST, five files: a modifier before an accessor of an object (`{ public get foo() {} }`: parserAccessors10,
+    parserComputedPropertyName5), an optional chain in a decorator (esDecorators-decoratorExpression.1), a template after an optional
+    chain (taggedTemplateChain), JSDoc types in TypeScript (jsdocDisallowedInTypescript).
+  - Another tree than tsc's, four files, each a text that the grammar reads in another way: `a ?? b || c` without parentheses
+    (nullishCoalescingOperator5), `a ? (b) : c => (d) : e => f` (parserArrowFunctionExpression10), and `for (await using of x)`
+    (awaitUsingDeclarationsInForOf.5, awaitUsingDeclarationsInForAwaitOf.3).
 
   [`test/shape-typed-tsc-record.json`](../test/shape-typed-tsc-record.json) lists each with the number of places, and how much of
   each input is built and equal to tsc.
@@ -357,7 +367,7 @@ emitter refuses the shape and names the rule and the arms (`shapeShares`).
 | `syn` | a scalar returned beside the node |
 | `inh` | a scalar parameter of the rule function |
 | `thread` | a loop-local scalar |
-| `map`, `fold` | the repetition's loop; a fold's accumulator is a loop-local |
+| `map`, `fold`, `foldRight` | the repetition's loop (`foldRight`: from its last iteration to its first, `namespace A.B {}`); a fold's accumulator is a loop-local |
 | `dropLastIf(cond, list)` | one loop-local "last element was a hole" bit (the fold), and a conditional pop at the loop's end |
 | span `{ after: X }` | the end offset of the consumed leaf X, which the parser holds when it consumes it |
 | template parts (`noSubstitution` / `substitution`) | the head / middle / tail leaves the parser consumes; a hole's value is built by the hole rule's function, called with the default context |

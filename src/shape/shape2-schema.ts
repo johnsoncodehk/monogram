@@ -134,8 +134,10 @@ export type Term =
   | { t: 'map'; over: string; body: Term }
   /** Left fold over the iterations of the repetition holding `over`: `acc` is bound to `init`
    * (spanning `init`'s child), then to each body result (spanning from the first item to the
-   * iteration). A left-nested chain (tsc's comma `BinaryExpression`) is a fold. */
-  | { t: 'fold'; over: string; init: Term; acc: string; body: Term }
+   * iteration). A left-nested chain (tsc's comma `BinaryExpression`) is a fold. right: from the last
+   * iteration to the first, `acc` with the span of the value it is bound to (a right-nested chain:
+   * tsc's `namespace A.B {}`, a module in the body of a module). */
+  | { t: 'fold'; over: string; init: Term; acc: string; body: Term; right?: true }
   /** Bind a name to a value for `body`; its span is the value's span (a node) or the arm's. */
   | { t: 'let'; name: string; value: Term; body: Term }
   | { t: 'var'; name: string };
@@ -317,6 +319,7 @@ export const orElse = (of: Term, otherwise: Term): Term => ({ t: 'orElse', of, e
 export const branch = (name: string, cases: Record<string, Term>): Term => ({ t: 'branch', name, cases });
 export const map = (over: string, body: Term): Term => ({ t: 'map', over, body });
 export const fold = (over: string, init: Term, acc: string, body: Term): Term => ({ t: 'fold', over, init, acc, body });
+export const foldRight = (over: string, init: Term, acc: string, body: Term): Term => ({ t: 'fold', over, init, acc, body, right: true });
 export const let_ = (name: string, value: Term, body: Term): Term => ({ t: 'let', name, value, body });
 export const v = (name: string): Term => ({ t: 'var', name });
 export const thread = (init: Term, acc: string, next: Term): ThreadEq => ({ t: 'thread', init, acc, next });

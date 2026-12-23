@@ -1325,9 +1325,10 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvalua
         const init = ev(t.init, s);
         let acc: Bound = { value: init, ...(isNode(init) ? { start: (init as ShapeNode)[keys.start] as number, end: (init as ShapeNode)[keys.end] as number } : { start: s.node.offset, end: s.node.end }) };
         if (t.init.t === 'child') acc = { value: init, start: spanEdge(s, t.init.name, 'start'), end: spanEdge(s, t.init.name, 'end') };
-        for (const f of frames) {
-          const sc = iterScope(f, new Map([[t.acc, acc]]));
-          acc = { value: ev(t.body, sc), start: acc.start, end: Math.max(acc.end, frameEnd(f)) };
+        for (const f of t.right ? [...frames].reverse() : frames) {
+          const value = ev(t.body, iterScope(f, new Map([[t.acc, acc]])));
+          acc = !t.right ? { value, start: acc.start, end: Math.max(acc.end, frameEnd(f)) }
+            : isNode(value) ? { value, start: (value as ShapeNode)[keys.start] as number, end: (value as ShapeNode)[keys.end] as number } : { ...acc, value };
         }
         return acc.value;
       }

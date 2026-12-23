@@ -10,7 +10,7 @@
 // Positions: a node's start is tsc's `getStart()` (the first token); tsc's `pos` (leading trivia
 // included) is not produced (the harness compares it only when both sides carry it).
 import {
-  absent, armOf, branch, c, child, cook, dropLastIf, field, fold, get, iff, let_, map, match, node, not, onKind, or, orElse, present, record, syn, text, v, with_, list, literal, spread,
+  absent, armOf, branch, c, child, cook, dropLastIf, field, fold, foldRight, get, iff, let_, map, match, node, not, onKind, or, orElse, present, record, syn, text, v, with_, list, literal, spread,
   type ShapeSpec, type Term,
 } from '../../src/shape/shape2-schema.ts';
 import { defineShape } from '../../src/shape/shape2-eval.ts';
@@ -672,9 +672,12 @@ const aliasType: Term = match(text('type'), { intrinsic: node('IntrinsicKeyword'
 const declareWord: Term = token('DeclareKeyword', literal('declare'));
 const moduleBlock: Term = node('ModuleBlock', { statements: child('stmt') }, { from: literal('{'), to: literal('}') });
 const globalModule: Record<string, Term> = { name: node('Identifier', { text: c('global') }, { from: literal('global'), to: literal('global') }), body: moduleBlock, flags: c('GlobalAugmentation') };
-const moduleOf = (name: Term, flags?: string): Term => declaration('ModuleDeclaration', [], c(false), { name, body: moduleBlock, ...(flags ? { flags: c(flags) } : {}) });
-/** `namespace A {}`, `module A {}`. (A dotted name, tsc's modules inside one another, is not mapped: `ident2`.) */
-const namedModule = (flags?: string): Term => iff(present('ident2'), match(c('a dotted name (namespace A.B {})'), {}), moduleOf(idOf('ident'), flags));
+const moduleOf = (name: Term, flags?: string, body: Term = moduleBlock): Term => declaration('ModuleDeclaration', [], c(false), { name, body, ...(flags ? { flags: c(flags) } : {}) });
+/** `namespace A {}`, `module A {}`. In `namespace A.B.C {}` each name after a dot (`ident2`) is a module of its own, the body of the one
+ * before it, from its name to the `}`. */
+const namedModule = (flags?: string): Term => moduleOf(idOf('ident'), flags, foldRight('ident2', moduleBlock, 'inner', node('ModuleDeclaration', {
+  modifiers: absent, name: idOf('ident2'), body: v('inner'), flags: c(flags ? `${flags}|NestedNamespace` : 'NestedNamespace'),
+}, { from: 'ident2', to: 'inner' })));
 const DECLARATIONS: Record<string, Term> = {
   interface: interfaceOf([], c(false)),
   type: declaration('TypeAliasDeclaration', [], c(false), { name: idOf('ident'), typeParameters: child('typeParams'), type: aliasType }),
@@ -924,7 +927,10 @@ export const tscExprShape = defineShape(typescript, {
       newDotTarget: node('MetaProperty', { keywordToken: c('NewKeyword'), name: idOf('targetKeyword', c('target')) }),
       ...FUNCTION_EXPRESSIONS,
       ident: node('Identifier', { text: cook('identifierName', 'ident') }),
-      new_: node('NewExpression', { expression: child('newTarget'), arguments: branch('alt', { paren: operands('expr') }) }),
+      new_: node('NewExpression', {
+        expression: child('newTarget'), typeArguments: branch('alt', { lt: child('type'), paren: absent }),
+        arguments: branch('alt', { lt: iff(present(literal('(')), operands('expr'), match(c('type arguments and no parentheses after `extends new C`'), {})), paren: operands('expr') }),
+      }),
       led_dot: node('PropertyAccessExpression', { expression: child('left'), name: name() }),
       led_bracket: node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') }),
       led_lt: node('TaggedTemplateExpression', { tag: child('left'), typeArguments: child('type'), template: templateOf('template') }),

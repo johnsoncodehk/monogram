@@ -35,17 +35,17 @@
   "corpus": "conformance/expressions",
   "view": "top-level statement",
   "units": 9208,
-  "compared": 9204,
-  "identical": 9203,
-  "outOfSubset": 4
+  "compared": 9206,
+  "identical": 9205,
+  "outOfSubset": 2
  },
  "tsc conformance/expressions file": {
   "corpus": "conformance/expressions",
   "view": "file",
   "units": 349,
-  "compared": 346,
-  "identical": 345,
-  "outOfSubset": 3
+  "compared": 348,
+  "identical": 347,
+  "outOfSubset": 1
  },
  "tsc conformance/types expression statement": {
   "corpus": "conformance/types",
@@ -107,17 +107,17 @@
   "corpus": "conformance/enums",
   "view": "top-level statement",
   "units": 87,
-  "compared": 86,
-  "identical": 86,
-  "outOfSubset": 1
+  "compared": 87,
+  "identical": 87,
+  "outOfSubset": 0
  },
  "tsc conformance/enums file": {
   "corpus": "conformance/enums",
   "view": "file",
   "units": 13,
-  "compared": 12,
-  "identical": 12,
-  "outOfSubset": 1
+  "compared": 13,
+  "identical": 13,
+  "outOfSubset": 0
  },
  "tsc conformance/constEnums expression statement": {
   "corpus": "conformance/constEnums",
@@ -179,17 +179,17 @@
   "corpus": "conformance/internalModules",
   "view": "top-level statement",
   "units": 304,
-  "compared": 290,
-  "identical": 290,
-  "outOfSubset": 14
+  "compared": 304,
+  "identical": 304,
+  "outOfSubset": 0
  },
  "tsc conformance/internalModules file": {
   "corpus": "conformance/internalModules",
   "view": "file",
   "units": 61,
-  "compared": 52,
-  "identical": 52,
-  "outOfSubset": 9
+  "compared": 61,
+  "identical": 61,
+  "outOfSubset": 0
  },
  "tsc conformance/decorators expression statement": {
   "corpus": "conformance/decorators",
@@ -323,17 +323,17 @@
   "corpus": "conformance/parser",
   "view": "top-level statement",
   "units": 920,
-  "compared": 911,
-  "identical": 911,
-  "outOfSubset": 9
+  "compared": 918,
+  "identical": 918,
+  "outOfSubset": 2
  },
  "tsc conformance/parser file": {
   "corpus": "conformance/parser",
   "view": "file",
   "units": 624,
-  "compared": 615,
-  "identical": 615,
-  "outOfSubset": 9
+  "compared": 622,
+  "identical": 622,
+  "outOfSubset": 2
  },
  "tsc conformance/es6 expression statement": {
   "corpus": "conformance/es6",
@@ -547,8 +547,8 @@
   "corpus": "conformance/expressions",
   "view": "file",
   "units": 351,
-  "compared": 348,
-  "identical": 348,
+  "compared": 350,
+  "identical": 350,
   "outOfSubset": 0
  }
 }

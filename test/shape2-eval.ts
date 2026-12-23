@@ -12,7 +12,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { armNameOf, dependencies, evaluateShape, evaluator, defineShape, ShapeSpecError, ShapeUnmapped, spineOf, type ShapeValue } from '../src/shape/shape2-eval.ts';
 import { nodeKeysOf } from '../src/shape/shape2-schema.ts';
 import {
-  absent, and, armOf, branch, c, child, cook, fold, iff, inh, let_, list, map, match, node, not, or, orElse,
+  absent, and, armOf, branch, c, child, cook, fold, foldRight, iff, inh, let_, list, map, match, node, not, or, orElse,
   dropLastIf, get, present, record, spread, syn, text, thread, typeByText, v, wrapIf, type ShapeSpec, type Term,
 } from '../src/shape/shape2-schema.ts';
 import calc from './fixtures/namedcalc.ts';
@@ -819,6 +819,15 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
     } } });
     const cm = await emitted(cs, 'chain');
     for (const src of ['a.b', 'a . b.c', 'a.b.c.d', 'a', 'a.']) { assert.ok(same(cm, cs, src), `a fold over a one-or-more list: emitted ≡ evaluateShape on ${JSON.stringify(src)}`); passed++; }
+    // FROM THE RIGHT (tsc's `namespace A.B.C {}`): the last name holds the block, the one before it that module, each from its name to the block's end.
+    const Space = rule(() => [arm('space', field('head', ID), many('.', field('name', ID)), '{', field('end', '}'))]);
+    const sg = defineGrammar({ name: 'space', tokens: { WS, ID }, rules: { Space }, entry: Space });
+    const inside = foldRight('name', node('Block', {}, { from: 'end', to: 'end' }), 'inner', node('Space', { name: text('name'), body: v('inner') }, { from: 'name', to: 'inner' }));
+    const ss = defineShape(sg, { name: 'space-ast', rules: { Space: { space: node('Space', { name: text('head'), body: inside }) } } });
+    const sm = await emitted(ss, 'space');
+    for (const src of ['a { }', 'a.b { }', 'a . b.c.d { }', 'a. { }']) { assert.ok(same(sm, ss, src), `a fold from the right: emitted ≡ evaluateShape on ${JSON.stringify(src)}`); passed++; }
+    const S = (name: string, start: number, body: ShapeValue): ShapeValue => N('Space', start, 9, { name, body });
+    assert.deepEqual(nestValue(sm.parse('a.b.c { }'), nodeKeysOf(ss.spec)), S('a', 0, S('b', 2, S('c', 4, N('Block', 8, 9))))); passed++;
   }
 
   // ARMS THAT BEGIN ALIKE (parser-ir.ts AltShare, shapeShares): `( head item* )` and `( head item* ]`, where an item is a

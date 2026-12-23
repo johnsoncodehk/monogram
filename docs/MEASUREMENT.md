@@ -364,7 +364,7 @@ The first times on TSX, and the first typed AST of it. `measure-bench` runs 5115
 | the same | typed AST | 0.952 to 1.021 | 0.662 to 0.804 | 0.926 to 0.979 |
 
 - `jsx-corpus.tsx` is the element code of the compiler's JSX conformance tests that both parsers accept. The part with a typed AST leaves out two
-  statements that hold `namespace A.B {}` and, with them, the comments between statements: 79% of the bytes. The CST's ratios are higher on that part; that comments
+  statements that hold `namespace A.B {}` (they had no typed AST then, and have one now) and, with them, the comments between statements: 79% of the bytes. The CST's ratios are higher on that part; that comments
   cost monogram less than oxc is the likely reason, not measured.
 - `gen-tm.tsx` is `gen-textmate.ts` under another name: TypeScript without elements, read by the TSX parser.
 - Machines: once: EPYC 7763 x2, EPYC 9V74, Intel Xeon 6973P-C; fresh: EPYC 7763 x2, EPYC 9V74, Intel Xeon Platinum 8573C; reuse: EPYC 7763, EPYC 9V74,

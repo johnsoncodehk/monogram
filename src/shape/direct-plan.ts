@@ -222,7 +222,7 @@ export const DIRECT_EXTERNS: Fn[] = ([
 // (`only`: none it left out stands before it, the search from the end: after it; lists: or these lists' elements, for a test alone) or a list's element; the arm's last
 // slot, or the one `back` before it; an iteration's marker, the marker after it, its last slot; a bound of a search.
 type Ix = { x: 'at'; scope: Scope; base: string; o: number } | { x: 'caps'; caps: Cap[]; lists: List[]; lo: number; hi: number; only: boolean } | { x: 'list'; list: List; cap: Cap; last: boolean }
-  | { x: 'last'; scope: Scope; back: number } | { x: 'close'; list: List } | { x: 'mark'; list: List } | { x: 'next' } | { x: 'bound'; scope: Scope };
+  | { x: 'last'; scope: Scope; back: number } | { x: 'close'; list: List } | { x: 'mark'; list: List; last?: true } | { x: 'next' } | { x: 'bound'; scope: Scope };
 type Env = Map<string, Ix>;
 class Slots extends Error {}
 const slots = (why: string): never => { throw new Slots(why); };
@@ -278,7 +278,7 @@ class Direct {
   private tagged(scope: Scope, lo: number, hi: number, last: boolean, p: Ix | null = null): Ix {
     const has = (c: Cap): boolean => c.items.some((x) => x.tag >= lo && x.tag <= hi), hasIn = (b: Scope): boolean => b.caps.some(has) || b.lists.some((l) => hasIn(l.body));
     const mark = scope.lists.find((l) => l.mark === lo && lo === hi);
-    if (mark) return { x: 'mark', list: mark };
+    if (mark) return last ? { x: 'mark', list: mark, last } : { x: 'mark', list: mark };
     // At a position: not what is past it. What is there only with a capture that is found too (a branch's first slot) adds nothing.
     const past = (at: Place[]): boolean => p?.x === 'at' && at.some((q) => q.base === p.base && q.o > p.o);
     const all = scope.caps.filter((c) => has(c) && !past(c.at));
@@ -304,7 +304,7 @@ class Direct {
     if (e.k === 'bin' && e.op === 'add') {
       const a = this.ix(e.a, env), by = int(e.b);
       if (a.x === 'at') return { ...a, o: a.o + by };
-      if (a.x === 'mark') return by === 1 ? { x: 'at', scope: a.list.body, base: '', o: 0 } : { x: 'next' };
+      if (a.x === 'mark') return a.last ? slots('the last iteration of a list') : by === 1 ? { x: 'at', scope: a.list.body, base: '', o: 0 } : { x: 'next' };
     }
     if (e.k === 'bin' && e.op === 'sub') { const a = this.ix(e.a, env), back = int(e.b) - 1; if (a.x === 'bound') return { x: 'last', scope: a.scope, back }; }
     if (e.k === 'call') switch (e.fn) {
@@ -458,7 +458,14 @@ class Direct {
     const i = s.c.k === 'bin' && s.c.a.k === 'var' ? s.c.a.name : '', a = env.get(i), step = s.body[s.body.length - 1];
     if (a === undefined || step?.k !== 'set' || step.name !== i) return slots('a loop over no captured list');
     let list: List, head: Stmt[], from: Ix;
-    if (a.x === 'mark') {
+    // From the end (a `foldRight`): the two last statements go to the iteration before.
+    const right = a.x === 'mark' && a.last === true;
+    if (right) {
+      const to = s.body[s.body.length - 2];
+      if (to?.k !== 'set' || to.e.k !== 'var' || to.e.name !== i || !(step.e.k === 'call' && step.e.fn === 'slotFindLast')) return slots('a walk over a list from its end');
+      list = a.list; from = { x: 'mark', list };
+      head = s.body.slice(0, -2);
+    } else if (a.x === 'mark') {
       list = a.list; from = a;
       // The iteration's bounds are its own words': the statement that narrows them reads only indices.
       head = s.body.slice(0, -1).filter((x) => !(x.k === 'if' && x.then.length === 1 && x.then[0]!.k === 'set' && s.body.some((y) => y.k === 'let' && y.ty === 'idx' && y.name === (x.then[0] as { name: string }).name)));
@@ -475,7 +482,7 @@ class Direct {
     const inner = (): Env => new Map([...env, [i, from]]);
     const push = head[head.length - 1], open = out[out.length - 1];
     const was = this.lists.get(list.n), root = new Map([[list.body.root, true]]);
-    if (push?.k === 'vPush' && open?.k === 'let' && open.init.k === 'vNewList' && open.name === push.list) {
+    if (!right && push?.k === 'vPush' && open?.k === 'let' && open.init.k === 'vNewList' && open.name === push.list) {
       const p = { scope: list.body, from: new Map<string, Source>() }, into = outer !== null && 'from' in outer ? outer.from : this.used, used = new Map(into);
       this.el = p;
       try {
@@ -501,7 +508,9 @@ class Direct {
     this.el = w;
     try {
       const body = this.under(root, new Map(), () => this.body(head, inner()));
-      out.push({ k: 'let', name: i, ty: 'idx', init: lo }, { k: 'while', c: bin('lt', v(i), hi), body: [...body, { k: 'set', name: i, e: bin('add', v(i), call('stride', { k: 'int', v: list.n })) }] });
+      const stride = call('stride', { k: 'int', v: list.n });
+      if (right) out.push({ k: 'let', name: i, ty: 'idx', init: hi }, { k: 'while', c: bin('gt', v(i), lo), body: [{ k: 'set', name: i, e: bin('sub', v(i), stride) }, ...body] });
+      else out.push({ k: 'let', name: i, ty: 'idx', init: lo }, { k: 'while', c: bin('lt', v(i), hi), body: [...body, { k: 'set', name: i, e: bin('add', v(i), stride) }] });
     } finally { this.el = null; }
   }
   /** The arm's plan over the parameters. */

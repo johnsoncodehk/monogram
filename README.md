@@ -245,8 +245,17 @@ Rust a character the lexer does not know stopped the program ([docs/TARGETS.md](
 **Nesting limit and stack:** every target rejects input nested deeper than 145 levels
 (`unexpected nesting: deeper than 145 levels`, the same verdict and position in TS, Go and Rust)
 instead of overflowing the native stack. A Rust parser needs 2 MB of stack in an optimised build
-and about 8 MB in a debug build (a Linux main thread's usual size; give a spawned thread
-`stack_size(8 << 20)`) for input near the limit ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
+and up to 8 MB in a debug build for input near the limit. A test of `cargo test` has 2 MB, so there a deeply
+nested text can still abort the process. Put the parser in a package of its own and let Cargo optimise that
+package in debug builds too; the parser is also faster then. It compiles more slowly (the typed TypeScript parser in 57 seconds and not in 13), but only when the parser
+itself has changed, not your own code:
+
+```toml
+[profile.dev.package.my-parser]   # the name of the parser's package
+opt-level = 1
+```
+
+More on this, and what to do when the parser is a file of your own package: [docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens).
 
 The CST holds every token, punctuation and keywords included, which is what highlighting and
 lossless source reconstruction need. Per-target API, error mechanisms and the builder-reuse
@@ -364,7 +373,7 @@ of 3 or more cloud machines.
   good side; cut to 24 lengths, it was on the bad side at 17 of them. So do not expect the low figures of this column from another file.
   With kept buffers the effect is gone.
 - The typed AST covers each of the four TypeScript files whole, every node equal to the TypeScript compiler's. On the compiler's own
-  conformance tests it covers 99.9% of the text, TypeScript and TSX; `namespace A.B {}` is not covered yet ([what is missing](docs/SHAPE.md#classes)).
+  conformance tests it covers all TSX files and all but a few rare forms of TypeScript ([what is missing](docs/SHAPE.md#classes)).
 - Instructions, which do not depend on the machine, with kept buffers: for the CST monogram executes 16% fewer than oxc on
   `checker.ts` and fewer on all ten counted TypeScript inputs (2% to 32%). For the typed AST 13%, 12% and 11% fewer
   on `checker.ts`, `parser.ts` and `typescript.ts`, and 6% more on `gen-textmate.ts`. With new buffers the counts cannot
@@ -376,7 +385,7 @@ of 3 or more cloud machines.
   In instructions, with kept buffers, the CST executes 1% fewer than oxc and the typed AST 16% more.
 - **Dense element code is where monogram is behind.** `jsx-corpus.tsx` is the JSX conformance code of the TypeScript compiler that both parsers accept, so
   it has far more elements than a usual file. The typed AST takes 9% to 23% longer than oxc there, except with new buffers, where the size of the
-  file decides (the point above); it is read without two statements that hold `namespace A.B {}`, by both parsers. In instructions, with kept buffers:
+  file decides (the point above); both parsers read it without two statements that hold `namespace A.B {}`, which had no typed AST when this was measured and have one now. In instructions, with kept buffers:
   36% more than oxc for the typed AST, 14% more for the CST. TypeScript code without elements (`gen-textmate.ts` read as
   TSX) costs the TSX parser about 3% more instructions than the TypeScript parser.
 - Every pull request that touches the parser is measured against its merge base on every

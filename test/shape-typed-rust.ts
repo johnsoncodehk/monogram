@@ -320,7 +320,9 @@ fn main() {
     const armRows = ['({ readonly a: 1 });', '({ in a() {} });', '({ export: [], static: 1, get: 2 });', '({ a: 1, b() {}, get c() { return 1; }, [d]: 2, ...e, f });',
       'for (let i = 0, j = 1; i < 2; i++, j--) {}', 'for (;;) x;', 'for (const a of b) c;', 'for (var a in b, c) d;', 'if (a, b) c; else d;', 'const a = 1, { b, ...c } = d;',
       'class A<T> extends B<T> implements C { readonly a = 1; static b() {} constructor(private x?: D) { super(); } }', 'export abstract class B {}', 'enum E { A, B = 1 }',
-      'import a, { b as c } from "d";', 'export { a as b };', 'function f<T>(this: A, a?: B, ...c: D[]): a is B {}', 'try { a; } catch { b; } finally { c; }', 'return a, b;'];
+      'import a, { b as c } from "d";', 'export { a as b };', 'function f<T>(this: A, a?: B, ...c: D[]): a is B {}', 'try { a; } catch { b; } finally { c; }', 'return a, b;',
+      // (from the last name to the first; without parentheses the type arguments are `new`'s only where a line ends after them, which no shape sees)
+      'namespace A.B.C { x; namespace D.E {} }', 'module A.B { x; y; }', 'module A {}', 'class A extends new C<T>(1, b) {}', 'class A extends new C(1) {}', 'class A extends new C<T> {}'];
     check('tsc-rows', tscSyn, [...escRows, ...armRows], true);
     // The TypeScript target's shape build carries the same fact (target-ts.ts escScan): its parse()
     // on the same rows.

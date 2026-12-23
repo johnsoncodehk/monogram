@@ -133,7 +133,9 @@ const built = (depth: number): number => { let n = 0; TSX.m.observeBuilt(() => {
 if (built(12) - built(8) !== built(8) - built(4)) problems.push(`elements nested in attributes 4, 8 and 12 deep build ${built(4)}, ${built(8)} and ${built(12)} nodes: a level more must cost the same each time`);
 
 const words = new Map<string, Map<string, string>>();
-for (const src of GENERIC) TS.rust.push({ file: `${src} as .ts`, where: src, src, want: (tscOracle(src, 'a.ts') as { tree: NTree }).tree });
+// (what a class extends, and a dotted namespace, alone: no file of the corpus holds the first)
+const ALONE = ['class A extends new C<T>(1, b) {}', 'class A extends new C<T, U>()<V> {}', 'x = class extends new C<T>(class extends new D<U>() {}) {};', 'namespace A.B.C { let x; }', 'declare module A.B { }'];
+for (const src of [...GENERIC, ...ALONE]) TS.rust.push({ file: `${src} as .ts`, where: src, src, want: (tscOracle(src, 'a.ts') as { tree: NTree }).tree });
 // (names the grammar takes and tsc's parser rejects: the TypeScript target's tree)
 for (const src of ['x = <a.b-c/>;', 'x = <a.b-c.d-e-f g-h:i-j="k"/>;', 'x = <this.b-c d></this.b-c>;']) TSX.rust.push({ file: `${src} as .tsx`, where: src, src, want: nestValue(TSX.m.parse(src), KEYS) as NTree });
 for (const { name, shape, rust } of [TS, TSX]) {
