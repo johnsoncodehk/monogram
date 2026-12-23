@@ -244,11 +244,11 @@ register moves at the lexer loop's merges, not element work.
   escape is the error only where nothing got past it, and `parse` does not keep how far it got.
 - **An incremental `Doc`** exists for any text: a text
   that does not lex, at creation as after an edit, gives a Doc with no tree and no tokens whose
-  lexer error is its accessor's value (offset and message, the values `tokenize` reports), and
-  its next edit relexes the whole text. In a grammar without regular expression literals (a `/` that the
-  parser has to tell apart) a text that an edit leaves unable to lex costs less: the document keeps the tokens and the tree of
-  the last text that did lex, without giving them out, and the next edit starts from those; its alignment (`oldN`, `prefix`,
-  `suffix`) then counts against that text. A text the parser refuses has no tree either; ask `parse` for that error.
+  lexer error is its accessor's value (offset and message, the values `tokenize` reports). While an edited text lexes and does
+  not parse, the document keeps the tree of the last text that did parse, without giving it out, and the next edit starts from it. In a
+  grammar without regular expression literals it does so also while the text does not lex, with the tokens of the last text that did; the
+  alignment of the edit after it (`oldN`, `prefix`, `suffix`) then counts against that text. With them, the edit after a text that does
+  not lex relexes the whole text. A text the parser refuses has no tree either; ask `parse` for that error.
   (TypeScript's `validate: true`, the self-check the tests use, runs out of stack on a chain of 100,000 links.)
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);

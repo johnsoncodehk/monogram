@@ -2342,56 +2342,63 @@ func binDem_${r.name}(tgt bool, op uint16) uint8 { if tgt && (${F.dem.map((l) =>
 var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 }
 
-// A Doc that keeps its tokens and tree while its text does not lex (relex-family.ts relexHolds): what the last text that did
+// A Doc that keeps its tokens while its text does not lex (relex-family.ts relexHolds): what the last text that did
 // and this one differ in, and the call's edits, as one edit of that one.
 const GO_HOLD = `	todo := edits
-	if d.lexErr != nil {
+	if d.stuck {
 		oldText = d.base
 		next, a, b, till := joinEdits(d.base, append([]Edit{{Start: d.at, End: d.to, Text: d.text[d.at : d.to+len(d.text)-len(d.base)]}}, edits...), 0)
 		todo = []Edit{{Start: a, End: b, Text: next[a:till]}}
 	}
 `;
 const goHoldFields = `
-	// while the text does not lex: the last text that did (toks, tk and root are its), whose range [at, to) the text replaces by another
-	base string
+	// stuck: the text does not lex; toks and tk are the last text's that did (base), whose range [at, to) it replaces
+	stuck  bool
+	base   string
 	at, to int`;
-// The relex of an edit (both Docs). A lexer error in the relex is the text's own (the relexed
-// stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream, after
-// `clear` empties what the Doc keeps of its tree.
+// The relex of an edit and the parse of its text (both Docs). A lexer error in the relex is the text's own (the relexed
+// stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream. A grammar with slash forms parses the
+// tokens before the error, as Parse does: the forms that parse demands may give the text another lexing.
 // A malformed edit panics (checkEdits) before the Doc changes; the relex then changes the two lists in
 // place and gives the alignment (alignOk: with validation on, that it is the computed one).
-// reparse (a Doc of a grammar with slash forms): the text whose relex fails is parsed on the tokens before the
-// error, as Parse does (its root returned; d.lexErr the lex's error in the forms it demanded); its lists stay
-// empty and its row table holds none (the next edit relexes it all).
-const goEditBody = (relexCall: string, clear: string, treeEq: boolean, takes: boolean, holds: boolean, reparse: string | null = null) => `${holds ? GO_HOLD : ''}\ttext, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
-${holds ? '\tif lerr != nil { d.base, d.at, d.to, text = text, prefix, suffix, applyEdits(d.text, edits) } else { d.base = "" }' : '\tif lerr != nil { text = applyEdits(oldText, edits) }'}
-\td.text = text
-\td.lexErr = nil
-\tif lerr != nil {
-\t\td.lexErr = lexError(d.text, lerr)
-${holds ? `\t\td.toks, d.tk, d.look = toks, tk, look
-\t\t// (an edit of the call was made before the one it stopped in: the tree is not that text's)
-\t\tif relexed > 0 { d.root = -1 }` : `${clear}
-\t\td.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}`}
-${reparse ?? ''}\t\ta := &Align{OldN: oldN}
-\t\tif d.validate { t := true; a.StreamEq = &t${treeEq ? `; ${reparse === null ? 'a.TreeEq = &t' : 'q := p.checkTreeEq(d.text, d.root); a.TreeEq = &q'}` : ''} }
-\t\td.align = a
-\t\treturn ${reparse === null ? '-1' : 'd.root'}
-\t}
-\td.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
-\tnewN := len(d.toks)`;
+// sites: the Doc has a row table (d.st; false: a Doc whose every parse is afresh).
+const reparseGo = (ir: ParserIR, sites: boolean): string => `toks []Tok${sites ? ', prefix, suffix int' : ''}${ir.slash ? ', bad bool, lerr *lexErr' : ''}`;
+const reparseCall = (ir: ParserIR, sites: boolean, toks: string, prefix: string, suffix: string, bad: string, lerr: string): string =>
+  `d.reparse(${toks}${sites ? `, ${prefix}, ${suffix}` : ''}${ir.slash ? `, ${bad}, ${lerr}` : ''})`;
+const goEditBody = (ir: ParserIR, shared: SharedAlgorithms, sites: boolean, cst: boolean): string => {
+  const takes = shared.relexTakes(ir), holds = shared.relexHolds(ir), slash = ir.slash !== undefined;
+  const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate' });
+  const drop = `d.root = -1${sites ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}`;
+  return `${holds ? GO_HOLD : ''}	text, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
+	if lerr != nil { ${holds ? 'd.stuck, d.base, d.at, d.to, text = true, text, prefix, suffix, applyEdits(d.text, edits)' : 'text = applyEdits(oldText, edits)'} }${holds ? ' else if d.stuck { d.stuck, d.base = false, "" }' : ''}
+	d.text = text
+	if lerr != nil {
+		d.lexErr = lexError(text, lerr)
+${holds ? `		d.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
+		// (stopped after an edit: what the table's text shares is unknown)
+		if relexed > 0 { ${drop} }` : `		d.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
+		${drop}`}
+		d.live = false
+${slash ? `		_, stopped, whole${slResGo(ir)} := scanMetaToks(text)
+		${reparseCall(ir, sites, 'stopped', '0', '0', 'true', 'whole')}
+` : ''}		a := &Align{OldN: oldN}
+		if d.validate { t := true; a.StreamEq = &t${cst ? `; q := ${slash ? 'd.e.checkTreeEq(text, d.Root())' : 'true'}; a.TreeEq = &q` : ''} }
+		d.align = a
+		return d.Root()
+	}
+	d.lexErr = nil
+	d.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
+	newN := len(tk)
+${sites ? `	d.st.p = min(d.st.p, prefix)
+	d.st.s = min(d.st.s, suffix, d.st.n-d.st.p, newN-d.st.p)
+	reused, liveOk := ${reparseCall(ir, sites, 'tk', 'd.st.p', 'd.st.s', 'false', 'nil')}` : `	reused, liveOk := ${reparseCall(ir, sites, 'tk', '0', '0', 'false', 'nil')}`}`;
+};
 
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
   const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
-  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: shared.relexHolds(ir) ? 'todo' : 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir), shared.relexHolds(ir),
-    ir.slash ? `\t\t_, ptk, whole${slResGo(ir)} := scanMetaToks(d.text)   // (the error of the whole text: a limit may stop it before the edit's step stopped)
-\t\tp.lxBad, p.lxK = true, whole${SITES ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}
-\t\td.root = p.parse(d.text, ptk)
-\t\tif p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) } else { d.lexErr = nil }
-` : null);
-  const parseFresh = `\td.root = p.parse(d.text, d.tk)${ir.slash ? '\n\tif p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }' : ''}`;
+  const editBody = goEditBody(ir, shared, SITES, true);
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
   // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
   // against what the tree holds of it NOW (one walk counts both): the node list against the live
@@ -2529,7 +2536,8 @@ type siteTab struct {
 	ivBuf [512]int32
 	rGa, rSufTok, rSd, rSb int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
-	rPrefix, rSuf, rTd, rBd int${REC_ROWS_GO ? `
+	rPrefix, rSuf, rTd, rBd int${FLAT_SITES ? '\n\trSd, rSb int // the new text\'s token count and length' : ''}
+	rEnd bool // an unlisted run was moved (siteHold)${REC_ROWS_GO ? `
 	// (a recovery build: a total document's recovering parse records and adopts too) rcv: its recovering parse
 	// runs; obRec: the table read is a recovered tree's; rb: the re-binds open (no recording form is called under one)
 	rcv, obRec bool
@@ -2552,14 +2560,15 @@ ${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int3
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
-// n, ln: the token count and text length the table's rows after its edit are relative to.
-type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
+// n, ln: the token count and text length the table's rows after its edit are relative to (its text's).
+// p, s: how many tokens that text shares with the document's lists at the start and at the end.
+type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln, p, s int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
 // Before a document's parse: it records a table, and adopts from the document's (old) for the edit
 // given by the tokens kept before it, the first new token after it and its deltas.
 func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta, newN, newLen int) {
-	t.rec = true
+	t.rec, t.rEnd = true, false
 	t.ob, t.oh = nil, nil
-	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '' : `
+	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '\n\tt.rSd, t.rSb = newN, newLen' : `
 	if t.iv == nil { t.iv = t.ivBuf[:0] }
 	t.rSufTok, t.rSd, t.rSb, t.iv = 1<<30, newN, newLen, t.iv[:0]
 	if t.ob != nil {
@@ -2581,7 +2590,8 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		// (th cut to the rows: siteSeek searches len(oh) rows)
 		reused = ${FLAT_SITES ? 't.ra' : 't.siteReused(t.tn)'}
 		st.freeTb, st.freeTh = st.tb, st.th
-		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true${FLAT_SITES ? '' : '\n\t\tst.n, st.ln = t.rSd, t.rSb'}${ir.slash ? `
+		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true
+		st.n, st.ln, st.p, st.s = t.rSd, t.rSb, t.rSd, t.rSd${ir.slash ? `
 		if t.dem { st.freeTb, st.freeTh = t.tb, t.th; st.tb, st.th, st.ok = nil, nil, false }` : ''}
 	} else {
 		st.freeTb, st.freeTh = t.tb, t.th
@@ -2591,6 +2601,14 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 	st.rec = false // (the caller marks a recovered tree's table)` : ''}
 	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ir.slash ? '; t.dem = false' : ''}
 	return reused
+}
+// After a strict document's rejected parse: the document keeps its table (the nodes moved, iv, are moved back before); false: it cannot.
+func (t *siteTab) siteHold(st *siteDoc) bool {
+	if !st.ok || t.rEnd { t.siteEnd(st, false); return false }
+	st.freeTb, st.freeTh = t.tb, t.th
+	t.rec = false
+	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ir.slash ? '; t.dem = false' : ''}
+	return true
 }
 ${FLAT_SITES ? `// One iteration of the entry repetition (F) from the position, in a document's parse: the old row
 // that starts here adopted with the run of rows after it, or the iteration parsed and its row made
@@ -2647,6 +2665,7 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	count := p.siteRun(len(p.oh), r, p.pos, rid, p.rPrefix)
 	tn, td, bd := p.tn, 0, 0
 	if p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
+	if td != 0 || bd != 0 { p.rEnd = true }
 	p.siteTakeRun(r, tn, count, td, bd)
 	hs := p.th[tn : tn+count]
 	copy(hs, p.oh[r:r+count])${ENTRY_MULTI ? `
@@ -2672,7 +2691,7 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	p.pos = int(p.tb[(tn+count)*${W}-${W - 1}])
 }
 // validate: the entry group's rows against the old tree: one row per root child, in order, the
-// rows partitioning the tokens, each row's node and span its child's (over the tokens before the edit, vtk).
+// rows partitioning the tokens, each row's node and span its child's (over its text's tokens, vtk).
 func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 	old := &p.nodes[oldRoot]
 	rows := len(st.th)${ENTRY_MULTI ? `
@@ -2808,6 +2827,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		}
 	} else if rest {
 		// (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
+		if moved { p.rEnd = true }
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
 			if row[2] > ext { ext = row[2] }
@@ -2922,18 +2942,32 @@ func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
 	_ = kid`}
 }
 `}` : '';
-  const editParse = SITES
-    // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
-    // adopted from a document without a tree.
-    // An arena due for a reclaim is compacted first (arCompact: the tree and the table kept); the table is checked after.
-    ? `\tp.siteBegin(&d.st, d.root >= 0, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText), newN, len(d.text))
-\tif d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
-${ENTRY_SITES || !FLAT_SITES ? `\tif d.validate && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}\toldRoot, nb := d.root, len(p.nodes)
-${parseFresh}
-\tliveOk := p.liveAfter(oldRoot, d.root, nb, d.validate)
-\treused := p.siteEnd(&d.st, d.root >= 0)`
-    : `\treused := 0
-${parseFresh}`;
+  // The Doc's parse. The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
+  // adopted from a document without a tree.
+  // An arena due for a reclaim is compacted first (arCompact: the tree and the table kept); the table is checked after.
+  // A rejected parse leaves the tree and the table of the last text that was accepted as they were: the nodes it moved are moved
+  // back, the ones it made cut off.
+  const reparseFn = `// reparse: the parse of the text over toks, whose first prefix and last suffix tokens the table's text has too${ir.slash ? ' (bad: they end at the lexer error lerr)' : ''};
+// the nodes reused, and (validation) whether the kept counts hold.
+func (d *Doc) reparse(${reparseGo(ir, SITES)}) (reused int, liveOk bool) {
+	p := &d.e
+${SITES ? `	p.siteBegin(&d.st, d.root >= 0, prefix, len(toks)-suffix, len(toks)-d.st.n, len(d.text)-d.st.ln, len(toks), len(d.text))
+	if d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
+${ENTRY_SITES || !FLAT_SITES ? `	if p.vtk != nil && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}	nb, kb := len(p.nodes), len(p.kids)
+` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n' : ''}	root := p.parse(d.text, toks)
+${ir.slash ? '	d.lexErr = nil\n	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : ''}	d.live = root >= 0
+${SITES ? `	if !d.live {
+${FLAT_SITES ? '' : `		if d.st.ok && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
+`}		if p.siteHold(&d.st) { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] } else { d.root = -1 }
+		return 0, true
+	}
+	liveOk = p.liveAfter(d.root, root, nb, d.validate)
+	d.root, p.vtk = root, nil
+	if d.validate { p.vtk = append([]Tok{}, p.toks...) }
+	return p.siteEnd(&d.st, true), liveOk` : `	d.root = root
+	return 0, true`}
+}
+`;
   const treeEqFn = `
 // checkTreeEq compares p's tree for text with a fresh parse on a separate engine.
 func (p *engine) checkTreeEq(text string, root int32) bool {
@@ -3013,7 +3047,9 @@ ${treeEqFn}${siteFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
-type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}${shared.relexHolds(ir) ? `${goHoldFields}\n` : ' '}}
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}
+	live bool // root is the text's tree (else the table's, kept: siteHold)${shared.relexHolds(ir) ? goHoldFields : ''}
+}
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }${G(`
 // NewDocGoal is NewDoc whose every parse, edits included, begins in goal g.
@@ -3027,13 +3063,13 @@ func newDocCst(src string, b *CstBuilder${G(', g Goal')}) *Doc {
 	toks := d.tk
 	// A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
 	// relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
-${ir.slash ? '' : `\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err);${shared.relexHolds(ir) ? ' d.base = src;' : ''} return d }\n`}	// The arena grows as the parse fills it, as in ParseWith and in every edit: a reservation before
+${shared.relexHolds(ir) ? '\tif err != nil { d.stuck, d.base = true, src }\n' : ''}	d.root = -1
+${ir.slash ? '' : `\tif err != nil { d.toks, d.tk = nil, nil; d.lexErr = lexError(src, err); return d }\n`}	// The arena grows as the parse fills it, as in ParseWith and in every edit: a reservation before
 	// the parse, from the token count alone, is neither a fit nor a bound (6183a29, PR #126); the
 	// growth measures how many nodes a token of this text makes (grown).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
-${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(src))\n' : ''}${ir.slash ? `	d.e.lxBad, d.e.lxK${hasSlashSkips(ir) ? ', d.e.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', true // (the opening lex records its slash tokens; an edit keeps no list: slLen makes one where asked)' : ''}
-` : ''}	d.root = d.e.parse(src, toks)
-${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0)\n' : ''}${ir.slash ? '\tif d.e.lxE != nil { d.lexErr = lexError(src, d.e.lxE) }\n\tif err != nil { d.toks, d.tk = nil, nil }\n' : ''}\treturn d
+${hasSlashSkips(ir) ? '\td.e.slOk = true // (the opening lex records its slash tokens; an edit keeps no list: slLen makes one where asked)\n' : ''}	${reparseCall(ir, SITES, 'toks', '0', '0', 'err != nil', 'err')}
+${ir.slash ? '\tif err != nil { d.toks, d.tk = nil, nil }\n' : ''}\treturn d
 }
 // CstJSON renders the Doc's current tree ("" when its text does not parse).
 func (d *Doc) CstJSON() string {
@@ -3042,28 +3078,25 @@ func (d *Doc) CstJSON() string {
 	writeJSONWith(d.e.nodes, d.e.kids, d.e.toks, d.root, &buf)
 	return buf.String()
 }
-func (d *Doc) SetValidate(v bool) { d.validate = v }
+func (d *Doc) SetValidate(v bool) { d.validate = v${SITES ? '; d.e.vtk = nil; if v && d.live { d.e.vtk = append([]Tok{}, d.e.toks...) }' : ''} }
 func (d *Doc) Text() string { return d.text }
-func (d *Doc) Root() int32 { ${shared.relexHolds(ir) ? 'if d.lexErr != nil { return -1 }; ' : ''}return d.root }
+func (d *Doc) Root() int32 { if !d.live { return -1 }; return d.root }
 func (d *Doc) Align() *Align { return d.align }
 // LexError is the lexer error of the current text (nil when it lexes): the Doc then has no tree.
 func (d *Doc) LexError() *SyntaxError { return d.lexErr }
-func (d *Doc) Edit(edits []Edit) (ret int32) {
-	p := &d.e
+${reparseFn}func (d *Doc) Edit(edits []Edit) (ret int32) {
 	defer d.publish()
 	oldText, oldN := d.text, len(d.toks)
-${SITES ? '\t// (validate: the rows are checked over the tokens before the edit)\n\tif d.validate { p.vtk = append(p.vtk[:0], p.toks...) }\n' : ''}${editBody}
-${editParse}
+${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
 		// (StreamEq also holds the alignment's check: the relex's own against the computed one)
 		v := alignOk && checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
 		// (TreeEq also holds the check of the reclaim rule's kept counts against the walk's)
-		t := ${SITES ? 'liveOk && ' : ''}p.checkTreeEq(d.text, d.root); a.TreeEq = &t
+		t := liveOk && d.e.checkTreeEq(d.text, d.Root()); a.TreeEq = &t
 	}
 	d.align = a
-	ret = d.root
-	return
+	return d.Root()
 }`;
 }
 
@@ -3301,7 +3334,7 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter
-\tif td != 0 || bd != 0 { sh = p.b.(Shifter) }
+\tif td != 0 || bd != 0 { sh = p.b.(Shifter); p.rEnd = true }
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
 \t\tif e := int(p.tb[q+2])${FLAT_SITES ? '' : ' + sd'}; e > look { look = e }${ENTRY_MULTI ? `
@@ -3411,29 +3444,43 @@ function emitDocWithGo(
   const entriesFields = ENTRY_SITES ? '\n\tst       siteDoc // the entry group\'s rows of the tree (recorded over a Builder that shifts)' : '';
   // An entry group: the document's parse (parseW) records and adopts over a Builder that shifts.
   const parseDocW = ENTRY_SITES ? `
-// parseW: the document's parse over its builder. Over a Builder that shifts it records the entry
-// group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
-// the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.${ir.slash ? `
-// bad: the tokens are those before a lex error. d.lexErr is the lex's error in the forms the parse demanded.` : ''}
-func (d *DocWith) parseW(${ir.slash ? 'bad, ' : ''}old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${hasFailMemo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? `; p.lgOpen(d.text)${ENTRY_SITES ? '; p.st = &p.siteTab' : ''}; p.lxBad = bad` : ''}
+// reparse: Doc's, over the document's builder. Over a Builder that shifts it records the entry
+// group's table and adopts from the document's.
+func (d *DocWith) reparse(${reparseGo(ir, true)}) (reused int, liveOk bool) {
+\tp := &parserW{cursor: cursor{toks: toks, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${hasFailMemo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.st = &p.siteTab; p.lxBad, p.lxK = bad, lerr' : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
 \tif rec {
-\t\tp.siteBegin(&d.st, old, prefix, sufStart, tokDelta, byteDelta, len(p.toks), len(p.src))
+\t\tp.siteBegin(&d.st, d.root >= 0, prefix, len(toks)-suffix, len(toks)-d.st.n, len(d.text)-d.st.ln, len(toks), len(d.text))
 \t\tfr, pok = p.sparse${entry}W()
 \t} else {
 \t\tfr, pok = p.parse${entry}W()
 \t}
 \trecordToks(d.b, p.toks)${hasFailMemo(ir) ? '\n\td.cfm = p.cfmStore' : ''}
-${ir.slash ? '\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\tok := pok && p.pos == len(p.toks) && p.deepAt < 0
-\treused := 0
-\tif rec { reused = p.siteEnd(&d.st, ok) }
-\tif ok && !fr.present { panic(errNoRoot) }
-\treturn fr.h, ok, reused
+${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
+\tif !d.live {
+\t\tif !rec || !p.siteHold(&d.st) { d.root = -1 }
+\t\treturn 0, true
+\t}
+\tif !fr.present { panic(errNoRoot) }
+\td.root = fr.h
+\tif rec { reused = p.siteEnd(&d.st, true) }
+\treturn reused, true
 }
-` : '';
+` : `
+// reparse: Doc's, over the document's builder; every parse is afresh.
+func (d *DocWith) reparse(${reparseGo(ir, false)}) (reused int, liveOk bool) {
+\tp := &parserW{cursor: cursor{toks: toks, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.lxBad, p.lxK = bad, lerr' : ''}
+\tfr, pok := p.parse${entry}W()
+\trecordToks(d.b, p.toks)
+${ir.slash ? '\td.lexErr = nil\n\tif !p.lexEnd() { pok = false; d.lexErr = lexError(d.text, p.lxE) }\n' : ''}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
+\tif !d.live { d.root = -1; return 0, true }
+\tif !fr.present { panic(errNoRoot) }
+\td.root = fr.h
+\treturn 0, true
+}
+`;
 
   const shiftHandleFn = `
 func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
@@ -3442,49 +3489,9 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 }
 `;
 
-  const parseWithToksW = `
-func parseWithToksW(text string, tk []Tok, ${ir.slash ? 'bad bool, ' : ''}b Builder${G(', g Goal')}) (h int32, ok bool${ir.slash ? ', lx *lexErr' : ''}) {
-	p := &parserW{cursor: cursor{toks: tk, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? `; p.lgOpen(text)${ENTRY_SITES ? '; p.st = &p.siteTab' : ''}; p.lxBad = bad` : ''}
-	fr, pok := p.parse${entry}W()
-	recordToks(b, p.toks)
-${ir.slash ? '	if !p.lexEnd() { return 0, false, p.lxE }\n' : ''}	if !pok || p.pos != len(p.toks) || p.deepAt >= 0 {
-		return 0, false${ir.slash ? ', nil' : ''}
-	}
-	if !fr.present { panic(errNoRoot) }
-	return fr.h, true${ir.slash ? ', nil' : ''}
-}
-`;
+  const editBody = goEditBody(ir, goTarget.shared, ENTRY_SITES, false);
 
-  const editReuse = ENTRY_SITES
-    ? `\t_, hasShift := d.b.(Shifter)
-\th, ok, reused := d.parseW(${ir.slash ? 'false, ' : ''}hasShift && d.root >= 0, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
-\tif ok {
-\t\td.root = h
-\t} else {
-\t\td.root = -1
-\t}`
-    : `\treused := 0
-\th, ok${ir.slash ? ', lx' : ''} := parseWithToksW(d.text, d.tk, ${ir.slash ? 'false, ' : ''}d.b${G(', d.goal')})${ir.slash ? '\n\tif lx != nil { d.lexErr = lexError(d.text, lx) }' : ''}
-\tif ok {
-\t\td.root = h
-\t} else {
-\t\td.root = -1
-\t}`;
-
-  // The parse of all of d.tk (bad: the tokens before a lex error).
-  const parseAll = (bad: string): string => (ENTRY_SITES ? `h, ok, _ := d.parseW(${ir.slash ? `${bad}, ` : ''}false, 0, 0, 0, 0)`
-    : ir.slash ? `h, ok, lx := parseWithToksW(d.text, d.tk, ${bad}, d.b${G(', d.goal')}); if lx != nil { d.lexErr = lexError(d.text, lx) }` : `h, ok := parseWithToksW(d.text, d.tk, d.b${G(', d.goal')})`);
-  // A text that does not lex: no tree, no entries (the next edit parses afresh); with slash forms, Doc's answer: the tokens before the error parsed.
-  const lexClear = '\t\td.root = -1';
-  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: goTarget.shared.relexHolds(ir) ? 'todo' : 'edits', check: 'd.validate' }), lexClear, false, goTarget.shared.relexTakes(ir), goTarget.shared.relexHolds(ir), ir.slash ? `\t\td.lexErr = nil${ENTRY_SITES ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}
-\t\t_, ptk, _${slResGo(ir)} := scanMetaToks(d.text)
-\t\td.tk = ptk
-\t\t${parseAll('true')}
-\t\td.tk = nil
-\t\tif ok { d.root = h }
-` : null);
-
-  return `${shiftHandleFn}${ENTRY_SITES ? '' : parseWithToksW}${parseDocW}
+  return `${shiftHandleFn}${parseDocW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
 type Document interface {
 	SetValidate(v bool)
@@ -3506,7 +3513,8 @@ type DocWith struct {${hasFailMemo(ir) ? '\n\tcfm      cfmStore // the failure m
 	lexErr   *SyntaxError
 	align    *Align
 	validate bool
-	b        Builder${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${entriesFields}${G('\n\tgoal     Goal')}
+	b        Builder
+	live     bool // whether root is the text's tree (as Doc's)${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${entriesFields}${G('\n\tgoal     Goal')}
 }
 
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
@@ -3531,34 +3539,28 @@ func newDocWithIn(src string, b Builder, g Goal) *DocWith {`)}
 	var err *lexErr
 	d.toks, d.tk, err${slResGo(ir)} = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
-${ir.slash ? '' : `	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err);${goTarget.shared.relexHolds(ir) ? ' d.base = src;' : ''} return d }\n`}	${parseAll('err != nil')}
-	if ok {
-		d.root = h
-	} else {
-		d.root = -1
-	}
+${goTarget.shared.relexHolds(ir) ? '\tif err != nil { d.stuck, d.base = true, src }\n' : ''}	d.root = -1
+${ir.slash ? '' : `	if err != nil { d.toks, d.tk = nil, nil; d.lexErr = lexError(src, err); return d }\n`}	${reparseCall(ir, ENTRY_SITES, 'd.tk', '0', '0', 'err != nil', 'err')}
 ${ir.slash ? '	if err != nil { d.toks, d.tk = nil, nil }\n' : ''}	return d
 }
 
 func (d *DocWith) SetValidate(v bool) { d.validate = v }
 func (d *DocWith) Text() string       { return d.text }
-func (d *DocWith) Root() int32        { ${goTarget.shared.relexHolds(ir) ? 'if d.lexErr != nil { return -1 }; ' : ''}return d.root }
+func (d *DocWith) Root() int32        { if !d.live { return -1 }; return d.root }
 func (d *DocWith) Align() *Align      { return d.align }
 func (d *DocWith) LexError() *SyntaxError { return d.lexErr }
 
 func (d *DocWith) Edit(edits []Edit) (ret int32) {
 	oldText, oldN := d.text, len(d.toks)
 ${editBody}
-${editReuse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := alignOk && checkStreamEq(d.text, d.toks, d.tk)
+		v := alignOk && liveOk && checkStreamEq(d.text, d.toks, d.tk)
 		a.StreamEq = &v
 		// Non-CST builders: treeEq reports nil (rust SUPPORTS_TREE_EQ=false).
 	}
 	d.align = a
-	ret = d.root
-	return
+	return d.Root()
 }
 `;
 }
@@ -5290,7 +5292,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \teditK int
 \tliveFor int32
 \tliveMark []uint64
-\tvtk []Tok // validate: the tokens before the edit
+\tvtk []Tok // validate: the tokens of the text the table is of
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
 ` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4

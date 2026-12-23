@@ -716,8 +716,17 @@ The text between two edits of a call is no text of the document, and need not le
 edits). Where the lexer stops in one, that edit and the rest of the call are made again as ONE edit of the text before
 it (`joinEdits`), from the same lists: a step that returns an error has not changed them.
 A strict document of a grammar without slash forms does the same from call to call (`relexHolds`): while its text does not lex
-it keeps the lists, the tree and the row table of the last text that did, and the range in which the two texts differ. The
+it keeps the lists of the last text that did, and the range in which the two texts differ. The
 next call is made on that text, the range and the call's edits as one edit, so every statement above holds between those two texts.
+
+A strict document also keeps its tree and row table while its text is REJECTED: it lexes and does not parse, or (without slash forms) does not lex. The
+table is then of an older text than the lists: `st.p` and `st.s` compose what the two share (the table's text to the lists', the lists' to
+the new text) into a prefix and a suffix the two certainly share. The rejected parse adopts from the table as any other, and a node adopted after
+the edit is moved in place, so it is moved back: nested rows moved are listed (`siteShift`'s blocks), each moved once, and the nodes the
+parse made are cut off the arena. The table is dropped where that list is not complete or the alignment is not known:
+an entry run taken to the end of the text (unlisted; a parse that got there and was still rejected is rare), a call that stopped
+after the first of several edits, and, as for an accepted text, a parse that demanded a slash form and was accepted. With slash forms a text that does not lex drops it too: the document then has no lists.
+
 An indent grammar's lexer (yaml) is not one step per token, so its window is a run of the whole lexer resumed from a kept
 token: a token's metadata says whether the lexer can be restarted after it (`td` 0) and how high the indent stack is
 there (`fd`), both fields idle in that mode and written at the document's first edit, so opening one pays nothing for them, and the stack's columns are read back from the INDENT tokens. Where a restart is
@@ -848,8 +857,7 @@ compaction renumbers the same way.
   entry group's rows (`EntryMeta`: one per entry row, `kid_count` its slots; with nested sites the
   outermost rows, the nested ones checked beside it through `tok_range` / `span_of`) and the tokens
   before the edit.
-- Tree reuse works only between two texts that both parse strictly. An edit that passes through a
-  rejected text (a tag half typed) parses the next accepted text afresh, each time; through
+- A strict document's tree is reused across the rejected texts between two that parse (`siteHold`); through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
   diagnostic. Trigger: a consumer edits through `createTotalDoc` in an editor.
 - The Rust target's edit is counted by the profile job (`land/ci-edit-counts`): its section "Edit

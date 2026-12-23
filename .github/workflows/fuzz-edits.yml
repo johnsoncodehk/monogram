@@ -1,16 +1,16 @@
 name: fuzz edits
 
 # Nightly and on demand: the edit fuzzer (test/fuzz-edits.ts) over the grammars of the edit gates,
-# TypeScript target (on demand also Go / Rust), both generators (raw and valid-keeping), with a seed derived from the date (or
+# TypeScript target (on demand also Go / Rust), all three generators (raw, valid-keeping, and texts broken, edited and repaired), with a seed derived from the date (or
 # the one given). After every edit of every session the incremental and the total document are
 # compared with a fresh parse; a mismatch fails the run, and its shrunk repro (grammar, text, edits,
 # seed) is in the log and the job summary, with the command that replays it. Not a per-push gate:
 # per push, test/check.ts runs only the fuzzer's smoke run (emit-parity/fuzz-edits-smoke).
 #
 # Default bound: 40,000 edits per grammar and generator, and at most 60 s for each of them (23
-# grammars, 2 generators: at most 46 minutes of fuzzing; the log says how many edits each got).
+# grammars, 3 generators: at most 69 minutes of fuzzing; the log says how many edits each got).
 # Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
-# 53 s (vuesfc, raw); so a nightly run is about 20 minutes, a few generators stopped by the bound.
+# 53 s (vuesfc, raw); so a nightly run of those two generators is about 20 minutes, a few stopped by the bound (the third: not measured yet).
 #
 # The Go and Rust targets: the scheduled run also replays sessions through their total and strict
 # documents (--targets=go,rust), on a rotating subset of the grammars, one subset per weekday (UTC), so
@@ -28,7 +28,8 @@ name: fuzz edits
 #   Fri html envspec textdialect-tagstart indententries; xidjs cappedcalc anchortokens minijs emptyentry
 #   Sat vuetpl vuesfc envtpl;                           wholeentry nestedentry prattentry indentframe
 # The days are balanced by measured cost (runs 48921744565 ... 48921763575, 4 cores: from 0.4 min for
-# emptyentry to 16.6 min for textdialect, 231 min a week in all): about 31 to 35 minutes of the job's 60 a day.
+# emptyentry to 16.6 min for textdialect, 231 min a week in all): about 31 to 35 minutes a day with two
+# generators, so about 50 of the job's 90 with the third (estimated).
 # (patterncalc, patterncast, patterndemand, patterndemandeager, startargets declare target contexts: no
 # total document, the strict one only.) On demand the input `native_day` (0 = Sunday ... 6) runs that
 # day's subset the same way.
@@ -51,7 +52,7 @@ on:
         default: ''
       mode:
         type: choice
-        options: [both, raw, valid]
+        options: [both, raw, valid, held]
         default: both
       targets:
         description: 'also replay every session through these targets'' total documents (builds their parsers)'
@@ -68,7 +69,7 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 
@@ -122,7 +123,7 @@ jobs:
   native:
     if: ${{ github.event_name == 'schedule' || inputs.native_day != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 

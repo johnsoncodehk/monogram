@@ -709,12 +709,16 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // Reject-then-edit: batch 1 breaks the doc; batch 2 must not resurrect a partial old
     // tree via reuse (a Go parse wrapper without the full-consumption guard did exactly that).
     { init: 'let a = 1;\nlet b = 2;\nlet c = 3;', batches: [[[19, 20, '']], [[29, 30, '4']]], reused: 0 },
-    // Reject-then-repair: same setup, batch 2 restores validity; must parse fresh (reused:0) ≡ fresh.
-    { init: 'let a = 1;\nlet b = 2;\nlet c = 3;', batches: [[[19, 20, '']], [[19, 19, '2']]], reused: 0 },
+    // Reject-then-repair: same setup, batch 2 restores validity: the statements around it are taken from the last text that parsed
+    // (until 2026-12-23 the rejected text left the document nothing: reused 0). ≡ fresh.
+    { init: 'let a = 1;\nlet b = 2;\nlet c = 3;', batches: [[[19, 20, '']], [[19, 19, '2']]], reused: 2 },
     // Relex across the edit merges tokens (`12`+`34` → `1234`): resync only after the merge.
     { init: '12+34+56', batches: [[[2, 3, '']]] },
   ],
   javascript: [
+    // Calls one after another whose texts do not parse (a bracket left open), then an edit before the open place: the first text that
+    // parses again takes the statements from the last one that did.
+    { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '(']], [[0, 1, 'ff']], [[12, 12, ')']]], reused: 2 },
     // One call of two edits, the text between them does not lex (a template made of a name): the tokens and the statements around it are kept.
     { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '`'], [11, 11, '`']]], maxRelexed: 5, reused: 3 },
     // The document's kept tokens across edits (relex-family.ts: kept, lexed, shifted): an identifier made a
@@ -880,9 +884,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // The same with elements before and after: the text nodes `1` and `a`, the element `<b>` and its text node (the
     // page's first element is not in a repetition: no site).
     { init: '<i>1</i><div><p>a<ul>b</ul></div><b>2</b>', batches: [[[18, 19, 'x'], [24, 25, 'x']]], reused: 5 },
-    // A deleted close tag rejects the page: nothing is reused, and the edit that puts it back parses afresh.
+    // A deleted close tag rejects the page: nothing is reused, and the edit that puts it back takes from the tree before it.
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']]], reused: 0 },
-    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[21, 27, '']], [[21, 21, '</div>']]], reused: 0 },
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[21, 27, '']], [[21, 21, '</div>']]], reused: 5 },
     // An omitted end tag deleted and typed: `<li>` ends at the next `<li>` either way; the elements around are reused.
     { init: '<ul><li>a</li><li>b<i>c</i></li><li>d</li></ul>', batches: [[[9, 14, '']]], reused: 6 },
     // A site's unit is the part of an iteration that reads nothing of the frame around it: the
@@ -906,15 +910,15 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   sfc: [
     { init: sfcLargeInit, batches: [[[sfcLargeEdit, sfcLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
     // A deleted close tag rejects the document (no optional end tags): nothing is reused, and the edit that puts it
-    // back parses afresh.
+    // back takes from the tree before it.
     { init: '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>\n<scr>x</scr>\n', batches: [[[14, 18, '']]], reused: 0 },
-    { init: '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>\n<scr>x</scr>\n', batches: [[[14, 18, '']], [[14, 14, '</b>']]], reused: 0 },
+    { init: '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>\n<scr>x</scr>\n', batches: [[[14, 18, '']], [[14, 14, '</b>']]], reused: 1 },
   ],
   vuetpl: [
     { init: vuetplLargeInit, batches: [[[vuetplLargeEdit, vuetplLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
-    // A deleted close tag rejects the template: nothing is reused, and the edit that puts it back parses afresh.
+    // A deleted close tag rejects the template: nothing is reused, and the edit that puts it back takes from the tree before it.
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']]], reused: 0 },
-    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']], [[9, 9, '</b>']]], reused: 0 },
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']], [[9, 9, '</b>']]], reused: 4 },
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[5, 5, '<script>']], [[5, 13, '']]], reused: 0 },
     // `v-pre` typed and deleted: the element's content changes from Vue's syntax to text and back; no node of it is
     // reused, the element after it is (`<u>`, its node and its interpolation's).

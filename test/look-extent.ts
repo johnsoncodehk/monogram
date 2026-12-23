@@ -373,14 +373,14 @@ const rustProbe = (src: string): string => {
   // (a row after its edit holds its positions relative to the end, the table's n tokens: reuse-family.ts;
   // a flat table, \`fn site_iter(\`, keeps absolute ones and has no n)
   const zn = src.includes('\n    fn site_iter(') ? '0' : 'st.n as i32';
-  return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
+  return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root_handle().is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
     (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| { let id = ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} }).map(|o| { let z = if st.tb[o] < 0 { ${zn} } else { 0 }; format!("{},{},{}", st.tb[o] + z, st.tb[o + 1] + z, st.tb[o + 2] + z) }).collect::<Vec<_>>().join(";")
 }
 fn nested_of(d: &Doc<CstBuilder>) -> String {
     let st = &d.st;
-    if d.root.is_none() || !st.ok { return String::new(); }
+    if d.root_handle().is_none() || !st.ok { return String::new(); }
     (0..st.th.len()).filter(|&r| { let o = r * ${SITE_W}; let id = ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} }).map(|r| {
         let o = r * ${SITE_W};
         let z = if st.tb[o] < 0 { ${zn} } else { 0 };

@@ -1580,6 +1580,7 @@ let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
+let _rEnd = false;   // an unlisted run was moved (siteHold)
 ${FLAT_SITES ? '' : `// The old rows that start before the edit (reuse-family.ts siteZone: rows [0, _rGa), absolute; the rows
 // after it relative to the end), what a row the parse makes from _rSufTok on is relative to (_rSd tokens,
 // _rSb bytes), the blocks of old rows this edit shifted (_sIv, siteShift).
@@ -1619,6 +1620,7 @@ let _ra = 0;
 function _adopt(r: number, rid: number): void {
   const count = siteRun(_oh.length, r, pos, rid, _rPrefix), suf = pos >= _rPrefix, tn = _tn, end = tn + count;
   const moved = suf && (_rTd !== 0 || _rBd !== 0);
+  if (moved) _rEnd = true;
   siteTakeRun(r, tn, count, suf ? _rTd : 0, suf ? _rBd : 0);
   let look = maxLook, n = _n, s = n * _SW${ENTRY_MULTI ? ', ra = _ra' : ''};
   if (s + count * _SW > _sp.length) { const a = new Int32Array(Math.max(s + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
@@ -1699,7 +1701,8 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   siteAdopted(tn, count);
   // (the tables as locals; the handles copied, a slot for each row that is not a sub-row)
   let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
-  const shiftTop = rest && moved;` : ''}
+  const shiftTop = rest && moved;
+  if (shiftTop) _rEnd = true;` : ''}
   if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
   for (let k = 0; k < count; k++) th[tn + k] = oh[r + k];
@@ -1907,7 +1910,8 @@ export const cstBuilder: Builder<Cst> = {
 // lex: relex-family.ts), so the text is rejected. The Doc then keeps the last text that lexed, with its tokens
 // and tree, for the next edit (relexHolds), or with slash forms no token stream (the next edit relexes it all).
 function docRuntime(ir: ParserIR, recovery: boolean): string {
-  const sites = SITES;
+  const sites = SITES, H = tsTarget.shared.relexHolds(ir), takes = tsTarget.shared.relexTakes(ir);
+  const drop = `root = null;${sites ? ' st.tb = null; st.th = [];' : ''}`;
   return `// The one handle slot i holds, when it holds exactly one (a root; a reused top-level entry).
 function _soleOk(i: number): boolean { const k = _sp[i * _SW + 5]; return k === 1 || k === 2 && (_hs[i] as any[]).length === 1; }
 function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i] as any[])[0]; }
@@ -1915,15 +1919,16 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
 // A document's table: its rows (null: no tree to adopt from) and their handles.
-// n, ln: the token count and text length its rows after its edit are relative to.
-type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
+// n, ln: the token count and text length its rows after its edit are relative to (its text's).
+// p, s: how many tokens that text shares with the document's lists at the start and at the end.
+type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number; p: number; s: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
 // (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number, ${FLAT_SITES ? '_newN: number, _newLen: number' : 'newN: number, newLen: number'}): void {
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
-  _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;${FLAT_SITES ? '' : `
+  _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta; _rEnd = false;${FLAT_SITES ? '' : `
   _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _sIvN = 0;
   if (_ob !== null) {
     const rows = _oh.length, oldN = newN - tokDelta;
@@ -1939,7 +1944,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
 function siteEnd(st: SiteDoc, accepted: boolean): number {
   let reused = 0;
   if (accepted) {
-    const adopted = ${FLAT_SITES ? '_ra' : 'siteReused(_rowsKept)'};${FLAT_SITES ? '' : '\n    st.n = _rSd; st.ln = _rSb;'}
+    const adopted = ${FLAT_SITES ? '_ra' : 'siteReused(_rowsKept)'};${FLAT_SITES ? '' : '\n    st.n = _rSd; st.ln = _rSb;'}${FLAT_SITES ? '\n    st.n = toks.length; st.ln = _src.length;' : ''} st.p = st.s = st.n;
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
@@ -1948,6 +1953,17 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
   } else { st.spare = _tb; st.tb = null; st.th = []; }
   _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
   return reused;
+}
+// After a strict document's rejected parse: the document keeps its table, the handles moved (_sIv) moved back; false: it cannot.
+function siteHold(st: SiteDoc): boolean {
+  if (st.tb === null || _rEnd) { siteEnd(st, false); return false; }${FLAT_SITES ? '' : `
+  for (let i = 0; i < _sIvN; i += 2) {
+    const e = _sIv[i]!, kind = st.tb[e * ${SITE_W} + 9]! & 3;
+    if (kind !== 0) st.th[e] = kind === 1 ? _builder.shift!(st.th[e], -_rBd, -_rTd) : (st.th[e] as any[]).map((x) => _builder.shift!(x, -_rBd, -_rTd));
+  }`}
+  st.spare = _tb;
+  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
+  return true;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}let _ok = false;
@@ -2012,98 +2028,92 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
   let [prevToks, tk, lexErr${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToks(src);${hasSlashSkips(ir) ? ' _sl = sl; _slOf = tk;' : ''}${tsTarget.shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}${tsTarget.shared.relexHolds(ir) ? `
-  // While the text does not lex: the last text that did (its tokens and tree are kept, root() gives none), whose range [at, to) the
-  // text replaces by another (relex-family.ts relexHolds).
-  let base = src, at = 0, to = 0;` : ''}
+  // stuck: the text does not lex; the lists are the last text's that did (base), whose range [at, to) it replaces (relexHolds).
+  let stuck = lexErr !== null, base = src, at = 0, to = 0;` : ''}
   let align: Align | null = null;
-  let root: H | null = null;
+  // live: root is the text's tree (else the table's, kept: siteHold)
+  let root: H | null = null, live = false;
+  // The parse of the text over list, prefix and suffix of it the table's text's too; the nodes reused.
+  const reparse = (list: Tok[], prefix: number, suffix: number): number => {
+    let reused = 0;${sites ? `
+    if (recording) siteBegin(st, st.tb !== null, prefix, list.length - suffix, list.length - st.n, text.length - st.ln, list.length, text.length);` : ''}
+    _src = text;
+    const next = parseWithToks(list, builder);${ir.slash ? ' lexErr = _lxE;' : ''}
+    live = next !== null;${sites ? `
+    if (live) { root = next; if (recording) reused = siteEnd(st, true); }
+    else if (!recording || !siteHold(st)) root = null;` : `
+    root = next;`}
+    return reused;
+  };
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).${ir.slash ? `
   const bad = lexErr !== null;
-  _enter(); try {${sites ? `
-  if (recording) siteBegin(st, false, 0, 0, 0, 0, tk.length, src.length);` : ''}
-  _src = src; _lxBad = bad; _lxK = lexErr;
-  root = parseWithToks(tk, builder); lexErr = _lxE;${sites ? `
-  if (recording) siteEnd(st, root !== null);` : ''}
+  _enter(); try {
+  _lxBad = bad; _lxK = lexErr;
+  reparse(tk, 0, 0);
   } finally { _busy = false; }
   if (bad) { prevToks = []; tk = []; }` : `
   if (lexErr !== null) { prevToks = []; tk = []; }
   else {
-    _enter(${ir.goals ? 'goal' : ''}); try {${sites ? `
-    if (recording) siteBegin(st, false, 0, 0, 0, 0, tk.length, src.length);` : ''}
-    _src = src;
-    root = parseWithToks(tk, builder);${sites ? `
-    if (recording) siteEnd(st, root !== null);` : ''}
+    _enter(${ir.goals ? 'goal' : ''}); try {
+    reparse(tk, 0, 0);
     } finally { _busy = false; }
   }`}
   return {
     text(): string { return text; },
-    root(): H | null { return ${tsTarget.shared.relexHolds(ir) ? 'lexErr === null ? root : null' : 'root'}; },
+    root(): H | null { return live ? root : null; },
     align(): Align | null { return align; },
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): ParseError | null { return lexErr === null ? null : lexError(text, lexErr); },
     edit(edits: Edit[]): H | null {
       _enter(${ir.goals ? 'goal' : ''}); try {
-      ${tsTarget.shared.relexHolds(ir) ? `const oldText = lexErr === null ? text : base, oldN = prevToks.length;
+      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
       let todo = edits;
-      if (lexErr !== null) {
+      if (stuck) {
         const next = joinEdits(base, [{ start: at, end: to, text: text.slice(at, to + text.length - base.length) }, ...edits], 0), a = joinEdits_r1;
         todo = [{ start: a, end: joinEdits_r2, text: next.slice(a, joinEdits_r3) }];
       }` : 'const oldText = text, oldN = prevToks.length;'}
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, ${tsTarget.shared.relexTakes(ir) ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: tsTarget.shared.relexHolds(ir) ? 'todo' : 'edits', check: 'validate' })};
-      text = nextErr === null ? nextText : applyEdits(${tsTarget.shared.relexHolds(ir) ? 'text' : 'oldText'}, edits);
+      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate' })};
+      text = nextErr === null ? nextText : applyEdits(${H ? 'text' : 'oldText'}, edits);
       prevToks = nextToks;
-      tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${tsTarget.shared.relexTakes(ir) ? `
+      tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${takes ? `
       look = nextLook;` : ''}
       lexErr = nextErr;
-      if (lexErr !== null) {
-        ${tsTarget.shared.relexHolds(ir) ? `base = nextText; at = prefix; to = suffix;
-        // (an edit of the call was made before the one it stopped in: the tree is not that text's)
-        if (relexed > 0) {
-          root = null;${sites ? ' st.tb = null; st.th = [];' : ''}
-        }` : `prevToks = [];
-        tk = [];${tsTarget.shared.relexTakes(ir) ? `
-        look = [];` : ''}
-        root = null;${sites ? `
-        st.tb = null; st.th = [];` : ''}`}${ir.slash ? `
-        _src = text; _lxBad = true; _lxK = lexErr; root = parseWithToks(scanMetaToks(text)[1], builder); lexErr = _lxE; _busy = false;` : ''}
-        const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
-        align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? ${ir.slash ? `checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''})` : 'true'} : null } : lexReject;
-        return ${ir.slash ? 'root' : 'null'};
-      }
-      const newN = prevToks.length;
-      const core = { oldN, newN, prefix, suffix, relexed };
-      _src = text;
-      let reused = 0;
-      ${sites ? `${FLAT_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
-      ` : ENTRY_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);
-      ` : ''}// The parse that adopts is the parse: what it rejects is rejected (no second parse).
-      if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
-      ` : ''}const next = parseWithToks(tk, builder);${sites ? `
-      if (recording) reused = siteEnd(st, next !== null);` : ''}
-      root = next;${ir.slash ? ' lexErr = _lxE;   // (the text lexes; in the forms the parse demanded it may not)' : ''}
+      const bad = nextErr !== null, core = bad ? { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0 } : { oldN, newN: tk.length, prefix, suffix, relexed };${H ? '\n      stuck = bad;' : ''}
+      ${ir.slash ? 'let' : 'const'} list = tk;
+      if (bad) {
+        ${H ? `base = nextText; at = prefix; to = suffix;
+        // (stopped after an edit: what the table's text shares is unknown)
+        if (relexed > 0) { ${drop} }` : `prevToks = []; tk = [];${takes ? ' look = [];' : ''} ${drop}`}
+        ${ir.slash ? `// (the parse of the tokens before the error may demand a slash form)
+        list = scanMetaToks(text)[1]; _lxBad = true; _lxK = nextErr;` : 'live = false;'}
+      }${sites ? ` else {
+        st.p = Math.min(st.p, prefix); st.s = Math.min(st.s, suffix, st.n - st.p, tk.length - st.p);
+      }${FLAT_SITES ? `
+      if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);` : ENTRY_SITES ? `
+      if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);` : ''}` : ''}
+      // The parse that adopts is the parse: what it rejects is rejected (no second parse).
+      const reused = ${ir.slash ? '' : 'bad ? 0 : '}reparse(list${sites ? (ir.slash ? `, bad ? 0 : st.p, bad ? 0 : st.s` : ', st.p, st.s') : ', 0, 0'});
+      align = { ...core, reused: bad ? 0 : reused };
       if (validate) {
         _busy = false;
-        let streamEq = false;
         // (streamEq also holds the alignment's check: the relex's own against the computed one)
-        try { streamEq = alignOk && checkStreamEq(text, prevToks, tk); } catch { streamEq = false; }
+        try { align.streamEq = bad || (alignOk && checkStreamEq(text, prevToks, tk)); } catch { align.streamEq = false; }
         // treeEq: the tree against a fresh parse's, with cstBuilder only; any other builder's
         // handles are opaque, so it reports null (rust SUPPORTS_TREE_EQ=false).
-        align = { ...core, reused, streamEq, treeEq: isCst ? checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''}) : null };
-      } else {
-        align = { ...core, reused };
+        align.treeEq = isCst ? checkTreeEq(text, (live ? root : null) as unknown as Node | null${ir.goals ? ', goal' : ''}) : null;
       }
-      return root;
+      return live ? root : null;
       } finally { _busy = false; }
     },
   };
@@ -3344,7 +3354,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   let own: Tok[] | null = null;` : ''}
   let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(${ir.goals ? 'goal' : ''}); try {
     strictOfSoft = null;

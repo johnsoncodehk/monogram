@@ -1300,8 +1300,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
   ];
   if (m.newline) same.push(eq(mi('o', 'fd'), 'flowDepth'));
   if (m.root) same.push(eq(mi('o', 'fd'), wordLo(rootWord())), eq(mi('o', 'pd'), shr(rootWord(), I(16))));
-  if (m.elements) same.push(eq(mi('o', 'td'), I(0)), eq(tdOf('t', depthNow(m)), I(0)));
-  else if (m.template) same.push(eq(mi('o', 'td'), I(0)), eq(depthNow(m), I(0)));
+  if (m.elements || m.template) same.push(eq(mi('o', 'td'), I(0)));   // (the new token's depth: asked before the search)
   const pre: Stmt[] = [];
   if (m.regex) {
     pre.push(
@@ -1381,7 +1380,8 @@ function windowRelexStepFn(m: RelexMode): Fn {
         ...stepToks(m, 'scratch', [
           push('win', metaOf(m, 't')),
           set('relexed', add('relexed', I(1))),
-          if_(ge(ti('t', 'off'), 'editEnd'), [
+          // (a token inside a frame is no resync: asked before the search, which every token of an open element would make)
+          if_(and(ge(ti('t', 'off'), 'editEnd'), ...(m.elements || m.template ? [eq(m.elements ? mi(last('win'), 'td') : depthNow(m), I(0))] : [])), [
             let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
             if_(ge('oIdx', m.regex ? 'minOld' : I(0)), [let_('o', 'meta', at('oldToks', 'oIdx')), ...pre, ...onCandidate]),
           ]),

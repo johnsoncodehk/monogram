@@ -112,9 +112,11 @@ const entrySitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => 
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize, ra: usize,
+    // (as the nested table's)
+    r_sd: isize, r_sb: isize, n: isize, ln: isize, p: usize, s: usize, held: bool, r_end: bool,
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ra: 0 } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ra: 0, r_sd: 0, r_sb: 0, n: 0, ln: 0, p: 0, s: 0, held: false, r_end: false } }
     fn site_room(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
@@ -133,12 +135,13 @@ impl<H: Copy> Sites<H> {
 ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
-    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize, _new_n: usize, _new_len: usize) {
+    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize, new_n: usize, new_len: usize) {
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
-        self.adopt = adopt && self.ok;
+        self.adopt = adopt && self.ok; self.held = self.adopt; self.r_end = false;
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
+        self.r_sd = new_n as isize; self.r_sb = new_len as isize;
         self.tn = 0; self.ra = 0;
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
@@ -149,8 +152,10 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
         self.rec = false; self.rec_tree = false;` : ''}
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
+        self.n = self.r_sd; self.ln = self.r_sb; self.p = self.n as usize; self.s = self.p;
         self.ra
     }
+${HOLD_FN_RS()}
     /// The document's rows as the entries Builder::validate_entries checks against the tree.
     fn entry_metas(&self) -> Vec<EntryMeta> {${ENTRY_MULTI_RS ? `
         // One per site row: a head row (kind 3) with its slot rows' count and span (first to last).
@@ -173,6 +178,15 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     }
 }
 `;
+const HOLD_FN_RS = (): string => `    /// After a strict document's rejected parse (the nodes moved, iv, are back): keep the table; false: it cannot.
+    fn hold(&mut self) -> bool {
+        if !self.held || self.r_end { self.end(false); return false; }
+        std::mem::swap(&mut self.tb, &mut self.ob);
+        std::mem::swap(&mut self.th, &mut self.oh);
+        self.adopt = false; self.ok = true;${REC_ROWS_RS ? `
+        self.rec = false; self.rec_tree = false;` : ''}
+        true
+    }`;
 // Nested sites (rows in PRE-order, reuse-family.ts SITE_FNS), with or without an
 // entry group above them. The table a parse fills (tb / th) and the one it reads (ob / oh) are two
 // buffers: begin swaps them, so the table being filled is never the table being read.
@@ -192,13 +206,14 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 /// the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; iv: the
 /// blocks of old rows this edit shifted (site_shift), in order (its storage kept by the document: reserved
 /// when its first table is made, cleared per edit); n / ln: what the table's rows after its edit are
-/// relative to.
+/// relative to; p / s: how many tokens that text shares with the document's lists at the start and at the end; held: the parse had
+/// a table to adopt from; r_end: an unlisted run was moved (hold).
 /// r_hint: the old row after the last block adopted (site_seek starts there).${ENTRY_SITES_RS ? `
 /// r_marked: the end of the furthest old block site_shift marked in this edit (site_adopt's rest).` : ''}
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
-    r_hint: usize, r_ga: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
+    r_hint: usize, r_ga: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize, p: usize, s: usize, held: bool, r_end: bool,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
     // (a recovery build: a total document's recovering parse records and adopts too) rec: a document's parse
     // runs (begin .. end: the recovering parse's en_rule calls the recording forms); rcv: its recovering parse
     // runs; ob_rec: the table read is a recovered tree's; rec_tree: the document's table is a recovered tree's;
@@ -206,7 +221,7 @@ struct Sites<H> {
     rec: bool, rcv: bool, ob_rec: bool, rec_tree: bool, rb: isize,` : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, r_hint: 0, r_ga: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, r_hint: 0, r_ga: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0, p: 0, s: 0, held: false, r_end: false${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
     ${RS_INLINE}
     fn site_room(&mut self, rows: isize) {
         // (the test inlined, the growth not)
@@ -255,7 +270,7 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
     fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize, new_n: usize, new_len: usize) {
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
-        self.adopt = adopt && self.ok;
+        self.adopt = adopt && self.ok; self.held = self.adopt; self.r_end = false;
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
         self.r_suf_tok = 1 << 30; self.r_sd = new_n as isize; self.r_sb = new_len as isize;
@@ -279,9 +294,10 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.rec = false; self.rec_tree = false;` : ''}
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
-        self.n = self.r_sd; self.ln = self.r_sb;
+        self.n = self.r_sd; self.ln = self.r_sb; self.p = self.n as usize; self.s = self.p;
         self.site_reused(self.tn as isize) as usize
     }
+${HOLD_FN_RS()}
 }
 /// validate: the document's rows against its tree, before an edit's parse. Every row: its tokens and
 /// look, its size, its sub-rows (the rows after it) inside the row around them; a row with a node
@@ -336,7 +352,7 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
 // validate: the document's rows against its tree before an edit's parse (a flat entry table: its
 // entries, Builder::validate_entries; nested rows: assert_rows_vs_nodes).
 // (they are checked over the tokens before the edit, `old_tk`: the relex has taken the document's; rowToksRs)
-const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r, &old_tk);` : `assert_rows_vs_nodes(&${b}, &old_tk, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
+const rowCheckRs = (b: string, toks = '&old_tk'): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r, ${toks});` : `assert_rows_vs_nodes(&${b}, ${toks}, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
 // Whether rowCheckRs reads old_tk: a copy of the tokens before the edit, made only with validation.
 const rowToksRs = (): boolean => sitesRs();
 // The parser's side: a site's call of a rule (from a recording form), or an entry group's iteration.
@@ -395,6 +411,7 @@ ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's hand
         let count = self.st.site_run(rows, r, self.pos as isize, rid, prefix) as usize;
         let tn = self.st.tn;
         let (td, bd) = if self.pos as isize >= prefix { (self.st.td, self.st.bd) } else { (0, 0) };
+        if td != 0 || bd != 0 { self.st.r_end = true; }
         self.st.site_take_run(r, tn as isize, count as isize, td, bd);
         self.st.th.truncate(tn);
         let mut look = self.max_look;
@@ -523,6 +540,7 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
             }
         } else if rest {
             // (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
+            if moved { self.st.r_end = true; }
             while e < rows {
                 let o = e * ${SITE_W};
                 let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
@@ -3390,64 +3408,55 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
     }
 }
 `;
-  // (reparse_fresh with slash forms: the parse of a text lexed whole as ntoks; err: the lex error they stop at; the parse
-  // reads the ones before it, as parse does; the document then keeps no list and no rows: the next edit relexes it all)
   // (gs: with slash forms, the lexer's list where the parse demanded one, the builder's then being the tree's)
   const docTkRs = ir.slash ? 'self.tr.gs.as_ref().unwrap_or(doc_tk(&self.b, &self.tk))' : 'doc_tk(&self.b, &self.tk)';
-  const editParse = `${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what it rejects is rejected: no second
-        // parse). It keeps the document's builder: the old tree's nodes are adopted where they are, and
-        // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
-        // tree, over a builder that cannot move a subtree, or whose arena is due for a reclaim: a
-        // fresh builder then, as before.
-        // (an arena due for a reclaim is compacted, its tree and table kept; over a builder that does not compact, the
-        // edit parses afresh in a new builder)
+  const reparseFn = `    /// The parse of the text over ntoks${sitesRs() ? `, whose first prefix and last suffix tokens the table's text has too` : ''}${ir.slash ? ' (err: the lexer error they stop at)' : ''}; first: in the
+    /// builder given. Returns the nodes reused, and (validation) whether the kept counts hold.
+    fn reparse(&mut self, ntoks: Vec<Tok>${sitesRs() ? ', prefix: usize, suffix: usize' : ''}${ir.slash ? ', err: Option<LexErr>' : ''}, first: bool) -> (usize, bool) {
+${sitesRs() ? `        // A new builder where nothing is adopted: no table, no shift, or a reclaim that does not compact.
+        let (new_n, len) = (ntoks.len(), self.text.len());
         let mut reclaim = false;
         if let Some(r) = self.root { if B::SUPPORTS_SHIFT && self.b.should_reclaim(r, self.baseline) {
             let th: &mut [B::H] = if self.st.ok { &mut self.st.th } else { &mut [] };
             match self.b.compact(r, &self.st.tb, th) { Some(nr) => { self.root = Some(nr); self.baseline = self.b.arena_len(); } None => reclaim = true }
         } }
         let old_root = self.root;
-        ${rowCheckRs('self.b')}
-        let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim${ir.slash ? ' && self.st.ok' : ''};
-        let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-        if let (true, Some(o)) = (adopt, old_root) { p.b.edit_room(o, self.baseline); }
-        let nb = p.b.arena_len();
+        ${rowToksRs() ? `if let Some(held_tk) = &self.held_tk { ${rowCheckRs('self.b', 'held_tk')} }` : rowCheckRs('self.b')}
+        let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim && self.st.ok;
+` : '        let adopt = false;\n'}        let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt || first { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+${ir.slash ? `        p.tr.lx_e = err;${hasSlashSkips(ir) ? ' p.tr.sl_ok = first;   // (the opening lex records its slash tokens; an edit keeps no list)' : ''}
+` : ''}${sitesRs() ? `        if let (true, Some(o)) = (adopt, old_root) { p.b.edit_room(o, self.baseline); }
+        let mark = p.b.checkpoint();
         std::mem::swap(&mut p.st, &mut self.st);
-        if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
-        // (a builder that cannot move a subtree keeps no table: the plain form)
-        ${ir.slash ? `let r = if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() };
-        if !p.lex_end() { self.lex_err = p.tr.lx_e.take().map(|e| lex_error(&self.text, e)); }
-        match r` : `match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() }`} {
-            Some(fr) if ${ir.slash ? 'self.lex_err.is_none() && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 => { self.root = Some(fr.root()); }
-            _ => { self.root = None; }
+        if B::SUPPORTS_SHIFT { let (td, bd) = (new_n as isize - p.st.n, len as isize - p.st.ln); p.st.begin(adopt, prefix, new_n - suffix, td, bd, new_n, len); }
+        let r = if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() };
+` : `        let r = p.${rsRootCall(ir)}();
+`}${ir.slash ? '        self.lex_err = if p.lex_end() { None } else { p.tr.lx_e.take().map(|e| lex_error(&self.text, e)) };\n' : ''}        let root = match r { Some(fr) if ${ir.slash ? 'self.lex_err.is_none() && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };
+        self.live = root.is_some();
+${sitesRs() ? `        let (mut reused, mut live_ok) = (0usize, true);
+        if self.live || !B::SUPPORTS_SHIFT {
+            if let (true, Some(o), Some(r)) = (adopt, old_root, root) { live_ok = p.b.live_after(o, r, mark.0, self.validate); }
+            self.root = root;
+            if B::SUPPORTS_SHIFT { reused = p.st.end(true); }${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}${rowToksRs() ? '\n            self.held_tk = if self.validate { Some(p.toks.clone()) } else { None };' : ''}
+        } else {
+${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv.len()).step_by(2) {
+                let e = p.st.iv[i] as usize;
+                if p.st.ob[e * ${SITE_W} + 9] & 3 == 1 { let h = p.b.shift(p.st.oh[e], -p.st.bd, -p.st.td); p.st.oh[e] = h; }
+            } }
+`}            if p.st.hold() { p.b.restore(mark); } else { self.root = None; }
         }
-        let live_ok = match (adopt, old_root, self.root) { (true, Some(o), Some(r)) => p.b.live_after(o, r, nb, self.validate), _ => true };
-        let reused = if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some()) } else { 0 };${ir.slash ? '\n        if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}
         std::mem::swap(&mut p.st, &mut self.st);
-        if !adopt { self.baseline = p.b.arena_len(); }
+` : '        self.root = root;\n'}        if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
         self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-` : `        let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: B::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-        match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
-                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-            }
-            _ => {
-                self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-            }
-        }
-        let reused = 0usize;
-`}        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
-        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, ${docTkRs})) } else { None };
-        // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
-        let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
-            Some(${sitesRs() ? 'live_ok && ' : ''}self.b.check_tree_eq(&self.text, self.root${G(', self.gw')}))
-        } else { None };
-        self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });`;
-  const docExtraField = `${sitesRs() ? '\n    st: Sites<B::H>,' : ''}`;
-  const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}`;
+        ${sitesRs() ? '(reused, live_ok)' : '(0, true)'}
+    }
+`;
+  const holds = shared.relexHolds(ir), takes = shared.relexTakes(ir);
+  const reArgs = (list: string, prefix: string, suffix: string, err: string, first = false): string => `${list}${sitesRs() ? `, ${prefix}, ${suffix}` : ''}${ir.slash ? `, ${err}` : ''}, ${first}`;
+  const drop = `self.root = None;${sitesRs() ? ' self.st.ok = false; self.st.th.clear();' : ''}`;
+  const docExtraField = `${sitesRs() ? '\n    st: Sites<B::H>,' : ''}${rowToksRs() ? '\n    // (validation) the tokens of the text the table is of\n    held_tk: Option<Vec<Tok>>,' : ''}`;
+  const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}${rowToksRs() ? ', held_tk: None' : ''}`;
   return `pub struct Edit { pub start: usize, pub end: usize, pub text: String }
 /// Packed Doc-state token (16B). kind → kid+KIND_STR; text → src[off..end];
 /// nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
@@ -3496,15 +3505,16 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     tk: Vec<Tok>,${shared.relexTakes(ir) ? `
     // the relex's long readers (relex-family.ts relexLookSplice), kept with the token lists
     look: Vec<isize>,` : ''}${shared.relexHolds(ir) ? `
-    // While the text does not lex: the last text that did (toks, tk and root are its), whose range [at, to) the text replaces by
-    // another (relex-family.ts relexHolds).
-    base: String, at: usize, to: usize,` : ''}
+    // stuck: the text does not lex; toks and tk are the last text's that did (base), whose range [at, to) it replaces.
+    stuck: bool, base: String, at: usize, to: usize,` : ''}
     lex_err: Option<SyntaxError>,
     align: Option<Align>,
     validate: bool,${G('\n    gw: u8,')}
     b: B,${rsNeed('bm_at') ? '\n    // the bracket matches\' cells its parsers use (Parser::bm), kept from parse to parse\n    bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${rsNeed('cfm') ? '\n    // the failure memo\'s store its parsers use (Parser::cfm), kept from parse to parse\n    cfm: CfmStore,' : ''}${ir.slash ? `
     tr: Trail,` : ''}${docExtraField}
     root: Option<B::H>,
+    // root is the text's tree (else the table's, kept: Sites::hold)
+    live: bool,
     baseline: usize,
     last_pos: usize,
 }
@@ -3517,110 +3527,89 @@ ${SHAPE_RS ? `    const HOLDS: () = assert!(B::DOCUMENTS, "a Doc holds no typed 
 ${SHAPE_RS ? '        let () = Self::HOLDS;\n' : ''}        // A text that does not lex: the state an edit to it leaves (no tokens, no tree${ir.slash ? ' unless the forms its parse demands lex' : ''}; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, tk, err${slResRs(ir, 'sl')}) = ${initToks('&text')};
-        ${ir.slash ? '' : `let lexes = err.is_none();
-        let lex_err = err.map(|e| lex_error(&text, e));
-        `}let mut d = Doc { ${shared.relexHolds(ir) ? 'base: if lexes { String::new() } else { text.clone() }, at: 0, to: 0, ' : ''}text, toks: if ${ir.slash ? 'err.is_none()' : 'lexes'} { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} ${ir.slash ? 'lex_err: None' : 'lex_err'}, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
-        ${ir.slash ? 'let b = std::mem::take(&mut d.b);\n        d.reparse_fresh(tk, b, err);' : `doc_keep_tk(&mut d.b, &mut d.tk, if lexes { tk } else { Vec::new() });
-        if lexes { d.reparse_fresh(); }`}
+        let lexes = err.is_none();
+        let mut d = Doc { ${shared.relexHolds(ir) ? 'stuck: !lexes, base: if lexes { String::new() } else { text.clone() }, at: 0, to: 0, ' : ''}text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err: None, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, live: false, baseline: 0, last_pos: 0 };
+        ${ir.slash ? `d.reparse(${reArgs('tk', '0', '0', 'err', true)});
+        if !lexes { d.tr.gs = Some(Vec::new()); }` : `match err {
+            None => { d.reparse(${reArgs('tk', '0', '0', 'None', true)}); }
+            Some(e) => { d.lex_err = Some(lex_error(&d.text, e)); doc_keep_tk(&mut d.b, &mut d.tk, Vec::new()); }
+        }`}
         d
     }
     /// Convenient constructor via B::default(). Bare Doc::new(src) → CstBuilder (default type param).
     pub fn new(text: String) -> Doc<B> {
         Doc::new_with(text, B::default())
     }
-${ir.slash ? `    fn reparse_fresh(&mut self, ntoks: Vec<Tok>, b: B, err: Option<LexErr>) {` : `    fn reparse_fresh(&mut self) {
-        let ntoks = doc_take_tk(&mut self.b, &mut self.tk);
-        let b = std::mem::take(&mut self.b);`}
-        let mut p = Parser::<_, true> { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-${ir.slash ? `        let bad = err.is_some(); p.tr.lx_e = err;${hasSlashSkips(ir) ? ' p.tr.sl_ok = true;' : ''}
-        let n = p.toks.len();
-${sitesRs() ? `        std::mem::swap(&mut p.st, &mut self.st);
-        if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0, n, self.text.len()); }
-        let r = if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() };` : `        let r = p.${rsRootCall(ir)}();`}
-        self.lex_err = if p.lex_end() { None } else { p.tr.lx_e.take().map(|e| lex_error(&self.text, e)) };
-        self.root = match r { Some(fr) if self.lex_err.is_none() && p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };
-${sitesRs() ? `        if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some()); }
-        if bad || p.tr.any { p.st.ok = false; p.st.th.clear(); }
-        std::mem::swap(&mut p.st, &mut self.st);
-` : ''}        self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-        if bad { self.tr.gs = Some(Vec::new()); }
-    }` : sitesRs() ? `        let n = p.toks.len();
-        std::mem::swap(&mut p.st, &mut self.st);
-        if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0, n, self.text.len()); }
-        let ok = match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } { Some(fr) if p.pos == n => { self.root = Some(fr.root()); true } _ => { self.root = None; false } };
-        if B::SUPPORTS_SHIFT { p.st.end(ok); }
-        std::mem::swap(&mut p.st, &mut self.st);
-        self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-    }` : `        match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
-                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-            }
-            _ => {
-                self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-            }
-        }
-    }`}
-    pub fn set_validate(&mut self, v: bool) { self.validate = v; }
+${reparseFn}    pub fn set_validate(&mut self, v: bool) {
+        self.validate = v;${rowToksRs() ? `
+        self.held_tk = if v && self.live { Some(doc_tk(&self.b, &self.tk).clone()) } else { None };` : ''}
+    }
     pub fn text(&self) -> &str { &self.text }
     pub fn alignment(&self) -> Option<&Align> { self.align.as_ref() }
     pub fn builder(&self) -> &B { &self.b }
-    pub fn root_handle(&self) -> Option<B::H> { ${shared.relexHolds(ir) ? 'if self.lex_err.is_some() { return None; } ' : ''}self.root }
+    pub fn root_handle(&self) -> Option<B::H> { if self.live { self.root } else { None } }
     /// The lexer error of the current text (None when it lexes): the Doc then has no tree.
     pub fn lex_error(&self) -> Option<&SyntaxError> { self.lex_err.as_ref() }
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
         // A lexer error in the relex is the text's own (the relexed stream equals a fresh lex:
-        // relex-family.ts): the text is rejected${shared.relexHolds(ir) ? ', and the Doc keeps the last text that lexed, with its tokens and tree, for the next edit' : ` and the Doc keeps no token stream (the next edit
+        // relex-family.ts): the text is rejected${shared.relexHolds(ir) ? ', and the Doc keeps the tokens of the last text that lexed for the next edit' : ` and the Doc keeps no token stream (the next edit
         // relexes it all)`}.
 ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists and changes them in place: a malformed edit panics
         // here, while the document still holds them (the call checks again: its rule for every caller).
         check_edits(&self.text, edits);
-` : ''}${shared.relexHolds(ir) ? `        // While the text does not lex, the edit is made on the last text that did: what this one differs from it in and the call's edits as
-        // one edit of it (self.text is that one until the relex is done).
+` : ''}${shared.relexHolds(ir) ? `        // While the text does not lex, the edit is made on the last text that did.
         let (todo, now);
-        let relex: &[Edit] = if self.lex_err.is_some() {
+        let relex: &[Edit] = if self.stuck {
             let mut all = Vec::with_capacity(edits.len() + 1);
             all.push(Edit { start: self.at, end: self.to, text: self.text[self.at..self.to + self.text.len() - self.base.len()].to_string() });
             all.extend(edits.iter().map(|e| Edit { start: e.start, end: e.end, text: e.text.clone() }));
             let (next, a, b, till) = join_edits(&self.base, &all, 0);
             todo = [Edit { start: a as usize, end: b as usize, text: next[a as usize..till as usize].to_string() }];
-            self.text = std::mem::take(&mut self.base); now = Some(next);
+            self.stuck = false; self.text = std::mem::take(&mut self.base); now = Some(next);
             &todo
         } else { now = None; edits };
-` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
-        let old_tk: Vec<Tok> = if self.validate { ${docTkRs}.clone() } else { Vec::new() };
-` : ''}        let stepped = ${shared.relexEdits(ir, shared.relexHolds(ir) ? { ...RS_RELEX_ARGS, edits: 'relex' } : ir.slash ? { ...RS_RELEX_ARGS, tk: 'match self.tr.gs.take() { Some(t) => t, None => doc_take_tk(&mut self.b, &mut self.tk) }' } : RS_RELEX_ARGS)};
-        let (${sitesRs() ? 'old_text' : '_'}, ntoks, relexed, prefix, suffix, align_ok) = match stepped {
-            ${shared.relexTakes(ir) ? '(text, toks, tk, look, n, p, s, ok, None) => { self.toks = toks; self.look = look;' : '(text, toks, tk, n, p, s, ok, None) => { self.toks = toks;'} self.lex_err = None; (std::mem::replace(&mut self.text, text), tk, n as usize, p, s, ok) }
-            ${shared.relexHolds(ir) ? `(base, toks, tk, look, steps, at, to, _, Some(e)) => {
+` : ''}        let stepped = ${shared.relexEdits(ir, { ...RS_RELEX_ARGS, ...(holds ? { edits: 'relex' } : {}), ...(ir.slash ? { tk: 'match self.tr.gs.take() { Some(t) => t, None => doc_take_tk(&mut self.b, &mut self.tk) }' } : {}) })};
+        let (ntoks, relexed, prefix, suffix, align_ok) = match stepped {
+            ${takes ? '(text, toks, tk, look, n, p, s, ok, None' : '(text, toks, tk, n, p, s, ok, None'}) => { self.toks = toks;${takes ? ' self.look = look;' : ''} self.lex_err = None; self.text = text; (tk, n as usize, p, s, ok) }
+            ${holds ? `(base, toks, tk, look, steps, at, to, _, Some(e)) => {
                 self.text = match now { Some(t) => t, None => apply_edits(&self.text, edits) };
-                self.lex_err = Some(lex_error(&self.text, e));
                 self.toks = toks; self.look = look;
+                self.stuck = true; self.base = base; self.at = at; self.to = to;
+                // (stopped after an edit: what the table's text shares is unknown)
+                if steps > 0 { ${drop} }
+                self.live = false;
+                let v = if self.validate { Some(true) } else { None };
+                self.lex_err = Some(lex_error(&self.text, e));
                 doc_keep_tk(&mut self.b, &mut self.tk, tk);
-                self.base = base; self.at = at; self.to = to;
-                // (an edit of the call was made before the one it stopped in: the tree is not that text's)
-                if steps > 0 { self.root = None; }
-                let v = if self.validate { Some(true) } else { None };
-` : `(${shared.relexTakes(ir) ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
+                let tv = if B::SUPPORTS_TREE_EQ { v } else { None };
+` : `(${takes ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
                 self.text = apply_edits(&self.text, edits);
-${ir.slash ? '' : '                self.lex_err = Some(lex_error(&self.text, e));\n'}                self.toks = Vec::new();${shared.relexTakes(ir) ? `
+                self.toks = Vec::new();${takes ? `
                 self.look = Vec::new();` : ''}
-                ${ir.slash ? `let (_, ptk, e${slResRs(ir, 'sl')}) = ${initToks('&self.text')};
-                ${hasSlashSkips(ir) ? 'self.tr = sl;\n                ' : ''}self.reparse_fresh(ptk, B::default(), e);
+                ${drop} self.live = false;
                 let v = if self.validate { Some(true) } else { None };
-                let tv = if self.validate && B::SUPPORTS_TREE_EQ { Some(self.b.check_tree_eq(&self.text, self.root${G(', self.gw')})) } else { None };` : `self.root = None;
+${ir.slash ? `                let (_, ptk, e${slResRs(ir)}) = ${initToks('&self.text')};
+                self.reparse(${reArgs('ptk', '0', '0', 'e')});
+                self.tr.gs = Some(Vec::new());
+                let tv = if self.validate && B::SUPPORTS_TREE_EQ { Some(self.b.check_tree_eq(&self.text, self.root_handle()${G(', self.gw')})) } else { None };
+` : `                self.lex_err = Some(lex_error(&self.text, e));
                 doc_keep_tk(&mut self.b, &mut self.tk, Vec::new());
-                let v = if self.validate { Some(true) } else { None };`}`}
-                self.align = Some(Align { old_n, new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: ${ir.slash ? 'tv' : 'if B::SUPPORTS_TREE_EQ { v } else { None }'} });
+                let tv = if B::SUPPORTS_TREE_EQ { v } else { None };
+`}`}                self.align = Some(Align { old_n, new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: tv });
                 return;
             }
         };
         let new_n = self.toks.len();
-${editParse}
+${sitesRs() ? `        self.st.p = self.st.p.min(prefix);
+        self.st.s = self.st.s.min(suffix).min((self.st.n as usize).min(new_n) - self.st.p);
+        let (reused, live_ok) = self.reparse(${reArgs('ntoks', 'self.st.p', 'self.st.s', 'None')});
+` : `        let (reused, live_ok) = self.reparse(${reArgs('ntoks', '0', '0', 'None')});
+`}        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
+        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, ${docTkRs})) } else { None };
+        // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
+        let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ { Some(live_ok && self.b.check_tree_eq(&self.text, self.root_handle()${G(', self.gw')})) } else { None };
+        self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });
     }
 }
 impl Doc<CstBuilder> {

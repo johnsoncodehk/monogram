@@ -1,7 +1,7 @@
 // EDIT FUZZER (not a gate; the nightly workflow `fuzz-edits.yml` runs it, test/check.ts a smoke run).
 // Random edit sessions over the TypeScript target's incremental documents of a grammar: a small
 // text made of the grammar's accepted snippets (test/portable-cases.ts), then up to 40 edits, about
-// one in six of them made in ONE call with the edit after it (an editor's "surround with quotes");
+// one in six of them (the held mode: half) made in ONE call with the edit after it (an editor's "surround with quotes");
 // after EVERY call
 //   - the total document (createTotalDoc, validate): its relexed tokens ≡ a fresh total lex's
 //     (align().streamEq), and its tree, diagnostics and strict error ≡ a fresh parseTotal's;
@@ -9,7 +9,7 @@
 //     (align().streamEq / treeEq), and its root ≡ a fresh parse's (null where that rejects).
 // A grammar that declares target contexts has no total document: its strict document alone.
 // With --targets the same sessions also run through the Go / Rust total and strict documents (below).
-// Two edit generators:
+// Three edit generators:
 //   raw    insert / delete / replace 1-3 characters at a random offset, the inserted text a token
 //          text or a character of the grammar's snippets; or undo the previous edit. Almost every
 //          such edit leaves a broken text: it exercises relex and recovery.
@@ -18,13 +18,19 @@
 //          delete or empty a balanced () [] {} group, undo. Up to 8 such candidates are drawn and
 //          the first whose result a fresh parse accepts is applied (else the last): most edits go
 //          from a valid text to a valid text, where the strict document reuses what it has.
+//   held   runs of a valid text broken at one place (a bracket, a quote, a comment or tag opened, a token
+//          dropped), edited one to five times before, inside and after that place while it is broken, each
+//          time so that the text is valid again without the break, and then repaired; half of the edits
+//          in one call with the next. What a document keeps of its last accepted text over the
+//          rejected ones, and what a rejected parse has to put back, is used again at the repair. The line of
+//          a run says how many rows were put back; fewer than the grammar's floor (FLOOR) fails the run.
 // A mismatch is shrunk (edits dropped, the first edit folded into the text, chunks of the text
 // removed, while the same kind of mismatch remains) and printed as a REPRO line (the first two of a
 // grammar's generator; the run goes on with the next session and counts them all); the run then exits 1.
 //
-//   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|both] [--seed=N] [--edits=N]
+//   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|held|both] [--seed=N] [--edits=N]
 //                           [--seconds=S] [--session=N] [--targets=go,rust]
-//       --edits: per grammar and mode (default 2000); --seconds: stop a grammar's mode early after
+//       --mode: both (the default) is all three; --edits: per grammar and mode (default 2000); --seconds: stop a grammar's mode early after
 //       S seconds; --targets: also replay every session through the Go / Rust total and strict
 //       documents (their states ≡ that target's own parseTotal / parse of each text; builds the
 //       native parsers); --grammars=all: every grammar of test/portable-cases.ts.
@@ -40,7 +46,7 @@ const edit = (start: number, end: number, text: string, more?: 1): Edit => (more
 const joined = (log: readonly Edit[], k: number): boolean => log[k]![3] === 1 && k + 1 < log.length;
 type Session = { t0: string; log: Edit[]; mode?: string };
 type Repro = Session & { grammar: string; mode: string; seed: number };
-type Mode = 'raw' | 'valid';
+type Mode = 'raw' | 'valid' | 'held';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const SMOKE = process.argv.includes('--smoke');
@@ -56,10 +62,27 @@ process.env.PORTABLE_TARGETS = NATIVE.length ? NATIVE.join(',') : 'none';
 const { CASES, prepareAll } = await import('./portable-harness.ts');
 
 // ── one session: the two documents against fresh parses after each edit ──
-type StrictDoc = { edit(e: { start: number; end: number; text: string }[]): unknown; align(): { streamEq?: boolean; treeEq?: boolean | null; reused?: number } | null; root(): unknown };
-type Step = { why: string; ok: boolean; reused: number; totalReused: number };
+type StrictDoc = { edit(e: { start: number; end: number; text: string }[]): unknown; align(): { streamEq?: boolean; treeEq?: boolean | null; reused?: number } | null; root(): unknown; lexError(): unknown };
+type Step = { why: string; ok: boolean; reused: number; totalReused: number; back: number };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const freshOf = (lib: TsLib, text: string): unknown => { try { return lib.parse(text); } catch { return null; } };
+// What a strict document's edit moved: the deltas of every call of the builder's shift (countMoves). A parse that is rejected moves the
+// rows it adopts behind the edit, and the document then moves them back.
+const moves: { bd: number; td: number }[] = [];
+const counted = new WeakSet<object>();
+function countMoves(lib: TsLib): void {
+  const b = lib.cstBuilder as unknown as { shift?: (h: unknown, bd: number, td: number) => unknown };
+  if (b.shift === undefined || counted.has(b)) return;
+  counted.add(b);
+  const shift = b.shift;
+  b.shift = (h, bd, td) => { moves.push({ bd, td }); return shift.call(b, h, bd, td); };
+}
+/** The rows moved and moved back by the last strict edit, whose text was rejected. */
+function movedBack(): number {
+  const f = moves[0];
+  if (f === undefined) return 0;
+  return f.bd === 0 && f.td === 0 ? moves.length >> 1 : moves.filter((m) => m.bd === -f.bd && m.td === -f.td).length;
+}
 class Docs {
   text: string;
   private d: ReturnType<TsLib['createTotalDoc']> | null;
@@ -81,7 +104,7 @@ class Docs {
     const call = this.call;
     this.call = [];
     const f = fresh !== undefined ? fresh : freshOf(this.lib, this.text);
-    let why = '', reused = 0, totalReused = 0;
+    let why = '', reused = 0, totalReused = 0, back = 0;
     if (this.d) try {
       this.d.edit(call);
       const t = this.lib.parseTotal(this.text, this.lib.cstBuilder), a = this.d.align();
@@ -92,14 +115,17 @@ class Docs {
       else if (!same(t.strict, this.d.strict())) why = 'total strict';
     } catch (e) { why = `total THROW ${String(e).slice(0, 300)}`; }
     if (!why) try {
+      moves.length = 0;
       this.s.edit(call);
+      if (f === null) back = movedBack();
       const a = this.s.align();
       reused = a?.reused ?? 0;
       if (a?.streamEq === false) why = 'strict streamEq';
       else if (a?.treeEq === false) why = 'strict treeEq';
       else if (!same(this.s.root(), f)) why = 'strict tree';
+      else if (f === null && !same(this.s.lexError(), (this.lib.createDoc(this.text) as unknown as StrictDoc).lexError())) why = 'strict lexError';
     } catch (e) { why = `strict THROW ${String(e).slice(0, 300)}`; }
-    return { why, ok: f !== null, reused, totalReused };
+    return { why, ok: f !== null, reused, totalReused, back };
   }
 }
 /** A session's edits by the call they are made in. */
@@ -267,8 +293,56 @@ function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
   return as('space', [t.end, t.end, ' ']);
 }
 
+// The held mode's plan for the next edits of a session: the text broken at one place, edited, repaired.
+// The rows a held run's rejected parses must have moved back, per 1,000 edits (checked from 2,000 edits on): about a third of the lowest
+// of eight seeds (run 51324782127). A run below it says nothing about the move back, however green: an offset wrong by one was once
+// missed in TSX and JavaScript for that reason. No floor: grammars whose rows are all at the top level, which are never listed one by
+// one (indententries, adjjs, calc, envspec, envtpl), and those that move too few to tell (yaml 0 to 2, textdialect and its forms 0 to 17).
+const FLOOR: Record<string, number> = {
+  javascript: 8, typescript: 10, typescriptreact: 1.5, javascriptreact: 1.5, html: 60, vuetpl: 65, vuesfc: 2, sfc: 4, sitemoves: 65,
+  templatejs: 6, regexjs: 1, tagtokdialect: 2.5, elementdialect: 4,
+};
+const WRAPS = [['{\n', '}\n'], ['<i>', '</i>\n']] as const;
+const BLOCKS = ['{', '{', '<i>', '(', '- '];
+const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n'];
+type Hold = { at: number; end: number; old: string; left: number } | null;
+const cut = (text: string, [s, e, t]: Edit): string => text.slice(0, s) + t + text.slice(e);
+/** The next edit: a break of a valid text (what mends it is kept in the plan), an edit beside a break, or its repair. */
+function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[], H: Hold): { e: Edit; H: Hold } {
+  if (H !== null && H.left === 0) { unitKind = 'repair'; return { e: [H.at, H.end, H.old], H: null }; }
+  if (H === null) {
+    let toks: ReturnType<TsLib['tokenize']> = [];
+    try { toks = lib.tokenize(text); } catch { /* offsets of the text only */ }
+    // half of them open a block or an element where a statement or a child may start: the rows a rejected parse moves (and the document
+    // moves back) are those behind such a place in the same list
+    const starts = toks.filter((t, i) => i === 0 || /[{};>\n]$/.test(text.slice(toks[i - 1]!.off, t.off).trimEnd() || '\n'));
+    for (let c = 0; c < 8; c++) {
+      const t = toks.length ? pick(rnd, toks) : { off: rnd(text.length + 1), end: 0 };
+      const at = starts.length && rnd(2) === 0 ? pick(rnd, starts).off : -1;
+      const e: Edit = at >= 0 ? [at, at, pick(rnd, BLOCKS)] : toks.length && rnd(3) === 0 ? [t.off, t.end, ''] : [t.off, t.off, rnd(4) ? pick(rnd, OPENS) : pick(rnd, P.ins)];
+      if (freshOf(lib, cut(text, e)) !== null) continue;
+      unitKind = 'break';
+      return { e, H: { at: e[0], end: e[0] + e[2].length, old: text.slice(e[0], e[1]), left: 1 + rnd(5) } };
+    }
+    return { e: unitEdit(rnd, P, lib, text, log, undo), H: null };
+  }
+  // an edit made on the text as it would be without the break, moved over it: before it, after it, or (a replaced
+  // stretch around it is not taken) right at one of its edges
+  const mended = text.slice(0, H.at) + H.old + text.slice(H.end), d = H.end - H.at - H.old.length;
+  for (let c = 0; c < 12; c++) {
+    let e = unitEdit(rnd, P, lib, mended, [], undo);
+    // half of them near the break
+    if (rnd(2) === 0) { const o = whole(mended, Math.max(0, Math.min(mended.length, H.at + rnd(25) - 12))); e = as('near', [o, o, pick(rnd, P.ins)]); }
+    if (freshOf(lib, cut(mended, e)) === null) continue;
+    const g = e[2].length - (e[1] - e[0]);
+    if (e[1] <= H.at) return { e, H: { ...H, at: H.at + g, end: H.end + g, left: H.left - 1 } };
+    if (e[0] >= H.at + H.old.length) return { e: [e[0] + d, e[1] + d, e[2]], H: { ...H, left: H.left - 1 } };
+  }
+  return { e: [H.end, H.end, ' '], H: { ...H, end: H.end + 1, old: H.old + ' ', left: H.left - 1 } };
+}
+
 // ── the run ──
-type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; ms: number; bad: number; repros: Repro[] };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; ms: number; bad: number; repros: Repro[] };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
@@ -276,24 +350,30 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   // whether an edit is made in one call with the next: drawn apart, so the edits of a seed are the same with and without
   let st2 = st ^ 0x5bd1e995;
   const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
-  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0, bad: 0, repros: [] };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, ms: 0, bad: 0, repros: [] };
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
     S.sessions++;
     let t0 = '';
-    for (let tries = 0; tries < (mode === 'valid' ? 20 : 1); tries++) {
+    for (let tries = 0; tries < (mode !== 'raw' ? 20 : 1); tries++) {
       t0 = '';
       for (let n = 2 + rnd(10); n > 0; n--) t0 += pick(rnd, P.units);
       if (mode === 'raw' || freshOf(lib, t0) !== null) break;
       if (tries === 19) t0 = pick(rnd, P.units);
     }
+    // (held: half of the texts are one block or element, so that what lies behind a break is rows of a list inside a list)
+    if (mode === 'held' && rnd(2) === 0) for (const [a, b] of WRAPS) if (freshOf(lib, a + t0 + b) !== null) { t0 = a + t0 + b; break; }
     const log: Edit[] = [], undo: Edit[] = [];
     let docs: Docs;
     try { docs = new Docs(lib, t0); } catch (e) { S.bad++; if (S.repros.length < 2) S.repros.push({ grammar: g, mode, seed, t0, log }); console.log(`create THROW ${String(e).slice(0, 300)}`); continue; }
-    let ok = freshOf(lib, t0) !== null;
+    let ok = freshOf(lib, t0) !== null, H: Hold = null;
     for (let k = 0; k < perSession && S.edits < edits; k++) {
       let e: Edit, fresh: unknown;
       if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
+      else if (mode === 'held') {
+        ({ e, H } = heldEdit(rnd, P, lib, docs.text, log, undo, H));
+        S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
+      }
       else {
         // up to 8 candidates: the first whose text a fresh parse accepts; one edit in ten is the first
         // candidate as it comes, so a session also passes through broken texts and back
@@ -306,7 +386,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
         }
         S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
       }
-      const more = rnd2(6) === 0 && k + 1 < perSession && S.edits + 1 < edits;
+      const more = rnd2(mode === 'held' && unitKind !== 'repair' ? 2 : 6) === 0 && k + 1 < perSession && S.edits + 1 < edits;
       log.push(edit(e![0], e![1], e![2], more ? 1 : undefined));
       undo.push([e![0], e![0] + e![2].length, docs.text.slice(e![0], e![1])]);
       const r = docs.apply(e!, more, fresh);
@@ -314,7 +394,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       if (!r) continue;
       if (r.ok) S.valid++;
       if (r.ok && ok) { S.vv++; S.reusedVv += r.reused; }
-      S.reused += r.reused; S.totalReused += r.totalReused;
+      S.reused += r.reused; S.totalReused += r.totalReused; S.back += r.back;
       ok = r.ok;
       if (r.why) {
         console.log(`MISMATCH ${g} ${mode} seed ${seed} session ${S.sessions} edit ${k}: ${r.why}`);
@@ -456,19 +536,22 @@ if (REPLAY !== undefined) {
 
 const seed = Number(arg('seed') ?? (SMOKE ? 7 : 1)) >>> 0;
 const grammars = SMOKE ? ['javascript'] : arg('grammars') === 'all' ? CASES.map((c) => c.grammar) : (arg('grammars')?.split(',') ?? EDIT_GATE_GRAMMARS);
-const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid'] : [arg('mode') as Mode];
+const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid', 'held'] : [arg('mode') as Mode];
 const edits = Number(arg('edits') ?? (SMOKE ? 60 : 2000)), perSession = Number(arg('session') ?? 40), seconds = Number(arg('seconds') ?? 1e9);
 let bad = 0;
-let nativeBad = 0;
+let nativeBad = 0, weak = 0;
 for (const g of grammars) {
   const { c, p, lib } = await libOf(g);
+  countMoves(lib);
   const P = pools(lib, c.accept);
   const sessions: Session[] = [];
   for (const mode of modes) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
-    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
+    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${mode === 'held' ? `; rows moved back ${s.back}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
     bad += s.bad;
+    const floor = mode === 'held' && s.edits >= 2000 && !s.bad ? (FLOOR[g] ?? 0) : 0;
+    if (s.back * 1000 < floor * s.edits) { weak++; console.log(`WEAK ${g} held seed ${seed}: ${s.back} rows moved back in ${s.edits} edits, at least ${floor} per 1,000 expected: the mode no longer reaches what it is there for`); }
     for (const m of s.repros) {
       console.log(`  REPRO ${JSON.stringify(m)}`);
       show(lib, m);
@@ -490,5 +573,6 @@ for (const g of grammars) {
     }
   }
 }
+if (weak) { console.error(`\n✗ edit fuzzer: ${weak} held run(s) moved fewer rows than the floor`); process.exitCode = 1; }
 if (bad || nativeBad) { console.error(`\n✗ edit fuzzer: ${bad} mismatching session(s) in TypeScript, ${nativeBad} native mismatch(es)`); process.exit(1); }
-console.log(`\n✓ edit fuzzer: every edited document ≡ a fresh parse (${grammars.length} grammar(s), seed ${seed})`);
+if (!weak) console.log(`\n✓ edit fuzzer: every edited document ≡ a fresh parse (${grammars.length} grammar(s), seed ${seed})`);
