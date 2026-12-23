@@ -282,7 +282,7 @@ What is compared: monogram's Rust parser builds a **CST** (every token is a leaf
 `typescript.ts` grammar; [oxc](https://github.com/oxc-project/oxc) builds a typed **AST**. They
 are not the same product, so a ratio compares two kinds of work on the same input, both parsing
 as TypeScript. The like-for-like figure, monogram's typed AST against oxc's, is under "Like for like":
-there monogram executes 11% to 13% fewer instructions than oxc on three of four inputs with kept buffers and 6% more on the fourth. Times are in the next section.
+since `2b0578e7` monogram executes 15% to 26% fewer instructions than oxc on three of four inputs with kept buffers and 1% more on the fourth. Times are in the next section, those of TSX under "TSX after two lexer changes".
 
 Method: [`test/bench-rust-oxc`](../test/bench-rust-oxc/run.sh) against `oxc_parser` 0.126.0:
 both parsers in one GitHub-hosted job, 9 alternating rounds, the median of the per-round time
@@ -350,6 +350,39 @@ Instructions per parse (`measure-profile` full scope, run 51096220595; the CST b
 | `jsx-corpus.jsx` | 1.078 | 1.166 |
 
 The typed build's counts are under "Like for like".
+
+### TSX after two lexer changes: time in three modes, and instructions (2026-12-23, `2b0578e7`)
+
+The current TSX figures. Measured on `59709cb1`, whose code landed unchanged as `2b0578e7`; its base `6feead7b` ran in the same jobs. `measure-bench` runs
+51247655798, 51247663484 and 51247671329, grammar `typescriptreact`, 9 alternating rounds each. monogram ÷ oxc, lowest and highest of the runs' medians.
+Every file has a typed AST as a whole, `namespace A.B {}` included.
+
+| input | build | once | fresh | reuse | reuse, base |
+|:--|:--|--:|--:|--:|--:|
+| `real.tsx` | CST | 0.805 to 0.876 | 0.794 to 0.870 | 0.724 to 0.823 | 0.753 to 0.839 |
+| `real.tsx` | typed AST | 0.827 to 0.872 | 0.528 to 0.691 | 0.795 to 0.882 | 0.828 to 0.919 |
+| `jsx-corpus.tsx` | CST | 0.896 to 0.948 | 0.917 to 1.000 | 0.831 to 0.913 | 0.899 to 0.985 |
+| `jsx-corpus.tsx` | typed AST | 0.990 to 1.023 | 0.862 to 0.960 | 0.937 to 0.969 | 1.003 to 1.051 |
+| `gen-tm.tsx` | CST | 0.854 to 0.897 | 0.876 to 0.914 | 0.733 to 0.794 | 0.738 to 0.799 |
+| `gen-tm.tsx` | typed AST | 0.927 to 0.960 | 0.636 to 0.785 | 0.887 to 0.932 | 0.902 to 0.944 |
+
+- Machines: once: EPYC 7763, EPYC 9V45, EPYC 9V74; fresh: EPYC 7763, EPYC 9V74, Intel Xeon 6975P-C; reuse: EPYC 7763, Intel Xeon 6975P-C x2.
+- With new buffers the typed AST takes less time than the CST although it executes more instructions. That column depends on the exact size of the
+  file, as explained above; `reuse` does not.
+- One run with the `typescript` grammar, 51247677515, on code these changes leave alone: typed AST, reuse: `checker.ts` 0.744, `parser.ts` 0.719,
+  `typescript.ts` 0.627, `gen-textmate.ts` 0.887. One run is one machine, so the README keeps the ranges of the four earlier ones.
+
+Instructions (`measure-profile` full scope, run 51247646866), monogram ÷ oxc:
+
+| input | CST, reuse | typed AST, reuse | CST, fresh | typed AST, fresh |
+|:--|--:|--:|--:|--:|
+| `real.tsx` | 0.919 | 0.997 | 0.930 | 1.066 |
+| `jsx-corpus.tsx` | 1.025 | 1.114 | 1.049 | 1.213 |
+| `gen-tm.tsx` | 0.888 | 1.033 | 0.902 | 1.097 |
+| `checker.ts` | 0.838 | 0.839 | 0.842 | 0.894 |
+| `parser.ts` | 0.844 | 0.846 | 0.861 | 0.914 |
+| `typescript.ts` | 0.670 | 0.743 | 0.699 | 0.805 |
+| `gen-textmate.ts` | 0.866 | 1.011 | 0.881 | 1.076 |
 
 ### TSX: time in three modes, and instructions (2026-12-22, `3c0920bc`)
 
