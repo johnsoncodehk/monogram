@@ -87,9 +87,25 @@ jobs:
 
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
+      # Kept from run to run: some thirty repositories fetched anew each time made GitHub refuse the fetch (429, two runs of
+      # 2026-12-23). Every file of it is pinned in test/real-code.ts, so its hash is the key; lane-job.yml reads the same entry.
+      - uses: actions/cache/restore@v4
+        id: real-code
+        with:
+          path: /tmp/monogram-real-code
+          key: real-code-${{ hashFiles('test/real-code.ts') }}
+          restore-keys: real-code-
+
       # Data only: nothing fetched is run.
       - name: Fetch the official VS Code grammars, the themes and the real code (pinned in test/real-code.ts)
         run: node test/real-code.ts --fetch && node test/real-code.ts --fetch=html,yaml --unseen
+
+      # (saved here, not at the job's end: a later step that fails must not cost the next run the fetch)
+      - uses: actions/cache/save@v4
+        if: steps.real-code.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/monogram-real-code
+          key: real-code-${{ hashFiles('test/real-code.ts') }}
 
       - name: Clone pinned corpora to the fixed /tmp paths the coverage adapters read
         run: |

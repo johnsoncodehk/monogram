@@ -37,6 +37,13 @@ jobs:
           cache: false
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
       - run: npm run gen
+      # The real code readme-bench.yml keeps on master, for a job that fetches it (test/real-code.ts --fetch=...): only what is missing
+      # is fetched then. Not saved here: a branch's entry is read by that branch alone.
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/monogram-real-code
+          key: real-code-${{ hashFiles('test/real-code.ts') }}
+          restore-keys: real-code-
       - name: Clone the pinned corpora
         if: inputs.corpora
         run: |
