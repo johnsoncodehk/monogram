@@ -69,6 +69,14 @@ const cases: Case[] = [
   // What a grammar of lines can tell of a word: a name where the keyword has no place.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [
     ...names(scope, ["import document, { as as a, type, module as b, let } from 'c';", 'export {', '  let as of,', '  process', '};'], ['0 document', '0 type', '0 module', '0 let', '2 let', '2 of', '3 process']),
+    // `import {` typed above code is no list of what stands below it; a line typed among a list's names does not end it.
+    ...drawn('code below an unfinished import list', 'storage.type')(scope, ['function f() {', '  import {', '  const a = b;', '}'], ['2 const']),
+    ...drawn('names below an unfinished line of an import list', 'variable.other.readwrite')(scope, ['import {', '  a,', '  foo(`b${', '  document,', "} from 'c';"], ['3 document']),
+    ...drawn('a string that opens a list', 'string.quoted')(scope, ['export {', '  "a",', '  b,', "} from 'c';"], ['1 a']),
+    ...drawn('a name behind it', 'variable.other.readwrite')(scope, ['export {', '  "a",', '  document,', "} from 'c';"], ['2 document']),
+    // A class head typed above an import ends with it, and one among the names of a pattern with the pattern.
+    ...drawn('code below a class head in a pattern', 'punctuation.bracket.square')(scope, ['a(({', '  b,', '  class A', '  c,', '}) =>', '  d([', '    e(f),', '  ]));'], ['5 [', '7 ]']),
+    ...drawn('code below an unfinished class head', 'punctuation.bracket.curly')(scope, ['class A extends', "import { a } from 'b';", 'if (c) {', '}'], ['2 {', '3 }']),
     ...drawn('the words of a list', 'keyword.control')(scope, ["import { as as a, default as b } from 'c';", 'export {', '  d as default,', '  as', '};', 'import {', '  e,', 'if (f) g;'], ['0 import', '0 default', '2 as', '2 default', '!3 as', '7 if']),
     ...drawn('labels', 'entity.name.label')(scope, ['a: for (;;) {', '  break a;', '  continue a;', '}', 'switch (b) { case c: if (d) e(); }', 'f = { g: h };'], ['0 a', '1 a', '2 a', '!4 c', '!5 g']),
     ...callees(scope, ['a = of(1); return of(2);', 'for (const b of(c)) {}', 'process(1); require(2);'], ['0 of', '!1 of', '0 of', '2 process']),

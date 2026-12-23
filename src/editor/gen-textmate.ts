@@ -5638,7 +5638,8 @@ function finishedRules(of: Grammar): TmGrammar {
         }
       }
 
-      let end = '(?<=\\})';
+      // (no `;` and no closing bracket stands in a head: `class A extends` typed above `import { a } from "a";`)
+      let end = '(?<=\\})|(?=[;)\\]}])';
       const isTypeAlias = !decl.hasBody && decl.endHint === '=';
       if (isTypeAlias) {
         // Type alias: `type Foo = Type;` — scope covers the type body.
@@ -6331,7 +6332,21 @@ function finishedRules(of: Grammar): TmGrammar {
     const defaults = facts.valueWords, name = `(?:${defaults.length ? `(${any(defaults)})\\b|` : '()'}(${aName}))`;
     const ofName = lists.ofName.length ? `(?:\\b(${any(lists.ofName)})\\s+(?=(?!${as}\\b)(?:[${nameChars}]|${quotes})|${as}\\s+${as}\\s+(?:[${nameChars}]|${quotes})|${as}\\s*${after}))?` : '()';
     const renamed = `(${as})\\b(?:\\s+${name})?`, defaultScope = defaults.length ? scopeOf(defaults[0]) : bound;
-    const dots = facts.memberAccessTexts.length ? `^(?=\\s+${aName}\\s*(?:${facts.memberAccessTexts.map(escapeRegex).join('|')}))|` : '';
+    // what an element of a list can be, by its line: `import a from "b"` is none. (A string may be one, but it is no sign of a list
+    // unless it is renamed: `import {` typed above the strings of an array.)
+    const renamedString = `${quotes}[^"']*${quotes}\\s+${as}\\b`;
+    const element = `${escapeRegex(comma)}|${aName}(?:(?:\\s+${aName}){0,3}\\s*${after}|(?:\\s+${aName})?\\s+${as}\\s*${quotes})|${renamedString}`;
+    const inside = [element, quotes, '\\}', ...commentAhead].join('|');
+    // what goes on as no name of a list does (`a.b`), and what closes another bracket
+    const other = `^(?=\\s*(?:[)\\]]${facts.memberAccessTexts.length ? `|${aName}\\s*(?:${facts.memberAccessTexts.map(escapeRegex).join('|')})` : ''}))`;
+    repository['module-names'] = { patterns: [
+      ...commentIncludeKeys.map(k => ({ include: `#${k}` })),
+      { match: `(?<=${quotes})\\s+${renamed}`, captures: { '1': scopeOf(lists.renames), '2': defaultScope, '3': alias } },
+      { match: `${ofName}${name}(?:\\s+${renamed})?`, captures: {
+        ...lists.ofName.length ? { '1': scopeOf(lists.ofName[0]) } : {}, '2': defaultScope, '3': bound, '4': scopeOf(lists.renames), '5': defaultScope, '6': alias } },
+      ...literalLiteralKeys.map(k => ({ include: `#${k}` })),
+      { match: escapeRegex(comma), name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` },
+    ] };
     repository['module-list'] = {
       begin: `\\b(${any(lists.heads)})\\s+${lists.modifiers.length ? `(?:(${any(lists.modifiers)})\\s+)?` : '()'}${lists.named ? `(?:(${aName})\\s*(${escapeRegex(comma)})\\s*)?` : '()()'}(\\{)`,
       beginCaptures: {
@@ -6340,17 +6355,14 @@ function finishedRules(of: Grammar): TmGrammar {
         ...lists.named ? { '3': bound, '4': { name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` } } : {},
         '5': { name: `${getScope(scopeOverrides, '{') ?? 'punctuation.bracket.curly'}.${langName}` },
       },
-      // (a list still being typed ends at a line that is none and stands at the margin: one with an indent is typed into the list,
-      // and what stands below it goes on as names. But no name of a list has a `.` behind it: `import {` typed above code)
-      end: `(\\})|${dots}^(?=\\S)(?!\\}|${escapeRegex(comma)}|${[...commentAhead, quotes].join('|')}|${aName}(?:\\s+${aName}){0,3}\\s*(?:${after}|${quotes}))`,
+      // (`import {` typed above code: a list ends at a first line that can be no element of one)
+      end: `(\\})|^(?!\\s*(?:$|${inside}))`,
       endCaptures: { '1': { name: `${getScope(scopeOverrides, '}') ?? 'punctuation.bracket.curly'}.${langName}` } },
+      // (behind a line of names it is a list, and a line still being typed among the others does not end it, unless it stands at the
+      // margin or can be none of them)
       patterns: [
-        ...commentIncludeKeys.map(k => ({ include: `#${k}` })),
-        { match: `(?<=${quotes})\\s+${renamed}`, captures: { '1': scopeOf(lists.renames), '2': defaultScope, '3': alias } },
-        { match: `${ofName}${name}(?:\\s+${renamed})?`, captures: {
-          ...lists.ofName.length ? { '1': scopeOf(lists.ofName[0]) } : {}, '2': defaultScope, '3': bound, '4': scopeOf(lists.renames), '5': defaultScope, '6': alias } },
-        ...literalLiteralKeys.map(k => ({ include: `#${k}` })),
-        { match: escapeRegex(comma), name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` },
+        { begin: `^(?=\\s*(?:[${nameChars}${escapeForCharClass(comma)}]|${renamedString}))`, end: `(?=\\})|${other}|^(?=\\S)(?!${inside})`, patterns: [{ include: '#module-names' }] },
+        { include: '#module-names' },
       ],
     };
     topPatterns.push({ include: '#module-list' });
@@ -7012,7 +7024,8 @@ function finishedRules(of: Grammar): TmGrammar {
           ...Object.fromEntries(kinds.flatMap((k, i) => [[i * 2 + 3, declares], [i * 2 + 4, { name: `${k.scope}.${langName}` }]])),
           [kinds.length * 2 + 3]: { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: `(?=;|,${next ? `(?!\\s*${wholeName}${colon.replace('(', '(?:')})` : ''}|=(?!>))${typeEndsAtLine()}`,
+        // (a bracket that nothing in the type opened closes one around the declaration: `const a: Map<string,` above `},`)
+        end: `(?=[;)\\]}]|,${next ? `(?!\\s*${wholeName}${colon.replace('(', '(?:')})` : ''}|=(?!>))${typeEndsAtLine()}`,
         patterns: [
           ...next ? [{ match: `(,)\\s*(${wholeName})${colon}`, captures: {
             '1': { name: `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}` }, '2': { name: `${next.scope}.${langName}` }, '3': { name: `keyword.operator.type.annotation.${langName}` } } }] : [],

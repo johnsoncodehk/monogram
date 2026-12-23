@@ -326,8 +326,10 @@ function checkPlaces(): number {
 
 // ── entry points ─────────────────────────────────────────────────────────────────────────────
 const RECORD = 'test/style-record.json';
-type Rec = Record<string, { tokens: number; wrong: number; edits: number; editsSpread: number }>;
-const GATE_EDITS = 12, EDITS = 12;   // per file
+type Rec = Record<string, { tokens: number; wrong: number; edits: number; editsSpread: number; editsToEnd: number }>;
+// Edits per file. The gate has few files: with 12 it tried `import {` in six places of JavaScript, and a list that no longer ended
+// above code (9 % more edits that spread) went by unseen.
+const GATE_EDITS = 144, EDITS = 12;
 async function gate(write: boolean): Promise<number> {
   // the sample is fetched without the embedded grammars: a full --fetch on this machine must not change its counts
   EMBEDS = {};
@@ -337,12 +339,12 @@ async function gate(write: boolean): Promise<number> {
     const g = grade(lang, sampleFiles(lang), [await generated(lang)]), side = g.sides[0]!, was = old[lang];
     const typed = side.drawing.typing(lang, sampleFiles(lang), GATE_EDITS);
     if (g.rejected) { console.log(`✗ ${lang}: the parser rejects ${g.rejected} files of the sample`); failed++; }
-    now[lang] = { tokens: g.tokens, wrong: side.wrong, edits: typed.edits, editsSpread: typed.spread };
+    now[lang] = { tokens: g.tokens, wrong: side.wrong, edits: typed.edits, editsSpread: typed.spread, editsToEnd: typed.toEnd };
     line.push(`${lang} ${side.wrong}/${g.tokens}`);
     if (side.leaks) { failed++; console.log(`✗ ${lang}: ${side.leaks} rule(s) of the grammar stay open after the code they stand for has ended:`); show(side.leaked, 12); }
     if (write) continue;
     if (was?.tokens !== g.tokens || was.edits !== typed.edits) { console.log(`✗ ${lang}: ${g.tokens} tokens and ${typed.edits} edits, the record has ${was?.tokens} and ${was?.edits}: the sample or the measure changed; re-record with --gate --write`); failed++; continue; }
-    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['edits after which more than three lines below are drawn otherwise', was.editsSpread, typed.spread, typed.groups]] as const) {
+    for (const [what, a, b, groups] of [['tokens drawn wrong', was.wrong, side.wrong, side.wrongs], ['edits after which more than three lines below are drawn otherwise', was.editsSpread, typed.spread, typed.groups], ['edits after which everything down to the end of the file is drawn otherwise', was.editsToEnd, typed.toEnd, typed.groups]] as const) {
       if (a === b) continue;
       failed++;
       if (b < a) { console.log(`✗ ${lang}: ${what}: ${b}, the record has ${a}. Better: keep it with \`node test/style-grade.ts --gate --write\``); continue; }

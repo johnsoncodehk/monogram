@@ -2333,7 +2333,7 @@
           "include": "#extends-heritage-list-mrdv"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "class-anon-declaration": {
       "name": "meta.class.tsx",
@@ -2343,7 +2343,7 @@
           "name": "storage.type.class.tsx"
         }
       },
-      "end": "(?<=\\})",
+      "end": "(?<=\\})|(?=[;)\\]}])",
       "patterns": [
         {
           "include": "#extends-heritage-list-mrdv"
@@ -2366,7 +2366,7 @@
           "include": "#extends-heritage-list-mrdv"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "type-body": {
       "name": "meta.type.body.tsx",
@@ -2458,7 +2458,7 @@
           "include": "$self"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "namespace-declaration": {
       "name": "meta.namespace.tsx",
@@ -2482,7 +2482,7 @@
           "include": "$self"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "module-declaration": {
       "name": "meta.module.tsx",
@@ -2506,7 +2506,7 @@
           "include": "$self"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "constructor-declaration": {
       "name": "meta.constructor.tsx",
@@ -3224,43 +3224,7 @@
         }
       ]
     },
-    "module-list": {
-      "begin": "\\b(export|import)\\s+(?:(type)\\s+)?(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{)",
-      "beginCaptures": {
-        "1": {
-          "patterns": [
-            {
-              "match": "(export)|(import)",
-              "captures": {
-                "1": {
-                  "name": "keyword.control.export.tsx"
-                },
-                "2": {
-                  "name": "keyword.control.import.tsx"
-                }
-              }
-            }
-          ]
-        },
-        "2": {
-          "name": "keyword.control.type.tsx"
-        },
-        "3": {
-          "name": "variable.other.readwrite.tsx"
-        },
-        "4": {
-          "name": "punctuation.separator.comma.tsx"
-        },
-        "5": {
-          "name": "punctuation.bracket.curly.tsx"
-        }
-      },
-      "end": "(\\})|^(?=\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:\\.|\\?\\.))|^(?=\\S)(?!\\}|,|#!|//|/\\*|[\"']|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:(?:[,}]|$|#!|//|/\\*)|[\"']))",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.bracket.curly.tsx"
-        }
-      },
+    "module-names": {
       "patterns": [
         {
           "include": "#shebang"
@@ -3325,6 +3289,58 @@
         },
         {
           "include": "#punctuation-comma"
+        }
+      ]
+    },
+    "module-list": {
+      "begin": "\\b(export|import)\\s+(?:(type)\\s+)?(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "match": "(export)|(import)",
+              "captures": {
+                "1": {
+                  "name": "keyword.control.export.tsx"
+                },
+                "2": {
+                  "name": "keyword.control.import.tsx"
+                }
+              }
+            }
+          ]
+        },
+        "2": {
+          "name": "keyword.control.type.tsx"
+        },
+        "3": {
+          "name": "variable.other.readwrite.tsx"
+        },
+        "4": {
+          "name": "punctuation.separator.comma.tsx"
+        },
+        "5": {
+          "name": "punctuation.bracket.curly.tsx"
+        }
+      },
+      "end": "(\\})|^(?!\\s*(?:$|,|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:[,}]|$|#!|//|/\\*)|(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)?\\s+as\\s*[\"'])|[\"'][^\"']*[\"']\\s+as\\b|[\"']|\\}|#!|//|/\\*))",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.bracket.curly.tsx"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "^(?=\\s*(?:[a-zA-Z0-9_$\\x{80}-\\x{10FFFF},]|[\"'][^\"']*[\"']\\s+as\\b))",
+          "end": "(?=\\})|^(?=\\s*(?:[)\\]]|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:\\.|\\?\\.)))|^(?=\\S)(?!,|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:[,}]|$|#!|//|/\\*)|(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)?\\s+as\\s*[\"'])|[\"'][^\"']*[\"']\\s+as\\b|[\"']|\\}|#!|//|/\\*)",
+          "patterns": [
+            {
+              "include": "#module-names"
+            }
+          ]
+        },
+        {
+          "include": "#module-names"
         }
       ]
     },
@@ -4145,7 +4161,7 @@
           "name": "keyword.operator.type.annotation.tsx"
         }
       },
-      "end": "(?=;|,(?!\\s*[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:\\s*(?:!)?\\s*:))|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[;)\\]}]|,(?!\\s*[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:\\s*(?:!)?\\s*:))|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "match": "(,)\\s*([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(\\s*(?:!)?\\s*:)",

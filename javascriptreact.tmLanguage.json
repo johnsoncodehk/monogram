@@ -1674,7 +1674,7 @@
           "include": "#declaration-params-list-xwez"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "function-anon-declaration": {
       "name": "meta.function.js.jsx",
@@ -1716,7 +1716,7 @@
           "include": "$self"
         }
       ],
-      "end": "(?<=\\})"
+      "end": "(?<=\\})|(?=[;)\\]}])"
     },
     "class-anon-declaration": {
       "name": "meta.class.js.jsx",
@@ -1726,7 +1726,7 @@
           "name": "storage.type.class.js.jsx"
         }
       },
-      "end": "(?<=\\})",
+      "end": "(?<=\\})|(?=[;)\\]}])",
       "patterns": [
         {
           "include": "#extends-heritage"
@@ -2227,40 +2227,7 @@
         }
       ]
     },
-    "module-list": {
-      "begin": "\\b(export|import)\\s+()(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{)",
-      "beginCaptures": {
-        "1": {
-          "patterns": [
-            {
-              "match": "(export)|(import)",
-              "captures": {
-                "1": {
-                  "name": "keyword.control.export.js.jsx"
-                },
-                "2": {
-                  "name": "keyword.control.import.js.jsx"
-                }
-              }
-            }
-          ]
-        },
-        "3": {
-          "name": "variable.other.readwrite.js.jsx"
-        },
-        "4": {
-          "name": "punctuation.separator.comma.js.jsx"
-        },
-        "5": {
-          "name": "punctuation.bracket.curly.js.jsx"
-        }
-      },
-      "end": "(\\})|^(?=\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:\\.|\\?\\.))|^(?=\\S)(?!\\}|,|#!|//|/\\*|[\"']|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:(?:[,}]|$|#!|//|/\\*)|[\"']))",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.bracket.curly.js.jsx"
-        }
-      },
+    "module-names": {
       "patterns": [
         {
           "include": "#shebang"
@@ -2325,6 +2292,55 @@
         },
         {
           "include": "#punctuation-comma"
+        }
+      ]
+    },
+    "module-list": {
+      "begin": "\\b(export|import)\\s+()(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "match": "(export)|(import)",
+              "captures": {
+                "1": {
+                  "name": "keyword.control.export.js.jsx"
+                },
+                "2": {
+                  "name": "keyword.control.import.js.jsx"
+                }
+              }
+            }
+          ]
+        },
+        "3": {
+          "name": "variable.other.readwrite.js.jsx"
+        },
+        "4": {
+          "name": "punctuation.separator.comma.js.jsx"
+        },
+        "5": {
+          "name": "punctuation.bracket.curly.js.jsx"
+        }
+      },
+      "end": "(\\})|^(?!\\s*(?:$|,|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:[,}]|$|#!|//|/\\*)|(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)?\\s+as\\s*[\"'])|[\"'][^\"']*[\"']\\s+as\\b|[\"']|\\}|#!|//|/\\*))",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.bracket.curly.js.jsx"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "^(?=\\s*(?:[a-zA-Z0-9_$\\x{80}-\\x{10FFFF},]|[\"'][^\"']*[\"']\\s+as\\b))",
+          "end": "(?=\\})|^(?=\\s*(?:[)\\]]|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:\\.|\\?\\.)))|^(?=\\S)(?!,|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++(?:(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++){0,3}\\s*(?:[,}]|$|#!|//|/\\*)|(?:\\s+(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)?\\s+as\\s*[\"'])|[\"'][^\"']*[\"']\\s+as\\b|[\"']|\\}|#!|//|/\\*)",
+          "patterns": [
+            {
+              "include": "#module-names"
+            }
+          ]
+        },
+        {
+          "include": "#module-names"
         }
       ]
     },
