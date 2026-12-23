@@ -307,17 +307,26 @@ sample of 520 files of 23 more projects was counted once, on 2026-12-23: HTML 1 
 | YAML, second set of projects |  | 0.00% vs 0.00% | not counted |
 <!-- coverage:end -->
 
-The files of that table are the ones the grammars were first improved on; a second set of files comes from 47 other projects,
-chosen before anything was counted on them. Its column is the count at commit `2663b79b`, before any error found there was worked
-on, and is not updated: since then these files are no measure of code the grammars have not met. Tokens drawn wrong, counted by
-`test/style-grade.ts` (`--unseen` for the second set):
+The files of that table are the ones the grammars were first improved on, so they do not show how the grammars do on other code. For
+that a third sample was taken, of 37 projects that are in neither of the other two sets, chosen before anything was counted on them, and counted once,
+on 2026-12-23. Tokens drawn wrong, counted by `test/style-grade.ts` (`--third` for the third sample, `--unseen` for the second set):
 
-| Grammar | First set, today: Monogram vs official | Second set, at `2663b79b`: Monogram vs official |
-|---|---|---|
-| TypeScript | 141 vs 2,915 of 3,409,725 | 875 vs 8,024 of 2,947,361 |
-| TSX | 44 vs 2,416 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
-| JavaScript | 35 vs 331 of 1,087,340 | 516 vs 1,050 of 1,421,427 |
-| JSX | 19 vs 97 of 145,496 | 5 vs 321 of 335,206 |
+| Grammar | Third sample, code nobody had looked at: Monogram vs official | First set, today: Monogram vs official | Second set, at `2663b79b`: Monogram vs official |
+|---|---|---|---|
+| TypeScript | 405 (0.089%) vs 2,141 (0.469%) of 456,724 | 141 vs 2,915 of 3,409,725 | 1,029 vs 7,870 of 2,947,361 |
+| TSX | 5 (0.002%) vs 439 (0.191%) of 229,820 | 48 vs 2,412 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
+| JavaScript | 14 (0.003%) vs 133 (0.025%) of 539,979 | 35 vs 331 of 1,087,340 | 516 vs 1,050 of 1,421,427 |
+| JSX | 0 vs 26 (0.042%) of 62,261 | 19 vs 97 of 145,496 | 5 vs 321 of 335,206 |
+
+For TypeScript the share of wrong tokens is about twenty times that of the first set. Of the 405, 210 are in `using a = b` and `await using a = b`, where the grammar draws the name
+like a variable's and `await` like that of `await f()`; 117 more are in one file of type tests.
+
+**Until 2026-12-23 these figures were too good.** The count took the name in `using a = b` for a variable, though it cannot be assigned again,
+and the `await` of `await using` for control flow, though VS Code draws it like `const`. Both faults counted for Monogram and against VS Code's grammar.
+With the same grammars, counted again: third sample, TypeScript 267 -> 405 (VS Code's 2,279 -> 2,141); second set, TypeScript 875 -> 1,029 (8,024 -> 7,870); first set, TSX 44 -> 48 (2,416 -> 2,412).
+The other rows did not change.
+
+The second set comes from 47 other projects. Its column is the count at commit `2663b79b`, before any error found there was worked on, and is not updated.
 
 Of the 516 in JavaScript 341 are in prettier's own tests of Flow, a type syntax the JavaScript grammar does not have.
 

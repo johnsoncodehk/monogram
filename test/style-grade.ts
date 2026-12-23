@@ -257,6 +257,15 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'new A();', 'new', 'keyword.control.new', false],
   ['ts', 'const limit = 1;', 'limit', 'variable.other.constant', true],
   ['ts', 'const limit = 1;', 'limit', 'variable.other.readwrite', false],                      // it is not read-write
+  ['ts', '{ using file = open(); }', 'file', 'variable.other.constant', true],                 // a resource's name cannot be assigned again either
+  ['ts', '{ using file = open(); }', 'file', 'variable.other.readwrite', false],
+  ['ts', '{ await using file = open(); }', 'file', 'variable.other.constant', true],
+  ['ts', '{ await using file = open(); }', 'file', 'variable.other.readwrite', false],
+  ['ts', 'for (using file of files) {}', 'file ', 'variable.other.readwrite', false],
+  ['ts', '{ await using file = open(); }', 'await', 'storage.type', true],                     // one declaration with `using`, in its colour
+  ['ts', '{ await using file = open(); }', 'await', 'keyword.control.flow', false],
+  ['ts', 'for await (using file of files) {}', 'await', 'keyword.control.loop', true],         // the loop's word
+  ['ts', 'await open();', 'await', 'storage.type', false],
   ['ts', 'const run = () => 1;', 'run', 'entity.name.function', true],
   ['ts', 'const run = () => 1;', 'run', 'variable.other.constant', true],
   ['ts', 'let { width = MIN } = a;', 'MIN', 'variable.other.constant', true],                 // the default of a name is a value, not the name declared

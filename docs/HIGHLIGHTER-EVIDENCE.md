@@ -39,6 +39,33 @@ carries the records.
     is `<script src=a.js?pipe=sub>`, a value without quotes that holds a `=`. Unfinished lines after which more than three
     lines below change colour: YAML 157 of 3,312 (VS Code's 375), HTML 540 of 2,340 (568). The sample has a fifth of
     the tokens of the second set.
+  - *Third sample* of TypeScript, TSX, JavaScript and JSX (`--third`): 450, 405, 440 and 88 files of 10, 9, 10 and 8 further projects,
+    chosen by the projects' names and their number of files alone, and counted once on 2026-12-23. These figures stay in the README
+    whatever is corrected in the grammars later: 405 of 456,724 tokens wrong in TypeScript (VS Code's grammar 2,141), 5 of 229,820 in TSX (439),
+    14 of 539,979 in JavaScript (133), 0 of 62,261 in JSX (26). In TypeScript that is 0.089% of the tokens, where the first set has 0.004%: a set
+    the grammars were improved on says little about other code. Regions that did not end: 0, 4, 0 and 0 (VS Code's 16, 23, 0 and 0).
+    Two JavaScript files are left out because `tsc`'s parser rejects them, and 72 of the 160 taken for JSX because no element is in them.
+    Of the 405, 210 are in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
+    161 are a method with type arguments that no `(` follows on the same line, or whose arguments hold
+    an `import(…)`. 117 of these are in one file of type tests: `x.toEqualTypeOf<` is
+    drawn as a call there, and that it is none is only said two lines below, by `>;`.
+  - *Figures from before 2026-12-23 are too good for the generated grammars.* The third sample's first count gave TypeScript 267 (VS Code's grammar 2,279). Looking at the
+    errors showed that `test/style-roles.ts` treated the two forms of one declaration differently, each time in favour of the generated grammar:
+    - the name in `using a = b` was judged a variable, and the one in `await using a = b` a constant. Neither can be assigned again, so both are constants now.
+    - the `await` of `await using` was judged control flow, like that of `await f()`. VS Code's grammar draws it in the colour of `const`,
+      and what VS Code's grammar gives a keyword at its place is the rule (below).
+
+    All sets were then counted again with the same grammars. Every token that moved was right and is wrong for the generated grammar, and was wrong and is right
+    for VS Code's:
+
+    | Tokens drawn wrong | Generated grammar | VS Code's grammar |
+    |---|---|---|
+    | TypeScript, third sample | 267 -> 405 | 2,279 -> 2,141 |
+    | TypeScript, second set at `2663b79b` | 875 -> 1,029 | 8,024 -> 7,870 |
+    | TypeScript, second set, today's grammar | 520 -> 674 | 8,024 -> 7,870 |
+    | TSX, first set | 44 -> 48 | 2,416 -> 2,412 |
+
+    The other rows did not move.
   - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
     or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
     in `test/style-roles.ts`).

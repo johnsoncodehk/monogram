@@ -174,10 +174,48 @@ const UNSEEN_CORPUS: typeof CORPUS = {
   html: { 'sb-admin-2': 100, reveal: 100, impress: 100, 'backbone-docs': 100, 'underscore-docs': 100, 'aria-practices': 100, wcag: 100, jdk: 100, 'responsive-email': 100, cerberus: 100, 'mailgun-templates': 100, 'openbsd-www': 100, 'jquery-ui': 100, 'three-examples': 100, 'tfjs-examples': 100 },
   yaml: { pytorch: 80, 'dotnet-runtime': 80, gitlab: 80, istio: 80, 'argo-cd': 80, cilium: 80, 'microservices-demo': 80, 'compose-examples': 80, 'sentry-self-hosted': 80, 'learn-openapis': 80, 'digitalocean-openapi': 80, 'mattermost-api': 80, 'ansible-for-devops': 80, debops: 80, sigma: 80, 'semgrep-rules': 80, 'semantic-conventions': 80, rubocop: 80, 'discourse-config': 80, esphome: 80, 'cloudformation-templates': 80, 'elasticsearch-spec': 80, beats: 80 },
 };
-// A THIRD sample for YAML and HTML (`--third`), chosen by the same rule on 2026-12-23 when the grammars had been corrected on the
-// second one: no project or organisation of the first two. It was counted once, before anyone looked at a file of it, and that
-// count is what docs/HIGHLIGHTER-EVIDENCE.md gives for code the grammars were never fitted to.
+// A THIRD sample (`--third`), chosen by the same rule on 2026-12-23 when the grammars had been corrected on the second one: no
+// project or organisation of the first two (TypeScript, TSX, JavaScript and JSX by the projects' names and their number of files
+// alone). It is counted once, before anyone looks at a file of it, and that count is what the documents give for code the grammars
+// were never fitted to. Once its errors are worked on it is no such sample any more.
 const THIRD_GIT: typeof GIT = {
+  ionic: ['ionic-team/ionic-framework', '758061d1cf15e056086bcaced72f0d2e2250ce5e', unseen('*.ts', '*.mts', '*.cts')],
+  directus: ['directus/directus', '7ef25318fc81c6d713b03e8ba2cc78ee1989facf', unseen('*.ts', '*.mts', '*.cts')],
+  medusa: ['medusajs/medusa', '33ca9c417b793915d431f29bde82982892437473', unseen('*.ts', '*.mts', '*.cts')],
+  socketio: ['socketio/socket.io', '14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f', unseen('*.ts', '*.mts', '*.cts')],
+  trpc: ['trpc/trpc', 'cc244082da130563811707d8d3bd0bbfef1c99dd', unseen('*.ts', '*.mts', '*.cts')],
+  babylon: ['BabylonJS/Babylon.js', '9c2c383b19d5e402310f35988ffb626594fd8d5a', unseen('*.ts', '*.mts', '*.cts')],
+  jest: ['jestjs/jest', '4b85fca625bcb71a9b21d43972c3a99a0c717eee', unseen('*.ts', '*.mts', '*.cts')],
+  'typescript-eslint': ['typescript-eslint/typescript-eslint', '6a7b0eaaadc98efa44f277f72b64b8263ec93d63', unseen('*.ts', '*.mts', '*.cts')],
+  'apollo-client': ['apollographql/apollo-client', '20ccba6ee6c26d27f8b55257bb3216690d3ce5d3', unseen('*.ts', '*.mts', '*.cts')],
+  appsmith: ['appsmithorg/appsmith', '7292fd4e4f6eecb30a21d93d3741bf09c3fbfcc1', unseen('*.ts', '*.mts', '*.cts')],
+  plane: ['makeplane/plane', '2707a6bb4376a0983621a5f46a46cfabaf0c547b', unseen('*.tsx')],
+  novu: ['novuhq/novu', 'a513812c37a2144154286e1491927b222102b977', unseen('*.tsx')],
+  supabase: ['supabase/supabase', '1ff48067de411f3c3db58bf6a818f66ad5f34e10', unseen('*.tsx')],
+  langfuse: ['langfuse/langfuse', '3ffdca491e891faa981e9f47d85cef536a2d5398', unseen('*.tsx')],
+  tldraw: ['tldraw/tldraw', '4ef85f2787670b6eaaf5e4f94786dac1bac9bd93', unseen('*.tsx')],
+  chakra: ['chakra-ui/chakra-ui', 'da2c1080b6d69427045446517d6a9490983b7d91', unseen('*.tsx')],
+  refine: ['refinedev/refine', '2352eb5b6539e2f39ad9aef652279ad1dcf2c467', unseen('*.tsx')],
+  documenso: ['documenso/documenso', '1af80278910157ec04783552cfeafd2ce017fbad', unseen('*.tsx')],
+  jitsi: ['jitsi/jitsi-meet', '1990e3535d79ad3d246db0837dfdb5cb50c2c08c', unseen('*.tsx')],
+  axios: ['axios/axios', 'c044b62edc4eca49a19928a12cd480d706054e9f', unseen('*.js', '*.mjs', '*.cjs')],
+  leaflet: ['Leaflet/Leaflet', '56414c49f2aba2cd42231677a4a91892155d4d08', unseen('*.js', '*.mjs', '*.cjs')],
+  knex: ['knex/knex', 'e25d54bcb707714a17f5a5744eba5c4246bb4d1d', unseen('*.js', '*.mjs', '*.cjs')],
+  mocha: ['mochajs/mocha', '2276e75ae24b99718bf0ef639442d705f05cbbb2', unseen('*.js', '*.mjs', '*.cjs')],
+  handlebars: ['handlebars-lang/handlebars.js', '13a7a679910d2adbfe7f6fad61ce8f98426b0378', unseen('*.js', '*.mjs', '*.cjs')],
+  highlightjs: ['highlightjs/highlight.js', '7eefa151afd1dea4c51fe0ba534e6d3c0aa6ef94', unseen('*.js', '*.mjs', '*.cjs')],
+  select2: ['select2/select2', '03c2203450021d74cc545ebc537ad50f62a00ecf', unseen('*.js', '*.mjs', '*.cjs')],
+  hapi: ['hapijs/hapi', '8272e317ec86ca6ce46b2527855a719355d9f1f8', unseen('*.js', '*.mjs', '*.cjs')],
+  fastify: ['fastify/fastify', 'f3bb7ac715fcf8d6c25b19a57622f2369497eedc', unseen('*.js', '*.mjs', '*.cjs')],
+  marked: ['markedjs/marked', '3a833f4ea6172623349ce5514f14208b31dd29ef', unseen('*.js', '*.mjs', '*.cjs')],
+  bigbluebutton: ['bigbluebutton/bigbluebutton', '58db7de36196fe4bdd0438a4f10f05198567b67e', unseen('*.jsx', '*.js')],
+  'openedx-learning': ['openedx/frontend-app-learning', '48d2d200076edfa6f4c0a7641c94d10e6fd08431', unseen('*.jsx', '*.js')],
+  bookshelf: ['kentcdodds/bookshelf', '32e9e87db958de863bead65761bfbe2dec0eafd4', unseen('*.jsx', '*.js')],
+  realworld: ['gothinkster/react-redux-realworld-example-app', 'ee72eba4056392c95a27bc48d385d3f54ba38a18', unseen('*.jsx', '*.js')],
+  'decap-cms': ['decaporg/decap-cms', '0951b4e1a4b22d4387baedc84611a377efcfceee', unseen('*.jsx', '*.js')],
+  redash: ['getredash/redash', '4b6a2fad4c304960cc3a3c97d38184a86f6335fc', unseen('*.jsx', '*.js')],
+  yoast: ['Yoast/wordpress-seo', '81c99ea37e75110773054a05ed4c48947c2c2682', unseen('*.jsx', '*.js')],
+  keystone: ['keystonejs/keystone-classic', '6e5ba1142a0909c64a1a38e20f31fcf9bed6e4db', unseen('*.jsx', '*.js')],
   electron: ['electron/electron', '54b8578b4db6f629df14f2ee884235863ef710c8', unseen('*.yaml', '*.yml')],
   envoy: ['envoyproxy/envoy', '016f3419e6542138461f00f9b0b04a471abbf101', unseen('*.yaml', '*.yml')],
   tekton: ['tektoncd/pipeline', 'f4c3bd978b842183671ce116be3fe1a263735ad7', unseen('/examples/**/*.yaml', '/examples/**/*.yml')],
@@ -203,7 +241,10 @@ const THIRD_GIT: typeof GIT = {
   'wpt-semantics': ['web-platform-tests/wpt', 'fd54c708796e1c4d0e49fbd9635a5e90b6bf4e59', unseen('/html/semantics/**/*.html', '/html/semantics/**/*.htm')],
 };
 const THIRD_CORPUS: typeof CORPUS = {
-  ts: {}, tsx: {}, js: {}, jsx: {},
+  ts: { ionic: 45, directus: 45, medusa: 45, socketio: 45, trpc: 45, babylon: 45, jest: 45, 'typescript-eslint': 45, 'apollo-client': 45, appsmith: 45 },
+  tsx: { plane: 45, novu: 45, supabase: 45, langfuse: 45, tldraw: 45, chakra: 45, refine: 45, documenso: 45, jitsi: 45 },
+  js: { axios: 45, leaflet: 45, knex: 45, mocha: 45, handlebars: 45, highlightjs: 45, select2: 45, hapi: 45, fastify: 45, marked: 45 },
+  jsx: { bigbluebutton: 20, 'openedx-learning': 20, bookshelf: 20, realworld: 20, 'decap-cms': 20, redash: 20, yoast: 20, keystone: 20 },
   html: { 'material-lite': 22, dompurify: 22, 'ant-manual': 22, 'boost-regex': 22, 'postmark-templates': 22, 'sendgrid-templates': 22, 'closure-library': 22, cesium: 22, 'vis-network': 22, 'snap-svg': 22, 'wpt-semantics': 22 },
   yaml: { electron: 26, envoy: 26, tekton: 26, flux2: 26, immich: 26, dify: 26, 'openapi-directory': 26, 'ansible-hardening': 26, 'nuclei-templates': 26, 'datadog-integrations': 26, 'serverless-model': 26, zephyr: 26 },
 };

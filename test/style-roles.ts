@@ -143,6 +143,8 @@ const SAME: Record<string, string> = {
 };
 const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || (ts.isParenthesizedExpression(e) && isFunction(e.expression)));
 const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFunctionTypeNode(t) || (ts.isUnionTypeNode(t) && t.types.some(isFunctionType)) || (ts.isParenthesizedTypeNode(t) && isFunctionType(t.type)));
+/** Whether the names of a declaration cannot be assigned again: `const`, `using` and `await using` (whose flags are 2, 4 and 6: the bit of `const` alone finds the first and the last). */
+const isConstant = (list: ts.Node): boolean => !!(list.flags & ts.NodeFlags.Constant);
 /** The words VS Code draws as control flow wherever they stand; the other keywords are operators, declarations and modifiers. */
 const CONTROL = new Set([K.IfKeyword, K.ElseKeyword, K.SwitchKeyword, K.CaseKeyword, K.DefaultKeyword, K.ForKeyword, K.WhileKeyword, K.DoKeyword, K.BreakKeyword, K.ContinueKeyword, K.ReturnKeyword, K.AwaitKeyword, K.YieldKeyword,
   K.TryKeyword, K.CatchKeyword, K.FinallyKeyword, K.ThrowKeyword, K.WithKeyword, K.ImportKeyword, K.ExportKeyword, K.FromKeyword, K.AsKeyword, K.SatisfiesKeyword]);
@@ -150,6 +152,7 @@ function keywordRole(n: ts.Node): string {
   const p = n.parent;
   const control = n.kind === K.ImportKeyword ? !ts.isImportTypeNode(p) && !ts.isCallExpression(p)       // `import('a')`: an operator, in a type and in code
     : n.kind === K.TypeKeyword ? !ts.isTypeAliasDeclaration(p)                                          // `import type`, `export type`, `{ type A }`
+      : n.kind === K.AwaitKeyword ? !ts.isVariableDeclarationList(p)                                    // `await using a`: with `using` the head of a declaration
       : n.kind === K.NewKeyword ? ts.isConstructorTypeNode(p)                                           // `new () => T` as a type
         : CONTROL.has(n.kind);
   return control ? 'keyword.control' : 'keyword';
@@ -182,13 +185,13 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
   if ((ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p)) && p.name === n) return 'accessor.decl';
   if (ts.isVariableDeclaration(p) && p.name === n) {
     if (ts.isCatchClause(g)) return 'variable.catch';
-    const fn = isFunction(p.initializer) || isFunctionType(p.type), constant = !!(p.parent.flags & ts.NodeFlags.Const);
+    const fn = isFunction(p.initializer) || isFunctionType(p.type), constant = isConstant(p.parent);
     return constant ? (fn ? 'const.fn' : 'const.decl') : fn ? 'variable.fn' : /^[A-Z][A-Z0-9_]+$/.test(text) ? 'variable.caps' : 'variable.decl';
   }
   if (ts.isBindingElement(p) && p.initializer === n) return valueRole(n);                  // `{ a = B }`: the default, not the name
   if (ts.isBindingElement(p) && p.name === n) {
     let r: ts.Node = p; while (ts.isBindingElement(r) || ts.isObjectBindingPattern(r) || ts.isArrayBindingPattern(r)) r = r.parent;
-    return ts.isParameter(r) ? 'parameter' : !ts.isVariableDeclaration(r) || ts.isCatchClause(r.parent) ? 'variable.catch' : r.parent.flags & ts.NodeFlags.Const ? 'const.decl' : 'variable.decl';
+    return ts.isParameter(r) ? 'parameter' : !ts.isVariableDeclaration(r) || ts.isCatchClause(r.parent) ? 'variable.catch' : isConstant(r.parent) ? 'const.decl' : 'variable.decl';
   }
   if ((ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p)) && p.name === n) return isFunction(p.initializer) || (ts.isPropertyDeclaration(p) && isFunctionType(p.type)) ? 'property.fn' : 'property.decl';
   if (ts.isPropertySignature(p)) return isFunctionType(p.type) ? 'property.fn' : 'property.decl';
