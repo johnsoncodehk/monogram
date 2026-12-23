@@ -290,7 +290,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     { doc: '? a\n: [b,\n c]\n--- x\n...\n', ins: INDENT_INS },
     // the windowed relex, by edits after which the text does not lex (the others: EDIT_SCENARIOS): a quoted scalar cut at a
     // document marker was matched up to its closer after the marker (delete that one); a quote that is more of a plain scalar in a
-    // flow was read to the end of the text (type its closer there); the restart's line column (`x`'s, which `t` must pass: delete a blank before `t`)
+    // flow was read to the end of the text (type its closer there); the restart's holder (`x`'s, which `t` must pass: delete a blank before `t`)
+    { doc: '? ? a\n  : - k: b\n      j: c\n: - - []: d\n      e: f\n    - g\n', ins: [' ', '- '] },
     { doc: 'a: "b\n---\nc: d"\ne: f\n', ins: ['"'] },
     { doc: 'a: [b\n "c, d]\ne: f\ng: h\n', ins: ['"'] },
     { doc: 'a:\n    b: 1\n  x: [1,\n   2] y: "s\n   t"\nz: 1\n', ins: [' '] },
@@ -658,11 +659,25 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '? a\n: b\nc: d\n', batches: [[[6, 6, '- ']]] },
     { init: '%TAG !e! tag:x,2000:\n---\na: b\nc: d\n', batches: [[[33, 33, '!e!t ']]] },
     { init: '%TAG !e! tag:x,2000:\n---\na: b\nc: d\n', batches: [[[24, 24, ' !e!t']]] },
-    // inside a flow; after a block scalar (the text's first token: no NEWLINE follows it).
+    // inside a flow; after a block scalar.
     { init: 'a: [b,\n c,\n d,\n e]\nf: g\n', batches: [[[12, 12, 'x: ']]] },
-    { init: '  |\n   b\n# x\n  d\n', batches: [[[15, 15, 'x']]] },
+    { init: 'k: |\n  b\n# x\nd: e\n', batches: [[[13, 13, 'x']]] },
     // The resync: the same token at the same stack height, under another column of the stack.
     { init: 'a:\n    b:\n      c: 1\n      d: 2\n   e: 3\n   f: 4\n', batches: [[[3, 4, '']]] },
+    // The same token on the same stack, held by another node: `- b` is text of `a`, until a `- ` before `&x` makes it the next item.
+    { init: 'k:\n  &x\n      a\n  - b\n' + 'j: c\n'.repeat(20), batches: [[[5, 5, '- ']], [[5, 7, '']]], minReused: 19 },
+    // Levels opened by several indicators of one line: their columns read back at a restart, and lost and found by an edit of the line.
+    { init: '- - - a\n' + '    - b\n'.repeat(20) + '  - c\n', batches: [[[79, 79, 'x']], [[4, 6, '']], [[4, 4, '- ']]] },
+    { init: '- []: a\n  b: c\nd\n', batches: [[[4, 5, '']], [[4, 4, ':']]] },
+    // The outer `?` still waits when the inner one has its `:`; the inner one waits at the column of its own level.
+    { init: '? ? a\n  : b\nc: d\n', batches: [[[12, 12, ': - ']]] },
+    { init: '- ? a\n  : b\n', batches: [[[10, 10, '- c: ']]] },
+    // The holder read back at a restart: the edit is on the line after the token.
+    { init: 'k:\n  &x\n      a\n  - b\nj: c\n', batches: [[[20, 20, 'd']], [[18, 19, '']]] },
+    // The holder's column alone changes what a further line is; a further line begins and ends at a comment, a `:` and a column.
+    { init: 'k: a\n    b\n  | c\nj: d\nl: e\n', batches: [[[15, 15, ':']], [[15, 16, '']], [[12, 12, '#']], [[12, 13, '']], [[10, 12, '']]] },
+    { init: 'k: a\n    b\n  c\nj: d\nl: e\n', batches: [[[0, 0, '- ']], [[0, 2, '']], [[0, 0, ' - ']], [[9, 10, ' ']], [[9, 10, '\n']]] },
+    { init: '---\n  a: b\n  c: d\n---\n- e\n', batches: [[[4, 6, '']], [[11, 13, '']], [[4, 4, ' ']], [[12, 12, ' ']]] },
   ],
   calc: [
     { init: '1+2*3', batches: [[[3, 3, '4']]] },

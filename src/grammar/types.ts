@@ -683,7 +683,7 @@ export interface IndentConfig {
   };
   comment?: string;       // line-comment introducer ignored for indentation (e.g. '#')
   // The mapping KEY/VALUE separator literal (YAML `:`). The ONE source of truth for "what glyph
-  // separates a mapping key from its value": BOTH the lexer's key-line sniffs (`lineHasKeySeparator`,
+  // separates a mapping key from its value": BOTH the lexer's key-line sniffs (the plain-scalar fold,
   // `startsBlockStructuralNode`, the compact-key pairing) AND the derived highlighter's multi-line
   // plain-scalar fold regions (gen-textmate §2a′/§2a″) recognise a `key:`-led line as STRUCTURAL from this
   // field — so parser and highlighter agree for ANY separator. Declared here (not hardcoded) so the
@@ -693,8 +693,8 @@ export interface IndentConfig {
   // following more-indented lines are verbatim content emitted as ONE token (like raw-text, but
   // bounded by indentation rather than a close tag). `introducers` are the leading chars (['|','>']).
   // `documentMarkers` (e.g. ['---','...']) are col-0 strings that ALWAYS terminate a block scalar
-  // (a doc boundary outranks indentation) and, when one heads the introducer's line (`--- >`),
-  // mark it a document-ROOT scalar whose content may sit at column 0 (auto-detected, parent = -1).
+  // (a doc boundary outranks indentation). The content is indented more than the node that holds the
+  // scalar; a document's own node is held by none, so its content may sit at column 0.
   // `indicatorScope` (optional) re-scopes just the `|`/`>`(+chomping/indent) introducer — a structural
   // control sigil, not content; absent → the block-scalar token's own scope (introducer reads as the
   // body string). The body always keeps the token scope; only the introducer capture is re-scoped.
@@ -712,9 +712,9 @@ export interface IndentConfig {
   // `keyValueSeparator`. yaml-test-suite 5MUD / 5T43 / 9MMW / C2DT / K3WX.
   flowSeparatorAfterTokens?: string[];
   // Plain-scalar CONTINUATION fold MEMBERSHIP: the token TYPES that participate in YAML's plain-scalar
-  // folding — a more-indented line right after one of these LEAF scalars (or an adjacent one inside a
-  // flow collection) is a CONTINUATION of that scalar, not a new node. Drives the block-context fold
-  // (a deeper line after a plain leaf), the flow illegal-head continuation, and the flow multi-line
+  // folding — a line right after one of these LEAF scalars, indented more than the node that holds the scalar (or an adjacent
+  // one inside a flow collection), is a CONTINUATION of that scalar whatever it begins with, not a new node, unless a key
+  // separator stands in it. Drives the block-context fold (each such line one token, after an INDENT or a NEWLINE), the flow illegal-head continuation, and the flow multi-line
   // merge post-pass. The LAST-named token is the generic catch-all used as the emitted CONTINUATION
   // token type and whose `pattern` matches a folded body (declaration order is specific-before-general,
   // so the broadest plain is last). This is an EXPLICIT, mode-neutral list — folding is OFF unless a

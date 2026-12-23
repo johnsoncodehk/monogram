@@ -1882,9 +1882,27 @@ export const CASES: Case[] = [
       // in block text a `:` needs a blank after it: `:{` `:[` `:,` separate inside a flow collection alone
       'pattern: ^[a-z]+:[0-9]+$\n', 'a: x{{ b }}:{{ c }}\n', 'a: ([^:]+)(?::x)?\n', 'a: b:]c\n', 'a: b:}c\n', 'a:,b\n', '- a:{b\n', '? a:[ b\n: c\n',
       '{a:,b}\n', '[a:]\n', '{a:{b}}\n', '[a:[b], c]\n', 'k: {a:,b}\n', '{"a":[b], "c":{d: e}}\n',
+      // A further line of a plain value is indented more than the node that holds the value; its column is free,
+      'k: a\n    b\n  c\n', 'k: a\n  b\n    c\n', 'k:\n    a\n  b\nj: 1\n', '- k: a\n      b\n   c\n', 'a\n  b\n c\nd\n',
+      // so is its first character; an empty line stands between two lines of the value,
+      'k: a\n  b\n  | c\n', 'k: a\n  b\n  ` c\n', 'k: a\n  b\n  [c\n', 'k: a\n  b\n  - c\n', 'k: a\n  b\n  2\n  %c\n', 'k: a\n  b\n\n c\n', 'k: a\n  b\n  \tc\n', 'k: a\n  b:[c\n',
+      // and a document marker or a line at the holder's column ends it.
+      'a\nb\n---\nc\n', 'k: a\n  b\n...\nc\n', 'k:\n  - a\n   - b\n  - c\n',
+      // The same holds for the lines of a block scalar and of a quoted one that stand on a line of their own, and behind a property.
+      'k:\n  |\n a\n', 'k:\n  - |\n    \t', '  |\n\t', 'k:\n  &x "a\n b"\n', '&x a\nb\n', 'k: &x\n  a\n b\n',
+      // The root node may be indented, after a marker as without one.
+      '---\n  a: b\n', '---\n  - a\n  - b\n', '---\n  a\nb\n', '---\n  {a: b}\n', '---\n  |\n a\n', '---\n  "a\nb"\n', '---\n  &x\n  a: b\n', '--- &x a\nb\n', '---\n  a: b\n...\n  c: d\n---\n  - e\n',
+      // Every indicator of a line whose content begins a collection opens a level at that content's column: a second `-`, a key after it,
+      '- - - a\n    - b\n  - c\n', '- - k: a\n    j: b\n', '- - k: |\n     a\n    j: b\n', '-   - - a\n      - b\n', '- ? a\n  : b: c\n    d: e\n',
+      // the `:` of an explicit entry (of the innermost `?` that waits), and a key that is a flow collection or an alias.
+      '? a\n: k: b\n  j: c\n', '? ? a\n  : b\n: - - c\n    - d\n', '- []: a\n  j: b\n', '? [a: "]:"]: b\n  c: d\n: e\n', '- &x a: *x\n- *x : b\n  c: d\n', "- [it's]: a\n  b: c\n",
     ],
     // inside one, a second `:` before an indicator separates again
-    reject: ['{a: b:,c}\n', '{a: b:}\n', '{a: b:[c]}\n', 'a: [1', 'a:\n\t- b\n', '!e!t a\n', 'a: "q\nr"\n', 'k: |\n \n  \n text\n', 'a: [b\nc]\n', 'a: b: c\n', '- a\n -b: c\n  - d\n', '{a: 1}}'],
+    reject: ['{a: b:,c}\n', '{a: b:}\n', '{a: b:[c]}\n', 'a: [1', 'a:\n\t- b\n', '!e!t a\n', 'a: "q\nr"\n', 'k: |\n \n  \n text\n', 'a: [b\nc]\n', 'a: b: c\n', '- a\n -b: c\n  - d\n', '{a: 1}}',
+      // no further lines: a key, a line after a comment, one at the column of the node that holds the value, a tab for an indentation
+      'k: a\n  b\n  c: d\n', 'k: a\n  "b: c"\n', 'k: a\n  b\n  # c\n  d\n', 'k: a\n  b # c\n  d\n', 'k: a\n  b\nc\n', 'k: a\n  b\n- c\n', '- k: a\n    b\n  c\n', 'k: a\n  b\n\tc\n',
+      '- - - a\n    b\n', '- - k: a\n  j: b\n', '- \tk: a\n', ': b: c\n', '- ["a]: b\n  c: d\n',
+      '- k: "a\n  b"\n', '---\n  a: b\nc: d\n', '---\n  a: b\n c: d\n'],
   },
   {
     // Markup mode (MarkupPlan). The inputs are test/html-cases.ts's, the lists test/html-conformance.ts

@@ -114,13 +114,15 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // The JSX names of a namespace's local part and of a member carry their own hyphens (`a:b-c`, `a.b-c`), each with
 // `sameLine`, and stand twice, after a plain first word and after a hyphenated one: lowered +6 jsx / tsx. `declare` before a declaration that is not `global`:
 // no declaration of the tree-sitter grammar begins with `global` (the relaxation of that arm), so the test is vacuous (+1 ts / tsx).
+// YAML's node of several plain lines (Node twice, IndentedValueNode) has a `noCommentBefore` before each further line: scanner +3, dropped;
+// tree-sitter's grammar reads a line after a comment as more of the scalar there, as in the folds it had.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
   typescript:      { lowered: 165, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 66, 'left-context': 2 },
   javascriptreact: { lowered: 79,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
   // (lookahead: two more than typescript's, the arrow arms' `not(<Name>)`, jsx.ts noLoneName)
   typescriptreact: { lowered: 173, vacuous: 65, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 83, lookahead: 68, 'left-context': 2 },
-  yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
+  yaml:            { lowered: 1,  scanner: 19, lookahead1: 6 },
 };
 
 const count = (rs: AssertionRecord[]) => {

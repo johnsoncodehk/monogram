@@ -22,6 +22,7 @@ carries the records.
   The official parser's source is instrumented by block coverage. *agree* is the share of the
   official parser's reached branches that at least one corpus file reaches on which both
   parsers give the same verdict (accept/reject; for HTML, parse-tree equality against parse5).
+  It says nothing about the trees of the other languages; the values YAML's trees hold have a gate of their own, `test/yaml-values.ts`.
   *covered* is the share of the official parser's branches the corpus reaches at all, so read
   *agree* as "on the covered portion".
 - **Tokens drawn wrong** ([`test/style-grade.ts`](../test/style-grade.ts)): every token of about 8,500 real

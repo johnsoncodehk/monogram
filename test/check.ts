@@ -146,6 +146,8 @@ const GATES: Gate[] = [
   { group: 'highlighter', name: 'raw-text-case-sites', args: ['test/raw-text-case-sites.ts'] },
   { group: 'core', name: 'indent-extensions', args: ['test/indent-extensions.ts'] },
   { group: 'core', name: 'inert-elements', args: ['test/inert-elements.ts'] },
+  // the value of every text both parsers accept: a wrong tree is not seen by accepting and rejecting the same texts
+  { group: 'yaml', name: 'values', args: ['test/yaml-values.ts'] },
   { group: 'yaml', name: 'issue12-regressions', args: ['test/yaml-issue12-regressions.ts'] },
   // the YAML TextMate site checks, one section each (formerly depth-witnesses, depth-sites, flow-sites,
   // compact-nest-sites, deepest-sibling, blockscalar-depth)

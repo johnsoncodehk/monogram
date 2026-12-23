@@ -307,6 +307,11 @@ sample of 520 files of 23 more projects was counted once, on 2026-12-23: HTML 1 
 | YAML, second set of projects |  | 0.00% vs 0.00% | not counted |
 <!-- coverage:end -->
 
+*agree* means that both parsers accept and reject the same texts; only for HTML does it mean the same tree. For YAML the trees are
+compared apart: of the 406 texts of yaml-test-suite both parsers accept the same 312, and 305 of these hold the same value. On three the
+`yaml` package differs from the suite and Monogram does not; on four Monogram is wrong
+([docs/CORRECTNESS.md](docs/CORRECTNESS.md#known-gaps-yaml), checked by `test/yaml-values.ts`).
+
 The files of that table are the ones the grammars were first improved on, so they do not show how the grammars do on other code. For
 that a third sample was taken, of 37 projects that are in neither of the other two sets, chosen before anything was counted on them, and counted once,
 on 2026-12-23. Tokens drawn wrong, counted by `test/style-grade.ts` (`--third` for the third sample, `--unseen` for the second set):

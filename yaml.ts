@@ -4,9 +4,7 @@
 //
 // First-cut coverage: block + flow mappings & sequences, plain / single / double-quoted scalars,
 // anchors (&a) / aliases (*a) / tags (!!t), comments (#), document markers (--- / ...).
-// KNOWN first-cut gaps (the src-coverage metric localizes them against yaml-test-suite):
-//   block scalars (`|`, `>`), plain scalars containing ':' (e.g. URLs) or trailing '# comment',
-//   explicit/complex keys (`? key`), multi-line plain scalars, directives (`%YAML`).
+// Where the tree is still wrong: docs/CORRECTNESS.md "Known gaps: YAML".
 import {
   token, rule, defineGrammar, alt, many, many1, opt, not, noCommentBefore, noMultilineFlowBefore,
   altPattern, optPattern, seq, oneOf, noneOf, range, star, plus, repeat, followedBy, notFollowedBy,
@@ -258,6 +256,9 @@ const ContentNode = rule(() => [alt(BlockSequence, ExplicitMapping, EmptyKeyMapp
 // value is empty. The scalar-led branch stays LEFT-FACTORED via MappingOrScalar (a trailing ':'
 // decides mapping-vs-scalar) so BlockMapping and Scalar share no FIRST token.
 //
+// `foldedLines` is the scalar whose further lines are NEWLINE-led. It may stand only where a node leads its line, as here:
+// after a `:` or `-` a NEWLINE begins a sibling.
+//
 // The anchor/tag prefix is written INLINE as `opt(Anchor), opt(Tag)` (with a second tag-first
 // `[Tag, Anchor]` branch for `!!t &a`) rather than via the `Property` rule, and the content is an
 // INLINE `alt(…)`: gen-textmate's explicit-key prefix detector recognises a node prefix as an
@@ -271,7 +272,7 @@ const nodeContentAlts = () => [
   // MappingFromFlow precedes the bare FlowMapping/FlowSequence: this is a NESTED alt (first-match,
   // not longest), so the flow-keyed-mapping form must be tried before the bare-flow form. It fails
   // fast when no `:` follows the flow, so a bare flow node still falls through to FlowMapping/Sequence.
-  BlockSequence, ExplicitMapping, EmptyKeyMapping, MappingFromFlow, FlowMapping, FlowSequence, AliasOrKeyed, MappingOrScalar,
+  BlockSequence, ExplicitMapping, EmptyKeyMapping, MappingFromFlow, FlowMapping, FlowSequence, AliasOrKeyed, foldedLines(), MappingOrScalar,
 ] as const;
 // `not('-')` after the property: a block SEQUENCE may not begin INLINE after a node property — a
 // `-` indicator must start a fresh line, so `&anchor - seq` / `!!seq - a` are illegal (the valid
@@ -287,6 +288,10 @@ const Node = rule(() => [
   BlockSequence,
 ]);
 
+// Where the lines of a plain scalar end is the lexer's to say (src/ir/indent-family.ts): each further line is one Plain token, and
+// the structural token before it an INDENT, for a second line deeper than its block, or a NEWLINE. The column of a further line is
+// free as long as it is more than that of the node that holds the scalar, and so is its first character.
+const foldedLines = () => [alt(Num, BoolNull, Plain), many1(noCommentBefore, Newline, Plain)] as const;
 // A multi-line PLAIN scalar folded across an indented continuation: an unquoted scalar (plain /
 // numeric-looking / bool-looking — a multi-line continuation makes them all plain strings, so
 // `1\n more` is the string "1 more", yaml-test-suite cousins of A984) followed by an INDENTED run
@@ -301,37 +306,17 @@ const Node = rule(() => [
 // stamps the comment flag onto the first token it emits after a skipped comment — which is that
 // Indent / Newline, not the following Plain.
 const foldedPlain = () => [alt(Num, BoolNull, Plain), noCommentBefore, Indent, alt(Num, BoolNull, Plain), many(noCommentBefore, Newline, alt(Num, BoolNull, Plain)), Dedent] as const;
-// A SAME-COLUMN multi-line plain scalar that is the SOLE LEADING content of an INDENTED block
-// (`key:\n  a\n  b` → "a b"; yaml-test-suite 4CQQ / RZT7 / UGM3). The continuation lines sit at the
-// scalar's own column, bounded by the block's Indent/Dedent. Written as a whole `Indent … Dedent`
-// (not just the inner run) and added as a sibling of the plain `[Indent, Node, Dedent]` value
-// branch: the parser's longest-match picks this when the block's first node is a plain scalar with
-// ≥1 same-column continuation line, and falls back to `[Indent, Node, Dedent]` otherwise. Because it
-// requires the unquoted scalar to be the block's FIRST token, it never fires on a block that opens
-// with a sequence / mapping (`key:\n - a\n - b\n invalid` keeps the trailing `invalid` unconsumed →
-// reject, as the oracle requires). many1 = at least one continuation. Comment-guarded like
-// foldedPlain. This is the in-block (bounded) same-column fold ONLY; the doc-level same-column fold
-// is deliberately NOT modelled (it over-accepts `a: b\nc` / `- a\n- b\nc` and can't be CFG-gated).
-const foldedPlainBlock = () => [Indent, alt(Num, BoolNull, Plain), many1(noCommentBefore, Newline, Plain), Dedent] as const;
-// A DOCUMENT-BODY same-column (and across-indent) multi-line plain scalar fold: an unquoted scalar
-// followed by ≥1 continuation that is either a SAME-column line (`Newline Plain`) or a more-indented
-// run (`Indent Plain (Newline Plain)* Dedent`). At document-body level (no enclosing key/item) a
-// same-column `Newline Plain` is a CONTINUATION of the scalar, not a sibling — `---word1\nword2`,
-// `a\nb\n  c\nd\n\ne`, the directive-looking `---\nscalar\n%YAML 1.2` (the `%…` line folds as plain
-// content), etc. (yaml-test-suite 82AN/9YRD/EX5H/EXG3/HS5T/XLQ9/M7A3). This is reachable ONLY from
-// document-body positions; in a VALUE/ITEM position a same-column `Newline Plain` IS a sibling, so
-// putting this in the shared MappingOrScalar would over-accept `a: b\nc` / `- a\n- b\nc`. The
-// continuation must be a bare `Plain`: a `b: c` line lexes `b` as the Key token (a `:` follows), so
-// it does NOT extend the fold and a structural continuation stays a reject (the FP gate). Each
-// continuation is `noCommentBefore`-guarded — a comment ENDS a plain scalar (a `# …` line, or an
-// inline `b # c`, must not be folded in). many1 ⇒ a bare single scalar is NOT a fold (it stays the
-// ordinary Scalar/Node path), so DocFold only ever fires on a genuine ≥2-line plain scalar.
-// A continuation LINE of a fold: a bare `Plain`, or a `%…` line that the lexer eagerly tokenised as
-// a directive but which — because it follows a plain-scalar line inside a document body — is actually
-// plain CONTENT (`---\nscalar\n%YAML 1.2`, XLQ9 — the "unmodeled doc fold" the directive-in-body
-// rejection deliberately leaves; a `%…` as the FIRST body token has no preceding scalar so DocFold
-// never reaches it and it stays a reject). The directive tokens carry no real key separator, so they
-// can only ever be folded content here, never reintroduce a structural mapping.
+// A plain scalar that leads the lines of an INDENTED block and whose second line is not deeper than the block
+// (`key:\n  a\n  b` → "a b"; yaml-test-suite 4CQQ / RZT7 / UGM3). Written as a whole `Indent … Dedent` and added as a
+// sibling of the plain `[Indent, Node, Dedent]` value branch, which holds every other node. It never fires on a block that
+// opens with a sequence / mapping (`key:\n - a\n - b\n invalid` keeps the trailing `invalid` unconsumed → reject).
+const foldedPlainBlock = () => [Indent, ...foldedLines(), Dedent] as const;
+// A plain scalar of several lines as a DOCUMENT's node (no key or item holds it, so a further line may stand at column 0:
+// `---word1\nword2`, `a\nb\n  c\nd\n\ne`; yaml-test-suite 82AN/9YRD/EX5H/EXG3/HS5T/XLQ9/M7A3). Reachable ONLY from document
+// positions: in a VALUE/ITEM position a NEWLINE before a scalar begins a sibling. many1 ⇒ a scalar of one line is NOT a fold (it
+// stays the ordinary Scalar/Node path). A `b: c` line is no further line (its `b` is a Key), and a comment ends the scalar
+// (`noCommentBefore`). A `%…` line after the scalar's first is its text (`---\nscalar\n%YAML 1.2`, XLQ9), which the lexer says; the
+// directive tokens stand here for the tree-sitter grammar, whose lexer does not. A `%…` as a body's FIRST line stays a reject.
 const foldLine = () => alt(Plain, YamlDirective, Directive);
 const DocFold = rule(() => [
   [alt(Num, BoolNull, Plain), many1(alt(
@@ -444,6 +429,7 @@ const MapValue = rule(() => [foldedPlain(), foldedPlainBlock(), [Indent, Node, D
 // A bare (property-less) ContentNode is unrestricted.
 const IndentedValueNode = rule(() => [
   [Property, alt([Indent, IndentedValueNode, Dedent], CollectionContent)],
+  foldedLines(),
   ContentNode,
 ]);
 // A node content that is a COLLECTION (never a bare scalar): a block/flow sequence or mapping, an
@@ -545,7 +531,7 @@ const FlowSequence = rule(() => [['[', opt(FlowSeqEntry, many(',', FlowSeqEntry)
 // line / indented (`--- !!map\n? a\n: b`, `--- !!str\nfoo`) or inline (`--- &a foo`); its inline
 // content is likewise a bare scalar / flow / alias, never an on-the-line block collection.
 const InlineDocNode = rule(() => [
-  [Property, opt(alt([Indent, DocFold, Dedent], [Indent, Node, Dedent], [Newline, DocFold], [Newline, Node], FlowMapping, FlowSequence, Alias, Scalar))],
+  [Property, opt(alt([Indent, DocFold, Dedent], [Indent, Node, Dedent], [Newline, DocFold], [Newline, Node], FlowMapping, FlowSequence, Alias, DocFold, Scalar))],
   DocFold,
   alt(FlowMapping, FlowSequence, Alias, Scalar),
 ]);
@@ -555,9 +541,9 @@ const InlineDocNode = rule(() => [
 // NEWLINE is tolerated only ADJACENT to a marker (`---`/`...`/directive) via opt(Newline), and a
 // bare second document requires a `---` — so `node\nbare` (two implicit docs) is rejected (the
 // `many` body needs a DocStart) while `node\n---\nnode` and `---\nnode` parse.
-// The (non-empty) body of an explicit `--- …` document: a NEWLINE-led full Node (block collections
-// allowed, since they begin on the NEXT line) or a same-line InlineDocNode. Both branches are
-// NON-nullable (branch 1 starts with a required Newline, branch 2 with a required InlineDocNode),
+// The (non-empty) body of an explicit `--- …` document: a full Node on the lines after it (block collections
+// allowed), at column 0 (NEWLINE) or indented (INDENT: YAML 1.2.2 [207], the root node's parent has no column), or a
+// same-line InlineDocNode. Every branch is NON-nullable (each starts with a required token or InlineDocNode),
 // so this rule never matches purely empty — a rule whose only match is empty returns null
 // (parseNonRec requires forward progress) and would break the enclosing `many`. The EMPTY document
 // body (`---` then nothing, e.g. `---\n---`) is handled by the `opt(ExplicitDocBody)` at the call
@@ -571,7 +557,8 @@ const InlineDocNode = rule(() => [
 // that is actually a plain scalar (`---\nscalar\n%YAML 1.2`, XLQ9) folds via the doc-body plain fold,
 // not via this rule, so dropping the directive allowance does not regress it.
 const ExplicitDocBody = rule(() => [
-  [Newline, opt(Indent), opt(alt(DocFold, Node)), opt(Dedent)],
+  [Newline, opt(alt(DocFold, Node))],
+  [Indent, alt(DocFold, Node), Dedent],
   InlineDocNode,
 ]);
 
@@ -588,17 +575,17 @@ const ExplicitDocBody = rule(() => [
 // required, so the branch's FIRST set is {directive, DocStart} — disjoint from the bare-doc Node.
 const AfterDocEnd = rule(() => [
   [many(alt(YamlDirective, Directive), opt(Newline)), DocStart, opt(ExplicitDocBody)],
-  [opt(Indent), alt(DocFold, Node), opt(Dedent)],
+  alt(DocFold, Node),
 ]);
 // The boundary + body of each document after the first: a `---` document, or a `...` end marker
 // optionally followed by another (`---` or bare) document. Both branches begin with a required
 // marker token (DocStart / DocEnd), so NextDoc is non-nullable and drives the stream `many`. The
 // `...` marker must be ALONE on its line: a following document is reached only THROUGH a required
-// Newline (`opt(Newline, opt(AfterDocEnd))`), so content glued to the marker (`... invalid`,
+// Newline, or an Indent where a bare document's node is indented, so content glued to the marker (`... invalid`,
 // yaml-test-suite 3HFZ) is left unconsumed and the parse fails — as the `yaml` oracle requires.
 const NextDoc = rule(() => [
   [DocStart, opt(ExplicitDocBody)],
-  [DocEnd, opt(Newline, opt(AfterDocEnd))],
+  [DocEnd, opt(alt([Newline, opt(AfterDocEnd)], [Indent, alt(DocFold, Node), Dedent]))],
 ]);
 
 // A YAML stream: leading directives, an implicit first (bare) document, then a run of further
@@ -691,10 +678,12 @@ export default defineGrammar({
     ['scalar', 'block_key_scalar'], ['map_value', 'map_value_node'], ['flow_explicit'],
     ['explicit_doc_body'], ['inline_doc_node'], ['alias_or_keyed'], ['doc_fold'],
     ['mapping_from_flow'], ['mapping_or_scalar'], ['property', 'node'], ['seq_item'], ['property'],
-    ['flow_node'], ['node', 'explicit_doc_body'], ['node', 'after_doc_end'], ['after_doc_end'],
+    ['flow_node'], ['after_doc_end'],
     ['map_entry'], ['stream', 'explicit_doc_body'], ['map_entry_no_empty'], ['seq_value_node'],
     ['mapping_or_scalar', 'doc_fold'], ['map_value_scalar', 'map_inline_scalar'],
     ['content_node', 'mapping_from_flow'], ['mapping_or_scalar', 'map_value'],
+    ['node', 'scalar', 'doc_fold'], ['node', 'scalar'], ['node', 'doc_fold'], ['node', 'map_value_scalar'],
+    ['node', 'map_value'], ['node', 'value'],
   ],
   // NOTE: the parser's entry rule is the LAST rule declared here (findEntryRule = rules[last]),
   // so `Stream` must come last.

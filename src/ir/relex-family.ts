@@ -393,7 +393,7 @@ const checkStreamEqFn = (m: RelexMode): Fn => ({
   body: [
     { k: 'letCall', names: [m.indent ? '_' : 'fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text') },
     if_(failed('err'), [ret(F)]),
-    ...(m.indent ? [let_('fresh', 'metas', call(IND_META, 'text', 'freshTk', I(1), T))] : []),
+    ...(m.indent ? [let_('fresh', 'metas', call(IND_META, 'text', 'freshTk', I(1), I(0)))] : []),
     if_(or(ne(len('fresh'), len('meta')), ne(len('freshTk'), len('tk'))), [ret(F)]),
     for_('i', I(0), len('fresh'), [
       let_('f', 'meta', at('fresh', 'i')),
@@ -1323,7 +1323,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
 
 // The window's lexer of an indent grammar, printed with each target's lexer: the tokens a lex of s resumed by the record `at` (empty: from
 // the start) makes up to the first one from offset lim on it can be resumed after (lim -1: to the end), the end of the lexer's list from the
-// indent stack on (IND_TAIL), and its error.
+// state on (IND_AT_HEAD, IND_TAIL), and its error.
 const indFromExtern = (m: RelexMode): Fn => ({ name: nm(m, IND_FROM), doc: '', params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }], ret: ['toks', 'ints', ERR], body: [], extern: true });
 
 // windowRelexStep of an indent grammar (the restart and the resync: indent-family.ts "The lexer restarted"). A lex that finds no
@@ -1352,6 +1352,7 @@ function indentRelexStepFn(m: RelexMode): Fn {
       let_('rb', 'int', I(-1)),
       let_('from', 'int', I(0)),
       let_('sp0', 'int', I(1)),
+      let_('kb', 'int', I(0)),
       let_('rec', 'ints', newList('ints')),
       let_('q', 'int', call(IND_LINE, 'oldText', 'start')),
       if_(ge('q', I(0)), [
@@ -1368,6 +1369,7 @@ function indentRelexStepFn(m: RelexMode): Fn {
           set('rec', call(IND_AT, 'oldText', 'oldToks', 'rb')),
           set('from', mi(at('oldToks', 'rb'), 'end')),
           set('sp0', mi(at('oldToks', 'rb'), 'fd')),
+          set('kb', mi(at('oldToks', 'rb'), 'kid')),
         ]),
       ]),
       let_('relexed', 'int', I(0)),
@@ -1383,7 +1385,7 @@ function indentRelexStepFn(m: RelexMode): Fn {
         set('lexed', 'stepToks'),
         set('err', 'stepErr'),
         ...softErr(m),
-        set('win', call(IND_META, 'newText', 'lexed', 'sp0', lt('rb', I(0)))),
+        set('win', call(IND_META, 'newText', 'lexed', 'sp0', 'kb')),
         set('relexed', add('relexed', len('win'))),
         if_(or(failed('err'), lt('lim', I(0)), ge(tail(IND_TAIL.pos), len('newText'))), [set('done', T)], [
           let_('t', 'meta', last('win')),
@@ -1497,7 +1499,7 @@ function relexEditsFn(m: RelexMode): Fn {
     body: [
       { k: 'run', call: call('checkEdits', 'text', 'edits') },
       // An indent grammar's restart state is computed at the document's first edit, and marked so in `look` (which such a grammar uses for nothing else).
-      ...(m.indent ? [if_(eq(len('look'), I(0)), [set('toks', call(IND_META, 'text', 'tk', I(1), T)), push('look', I(1))])] : []),
+      ...(m.indent ? [if_(eq(len('look'), I(0)), [set('toks', call(IND_META, 'text', 'tk', I(1), I(0))), push('look', I(1))])] : []),
       let_('curText', 'str', { k: 'lend', e: x('text') }),
       let_('relexed', 'int', I(0)),
       let_('oldN', 'idx', len('toks')),

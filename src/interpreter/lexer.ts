@@ -329,12 +329,6 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     for (const x of types) { const k = st.typeKind.get(x); if (k !== undefined) a[k] = 1; }
     emit(`const ${name} = Uint8Array.from([${a.join(',')}]);`);
   };
-  // `source` text at token i equals `lit` (any token type).
-  const textIs = (i: string, lit: string) => {
-    const parts = [`tkEnd[${i}] - tkOff[${i}] === ${lit.length}`];
-    for (let j = 0; j < lit.length; j++) parts.push(`source.charCodeAt(tkOff[${i}] - lexSrcBase${j ? ` + ${j}` : ''}) === ${lit.charCodeAt(j)}`);
-    return `(${parts.join(' && ')})`;
-  };
   // A punctuation token i whose text is one of `lits` (false when none is in the vocabulary).
   const punctIs = (i: string, lits: string[]) => {
     const ts = [...new Set(lits.map(puT).filter(t => t > 0))];
@@ -638,8 +632,10 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   }
   if (indent) {
     emit(`  let currentLineCol = 0;          // leading-space column of the current logical line`);
-    emit(`  let lastExplicitKeyCol = -1;     // column of a line-lead \`?\` awaiting its \`:\` value half`);
+    emit(`  const explicitKeyCols = [];      // columns of the line-lead \`?\`s awaiting their \`:\` value half, the innermost last`);
     emit(`  const indentStack = [0];`);
+    emit(`  let nodeParent = -1;             // the column of the node that holds the one begun last: its further lines are indented more (-1: none)`);
+    if (plainContName) emit(`  let foldOpen = false;            // the last token is a further line of a plain scalar`);
     emit(`  let flowValueIndent = -1;        // §7.4: a value/item-position flow's enclosing block column`);
   }
   if (tagScope) {
@@ -912,6 +908,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`        && (LX_FLOWSEP[tkK[tokN - 1]] !== 0 || (tkK[tokN - 1] === K_PUNCT && LX_FLOWCLOSE[tkT[tokN - 1]] !== 0))) {`);
     emit(`      tkPush(K_PUNCT, ${puT(keyValueSep)}, pos, pos + ${keyValueSep.length});`);
     emit(`      pos += ${keyValueSep.length};`);
+    emit(`      nodeParent = indentStack[indentStack.length - 1];`);
     emit(`      continue;`);
     emit(`    }`);
   }
@@ -972,9 +969,6 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`${i2}  }`);
       // Each non-blank continuation line must be indented more than the scalar's parent node.
       emit(`${i2}  if (flowDepth === 0) {`);
-      emit(`${i2}    const pi = tokN - 1;`);
-      emit(`${i2}    const prevIsDocMarker = pi >= 0 && (${docMarkers.length ? docMarkers.map(mk => textIs('pi', mk)).join(' || ') : 'false'});`);
-      emit(`${i2}    const parentCol = atLineLead ? (indentStack.length > 1 ? indentStack[indentStack.length - 2] : -1) : prevIsDocMarker ? -1 : currentLineCol;`);
       emit(`${i2}    const s = m[0];`);
       emit(`${i2}    let bad = -1;`);
       emit(`${i2}    for (let k = 0; k < s.length; k++) {`);
@@ -983,7 +977,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`${i2}      const line = s.slice(k + 1, e);`);
       emit(`${i2}      if (line.trim() === '') continue;`);
       emit(`${i2}      const sp = line.length - line.replace(/^ +/, '').length;`);
-      emit(`${i2}      if (sp <= parentCol) { bad = pos + k + 1; break; }`);
+      emit(`${i2}      if (sp <= nodeParent) { bad = pos + k + 1; break; }`);
       emit(`${i2}    }`);
       emit(`${i2}    if (bad >= 0) throw new Error('Multi-line quoted scalar continuation is not sufficiently indented at offset ' + bad);`);
       emit(`${i2}  }`);
@@ -1055,15 +1049,15 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     const isCompact = !!indent && compactIndicators.includes(lit);
     const isQ = !!indent && lit === '?';
     if (isKv || isCompact || isQ) emit(`${ind}const wasLineLead = atLineLead;`);
-    if (isQ) emit(`${ind}if (flowDepth === 0 && wasLineLead) lastExplicitKeyCol = currentLineCol;`);
+    if (isQ) emit(`${ind}if (flowDepth === 0 && wasLineLead && explicitKeyCols[explicitKeyCols.length - 1] !== currentLineCol) explicitKeyCols.push(currentLineCol);`);
     emit(`${ind}tkPush(K_PUNCT, ${tOf(lit)}, pos, pos + ${lit.length});`);
     emit(`${ind}pos += ${lit.length};`);
+    if (isKv || isCompact) emit(`${ind}nodeParent = indentStack[indentStack.length - 1];`);
     if (isKv) {
       // The explicit-value half of a line-lead `? key` (same column) whose value is a `-`
       // sequence on the same line gets the compact push; the pairing is used up once.
-      emit(`${ind}const colonPairsExplicit = wasLineLead && currentLineCol === lastExplicitKeyCol;`);
-      emit(`${ind}const compactColon = colonPairsExplicit && lxDashAfter(source, pos);`);
-      emit(`${ind}if (colonPairsExplicit) lastExplicitKeyCol = -1;`);
+      emit(`${ind}const compactColon = wasLineLead && currentLineCol === explicitKeyCols[explicitKeyCols.length - 1];`);
+      emit(`${ind}if (compactColon) explicitKeyCols.pop();`);
     }
     if (isKv || isCompact) {
       // Compact notation: a line-lead indicator whose nested node begins inline with block-
@@ -1073,11 +1067,12 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`${ind}  let q = pos; while (q < n && source.charCodeAt(q) === 32) q++;`);
       emit(`${ind}  const contentCol = currentLineCol + (q - (pos - ${lit.length}));`);
       emit(`${ind}  const c = source.charCodeAt(q);`);
-      emit(`${ind}  if (q > pos && q < n && c !== 10 && c !== 13${indentComment !== undefined ? ` && !(${startsWithExpr('source', 'q', indentComment)})` : ''}`);
+      emit(`${ind}  if (q > pos && q < n && c !== 9 && c !== 10 && c !== 13${indentComment !== undefined ? ` && !(${startsWithExpr('source', 'q', indentComment)})` : ''}`);
       emit(`${ind}      && contentCol > indentStack[indentStack.length - 1] && lxCompactNests(source, q)) {`);
       emit(`${ind}    indentStack.push(contentCol);`);
       emit(`${ind}    tkPush(${kOf(indent!.indentToken)}, 0, q, q);`);
       emit(`${ind}    atLineLead = true;`);
+      emit(`${ind}    currentLineCol = contentCol;`);
       emit(`${ind}  }`);
       emit(`${ind}}`);
     }
@@ -1290,24 +1285,19 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`  const c = src.charCodeAt(i + ${kv.length});`);
   emit(`  return c === 32 || c === 9 || c === 10 || c === 13 || c === 44 || c === 91 || c === 93 || c === 123 || c === 125;`);
   emit(`}`);
-  // Does the line from `start` carry a key separator (quoted regions skipped; an unterminated
-  // quote or a ` #` comment ends the scan)?
-  emit(`function lxLineHasKeySep(src, start) {`);
-  emit(`  for (let i = start; i < src.length; i++) {`);
+  // The end of the text a line holds from `start` as a further line of a plain scalar: a comment and the white space
+  // before it or the line break are left out. -1: the line is none, it is a comment or a key separator stands in it.
+  emit(`function lxFoldEnd(src, start) {`);
+  if (indent.comment !== undefined) emit(`  if (${startsWithExpr('src', 'start', indent.comment)}) return -1;`);
+  emit(`  let e = start, i = start;`);
+  emit(`  for (; i < src.length; i++) {`);
   emit(`    const ch = src.charCodeAt(i);`);
   emit(`    if (ch === 10 || ch === 13) break;`);
-  emit(`    if (ch === 34) {`);
-  emit(`      i++; while (i < src.length && src.charCodeAt(i) !== 34 && src.charCodeAt(i) !== 10 && src.charCodeAt(i) !== 13) { if (src.charCodeAt(i) === 92) i++; i++; }`);
-  emit(`      if (src.charCodeAt(i) !== 34) break; continue;`);
-  emit(`    }`);
-  emit(`    if (ch === 39) {`);
-  emit(`      i++; while (i < src.length && src.charCodeAt(i) !== 10 && src.charCodeAt(i) !== 13) { if (src.charCodeAt(i) === 39 && src.charCodeAt(i + 1) !== 39) break; if (src.charCodeAt(i) === 39) i++; i++; }`);
-  emit(`      if (src.charCodeAt(i) !== 39) break; continue;`);
-  emit(`    }`);
-  emit(`    if ((ch === 32 || ch === 9) && src.charCodeAt(i + 1) === 35) break;`);
-  emit(`    if (lxKeySepAt(src, i)) return true;`);
+  emit(`    if (ch === 32 || ch === 9) { ${indent.comment !== undefined ? `if (${startsWithExpr('src', 'i + 1', indent.comment)}) break; ` : ''}continue; }`);
+  emit(`    if (${startsWithExpr('src', 'i', kv)} && lxSepAfter(src, i + ${kv.length})) return -1;`);
+  emit(`    e = i + 1;`);
   emit(`  }`);
-  emit(`  return false;`);
+  emit(`  return e;`);
   emit(`}`);
   // Does the line content at `start` begin a BLOCK-STRUCTURAL node (whose leading whitespace is
   // its indentation)? `allowProperty`: a node property counts (not after a `:`).
@@ -1340,23 +1330,41 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`  }`);
   emit(`  if (i >= src.length || src.charCodeAt(i) === 10 || src.charCodeAt(i) === 13) return false;`);
   emit(`  if (${ccIn('src.charCodeAt(i)', compact)} && lxSepAfter(src, i + 1)) return true;`);
+  // a flow collection or an alias on this line begins a mapping when it is a key
+  emit(`  const c = src.charCodeAt(i);`);
+  emit(`  if (c === 91 || c === 123 || c === 42) {`);
+  emit(`    let depth = 0, first = false;   // first: a quote here opens a quoted scalar`);
+  emit(`    for (; i < src.length; i++) {`);
+  emit(`      const ch = src.charCodeAt(i);`);
+  emit(`      if (ch === 10 || ch === 13) return false;`);
+  emit(`      if (c === 42) { if (ch === 32 || ch === 9) break; continue; }`);
+  emit(`      if (ch === 32 || ch === 9) continue;`);
+  emit(`      if (first && (ch === 34 || ch === 39)) {`);
+  emit(`        i++;`);
+  emit(`        while (i < src.length && src.charCodeAt(i) !== ch && src.charCodeAt(i) !== 10 && src.charCodeAt(i) !== 13) i += ch === 34 && src.charCodeAt(i) === 92 && src.charCodeAt(i + 1) !== 10 && src.charCodeAt(i + 1) !== 13 ? 2 : 1;`);
+  emit(`        if (src.charCodeAt(i) !== ch) return false;`);
+  emit(`        continue;`);
+  emit(`      }`);
+  emit(`      if (ch === 91 || ch === 123) depth++;`);
+  emit(`      else if ((ch === 93 || ch === 125) && --depth === 0) { i++; break; }`);
+  emit(`      first = ch === 91 || ch === 123 || ch === 44 || ch === 58;`);
+  emit(`    }`);
+  emit(`    while (i < src.length && (src.charCodeAt(i) === 32 || src.charCodeAt(i) === 9)) i++;`);
+  emit(`    return lxKeySepAt(src, i);`);
+  emit(`  }`);
   emit(`  return lxStartsBlock(src, i, false);`);
-  emit(`}`);
-  emit(`function lxDashAfter(src, i) {`);
-  emit(`  let q = i; while (q < src.length && src.charCodeAt(q) === 32) q++;`);
-  emit(`  return q > i && src.charCodeAt(q) === 45 && lxSepAfter(src, q + 1);`);
   emit(`}`);
   // A document marker at i, followed by whitespace / EOL.
   emit(`function lxMarkerAt(src, i) {`);
   for (const m of docMarkers) emit(`  if (${startsWithExpr('src', 'i', m)} && lxSepAfter(src, i + ${m.length})) return true;`);
   emit(`  return false;`);
   emit(`}`);
-  void indent;
 }
 
 // The indent-mode block-context line start: blank / comment lines are skipped; the content
-// line's leading-space column drives INDENT / DEDENT / NEWLINE plus the plain-scalar
-// continuation fold.
+// line's leading-space column drives INDENT / DEDENT / NEWLINE, unless the line is text of the
+// plain scalar before it. `nodeParent` is what a further line of a node is measured against: a line that
+// opens a deeper level goes on with the node begun before it (`k:`, `- &x`, `---`), any other begins one of its level.
 function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
   lineComment: string | undefined, kOf: (n: string) => number, plainContName: string | null) {
   emit(`    if (flowDepth === 0 && lineStart) {`);
@@ -1372,14 +1380,6 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
   emit(`          pos = b; if (bc === 13 && source.charCodeAt(pos + 1) === 10) pos += 2; else if (b < n) pos++;`);
   emit(`          continue;`);
   emit(`        }`);
-  if (indent) {
-    // §6.1: a tab is illegal where the leading whitespace is a block-structural node's indentation.
-    emit(`        let q = p; while (q < n && (source.charCodeAt(q) === 32 || source.charCodeAt(q) === 9)) q++;`);
-    emit(`        const after = source.charCodeAt(q);`);
-    emit(`        if (q < n && after !== 10 && after !== 13 && lxStartsBlock(source, q, true)) {`);
-    emit(`          throw new Error('Tab character used in indentation at offset ' + p);`);
-    emit(`        }`);
-  }
   emit(`      }`);
   if (lineComment) {
     const except = indent?.commentExcept;
@@ -1392,23 +1392,28 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
   const kIndent = kOf(indent.indentToken);
   emit(`      currentLineCol = col;`);
   emit(`      const top = indentStack[indentStack.length - 1];`);
-  emit(`      if (col > top) {`);
+  emit(`      let text = p; while (source.charCodeAt(text) === 32 || source.charCodeAt(text) === 9) text++;`);
   if (plainContName) {
-    // A deeper line right after a plain LEAF is its continuation (unless it carries a key
-    // separator): INDENT + the whole line as one plain-continuation token.
-    emit(`        if (tokN > 0 && LX_FOLD[tkK[tokN - 1]] !== 0 && !lxLineHasKeySep(source, pos)) {`);
-    emit(`          indentStack.push(col);`);
-    emit(`          tkPush(${kIndent}, 0, pos, pos);`);
-    emit(`          let e = pos;`);
-    const cmt = indent.comment;
-    emit(`          while (e < n && source.charCodeAt(e) !== 10 && source.charCodeAt(e) !== 13${cmt !== undefined ? ` && !((source.charCodeAt(e) === 32 || source.charCodeAt(e) === 9) && ${startsWithExpr('source', 'e + 1', cmt)})` : ''}) e++;`);
-    emit(`          let end = e; while (end > pos && (source.charCodeAt(end - 1) === 32 || source.charCodeAt(end - 1) === 9)) end--;`);
-    emit(`          tkPush(${kOf(plainContName)}, lexKwT(source, pos, end), pos, end);`);
-    emit(`          pos = e;`);
+    // A line right after a plain scalar, indented more than the node that holds the scalar, is text of the scalar whatever
+    // it begins with (YAML 1.2.2 [134], [135]): the line's text is one token, after an INDENT where the scalar's second
+    // line is deeper than the block's column, else after a NEWLINE; the scalar's further lines leave the stack as it is.
+    emit(`      if (col > nodeParent && tokN > 0 && LX_FOLD[tkK[tokN - 1]] !== 0 && !pendingComment && !(col === 0 && lxMarkerAt(source, pos))) {`);
+    emit(`        const end = lxFoldEnd(source, text);`);
+    emit(`        if (end >= 0) {`);
+    emit(`          if (!foldOpen && col > top) { indentStack.push(col); tkPush(${kIndent}, 0, pos, pos); }`);
+    emit(`          else tkPush(${kOf(indent.newlineToken)}, 0, pos, pos);`);
+    emit(`          tkPush(${kOf(plainContName)}, lexKwT(source, text, end), text, end);`);
+    emit(`          foldOpen = true;`);
+    emit(`          pos = end;`);
     emit(`          lineStart = false;`);
     emit(`          continue;`);
     emit(`        }`);
+    emit(`      }`);
+    emit(`      foldOpen = false;`);
   }
+  // §6.1: a tab is illegal where the leading whitespace is a block-structural node's indentation.
+  emit(`      if (ch === 9 && lxStartsBlock(source, text, true)) throw new Error('Tab character used in indentation at offset ' + p);`);
+  emit(`      if (col > top) {`);
   emit(`        indentStack.push(col);`);
   emit(`        tkPush(${kIndent}, 0, pos, pos);`);
   emit(`      } else {`);
@@ -1416,7 +1421,8 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
   emit(`          indentStack.pop();`);
   emit(`          tkPush(${kOf(indent.dedentToken)}, 0, pos, pos);`);
   emit(`        }`);
-  emit(`        if (col < lastExplicitKeyCol) lastExplicitKeyCol = -1;`);
+  emit(`        while (col < explicitKeyCols[explicitKeyCols.length - 1]) explicitKeyCols.pop();`);
+  emit(`        nodeParent = indentStack.length > 1 ? indentStack[indentStack.length - 2] : -1;`);
   emit(`        if (emittedContent && indentStack[indentStack.length - 1] === col) tkPush(${kOf(indent.newlineToken)}, 0, pos, pos);`);
   emit(`      }`);
   emit(`      lineStart = false;`);
@@ -1431,18 +1437,12 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
 function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok: number) {
   const bs = indent.blockScalar!;
   const intro = [...new Set(bs.introducers.filter(c => c.length === 1).map(c => c.charCodeAt(0)))];
-  const markers = bs.documentMarkers ?? [];
   emit(`    if (flowDepth === 0 && (${intro.length ? intro.map(c => `cc === ${c}`).join(' || ') : 'false'}) && ((LX_BS_SIG.lastIndex = pos), LX_BS_SIG.test(source))) {`);
   emit(`      const startPos = pos;`);
-  emit(`      let lineBegin = startPos; while (lineBegin > 0 && source.charCodeAt(lineBegin - 1) !== 10) lineBegin--;`);
-  emit(`      const before = source.slice(lineBegin, startPos).replace(/^[ \\t]+/, '');`);
-  emit(`      const atRoot = currentLineCol === 0 && (before === ''${markers.map(m => ` || before.startsWith(${J(m + ' ')})`).join('')});`);
-  emit(`      const parentNode = indentStack[indentStack.length - 1];`);
-  emit(`      const parent = atRoot ? -1 : parentNode;`);
   emit(`      LX_BS_IND.lastIndex = startPos + 1;`);
   emit(`      const indMatch = LX_BS_IND.exec(source);`);
   emit(`      const explicitIndicator = indMatch !== null;`);
-  emit(`      const pinnedContentCol = indMatch !== null && !atRoot ? parentNode + Number(indMatch[1]) : -1;`);
+  emit(`      const pinnedContentCol = indMatch !== null && nodeParent >= 0 ? nodeParent + Number(indMatch[1]) : -1;`);
   emit(`      let p = pos; while (p < n && source.charCodeAt(p) !== 10) p++; if (p < n) p++;`);
   emit(`      let maxLeadingBlankCol = -1, sawContent = false;`);
   emit(`      while (p < n) {`);
@@ -1459,14 +1459,14 @@ function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok:
   emit(`          let t = q; while (t < n && (source.charCodeAt(t) === 32 || source.charCodeAt(t) === 9)) t++;`);
   emit(`          const tc = source.charCodeAt(t);`);
   emit(`          if (t >= n || tc === 10 || tc === 13) {`);
-  emit(`            if (c <= parent) throw new Error('Tab character used in indentation at offset ' + q);`);
+  emit(`            if (c <= nodeParent) throw new Error('Tab character used in indentation at offset ' + q);`);
   emit(`            if (!sawContent && c > maxLeadingBlankCol) maxLeadingBlankCol = c;`);
   emit(`            p = t + 1; if (tc === 13 && source.charCodeAt(p) === 10) p++;`);
   emit(`            continue;`);
   emit(`          }`);
   emit(`        }`);
   emit(`        if (c === 0 && lxMarkerAt(source, q)) break;`);
-  emit(`        const isContent = pinnedContentCol >= 0 ? c >= pinnedContentCol : c > parent;`);
+  emit(`        const isContent = pinnedContentCol >= 0 ? c >= pinnedContentCol : c > nodeParent;`);
   emit(`        if (isContent) {`);
   emit(`          if (!sawContent && maxLeadingBlankCol > c && !explicitIndicator) {`);
   emit(`            throw new Error('Block scalar leading empty line is more indented than content at offset ' + q);`);
@@ -1477,7 +1477,7 @@ function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok:
   emit(`      }`);
   emit(`      const _e = p < n ? p : n;`);
   emit(`      tkPush(${kTok}, lexKwT(source, startPos, _e), startPos, _e);`);
-  emit(`      pos = p;`);
+  emit(`      pos = _e;`);
   emit(`      lineStart = true;`);
   emit(`      continue;`);
   emit(`    }`);

@@ -80,6 +80,19 @@ inputs that the productions reject. The parser rejects both:
 | `a ? b : () => {} ? c : d` | accept | reject | `ConditionalExpression : ShortCircuitExpression ? AssignmentExpression : AssignmentExpression`. The arrow is the first conditional's last AssignmentExpression. It cannot also be the ShortCircuitExpression that heads the second conditional, because an ArrowFunction is no ShortCircuitExpression. |
 | `() => {} ? c : d`, `a => {} ** c` | accept | reject | The same: an ArrowFunction is an AssignmentExpression only, never the operand of a conditional or a binary operator. |
 
+## Known gaps: YAML
+
+- **A block scalar does not end at its content's column.** YAML 1.2.2 §8.1.1.1 takes the column from the first line of the content; a line
+  that starts left of it ends the scalar. The lexer takes every line that is indented more than the node that holds the scalar. So `k: >` with the
+  lines `    a` and `  b` is accepted, where Example 8.3 calls it an error. And a comment below the content that is indented more than
+  that node stands inside the scalar's token: a wrong tree without an error, in four texts of yaml-test-suite (7T8X, DWX9, F8F9, T26H).
+- **A line that holds only a tab, inside a plain value, is taken for an empty line**: `k: a`, a tab, `  b` is accepted. At this place an
+  empty line may hold a tab only after the indentation.
+- **The tree-sitter grammar's scanner does not have the rule for the further lines of a plain value** (`lexIndFoldEnd` in
+  `src/ir/indent-family.ts`): a line of the value that begins with `|`, `[` or `- `, or that starts in another column, is not text there.
+  Nor does it have the rule for several indicators on one line: only the first of the line opens a level (read in the scanner, not run).
+- **Keys that occur twice in a mapping are accepted.** The productions accept them; that keys are unique is a rule about the value (§3.2.1.1).
+
 ## Known cost: a `/` read again lexes the rest of the text
 
 Lexed tokens grow with the square of the length for `x = {} / {} / {} …` (1,000 links: 2.2 million tokens, counted in the

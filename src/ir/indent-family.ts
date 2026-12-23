@@ -25,6 +25,8 @@ import type { Expr, Fn, Stmt } from './algo-ir.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { punctNotBeforeName, tokLook } from './lex-family.ts';
 
+// Whether the lexer keeps the column of the node that holds the one begun last (`par`): a node of several lines is measured against it.
+const keepsNode = (c: IndentPlan): boolean => c.foldTokens.length > 0 || c.blockScalar !== null;
 export const INDENT_LEX_FN = 'lexIndent';
 // The lexer errors of indent mode (LexErr kinds; 0..4 are the token-stream lexer's): the message
 // is `head` + ' at offset ' + the error's start; `quote`: the text start..end stands, quoted, after
@@ -82,8 +84,8 @@ const bit = (v: Ex, b: number): Expr => sub(shr(v, I(b)), shl(shr(v, I(b + 1)), 
 const sig = (name: string, doc: string, params: string[], retTy: 'int' | 'bool', body: Stmt[]): Fn =>
   ({ name, doc, params: [{ name: 's', ty: 'str' }, ...params.map((p) => ({ name: p, ty: 'int' as const }))], ret: [retTy], body });
 
-const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepAt', LINE_HAS_KEY = 'lexIndLineHasKeySep',
-  STARTS_BLOCK = 'lexIndStartsBlock', COMPACT_NESTS = 'lexIndCompactNests', DASH_AFTER = 'lexIndDashAfter', MARKER_AT = 'lexIndMarkerAt',
+const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepAt', FOLD_END = 'lexIndFoldEnd',
+  STARTS_BLOCK = 'lexIndStartsBlock', COMPACT_NESTS = 'lexIndCompactNests', FLOW_KEY = 'lexIndFlowKey', MARKER_AT = 'lexIndMarkerAt',
   BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen', CH_WIDTH = 'lexIndCharWidth';
 const A = (i: Ex): Expr => call(AT, 's', i);   // the unit at i, or -1 outside s (the interpreter's charCodeAt giving NaN)
 const WS = [32, 9], EOL = [10, 13];
@@ -104,18 +106,16 @@ function sniffs(c: IndentPlan): Fn[] {
   const kv = c.keyValueSep, kvL = litLen(kv);
   const compact = c.compactIndicators.filter((ch) => ch.length === 1).map((ch) => ch.charCodeAt(0));
   const n = len('s');
-  // The quoted-region skips of the two line scans; `strict`: an unterminated quote ends the scan.
-  const dq = (strict: boolean): Stmt[] => [inc('i'),
-    while_(all(lt('i', n), ne(code('i'), I(34)), ne(code('i'), I(10)), ...(strict ? [ne(code('i'), I(13))] : [])), [if_(eq(code('i'), I(92)), [inc('i')]), inc('i')]),
-    ...(strict ? [if_(ne(A('i'), I(34)), [BREAK])] : [])];
-  const sq = (strict: boolean): Stmt[] => [inc('i'),
-    while_(all(lt('i', n), ne(code('i'), I(10)), ...(strict ? [ne(code('i'), I(13))] : [])), [if_(all(eq(code('i'), I(39)), ne(A(add('i', I(1))), I(39))), [BREAK]), if_(eq(code('i'), I(39)), [inc('i')]), inc('i')]),
-    ...(strict ? [if_(ne(A('i'), I(39)), [BREAK])] : [])];
-  const lineScan = (strict: boolean): Stmt[] => [
+  // The quoted-region skips of the line scan.
+  const dq = (): Stmt[] => [inc('i'),
+    while_(all(lt('i', n), ne(code('i'), I(34)), ne(code('i'), I(10))), [if_(eq(code('i'), I(92)), [inc('i')]), inc('i')])];
+  const sq = (): Stmt[] => [inc('i'),
+    while_(all(lt('i', n), ne(code('i'), I(10))), [if_(all(eq(code('i'), I(39)), ne(A(add('i', I(1))), I(39))), [BREAK]), if_(eq(code('i'), I(39)), [inc('i')]), inc('i')])];
+  const lineScan = (): Stmt[] => [
     while_(lt('i', n), [
       let_('ch', code('i')),
       if_(isOne('ch', EOL), [BREAK]),
-      if_(eq('ch', I(34)), dq(strict), [if_(eq('ch', I(39)), sq(strict), [
+      if_(eq('ch', I(34)), dq(), [if_(eq('ch', I(39)), sq(), [
         if_(all(isOne('ch', WS), eq(A(add('i', I(1))), I(35))), [BREAK]),
         if_(call(KEY_SEP_AT, 's', 'i'), [ret(T)]),
       ])]),
@@ -131,15 +131,55 @@ function sniffs(c: IndentPlan): Fn[] {
       if_(ge(add('i', kvL), n), [ret(T)]),
       ret(isOne(code(add('i', kvL)), [...WS, ...EOL, 44, 91, 93, 123, 125])),
     ]),
-    sig(LINE_HAS_KEY, 'Whether the line from i carries a key separator (quoted regions skipped; an unterminated quote or a comment ends the scan).', ['i0'], 'bool', [let_('i', 'i0'), ...lineScan(true)]),
+    sig(FOLD_END, 'The end of the text the line holds from i0 as a further line of a plain scalar (a comment and the white space before it or the line break\nleft out), or -1: a comment, or a key separator stands in it.', ['i0'], 'int', [
+      ...(c.comment !== null ? [if_(has('i0', c.comment), [ret(I(-1))])] : []),
+      let_('i', 'i0'), let_('e', 'i0'),
+      while_(lt('i', n), [
+        let_('ch', code('i')),
+        if_(isOne('ch', EOL), [BREAK]),
+        if_(isOne('ch', WS), c.comment !== null ? [if_(has(add('i', I(1)), c.comment), [BREAK])] : [], [
+          if_(all(has('i', kv), call(SEP_AFTER, 's', add('i', kvL))), [ret(I(-1))]),
+          set('e', add('i', I(1))),
+        ]),
+        inc('i'),
+      ]),
+      ret('e'),
+    ]),
     sig(STARTS_BLOCK, 'Whether the line content at i0 begins a block-structural node (whose leading white space is its indentation); prop: a node property counts.', ['i0', 'prop'], 'bool', [
       let_('c0', A('i0')),
       if_(isOne('c0', [91, 123, 42]), [ret(F)]),
       if_(all(lt('i0', n), isOne('c0', compact), call(SEP_AFTER, 's', add('i0', I(1)))), [ret(T)]),
       if_(all(has('i0', kv), call(SEP_AFTER, 's', add('i0', kvL))), [ret(T)]),
       if_(isOne('c0', [38, 33]), [ret(ne('prop', I(0)))]),
-      let_('i', 'i0'), ...lineScan(false),
+      let_('i', 'i0'), ...lineScan(),
     ]),
+    // (rare: inlined, its variables cost the lexer's loop registers on every line)
+    { ...sig(FLOW_KEY, 'Whether the flow collection or the alias at i0 is the key of a mapping: it ends on its line, and a key separator follows. first: a quote here opens a quoted scalar.', ['i0'], 'bool', [
+      let_('i', 'i0'), let_('c0', code('i')),
+      let_('depth', I(0)), let_('first', I(0)),
+      while_(lt('i', n), [
+        let_('ch', code('i')),
+        if_(isOne('ch', EOL), [ret(F)]),
+        if_(all(eq('c0', I(42)), isOne('ch', WS)), [BREAK]),
+        if_(all(ne('c0', I(42)), not(isOne('ch', WS))), [
+          if_(all(eq('first', I(1)), isOne('ch', [34, 39])), [
+            inc('i'),
+            while_(all(lt('i', n), ne(code('i'), 'ch'), not(isOne(code('i'), EOL))), [
+              if_(all(eq('ch', I(34)), eq(code('i'), I(92)), not(isOne(A(add('i', I(1))), EOL))), [inc('i')]),
+              inc('i'),
+            ]),
+            if_(ne(A('i'), 'ch'), [ret(F)]),
+          ], [
+            if_(isOne('ch', [91, 123]), [inc('depth')]),
+            if_(isOne('ch', [93, 125]), [set('depth', sub('depth', I(1))), if_(eq('depth', I(0)), [inc('i'), BREAK])]),
+            set('first', I(0)), if_(isOne('ch', [91, 123, 44, 58]), [set('first', I(1))]),
+          ]),
+        ]),
+        inc('i'),
+      ]),
+      while_(all(lt('i', n), isOne(code('i'), WS)), [inc('i')]),
+      ret(call(KEY_SEP_AT, 's', 'i')),
+    ]), rare: true },
     sig(COMPACT_NESTS, "Whether a compact indicator's inline content at i0 begins a nested block collection (through up to two node properties).", ['i0'], 'bool', [
       let_('i', 'i0'), let_('k', I(0)),
       while_(lt('k', I(2)), [
@@ -151,11 +191,8 @@ function sniffs(c: IndentPlan): Fn[] {
       ]),
       if_(any(ge('i', n), isOne(code('i'), EOL)), [ret(F)]),
       if_(all(isOne(code('i'), compact), call(SEP_AFTER, 's', add('i', I(1)))), [ret(T)]),
+      if_(isOne(code('i'), [91, 123, 42]), [ret(call(FLOW_KEY, 's', 'i'))]),
       ret(call(STARTS_BLOCK, 's', 'i', I(0))),
-    ]),
-    sig(DASH_AFTER, 'Whether spaces and then a `-` entry indicator follow i.', ['i'], 'bool', [
-      let_('q', 'i'), while_(all(lt('q', n), eq(code('q'), I(32))), [inc('q')]),
-      ret(all(gt('q', 'i'), eq(A('q'), I(45)), call(SEP_AFTER, 's', add('q', I(1))))),
     ]),
     sig(MARKER_AT, 'Whether a document marker stands at i, followed by white space, a line break or the end.', ['i'], 'bool', [
       ...(c.blockScalar?.documentMarkers ?? []).map((m) => if_(all(has('i', m), call(SEP_AFTER, 's', add('i', litLen(m)))), [ret(T)])),
@@ -235,11 +272,22 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   // Go refuses a local that is set and never read.
   const keepFlowNl = flowCloseLids.length > 0;
   const setFlowNl = (v: number): Stmt[] => (keepFlowNl ? [set('flowNl', I(v))] : []);
-  // Likewise `lead` (no token yet on this line but structure) and `lineCol` (this line's column):
-  // read by a key / compact / `?` punctuation and by a quoted scalar's indentation check (with block
-  // scalars), lineCol by a block scalar too; a grammar with none of them keeps neither.
-  const keepLead = ir.puncts.some((l) => l === c.keyValueSep || l === '?' || c.compactIndicators.includes(l)) || (!!c.blockScalar && toks.some((t) => c.variants[t.name]?.string));
-  const keepLineCol = keepLead || !!c.blockScalar;
+  // Likewise `lead` (no token yet on this line but structure) and `lineCol` (this line's column, or that of the level a compact indicator opened on it):
+  // read by a compact indicator, by `?`, and by the `:` of a grammar that has `?`; a grammar with none of them keeps neither.
+  const keepLead = ir.puncts.some((l) => l === '?' || c.compactIndicators.includes(l));
+  // `par`: the column of the node that holds the one begun last, -1: none; a further line of a node is indented more (YAML's n).
+  // A line that opens a deeper level goes on with the node begun before it (`k:`, `- &x`, `---`), any other line begins one of
+  // its level, and after a `:`, `-` or `?` the node held is the block's. `cont`: the last token is a further line of a plain scalar.
+  const keepPar = keepsNode(c);
+  const hasMarkers = !!c.blockScalar?.documentMarkers.length;
+  const setPar = (): Stmt[] => (keepPar ? [set('par', top)] : []);
+  // A line's start only marks the column as that of the level below (BELOW): most lines come to a `:` or `-` before anything asks for it,
+  // and reading the stack at every line cost Rust 0.3% of opening a text. Asked for, or before the stack grows, it is made the column.
+  const BELOW = -2;
+  const askPar = (): Stmt[] => (keepPar ? [if_(eq('par', I(BELOW)), [set('par', I(-1)), if_(gt('sp', I(1)), [set('par', at('st', sub('sp', I(2))))])])] : []);
+  // The columns of the `?`s that wait for their `:`: keyCol the innermost (-1: none waits), the outer ones in kc (kn of them).
+  const isQGram = ir.puncts.includes('?');
+  const popKey = (): Stmt[] => [set('keyCol', I(-1)), if_(gt('kn', I(0)), [set('kn', sub('kn', I(1))), set('keyCol', at('kc', 'kn'))])];
   const setLead = (v: number): Stmt[] => (keepLead ? [set('lead', I(v))] : []);
   // (the literal-id rule is lex-family.ts tokenLiterals': a named token's id is a keyword's or 0)
   const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t);
@@ -316,15 +364,23 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   // ── the line start: blank and comment lines, then INDENT / DEDENT / NEWLINE and the plain fold ──
   const lineStart = (): Stmt[] => {
     const cmt = c.comment;
+    // A line right after a plain scalar, indented more than the node that holds the scalar, is text of the scalar whatever it
+    // begins with (YAML 1.2.2 [134], [135]): the line's text is one token, after an INDENT where the scalar's second line is
+    // deeper than the block's column, else after a NEWLINE; the scalar's further lines leave the stack as it is.
     const foldLine: Stmt[] = plainCont === null ? [] : [
-      if_(all(gt(tokN, I(0)), isOne(prevKid, foldKids), not(call(LINE_HAS_KEY, 's', 'pos'))), [
-        ...stPush('col'), ...tok(kIndent, I(0), 'pos', 'pos'),
-        let_('fe', 'pos'),
-        while_(all(lt('fe', n), not(isOne(code('fe'), EOL)), ...(cmt !== null ? [not(all(isOne(code('fe'), WS), has(add('fe', I(1)), cmt)))] : [])), [inc('fe')]),
-        let_('fb', 'fe'), while_(all(gt('fb', 'pos'), isOne(code(sub('fb', I(1))), WS)), [set('fb', sub('fb', I(1)))]),
-        ...tok(kid(plainCont), lidFor(litsOf(plainCont).length > 0, 'pos', 'fb'), 'pos', 'fb'),
-        set('pos', 'fe'), set('ls', I(0)), set('fold', I(1)),
+      if_(all(gt('col', 'par'), gt(tokN, I(0)), isOne(prevKid, foldKids), eq('pCmt', I(0)), ...(hasMarkers ? [any(ne('col', I(0)), not(call(MARKER_AT, 's', 'p')))] : [])), [
+        ...askPar(),
+        if_(gt('col', 'par'), [
+          let_('ft', 'p'), while_(isOne(A('ft'), WS), [inc('ft')]),
+          let_('fe', call(FOLD_END, 's', 'ft')),
+          if_(ge('fe', I(0)), [
+            if_(all(eq('cont', I(0)), gt('col', top)), [...stPush('col'), ...tok(kIndent, I(0), 'p', 'p')], tok(kNewline, I(0), 'p', 'p')),
+            ...tok(kid(plainCont), lidFor(litsOf(plainCont).length > 0, 'ft', 'fe'), 'ft', 'fe'),
+            set('pos', 'fe'), set('ls', I(0)), set('fold', I(1)),
+          ]),
+        ]),
       ]),
+      set('cont', 'fold'),
     ];
     return [if_(all(eq('h', I(0)), eq('flow', I(0)), eq('ls', I(1))), [
       set('h', I(1)),
@@ -340,9 +396,6 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
             if_(any(ge('b', n), isOne('bc', EOL)), [
               set('pos', 'b'), if_(all(eq('bc', I(13)), eq(A(add('pos', I(1))), I(10))), [inc('pos', I(2))], [if_(lt('b', n), [inc('pos')])]),
               set('goOn', I(0)),
-            ], [
-              // a tab is illegal where the leading white space is a block-structural node's indentation
-              if_(call(STARTS_BLOCK, 's', 'b', I(1)), [...fail(E_TAB, 'p', 'p'), set('goOn', I(0))]),
             ]),
           ]),
           ...(cmt !== null ? [if_(all(eq('goOn', I(1)), has('p', cmt), ...(c.commentExcept !== null ? [not(has(add('p', litLen(cmt)), c.commentExcept))] : [])), [
@@ -350,22 +403,27 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
             set('pos', 'ce'), set('pCmt', I(1)), set('goOn', I(0)),
           ])] : []),
           if_(eq('goOn', I(1)), [
-            set('pos', 'p'), ...(keepLineCol ? [set('lineCol', 'col')] : []),
+            set('pos', 'p'), ...(keepLead ? [set('lineCol', 'col')] : []),
             // a window's lex ends here, before a line that holds a token, after a token it can be resumed after. (Where the test stands decides the
             // registers the whole loop has: at a line's start it cost Go 1.0% of opening a text, at a line's end Rust 1.9%, here neither.)
-            if_(all(ge('lim', I(0)), gt('pos', 'lim'), gt(len('out'), I(0)), eq('keyCol', I(-1)), ...(ts ? [eq('declLo', 'declHi'), eq('pendLo', len('hs'))] : [])), [
+            if_(all(ge('lim', I(0)), gt('pos', 'lim'), gt(len('out'), I(0)), eq('keyCol', I(-1)), ...(plainCont !== null ? [eq('cont', I(0))] : []), ...(ts ? [eq('declLo', 'declHi'), eq('pendLo', len('hs'))] : [])), [
               if_(all(ge(at('out', sub(len('out'), I(4))), 'lim'), not(isOne(prevKid, [0, ...structKids]))), [BREAK]),
             ]),
-            let_('fold', I(0)),
-            if_(gt('col', top), [
-              ...foldLine,
-              if_(eq('fold', I(0)), [...stPush('col'), ...tok(kIndent, I(0), 'pos', 'pos')]),
-            ], [
-              while_(all(gt('sp', I(1)), gt(top, 'col')), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
-              if_(lt('col', 'keyCol'), [set('keyCol', I(-1))]),
-              if_(all(eq('content', I(1)), eq(top, 'col')), tok(kNewline, I(0), 'pos', 'pos')),
+            let_('fold', I(0)), ...foldLine,
+            // a tab is illegal where the leading white space is a block-structural node's indentation
+            if_(all(eq('fold', I(0)), eq('ch', I(9))), [
+              let_('tb', 'p'), while_(isOne(A('tb'), WS), [inc('tb')]),
+              if_(call(STARTS_BLOCK, 's', 'tb', I(1)), [...fail(E_TAB, 'p', 'p'), set('fold', I(2))]),
             ]),
-            if_(eq('fold', I(0)), [set('ls', I(0)), ...setLead(1)]),
+            if_(eq('fold', I(0)), [
+              if_(gt('col', top), [...askPar(), ...stPush('col'), ...tok(kIndent, I(0), 'pos', 'pos')], [
+                while_(all(gt('sp', I(1)), gt(top, 'col')), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
+                ...(isQGram ? [while_(lt('col', 'keyCol'), popKey())] : []),
+                ...(keepPar ? [set('par', I(BELOW))] : []),
+                if_(all(eq('content', I(1)), eq(top, 'col')), tok(kNewline, I(0), 'pos', 'pos')),
+              ]),
+              set('ls', I(0)), ...setLead(1),
+            ]),
           ]),
         ]),
       ]),
@@ -413,15 +471,11 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     const lineBreakAfter = (p: string, at0: string, c0: string): Stmt[] => [set(p, add(at0, I(1))), if_(all(eq(c0, I(13)), eq(A(p), I(10))), [inc(p)])];
     return [if_(all(eq('h', I(0)), eq('flow', I(0)), isOne('cc', intro), call(BS_SIG, 's', 'pos')), [
       set('h', I(1)),
-      let_('lb', 'pos'), while_(all(gt('lb', I(0)), ne(code(sub('lb', I(1))), I(10))), [set('lb', sub('lb', I(1)))]),
-      while_(all(lt('lb', 'pos'), isOne(code('lb'), WS)), [inc('lb')]),
-      let_('root', I(0)),
-      if_(all(eq('lineCol', I(0)), any(eq('lb', 'pos'), ...bs.documentMarkers.map((m) => all(has('lb', `${m} `), le(add('lb', litLen(`${m} `)), 'pos'))))), [set('root', I(1))]),
-      let_('parent', top), if_(eq('root', I(1)), [set('parent', I(-1))]),
       let_('bi', add('pos', I(1))), if_(isOne(A('bi'), [43, 45]), [inc('bi')]),
       let_('bd', A('bi')),
       let_('explicit', I(0)), if_(all(ge('bd', I(49)), le('bd', I(57))), [set('explicit', I(1))]),
-      let_('pinned', I(-1)), if_(all(eq('explicit', I(1)), eq('root', I(0))), [set('pinned', add(top, sub('bd', I(48))))]),
+      ...askPar(),
+      let_('pinned', I(-1)), if_(all(eq('explicit', I(1)), ge('par', I(0))), [set('pinned', add('par', sub('bd', I(48))))]),
       let_('p', 'pos'), while_(all(lt('p', n), ne(code('p'), I(10))), [inc('p')]), if_(lt('p', n), [inc('p')]),
       let_('maxLead', I(-1)), let_('saw', I(0)), let_('stop', I(0)),
       while_(all(lt('p', n), eq('stop', I(0))), [
@@ -436,7 +490,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
               let_('tc', A('t')),
               if_(any(ge('t', n), isOne('tc', EOL)), [
                 set('tabBlank', I(1)),
-                if_(le('bc', 'parent'), [...fail(E_TAB, 'q', 'q'), set('stop', I(1))], [
+                if_(le('bc', 'par'), [...fail(E_TAB, 'q', 'q'), set('stop', I(1))], [
                   if_(all(eq('saw', I(0)), gt('bc', 'maxLead')), [set('maxLead', 'bc')]),
                   ...lineBreakAfter('p', 't', 'tc'),
                 ]),
@@ -445,7 +499,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
             if_(eq('tabBlank', I(0)), [
               if_(all(eq('bc', I(0)), call(MARKER_AT, 's', 'q')), [set('stop', I(1))], [
                 let_('isContent', I(0)),
-                if_(ge('pinned', I(0)), [if_(ge('bc', 'pinned'), [set('isContent', I(1))])], [if_(gt('bc', 'parent'), [set('isContent', I(1))])]),
+                if_(ge('pinned', I(0)), [if_(ge('bc', 'pinned'), [set('isContent', I(1))])], [if_(gt('bc', 'par'), [set('isContent', I(1))])]),
                 if_(eq('isContent', I(1)), [
                   if_(all(eq('saw', I(0)), gt('maxLead', 'bc'), eq('explicit', I(0))), [...fail(E_BLOCK_LEAD, 'q', 'q'), set('stop', I(1))], [
                     set('saw', I(1)),
@@ -461,7 +515,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       if_(ok, [
         let_('be', 'p'), if_(ge('p', n), [set('be', n)]),
         ...tok(kTok, lidFor(anyKeyword, 'pos', 'be'), 'pos', 'be'),
-        set('pos', 'p'), set('ls', I(1)),
+        set('pos', 'be'), set('ls', I(1)),
       ]),
     ])];
   };
@@ -469,7 +523,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   // ── the flow `key: value` separator glued to a quoted key or a flow close ──
   const flowSep = (): Stmt[] => (flowSepKids.length === 0 ? [] : [
     if_(all(eq('h', I(0)), gt('flow', I(0)), gt(tokN, I(0)), has('pos', kv), any(isOne(prevKid, flowSepKids), prevPunctIs(flowCloseLids))), [
-      set('h', I(1)), ...tok(0, I(kvLid), 'pos', add('pos', litLen(kv)), kvLid), inc('pos', litLen(kv)),
+      set('h', I(1)), ...tok(0, I(kvLid), 'pos', add('pos', litLen(kv)), kvLid), inc('pos', litLen(kv)), ...setPar(),
     ]),
   ]);
 
@@ -486,7 +540,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     const lits = litsOfTok(t).length > 0;
     const quoted: Stmt[] = [];
     if (v.string && c.blockScalar) {
-      const kk = u('k'), cut = u('cut'), par = u('par'), bad = u('bad'), e = u('e'), spn = u('sp'), mk = u('mk');
+      const kk = u('k'), cut = u('cut'), bad = u('bad'), e = u('e'), spn = u('sp');
       quoted.push(if_(call(HAS_LT, 's', 'pos', r), [
         // a document marker at the start of a line inside the scalar is a document boundary: the token ends before that line
         let_(cut, I(-1)), let_(kk, 'pos'),
@@ -494,18 +548,13 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
         if_(ge(cut, I(0)), [...tok(k, lidFor(lits, 'pos', cut), 'pos', cut), set('pos', cut), set('h', I(1))], [
           // each non-blank continuation line is indented more than the scalar's parent node
           if_(eq('flow', I(0)), [
-            let_(mk, I(0)),
-            ...(c.blockScalar.documentMarkers.length ? [if_(gt(tokN, I(0)), c.blockScalar.documentMarkers.map((m) =>
-              if_(all(eq(sub(at('out', sub(len('out'), I(3))), at('out', sub(len('out'), I(4)))), litLen(m)), has(at('out', sub(len('out'), I(4))), m)), [set(mk, I(1))])))] : []),
-            let_(par, 'lineCol'),
-            if_(eq('lead', I(1)), [set(par, I(-1)), if_(gt('sp', I(1)), [set(par, at('st', sub('sp', I(2))))])], [if_(eq(mk, I(1)), [set(par, I(-1))])]),
-            let_(bad, I(-1)), set(kk, 'pos'),
+            ...askPar(), let_(bad, I(-1)), set(kk, 'pos'),
             while_(all(lt(kk, r), lt(bad, I(0))), [
               if_(eq(code(kk), I(10)), [
                 let_(e, add(kk, I(1))), while_(all(lt(e, r), ne(code(e), I(10))), [inc(e)]),
                 if_(not(call(BLANK, 's', add(kk, I(1)), e)), [
                   let_(spn, I(0)), while_(all(lt(add(add(kk, I(1)), spn), e), eq(code(add(add(kk, I(1)), spn)), I(32))), [inc(spn)]),
-                  if_(le(spn, par), [set(bad, add(kk, I(1)))]),
+                  if_(le(spn, 'par'), [set(bad, add(kk, I(1)))]),
                 ]),
               ]),
               inc(kk),
@@ -531,25 +580,30 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   const puncts = (): Stmt[] => ir.puncts.map((lit): Stmt => {
     const L = litLen(lit), l = lid(lit);
     const isKv = lit === kv, isCompact = c.compactIndicators.includes(lit), isQ = lit === '?';
-    const was = u('was'), pair = u('pair'), nest = u('nest'), q = u('q'), cc0 = u('c');
+    const nests = isCompact || (isKv && isQGram);   // the indicators whose content on the same line may open a level
+    const was = u('was'), nest = u('nest'), q = u('q'), cc0 = u('c');
     // a declared lookahead (ParserIR.punctNotBefore): not formed before a unit of its class
     const nb = ir.punctNotBefore[lit] ? [not(call(punctNotBeforeName(ir, lit), 's', add('pos', L)))] : [];
     return if_(all(eq('h', I(0)), has('pos', lit), ...nb), [
       set('h', I(1)),
-      ...(isKv || isCompact || isQ ? [let_(was, 'lead')] : []),
-      ...(isQ ? [if_(all(eq('flow', I(0)), eq(was, I(1))), [set('keyCol', 'lineCol')])] : []),
-      ...tok(0, I(l), 'pos', add('pos', L), l), inc('pos', L),
-      ...(isKv || isCompact ? [let_(nest, I(0))] : []),
-      // the value half of a line-lead `? key` at the same column, a `-` sequence on its line: nests too
-      ...(isKv ? [let_(pair, I(0)), if_(all(eq(was, I(1)), eq('lineCol', 'keyCol')), [set(pair, I(1))]),
-        if_(eq(pair, I(1)), [if_(call(DASH_AFTER, 's', 'pos'), [set(nest, I(1))]), set('keyCol', I(-1))])] : []),
+      ...(nests || isQ ? [let_(was, 'lead')] : []),
+      ...(isQ ? [if_(all(eq('flow', I(0)), eq(was, I(1)), ne('keyCol', 'lineCol')), [
+        if_(ge('keyCol', I(0)), [if_(lt('kn', len('kc')), [setAt('kc', 'kn', 'keyCol')], [push('kc', 'keyCol')]), inc('kn')]),
+        set('keyCol', 'lineCol'),
+      ])] : []),
+      ...tok(0, I(l), 'pos', add('pos', L), l), inc('pos', L), ...(isKv || isCompact ? setPar() : []),
+      ...(nests ? [let_(nest, I(0))] : []),
+      // the value half of a line-lead `? key` at the same column nests too
+      ...(isKv && isQGram ? [if_(all(eq(was, I(1)), eq('lineCol', 'keyCol')), [set(nest, I(1)), ...popKey()])] : []),
       ...(isCompact ? [if_(eq(was, I(1)), [set(nest, I(1))])] : []),
-      ...(isKv || isCompact ? [if_(all(eq('flow', I(0)), eq(nest, I(1))), [
+      ...(nests ? [if_(all(eq('flow', I(0)), eq(nest, I(1))), [
         let_(q, 'pos'), while_(all(lt(q, n), eq(code(q), I(32))), [inc(q)]),
         let_(cc0, A(q)),
-        if_(all(gt(q, 'pos'), lt(q, n), not(isOne(cc0, EOL)), ...(c.comment !== null ? [not(has(q, c.comment))] : []),
+        if_(all(gt(q, 'pos'), lt(q, n), not(isOne(cc0, [9, ...EOL])), ...(c.comment !== null ? [not(has(q, c.comment))] : []),
           gt(add('lineCol', sub(q, sub('pos', L))), top), call(COMPACT_NESTS, 's', q)), [
-          ...stPush(add('lineCol', sub(q, sub('pos', L)))), ...tok(kIndent, I(0), q, q), ...setLead(1),
+          // (a tab opens none: the white space below says it is no indentation)
+          // the line goes on at the level's column: a further indicator on it is measured from there
+          set('lineCol', add('lineCol', sub(q, sub('pos', L)))), ...stPush('lineCol'), ...tok(kIndent, I(0), q, q), ...setLead(1),
         ]),
       ])] : []),
     ]);
@@ -602,13 +656,14 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
     let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), ...(keepFlowNl ? [let_('flowNl', I(0))] : []),
     let_('ls', I(1)), let_('content', I(0)), ...(keepLead ? [let_('lead', I(0))] : []),
-    ...(keepLineCol ? [let_('lineCol', I(0))] : []), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
+    ...(keepLead ? [let_('lineCol', I(0))] : []), let_('keyCol', I(-1)), ...(isQGram ? [ints('kc'), let_('kn', I(0))] : []), let_('flowCol', I(-1)), ...(keepPar ? [let_('par', I(-1))] : []), ...(plainCont !== null ? [let_('cont', I(0))] : []),
     ...(ts ? [let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0))] : []),
     // resumed after a token (relexIndAt's record): the state a lex from the start has there
     if_(gt(len('at'), I(0)), [
-      set('pos', at('at', I(0))), set('ls', I(0)), set('content', I(1)), ...(keepLineCol ? [set('lineCol', at('at', I(1)))] : []),
-      push('out', at('at', I(2))), push('out', at('at', I(3))), push('out', shl(at('at', I(4)), I(3))), push('out', I(0)),
-      let_('ai', I(AT_HEAD + 1)), while_(lt('ai', len('at')), [...stPush(at('at', 'ai')), inc('ai')]),
+      set('pos', at('at', I(0))), set('ls', I(0)), set('content', I(1)),
+      push('out', at('at', I(1))), push('out', at('at', I(2))), push('out', shl(at('at', I(3)), I(3))), push('out', I(0)),
+      ...(keepPar ? [set('par', at('at', I(AT_HEAD)))] : []),
+      let_('ai', I(AT_HEAD + 2)), while_(lt('ai', len('at')), [...stPush(at('at', 'ai')), inc('ai')]),
     ]),
     while_(all(lt('pos', n), ok), [
       let_('h', I(0)), let_('mstop', I(0)),
@@ -629,14 +684,15 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       ...merge(),
     ]),
     ...(total ? [if_(all(ok, ge('soft', I(0))), [set('errK', I(0)), set('errOff', 'soft'), set('errEnd', 'soft')])] : []),
-    if_(ge('lim', I(0)), [let_('si', I(0)), while_(lt('si', 'sp'), [push('out', at('st', 'si')), inc('si')])]),
-    push('out', 'sp'), push('out', 'pos'),
+    // where the lex can be resumed: the state a resume record holds from AT_HEAD on
+    if_(ge('lim', I(0)), [...askPar(), push('out', keepPar ? 'par' : I(-1)), let_('si', I(0)), while_(lt('si', 'sp'), [push('out', at('st', 'si')), inc('si')])]),
+    push('out', add('sp', I(1))), push('out', 'pos'),
     push('out', 'errK'), push('out', 'errOff'), push('out', 'errEnd'), push('out', 'w'),
     ret('out'),
   ];
   const main: Fn = {
     name: INDENT_LEX_FN,
-    doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (the indent stack\'s height,\nwhere the lex stopped, error kind or -1, start, end, token count).\nat: a resume record (relexIndAt), or empty: from the start. lim: -1, or where to stop: at the first line that starts after a token from there on\nthat a lex can be resumed after; the indent stack then stands before the trailer.',
+    doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (the length of the state,\nwhere the lex stopped, error kind or -1, start, end, token count).\nat: a resume record (relexIndAt), or empty: from the start. lim: -1, or where to stop: at the first line that starts after a token from there on\nthat a lex can be resumed after; the state (par, the indent stack) then stands before the trailer.',
     params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['ints'], body,
   };
   // Only the sniffs this grammar's lexer calls (a grammar without block scalars or flows calls fewer):
@@ -655,11 +711,11 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
 
 // ---- The lexer restarted (the windowed relex of an indent grammar's document: relex-family.ts) ----
 // The lexer can be restarted after a token t when everything it carries there is t itself, the indent stack and the
-// column of t's line: t is a named token (no structure token, no block scalar, no punctuation: what follows a
-// punctuation can be decided with it, a compact indicator's INDENT or a closed flow's flag), outside every flow, with
+// column of the node that holds t: t is a named token (no structure token, no block scalar, no punctuation: what follows a
+// punctuation can be decided with it, a compact indicator's INDENT or a closed flow's flag), no further line of a plain scalar, outside every flow, with
 // no `?` key column waiting for its `:`, no tag handle in force or declared, and no scan before it that failed after
 // reading past a line's end (`far`). A document's meta records it from its first edit on (relex-family.ts relexEdits;
-// opening one pays nothing for it): fd the stack's height after the token, td 0 where the lexer can be restarted after it. The stack's columns are read back from the INDENT tokens (relexIndAt): each stands at its column.
+// opening one pays nothing for it): fd the stack's height after the token, td 0 where the lexer can be restarted after it. The stack's columns are read back from the INDENT tokens (relexIndAt), each stands at its column; the node's column from the token that set it.
 //
 // THE READS. A token before the restart point must not depend on the edited text. What decides a token reads to the line
 // feed that ends the token's last line at most: the line scans (sniffs) stop at a line break, a pattern whose reads cannot
@@ -674,8 +730,8 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
 // indentRelexPlan proves the pattern part from the grammar, and gives none (every edit lexes the whole text) where it cannot.
 //
 // THE RESYNC. The new lex stops after a restart point t that starts on a line after the edit. Where the old text has the same
-// token there, a restart point too, with the same stack, the old tokens after it are the new ones: a token after t reads text from t's
-// line on, which the edit left as it was, and starts on a later line than t (the lex stops at a line's start), which sets the line column anew.
+// token there, a restart point too, with the same stack and node column, the old tokens after it are the new ones: a token after t reads text from t's
+// line on, which the edit left as it was, and starts on a later line than t (the lex stops at a line's start), which sets the line's column anew.
 export interface IndentRelex {
   c: IndentPlan;
   ids: LexIdPlan;
@@ -731,11 +787,12 @@ export function indentRelexPlan(ir: ParserIR): IndentRelex | null {
 
 // The functions a document of an indent grammar calls beside the lexer (relex-family.ts relexFamily).
 export const IND_META = 'relexIndMeta', IND_AT = 'relexIndAt', IND_LINE = 'relexIndLine', IND_NEXT = 'relexIndNext', IND_FROM = 'lexIndFrom';
-const IND_COL = 'relexIndCol', IND_LINE_COL = 'relexIndLineCol';
-// A resume record: [the token's end, its line's column, the token's offset, end and kind, the indent stack...].
-const AT_HEAD = 5;
+const IND_COL = 'relexIndCol';
+// A resume record: [the token's end, its offset, end and kind, then the state a resync compares: the
+// column of the node that holds the token (the lexer's `par`), the indent stack...].
+const AT_HEAD = 4;
 export const IND_AT_HEAD = AT_HEAD;
-// The trailer cells after the stack, from the end of the lexer's list: the stack's height, where the lex stopped.
+// The trailer cells after the state, from the end of the lexer's list: the state's length, where the lex stopped.
 export const IND_TAIL = { sp: 6, pos: 5 } as const;
 
 export function indentRelexFns(r: IndentRelex): Fn[] {
@@ -751,55 +808,50 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
   const inSet = (v: Ex, cs: CSet): Expr => (subset(CHARS, cs) ? T : any(...cs.map(([a, b]) => (a === b ? eq(v, I(Math.min(a, 0x10ffff))) : all(ge(v, I(Math.max(a, 0))), le(v, I(b)))))));
   const both = (a: Expr, b: Expr): Expr => (a === T ? b : b === T ? a : all(a, b));
   const col: Fn = {
-    name: IND_COL, doc: 'The column of offset q of text when only spaces stand before it on its line, else -1.',
+    name: IND_COL, doc: 'The column of offset q of text (an INDENT token\'s: spaces and compact indicators stand before it on its line, a unit each).',
     params: [{ name: 'text', ty: 'str' }, { name: 'q', ty: 'int' }], ret: ['int'],
     body: [
       let_('p', 'q'),
-      while_(all(gt('p', I(0)), eq(unit(sub('p', I(1))), I(32))), [set('p', sub('p', I(1)))]),
-      if_(any(eq('p', I(0)), isOne(unit(sub('p', I(1))), EOL)), [ret(sub('q', 'p'))]),
-      ret(I(-1)),
-    ],
-  };
-  const lineCol: Fn = {
-    name: IND_LINE_COL, doc: 'The lexer\'s line column after token b: the column of the last structure token up to b that stands at the start of a line (0: none does,\nthe text\'s first line at column 0).',
-    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'b', ty: 'int' }], ret: ['int'],
-    body: [
-      let_('j', 'b'),
-      while_(ge('j', I(0)), [
-        if_(structural(mi(metaAt('j'), 'kid')), [let_('c', call(IND_COL, 'text', mi(metaAt('j'), 'off'))), if_(ge('c', I(0)), [ret('c')])]),
-        set('j', sub('j', I(1))),
-      ]),
-      ret(I(0)),
+      while_(all(gt('p', I(0)), not(isOne(unit(sub('p', I(1))), EOL))), [set('p', sub('p', I(1)))]),
+      ret(sub('q', 'p')),
     ],
   };
   const atFn: Fn = {
-    name: IND_AT, doc: 'The resume record of the lexer after token b (a td 0 token): [its end, its line\'s column, its offset, end and kind, the indent stack...],\nthe stack read back from the INDENT tokens before it: one at a line\'s start stands at its column, one after a compact indicator at the line\'s\ncolumn and its distance from the indicator.',
+    name: IND_AT, doc: 'The resume record of the lexer after token b (a td 0 token): [its end, its offset, end and kind, its node\'s column, the indent stack...],\nthe stack read back from the INDENT tokens before it, each at its column. The node\'s column: the block\'s at the last `:`, `-` or `?`, or that of the level below the last\nline that opened no level (-1: none below).',
     params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'b', ty: 'int' }], ret: ['ints'],
     body: [
       { k: 'let', name: 'out', ty: 'ints', init: { k: 'newList', ty: 'ints' } },
       { k: 'let', name: 't', ty: 'meta', init: metaAt('b') },
-      push('out', mi('t', 'end')), push('out', call(IND_LINE_COL, 'text', 'toks', 'b')),
+      push('out', mi('t', 'end')),
       push('out', mi('t', 'off')), push('out', mi('t', 'end')), push('out', mi('t', 'kid')),
       let_('need', sub(mi('t', 'fd'), I(1))),
+      push('out', I(-1)), let_('nh', keepsNode(c) ? I(-1) : I(0)),
       { k: 'for', v: '_k', from: I(0), to: add('need', I(1)), body: [push('out', I(0))] },
       let_('i', 'b'),
-      while_(all(gt('need', I(0)), ge('i', I(0))), [
+      while_(all(any(gt('need', I(0)), lt('nh', I(0))), ge('i', I(0))), [
         { k: 'let', name: 'm', ty: 'meta', init: metaAt('i') },
+        // the height of the level whose column is the node's (0: none)
+        if_(lt('nh', I(0)), [
+          if_(isOne(mi('m', 'kid'), [kDedent, kNewline]), [set('nh', sub(mi('m', 'fd'), I(1)))]),
+          if_(all(eq(mi('m', 'kid'), I(0)), any(...[...new Set([c.keyValueSep, ...c.compactIndicators])].map((l) =>
+            all(eq(sub(mi('m', 'end'), mi('m', 'off')), litLen(l)), { k: 'hasAt', s: x('text'), i: mi('m', 'off'), lit: l })))), [set('nh', mi('m', 'fd'))]),
+        ]),
         if_(all(eq(mi('m', 'kid'), I(kIndent)), eq(mi('m', 'fd'), add('need', I(1)))), [
-          let_('c', call(IND_COL, 'text', mi('m', 'off'))),
-          if_(all(lt('c', I(0)), gt('i', I(0))), [set('c', add(call(IND_LINE_COL, 'text', 'toks', 'i'), sub(mi('m', 'off'), mi(metaAt(sub('i', I(1))), 'off'))))]),
-          setAt('out', add(I(AT_HEAD), 'need'), 'c'),
+          setAt('out', add(I(AT_HEAD + 1), 'need'), call(IND_COL, 'text', mi('m', 'off'))),
           set('need', sub('need', I(1))),
         ]),
         set('i', sub('i', I(1))),
       ]),
+      if_(gt('nh', I(0)), [setAt('out', I(AT_HEAD), at('out', add(I(AT_HEAD), 'nh')))]),
       ret('out'),
     ],
   };
-  // The state of the walk: the stack's height, the flow depth, the height a `?`'s line had (kq; 0: none waits), whether a tag handle
-  // may be in force (hs) or declared for the next document (hp), and `far`. At a td 0 token all but the height are 0, so a walk
-  // from there (first: false) gives what a walk from the start gives.
+  // The state of the walk: the stack's height, the flow depth, the height the outermost `?` waits at for its `:` (kq; 0: none waits), whether a tag handle
+  // may be in force (hs) or declared for the next document (hp), `far`, and whether the line is a further one of a plain scalar or opened a level
+  // after one, up to its first `:`, `-` or `?` (fl: the tokens before it do not tell which node holds it). At a td 0 token all but the height are 0, so a walk
+  // from there (before: its kind) gives what a walk from the start gives.
   const qLid = lid('?'), kvLid = lid(c.keyValueSep), ts = c.tagScope, fold = c.foldTokens.length ? kidOf(ids, c.foldTokens[c.foldTokens.length - 1]!) : 0;
+  const leaves = c.foldTokens.map((n) => kidOf(ids, n));
   const opens = lids(c.flowOpen), closes = lids(c.flowClose);
   const kids = (ns: string[]): number[] => ns.map((n) => kidOf(ids, n)).filter((k) => k > 0);
   const FAR = r.units.length > 0;
@@ -819,36 +871,35 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
       while_(lt('u', ti('t', 'end')), [if_(inSet(unit('u'), r.units), [set('far', I(1))]), inc('u')]),
     ])] : []),
   ];
-  const clear: Expr[] = [...(opens.length ? [eq('flow', I(0))] : []), ...(qLid ? [eq('kq', I(0))] : []), ...(ts ? [eq('hs', I(0)), eq('hp', I(0))] : []), ...(FAR ? [eq('far', I(0))] : [])];
+  const clear: Expr[] = [...(opens.length ? [eq('flow', I(0))] : []), ...(qLid ? [eq('kq', I(0))] : []), ...(ts ? [eq('hs', I(0)), eq('hp', I(0))] : []), ...(FAR ? [eq('far', I(0))] : []), ...(fold ? [eq('fl', I(0))] : [])];
   const prevKid: Expr = ti({ k: 'at', list: x('tk'), i: sub('i', I(1)) }, 'kid');
   const punct: Stmt[] = [
+    ...(fold ? [if_(isOne('l', lids([c.keyValueSep, ...c.compactIndicators])), [set('fl', I(0))])] : []),
     ...(opens.length ? [if_(isOne('l', opens), [inc('flow')], closes.length ? [if_(all(isOne('l', closes), gt('flow', I(0))), [set('flow', sub('flow', I(1)))])] : undefined)] : []),
-    // a `?` that leads its line: the height at the line's start (the token there, or none on the text's first line)
-    ...(qLid ? [if_(all(eq('l', I(qLid)), ...(opens.length ? [eq('flow', I(0))] : [])), [
-      if_(eq('i', I(0)), [if_('first', [set('kq', I(1))])], [
-        if_(structural(prevKid), [
-          set('kq', I(1)),
-          let_('j', sub('i', I(1))),
-          while_(ge('j', I(0)), [
-            if_(all(structural(mi({ k: 'at', list: x('meta'), i: x('j') }, 'kid')), ge(call(IND_COL, 'text', mi({ k: 'at', list: x('meta'), i: x('j') }, 'off')), I(0))), [set('kq', mi({ k: 'at', list: x('meta'), i: x('j') }, 'fd')), BREAK]),
-            set('j', sub('j', I(1))),
-          ]),
-        ]),
-      ]),
+    // a `?` that leads its line, or the level a compact indicator opened: the height it waits at, of the outermost where several wait
+    ...(qLid ? [if_(all(eq('l', I(qLid)), eq('kq', I(0)), ...(opens.length ? [eq('flow', I(0))] : [])), [
+      if_(eq('i', I(0)), [if_(eq('before', I(0)), [set('kq', 'sp')])], [if_(structural(prevKid), [set('kq', 'sp')])]),
     ]),
     // the key / value separator that leads a line at that height takes the `?`
     ...(kvLid ? [if_(all(eq('l', I(kvLid)), gt('kq', I(0)), eq('kq', 'sp'), gt('i', I(0))), [if_(eq(prevKid, I(kNewline)), [set('kq', I(0))])])] : [])] : []),
     ...(FAR ? [if_(all(eq('l', I(0)), lt(ti('t', 'off'), len('text'))), [if_(inSet(unit(ti('t', 'off')), r.units), [set('far', I(1))])])] : []),
   ];
   const metaFn: Fn = {
-    name: IND_META, doc: 'The meta of the tokens tk of text: fd the indent stack\'s height after a token, td 0 where the lexer can be restarted after it (src/ir/indent-family.ts).\nThe walk starts at height sp0: at the text\'s first token (first), or after a td 0 token.',
-    params: [{ name: qLid || far.length ? 'text' : '_text', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'sp0', ty: 'int' }, { name: qLid ? 'first' : '_first', ty: 'bool' }], ret: ['metas'],
+    name: IND_META, doc: 'The meta of the tokens tk of text: fd the indent stack\'s height after a token, td 0 where the lexer can be restarted after it (src/ir/indent-family.ts).\nThe walk starts at height sp0: at the text\'s first token (before: 0), or after a td 0 token of the kind before.',
+    params: [{ name: qLid || far.length ? 'text' : '_text', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'sp0', ty: 'int' }, { name: qLid || fold ? 'before' : '_before', ty: 'int' }], ret: ['metas'],
     body: [
       { k: 'let', name: 'meta', ty: 'metas', init: { k: 'newList', ty: 'metas', cap: len('tk') } },
       let_('sp', 'sp0'), ...(opens.length ? [let_('flow', I(0))] : []), ...(qLid ? [let_('kq', I(0))] : []), ...(ts ? [let_('hs', I(0)), let_('hp', I(0))] : []), ...(FAR ? [let_('far', I(0))] : []),
+      ...(fold ? [let_('fl', I(0)), let_('p1', 'before'), let_('p2', I(0))] : []),
       { k: 'for', v: 'i', from: I(0), to: len('tk'), body: [
         { k: 'let', name: 't', ty: 'tok', init: { k: 'at', list: x('tk'), i: x('i') } },
         let_('k', ti('t', 'kid')), let_('td', I(1)),
+        ...(fold ? [
+          if_(isOne('k', [kDedent, kNewline]), [set('fl', I(0))]),
+          if_(all(eq('k', I(kIndent)), isOne('p1', leaves)), [set('fl', I(1))]),
+          if_(all(eq('k', I(fold)), eq('p1', I(kNewline)), isOne('p2', leaves)), [set('fl', I(1))]),
+          set('p2', 'p1'), set('p1', 'k'),
+        ] : []),
         ...(punct.length ? [if_(eq('k', I(0)), [let_('l', ti('t', 'lid')), ...punct])] : []),
         if_(all(ne('k', I(0)), ne('k', I(kNewline))), [
           if_(eq('k', I(kIndent)), [inc('sp')], [
@@ -890,5 +941,5 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
     params: [{ name: 'text', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'],
     body: [let_('i', 'p'), while_(lt('i', len('text')), [inc('i'), if_(eq(unit(sub('i', I(1))), I(LF)), [ret('i')])]), ret(I(-1))],
   };
-  return [...(r.cut.length ? [{ name: MARKER_AT, doc: '', params: [{ name: 's', ty: 'str' as const }, { name: 'i', ty: 'int' as const }], ret: ['bool' as const], body: [], extern: true }] : []), col, lineCol, atFn, metaFn, line, next];
+  return [...(r.cut.length ? [{ name: MARKER_AT, doc: '', params: [{ name: 's', ty: 'str' as const }, { name: 'i', ty: 'int' as const }], ret: ['bool' as const], body: [], extern: true }] : []), col, atFn, metaFn, line, next];
 }
