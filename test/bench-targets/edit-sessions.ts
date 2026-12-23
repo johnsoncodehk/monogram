@@ -35,7 +35,7 @@ export const SESSIONS: Session[] = [
   // while the tag is unfinished. Its total twin is not counted: a keystroke in that broken text costs about 50 parses of the file, past the
   // job's time limit in all three targets (run 51203932401). It belongs here as soon as recovery from an unclosed tag is cheaper:
   // { name: 'tsx-broken', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'total', typed: '<i a="b">(c) d</i>', rounds: 1, open: 10, after: /<h1>Just/g },
-  { name: 'tsx-strict', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'doc', typed: '<i a="b">(c)</i> d', rounds: 2, open: 16, after: /<h1>Just/g },
+  { name: 'tsx-strict', grammar: 'typescriptreact', input: 'jsx-corpus.tsx', kind: 'doc', typed: '<i a="b">(c)</i> d', rounds: 1, open: 16, after: /<h1>Just/g },
   // (an indent grammar has no reuse of its tree yet: each keystroke allocates one, so few rounds hold several compactions)
   { name: 'yaml-strict', grammar: 'yaml', input: 'services.yaml', kind: 'doc', typed: 'hello world', rounds: 2, open: 5, after: /value: fast/g },
   { name: 'yaml-broken', grammar: 'yaml', input: 'services.yaml', kind: 'total', typed: ', {a: b}', rounds: 1, open: 5, after: /ports: \[80, \d+/g },
