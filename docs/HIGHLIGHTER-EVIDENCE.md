@@ -100,6 +100,13 @@ For a few hours on 2026-12-22 the table also counted 4% to 8% of TSX and JSX tok
 wrong for being inside `{…}`. They were not: Light+ writes its plain black as `#000000` and, for embedded code,
 as `#000000ff`, and the measure compared the text. It now compares the colours.
 
+A known gap in TSX and JSX: an element whose `<` ends its line, with the name on the next one, is not read as an element,
+so its name, its attributes and its text have the colours of code. VS Code's grammar has the same gap.
+
+A limit in TypeScript: the word of a built-in type alone on its line, as `never,` below `Html.Element<` or `symbol,` below `f(a,`, is a
+type or a variable by the bracket above it. While that bracket is half typed the word is drawn as a variable. And a value with such a
+name behind a colon, as in `{ a: symbol }`, is drawn as a type.
+
 In YAML, 170 of the 197 wrong tokens are the lines after one block scalar form (three files). In HTML the
 two grammars have three and two wrong tokens in 393 files.
 

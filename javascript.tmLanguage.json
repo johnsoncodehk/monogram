@@ -43,6 +43,9 @@
       "include": "#decorator"
     },
     {
+      "include": "#const-binding-list"
+    },
+    {
       "include": "#arrow-parameter"
     },
     {
@@ -74,9 +77,6 @@
     },
     {
       "include": "#class-anon-declaration"
-    },
-    {
-      "include": "#const-binding-list"
     },
     {
       "include": "#const-binding"
@@ -2044,7 +2044,7 @@
       ]
     },
     "const-binding-list": {
-      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))))",
+      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*)))))",
       "end": "(?=[;)\\]}]|$)",
       "patterns": [
         {
@@ -2792,6 +2792,9 @@
           "include": "#decorator"
         },
         {
+          "include": "#const-binding-list"
+        },
+        {
           "include": "#arrow-parameter"
         },
         {
@@ -2823,9 +2826,6 @@
         },
         {
           "include": "#class-anon-declaration"
-        },
-        {
-          "include": "#const-binding-list"
         },
         {
           "include": "#import-export-all-to-binarynumber"

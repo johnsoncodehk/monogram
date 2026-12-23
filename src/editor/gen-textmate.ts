@@ -5020,7 +5020,8 @@ function finishedRules(of: Grammar): TmGrammar {
       ...facts.functionTypeWords.length ? [`(?:${facts.functionTypeWords.map(escapeRegex).join('|')})${nameEnd}`] : []];
     const ends = `(?=[{};,)\\]])${typeEndsAtLine()}`;
     repository['return-function-type'] = {
-      begin: `(?<=:|=>)(?=\\s*(?:${heads.join('|')}))`,
+      // (behind the word of a predicate too: `f(a): a is (b: B) => C;`)
+      begin: `(?<=:|=>${facts.typePredicateKeywords.map(w => `|\\b${escapeRegex(w)}`).join('')})(?=\\s*(?:${heads.join('|')}))`,
       end: `(?<=\\))(?!\\s*=>)|(?<!\\))(?==>)|${ends}`,
       patterns: [
         {
@@ -5470,8 +5471,9 @@ function finishedRules(of: Grammar): TmGrammar {
         //
         // A `<` that ends its line (how a formatter breaks a long list) tells nothing by itself; the first line of
         // content decides: a type parameter there (its name, then a comma, a constraint, or a default whose line ends with a
-        // comma) opens the list, anything else ends both regions
-        // before that line, which is then drawn as if they had never opened.
+        // comma) opens the list, anything else ends the list's region before that line. Where the grammar has assertions
+        // (`<T>e`) a line that is a type is one's: a type up to the `>`, then an expression. Any other line is drawn as if
+        // no region had opened.
         const typeParamWords = [...allTypeParamKws].filter(k => /^\w/.test(k) && !angleDisambig.constraintKeywords.includes(k));
         const separator = escapeRegex(angleBracket.separator);
         const lineTypeParam = `${typeParamWords.length ? `(?:(?:${typeParamWords.map(boundedKeyword).join('|')})\\s+)*` : ''}${identPattern}\\s*(?:${[
@@ -5490,10 +5492,18 @@ function finishedRules(of: Grammar): TmGrammar {
             { begin: `^(?=\\s*${lineTypeParam})`, end: `(?=>)${stop}`, contentName: `meta.type.parameters.${langName}`, patterns: tpInner },
           ],
         };
+        const typeLine = facts.angleBracketCast ? '\\s*[[:alpha:]_$({\\[][\\w$.,\\[\\]\\s|&<>]*$' : null;
         repository['generic-arrow-function'] = {
           begin: `${arrowPos}(?=<(?:${topComma}${arrowEndConfirm}|\\s*$))`,
-          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\()${stop}`,
+          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\(${typeLine ? `|${typeLine}` : ''})${stop}${typeLine ? '|(?=[,)\\]}])' : ''}`,
           patterns: [
+            ...typeLine ? [{
+              begin: `^(?=${typeLine})`, end: `(?=[;,)\\]}])|^(?!${typeLine})`,
+              patterns: [
+                { begin: '\\G', end: `(>)${stop}`, endCaptures: { '1': { name: `punctuation.definition.typeparameters.end.${langName}` } }, patterns: [{ include: '#type-inner' }] },
+                { include: '$self' },
+              ],
+            }] : [],
             { include: '#arrow-type-parameters' },
             { include: '#arrow-type-parameters-lines' },
             { include: '#arrow-function-params-generic' },
@@ -6043,7 +6053,34 @@ function finishedRules(of: Grammar): TmGrammar {
     emitBindRegions('const', constantScope);
     emitBindRegions('mut', readwriteScope);
 
+    // `const a = 1, b: B = 2`: the names after a comma. Only when the statement shows one, on this
+    // line or by a comma that ends it, or when the line ends after the keyword, and no further than the
+    // line: what goes on below it is held by its own brackets, by that comma or by the keyword. (A
+    // comment may stand before the line's end.) Not after a comma without a space: minified
+    // code is full of those, and every region on its long lines costs time. A later name with a type
+    // needs the list too: outside it `, b: B` is an object's key and its value.
+    const comma = { name: `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}` };
+    const eq = '\\s*=(?![=>])', openers = commentOpeners(grammar).map(escapeRegex);
+    const lineEnd = `\\s*(?:$${openers.map(o => `|${o}`).join('')})`;
+    const annotates = hasTypeAnnotations ? `\\s*(?:(?:${facts.annotatedNameMarks.map(escapeRegex).join('|') || '(?!)'})\\s*)?:` : '';
+    const goesOn = (at: string, name: string): TmPattern => ({
+      begin: `(${at})(?=${lineEnd})`, beginCaptures: { '1': { name } },
+      end: `(?:^|(?<=\\S))(?=\\s*${openers.length ? `(?!${openers.join('|')})` : ''}\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+    });
+    // (up to the first comma with `next` behind it that no bracket still open holds; in runs, as this is tried at every such word)
+    const commaBefore = (next: string): string => `(?>(?:[^,;(){}\\[\\]]+|,(?!${next})|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),`;
+    const typedDeclarator = (scope: string): TmPattern[] => annotates ? [{
+      name: `meta.type.annotation.${langName}`,
+      // (at the start of a line a name follows the comma that ended the line above)
+      begin: `(?:^|(,))\\s*(${wholeName})(${annotates})`,
+      beginCaptures: { '1': comma, '2': { name: scope }, '3': { name: `keyword.operator.type.annotation.${langName}` } },
+      end: typeEnd, patterns: [{ include: '#type-inner' }],
+    }] : [];
+
     const destructures: { flavor: string; kw: string; words: string[] }[] = [];
+    const mutable: { kw: string; words: string[] } = { kw: '', words: [] };
+    const lists: string[] = [], listsAhead: string[] = [];
+    const listAhead = (ahead: string): string => { listsAhead.push(ahead); return `\\b(?=${ahead})`; };
     for (const [lit, scopes] of bindIntroducers) {
       const isConst = scopes.some(s => /(^|\.)const$/.test(s));
       const flavor = isConst ? 'const' : 'mut';
@@ -6057,41 +6094,51 @@ function finishedRules(of: Grammar): TmGrammar {
       if (isConst && !repository[key]) {
         const follow = facts.bindingFollowWords(lit).map(w => `|${escapeRegex(w)}\\b`).join('');
         const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`, constantScope, 2);
-        const comma = { name: `${getScope(scopeOverrides, ',') ?? 'punctuation.separator.comma'}.${langName}` };
-        const eq = '\\s*=(?![=>])', openers = commentOpeners(grammar).map(escapeRegex);
-        // `const a = 1, b = 2`: the names after a comma. Only when the statement shows one, on this
-        // line or by a comma that ends it, or when the line ends after the keyword, and no further than the
-        // line: what goes on below it is held by its own brackets, by that comma or by the keyword. (A
-        // comment may stand before the line's end.) Not after a comma without a space: minified
-        // code is full of those, and every region on its long lines costs time.
-        const lineEnd = `\\s*(?:$${openers.map(o => `|${o}`).join('')})`;
-        const goesOn = (at: string, name: string): TmPattern => ({
-          begin: `(${at})(?=${lineEnd})`, beginCaptures: { '1': { name } },
-          end: `(?:^|(?<=\\S))(?=\\s*${openers.length ? `(?!${openers.join('|')})` : ''}\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
-        });
+        const below = goesOn(`\\b${escapeRegex(lit)}`, kw), assigned = { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
+        const goesFurther = [goesOn(',', comma.name), ...nestedBracketsInValue(), { include: '$self' }];
         repository[`${key}-list`] = {
-          begin: `\\b(?=${escapeRegex(lit)}(?:${lineEnd}|\\s+${anyName}${eq}[^;]*?,(?:\\s+${anyName}${eq}|${lineEnd})))`,
+          // (`, b: B` on the line is a declarator only where no bracket opened before it: `(a: A, b: B) =>` is a list of its own)
+          begin: listAhead(`${escapeRegex(lit)}(?:${lineEnd}|\\s+${anyName}(?:${eq}[^;]*?,(?:\\s+${anyName}${eq}|${lineEnd})${annotates ? `|${annotates}${commaBefore(`${lineEnd}|\\s+${anyName}${annotates}`)}|${eq}${commaBefore(`\\s+${anyName}${annotates}`)}` : ''}))`),
           end: '(?=[;)\\]}]|$)',
           patterns: [
-            { include: `#${key}` },
-            goesOn(`\\b${escapeRegex(lit)}`, kw),
-            // at the start of a line a name follows the comma that ended the line above
-            { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } },
-            goesOn(',', comma.name),
-            ...nestedBracketsInValue(), { include: '$self' },
+            // (a keyword that ends its line is mostly one being typed: `a: b` below it is an object's then, and no name with its type)
+            ...annotates ? [{ begin: `(?=\\b${escapeRegex(lit)}${lineEnd})`, end: '(?=[;)\\]}]|$)', patterns: [below, assigned, ...goesFurther] }, { include: '#type-annotation-var' }] : [],
+            { include: `#${key}` }, ...annotates ? [] : [below], assigned, ...typedDeclarator(constantScope), ...goesFurther,
           ],
         };
         repository[key] = {
           match: `\\b(${escapeRegex(lit)})\\s+${name}(?=\\s*(?:[=:;,]|$${follow}))`,
           captures: { '1': { name: kw }, ...nameCaptures },
         };
-        topPatterns.push({ include: `#${key}-list` }, { include: `#${key}` });
+        lists.push(`${key}-list`); topPatterns.push({ include: `#${key}` });
       }
+      if (!isConst) { mutable.kw = kw; mutable.words.push(lit); }
 
       // (a rule more in the top list is one more to look for at every place: the words that bind alike share one)
       const like = destructures.find(d => d.flavor === flavor && d.kw === kw);
       if (like) like.words.push(lit); else destructures.push({ flavor, kw, words: [lit] });
     }
+    // (a name of these is drawn as any other, so their list is there for the types behind later names only)
+    if (annotates && mutable.words.length) {
+      const words = mutable.words.map(escapeRegex).join('|');
+      repository['mut-binding-list'] = {
+        begin: listAhead(`(?:${words})\\s+${anyName}${commaBefore(`\\s+${anyName}${annotates}|${lineEnd}`)}`),
+        end: '(?=[;)\\]}]|$)',
+        patterns: [
+          { include: '#type-annotation-var' },
+          { match: `\\b(?:${words})\\b`, name: mutable.kw },
+          ...typedDeclarator(readwriteScope),
+          goesOn(',', comma.name),
+          ...nestedBracketsInValue(), { include: '$self' },
+        ],
+      };
+      lists.push('mut-binding-list');
+    }
+    // (one entry for all of them: a rule more in the top list is one more to look for at every place)
+    if (lists.length > 1) {
+      repository['binding-list'] = { begin: `\\b(?=${listsAhead.join('|')})`, end: '(?=[;)\\]}]|$)', patterns: lists.map(k => ({ include: `#${k}` })) };
+      topPatterns.push({ include: '#binding-list' });
+    } else topPatterns.push(...lists.map(k => ({ include: `#${k}` })));
     // destructuring `KEYWORD {…}` / `KEYWORD […]`
     for (const { flavor, kw, words } of destructures) {
       const dkey = `${words[0]}-destructure`;
@@ -6518,7 +6565,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // line shows (`a: {`, then `default: {`). From that brace to the next line's first token. (A region that counts
     // its braces keeps this one to itself, and the word below it goes by its own line as before.)
     if (clause) {
-      const { words } = facts.beforeValueOnly, opener = `[${escapeForCharClass(':=([,')}]`, opens = [opener, `${opener}\\s`, ...words.map(w => `\\b${escapeRegex(w)}\\s`)];
+      const words = facts.valueOnlyWords, opener = `[${escapeForCharClass(':=([,')}]`, opens = [opener, `${opener}\\s`, ...words.map(w => `\\b${escapeRegex(w)}\\s`)];
       const word = `(?:${clause.words.map(escapeRegex).join('|')})`, colon = `\\s*${clause.colon}`;
       // (it ends at the start of that line, so that a rule for what begins a line still finds it there)
       const first = `(?=\\s*${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}(?!${word}${colon})\\S)`;
@@ -6626,6 +6673,13 @@ function finishedRules(of: Grammar): TmGrammar {
       topPatterns.push({ include: '#bracket-at-line-end' });
     }
     topPatterns.push({ include: '#arrow-function-params' });
+    // In a branch of a conditional the `:` behind a list is the conditional's own (`a ? (b) : c`), but where the list has a
+    // type in it, as no expression in brackets has: `a ? (b: B): C => d : e`. The region holds that `:` up to the arrow.
+    if (hasTypeAnnotations && facts.ternary) repository['arrow-function-head'] = {
+      // (only where the line has an arrow: an optional method, `a?(b: B): C`, looks the same up to there)
+      begin: `(?=\\((?:${annotated.slice(1)}))(?=[^;]*=>)`, end: '(?==>)|(?=[,;)\\]}])',
+      patterns: [{ include: '#arrow-function-params' }, { include: '#type-annotation-return' }],
+    };
 
     // Generic-arrow param list `(…)` — e.g. the deferred multi-line form:
     //   const f = <T extends X>(
@@ -6665,7 +6719,7 @@ function finishedRules(of: Grammar): TmGrammar {
     const brackets = ([['(', ')'], ['[', ']'], ['{', '}']] as const).filter(([o, c]) => allLiterals.has(o) && allLiterals.has(c));
     const foreign = [',', ';', ...brackets.map(([, c]) => c)].filter(l => allLiterals.has(l)).map(escapeForCharClass).join('');
     const branchPatterns = [
-      ...(repository['arrow-function-params'] ? [{ include: '#arrow-function-params' }] : []),
+      ...['arrow-function-head', 'arrow-function-params'].filter(k => repository[k]).map(k => ({ include: `#${k}` })),
       ...brackets.length ? [{ include: '#branch-brackets' }] : [],
       { include: '$self' },
     ];
@@ -6822,11 +6876,13 @@ function finishedRules(of: Grammar): TmGrammar {
       // consumes ')' — the lookbehind checks the text, not the scope boundary.
       repository['type-annotation-return'] = {
         name: `meta.type.annotation.return.${langName}`,
-        begin: '(?<=\\))(:)',
+        // (… or a parameter's, of a pattern that began on a line which did not tell: `return ({`, `a`, `}: A<B> = {}) => c`)
+        begin: '(?<=\\))(:)|(?<=\\})(:)(?=[^;]*\\)\\s*=>)',
         beginCaptures: {
           '1': { name: `keyword.operator.type.annotation.${langName}` },
+          '2': { name: `keyword.operator.type.annotation.${langName}` },
         },
-        end: `(?=[{};,)\\]]|=>)${typeEndsAtLine()}`,
+        end: `(?=[{};,)\\]]|=)${typeEndsAtLine()}`,
         patterns: returnTypePatterns,
       };
       topPatterns.push({ include: '#type-annotation-return' });
@@ -7005,20 +7061,16 @@ function finishedRules(of: Grammar): TmGrammar {
             name: `${scope}.${langName}`,
           };
           // A `support.type` word that no rule holds (`string`, `any`) is an identifier to the grammar: a type's
-          // name in a type, any name elsewhere (`string.length`, `{ any: 1 }`). The type contexts include the
-          // group; outside them such a word is a type only where a type may end after it (notTypeAhead), and none
-          // where what stands before it takes a value: `return w`, `!w`, `if (w)`, `f(w`, `, w)`, `let w`.
+          // name in a type, whose contexts include the group, and any name elsewhere (`string.length`, `f(symbol)`).
           const names = hasTypeAnnotations && scope.startsWith('support.type.') ? flat.filter(k => !allLiterals.has(k)) : [];
           const rest = flat.filter(k => !names.includes(k)), outside = names.length ? `${key}-elsewhere` : key;
-          if (names.length) {
-            const { symbols, words, bracketWords } = facts.beforeValueOnly;
-            // (a look-behind of alternatives of one length each: the form TextMate 2 reads)
-            const byEnd = new Map<string, string>();
-            for (const o of symbols) byEnd.set(o.slice(1), (byEnd.get(o.slice(1)) ?? '') + o[0]);
-            const value = [...[...byEnd].map(([end, first]) => `[${escapeForCharClass(first)}]${escapeRegex(end)}`).flatMap(o => [o, `${o}\\s`]), ...[...words, ...facts.varDeclarationKeywords].map(w => `\\b${escapeRegex(w)}\\s`), `[${nameChars}\\])]\\(`, '[^=]>\\(', ...bracketWords.map(w => `\\b${escapeRegex(w)}\\s\\(`)];
-            const notValue = `\\b(?=(?:${names.map(escapeRegex).join('|')})\\b)(?<!${value.join('|')})(?!(?<=,|,\\s)[${nameChars}]++\\s*\\))`;
-            repository[outside] = { ...repository[key], match: `(?:${[...rest.length ? [keywordAlternation(rest)] : [], `${notValue}${keywordAlternation(names)}(?!\\s*(?:${facts.notTypeAhead}))`].join('|')})${valueAbstain}` };
-          }
+          // … but for one right behind a sign of types: below a bracket that is being typed no region tells a type, and these
+          // signs do on their own line (`a: string;`, `| string`, `=> never`). Few values look the same (`{ a: symbol, b }`).
+          const { typeContexts, typeBody, allLiterals: literals } = facts, ofTypes = new Set([...typeContexts.sites.map(s => s.opener), ...typeBody?.continuers ?? []]);
+          const signs = [...[':', '?', '|', '&'].filter(l => ofTypes.has(l)), ...facts.arrowParamDelims ? ['=>'] : []].map(l => `${literals.has(l + l) ? `[^${escapeForCharClass(l)}]` : ''}${escapeRegex(l)}\\s`);
+          const typeEnds = ['[;,){}\\]>]', '=(?![=>])', '\\[\\]', '\\|(?!\\|)', '&(?!&)', '$', ...(typeBody?.continuers ?? []).filter(isKeywordLiteral).map(boundedKeyword), ...commentOpeners(grammar).map(escapeRegex)].join('|');
+          const annotated = signs.length ? `(?<=${signs.join('|')})(?:${names.map(escapeRegex).join('|')})\\b(?=\\s*(?:${typeEnds}))` : '(?!)';
+          if (names.length) repository[outside] = { ...repository[key], match: [...rest.length ? [flatMatch(rest)] : [], annotated].join('|') };
           if (scope.startsWith('constant.language') && constantAbstains(scope, kws)) {
             if (!constants.length) topPatterns.push({ include: '#constant-words' });
             constants.push({ scope, words: flat });
@@ -7520,6 +7572,7 @@ function finishedRules(of: Grammar): TmGrammar {
     if (key === 'member-with-body') return 0.99;
     if (scope.startsWith('string.') || templateKeys.has(key)) return 1;
     if ((entry?.captures?.['2']?.name ?? scope).includes('entity.name.function.decorator')) return 1.5;   // its mark is its first capture
+    if (key.endsWith('binding-list')) return 1.79;   // (it reads its first name by the next one's rule)
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     // A keyword word that is a name there beats every region a keyword opens (1.9, 2) and every
     // keyword group (3 and up): `extends:` and `new:` are keys, no heritage and no call.
@@ -7532,7 +7585,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // beats the bare bracket/punctuation rules that would otherwise claim the `(`.
     if (key === 'arrow-function-params-generic') return 1.95;
     if (key === 'ternary-expression') return 1.97;
-    if (key.endsWith('-declaration') || key.endsWith('-definition') || key.endsWith('-typekw') || key.endsWith('-binding') || key.endsWith('-binding-list') || key.endsWith('-destructure')) return 2;
+    if (key.endsWith('-declaration') || key.endsWith('-definition') || key.endsWith('-typekw') || key.endsWith('-binding') || key.endsWith('-destructure')) return 2;
     // import/export namespace `*` must beat both the import/export keyword group
     // (which would consume the keyword alone) and the arithmetic-operator match.
     if (key === 'import-export-all') return 2;

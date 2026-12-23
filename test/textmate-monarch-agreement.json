@@ -4,8 +4,8 @@
   "chars": 1595141,
   "agree": 98.78,
   "classes": {
-   "name -> keyword": 49,
-   "type -> name": 2781,
+   "name -> keyword": 51,
+   "type -> name": 2785,
    "text -> punct": 1,
    "regexp -> punct": 2
   },

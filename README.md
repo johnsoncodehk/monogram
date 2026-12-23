@@ -314,8 +314,8 @@ on, and is not updated: since then these files are no measure of code the gramma
 
 | Grammar | First set, today: Monogram vs official | Second set, at `2663b79b`: Monogram vs official |
 |---|---|---|
-| TypeScript | 202 vs 2,915 of 3,409,725 | 875 vs 8,024 of 2,947,361 |
-| TSX | 46 vs 2,416 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
+| TypeScript | 141 vs 2,915 of 3,409,725 | 875 vs 8,024 of 2,947,361 |
+| TSX | 44 vs 2,416 of 1,037,493 | 127 vs 2,958 of 1,330,178 |
 | JavaScript | 35 vs 331 of 1,087,340 | 516 vs 1,050 of 1,421,427 |
 | JSX | 19 vs 97 of 145,496 | 5 vs 321 of 335,206 |
 

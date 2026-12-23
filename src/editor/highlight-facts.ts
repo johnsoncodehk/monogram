@@ -2671,42 +2671,13 @@ export function namesAfter(grammar: Grammar): NamesAfter[] {
   return [told(0.9, 2), told(0.5, 0.9)].filter(({ words, symbols, after }) => words.length && symbols.length + after.length);
 }
 
-/** After which text on its line a built-in type's word (`string`, which no rule holds) is any name and
- *  no type, as a pattern: what may follow a name, and neither closes a type position nor goes on a
- *  type. A type that an operator of expressions opens (`x as string`) may be followed by all an
- *  expression may: its own rule reads it. Three literals go on a type and no built-in one: `.` and
- *  `<` make a longer type name of it, and a `:` follows a type in a conditional type only. */
-export function notTypeAhead(grammar: Grammar): string {
-  const { typeContexts: { sites }, typeBody: body, keywordFollowers: { names } } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar);
-  const longer = ['.', '<', ':'];
-  const operand = (s: TypeContext) => prattRules.has(s.rule) && s.opener !== null && isKeywordLiteral(s.opener);
-  const type = new Set([...sites.filter(s => !operand(s)).flatMap(s => s.closers), ...body?.continuers ?? []].filter(l => !longer.includes(l)));
-  // (`>>` and `>=` may be the closer `>` and more; a decorator and a rest begin the next thing)
-  const after = [...names.literals].filter(l => !isKeywordLiteral(l) && !type.has(l) && !/^(?:>|@|\.\.)/.test(l));
-  const comments = commentOpeners(grammar);
-  return after.filter(l => !after.some(o => o !== l && l.startsWith(o))).map(l => {
-    const then = [...new Set(comments.filter(o => o !== l && o.startsWith(l)).map(o => o[l.length]))];
-    return escapeRegex(l) + (then.length ? `(?![${then.join('')}])` : '');
-  }).join('|');
-}
-
-/** What stands directly before an expression and never before a type, for a word that names a type in the one and
- *  a value in the other (`return symbol`, `!symbol`): the symbols (none that ends in another), the words, and the
- *  words whose bracket holds an expression (`if (symbol)`). */
-export function beforeValueOnly(grammar: Grammar): { symbols: string[]; words: string[]; bracketWords: string[] } {
-  const { typeContexts: { sites }, typeBody: body, valueLines: lines } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), g = armGraph(grammar);
-  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name), isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value), text = (p: number) => (g.node[p] as { value: string }).value;
-  const prefix = grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'prefix').map(o => o.value));
-  // a prefix operator that a type has only after a name (`a!: T`) is no start of one
-  const ofType = new Set([...sites.map(s => s.opener), ...body?.continuers ?? [], ...body?.starts ?? []].filter(l => !(prefix.includes(l!) && body?.unguarded.includes(l!))));
-  const words = new Set(prefix.filter(isKeywordLiteral));
-  g.node.forEach((e, v) => { if (isWord(e) && [...reachable(g, v, zeroWidthItem, isValue)].length) words.add(text(v)); });
-  const symbols = [...lines?.operandDue ?? [], ...prefix.filter(l => !isKeywordLiteral(l))].filter(l => !ofType.has(l) && !/[.>@]$/.test(l));
-  return {
-    symbols: [...new Set(symbols.filter(l => !symbols.some(o => o !== l && l.endsWith(o))))],
-    words: [...words].filter(w => !ofType.has(w)),
-    bracketWords: [...new Set(findWindows(g, [isWord, isLit('('), isValue]).map(([w]) => text(w)))],
-  };
+/** The words an expression follows and a type never does (`return`, `case`). */
+export function valueOnlyWords(grammar: Grammar): string[] {
+  const { typeContexts: { sites }, typeBody: body } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), g = armGraph(grammar);
+  const words = new Set(grammar.precs.flatMap(l => l.operators.filter(o => o.position === 'prefix' && isKeywordLiteral(o.value)).map(o => o.value)));
+  g.node.forEach((e, v) => { if (e.type === 'literal' && isKeywordLiteral(e.value) && reachable(g, v, zeroWidthItem, x => x.type === 'ref' && prattRules.has(x.name)).length) words.add(e.value); });
+  const ofType = new Set([...sites.map(s => s.opener), ...body?.continuers ?? [], ...body?.starts ?? []]);
+  return [...words].filter(w => !ofType.has(w));
 }
 
 /** Words that are not reserved, and the operators written as a word that none of them can stand before where it is a
@@ -3343,8 +3314,7 @@ const FACTS = {
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
   objectKeys: (g: Grammar) => objectKeys(g),
   namesAfter: (g: Grammar) => namesAfter(g),
-  notTypeAhead: (g: Grammar) => notTypeAhead(g),
-  beforeValueOnly: (g: Grammar) => beforeValueOnly(g),
+  valueOnlyWords: (g: Grammar) => valueOnlyWords(g),
   namesBeforeWords: (g: Grammar) => namesBeforeWords(g),
   clauseKeys: (g: Grammar) => clauseKeys(g),
   /** The variable-declaration keywords (`let` `const` `var` `using`): literals scoped exactly

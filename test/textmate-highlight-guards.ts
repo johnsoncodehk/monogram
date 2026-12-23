@@ -346,7 +346,26 @@ const cases: Case[] = [
   ]),
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
     ...drawn('built-in types', 'support.type')(scope, ['const a = { string: 1, number: string.b, c: any() }; if (number < 1 || symbol === d) { }'], ['!0 string', '!0 number', '!0 any', '!0 symbol']),
-    ...drawn('built-in types', 'support.type')(scope, ['let a: string, b: number; // c', 'let d = <', '  any', '>(e as unknown || f);', 'type H = {', '  i: string', '  j: K extends any ? never : object;', '};'], ['0 string', '0 number', '2 any', '3 unknown', '5 string', '6 any', '6 never', '6 object']),
+    ...drawn('built-in types', 'support.type')(scope, ['let a: string, b: number; // c', 'type H = {', '  i: string', '  j: K extends any ? never : object;', '};'], ['0 string', '0 number', '2 string', '3 any', '3 never', '3 object']),
+    // the word of a type is a name wherever no type stands
+    ...names(scope, ['f(a,', '  symbol,', '  b);', "import { never, any } from 'c';", 'g([string, 1]);'], ['1 symbol', '3 never', '3 any', '4 string']),
+    // … and a type in the places that no region held: behind a later declarator, in a conditional's branch, in a predicate, behind a pattern
+    ...types(scope, ['const a: A = b, c: B = d;', 'let e: A[],', '  f: C = g;', 'const h = i ? (j: A): D => k : l;', 'return ({', '  m,', '}: E<F> = {}) => n;'], ['0 A', '0 B', '2 C', '3 D', '!3 l', '6 E', '6 F', '!6 n']),
+    ...drawn('built-in types', 'support.type')(scope, ['let a, b, c: any;', 'declare function f(a: unknown): a is (...b: any[]) => string;'], ['0 any', '1 any', '1 string']),
+    // below a bracket that is being typed the signs of a type still tell one
+    ...drawn('built-in types', 'support.type')(scope, ['const a = [', '  b: string;', '  | never', '  c: (d: e) => any;'], ['1 string', '2 never', '3 any']),
+    // (an optional method is no branch of a conditional, which would stay open for its arrow)
+    ...drawn('conditionals', 'meta.ternary-expression')(scope, ['if (a < b', '  c?(d: e): f', '  g; h', '}'], ['!2 g', '!2 h']),
+    // … and below a keyword that is being typed the keys of an object stay keys
+    ...keys(scope, ['const', '  a: "b",', '  c: d,', '};'], ['1 a', '2 c']),
+    // a `<` that ends its line: in TypeScript an assertion, in TSX an element with that name and with text in it
+    ...scope === 'source.ts' ? [
+      ...drawn('built-in types', 'support.type')(scope, ['let d = <', '  any', '>(e as unknown || f);', 'let g = h;'], ['1 any', '2 unknown', '!2 e', '!3 h']),
+      ...names(scope, ['let d = <', '  any', '>(e as unknown || f);', 'let g = h;'], ['2 e', '2 f', '3 h']),
+    ] : [
+      // (the element's own colours are missing there: its region begins at a `<` with the name on the same line)
+      ...drawn('built-in types', 'support.type')(scope, ['let d = <', '  any', '>(e)</any>;', 'let g: string = h;'], ['!1 any', '!2 any', '3 string']),
+    ],
     ...types(scope, ['class A {', '  a!: B;', '  static #c!: D<E>;', '  f = g!; h: I;', '}'], ['1 B', '2 D', '2 E', '!3 g', '3 I']),
     ...types(scope, ['type A = {', '  (b: C): D<E>;', '  <F>(g: H): I<J>[];', '  [K in L]-?: M<N>;', '  o(p): Q<R>;', '};'], ['1 D', '2 I', '3 M', '!4 o', '4 Q']),
     ...types(scope, ['class A {', '  a = new Map<string, {', '    b: C;', '  }>();', '  d: E;', '}', 'if (f < g && {', '  h: i }.h) j;'], ['2 C', '4 E', '!7 i']),   // the list stays open over the bracket, and the class body with it

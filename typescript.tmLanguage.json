@@ -52,6 +52,9 @@
       "include": "#decorator"
     },
     {
+      "include": "#binding-list"
+    },
+    {
       "include": "#type-annotation-var"
     },
     {
@@ -104,9 +107,6 @@
     },
     {
       "include": "#module-declaration"
-    },
-    {
-      "include": "#const-binding-list"
     },
     {
       "include": "#const-binding"
@@ -1428,7 +1428,7 @@
       ]
     },
     "return-function-type": {
-      "begin": "(?<=:|=>)(?=\\s*(?:\\(\\s*(?:[){\\[]|\\.\\.\\.|$|(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*[:,?=)])|<|(?:abstract|new)(?![$\\u200c\\u200d\\p{ID_Continue}$])))",
+      "begin": "(?<=:|=>|\\bis)(?=\\s*(?:\\(\\s*(?:[){\\[]|\\.\\.\\.|$|(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*[:,?=)])|<|(?:abstract|new)(?![$\\u200c\\u200d\\p{ID_Continue}$])))",
       "end": "(?<=\\))(?!\\s*=>)|(?<!\\))(?==>)|(?=[{};,)\\]])|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
@@ -1899,8 +1899,31 @@
     },
     "generic-arrow-function": {
       "begin": "(?:(?<=\\basync\\s)|(?<![\\w$)\\]}])(?<![\\w$)\\]}]\\s)(?<![\\w$)\\]}]\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s))(?=<(?:[^>]*(?:>[^>]*)*?>\\s*\\(\\s*(?:\\)|\\.\\.\\.|(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*[:,?)]|[{\\[]|$)|\\s*$))",
-      "end": "(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\()|(?=;)",
+      "end": "(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\(|\\s*[[:alpha:]_$({\\[][\\w$.,\\[\\]\\s|&<>]*$)|(?=;)|(?=[,)\\]}])",
       "patterns": [
+        {
+          "begin": "^(?=\\s*[[:alpha:]_$({\\[][\\w$.,\\[\\]\\s|&<>]*$)",
+          "end": "(?=[;,)\\]}])|^(?!\\s*[[:alpha:]_$({\\[][\\w$.,\\[\\]\\s|&<>]*$)",
+          "patterns": [
+            {
+              "begin": "\\G",
+              "end": "(>)|(?=;)",
+              "endCaptures": {
+                "1": {
+                  "name": "punctuation.definition.typeparameters.end.ts"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#type"
+                }
+              ]
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
         {
           "include": "#arrow-type-parameters"
         },
@@ -2690,53 +2713,88 @@
       ]
     },
     "const-binding-list": {
-      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))))",
+      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))|\\s*(?:(?:!)\\s*)?:(?>(?:[^,;(){}\\[\\]]+|,(?!\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:)|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),|\\s*=(?![=>])(?>(?:[^,;(){}\\[\\]]+|,(?!\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:)|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),)))",
       "end": "(?=[;)\\]}]|$)",
       "patterns": [
+        {
+          "begin": "(?=\\bconst\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
+          "end": "(?=[;)\\]}]|$)",
+          "patterns": [
+            {
+              "begin": "(\\bconst)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
+              "beginCaptures": {
+                "1": {
+                  "name": "storage.type.ts"
+                }
+              },
+              "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
+              "patterns": [
+                {
+                  "include": "#shebang-list-ayuq"
+                }
+              ]
+            },
+            {
+              "include": "#separator-comma-wxrk"
+            },
+            {
+              "include": "#separator-comma-fkcs"
+            },
+            {
+              "include": "#arrow-function-params-alone"
+            },
+            {
+              "include": "#arrow-function-params-below"
+            },
+            {
+              "include": "#arrow-function-params"
+            },
+            {
+              "include": "#nested-brackets-round"
+            },
+            {
+              "include": "#nested-brackets-square"
+            },
+            {
+              "include": "#nested-brackets-curly"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "include": "#type-annotation-var"
+        },
         {
           "include": "#const-binding"
         },
         {
-          "begin": "(\\bconst)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
-          "beginCaptures": {
-            "1": {
-              "name": "storage.type.ts"
-            }
-          },
-          "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
-          "patterns": [
-            {
-              "include": "#shebang-list-ayuq"
-            }
-          ]
+          "include": "#separator-comma-wxrk"
         },
         {
-          "match": "(?:^|(,))\\s*(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*=(?![=>]))",
-          "captures": {
+          "name": "meta.type.annotation.ts",
+          "begin": "(?:^|(,))\\s*([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(\\s*(?:(?:!)\\s*)?:)",
+          "beginCaptures": {
             "1": {
               "name": "punctuation.separator.comma.ts"
             },
             "2": {
-              "name": "entity.name.function.ts"
+              "name": "variable.other.constant.ts"
             },
             "3": {
-              "name": "variable.other.constant.ts"
-            }
-          }
-        },
-        {
-          "begin": "(,)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.separator.comma.ts"
+              "name": "keyword.operator.type.annotation.ts"
             }
           },
-          "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
+          "end": "(?=[;,]|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
           "patterns": [
             {
-              "include": "#shebang-list-ayuq"
+              "include": "#type"
             }
           ]
+        },
+        {
+          "include": "#separator-comma-fkcs"
         },
         {
           "include": "#arrow-function-params-alone"
@@ -2774,6 +2832,76 @@
           "name": "variable.other.constant.ts"
         }
       }
+    },
+    "mut-binding-list": {
+      "begin": "\\b(?=(?:let|var|using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?>(?:[^,;(){}\\[\\]]+|,(?!\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),)",
+      "end": "(?=[;)\\]}]|$)",
+      "patterns": [
+        {
+          "include": "#type-annotation-var"
+        },
+        {
+          "match": "\\b(?:let|var|using)\\b",
+          "name": "storage.type.ts"
+        },
+        {
+          "name": "meta.type.annotation.ts",
+          "begin": "(?:^|(,))\\s*([a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(\\s*(?:(?:!)\\s*)?:)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.separator.comma.ts"
+            },
+            "2": {
+              "name": "variable.other.readwrite.ts"
+            },
+            "3": {
+              "name": "keyword.operator.type.annotation.ts"
+            }
+          },
+          "end": "(?=[;,]|=(?!>))|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+          "patterns": [
+            {
+              "include": "#type"
+            }
+          ]
+        },
+        {
+          "include": "#separator-comma-fkcs"
+        },
+        {
+          "include": "#arrow-function-params-alone"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "binding-list": {
+      "begin": "\\b(?=const(?:\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*=(?![=>])[^;]*?,(?:\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*=(?![=>])|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))|\\s*(?:(?:!)\\s*)?:(?>(?:[^,;(){}\\[\\]]+|,(?!\\s*(?:$|#!|/\\*\\*|///|//|/\\*)|\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:)|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),|\\s*=(?![=>])(?>(?:[^,;(){}\\[\\]]+|,(?!\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:)|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),))|(?:let|var|using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?>(?:[^,;(){}\\[\\]]+|,(?!\\s+[^\\s()\\[\\]{}<>,;:=]+\\s*(?:(?:!)\\s*)?:|\\s*(?:$|#!|/\\*\\*|///|//|/\\*))|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),)",
+      "end": "(?=[;)\\]}]|$)",
+      "patterns": [
+        {
+          "include": "#const-binding-list"
+        },
+        {
+          "include": "#mut-binding-list"
+        }
+      ]
     },
     "let-destructure": {
       "begin": "\\b(let|var|using)\\s+(?=[{\\[])",
@@ -3318,6 +3446,18 @@
         }
       ]
     },
+    "arrow-function-head": {
+      "begin": "(?=\\((?:\\s*(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*\\??|\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*:))(?=[^;]*=>)",
+      "end": "(?==>)|(?=[,;)\\]}])",
+      "patterns": [
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#type-annotation-return"
+        }
+      ]
+    },
     "arrow-function-params-generic": {
       "name": "meta.parameters.arrow.ts",
       "beginCaptures": {
@@ -3355,13 +3495,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-params"
-            },
-            {
-              "include": "#branch-brackets"
-            },
-            {
-              "include": "$self"
+              "include": "#arrow-function-head-list-yhrr"
             }
           ]
         },
@@ -3380,13 +3514,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-params"
-            },
-            {
-              "include": "#branch-brackets"
-            },
-            {
-              "include": "$self"
+              "include": "#arrow-function-head-list-yhrr"
             }
           ]
         },
@@ -3405,13 +3533,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-params"
-            },
-            {
-              "include": "#branch-brackets"
-            },
-            {
-              "include": "$self"
+              "include": "#arrow-function-head-list-yhrr"
             }
           ]
         }
@@ -3460,6 +3582,9 @@
               ]
             }
           }
+        },
+        {
+          "include": "#arrow-function-head"
         },
         {
           "include": "#arrow-function-params"
@@ -3596,13 +3721,16 @@
     },
     "type-annotation-return": {
       "name": "meta.type.annotation.return.ts",
-      "begin": "(?<=\\))(:)",
+      "begin": "(?<=\\))(:)|(?<=\\})(:)(?=[^;]*\\)\\s*=>)",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.type.annotation.ts"
+        },
+        "2": {
+          "name": "keyword.operator.type.annotation.ts"
         }
       },
-      "end": "(?=[{};,)\\]]|=>)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
+      "end": "(?=[{};,)\\]]|=)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
           "include": "#type-object-list-xuge"
@@ -3730,6 +3858,9 @@
           "include": "#decorator"
         },
         {
+          "include": "#binding-list"
+        },
+        {
           "include": "#type-annotation-var"
         },
         {
@@ -3770,9 +3901,6 @@
         },
         {
           "include": "#module-declaration"
-        },
-        {
-          "include": "#const-binding-list"
         },
         {
           "include": "#import-export-all-to-placed-word-import"
@@ -4539,6 +4667,20 @@
         }
       ]
     },
+    "separator-comma-fkcs": {
+      "begin": "(,)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.comma.ts"
+        }
+      },
+      "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "include": "#shebang-list-ayuq"
+        }
+      ]
+    },
     "arrow-function-params-alone-list-krrp": {
       "patterns": [
         {
@@ -4679,6 +4821,36 @@
           "include": "#nested-brackets-square"
         }
       ]
+    },
+    "arrow-function-head-list-yhrr": {
+      "patterns": [
+        {
+          "include": "#arrow-function-head"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#branch-brackets"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "separator-comma-wxrk": {
+      "match": "(?:^|(,))\\s*(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|[^\\s()\\[\\]{}<>,;:=]+\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){};,]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*=(?![=>]))",
+      "captures": {
+        "1": {
+          "name": "punctuation.separator.comma.ts"
+        },
+        "2": {
+          "name": "entity.name.function.ts"
+        },
+        "3": {
+          "name": "variable.other.constant.ts"
+        }
+      }
     },
     "quoted-template-uxuc": {
       "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
@@ -4882,7 +5054,7 @@
       }
     },
     "constant-words-to-scope-support-class": {
-      "match": "(?:\\b(?=(?:true|false|null|undefined|NaN|Infinity)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(true)|(false)|(null|undefined)|(NaN|Infinity))(?!\\s*\\())|((?:\\b(void)\\b|\\b(?=(?:string|number|boolean|object|symbol|bigint|any|unknown|never)\\b)(?<![?]\\?=|[?]\\?=\\s|[!%&*+\\-/<=>\\^|]=|[!%&*+\\-/<=>\\^|]=\\s|[&]&|[&]&\\s|[*]\\*|[*]\\*\\s|[?]\\?|[?]\\?\\s|[|]\\||[|]\\|\\s|[%+\\^!~]|[%+\\^!~]\\s|[\\-]-|[\\-]-\\s|\\bdelete\\s|\\bawait\\s|\\bin\\s|\\binstanceof\\s|\\byield\\s|\\breturn\\s|\\bthrow\\s|\\bof\\s|\\bcase\\s|\\bdefault\\s|\\bconst\\s|\\blet\\s|\\bvar\\s|\\busing\\s|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}\\])]\\(|[^=]>\\(|\\bimport\\s\\(|\\bif\\s\\(|\\bwhile\\s\\(|\\bswitch\\s\\(|\\bwith\\s\\(|\\brequire\\s\\()(?!(?<=,|,\\s)[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*\\))\\b(string|number|boolean|object|symbol|bigint|any|unknown|never)\\b(?!\\s*(?:<|:|\\.|\\(|\\*|&=|\\|=|\\?\\?|\\|\\||&&|\\^|==|!=|\\+|-|/(?![*/])|%|\\?\\.))))|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|console|window|document|process|exports|globalThis)\\b(?!\\s*=>))|(\\b(require)\\b)|(\\b(?=(?:arguments)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(arguments))(?!\\s*\\())|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
+      "match": "(?:\\b(?=(?:true|false|null|undefined|NaN|Infinity)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(true)|(false)|(null|undefined)|(NaN|Infinity))(?!\\s*\\())|(\\b(void)\\b|(?<=:\\s|[^?]\\?\\s|[^|]\\|\\s|[^&]&\\s|=>\\s)(?:string|number|boolean|object|symbol|bigint|any|unknown|never)\\b(?=\\s*(?:[;,){}\\]>]|=(?![=>])|\\[\\]|\\|(?!\\|)|&(?!&)|$|\\bextends\\b|\\bis\\b|#!|/\\*\\*|///|//|/\\*)))|(\\b(this)\\b)|(\\b(super)\\b)|(\\b(module|global|console|window|document|process|exports|globalThis)\\b(?!\\s*=>))|(\\b(require)\\b)|(\\b(?=(?:arguments)\\b)(?:(?<=\\S|\\S\\s)(?<![,\\{]|[,\\{]\\s)(?<!\\w\\s)|(?!\\w++\\s*=(?![=>])))(?:(arguments))(?!\\s*\\())|(\\b(Promise|Array|Map|Set|WeakMap|WeakSet|Error|RegExp|Date|Object|Function|Symbol)\\b(?!\\s*(?:\\.|\\?\\.|\\()))",
       "captures": {
         "1": {
           "name": "constant.language.boolean.true.ts"
@@ -4899,22 +5071,22 @@
         "5": {
           "name": "support.type.primitive.ts"
         },
-        "8": {
+        "7": {
           "name": "variable.language.this.ts"
         },
-        "10": {
+        "9": {
           "name": "variable.language.super.ts"
         },
-        "12": {
+        "11": {
           "name": "support.variable.ts"
         },
-        "14": {
+        "13": {
           "name": "support.function.ts"
         },
-        "16": {
+        "15": {
           "name": "variable.language.arguments.ts"
         },
-        "18": {
+        "17": {
           "name": "support.class.ts"
         }
       }
