@@ -21,7 +21,7 @@ import onig from 'vscode-oniguruma';
 import { EMBEDDED, parseRoles, REGIONS, STATES } from './style-roles.ts';
 import { checkCases, Code, draw, ruleNames, type Leak } from './style-leaks.ts';
 import { typing, type Typed } from './style-typing.ts';
-import { corpus, officialPath, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
+import { corpus, officialPath, refuseUnknown, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const require = createRequire(import.meta.url);
@@ -362,6 +362,7 @@ function show(groups: Map<string, Group>, n: number): void {
 
 if (import.meta.main) {
   const args = process.argv.slice(2), option = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  refuseUnknown(args, ['--gate', '--write', '--places', '--show=', '--json=']);
   if (args.includes('--gate')) process.exit((await gate(args.includes('--write'))) ? 1 : 0);
   if (args.includes('--places')) { const f = checkPlaces() + checkCases(); console.log(f ? `${f} failure(s)` : 'every place is judged as it should be'); process.exit(f ? 1 : 0); }
   const lang = args[0] as Lang;

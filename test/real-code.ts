@@ -299,6 +299,11 @@ const FOURTH_CORPUS: typeof CORPUS = {
 /** The sets beside the first, each with its flag. */
 const SETS: Record<string, [git: typeof GIT, files: typeof CORPUS]> = { '--unseen': [UNSEEN_GIT, UNSEEN_CORPUS], '--third': [THIRD_GIT, THIRD_CORPUS], '--fourth': [FOURTH_GIT, FOURTH_CORPUS] };
 const SET = SETS[process.argv.find((a) => a in SETS) ?? ''];
+/** Ends the program at an option it does not know: `--fourth` given to a revision without that set counted the first one again and said nothing. */
+export function refuseUnknown(args: string[], known: string[]): void {
+  const bad = args.filter((a) => a.startsWith('--') && !(a in SETS) && !known.some((k) => (k.endsWith('=') ? a.startsWith(k) : a === k)));
+  if (bad.length) { console.error(`unknown option: ${bad.join(' ')} (sets: ${Object.keys(SETS).join(' ')})`); process.exit(1); }
+}
 if (SET) Object.assign(GIT, SET[0]);
 const TAKEN = SET?.[1] ?? CORPUS;
 
@@ -524,6 +529,7 @@ export const sampleFiles = (lang: Lang): CodeFile[] => SAMPLE[lang].map((name) =
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const some = process.argv.find((a) => a.startsWith('--fetch='))?.slice(8).split(',') ?? [];
+  refuseUnknown(process.argv.slice(2), ['--fetch', '--fetch=']);
   if (some[0] === 'sample') await fetchSample();
   else if (some.length && some.every((l) => l in CORPUS)) { await fetchSample(); await officials(Object.keys(OFFICIAL)); for (const l of some) await fetchCorpus(l as Lang); }
   else if (process.argv.includes('--fetch')) await fetchAll();

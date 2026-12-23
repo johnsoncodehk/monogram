@@ -261,19 +261,20 @@ edit. After EVERY edit it compares, in the TypeScript target:
 - the strict document (`createDoc`, validating): its relexed stream and tree ≡ a fresh parse's, and
   its root ≡ a fresh `parse`'s (none where that rejects).
 
-Two generators: `raw` (1 to 3 characters inserted, deleted or replaced at an offset of the text or
+Three generators: `raw` (1 to 3 characters inserted, deleted or replaced at an offset of the text or
 inside one of its tokens, the inserted text a token or a character of the snippets, or the last edit
-undone: most of these edits leave a broken text, so they exercise relex and recovery) and `valid`
+undone: most of these edits leave a broken text, so they exercise relex and recovery), `valid`
 (a whole line replaced, inserted or deleted with a snippet, a token replaced by another of its kind,
 whitespace inserted or deleted between tokens, a `()` `[]` `{}` group duplicated, deleted or
 emptied, an undo; the first of up to 8 such candidates that a fresh parse accepts is applied, and
 one edit in ten as it comes, so most of these edits go from a valid text to a valid one, where the
-strict document reuses its rows). A mismatch is shrunk and printed as `REPRO {grammar, mode, seed,
+strict document reuses its rows), and `held` (a valid text broken at one place, a bracket, a quote or a comment opened, edited
+while it is broken, then repaired: the rows a document keeps meanwhile must be the right ones). A mismatch is shrunk and printed as `REPRO {grammar, mode, seed,
 t0, log}`; the run then exits 1. Each run prints, per grammar and generator, the share of edits that
 leave a valid text and the rows reused per edit.
 
 - `node test/fuzz-edits.ts --grammars=vuetpl --seed=3 --edits=20000` (defaults: the 23 grammars of
-  the edit gates, both generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
+  the edit gates, all three generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
 - `node test/fuzz-edits.ts --replay='<the REPRO JSON>'` replays one session and prints the first
   edit whose documents differ, both alignments and the first differing node.
 - `--targets=go,rust` also replays every session through those targets' total documents (each state's
