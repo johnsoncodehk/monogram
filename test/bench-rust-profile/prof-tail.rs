@@ -10,16 +10,12 @@
 //   --time F           ms per parse_with (bench loop, as in bench-tail.rs)
 //   --time-lex F       ms per lex alone (same loop)
 
-/// (until the landing after 2026-12's `Result` one is measured: a base built before it answers Option)
-trait Accepted { fn accepted(&self) -> bool; }
-impl<T> Accepted for Option<T> { fn accepted(&self) -> bool { self.is_some() } }
-impl<T, E> Accepted for Result<T, E> { fn accepted(&self) -> bool { self.is_ok() } }
 
 #[inline(never)]
 fn mono_prof_parse(src: &str) -> (bool, usize, usize, usize) {
     let mut b = CstBuilder::default();
     let r = parse_with(src, &mut b);
-    let out = (r.accepted(), b.nodes.len(), b.kids.len(), b.toks.len());
+    let out = (r.is_ok(), b.nodes.len(), b.kids.len(), b.toks.len());
     drop(std::hint::black_box(b));
     out
 }
@@ -28,7 +24,7 @@ fn mono_prof_parse(src: &str) -> (bool, usize, usize, usize) {
 #[inline(never)]
 fn mono_prof_parse_reuse(src: &str, b: &mut CstBuilder) -> (bool, usize) {
     let r = parse_with(src, b);
-    (r.accepted(), b.nodes.len())
+    (r.is_ok(), b.nodes.len())
 }
 
 #[inline(never)]

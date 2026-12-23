@@ -206,8 +206,7 @@ register moves at the lexer loop's merges, not element work.
 
 - **A text the grammar does not derive** gives one error, whether the lexer or the parser stops at it:
   its place `offset` and its `message`. Each target hands it over as its language does, and no text
-  of up to 2^25 tokens makes a parse or `tokenize` panic (beyond that, 33 MB of source or more, Go panics and
-  Rust's tree is wrong; a defined error for it is being built):
+  makes a parse or `tokenize` panic:
 
   ```ts
   try { const cst = parse(src); } catch (e) { if (!(e instanceof SyntaxError)) throw e; /* (e as ParseError).offset, e.message */ }
@@ -226,6 +225,12 @@ register moves at the lexer loop's merges, not element work.
 - **What `offset` counts:** UTF-16 units in TypeScript (`src[offset]`), bytes in Go (`src[offset]`) and
   Rust (`&src[offset..]`, always a character's first byte). In `é; é é;` the second statement is at 3 in
   TypeScript, at 4 in Go and Rust. The number inside the message is the same one.
+- **The largest text:** a tree of the Go and Rust parsers holds 33,554,432 tokens and 2,147,483,647 bytes of text (a leaf names
+  its token in 25 bits, an offset has 32). A longer text is an error at the first token or byte too many (`Too many tokens at
+  offset …`, `Text too long at offset …`), from every entry: `tokenize`, a parse, a document's `lexError`, and total parsing,
+  which gives no root and that one diagnostic. The TypeScript parser has no limit of its own. Where a parse reads a `/` in another
+  way than the lexer first did, the tokens it ends with are counted, which `tokenize` alone cannot know. Total parsing counts its
+  own, so for a malformed text at the limit it can have a tree where `parse` says there are too many.
 - **What it points at:** the message is the reference interpreter's, without its hint
   (`[farthest: …]`). A parser that backtracks reports where the last thing it completed ends: for
   `a; b = ;` that is `b`, the start of the statement that failed, not the `;` where it failed.
@@ -244,6 +249,7 @@ register moves at the lexer loop's merges, not element work.
   parser has to tell apart) a text that an edit leaves unable to lex costs less: the document keeps the tokens and the tree of
   the last text that did lex, without giving them out, and the next edit starts from those; its alignment (`oldN`, `prefix`,
   `suffix`) then counts against that text. A text the parser refuses has no tree either; ask `parse` for that error.
+  (TypeScript's `validate: true`, the self-check the tests use, runs out of stack on a chain of 100,000 links.)
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);
   - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&SyntaxError>`.

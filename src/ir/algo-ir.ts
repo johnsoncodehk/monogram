@@ -351,6 +351,8 @@ type Lines = string[];
 export interface Lowering {
   // The target's parse keeps no node arena (its nodes are objects): a mark's two arena cells would always be 0.
   noArena?: true;
+  // The most tokens a text may have, where the target's leaves hold a token's index in part of a word (reject-family.ts LEAF_TOKS).
+  leafToks?: number;
   // The units the target's strings are indexed in: every offset and length it prints is in them.
   units: TextUnits;
   ident(name: string): string;

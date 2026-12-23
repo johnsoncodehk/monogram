@@ -4,6 +4,16 @@ import { DEPTH_LIMIT } from './parser-ir.ts';
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
 import type { Expr, Fn, Stmt, TokInt } from './algo-ir.ts';
 
+/** What a tree of a target with a leaf word holds at most: tokens (the word's token field is 25 bits: encodeLeaf) and bytes of text (an
+ * offset is a signed 32-bit integer in a document's lists). A text with more is a lexer error of its own kind, at the first token or
+ * byte past them, for a total lex too (no tree could name it). */
+export const LEAF_TOKS = 33554432, E_FULL = 13;
+export const TEXT_BYTES = 2147483647, E_LONG = 14;
+export const LIMIT_ERRORS = [
+  { kind: E_FULL, head: 'Too many tokens at offset ', tail: `: a tree holds ${LEAF_TOKS} at most` },
+  { kind: E_LONG, head: 'Text too long at offset ', tail: `: a tree holds ${TEXT_BYTES} bytes at most` },
+] as const;
+
 type Ex = Expr | string;
 const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
 const I = (v: number): Expr => ({ k: 'int', v }), S = (v: string): Expr => ({ k: 'str', v });

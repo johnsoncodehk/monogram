@@ -238,8 +238,8 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 
 **Text that does not parse:** every parse entry gives one error with an `offset` and a `message`, in each
 language's own way: TypeScript `parse(src)` throws a `SyntaxError`, Go `ParseWith(src, b)` returns an
-`error` (`*SyntaxError`), Rust `parse_with(src, &mut b)` returns `Result<_, SyntaxError>`. No text of up to
-2^25 tokens (33 MB or more of source) makes them panic. Until 2026-12-23 a rejected text gave `null` / `false` / `None` with no place, and in Go and
+`error` (`*SyntaxError`), Rust `parse_with(src, &mut b)` returns `Result<_, SyntaxError>`. No text
+makes them panic; one of more than 33,554,432 tokens or 2 GiB is such an error in Go and Rust. Until 2026-12-23 a rejected text gave `null` / `false` / `None` with no place, and in Go and
 Rust a character the lexer does not know stopped the program ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
 
 **Nesting limit and stack:** every target rejects input nested deeper than 145 levels

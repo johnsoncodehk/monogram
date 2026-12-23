@@ -2088,7 +2088,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
       ` : ''}const next = parseWithToks(tk, builder);${sites ? `
       if (recording) reused = siteEnd(st, next !== null);` : ''}
-      root = next;
+      root = next;${ir.slash ? ' lexErr = _lxE;   // (the text lexes; in the forms the parse demanded it may not)' : ''}
       if (validate) {
         _busy = false;
         let streamEq = false;

@@ -25,6 +25,7 @@ import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE,
 import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
+import { LEAF_TOKS, LIMIT_ERRORS } from '../ir/reject-family.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -979,7 +980,7 @@ impl std::error::Error for SyntaxError {}
     let message = match e.kind {
         0 => format!("Unexpected character at offset {}: '{}'", off, _char_at(src, off).map(|(ch, _)| ch).unwrap_or(src.as_bytes()[off] as char)),
         1 => format!("Invalid identifier escape at offset {}: '{}'", off, &src[off..e.end as usize]),
-        _ => format!("Unterminated template literal at offset {}", off),
+${LIMIT_ERRORS.map((e) => `        ${e.kind} => format!("${e.head}{}${e.tail}", off),\n`).join('')}        _ => format!("Unterminated template literal at offset {}", off),
     };
     SyntaxError { offset: off, message }
 }
@@ -1083,7 +1084,7 @@ function rsSlashParam(ir: ParserIR, text: string): string {
   return `${text.replace(from, `$1${sk ? 'mut ' : ''}tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize' : ''}, conf: isize }
+struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}, conf: isize }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -1110,10 +1111,26 @@ function rsTotalParam(text: string): string {
   if (!into.test(text)) throw new Error('rust: no lex_into to give `total`');
   return text.replace(from, '$1, total: bool) -> ').replace(into, '$1, false)');
 }
+// lex_into and lex_into_t as the parses call them: the lexer (renamed), and no tokens but an error for a text of more than a leaf can name.
+const rsLexFull = (name: string, text: string): string => {
+  const head = new RegExp(`fn ${name}<'a>\\(src: &'a str, [a-z_]+: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\\) -> Option<LexErr> \\{\\n`);
+  if (!head.test(text)) throw new Error(`rust: no ${name} to bound`);
+  // (inline(never): inlined into this, its one caller, the HTML lexer's loop executes 0.4% more instructions)
+  return `${text.replace(head, (h) => `#[inline(never)]\n${h.replace(name, `${name}_all`)}`)}
+fn ${name}<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> {
+    let long = too_long(src);
+    if long.is_some() { toks.clear(); return long; }
+    let e = ${name}_all(src, toks, stk);
+    let full = too_many(toks);
+    if full.is_none() { return e; }
+    toks.clear();
+    full
+}`;
+};
 function rsLexIntoTotal(text: string): string {
-  const m = /fn lex_into<'a>\(src: &'a str, ([a-z_]+): &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
+  const m = /fn lex_into_all<'a>\(src: &'a str, ([a-z_]+): &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
   if (!m) throw new Error('rust: no lex_into to copy');
-  return `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, ${m[1]}: &mut Vec<Tok>, ${m[2]}: &mut LexStacks) -> Option<LexErr> {\n${m[3]!.replace(', toks, 0, false)', ', toks, 0, true)').replace('let total = false;', 'let total = true;')}\n}\n`;
+  return rsLexFull('lex_into_t', `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, ${m[1]}: &mut Vec<Tok>, ${m[2]}: &mut LexStacks) -> Option<LexErr> {\n${m[3]!.replace(', toks, 0, false)', ', toks, 0, true)').replace('let total = false;', 'let total = true;')}\n}\n`);
 }
 
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, errAt: string, recovery: boolean): string {
@@ -2501,7 +2518,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): strin
     fn kp_old(&mut self, m: isize, _: isize, _: isize) {
         let (lg, mut t, mut stk) = (self.tr.lg[..m as usize].to_vec(), Vec::new(), LexStacks::default());
         stk.tr.lg = lg.clone(); stk.tr.tot = self.tr.tot;
-        if self.tr.tot { lex_into_t(self.src, &mut t, &mut stk); } else { let _ = lex_into(self.src, &mut t, &mut stk); }
+        if self.tr.tot { lex_into_t_all(self.src, &mut t, &mut stk); } else { let _ = lex_into_all(self.src, &mut t, &mut stk); }
         self.tr.kp.push((0, lg, t, self.lg_gen(m)));
     }
     fn kp_toks(&self, e: isize) -> isize { self.tr.kp[e as usize].2.len() as isize }
@@ -2526,7 +2543,7 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
     fn kp_lex(&mut self) -> usize {
         let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
         let mut t = Vec::new();
-        let e = ${recovery ? 'if stk.tr.tot { lex_into_t(self.src, &mut t, &mut stk); None } else { lex_into(self.src, &mut t, &mut stk) }' : 'lex_into(self.src, &mut t, &mut stk)'};
+        let e = ${recovery ? 'if stk.tr.tot { lex_into_t_all(self.src, &mut t, &mut stk); None } else { lex_into_all(self.src, &mut t, &mut stk) }' : 'lex_into_all(self.src, &mut t, &mut stk)'};
         self.tr = stk.tr;
         self.tr.lx_e = e;
         let u = std::mem::replace(&mut self.toks, t);
@@ -2552,7 +2569,7 @@ ${recovery ? `    // The kept lists of a total parse (trail.algo.ts relexKept); 
 ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         let mut stk = LexStacks { tr: std::mem::take(&mut self.tr), ..LexStacks::default() };
         let mut t = Vec::new();
-        lex_into_t(self.src, &mut t, &mut stk);
+        lex_into_t_all(self.src, &mut t, &mut stk);
         self.tr = stk.tr;${sk ? ' self.tr.sl_ok = false;' : ''}
         if t != self.toks { panic!("a kept token list is not what the text lexes to"); }
     }
@@ -2566,6 +2583,9 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
     fn lex_end(&mut self) -> bool {
         self.settle(0, 0);
 ${recovery ? '        self.kp_end();\n' : ''}        self.tr.lg.clear();
+        // (a demand's lex may have more tokens than the text's first: the parse went on, with leaves that name others)
+        let full = too_many(&self.toks);
+        if full.is_some() { self.tr.lx_e = full; }
         self.tr.lx_e.is_none()
     }
 ${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => f !== 'rxAt', true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
@@ -4737,6 +4757,7 @@ const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
 // Shared-algorithm lowering: snake_case, `as` casts, owned String/Vec vs borrowed &str/&[T].
 // Lists without an exact capacity grow as they are pushed to. Exact capacities are kept.
 const rustLowering: Lowering = {
+  leafToks: LEAF_TOKS,
   // cfm_n is the store's (CfmStore::n), not the Parser's: the store moves from Parser to Parser (a
   // workspace, a Doc), and the next run's cfm_open must see the records the last one kept.
   // `parse`: the parse the recovery interpreter drives (`p`); the trail's fields and the row table's are structs of their own.
@@ -5082,14 +5103,14 @@ const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 struct Node { rule_id: u16, kid_start: u32, kid_count: u32, offset: u32, end: u32, tok_start: u32, tok_end: u32, ext: u32 }
 const _: () = assert!(std::mem::size_of::<Node>() == 32);
 ${entryMetaStruct}
-${recovery ? rsTotalParam(rsSlashParam(ir, lexer(ir, ids, shared, true))) : rsSlashParam(ir, lexer(ir, ids, shared, false))}
+${rsLexFull('lex_into', recovery ? rsTotalParam(rsSlashParam(ir, lexer(ir, ids, shared, true))) : rsSlashParam(ir, lexer(ir, ids, shared, false)))}
 
 ${arenaIdTables}
 const ARENA_COMPACT_K: usize = 4;
 
 #[inline]
 fn encode_leaf(tok_idx: u32, tt_id: u8) -> i32 {
-    debug_assert!(tok_idx < (1u32 << 25));
+    // (an index past 25 bits names another token: a text with that many is an error, too_many, asked again where a parse ends)
     debug_assert!((tt_id as u32) < 64);
     let packed = tok_idx | ((tt_id as u32) << 25);
     !(packed as i32)
@@ -5503,9 +5524,19 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
         };
 ` : ''}        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq, tree_eq${REC_ROWS_RS ? '' : ': None'} });
     }
-    /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
+${ir.slash ? `    fn reparse(&mut self, old: Option<(&str, ${rowToksRs() ? '&[Tok], ' : ''}usize, usize, usize)>) -> usize {
+        self.tr.lim = None;
+        let n = self.reparse_run(old);
+        let Some(e) = self.tr.lim else { return n };
+        // (the tokens in the forms the parse demanded are too many: parse_total's answer. The lists are the text's first lex, for the next edit)
+        self.root = None; self.rtree = None;${sitesRs() ? ' self.st.ok = false;' : ''}${REC_ROWS_RS ? ' self.st.rec_tree = false;' : ''}
+        self.errs = hard_errs(&self.text, e${G(', self.gw')});
+        self.strict = None; self.soft_strict = None; self.hard = Some(e);
+        0
+    }
+` : ''}    /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
     /// and at its end) changed into its text: the top-level entries it reused.
-    fn reparse(&mut self, ${sitesRs() ? 'old' : '_old'}: Option<(&str, ${rowToksRs() ? '&[Tok], ' : ''}usize, usize, usize)>) -> usize {
+    fn ${ir.slash ? 'reparse_run' : 'reparse'}(&mut self, ${sitesRs() ? 'old' : '_old'}: Option<(&str, ${rowToksRs() ? '&[Tok], ' : ''}usize, usize, usize)>) -> usize {
         ${sitesRs() ? `let old_root = self.root.take();${REC_ROWS_RS ? `
         // (or the recovered tree, whose table the document keeps: its rows are native parses of their tokens)
         let old_root = if old_root.is_none() && self.st.rec_tree { self.rtree } else { old_root };` : ''}${ir.slash ? `
@@ -5516,10 +5547,7 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)${REC_ROWS_RS ? `
             self.st.ok = false; self.st.rec_tree = false;` : ''}
-            let e = lex_all(&self.text).1.unwrap_or(e);
-            let end = if e.end > e.off { e.end as usize } else { e.off as usize };
-            let le = lex_error(&self.text, e);
-            self.errs = vec![Diagnostic { offset: le.offset, end, message: le.message, related: None }];
+            self.errs = hard_errs(&self.text, e${ir.slash ? G(', self.gw') : ''});
             return 0;
         }
         let mut toks = std::mem::take(&mut self.b.toks);
@@ -5624,7 +5652,7 @@ ${ir.slash ? `        if self.soft {
 /// error of the strict parse (where it stopped: the interpreter's primary error, with the farthest
 /// token it examined as its related location; None for an accepted text). A repair is placed where
 /// the fix goes, which can lie before the place the strict parse noticed the error. A text the lexer
-/// refuses gives None and the lexer's error. It does not panic on input.
+/// refuses, or one of more tokens than a tree can name, gives None and parse()'s error. It does not panic on input.
 pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>) {${G(` parse_total_goal(src, b, None) }
 /// parse_total of a parse that begins in \`goal\`.
 pub fn parse_total_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>) {`)}
@@ -5673,12 +5701,9 @@ fn parse_total_in<'a, B: Builder + Default>(src: &'a str, b: &mut B, gw: u8) -> 
     let mut g = parse_begin::<_, true>(${rsLt() ? 'src, ' : ''}b${G(', gw')});
     let p = &mut g.p;
     let lex_err = ${ir.slash ? 'lex_tr(p, &mut g.lex, src, true)' : 'lex_into_t(src, &mut p.toks, &mut g.lex)'};
-${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==')} {
-        // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
-        let e = lex_all(src).1.unwrap_or(e);
-        let end = if e.end > e.off { e.end as usize } else { e.off as usize };
-        let le = lex_error(src, e);
-        return (None, vec![Diagnostic { offset: le.offset, end, message: le.message, related: None }], None, (0, 0, 0, 0));
+${hardLexTest(!!ir.indent, 'e.kind', '==', true) === null ? '' : `    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==', true)} {
+        // A lexer error a total lex does not continue past: no root, and parse()'s error.
+        return (None, hard_errs(src, e${ir.slash ? G(', gw') : ''}), None, (0, 0, 0, 0));
     } }
 `}    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
     // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
@@ -5690,8 +5715,22 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         lex_tr(p, &mut g.lex, src, true);` : `strict_lex = Some(strict_in(p, &mut g.lex, src));
         lex_into_t(src, &mut p.toks, &mut g.lex);`}
     }
-    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new());
+    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new());${ir.slash ? `
+    // (its tokens, in the forms this parse demanded, are more than a tree can name: no root, and parse()'s error)
+    if let Some(e) = p.tr.lim { return (None, hard_errs(src, e${G(', gw')}), None, w); }` : ''}
     (h, errs, strict_lex.or(strict), w)
+}
+/// parse_total's diagnostics of a text it gives no root for (e: why): parse()'s one error.
+#[cold]
+fn hard_errs(src: &str, e: LexErr${ir.slash ? G(', gw: u8') : ''}) -> Vec<Diagnostic> {
+${ir.slash ? `    // (the lexer's in the forms the parse demands, or where it stopped before that)
+    let mut cb = CstBuilder::default();
+    let mut g = parse_begin::<_, true>(${rsLt() ? 'src, ' : ''}&mut cb${G(', gw')});
+    if let Err(d) = strict_in(&mut g.p, &mut g.lex, src) { return vec![d]; }
+` : `    let e = lex_all(src).1.unwrap_or(e);
+`}    let end = if e.end > e.off { e.end as usize } else { e.off as usize };
+    let le = lex_error(src, e);
+    vec![Diagnostic { offset: le.offset, end, message: le.message, related: None }]
 }
 /// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
 /// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
@@ -5740,6 +5779,7 @@ ${ir.slash ? `    // (it demands slash forms as the strict run does, from the to
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];${ir.slash ? `
     rv.p.kp_end(); rv.p.tr.lg.clear();
+    rv.p.tr.lim = too_many(&rv.p.toks);
     if rv.p.tr.any { lexd = lex_diagnostics(src, &rv.p.toks, &lex_flags(src, &rv.p.toks)); }` : ''}
     let mut errs = Vec::new();
     let mut i = ${RM_DIAGS};

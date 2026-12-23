@@ -13,50 +13,59 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { cachedGoBuild, cachedRustc } from './build-cache.ts';
 import templatejs from './fixtures/templatejs.ts';
+import regexjs from './fixtures/regexjs.ts';
+import yaml from '../yaml.ts';
 import namedcalc from './fixtures/shape-namedcalc.ts';
+import { LEAF_TOKS, TEXT_BYTES } from '../src/ir/reject-family.ts';
 import { FARTHEST_HINT, parseErr } from './portable-harness.ts';
 import { scratchDir } from './scratch.ts';
 
 const LONG = 100_000, x = (s: string, n = LONG): string => s.repeat(n);
 type Said = string;   // 'ok', or `<offset> <message>`
+type Row = [string, Said, Said?];   // a text, what each function says of it, and what tokenize does where that is not the same
 const DEEP = (at: number): Said => `${at} Parse error at offset ${at}: unexpected nesting: deeper than 145 levels`;
 // Texts of both grammars, then the ones only templatejs has tokens for. The interpreter says what each must give, except where
 // the row says it: the interpreter has no nesting limit, and reads a long text slowly.
-const COMMON: (string | [string, Said])[] = ['', ' ', 'a;', '1 + 2 * 3;', 'a b', 'a + ;', '(', ')', 'a; #', '#', '\0', 'é; é é;', 'é; #', '𝒳', '😀', 'é; x😀', 'a; 𝒳𝒳; b b', '\ufeff',
+const COMMON: (string | Row)[] = ['', ' ', 'a;', '1 + 2 * 3;', 'a b', 'a + ;', '(', ')', 'a; #', '#', '\0', 'é; é é;', 'é; #', '𝒳', '😀', 'é; x😀', 'a; 𝒳𝒳; b b', '\ufeff',
   [x('('), DEEP(146)], [x('(', 146), DEEP(146)], x('(', 145), [`${x('(')}a${x(')')};`, DEEP(146)], `${x('(', 144)}a${x(')', 144)};`, [`${x('-')}a;`, DEEP(146)],
   [`${x('a + ')}a;`, 'ok'], [x('a;'), 'ok'], [`${x('a;')}a b`, `${2 * LONG} Parse error at offset ${2 * LONG}: unexpected 'a' after successful parse`]];
 const TEMPLATES: typeof COMMON = ['`', 'a; `x', 'é; `a${ b', '`a${ `b', '`a${b}`;', 'a; "x', '`${ b b }`;', 'é + `é${ #', [x('`${'), DEEP(435)], [`a${x('.b')};`, 'ok'], [`a${x('()')};`, 'ok']];
 
 const bytes = (src: string, at: number): number => Buffer.byteLength(src.slice(0, at));
 /** What each text must give, in UTF-16 units: the row's word, or the interpreter's primary error. */
-const expected = (g: Grammar, rows: typeof COMMON): [string, Said][] => { const p = createParser(g); return rows.map((r) => {
+const expected = (g: Grammar, rows: typeof COMMON): Row[] => { const p = createParser(g); return rows.map((r) => {
   if (typeof r !== 'string') return r;
   try { p.parse(r); return [r, 'ok']; } catch (e) { const m = parseErr(e).replace(FARTHEST_HINT, ''); return [r, `${/ at offset (\d+)/.exec(m)![1]} ${m}`]; }
 }); };
 /** The same in bytes. */
-const inBytes = ([src, said]: [string, Said]): Said => (said === 'ok' ? said : said.replace(/^\d+/, (n) => `${bytes(src, Number(n))}`).replace(/ at offset (\d+)/, (_, n: string) => ` at offset ${bytes(src, Number(n))}`));
+const inBytes = ([src, said]: Row): Said => (said === 'ok' ? said : said.replace(/^\d+/, (n) => `${bytes(src, Number(n))}`).replace(/ at offset (\d+)/, (_, n: string) => ` at offset ${bytes(src, Number(n))}`));
 const lexed = (said: Said): Said => (/^\d+ Parse error/.test(said) ? 'ok' : said);
 
 let rows = 0; const bad: string[] = [];
 /** `out`: a line `<function>\t<input>\t<what it said>` for each. A function named `lex …` runs the lexer alone. */
-function compare(target: string, table: [string, Said][], out: string, utf8: boolean): void {
+function compare(target: string, table: Row[], out: string, utf8: boolean): void {
   const inputs = table.map((r) => r[0]), want = table.map((r) => (utf8 ? inBytes(r) : r[1]));
   const lines = out.trimEnd().split('\n').map((l) => l.split('\t')), fns = new Set(lines.map((l) => l[0]!));
   if (lines.length !== fns.size * inputs.length) bad.push(`${target}: ${lines.length} answers of ${fns.size} functions to ${inputs.length} texts: ${lines.at(-1)}`);
   for (const [fn, i, said] of lines) {
     rows++;
-    const w = fn!.startsWith('lex ') ? lexed(want[Number(i)]!) : want[Number(i)]!;
+    const alone = table[Number(i)]![2], w = alone !== undefined && /tokenize$/i.test(fn!) ? (utf8 ? inBytes([inputs[Number(i)]!, alone]) : alone) : fn!.startsWith('lex ') ? lexed(want[Number(i)]!) : want[Number(i)]!;
     if (said !== JSON.stringify(w)) bad.push(`${target} ${fn} on ${JSON.stringify(inputs[Number(i)]!.slice(0, 40))}: ${said!.slice(0, 200)}, expected ${JSON.stringify(w)}`);
   }
 }
 const TMP = scratchDir('bad-input'), dir = (n: string): string => { mkdirSync(join(TMP, n), { recursive: true }); return join(TMP, n); };
-const TABLE = expected(templatejs, [...COMMON, ...TEMPLATES]), INPUTS = TABLE.map((r) => r[0]);
+const TABLE = expected(templatejs, [...COMMON, ...TEMPLATES]);
+// A slash the lexer reads as a regular expression where the parser needs a division: the parse asks for the text's tokens again, and the
+// error is that of the tokens it ends with. tokenize has no parser to ask it: its word is the row's third.
+const AT = (at: number, c: string): Said => `${at} Unexpected character at offset ${at}: '${c}'`;
+const SLASHES: Row[] = expected(regexjs, ['return /b+c/ 1;', 'return /b;"/ 1;', 'return /"/ + "a;', 'return /f("/ + ")/a;', 'return /é("/ + ")/a; "', 'return /b;"/ 1; "x', 'return /b/ c d;', 'return /b;c/ 1; #'])
+  .map(([s, said]) => [s, said, ({ 'return /b;"/ 1;': 'ok', 'return /f("/ + ")/a;': AT(15, '"'), 'return /é("/ + ")/a; "': 'ok', 'return /b;"/ 1; "x': AT(16, '"') } as Record<string, Said>)[s]]);
 const send = (inputs: string[]): string => `${inputs.map((s) => Buffer.byteLength(s)).join(' ')}\n${inputs.join('')}`;
 
 // ── TypeScript ──
-{
-  const file = join(TMP, 'parser.ts');
-  writeFileSync(file, emitParser(templatejs, tsTarget, { recovery: true }));
+for (const [name, grammar, table] of [['ts', templatejs, TABLE], ['ts-slashes', regexjs, SLASHES]] as const) {
+  const file = join(TMP, `${name}.ts`);
+  writeFileSync(file, emitParser(grammar, tsTarget, { recovery: true }));
   const m = await import(pathToFileURL(file).href);
   const thrown = (f: () => unknown): Said => { try { f(); return 'ok'; } catch (e) { return e instanceof SyntaxError ? `${(e as SyntaxError & { offset: number }).offset} ${e.message}` : `THROWN ${String(e)}`; } };
   const kept = (e: { offset: number; message: string } | null | undefined): Said => (e ? `${e.offset} ${e.message}` : 'ok');
@@ -67,17 +76,61 @@ const send = (inputs: string[]): string => `${inputs.map((s) => Buffer.byteLengt
     'lex tokenize': (s) => thrown(() => m.tokenize(s)),
     'lex createDoc': (s) => kept(m.createDoc(s).lexError()),
     'lex createDoc.edit': (s) => { const d = m.createDoc(''); d.edit([{ start: 0, end: 0, text: s }]); return kept(d.lexError()); },
+    // (an edit list whose first state does not lex: only the text it leaves counts)
+    'lex createDoc.edit detour': (s) => { const d = m.createDoc(''); d.edit([{ start: 0, end: 0, text: '#' }, { start: 1, end: 1, text: s }, { start: 0, end: 1, text: '' }]); return kept(d.lexError()); },
     parseTotal: (s) => strict(m.parseTotal(s, m.cstBuilder).strict),
     createTotalDoc: (s) => strict(m.createTotalDoc(s).strict()),
   };
-  compare('ts', TABLE, Object.entries(fns).flatMap(([n, f]) => INPUTS.map((s, i) => { let said: Said; try { said = f(s); } catch (e) { said = `THROWN ${String(e)}`; } return `${n}\t${i}\t${JSON.stringify(said)}`; })).join('\n'), false);
+  compare(name, table, Object.entries(fns).flatMap(([n, f]) => table.map(([s], i) => { let said: Said; try { said = f(s); } catch (e) { said = `THROWN ${String(e)}`; } return `${n}\t${i}\t${JSON.stringify(said)}`; })).join('\n'), false);
 }
 
-// ── Go ──
+// A list of edits that passes a text that does not lex, on an indent grammar, whose document keeps the lexer's state at each token: what is
+// lexed afresh then is what a new document has (validate), and the next edit reads it.
 {
-  const d = dir('go'); dir('go/parser');
+  const file = join(TMP, 'yaml.ts');
+  writeFileSync(file, emitParser(yaml, tsTarget, {}));
+  const d = (await import(pathToFileURL(file).href)).createDoc('a:\n  - b\n', { validate: true });
+  const answers = [[{ start: 0, end: 0, text: '"' }, { start: 0, end: 1, text: '' }], [{ start: 9, end: 9, text: '  - c\n' }]].map((list) => { d.edit(list); const a = d.align(); return d.root() !== null && a.streamEq && a.treeEq; });
+  rows += answers.length;
+  if (!answers.every(Boolean)) bad.push(`ts yaml document after a list of edits whose first text does not lex: ${answers}`);
+}
+
+// A text of more tokens or bytes than a Go or Rust tree can hold (src/ir/reject-family.ts), on parsers whose limits are made 64 tokens and
+// 200 bytes: the text is refused at its first token or byte too many, whatever comes after it. (TypeScript's tree has no such limit.)
+const TOKS = 64, BYTES = 200;
+const small = (source: string): string => {
+  for (const [most, to] of [[LEAF_TOKS, TOKS], [TEXT_BYTES, BYTES]]) { if (!source.includes(`${most}`)) throw new Error(`no limit ${most} to lower`); source = source.replaceAll(`${most}`, `${to}`); }
+  return source;
+};
+const FULL = (at: number): Said => `${at} Too many tokens at offset ${at}: a tree holds ${TOKS} at most`, TOO_LONG = (at: number): Said => `${at} Text too long at offset ${at}: a tree holds ${BYTES} bytes at most`;
+// (offsets in UTF-16 units, as in every table here: `compare` turns them into bytes)
+const AT_LIMITS: Row[] = [
+  [x('a;', 32), 'ok'], [`${x('a;', 32)}a`, FULL(64)], [x('a;', 90), FULL(64)], [x('é;', 33), FULL(64)], [x('(', 70), FULL(64)],
+  // a lexer error before the first token too many, in its place, and behind it
+  [`#${x('a;', 40)}`, "0 Unexpected character at offset 0: '#'"], [`${x('a;', 32)}#`, "64 Unexpected character at offset 64: '#'"], [`${x('a;', 33)}#`, FULL(64)], [`${x('a;', 32)} a#`, FULL(65)],
+  // a text the parser refuses (at `b b`, the 41st token), under and over the limit (`b`, `ba`, `;` at 44 is the 43rd)
+  [`${x('a;', 20)}b b${x('a;', 5)}`, "40 Parse error at offset 40: unexpected 'b' after successful parse"], [`${x('a;', 20)}b b${x('a;', 20)}`, FULL(66)],
+  // bytes: at the limit, one more, one more inside a character, spaces only, with too many tokens and a lexer error as well
+  [`${x('a', BYTES - 1)};`, 'ok'], [`${x('a', BYTES)};`, TOO_LONG(200)], [`a${x('é', 150)}`, TOO_LONG(100)], [x(' ', 300), TOO_LONG(200)], [`#${x('a;', 5000)}`, TOO_LONG(200)],
+];
+// (62 tokens until the parser needs the slash to be a division, then 68: the 65th is `d`, at 70)
+const D = (s = ''): string => `${x('a;', 29)}return /b+c+d/ 1;${s}`;
+const SLASHES_AT_LIMITS: Row[] = [
+  [`${x('a;', 27)}return /b+c+d/ 1;`, 'ok'], [D(), FULL(70), 'ok'], [D(' b b'), FULL(70), 'ok'], [D('#'), FULL(70), AT(75, '#')], [D('a;'), FULL(70), 'ok'], 
+  // (over the limit before any parse asks: the first lex's place)
+  [D('a;a;'), FULL(77)], [`${x('a;', 40)}"`, FULL(64)],
+  [`${x('a;', 27)}return /b+c+d/ 1;#`, AT(71, '#')], [`${x('a;', 27)}return /b+c+d/ 1; b`, FULL(72), 'ok'], [`${x('a;', 24)}return /b+c+d/ 1; return /b+c/ 1;`, FULL(79), 'ok'],
+];
+
+// ── Go ──
+go('go', emitParser(templatejs, goTarget, { recovery: true }), TABLE);
+go('go-full', small(emitParser(templatejs, goTarget, { recovery: true })), AT_LIMITS);
+go('go-slashes', emitParser(regexjs, goTarget, { recovery: true }), SLASHES);
+go('go-slashes-full', small(emitParser(regexjs, goTarget, { recovery: true })), SLASHES_AT_LIMITS);
+function go(name: string, source: string, table: Row[]): void {
+  const d = dir(name); dir(`${name}/parser`);
   writeFileSync(join(d, 'go.mod'), 'module consumer\n\ngo 1.21\n');
-  writeFileSync(join(d, 'parser/parser.go'), emitParser(templatejs, goTarget, { recovery: true }));
+  writeFileSync(join(d, 'parser/parser.go'), source);
   writeFileSync(join(d, 'main.go'), `package main
 
 import (
@@ -89,6 +142,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"consumer/parser"
 )
@@ -128,8 +182,29 @@ func main() {
 		{"lex NewDoc", func(s string) string { return kept(parser.NewDoc(s).LexError()) }},
 		{"lex NewDocWith", func(s string) string { return kept(parser.NewDocWith(s, &parser.SlimBuilder{}).LexError()) }},
 		{"lex Doc.Edit", func(s string) string { d := parser.NewDoc(""); d.Edit([]parser.Edit{{Start: 0, End: 0, Text: s}}); return kept(d.LexError()) }},
-		{"ParseTotal", func(s string) string { _, _, _, e := parser.ParseTotal(s, &parser.CstBuilder{}); return strict(e) }},
-		{"NewTotalDoc", func(s string) string { return strict(parser.NewTotalDoc(s).Strict()) }},
+		{"ParseTotal", func(s string) string { _, ok, errs, e := parser.ParseTotal(s, &parser.CstBuilder{}); if !ok && e == nil { e = &errs[0] }; return strict(e) }},
+		{"NewTotalDoc", func(s string) string { d := parser.NewTotalDoc(s); e := d.Strict(); if _, _, ok := d.Tree(); !ok && e == nil { e = &d.Errors()[0] }; return strict(e) }},
+		// (an edit list whose first state does not lex: only the text it leaves counts)
+		{"lex Doc.Edit detour", func(s string) string { d := parser.NewDoc(""); d.Edit([]parser.Edit{{Start: 0, End: 0, Text: "#"}, {Start: 1, End: 1, Text: s}, {Start: 0, End: 1, Text: ""}}); return kept(d.LexError()) }},
+		// (typed in two halves; then all of it taken out again)
+		{"lex Doc.Edit halves", func(s string) string {
+			m := len(s) / 2
+			for m < len(s) && !utf8.RuneStart(s[m]) { m++ }
+			d := parser.NewDoc(s[:m]); d.Edit([]parser.Edit{{Start: m, End: m, Text: s[m:]}}); said := kept(d.LexError())
+			d.Edit([]parser.Edit{{Start: 0, End: len(s), Text: "a;"}})
+			if d.LexError() != nil || d.Root() < 0 { return "no tree after the text is gone" }
+			return said
+		}},
+		{"TotalDoc.Edit halves", func(s string) string {
+			m := len(s) / 2
+			for m < len(s) && !utf8.RuneStart(s[m]) { m++ }
+			d := parser.NewTotalDoc(s[:m]); d.Edit([]parser.Edit{{Start: m, End: m, Text: s[m:]}}); e := d.Strict()
+			if _, _, ok := d.Tree(); !ok && e == nil { e = &d.Errors()[0] }
+			said := strict(e)
+			d.Edit([]parser.Edit{{Start: 0, End: len(s), Text: "a;"}})
+			if len(d.Errors()) > 0 { return "errors after the text is gone" }
+			return said
+		}},
 	}
 	for _, fn := range fns {
 		for i, s := range srcs {
@@ -147,7 +222,7 @@ func main() {
 }
 `);
   cachedGoBuild(['-o', 'consumer', '.'], { cwd: d });
-  compare('go', TABLE, canonical(execFileSync(join(d, 'consumer'), { input: send(INPUTS), encoding: 'utf8', maxBuffer: 1 << 28 })), true);
+  compare(name, table, canonical(execFileSync(join(d, 'consumer'), { input: send(table.map((r) => r[0])), encoding: 'utf8', maxBuffer: 1 << 28 })), true);
 }
 // (a JSON string's escapes are each writer's own: read and written again)
 function canonical(out: string): string { return out.trimEnd().split('\n').map((l) => { const [f, i, s] = l.split('\t'); return `${f}\t${i}\t${JSON.stringify(JSON.parse(s!))}`; }).join('\n'); }
@@ -173,14 +248,14 @@ ${fns}    ];
     }
 }
 `;
-function rust(name: string, source: string, fns: string, table: [string, Said][]): void {
+function rust(name: string, source: string, fns: string, table: Row[]): void {
   const d = dir(name), file = join(d, 'main.rs'), bin = join(d, 'main');
   writeFileSync(file, source + RUST_MAIN(fns));
   cachedRustc(['-A', 'warnings', '-C', 'opt-level=1', '--edition', '2021', file, '-o', bin], { timeout: 600_000 });
   compare(name, table, canonical(execFileSync(bin, { input: send(table.map((r) => r[0])), encoding: 'utf8', maxBuffer: 1 << 28 })), true);
 }
 const STRICT = '|e| if e.message.contains(" at offset ") { format!("{} {}", e.offset, e.message) } else { format!("{} Parse error at offset {}: {}", e.offset, e.offset, e.message) }';
-rust('rust', emitParser(templatejs, rustTarget, { recovery: true }), `
+const RUST_FNS = `
         ("parse_with", |s| said(parse_with(s, &mut CstBuilder::default()).err().as_ref())),
         ("slim_json_with", |s| { let mut b = SlimBuilder::default(); match parse_with(s, &mut b) { Ok(h) => { assert!(slim_json_with(&b, h).ends_with('}')); "ok".to_string() } Err(e) => said(Some(&e)) } }),
         ("cst_json_with", |s| { let mut b = CstBuilder::default(); match parse_with(s, &mut b) { Ok(h) => { assert!(cst_json_with(&b, h).ends_with('}')); "ok".to_string() } Err(e) => said(Some(&e)) } }),
@@ -188,9 +263,24 @@ rust('rust', emitParser(templatejs, rustTarget, { recovery: true }), `
         ("lex tokenize", |s| said(tokenize(s).err().as_ref())),
         ("lex Doc::new", |s| { let d: Doc = Doc::new(s.to_string()); said(d.lex_error()) }),
         ("lex Doc::edit", |s| { let mut d: Doc = Doc::new(String::new()); d.edit(&[Edit { start: 0, end: 0, text: s.to_string() }]); said(d.lex_error()) }),
-        ("parse_total", |s| parse_total(s, &mut CstBuilder::default()).2.as_ref().map_or("ok".to_string(), ${STRICT})),
-        ("TotalDoc::new", |s| TotalDoc::new(s.to_string()).strict().map_or("ok".to_string(), ${STRICT})),
-`, TABLE);
+        ("parse_total", |s| { let (h, errs, e) = parse_total(s, &mut CstBuilder::default()); e.as_ref().or(if h.is_none() { errs.first() } else { None }).map_or("ok".to_string(), ${STRICT}) }),
+        ("TotalDoc::new", |s| { let mut d = TotalDoc::new(s.to_string()); total_said(&mut d).as_ref().map_or("ok".to_string(), ${STRICT}) }),
+        // (an edit list whose first state does not lex: only the text it leaves counts)
+        ("lex Doc::edit detour", |s| { let mut d: Doc = Doc::new(String::new()); d.edit(&[Edit { start: 0, end: 0, text: "#".to_string() }, Edit { start: 1, end: 1, text: s.to_string() }, Edit { start: 0, end: 1, text: String::new() }]); said(d.lex_error()) }),
+        // (typed in two halves; then all of it taken out again)
+        ("lex Doc::edit halves", |s| { let m = half(s); let mut d: Doc = Doc::new(s[..m].to_string()); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]); let r = said(d.lex_error());
+            d.edit(&[Edit { start: 0, end: s.len(), text: "a;".to_string() }]); if d.lex_error().is_some() || d.root_handle().is_none() { return "no tree after the text is gone".to_string(); } r }),
+        ("TotalDoc::edit halves", |s| { let m = half(s); let mut d = TotalDoc::new(s[..m].to_string()); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]); let r = total_said(&mut d).as_ref().map_or("ok".to_string(), ${STRICT});
+            d.edit(&[Edit { start: 0, end: s.len(), text: "a;".to_string() }]); if !d.errors().is_empty() { return "errors after the text is gone".to_string(); } r }),
+`;
+const TOTAL_SAID = `
+fn half(s: &str) -> usize { let mut m = s.len() / 2; while !s.is_char_boundary(m) { m += 1; } m }
+fn total_said(d: &mut TotalDoc) -> Option<Diagnostic> { let e = d.strict().cloned(); if e.is_none() && d.tree().is_none() { d.errors().first().cloned() } else { e } }
+`;
+rust('rust', emitParser(templatejs, rustTarget, { recovery: true }) + TOTAL_SAID, RUST_FNS, TABLE);
+rust('rust-full', small(emitParser(templatejs, rustTarget, { recovery: true })) + TOTAL_SAID, RUST_FNS, AT_LIMITS);
+rust('rust-slashes', emitParser(regexjs, rustTarget, { recovery: true }) + TOTAL_SAID, RUST_FNS, SLASHES);
+rust('rust-slashes-full', small(emitParser(regexjs, rustTarget, { recovery: true })) + TOTAL_SAID, RUST_FNS, SLASHES_AT_LIMITS);
 rust('typed rust', emitParser(namedcalc.source, rustTarget, { shape: namedcalc }), `
         ("parse_shape", |s| match parse_shape(s) { Ok(_) => "ok".to_string(), Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
         ("to_json", |s| match parse_shape(s) { Ok(a) => { let j = a.to_json(); if j.starts_with('{') && j.ends_with('}') { "ok".to_string() } else { j } } Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
