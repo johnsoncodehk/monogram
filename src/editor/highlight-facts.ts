@@ -2479,6 +2479,14 @@ export function wordStatements(grammar: Grammar): { equals: { heads: string[]; m
   return { equals: words.size ? { heads: [...heads], modifiers: [...modifiers], words: [...words] } : null, rows };
 }
 
+/** The words of a declaration whose braces hold what the file itself holds (`namespace A { if (b) c(); }`), not members. */
+export function statementBodyWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { declarations } = highlightFacts(grammar), entry = rootOfRule(g, grammar, findEntryRule(grammar)!);
+  const held = new Set((g.first[entry] ?? []).flatMap(p => { const e = g.node[p]; return e.type === 'ref' ? [e.name] : []; }));
+  return declarations.map(d => d.keyword).filter(w => g.first.some((first, r) => g.rootKind[r] === 'rule' && first.some(p => isLit(w)(g.node[p])
+    && reachable(g, p, (e) => !isLit('{')(e), isLit('{')).some(b => g.follow[b].some(q => { const e = g.node[q]; return e.type === 'ref' && held.has(e.name); })))));
+}
+
 /** The modifiers of a member that is a block of statements (`static { … }`). */
 export function blockMemberWords(grammar: Grammar): string[] {
   const g = armGraph(grammar), { prattRules } = analyzeGrammar(grammar);
@@ -2494,6 +2502,22 @@ export function infixWords(grammar: Grammar): string[] {
   const out = findWindows(g, [(e) => e.type === 'ref' && prattRules.has(e.name) && !typeRuleNames.has(e.name), (e) => isKeywordItem(e) || zeroWidthItem(e)], ruleRoots(g))
     .filter(([a]) => isSelf(a)).flatMap(([, b]) => reachable(g, b, zeroWidthItem, isKeywordItem)).map(p => wordAt(g, p));
   return [...new Set(out)];
+}
+
+/** The words that are no reserved ones and stand as keywords only right behind reserved words (`import source a from`), with
+ *  these. A place behind a sign that makes a word of it (`import.source(a)`, placedWords.meta) has a rule of its own. */
+export function wordsBehind(grammar: Grammar): Map<string, string[]> {
+  const g = armGraph(grammar), { reservedWords, placedWords: { meta } } = highlightFacts(grammar), before = new Map<number, number[]>(), out = new Map<string, Set<string> | null>();
+  g.follow.forEach((next, q) => { for (const p of next) before.set(p, [...before.get(p) ?? [], q]); });
+  g.node.forEach((e, p) => {
+    if (!isKeywordItem(e) || reservedWords.has(wordAt(g, p))) return;
+    const word = wordAt(g, p), froms = [p], from: number[] = [];
+    for (const at of froms) for (const q of before.get(at) ?? []) if (!zeroWidthItem(g.node[q])) from.push(q); else if (!froms.includes(q)) froms.push(q);
+    if (from.length && from.every(q => meta.some(m => isLit(m.symbol)(g.node[q])))) return;
+    const heads = from.length && !froms.some(q => g.first[g.root[p]].includes(q)) && from.every(q => isKeywordItem(g.node[q]) && reservedWords.has(wordAt(g, q))) ? from.map(q => wordAt(g, q)) : null, had = out.get(word);
+    out.set(word, heads && had !== null ? new Set([...had ?? [], ...heads]) : null);
+  });
+  return new Map([...out].flatMap(([w, heads]) => heads ? [[w, [...heads]]] : []));
 }
 
 /** The keywords of a clause whose operand a `:` ends (`case a:`): the keyword begins an arm, an expression and the `:` follow. */
@@ -3443,7 +3467,9 @@ const FACTS = {
   wordStatements: (g: Grammar) => wordStatements(g),
   valueClauseWords: (g: Grammar) => valueClauseWords(g),
   infixWords: (g: Grammar) => infixWords(g),
+  wordsBehind: (g: Grammar) => wordsBehind(g),
   blockMemberWords: (g: Grammar) => blockMemberWords(g),
+  statementBodyWords: (g: Grammar) => statementBodyWords(g),
   typeAssertionWords: (g: Grammar) => typeAssertionWords(g),
   lexedByToken: (g: Grammar) => lexedByToken(g),
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),

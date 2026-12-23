@@ -61,6 +61,8 @@ const cases: Case[] = [
   ...drawn('an unfinished call among parameters', 'punctuation.definition.block')('source.ts', ['class A {', '  constructor(', "    foo('abc", '    private readonly b: B', '  ) {', '    c(() => {', '      if (d) {', '        e();', '      }', '    });', '  }', '  f() {}', '}'], ['4 {', '11 {']),
   // … and an `if` whose `)` begins a line closes nothing around it: the name below is still one of the constructor's parameters.
   ...drawn('a head over lines inside a default value', 'variable.parameter')('source.ts', ['class A {', '  constructor(a = f(() => {', '    if (', '      b', '    ) {', '      d();', '    }', '  }), z: B) {', '  }', '}'], ['7 z']),
+  // A clause's expression over lines ends in `): {`, which is no return type: the block holds statements.
+  ...drawn('statements of a clause over lines', 'keyword.control')('source.ts', ['switch (a) {', '  case b(c) ||', '    d(e): {', '    f({', '      g: h,', '    });', '    break;', '  }', '}'], ['6 break']),
   // `default:` is a clause at the level of a `switch`'s body and a key anywhere else, whatever its line shows.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => drawn('`default` as a clause', 'keyword.control.switch')(scope,
     ['switch (a) {', '  case b: { c({ default: 1 }); }', '  default: {', '    d = {', '      default: e', '    };', '  }', '}', 'f = { default: g,', '  h: {', '    default: {', '    } } };',
@@ -90,6 +92,11 @@ const cases: Case[] = [
     ...drawn('constants', 'variable.other.constant')(scope, ['const a = b(1),', '  { c, d } = b(2),', '  [e] = f;'], ['1 c', '1 d', '2 e']),
     ...drawn('names in capitals', 'variable.other.constant')(scope, ['let A, b; return B;'], ['!0 A', '0 B']),
     ...names(scope, ['x = { code: "a => b" };'], ['0 code']),
+    ...callees(scope, ['a = [...new B, ...new C(d)];'], ['0 B', '0 C']),
+    ...names(scope, ['a = b !== set[c] && get[d];'], ['0 set', '0 get']),
+    ...drawn('constants', 'variable.other.constant')(scope, ['const{ a, b } = c;'], ['0 a', '0 b']),
+    ...callees(scope, ['a /* b */ (c); e /* f */ `g`; h /* i */ / j;'], ['0 a', '0 e', '!0 h']),
+    ...drawn('the word of an import', 'keyword.control')(scope, ["import a from /* b */ 'c';", 'd.from /* e */;'], ['0 from', '!1 from']),
     // (last on its line, or alone there)
     ...names(scope, ['a = {', '  of,', '  set,', '  get', '};', 'b = {', '  set', '};', 'f(', '  of', ');', 'c = d ? get : set;'], ['1 of', '2 set', '3 get', '6 set', '9 of', '11 get', '11 set']),
     ...drawn('the word of a loop', 'keyword.operator.expression.of')(scope, ['for (const a of', '  b) {}', 'for (const [c] of // d', '  e) {}'], ['0 of', '2 of']),
@@ -105,7 +112,15 @@ const cases: Case[] = [
     ...drawn('the name of a module', 'entity.name.type.module')(scope, ["declare module 'a' {", '  global {', '  }', '}', 'global.b;'], ['1 global', '!4 global']),
     ...types(scope, ['switch (a) {', '  case b(c):', '    d(e);', '}', 'type F = G.delete.H;'], ['!2 e', '4 delete']),
     ...names(scope, ['a = b ? undefined : symbol;'], ['0 symbol']),
+    ...params(scope, ['interface A {', '  (b, ...c): D;', '  ({ e }): F;', '}', 'let g: { (h?, i): J };'], ['1 b', '1 c', '!1 D', '2 e', '4 h', '4 i', '!4 J']),
+    ...types(scope, ['class A { [b.c]?(d: E): F; [g]!: H; [i]?: J }'], ['0 E', '0 F', '0 H', '0 J']),
+    ...drawn('members without a type', 'variable.object.property')(scope, ['let a: { b; c: D; e };', 'type F = {', '  g;', '  h:', '    I;', '};'], ['0 b', '0 e', '!0 D', '2 g', '!4 I']),
+    ...drawn('the word of a module', 'keyword.control')(scope, ['import type A = b.C;'], ['0 type']),
+    // (the body of a namespace holds statements, not members)
+    ...drawn('the statements of a namespace', 'keyword.control')(scope, ['namespace A.B {', '  if (a) {', '    b();', '  }', '  for (const c of d) { e(); }', '  class F { if() {} }', '}', "declare module 'g' {", '  if (a) {}', '}'], ['1 if', '4 for', '!5 if', '8 if']),
+    ...drawn('the names of a namespace', 'entity.name.type.module')(scope, ['namespace A.B {', '}'], ['0 A', '0 B', '!0 .']),
   ]),
+  ...names('source.js', ['if (source) a.b = source', '  c.d = source', 'source.e;'], ['0 source', '1 source', '2 source']),
   ...typeBrackets('source.ts', ['a = (<{ b: C; d: E }>f).g || <number>h; i = <\'j\' | \'k\'>l;'], ['0 <']),
   // Names with a meaning of their own, and the same words as keys and properties.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [
@@ -539,7 +554,8 @@ const cases: Case[] = [
   ...callees('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 foo']), ...types('source.ts', ['v = foo<Record<K, {', '  a: B;', '}>>(x);'], ['0 Record', '0 K', '1 B', '!2 x']),
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [...callees(scope, ['o.next?.(v); f?.(1); exec`a ${b}`; o.raw`c`; o.p?.q; z ? .5 : (1); o?.m?.(v); o?.t`d`;'], ['0 m', '0 t', '0 next', '0 f', '0 exec', '0 raw', '!0 p', '!0 z']), ...callees(scope, ['return `a`;'], ['!0 return'])]),
   // ... and a comparison stays one: with a space before the `<`, or when no type can stand between the two.
-  ...['if (a < b && c > (d)) {}', 'f(a < b, c > d);', 'x = a<b*c>(d);', 'if (a<b && c>(d)) {}', 'x = a<b || c>(d);', 'if (a<b) { x = (c>(d)); }', 'x = a<f(b) && c>(d);', 'for (i = 0; i<n; i++) { g(i>(n)); }', 'x = i<g(n), j>(k);']
+  ...['if (a < b && c > (d)) {}', 'f(a < b, c > d);', 'x = a<b*c>(d);', 'if (a<b && c>(d)) {}', 'x = a<b || c>(d);', 'if (a<b) { x = (c>(d)); }', 'x = a<f(b) && c>(d);', 'for (i = 0; i<n; i++) { g(i>(n)); }', 'x = i<g(n), j>(k);',
+    'for (i=0;i<10;i++) {}', 'a<4;', 'a(b)<4.3 || c;', "a.b('c')<d && e;", 'a[b]<c.d;', 'if (a(b)<-1) c;']
     .flatMap(line => comparisons('source.ts', [line], ['0 <'])),
   // ── A region that opens never swallows the code after it. A regular expression literal contains no line break (its
   // token says so), so its region opens only where the whole literal stands on the line: `const a = /ab` being typed, or

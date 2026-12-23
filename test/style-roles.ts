@@ -151,7 +151,7 @@ const CONTROL = new Set([K.IfKeyword, K.ElseKeyword, K.SwitchKeyword, K.CaseKeyw
 function keywordRole(n: ts.Node): string {
   const p = n.parent;
   const control = n.kind === K.ImportKeyword ? !ts.isImportTypeNode(p) && !ts.isCallExpression(p)       // `import('a')`: an operator, in a type and in code
-    : n.kind === K.TypeKeyword ? !ts.isTypeAliasDeclaration(p)                                          // `import type`, `export type`, `{ type A }`
+    : n.kind === K.TypeKeyword || n.kind === K.DeferKeyword ? !ts.isTypeAliasDeclaration(p)             // `import type`, `export type`, `{ type A }`, `import defer`
       : n.kind === K.AwaitKeyword ? !ts.isVariableDeclarationList(p)                                    // `await using a`: with `using` the head of a declaration
       : n.kind === K.NewKeyword ? ts.isConstructorTypeNode(p)                                           // `new () => T` as a type
         : CONTROL.has(n.kind);
@@ -174,7 +174,7 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
   }
   if (ts.isMetaProperty(p)) return 'meta.property';
   if (ts.isNamedTupleMember(p) && p.name === n) return 'tuple.label';
-  if (ts.isTypeQueryNode(p)) return valueRole(n);                                          // the operand of `typeof` is a value
+  if (ts.isTypeQueryNode(p)) return n.getText() === 'this' ? 'this.super' : valueRole(n);   // the operand of `typeof` is a value
   if (ts.isQualifiedName(p)) {
     let r: ts.Node = p; while (ts.isQualifiedName(r.parent)) r = r.parent;
     return ts.isTypeQueryNode(r.parent) ? (n === (r as ts.QualifiedName).right ? 'property.access' : n.getText() === 'this' ? 'this.super' : 'type.qualifier') : ts.isImportEqualsDeclaration(r.parent) ? 'import.binding' : 'type.ref';

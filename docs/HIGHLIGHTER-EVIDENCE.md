@@ -47,9 +47,13 @@ carries the records.
     the grammars were improved on says little about other code. Regions that did not end: 0, 4, 0 and 0 (VS Code's 16, 23, 0 and 0).
     Two JavaScript files are left out because `tsc`'s parser rejects them, and 72 of the 160 taken for JSX because no element is in them.
     Of the 405, 210 were in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
-    They are corrected since, and so is what a line tells of the rest: 159 are left there, and in the second set 131 of 674. The README keeps the first count, because this sample has been worked on now.
-    149 of the 159 are `x.toEqualTypeOf<` with its type arguments on the lines below, in type tests of one project: it is
+    They are corrected since, and so is what a line tells of the rest: 155 are left there, and in the second set 131 of 674. The README keeps the first count, because this sample has been worked on now.
+    149 of the 155 are `x.toEqualTypeOf<` with its type arguments on the lines below, in type tests of one project: it is
     drawn as a call, and that it is none is only said below, by `>;`.
+  - *Fourth sample* of TypeScript, TSX, JavaScript and JSX (`--fourth`): 450, 405, 418 and 66 files of 10, 9, 10 and 8 further projects, chosen like the third,
+    from no project or organisation of the other three, and first counted on 2026-12-23, when the errors of the other three had been worked on. 18 of 334,890 tokens were wrong in TypeScript
+    (VS Code's grammar 1,032), 3 of 319,173 in TSX (888), 11 of 337,034 in JavaScript (140), 4 of 34,799 in JSX (50). Regions that did not end: 0 in all four (VS Code's 82, 2, 8 and 0).
+    The README keeps this first count too. 13 of the 18 were one error, a comment between a tag and its template, and are corrected since: 5, 3, 8 and 4 are left.
   - *Figures from before 2026-12-23 are too good for the generated grammars.* The third sample's first count gave TypeScript 267 (VS Code's grammar 2,279). Looking at the
     errors showed that `test/style-roles.ts` treated the two forms of one declaration differently, each time in favour of the generated grammar:
     - the name in `using a = b` was judged a variable, and the one in `await using a = b` a constant. Neither can be assigned again, so both are constants now.
@@ -71,10 +75,10 @@ carries the records.
     grammar draws both so. Its count falls from 2,915 to 2,894, from 7,870 to 7,854 and from 2,141 to 2,135 (TypeScript; first set, second set, third sample). The generated grammar's count
     on the first set falls by 2; its count of the second set at `2663b79b` was not repeated. `test/style-leaks.ts` took a rule that matches no character, and only
     holds the rule that begins at the same place, for a region that never ended.
-  - *What is left, by cause* (the three samples, all four languages): 797 tokens.
-    363 are Flow syntax in `.js` files, a type syntax the JavaScript grammar does not have. 358 are said only by the lines below: parameters over several lines
+  - *What is left, by cause* (the three samples, all four languages): 784 tokens.
+    363 are Flow syntax in `.js` files, a type syntax the JavaScript grammar does not have. 351 are said only by the lines below: parameters over several lines
     whose `=>` stands behind the last one, type arguments that close on a later line, a label alone on its line. 42 are said by the lines above, where the
-    region that would remember them stays open when the code is unfinished. 34 are single places a line would tell.
+    region that would remember them stays open when the code is unfinished. 28 are single places a line would tell.
   - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
     or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
     in `test/style-roles.ts`).

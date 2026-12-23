@@ -248,9 +248,59 @@ const THIRD_CORPUS: typeof CORPUS = {
   html: { 'material-lite': 22, dompurify: 22, 'ant-manual': 22, 'boost-regex': 22, 'postmark-templates': 22, 'sendgrid-templates': 22, 'closure-library': 22, cesium: 22, 'vis-network': 22, 'snap-svg': 22, 'wpt-semantics': 22 },
   yaml: { electron: 26, envoy: 26, tekton: 26, flux2: 26, immich: 26, dify: 26, 'openapi-directory': 26, 'ansible-hardening': 26, 'nuclei-templates': 26, 'datadog-integrations': 26, 'serverless-model': 26, zephyr: 26 },
 };
-const UNSEEN = process.argv.includes('--unseen'), THIRD = process.argv.includes('--third');
-if (UNSEEN || THIRD) Object.assign(GIT, UNSEEN ? UNSEEN_GIT : THIRD_GIT);
-const TAKEN = THIRD ? THIRD_CORPUS : UNSEEN ? UNSEEN_CORPUS : CORPUS;
+// A FOURTH sample (`--fourth`) of TypeScript, TSX, JavaScript and JSX, chosen by the same rule on 2026-12-23 when the grammars had been
+// corrected on the third one: no project or organisation of the other three, by the projects' names and their number of files alone.
+const FOURTH_GIT: typeof GIT = {
+  strapi: ['strapi/strapi', 'b65e2ad35730220157b8cd00591c5e1387a54c8d', unseen('*.ts', '*.mts', '*.cts')],
+  payload: ['payloadcms/payload', 'c3bb921197a77055b2870b1f63206c935adb3893', unseen('*.ts', '*.mts', '*.cts')],
+  astro: ['withastro/astro', '0101b4b7a77f747cfa61b72d4dcbe4b5ec2fd74d', unseen('*.ts', '*.mts', '*.cts')],
+  nuxt: ['nuxt/nuxt', 'd810156f0165042d05314994ed7f3e5d8b58d275', unseen('*.ts', '*.mts', '*.cts')],
+  kysely: ['kysely-org/kysely', 'ed80b2c83e179a1eed486a4a7483a5785eeff776', unseen('*.ts', '*.mts', '*.cts')],
+  'date-fns': ['date-fns/date-fns', 'a9739fb3e5384a810e90d7376446f6d84ecc5029', unseen('*.ts', '*.mts', '*.cts')],
+  puppeteer: ['puppeteer/puppeteer', '254b5013c8d79e08e0355d4049a234859271f524', unseen('*.ts', '*.mts', '*.cts')],
+  backstage: ['backstage/backstage', '391e412c30d4768b48875c8205623ae0e800727e', unseen('*.ts', '*.mts', '*.cts')],
+  'workers-sdk': ['cloudflare/workers-sdk', 'ba7384c8d0f4706e5e7ef8543994bd258884ee2f', unseen('*.ts', '*.mts', '*.cts')],
+  insomnia: ['Kong/insomnia', '8278e2f0a0e4973ad3ae0011dfc51ab17a4aa16d', unseen('*.ts', '*.mts', '*.cts')],
+  formbricks: ['formbricks/formbricks', 'c557eabf42723bb30fc34df720d7429bbb9c5f7f', unseen('*.tsx')],
+  dub: ['dubinc/dub', 'd491d094ff6d0285916338ce9df27a21690df4e8', unseen('*.tsx')],
+  affine: ['toeverything/AFFiNE', '11cdc80dfc44ebc14a9f179dadb082c9f72b6187', unseen('*.tsx')],
+  'lobe-chat': ['lobehub/lobe-chat', '0fe99b5dd74322279c5a28abc74fe63f1020bed9', unseen('*.tsx')],
+  rocketchat: ['RocketChat/Rocket.Chat', '14671cd005a84cbc9913b5eb268c792734948010', unseen('*.tsx')],
+  signal: ['signalapp/Signal-Desktop', '2ad75a9dd52da7ff64b042232400183c406ed4a3', unseen('*.tsx')],
+  'element-web': ['element-hq/element-web', 'f77f44d6c558d14652a2c9db64b40ee3e44c893a', unseen('*.tsx')],
+  trigger: ['triggerdotdev/trigger.dev', '33ff850594f22d5bb0303c45cc9a5be500c6e039', unseen('*.tsx')],
+  'react-hook-form': ['react-hook-form/react-hook-form', '6b71e9850b73c16c10e5fb4fc045596d7ec760dc', unseen('*.tsx')],
+  koa: ['koajs/koa', '87a110705c2e108d30cc87bb8e4468eb34904e45', unseen('*.js', '*.mjs', '*.cjs')],
+  jsdom: ['jsdom/jsdom', '9ee247c02ae693a29eff4ecd1f610b313d62790b', unseen('*.js', '*.mjs', '*.cjs')],
+  postcss: ['postcss/postcss', 'bdfe6eb6bcfcb5903e396a0b1fc3c76b9d3ba911', unseen('*.js', '*.mjs', '*.cjs')],
+  grunt: ['gruntjs/grunt', '50a8a686522b0cf1938df344b9684e843f9eae9c', unseen('*.js', '*.mjs', '*.cjs')],
+  pug: ['pugjs/pug', 'c323ed3e630b931bc04790efb509d34ac5927040', unseen('*.js', '*.mjs', '*.cjs')],
+  modernizr: ['Modernizr/Modernizr', '114ad55b3f70583c3dffe12fa3cff5151bc2c268', unseen('*.js', '*.mjs', '*.cjs')],
+  less: ['less/less.js', '713331655e437401dfea6cd233893a69762734e1', unseen('*.js', '*.mjs', '*.cjs')],
+  stylus: ['stylus/stylus', '2e11b972a56d6e41c1408254e60e3d6fb76356d8', unseen('*.js', '*.mjs', '*.cjs')],
+  nightwatch: ['nightwatchjs/nightwatch', '765afc35669d24563b5ae98a84c34b6857c3fc01', unseen('*.js', '*.mjs', '*.cjs')],
+  pouchdb: ['pouchdb/pouchdb', '52f0437f4cb50a0da31a8de976de709e36f1d86c', unseen('*.js', '*.mjs', '*.cjs')],
+  freecodecamp: ['freeCodeCamp/freeCodeCamp', '6529c60acc55e512d011258f317354d74975c363', unseen('*.jsx', '*.js')],
+  'react-virtualized': ['bvaughn/react-virtualized', '1462f85f1ac48c03f9207580931accf26c717332', unseen('*.jsx', '*.js')],
+  'jira-clone': ['oldboyxx/jira_clone', '26a9e77b1789fef9cb43edb5d6018cf1663cf035', unseen('*.jsx', '*.js')],
+  'antd-admin': ['zuiidea/antd-admin', '4dc473ba55635e73b642f7de71a3ac0aa58a7bd6', unseen('*.jsx', '*.js')],
+  'react-dates': ['airbnb/react-dates', 'b7bad38dcff024d374ee98f972b55b3de9e61289', unseen('*.jsx', '*.js')],
+  'cozy-drive': ['cozy/cozy-drive', 'fbd4e0c89e81f0f7b2ea49bdad97672f7ae0670c', unseen('*.jsx', '*.js')],
+  'stripes-components': ['folio-org/stripes-components', '420d090bac39d988c34cc24991247f6b8ecc88be', unseen('*.jsx', '*.js')],
+  'tasking-manager': ['hotosm/tasking-manager', 'a11b31fd0be64f35971daa60ce8a0b2f858c43e5', unseen('*.jsx', '*.js')],
+};
+const FOURTH_CORPUS: typeof CORPUS = {
+  ts: { strapi: 45, payload: 45, astro: 45, nuxt: 45, kysely: 45, 'date-fns': 45, puppeteer: 45, backstage: 45, 'workers-sdk': 45, insomnia: 45 },
+  tsx: { formbricks: 45, dub: 45, affine: 45, 'lobe-chat': 45, rocketchat: 45, signal: 45, 'element-web': 45, trigger: 45, 'react-hook-form': 45 },
+  js: { koa: 45, jsdom: 45, postcss: 45, grunt: 45, pug: 45, modernizr: 45, less: 45, stylus: 45, nightwatch: 45, pouchdb: 45 },
+  jsx: { freecodecamp: 20, 'react-virtualized': 20, 'jira-clone': 20, 'antd-admin': 20, 'react-dates': 20, 'cozy-drive': 20, 'stripes-components': 20, 'tasking-manager': 20 },
+  html: {}, yaml: {},
+};
+/** The sets beside the first, each with its flag. */
+const SETS: Record<string, [git: typeof GIT, files: typeof CORPUS]> = { '--unseen': [UNSEEN_GIT, UNSEEN_CORPUS], '--third': [THIRD_GIT, THIRD_CORPUS], '--fourth': [FOURTH_GIT, FOURTH_CORPUS] };
+const SET = SETS[process.argv.find((a) => a in SETS) ?? ''];
+if (SET) Object.assign(GIT, SET[0]);
+const TAKEN = SET?.[1] ?? CORPUS;
 
 export interface CodeFile { name: string; text: string }
 // Not code someone reads in an editor: minified bundles and generated data (a very long line, a very large file).
@@ -344,7 +394,7 @@ export async function fetchSample(): Promise<void> {
 async function fetchAll(): Promise<void> {
   await fetchSample();
   await officials(Object.keys(OFFICIAL));
-  if (UNSEEN || THIRD) { for (const source of Object.keys(UNSEEN ? UNSEEN_GIT : THIRD_GIT)) await git(source); return; }
+  if (SET) { for (const source of Object.keys(SET[0])) await git(source); return; }
   for (const [name, version] of Object.entries(NPM)) await npm(name, version, sourceDir(`npm:${name}`));
   for (const source of Object.keys(GIT)) await git(source);
 }
@@ -477,6 +527,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (some[0] === 'sample') await fetchSample();
   else if (some.length && some.every((l) => l in CORPUS)) { await fetchSample(); await officials(Object.keys(OFFICIAL)); for (const l of some) await fetchCorpus(l as Lang); }
   else if (process.argv.includes('--fetch')) await fetchAll();
-  else { console.error('usage: node test/real-code.ts --fetch[=sample|=<ts|tsx|js|jsx|html|yaml>,...] [--unseen | --third]'); process.exit(1); }
+  else { console.error('usage: node test/real-code.ts --fetch[=sample|=<ts|tsx|js|jsx|html|yaml>,...] [--unseen | --third | --fourth]'); process.exit(1); }
   console.log(`real code: present in ${CACHE}`);
 }
