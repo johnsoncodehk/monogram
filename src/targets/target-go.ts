@@ -2569,6 +2569,9 @@ type siteTab struct {
 	rGa, rSufTok, rSd, rSb int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int${FLAT_SITES ? '\n\trSd, rSb int // the new text\'s token count and length' : ''}
+	// held: the parse keeps the document's tree and table (they are read, or the edit is undone to them), so it appends to
+	// the arena; else it begins the arena again. ob does not say it: the table of a text without a node of a site is empty.
+	held bool
 	rEnd bool // an unlisted run was moved (siteHold)${REC_ROWS_GO ? `
 	// (a recovery build: a total document's recovering parse records and adopts too) rcv: its recovering parse
 	// runs; obRec: the table read is a recovered tree's; rb: the re-binds open (no recording form is called under one)
@@ -2598,9 +2601,9 @@ type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln, p,
 // Before a document's parse: it records a table, and adopts from the document's (old) for the edit
 // given by the tokens kept before it, the first new token after it and its deltas.
 func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta, newN, newLen int) {
-	t.rec, t.rEnd = true, false
+	t.rec, t.rEnd, t.held = true, false, old && st.ok
 	t.ob, t.oh = nil, nil
-	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '\n\tt.rSd, t.rSb = newN, newLen' : `
+	if t.held { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '\n\tt.rSd, t.rSb = newN, newLen' : `
 	if t.iv == nil { t.iv = t.ivBuf[:0] }
 	t.rSufTok, t.rSd, t.rSb, t.iv = 1<<30, newN, newLen, t.iv[:0]
 	if t.ob != nil {
@@ -2608,7 +2611,7 @@ func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, b
 		t.siteZone(rows, prefix, sufStart-tokDelta, oldN, newLen-byteDelta)
 		t.rGa, t.rSufTok = t.siteAt(rows, prefix, oldN), sufStart
 	}`}${REC_ROWS_GO ? `
-	t.rcv, t.obRec, t.rb = false, old && st.ok && st.rec, 0` : ''}
+	t.rcv, t.obRec, t.rb = false, t.held && st.rec, 0` : ''}
 	t.rPrefix, t.rSuf, t.rTd, t.rBd = prefix, sufStart, tokDelta, byteDelta
 	t.tb, t.th, t.tn = st.freeTb[:cap(st.freeTb)], st.freeTh[:cap(st.freeTh)], 0
 	t.ra = 0${FLAT_SITES ? '' : `; t.rHint = 0${ENTRY_SITES ? '; t.rMarked = 0' : ''}`}
@@ -2629,16 +2632,16 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		st.freeTb, st.freeTh = t.tb, t.th
 		st.tb, st.th, st.ok = nil, nil, false
 	}
-	t.rec = false${REC_ROWS_GO ? `
+	t.rec, t.held = false, false${REC_ROWS_GO ? `
 	st.rec = false // (the caller marks a recovered tree's table)` : ''}
 	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ir.slash ? '; t.dem = false' : ''}
 	return reused
 }
 // After a strict document's rejected parse: the document keeps its table (the nodes moved, iv, are moved back before); false: it cannot.
 func (t *siteTab) siteHold(st *siteDoc) bool {
-	if !st.ok || t.rEnd { t.siteEnd(st, false); return false }
+	if !t.held || t.rEnd { t.siteEnd(st, false); return false }
 	st.freeTb, st.freeTh = t.tb, t.th
-	t.rec = false
+	t.rec, t.held = false, false
 	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ir.slash ? '; t.dem = false' : ''}
 	return true
 }
@@ -2989,7 +2992,7 @@ ${ENTRY_SITES || !FLAT_SITES ? `	if p.vtk != nil && d.root >= 0 && d.st.ok { p.$
 ` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n	if !bad { p.gm, p.gl = d.toks, d.look }\n' : ''}	root := p.parse(d.text, toks)
 ${ir.slash ? '	p.gm, p.gl, p.mt, p.ml = nil, nil, nil, nil\n' : ''}${ir.slash ? '	d.lexErr = nil\n	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : ''}	d.live = root >= 0
 ${SITES ? `	if !d.live {
-${FLAT_SITES ? '' : `		if d.st.ok && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
+${FLAT_SITES ? '' : `		if p.held && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
 `}		if p.siteHold(&d.st) { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] } else { d.root = -1 }
 		return 0, true
 	}
@@ -4861,7 +4864,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 			if p.shouldReclaim(oldRoot) { oldRoot = int32(p.arCompact(int(oldRoot))) } else { p.editRoom(oldRoot) }
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(d.text)) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
-		kb, fresh := len(p.kids), p.ob == nil` : ''}
+		kb, fresh := len(p.kids), !p.held` : ''}
 		${hasSlashSkips(ir) ? 'p.slOk = !hasOld   // (the opening lex records its slash tokens; an edit keeps no list)\n\t\t' : ''}d.root = p.parse(d.text, toks)${REC_ROWS_GO ? `
 		if d.root < 0 {
 			// The recovering parse records and adopts too, in this engine (its arena holds the old tree an adopted
@@ -5475,13 +5478,13 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.pos = 0
 ${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}\n` : ''}\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasSlashSkips(ir) ? '; p.slLo, p.slHi = 0, 0' : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
 \tp.depReset()
-${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
+${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that may adopt (reuse sites: p.held) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
-\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0${VOIDS_GO ? '; p.voids = false' : ''} }; p.scratch = p.scratch[:0]; p.tn = 0
+\tif !p.held { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0${VOIDS_GO ? '; p.voids = false' : ''} }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
 \tvar root int32
 \tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }
-\tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
+\tif !p.held { p.arenaBaseline = len(p.nodes) }
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)

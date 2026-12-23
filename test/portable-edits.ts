@@ -89,7 +89,7 @@ type EditScenario = {
   reused?: number;
   /** Reused must be strictly less than this (lookahead / ext gate) — all targets. */
   maxReused?: number;
-  /** Long arena session: assert treeEq after every cumulative batch prefix. */
+  /** Assert treeEq, and the tree a caller reads (or none) ≡ a fresh parse's, after every cumulative batch prefix. */
   longSession?: boolean;
 };
 // Statements nested in one function: an edit in one of them re-parses that one (and the nodes around it).
@@ -683,6 +683,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '---\n  a: b\n  c: d\n---\n- e\n', batches: [[[4, 6, '']], [[11, 13, '']], [[4, 4, ' ']], [[12, 12, ' ']]] },
   ],
   calc: [
+    // A document opened on a text without a reused node, its first parse refused, then edited again (Go crashed: it kept the old
+    // tree's root over an arena the refused parse had begun again).
+    { init: '', batches: [[[0, 0, '1;=']], [[3, 3, ' ']], [[2, 3, '']]], longSession: true },
+    { init: ' ', batches: [[[0, 0, '=']], [[0, 0, ' ']], [[0, 1, '-(-a);\n']], [[7, 8, '']]], longSession: true },
     { init: '1+2*3', batches: [[[3, 3, '4']]] },
     { init: '1+2*3', batches: [[[1, 3, '']]] },
     { init: '1+2*3', batches: [[[2, 5, '(7-8)']]] },
@@ -876,6 +880,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   ],
   // Reuse sites (parser-ir.ts SitePlan; Node and Element): the nodes an edit reuses, and edits that must not reuse one.
   html: [
+    // (as calc's first)
+    { init: '', batches: [[[0, 0, '<br/></x>']], [[9, 9, ' ']], [[5, 9, '']]], longSession: true },
+    { init: '<!-- c -->', batches: [[[10, 10, '<br/></x>']], [[19, 19, ' ']], [[15, 20, '']]], longSession: true },
     // One call of two edits, the text between them does not lex (quotes put around an attribute's value); the elements before are reused.
     { init: '<i>0</i><b>1</b><p a=x>y</p>', batches: [[[21, 21, '"'], [23, 23, '"']]], minReused: 1 },
     // The same in two calls: the text between them is one of the document, which keeps the elements of the last text that lexed.
@@ -1215,6 +1222,11 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
               if (p.align?.treeEq !== true) {
                 gate.failures++;
                 console.log(`  ${c.grammar}/${r.label}: longSession batch ${bi} treeEq want=true got=${JSON.stringify(p.align?.treeEq)}`);
+              }
+              const q = r.run(applyEdits(sc.init, sc.batches.slice(0, bi)));
+              if (p.ok !== q.ok || (p.ok && p.cst !== q.cst)) {
+                gate.failures++;
+                console.log(`  ${c.grammar}/${r.label}: longSession batch ${bi}: ${p.ok ? 'a tree' : 'no tree'} where a fresh parse gives ${q.ok ? 'a tree' : 'none'}${p.ok && q.ok ? ', another one' : ''} (${JSON.stringify(sc.batches.slice(0, bi)).slice(0, 200)})`);
               }
             }
           }

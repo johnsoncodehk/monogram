@@ -252,8 +252,9 @@ corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar
 The edit gates replay fixed matrices (every one-character edit of a few documents, hand-written
 sessions); the fuzzer draws random edit sessions instead, and found a relex defect those matrices
 missed (a Vue text token directly before a `{{ }}`, fixed in d85403bc). A session is a small text
-of 2 to 11 of the grammar's accepted snippets (`test/portable-cases.ts`) and up to 40 edits; after
-EVERY edit it compares, in the TypeScript target:
+of 2 to 11 of the grammar's accepted snippets (`test/portable-cases.ts`) and up to 40 edits; one
+session in four opens on an empty, blank or comment-only text and gets those snippets with its first
+edit. After EVERY edit it compares, in the TypeScript target:
 
 - the total document (`createTotalDoc`, validating): its relexed tokens ≡ a fresh total lex's, and
   its tree, diagnostics and strict error ≡ a fresh `parseTotal`'s;

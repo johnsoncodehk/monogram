@@ -1,6 +1,7 @@
 // EDIT FUZZER (not a gate; the nightly workflow `fuzz-edits.yml` runs it, test/check.ts a smoke run).
 // Random edit sessions over the TypeScript target's incremental documents of a grammar: a small
-// text made of the grammar's accepted snippets (test/portable-cases.ts), then up to 40 edits, about
+// text made of the grammar's accepted snippets (test/portable-cases.ts; one session in four opens on an
+// empty, blank or comment-only text and gets it with its first edit), then up to 40 edits, about
 // one in six of them (the held mode: half) made in ONE call with the edit after it (an editor's "surround with quotes");
 // after EVERY call
 //   - the total document (createTotalDoc, validate): its relexed tokens ≡ a fresh total lex's
@@ -221,7 +222,9 @@ function show(lib: TsLib, S: Session): boolean {
 const pick = <T>(rnd: (n: number) => number, a: readonly T[]): T => a[rnd(a.length)]!;
 // an offset not inside a surrogate pair (the documents reject an edit that splits one)
 const whole = (text: string, o: number) => (o > 0 && o < text.length && /[\uDC00-\uDFFF]/.test(text[o]!) && /[\uD800-\uDBFF]/.test(text[o - 1]!) ? o - 1 : o);
-type Pools = { units: string[]; ins: string[]; byKind: Map<string, string[]> };
+type Pools = { opens: string[]; units: string[]; ins: string[]; byKind: Map<string, string[]> };
+// The texts a new document may hold: nothing, blanks, a comment (those the grammar accepts).
+const OPENINGS = ['', ' ', '\n', '// c\n', '# c\n', '/* c */', '<!-- c -->'];
 function pools(lib: TsLib, accept: string[]): Pools {
   const units = accept.filter((s) => s.length < 200).map((s) => (s.endsWith('\n') ? s : `${s}\n`));
   const byKind = new Map<string, Set<string>>(), texts = new Set<string>([' ', '\n']);
@@ -234,7 +237,8 @@ function pools(lib: TsLib, accept: string[]): Pools {
       if (t.kind !== '') { let s = byKind.get(t.kind); if (!s) byKind.set(t.kind, (s = new Set())); s.add(t.text); }
     }
   }
-  return { units, ins: [...texts], byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
+  const opens = OPENINGS.filter((s) => freshOf(lib, s) !== null);
+  return { opens, units, ins: [...texts], byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
 }
 function rawEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[]): Edit {
   const kind = rnd(10);
@@ -364,9 +368,19 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
     // (held: half of the texts are one block or element, so that what lies behind a break is rows of a list inside a list)
     if (mode === 'held' && rnd(2) === 0) for (const [a, b] of WRAPS) if (freshOf(lib, a + t0 + b) !== null) { t0 = a + t0 + b; break; }
     const log: Edit[] = [], undo: Edit[] = [];
+    // One session in four opens a new document (OPENINGS) and puts the text in by the call that makes its first edit: the
+    // first parse that is refused then follows a tree nothing can be reused of.
+    let pasted = '';
+    if (S.sessions % 4 === 1 && P.opens.length) { pasted = t0; t0 = P.opens[(S.sessions >> 2) % P.opens.length]!; }
     let docs: Docs;
     try { docs = new Docs(lib, t0); } catch (e) { S.bad++; if (S.repros.length < 2) S.repros.push({ grammar: g, mode, seed, t0, log }); console.log(`create THROW ${String(e).slice(0, 300)}`); continue; }
-    let ok = freshOf(lib, t0) !== null, H: Hold = null;
+    if (pasted !== '') {
+      const e = edit(t0.length, t0.length, pasted, 1);
+      docs.apply(e, true);
+      log.push(e);
+      undo.push([t0.length, docs.text.length, '']);
+    }
+    let ok = freshOf(lib, docs.text) !== null, H: Hold = null;
     for (let k = 0; k < perSession && S.edits < edits; k++) {
       let e: Edit, fresh: unknown;
       if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
