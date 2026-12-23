@@ -1728,7 +1728,7 @@ const lvBinDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTy
 // text totally again); lgi, the id of each entry of the log (gid, the last given: recovery-family.ts enGen). A Doc of a text whose lex fails parses the tokens before the
 // error, as Parse does; its error is the lex's in the forms the parse demanded, its lists stay empty.
 const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int // the trail's log (trail.algo.ts)
-\tlgAny bool
+\tlgAny bool${REC_ROWS_GO ? '\n\tsoftIn bool // parse reads the total lex\'s tokens of a text it found an error in' : ''}
 \ttx string
 \tlxBad bool
 \tlxE *lexErr
@@ -2507,7 +2507,12 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 	st.rec = false // (the caller marks a recovered tree's table)` : ''}
 	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ir.slash ? '; t.dem = false' : ''}
 	return reused
-}
+}${REC_ROWS_GO && ir.slash ? `
+// After a run whose rows nobody keeps (a total document's strict run): the document's table stays.
+func (t *siteTab) siteDrop(st *siteDoc) {
+	st.freeTb, st.freeTh = t.tb, t.th
+	t.rec, t.ob, t.oh, t.tb, t.th, t.tn, t.dem = false, nil, nil, nil, nil, 0, false
+}` : ''}
 ${FLAT_SITES ? `// One iteration of the entry repetition (F) from the position, in a document's parse: the old row
 // that starts here adopted with the run of rows after it, or the iteration parsed and its row made
 // (an iteration that consumed nothing has none); the look extent folded back.
@@ -4605,7 +4610,31 @@ func (d *TotalDoc) Edit(edits []Edit) {
 	}
 	d.align = a
 }
-// reparse parses the document's tokens after the text oldText (oldN tokens, of which prefix at the start
+${REC_ROWS_GO && ir.slash ? `// strictOfDoc is parse()'s error of the document's text, of which its total lex found an error; nil: ask over the whole text (the parse
+// demanded a slash form). Before the first token with an error (k) the total lex's tokens are the strict one's: the strict lexer goes on
+// from there only as far as the parse examines (relexStrict), and the parse adopts the document's rows before k (adopt), none after the edit.
+func (d *TotalDoc) strictOfDoc(adopt bool, prefix, sufStart, tokDelta, byteDelta int) *Diagnostic {
+	p, k := &d.e, len(d.tk)
+	if len(d.flags) > 0 { k = int(d.flags[0]) }
+	for n := 64; ; n *= 4 {
+		w, at, all, se := relexStrict(d.text, d.toks, k, n)
+		toks := append(append(make([]Tok, 0, int(at)+len(w)), d.tk[:at]...), w...)
+		p.siteBegin(&d.st, adopt, prefix, sufStart, tokDelta, byteDelta, len(d.tk), len(d.text))
+		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k), 1<<30 }
+		nb, kb := len(p.nodes), len(p.kids)
+		p.lxBad = false
+		root, far := p.parse(d.text, toks), p.lookEnd()
+		var s *Diagnostic
+		if se != nil { s = lexDiag(d.text, se) } else { s = rejected(d.text, &p.cursor, p.eok) }
+		if adopt { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] }
+		p.siteDrop(&d.st)
+		if p.lgAny { return nil }
+		if !all && far >= len(toks) { continue }
+		if root >= 0 && se == nil { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
+		return s
+	}
+}
+` : ''}// reparse parses the document's tokens after the text oldText (oldN tokens, of which prefix at the start
 // and suffix at the end are kept) changed into its text (hasOld: an edit): the top-level entries it reused.
 func (d *TotalDoc) reparse(oldText string, oldN, prefix, suffix int, hasOld bool) int {
 ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
@@ -4624,9 +4653,17 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 	toks := d.tk
 	lexd := lexDiagnostics(d.text, toks, d.flags)
 	d.soft = len(d.flags) > 0 || len(lexd) > 0${REC_ROWS_GO ? `
-	// (a soft text's tree keeps no table)
-	if d.soft { d.st.ok, d.st.rec = false, false }` : ''}
-	if !d.soft {
+${ir.slash ? `
+	if d.soft {
+		// parse()'s verdict first, as ParseTotal's: with slash forms it may accept; the text then keeps parse()'s tree, no strict error
+		if d.softStrict = d.strictOfDoc(oldRoot >= 0 && hasOld, prefix, len(toks)-suffix, len(toks)-oldN, len(d.text)-len(oldText)); d.softStrict == nil {
+			b := &d.rb
+			b.Restore(0, 0)
+			b.Toks = make([]Tok, 0, len(toks))
+			if h, ok := strictAcceptW(d.text, b${G(', d.e.goal')}); ok { d.st.ok, d.st.rec, d.rroot, d.rtree = false, false, h, true; return 0 }
+		}
+	}` : ''}` : ''}
+	${REC_ROWS_GO ? '{' : 'if !d.soft {'}
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
 		p := &d.e
 ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
@@ -4637,12 +4674,12 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(d.text)) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
 		kb, fresh := len(p.kids), p.ob == nil` : ''}
-		${hasSlashSkips(ir) ? 'p.slOk = !hasOld   // (the opening lex records its slash tokens; an edit keeps no list)\n\t\t' : ''}d.root = p.parse(d.text, toks)${REC_ROWS_GO ? `
-		if d.root < 0 {
+		${hasSlashSkips(ir) ? 'p.slOk = !hasOld   // (the opening lex records its slash tokens; an edit keeps no list)\n\t\t' : ''}${REC_ROWS_GO && ir.slash ? 'p.softIn = d.soft\n\t\t' : ''}d.root = p.parse(d.text, toks)${REC_ROWS_GO ? `
+		${ir.slash ? 'p.softIn = false\n\t\t' : ''}if d.root < 0 {
 			// The recovering parse records and adopts too, in this engine (its arena holds the old tree an adopted
 			// row's node is in): the strict run's nodes are cut back (a parse afresh began at an empty arena) and
 			// its table starts again (the strict run's rows are not the tree's).
-			${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
+			${ir.slash ? 'if !p.lgAny && !d.soft { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'if !d.soft { d.strict = rejected(d.text, &p.cursor, p.eok) }'}
 			if fresh { p.nodes, p.kids = p.nodes[:0], p.kids[:0] } else { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] }
 			p.tn, p.rHint, p.rb, p.rcv = 0, 0, 0, true
 			d.rroot, d.errs = p.recoverE(d.text, lexd)
@@ -4655,9 +4692,16 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 			return n
 		}` : ''}
 		d.liveOk = p.liveAfter(oldRoot, d.root, nb, d.validate)
-		if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 {${REC_ROWS_GO ? ' if d.validate { p.assertRows(&d.st, d.root) };' : ''} return n }` : `		d.root = p.parse(d.text, toks)
+		${REC_ROWS_GO ? `${ir.slash ? `if d.soft && p.lgAny { lexd = lexDiagnostics(d.text, p.toks, lexFlags(d.text, p.toks)) }
+		` : ''}n := p.siteEnd(&d.st, true)
+		// (a text with lexer diagnostics only: the tree is held as a recovered one)
+		if len(lexd) > 0 { d.rroot, d.root, d.errs, d.st.rec = d.root, -1, lexd, true }
+		if d.validate { p.assertRows(&d.st, max(d.root, d.rroot)) }
+		return n` : 'if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 { return n }'}` : `		d.root = p.parse(d.text, toks)
 		if d.root >= 0 { return 0 }`}
-		${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
+${REC_ROWS_GO ? `	}
+}
+` : `		${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
 	}
 	// the recovery, in rb (a soft text's strict run is here: it may accept)
 	b := &d.rb
@@ -4677,7 +4721,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 	d.rtree = true
 	return 0
 }
-
+`}
 // TotalWork is the work of a parse ParseTotalWork recovered: the steps it interpreted, the attempts
 // it made, the most attempts one scope took, the repair-memory records its window scans walked.
 type TotalWork struct{ Steps, Attempts, MaxAttempts, Scanned int }
@@ -5094,7 +5138,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.src = src
 \tp.toks = t
 \tp.pos = 0
-${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}\n` : ''}\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasSlashSkips(ir) ? '; p.slLo, p.slHi = 0, 0' : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
+${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}${REC_ROWS_GO ? '; p.tot = p.softIn' : ''}\n` : ''}\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasSlashSkips(ir) ? '; p.slLo, p.slHi = 0, 0' : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
 \tp.depReset()
 ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
