@@ -4497,12 +4497,6 @@ func (p *parserW) runToks(src string, toks []Tok, b Builder${G(', g Goal')}) (sp
 	fr, ok := p.parse${ir.entry}W()
 	return fr, ok && p.deepAt < 0
 }
-// hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
-// (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
-func hasUnknownTok(toks []Tok) bool {
-	for i := range toks { if toks[i].Kid == 0 && toks[i].Lid == 0 { return true } }
-	return false
-}
 // TotalDoc is an incremental document of any text, lexed totally (total parsing's lex) and parsed
 // totally (ParseTotal). Created from or edited into any text, its tokens and lexer diagnostics are
 // a fresh total lex's${ir.slash ? ' (with each slash in the form its tree reads it in)' : ''}, and its tree (Tree, CstJSON), diagnostics (Errors) and strict error (Strict)
@@ -4597,7 +4591,7 @@ func (d *TotalDoc) Edit(edits []Edit) {
 	if d.validate {
 		var v bool
 		// (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-		if err != nil { _, _, e${slResGo(ir)} := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) && d.soft == (hasUnknownTok(d.tk) || len(lexDiagnostics(d.text, d.tk, lexFlags(d.text, d.tk))) > 0) }
+		if err != nil { _, _, e${slResGo(ir)} := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) && d.soft == (len(lexFlags(d.text, d.tk)) > 0 || len(lexDiagnostics(d.text, d.tk, lexFlags(d.text, d.tk))) > 0) }
 		// (StreamEq also holds the alignment's check${SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
 		${SITES ? 'v = v && d.liveOk\n\t\t' : ''}a.StreamEq = &v${REC_ROWS_GO ? `
 		// (the tree an edit reused rows for against a fresh ParseTotal's: tree, diagnostics, and the strict error of a

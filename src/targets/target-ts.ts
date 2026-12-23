@@ -3172,9 +3172,6 @@ function lexDiagnostics(src: string, toks: Tok[], flags: number[]): Diagnostic[]
 }
 /** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's${REC_ROWS ? ' (streamEq) and the tree, diagnostics and strict error a fresh parseTotal\'s (treeEq)' : ''}. */
 export type TotalAlign = { oldN: number; newN: number; relexed: number; reused: number; streamEq?: boolean${REC_ROWS ? '; treeEq?: boolean' : ''} };
-// A token of no kind and no literal: a character no token begins with (a total lex's own token).
-// (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
-function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0 && t.lid === 0) return true; return false; }
 /**
  * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal) and parsed
  * totally (parseTotal, with cstBuilder). Created from or edited into any text, its tokens and
@@ -3271,7 +3268,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
       align = { oldN, newN: meta.length, relexed, reused };
       // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (lexFlags(text, ts).length > 0 || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
         const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});

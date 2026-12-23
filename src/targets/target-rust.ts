@@ -5457,7 +5457,7 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         let reused = self.reparse(Some((&old_text, ${rowToksRs() ? '&old_tk, ' : ''}old_n, prefix, suffix)));
         let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, ${ir.slash ? totTkRs : `&${totTkRs}`})
             // (align_ok also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-            && self.soft == (${totTkRs}.iter().any(|t| t.kid == 0 && t.lid == 0) || !lex_diagnostics(&self.text, ${ir.slash ? totTkRs : `&${totTkRs}`}, &lex_flags(&self.text, ${ir.slash ? totTkRs : `&${totTkRs}`})).is_empty())) };
+            && self.soft == (!lex_flags(&self.text, ${ir.slash ? totTkRs : `&${totTkRs}`}).is_empty() || !lex_diagnostics(&self.text, ${ir.slash ? totTkRs : `&${totTkRs}`}, &lex_flags(&self.text, ${ir.slash ? totTkRs : `&${totTkRs}`})).is_empty())) };
 ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh parse_total's: tree, diagnostics, and the strict error
         // of a text that is not soft: a soft text's is computed when asked, from the text alone)
         let tree_eq = if !self.validate || self.lex_err.is_some() { None } else {
