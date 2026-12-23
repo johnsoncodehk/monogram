@@ -44,7 +44,7 @@ const J = JSON.stringify;
 /** A Rust string literal. */
 const rsStr = (s: string): string => J(s).replace(/\\u([0-9a-fA-F]{4})/g, '\\u{$1}');
 
-const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'SyntaxError', 'ShapeError', 'Kind', 'Nodes', 'OfTag', 'Span', 'Doc', 'CstBuilder', 'SlimBuilder']);
+const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'SyntaxError', 'ShapeError', 'Todo', 'JsonOut', 'JsonFn', 'Kind', 'Nodes', 'OfTag', 'Span', 'Doc', 'CstBuilder', 'SlimBuilder']);
 /** The bytes of a string as a Rust byte string literal (UTF-8). */
 const rsBytes = (s: string): string => `b"${[...new TextEncoder().encode(s)].map((c) => (c === 0x22 || c === 0x5c ? `\\${String.fromCharCode(c)}` : c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`)).join('')}"`;
 /** A type name in Rust (a kind, union, enum or record). */
@@ -416,7 +416,8 @@ function nodeLayout(st: RsShape, k: KindDecl): { words: string[]; reads: string[
   return { words, reads };
 }
 /** A kind none of whose fields refers to a node. */
-const leaf = (k: KindDecl): boolean => k.fields.every((f) => !['union', 'record', 'list'].includes(f.type.ty.k));
+const refers = (f: KindDecl['fields'][number]): boolean => ['union', 'record', 'list'].includes(f.type.ty.k);
+const leaf = (k: KindDecl): boolean => !k.fields.some(refers);
 function typedDecls(st: RsShape): string {
   const T = st.types;
   const K = st.plan.nodeKeys;
@@ -424,7 +425,7 @@ function typedDecls(st: RsShape): string {
   T.kinds.forEach((k, i) => {
     const name = rsTy(k.name);
     out.push(`/// ${k.record ? 'Record' : 'Node kind'} ${J(k.record ? k.key : k.name)}.\n#[derive(Clone, Copy)]\npub struct ${name} {${k.record ? '' : ' pub start: u32, pub end: u32,'}${k.fields.map((f) => ` pub ${rsField(f.name)}: ${rsField_(f.type)},`).join('')} }`);
-    out.push(`impl Json for Id<${name}> { fn json(&self, a: &Ast, out: &mut String) { a.json${i}(self.0, out) } }`);
+    out.push(`impl Json for Id<${name}> { fn json(&self, a: &Ast, o: &mut JsonOut) -> bool { ${leaf(k) ? `json${i}(a, self.0, 0, 0, o)` : `o.node(a, json${i}, self.0)`} } }`);
     out.push(`impl FromW for Id<${name}> { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { Id(w as u32, PhantomData) } }`);
     const at = nodeLayout(st, k);
     out.push(`impl Kind for ${name} { const KIND: u32 = ${i}; const ROW: Option<u32> = Some(${leaf(k) ? 1 : 0}); const NAME: &'static str = ${J(name)}; const WORDS: usize = ${at.words.length}; ${RS_INLINE} fn read(${/\ba,/.test(at.reads.join()) ? 'a' : '_a'}: &Ast, ${at.words.length ? 'w' : '_w'}: &[u32]) -> Self { ${name} {${[...(k.record ? [] : ['start: w[0]', 'end: w[1]']), ...k.fields.map((f, j) => `${rsField(f.name)}: ${at.reads[j]}`)].map((x) => ` ${x}`).join(',')} } } }`);
@@ -444,7 +445,7 @@ function typedDecls(st: RsShape): string {
     out.push(`impl OfTag for ${name} { ${RS_INLINE} fn of_tag(t: u32, id: u32) -> Self { ${u.missing ? `if t == MISS_TAG { return ${name}::Missing; } ` : ''}${runs.map((r, j) => (j === runs.length - 1 ? run(r) : r.length === 1 ? `if t == ${r[0]!.i} { return ${of(r[0]!)}; } ` : `if t.wrapping_sub(${r[0]!.i}) < ${r.length} { return ${run(r)}; } `)).join('')} } }`);
     out.push(`impl FromW for ${name} { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { Self::of_tag(tag(w), w as u32) } }`);
     out.push(`impl ToW for ${name} { fn to_w(&self) -> W { match self { ${vs.map((x) => `${name}::${x.v}(id) => w_node(${x.i}, id.0)`).join(', ')}${u.missing ? `, ${name}::Missing => W_MISS` : ''} } } }`);
-    out.push(`impl Json for ${name} { fn json(&self, a: &Ast, out: &mut String) { match self { ${vs.map((x) => `${name}::${x.v}(id) => id.json(a, out)`).join(', ')}${u.missing ? `, ${name}::Missing => out.push_str("null")` : ''} } } }`);
+    out.push(`impl Json for ${name} { fn json(&self, a: &Ast, o: &mut JsonOut) -> bool { match self { ${vs.map((x) => `${name}::${x.v}(id) => id.json(a, o)`).join(', ')}${u.missing ? `, ${name}::Missing => ().json(a, o)` : ''} } } }`);
   }
   for (const e of T.enums) {
     const name = rsTy(e.name);
@@ -455,7 +456,7 @@ function typedDecls(st: RsShape): string {
     out.push(`impl ${name} { #[inline(never)] fn of_text(s: &str) -> Self { match s { ${e.values.map((v, i) => `${J(v)} => ${name}::V${i}`).join(', ')}, s => panic!("shape: not a ${name}: {:?}", s) } } }`);
     out.push(`impl ${name} { ${RS_INLINE} fn of_index(i: u32) -> Self { match i { ${e.values.map((_, i) => `${i} => ${name}::V${i}`).join(', ')}, _ => not_a(${J(name)}, NO_TAG) } } }`);
     out.push(`impl ToW for ${name} { fn to_w(&self) -> W { match self { ${e.values.map((v, i) => `${name}::V${i} => T_STRI | ${intern(st, v)}`).join(', ')} } } }`);
-    out.push(`impl Json for ${name} { fn json(&self, _a: &Ast, out: &mut String) { json_str(self.as_str(), out) } }`);
+    out.push(`impl Json for ${name} { fn json(&self, _a: &Ast, o: &mut JsonOut) -> bool { json_str(self.as_str(), &mut o.out); false } }`);
   }
   // Constructors and JSON writers, per kind.
   const impls: string[] = [];
@@ -466,16 +467,20 @@ function typedDecls(st: RsShape): string {
     const miss = st.plan.mayMiss.get(k.record ? k.key : k.name);
     const own = k.record ? [] : ['start', 'end'];
     impls.push(`    mk!(self mk${i} mk${i}_grow ${i} ${leaf(k) ? 1 : 0} (${[...own.map((p) => `${p}: u32`), ...ps].join(', ')}) [${k.fields.flatMap((f, j) => (miss?.has(f.name) ? [`f${j}`] : [])).join(' ')}] [${nodeLayout(st, k).words.join(', ')}]);`);
+    // json<i>: the node's fields from field at on (0: all, after its head), as far as the first one of which a part was handed over.
     const body: string[] = [];
-    if (k.record) body.push(`out.push_str(${rsStr('{"record":{')}); let mut first = true;`);
-    else body.push(`out.push_str(${rsStr(`{${J(K.kind)}:${J(k.name)},${J(K.start)}:`)}); json_u32(n.start, out); out.push_str(${rsStr(`,${J(K.end)}:`)}); json_u32(n.end, out); let first = false;`);
-    k.fields.forEach((f) => {
-      const sep = `if !first { out.push(','); } out.push_str(${rsStr(`${J(f.name)}:`)});`;
-      if (f.type.opt === 'absent') body.push(`if let Some(v) = &n.${rsField(f.name)} { ${sep} v.json(self, out); ${k.record ? 'first = false; ' : ''}}`);
-      else body.push(`{ ${sep} n.${rsField(f.name)}.json(self, out); ${k.record ? 'first = false; ' : ''}}`);
+    if (k.record) body.push(`if at == 0 { o.out.push_str(${rsStr('{"record":{')}); } let mut first = at == 0;`);
+    else body.push(`if at == 0 { o.out.push_str(${rsStr(`{${J(K.kind)}:${J(k.name)},${J(K.start)}:`)}); json_u32(n.start, &mut o.out); o.out.push_str(${rsStr(`,${J(K.end)}:`)}); json_u32(n.end, &mut o.out); }`);
+    k.fields.forEach((f, j) => {
+      const sep = `${k.record ? "if !first { o.out.push(','); } first = false; " : ''}o.out.push_str(${rsStr(`${k.record ? '' : ','}${J(f.name)}:`)});`;
+      const holds = refers(f);
+      const value = (v: string): string => (holds ? `${sep} if ${v}.json(a, o) { return o.later(json${i}, id, 0, ${j + 1}); }` : `${sep} ${v}.json(a, o);`);
+      const at = leaf(k) ? '' : `if at <= ${j} `;
+      if (f.type.opt === 'absent') body.push(`${at}{ if let Some(v) = &n.${rsField(f.name)} { ${value('v')} } }`);
+      else body.push(`${at}{ ${value(`n.${rsField(f.name)}`)} }`);
     });
-    body.push(k.record ? `let _ = first; out.push_str("}}");` : `let _ = first; out.push('}');`);
-    impls.push(`    fn json${i}(&self, id: u32, out: &mut String) { let n = self.get::<${name}>(Id(id, PhantomData)); ${body.join(' ')} }`);
+    body.push(k.record ? `let _ = first; o.out.push_str("}}"); false` : `o.out.push('}'); false`);
+    out.push(`fn json${i}(a: &Ast, id: u32, _: u32, at: u32, o: &mut JsonOut) -> bool { let n = a.get::<${name}>(Id(id, PhantomData)); ${body.join(' ')} }`);
   });
   return `${out.join('\n')}\nimpl<'s> Ast<'s> {\n${impls.join('\n')}\n}`;
 }
@@ -607,7 +612,28 @@ impl<'s> SrcStr<'s> { ${RS_INLINE} fn as_str(&self) -> &'s str { self.0 } }
 impl<'s> AsRef<str> for SrcStr<'s> { fn as_ref(&self) -> &str { self.0 } }
 pub trait FromW { fn from_w(a: &Ast, w: W) -> Self; }
 pub trait ToW { fn to_w(&self) -> W; }
-pub trait Json { fn json(&self, a: &Ast, out: &mut String); }
+/// \`Ast::to_json\`'s text, how many nodes the one being written is below the first one, and what is still to be written, the last
+/// one next: the writers call each other down to JSON_DEPTH, so a chain of any length takes a bounded call stack.
+struct JsonOut { out: String, depth: u32, todo: Vec<Todo> }
+const JSON_DEPTH: u32 = 64;
+/// Writes a node (its id) from a field on, or a list (its start and length) from an item on. True: a part of it was handed over
+/// (\`todo\`), and so is the rest.
+type JsonFn = fn(&Ast, u32, u32, u32, &mut JsonOut) -> bool;
+struct Todo { write: JsonFn, a: u32, b: u32, at: u32 }
+impl JsonOut {
+    #[inline]
+    fn node(&mut self, a: &Ast, write: JsonFn, id: u32) -> bool {
+        if self.depth == JSON_DEPTH { return self.later(write, id, 0, 0); }
+        self.depth += 1;
+        let over = write(a, id, 0, 0, self);
+        self.depth -= 1;
+        over
+    }
+    #[cold]
+    fn later(&mut self, write: JsonFn, a: u32, b: u32, at: u32) -> bool { self.todo.push(Todo { write, a, b, at }); true }
+}
+/// Writes a value's JSON (true: see JsonFn).
+trait Json { fn json(&self, a: &Ast, o: &mut JsonOut) -> bool; }
 impl FromW for f64 { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { f64::from_bits(w) } }
 impl FromW for bool { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { w == W_TRUE } }
 impl FromW for Str { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { Str(w) } }
@@ -620,17 +646,22 @@ impl ToW for Str { fn to_w(&self) -> W { self.0 } }
 impl ToW for () { fn to_w(&self) -> W { W_ABSENT } }
 impl<T: ToW> ToW for Option<T> { fn to_w(&self) -> W { match self { Some(x) => x.to_w(), None => W_ABSENT } } }
 impl<T> ToW for List<T> { fn to_w(&self) -> W { T_LIST | (self.start as u64) << 24 | self.len as u64 } }
-impl Json for f64 { fn json(&self, _a: &Ast, out: &mut String) { if self.is_finite() { use std::fmt::Write; let _ = write!(out, "{}", self); } else { out.push_str("null"); } } }
-impl Json for bool { fn json(&self, _a: &Ast, out: &mut String) { out.push_str(if *self { "true" } else { "false" }); } }
-impl Json for Str { fn json(&self, a: &Ast, out: &mut String) { json_str(a.text(*self), out) } }
-impl Json for () { fn json(&self, _a: &Ast, out: &mut String) { out.push_str("null") } }
-impl<T: Json> Json for Option<T> { fn json(&self, a: &Ast, out: &mut String) { match self { Some(x) => x.json(a, out), None => out.push_str("null") } } }
+impl Json for f64 { fn json(&self, _a: &Ast, o: &mut JsonOut) -> bool { if self.is_finite() { use std::fmt::Write; let _ = write!(o.out, "{}", self); } else { o.out.push_str("null"); } false } }
+impl Json for bool { fn json(&self, _a: &Ast, o: &mut JsonOut) -> bool { o.out.push_str(if *self { "true" } else { "false" }); false } }
+impl Json for Str { fn json(&self, a: &Ast, o: &mut JsonOut) -> bool { json_str(a.text(*self), &mut o.out); false } }
+impl Json for () { fn json(&self, _a: &Ast, o: &mut JsonOut) -> bool { o.out.push_str("null"); false } }
+impl<T: Json> Json for Option<T> { fn json(&self, a: &Ast, o: &mut JsonOut) -> bool { match self { Some(x) => x.json(a, o), None => ().json(a, o) } } }
 impl<T: FromW + Json> Json for List<T> {
-    fn json(&self, a: &Ast, out: &mut String) {
-        out.push('[');
-        for (i, x) in a.items(*self).enumerate() { if i > 0 { out.push(','); } x.json(a, out); }
-        out.push(']');
+    fn json(&self, a: &Ast, o: &mut JsonOut) -> bool { o.out.push('['); json_items::<T>(a, self.start, self.len, 0, o) }
+}
+fn json_items<T: FromW + Json>(a: &Ast, start: u32, len: u32, mut at: u32, o: &mut JsonOut) -> bool {
+    for x in a.items(List::<T> { start: start + at, len: len - at, _p: PhantomData }) {
+        if at > 0 { o.out.push(','); }
+        at += 1;
+        if x.json(a, o) { return o.later(json_items::<T>, start, len, at); }
     }
+    o.out.push(']');
+    false
 }
 ${RS_UNITS}
 fn json_u32(x: u32, out: &mut String) { use std::fmt::Write; let _ = write!(out, "{}", x); }
@@ -710,7 +741,17 @@ impl<'s> Ast<'s> {
     /// The entry rule's value.
     pub fn root(&self) -> ${rootTy} { <${rootTy}>::from_w(self, self.root) }
     /// The AST as JSON, as the evaluator's value (src/shape/shape2-eval.ts) serializes.
-    pub fn to_json(&self) -> String { let mut out = String::new(); self.root().json(self, &mut out); out }
+    pub fn to_json(&self) -> String {
+        let mut o = JsonOut { out: String::new(), depth: 0, todo: Vec::new() };
+        self.root().json(self, &mut o);
+        o.todo.reverse();
+        while let Some(t) = o.todo.pop() {
+            let n = o.todo.len();
+            (t.write)(self, t.a, t.b, t.at, &mut o);
+            o.todo[n..].reverse(); // handed over from the lowest node up: the lowest is next
+        }
+        o.out
+    }
     /// The node an id names. An id of another tree, or one kept over a parse into this \`Ast\`, panics or reads a node with
     /// meaningless fields; a build with debug assertions finds nearly all of them and says so.
     ${RS_INLINE} pub fn get<T: Kind>(&self, id: Id<T>) -> T { #[cfg(debug_assertions)] self.nd.check::<T>(id.0); self.nd.at(self, id.0) }

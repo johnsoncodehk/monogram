@@ -757,12 +757,7 @@ fn slim_line(src: &str) -> String {
     match std::panic::catch_unwind(|| {
         let mut s = SlimBuilder::new();
         match parse_with(src, &mut s) {
-            Ok(h) if h < 0 => {
-                let toks = lex_all(src).0;
-                let (ti, tt) = decode_leaf(h);
-                format!("LEAF {{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], toks[ti as usize].off, leaf_end(&toks, ti, tt))
-            }
-            Ok(h) => format!("NODE {}", slim_json_with(&s, h)),
+            Ok(h) => format!("{} {}", if h < 0 { "LEAF" } else { "NODE" }, slim_json_with(&s, h)),
             Err(_) => "REJECT".to_string(),
         }
     }) {
@@ -1103,10 +1098,7 @@ func slimLine(src string) (s string) {
 	b := &SlimBuilder{}
 	h, err := ParseWith(src, b)
 	if err != nil { return "REJECT" }
-	if h < 0 {
-		ti, tt := decodeLeaf(h)
-		return fmt.Sprintf("LEAF {\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], b.Toks[ti].Off, leafEnd(b.Toks, ti, tt))
-	}
+	if h < 0 { return "LEAF " + SlimJSONWith(b, h) }
 	return "NODE " + SlimJSONWith(b, h)
 }
 

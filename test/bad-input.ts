@@ -120,6 +120,8 @@ func main() {
 		srcs = append(srcs, string(b))
 	}
 	fns := []struct { name string; f func(string) string }{
+		{"SlimJSONWith", func(s string) string { b := &parser.SlimBuilder{}; h, err := parser.ParseWith(s, b); if err == nil && !strings.HasSuffix(parser.SlimJSONWith(b, h), "}") { return "no JSON" }; return returned(err) }},
+		{"CstJSONWith", func(s string) string { b := &parser.CstBuilder{}; h, err := parser.ParseWith(s, b); if err == nil && !strings.HasSuffix(parser.CstJSONWith(b, h), "}") { return "no JSON" }; return returned(err) }},
 		{"ParseWith", func(s string) string { _, err := parser.ParseWith(s, &parser.CstBuilder{}); return returned(err) }},
 		{"ParseWith slim", func(s string) string { _, err := parser.ParseWith(s, &parser.SlimBuilder{}); return returned(err) }},
 		{"lex Tokenize", func(s string) string { _, err := parser.Tokenize(s); return returned(err) }},
@@ -180,6 +182,8 @@ function rust(name: string, source: string, fns: string, table: [string, Said][]
 const STRICT = '|e| if e.message.contains(" at offset ") { format!("{} {}", e.offset, e.message) } else { format!("{} Parse error at offset {}: {}", e.offset, e.offset, e.message) }';
 rust('rust', emitParser(templatejs, rustTarget, { recovery: true }), `
         ("parse_with", |s| said(parse_with(s, &mut CstBuilder::default()).err().as_ref())),
+        ("slim_json_with", |s| { let mut b = SlimBuilder::default(); match parse_with(s, &mut b) { Ok(h) => { assert!(slim_json_with(&b, h).ends_with('}')); "ok".to_string() } Err(e) => said(Some(&e)) } }),
+        ("cst_json_with", |s| { let mut b = CstBuilder::default(); match parse_with(s, &mut b) { Ok(h) => { assert!(cst_json_with(&b, h).ends_with('}')); "ok".to_string() } Err(e) => said(Some(&e)) } }),
         ("parse_with slim", |s| said(parse_with(s, &mut SlimBuilder::default()).err().as_ref())),
         ("lex tokenize", |s| said(tokenize(s).err().as_ref())),
         ("lex Doc::new", |s| { let d: Doc = Doc::new(s.to_string()); said(d.lex_error()) }),
@@ -189,6 +193,7 @@ rust('rust', emitParser(templatejs, rustTarget, { recovery: true }), `
 `, TABLE);
 rust('typed rust', emitParser(namedcalc.source, rustTarget, { shape: namedcalc }), `
         ("parse_shape", |s| match parse_shape(s) { Ok(_) => "ok".to_string(), Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
+        ("to_json", |s| match parse_shape(s) { Ok(a) => { let j = a.to_json(); if j.starts_with('{') && j.ends_with('}') { "ok".to_string() } else { j } } Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
 `, expected(namedcalc.source, COMMON));
 
 for (const b of bad.slice(0, 40)) console.log(`  ✗ ${b}`);

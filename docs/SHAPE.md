@@ -135,6 +135,9 @@ Before 2026-12-22 every kind had its own list with a number for a name, and the 
 
 - The structs, enums, lists and ids are small `Copy` values: pass them by value. `get` reads the node out of one buffer that holds
   all nodes; there is nothing to borrow but the `Ast`.
+- An operator, member or call chain is a tree as deep as it has links, and a source may have 100,000. A function that calls itself
+  on it, as `eval` above, overflows the stack there, which ends a Rust process: keep a list of nodes still to visit where the text
+  is not yours. `to_json` takes any depth.
 - An id belongs to the tree it was read from. Two mistakes the compiler cannot see: an id given to the `Ast` of another text, and an
   id kept over a `parse_shape_into` that filled its `Ast` again. In a build with debug assertions (`cargo build`, `cargo test`) `get`
   finds nearly all of them and panics with a message that says so. A release build does not check: `get` panics, or gives a node whose

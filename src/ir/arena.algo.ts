@@ -282,9 +282,13 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
   }
 }
 
-// The tree under root as JSON, in pre-order.
+// The tree under root as JSON, in pre-order. A builder that drops tokens may keep one leaf of a whole text: root is it.
 // @method @cold
 export function arJson(root: int): void {
+  if (root < 0) {
+    jsLeaf(root);
+    return;
+  }
   jsOpen(root);
   let base: int = wkLen();
   let t: int = base;
