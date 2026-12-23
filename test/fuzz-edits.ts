@@ -30,7 +30,9 @@
 // grammar's generator; the run goes on with the next session and counts them all); the run then exits 1.
 //
 //   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|held|both] [--seed=N] [--edits=N]
-//                           [--seconds=S] [--session=N] [--targets=go,rust]
+//                           [--seconds=S] [--session=N] [--targets=go,rust] [--goal=NAME]
+//       --goal: every document and parse in that goal of the grammar (Grammar.goals), the goal's own texts (test/portable-cases.ts Case.goals)
+//       among the snippets; without it a document names none;
 //       --mode: both (the default) is all three; --edits: per grammar and mode (default 2000); --seconds: stop a grammar's mode early after
 //       S seconds; --targets: also replay every session through the Go / Rust total and strict
 //       documents (their states ≡ that target's own parseTotal / parse of each text; builds the
@@ -52,6 +54,7 @@ type Mode = 'raw' | 'valid' | 'held';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const SMOKE = process.argv.includes('--smoke');
+const GOAL = arg('goal');
 const REPLAY = arg('replay');
 // The grammars test/portable-edits.ts runs edit sessions on (its HOLE_EDIT_GRAMMARS, FRAME_EDIT_DOCS
 // and EDIT_SCENARIOS): the grammars whose incremental documents are meant to be exercised.
@@ -69,6 +72,9 @@ const { CASES, prepareAll } = await import('./portable-harness.ts');
 type StrictDoc = { edit(e: { start: number; end: number; text: string }[]): unknown; align(): { streamEq?: boolean; treeEq?: boolean | null; reused?: number; newN?: number } | null; root(): unknown; lexError(): unknown };
 type Step = { why: string; ok: boolean; reused: number; totalReused: number; back: number };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** The target's module with --goal's goal named at every entry that takes one. */
+const inGoal = (lib: TsLib): TsLib => (GOAL === undefined ? lib : { ...lib, parse: (s) => lib.parse(s, { goal: GOAL }), parseTotal: (s, b) => lib.parseTotal(s, b, { goal: GOAL }),
+  createDoc: (s, o) => lib.createDoc(s, { ...o, goal: GOAL }), ...(typeof lib.createTotalDoc === 'function' ? { createTotalDoc: (s, o) => lib.createTotalDoc(s, { ...o, goal: GOAL }) } : {}) });
 const freshOf = (lib: TsLib, text: string): unknown => { try { return lib.parse(text); } catch { return null; } };
 // What a strict document's edit moved: the deltas of every call of the builder's shift (countMoves). A parse that is rejected moves the
 // rows it adopts behind the edit, and the document then moves them back.
@@ -249,7 +255,7 @@ const whole = (text: string, o: number) => (o > 0 && o < text.length && /[\uDC00
 type Pools = { opens: string[]; units: string[]; ins: string[]; byKind: Map<string, string[]> };
 // The texts a new document may hold: nothing, blanks, a comment (those the grammar accepts).
 const OPENINGS = ['', ' ', '\n', '// c\n', '# c\n', '/* c */', '<!-- c -->'];
-function pools(lib: TsLib, accept: string[]): Pools {
+function pools(lib: TsLib, accept: string[], goalTexts: string[] = []): Pools {
   const units = accept.filter((s) => s.length < 200).map((s) => (s.endsWith('\n') ? s : `${s}\n`));
   const byKind = new Map<string, Set<string>>(), texts = new Set<string>([' ', '\n']);
   for (const u of units) {
@@ -262,7 +268,11 @@ function pools(lib: TsLib, accept: string[]): Pools {
     }
   }
   const opens = OPENINGS.filter((s) => freshOf(lib, s) !== null);
-  return { opens, units, ins: [...texts], byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
+  // --goal: a quarter of the inserted texts are the goal's own (its texts, their words, a line break)
+  const own = GOAL === undefined ? [] : goalTexts.flatMap((s) => [s, ...s.split(/\s+/), '\n']).filter((s) => s !== '' && s.length <= 12);
+  const ins = [...texts], n = own.length ? ins.length / 3 : 0;
+  for (let i = 0; i < n; i++) ins.push(own[i % own.length]!);
+  return { opens, units, ins, byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
 }
 function rawEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[]): Edit {
   const kind = rnd(10);
@@ -483,14 +493,14 @@ function nativeJson(S: Session, n = Infinity): string {
   const bytes = (s: string, o: number) => Buffer.byteLength(s.slice(0, o));
   let text = S.t0;
   const batches = callsOf(S.log).slice(0, n).map((call) => call.map(([s, e, t]) => { const b = [bytes(text, s), bytes(text, e), t]; text = text.slice(0, s) + t + text.slice(e); return b; }));
-  return JSON.stringify({ init: S.t0, batches });
+  return JSON.stringify({ init: S.t0, batches, goal: GOAL });
 }
 const panicLine = (err: string) => (err.split('\n').find((l) => /panic/.test(l)) ?? err.trim().split('\n').pop() ?? '').trim().slice(0, 300);
 /** The runner's fresh parses of every state of the sessions in `chunk`, in order. A text that crashes the runner
  * fails the whole call: the first such text (the shortest failing prefix of the batch ends in it) fails its session
  * at that edit, the session leaves the chunk, and the rest run again. */
 function freshStates(r: Runner, kind: NativeKind, chunk: { S: Session; i: number; texts: string[] | null }[], out: Mismatch[]): (Total | Outcome)[] {
-  const run = (texts: string[]): (Total | Outcome)[] => (kind === 'total' ? r.total(texts) : r.batch(texts));
+  const run = (texts: string[]): (Total | Outcome)[] => (kind === 'total' ? r.total(texts, GOAL) : r.batch(texts, GOAL));
   const crash = (texts: string[]): string | null => { try { run(texts); return null; } catch (e) { return panicLine(String((e as Error).message)); } };
   for (;;) {
     const states = chunk.flatMap((x) => x.texts!.map((text, k) => ({ x, k, text }))), texts = states.map((s) => s.text);
@@ -560,7 +570,7 @@ const libOf = async (g: string) => {
   const c = CASES.find((x) => x.grammar === g);
   if (!c) throw new Error(`no grammar ${g} in test/portable-cases.ts`);
   const [p] = await prepareAll([c]);
-  return { c, p: p!, lib: await import(`${p!.dir}/lib.ts`) as TsLib };
+  return { c, p: p!, lib: inGoal(await import(`${p!.dir}/lib.ts`) as TsLib) };
 };
 
 if (REPLAY !== undefined) {
@@ -585,7 +595,8 @@ let nativeBad = 0, weak = 0;
 for (const g of grammars) {
   const { c, p, lib } = await libOf(g);
   countMoves(lib);
-  const P = pools(lib, c.accept);
+  const goalTexts = GOAL === undefined ? [] : c.goals?.[GOAL]?.accept ?? [];
+  const P = pools(lib, GOAL === undefined ? c.accept : [...c.accept.filter((t) => freshOf(lib, t) !== null), ...goalTexts], goalTexts);
   const sessions: Session[] = [];
   for (const mode of modes) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
@@ -600,7 +611,7 @@ for (const g of grammars) {
     for (const m of s.repros) {
       console.log(`  REPRO ${JSON.stringify(m)}`);
       show(lib, m);
-      console.log(`  replay: node test/fuzz-edits.ts --replay='${JSON.stringify(m).replace(/'/g, "'\\''")}'`);
+      console.log(`  replay: node test/fuzz-edits.ts${GOAL === undefined ? '' : ` --goal=${GOAL}`} --replay='${JSON.stringify(m).replace(/'/g, "'\\''")}'`);
     }
   }
   for (const r of p.runners.slice(1)) for (const kind of nativeKinds(lib)) {
@@ -614,7 +625,7 @@ for (const g of grammars) {
       console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(textAfter(S, m.at))}`);
       const R = { grammar: g, mode: S.mode, seed, ...shrink((T) => nativeFirst(r, kind, [T])[0]!, { t0: S.t0, log: S.log.slice(0, m.at + 1) }, whyClass(m.why)) };
       console.log(`  REPRO ${JSON.stringify(R)}`);
-      console.log(`  replay: node test/fuzz-edits.ts --targets=${r.label} --replay='${JSON.stringify(R).replace(/'/g, "'\\''")}'`);
+      console.log(`  replay: node test/fuzz-edits.ts --targets=${r.label}${GOAL === undefined ? '' : ` --goal=${GOAL}`} --replay='${JSON.stringify(R).replace(/'/g, "'\\''")}'`);
     }
   }
 }

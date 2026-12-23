@@ -79,6 +79,11 @@ export interface TokenDecl {
   // the engine stays agnostic (a grammar declaring none is unaffected). Highlight-only generators
   // ignore it (a `%`-led directive in flow is vanishingly rare and the flat TM grammar is unchanged).
   blockOnly?: boolean;
+  // Skip tokens only: where the lexer reads the token at all (docs/GRAMMAR.md "Skip tokens of one goal"; grammar-utils.ts
+  // tokenGates). `when`: only in a parse whose goal passes the condition; `firstOnLine`: only with nothing but whitespace
+  // and skip tokens before it on its line. The highlighters, which know no goal, leave out a token with `when`.
+  when?: string;
+  firstOnLine?: true;
 }
 
 /** The body of a markup declaration (`TokenDecl.declaration`), highlighter data. A quoted run is a string over any number

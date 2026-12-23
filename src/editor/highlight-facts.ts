@@ -12,7 +12,7 @@
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { placeBody } from '../grammar/grammar-names.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, goalFreeView, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
@@ -3508,8 +3508,9 @@ const FACTS = {
 
 export type HighlightFacts = { readonly [K in keyof typeof FACTS]: ReturnType<(typeof FACTS)[K]> };
 
-/** The grammar the text highlighters (TextMate, Monarch) are generated from: `highlightAs`, else the grammar itself. */
-export const highlightedGrammar = (grammar: Grammar): Grammar => grammar.highlightAs ?? grammar;
+/** The grammar the text highlighters (TextMate, Monarch) are generated from: `highlightAs`, else the grammar itself,
+ *  without its skip tokens of one goal. */
+export const highlightedGrammar = (grammar: Grammar): Grammar => goalFreeView(grammar.highlightAs ?? grammar);
 
 const factsOf = new WeakMap<Grammar, HighlightFacts>();
 

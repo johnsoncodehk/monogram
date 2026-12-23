@@ -1,7 +1,7 @@
 import type { ContextualScope, Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
 import { drawnTagName, markupOf, refuseTemplateFacts } from '../grammar/markup-view.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
-import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { collectLiterals, contextFreeView, goalFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
 import { analyzeGrammar, findEntryRule, hasMarker, ledConnector, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
@@ -3275,7 +3275,7 @@ export function generateTreeSitter(input: Grammar, langName?: string): TreeSitte
   if (input.whitespace) throw new Error("tree-sitter: `whitespace: 'token'` is out of scope (the grammar's `extras` skip whitespace between tokens)");
   // tree-sitter has no contexts: it reads the context-free view (every `ctx` group its body, no
   // guard word that only a context refuses): it over-accepts where the parsers' contexts refuse.
-  const grammar = contextFreeView(input);
+  const grammar = contextFreeView(goalFreeView(input));
   const name = (langName ?? grammar.name);
   const grammarName = toSnake(name);
   // Markup languages (HTML/Vue) get the purpose-built markup grammar, not the token-stream one.

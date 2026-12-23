@@ -313,6 +313,10 @@ const TripleSlash  = token(seq('///', star(hspace), '<', star(noneOf(lineTermina
 // SingleLineCommentChar / HashbangComment: any character but a LineTerminator (LF, CR, LS, PS).
 const LineComment  = token(seq('//', star(noneOf(lineTerminator))), { skip: true });
 const BlockComment = token(seq('/*', star(seq(notFollowedBy('*/'), anyChar()), { greedy: false }), '*/'), { skip: true });
+// Annex B.1.1, JavaScript's own (TypeScript's scanner has neither): `<!--` to the line's end is a comment outside a
+// module, and so is `-->` as the first thing on its line. In a module `a <!--b` is `a < !(--b)`; with no goal named too.
+const HtmlOpenComment  = token(seq('<!--', star(noneOf(lineTerminator))), { skip: true, when: '~module' });
+const HtmlCloseComment = token(seq('-->', star(noneOf(lineTerminator))), { skip: true, when: '~module', firstOnLine: true });
 
 // The token consts, reserved-word guards, precedence ladder, and scope map are
 // pure ECMAScript vocabulary — no rule wiring — so the TS grammar imports them from
@@ -1275,7 +1279,7 @@ const javascript = defineGrammar({
     Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
     Ident, HexNumber, OctalNumber, BinaryNumber, BigInt: BigInt_,
     Number: Number_, LegacyNumber, String: String_, Template, Regex: Regex_,
-    Decorator, PrivateField,
+    Decorator, PrivateField, HtmlOpenComment, HtmlCloseComment,
   },
 
   prec: jsPrec,

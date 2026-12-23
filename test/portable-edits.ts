@@ -967,10 +967,10 @@ const TOTAL_INDENT_SESSIONS: { name: string; init: string; batches: EditBatch[] 
 ];
 
 // A document opened in a goal keeps it through its edits (JavaScript's goals, docs/GRAMMAR.md "Goals"). Each row's final
-// text is read differently under its goal than with none named (the goal rejects what no goal accepts), so a document
+// text is read differently under its goal than with none named (one rejects what the other accepts), so a document
 // that dropped its goal on an edit gives the no-goal verdict and the row fails. It was probed in TypeScript; in Go and
 // Rust it was only type-checked, until these rows ran an edit session there.
-const GOAL_EDIT_SESSIONS: { goal: string; name: string; init: string; batches: EditBatch[] }[] = [
+const GOAL_EDIT_SESSIONS: { goal: string; only?: string; name: string; init: string; batches: EditBatch[] }[] = [
   { goal: 'script', name: 'import.meta typed into a script', init: 'a;\nb;\n', batches: [[[5, 5, 'import.meta;']]] },
   { goal: 'script', name: 'top-level await typed into a script', init: 'a;\nb;\n', batches: [[[0, 0, 'await 0;\n']]] },
   { goal: 'module', name: 'return typed into a module', init: 'a;\nb;\n', batches: [[[5, 5, 'return;']]] },
@@ -978,6 +978,13 @@ const GOAL_EDIT_SESSIONS: { goal: string; name: string; init: string; batches: E
   { goal: 'commonjs', name: 'export typed into a commonjs script', init: 'return;\nb;\n', batches: [[[8, 8, 'export {};']]] },
   // (a document whose first parse is not told its goal: in TypeScript it was not, and only an edit read the goal)
   { goal: 'module', name: 'return in a module, opened and not edited', init: 'return;', batches: [] },
+  // (Annex B.1.1's comments: the relex is handed the goal, and the break that makes `-->` first on its line is before the tokens it changes)
+  { goal: 'script', only: 'javascript', name: 'a line break typed before `-->`', init: 'a; --> b c\n', batches: [[[2, 2, '\n']]] },
+  { goal: 'script', only: 'javascript', name: 'a comment\'s line break before `-->` deleted and typed again', init: 'a;/*\n*/ --> b c\nd;\n', batches: [[[4, 5, '']], [[4, 4, '\n']]] },
+  // (`<` was decided after an attempt at `<!--` that read as far as the edit)
+  { goal: 'commonjs', only: 'javascript', name: '`<!-` completed to `<!--`', init: 'a <!- b c;\nd;\n', batches: [[[5, 5, '-']]] },
+  // (the tokens a document opens with, kept by an edit before them)
+  { goal: 'script', only: 'javascript', name: 'an edit before a `-->` comment', init: 'a;\nb;\n--> c d\n', batches: [[[2, 3, ' ']]] },
   { goal: 'module', name: 'a module edited three times', init: 'a;\n', batches: [[[3, 3, 'return;']], [[3, 10, '']], [[3, 3, 'var await;']]] },
 ];
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || c.grammar in FRAME_EDIT_DOCS || c.grammar in EDIT_SCENARIOS))) {
@@ -1157,17 +1164,18 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
 
     if (c.grammar === 'javascript') {
       let ok = 0;
-      for (const row of GOAL_EDIT_SESSIONS) {
+      const rows = GOAL_EDIT_SESSIONS.filter((row) => row.only === undefined || row.only === c.grammar);
+      for (const row of rows) {
         const final = applyEdits(row.init, row.batches);
         const edited = r.edit(JSON.stringify({ goal: row.goal, init: row.init, batches: row.batches }), false);
         const fresh = r.batch([final], row.goal)[0]!;
-        const want = oracleOut(final, row.goal);
-        // the row means something: the goal rejects a text that no goal accepts
-        if (want.ok || !oracleOut(final).ok) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: goal row "${row.name}" does not tell the goal from none (goal ok=${want.ok}, no goal ok=${oracleOut(final).ok})`); continue; }
+        const want = oracleOut(final, row.goal), none = oracleOut(final);
+        // the row means something: the goal and no goal differ in the verdict
+        if (want.ok === none.ok) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: goal row "${row.name}" does not tell the goal from none (goal ok=${want.ok}, no goal ok=${none.ok})`); continue; }
         if (edited.ok === fresh.ok && (!edited.ok || edited.cst === fresh.cst) && edited.ok === want.ok && edited.align?.treeEq !== false) ok++;
         else { gate.failures++; console.log(`  ${c.grammar}/${r.label}: goal edit session "${row.name}" (${row.goal}, final=${JSON.stringify(final)}): edited ok=${edited.ok}, fresh in the goal ok=${fresh.ok}, oracle ok=${want.ok}`); }
       }
-      console.log(`  ${c.grammar}/${r.label}: ${ok}/${GOAL_EDIT_SESSIONS.length} edit sessions in a goal ≡ a fresh parse in that goal`);
+      console.log(`  ${c.grammar}/${r.label}: ${ok}/${rows.length} edit sessions in a goal ≡ a fresh parse in that goal`);
     }
     const editScenarios = EDIT_SCENARIOS[c.grammar];
     if (editScenarios) {

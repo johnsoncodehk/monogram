@@ -182,11 +182,12 @@ export type Stmt =
   // target outside this IR; `state` follows its parameter order. `total`: a total lex's step (the
   // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
   // `slash`: the lexer records its slash tokens (parser-ir.ts hasSlashSkips) into a list the step passes and
-  // nothing reads (a window's tokens are not the stream's).
-  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string; log?: string }
+  // nothing reads (a window's tokens are not the stream's). `goal`: the goal word the text is lexed in, where
+  // the lexer reads it (ParserIR.gates).
+  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string; log?: string; goal?: Expr }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
   // or none; with an error the tokens are unspecified). `total`: a total lex (as lexStep's).
-  | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean }
+  | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean; goal?: Expr }
   | { k: 'comment'; text: string }
   // A case on a string shape value (`vConst` strings): the first case equal to it, else `else`.
   | { k: 'switch'; on: Expr; cases: { v: string; body: Stmt[] }[]; else: Stmt[] };
@@ -532,8 +533,8 @@ export interface RelexLowering {
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
-    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null; log: string | null }): Lines;
-    lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean }): Lines;
+    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null; log: string | null; goal: R | null }): Lines;
+    lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean; goal: R | null }): Lines;
   };
 }
 
@@ -1041,14 +1042,14 @@ class Printer implements Cx {
       }
       case 'lexStep': {
         if (this.env.get(s.err)?.ty !== 'opt_LexErr') throw new Error(`algo-ir: lexStep err ${s.err} is no opt_LexErr local`);
-        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl), log: s.log === undefined ? null : this.id(s.log) });
+        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl), log: s.log === undefined ? null : this.id(s.log), goal: s.goal === undefined ? null : this.expr(s.goal) });
       }
       case 'lexAll': {
         this.checkTy('opt_LexErr');
-        const text = this.expr(s.text);
+        const text = this.expr(s.text), goal = s.goal === undefined ? null : this.expr(s.goal);
         this.env.set(s.out, { ty: 'toks', owned: true });
         this.env.set(s.err, { ty: 'opt_LexErr', owned: false });
-        return this.rx().stmt.lexAll(this, { text, out: this.id(s.out), err: this.id(s.err), mutable: this.mutable.has(s.out), total: s.total === true });
+        return this.rx().stmt.lexAll(this, { text, out: this.id(s.out), err: this.id(s.err), mutable: this.mutable.has(s.out), total: s.total === true, goal });
       }
     }
   }

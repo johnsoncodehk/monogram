@@ -778,20 +778,22 @@ const FREE_FAIL = 3;
 const FREE_OVER = 2;
 
 export const readEndName = (tok: string): string => `lexReadEnd${ident(tok)}`;
+// What a failed attempt of t reads to: its read-end routine, or, for a line comment, which fails in its prefix, the prefix's units.
+const readEndOf = (t: LexTok): string | number => (t.kind === 'line' ? t.prefix.length : readEndName(t.name));
 
 /** The relex window's lookahead plan of a grammar's lexer.
  *  `arms`: each dispatch arm (its ASCII first units; `null` for a non-ASCII first unit) in which
  *  a candidate whose failed attempt can read past the decided token's end + 1 is tried before
  *  another candidate: its candidates in order up to the last such one (`tok` null for
  *  punctuation), that one with the name of its read-end routine, of the source and a position, (the exclusive
- *  end of what its failed attempt at p read). `over`: the tokens whose match can read past their
+ *  end of what its failed attempt at p read), or with the number of units from p it reads at most. `over`: the tokens whose match can read past their
  *  end + 1. `reach`: every unit any of those reads can go past.
  *  With `total`, the plan of the total lexer (the emit option `recovery`): its arms are tried in its own
  *  order, the scanned tokens, then the unterminated forms (`open`: a token of the kind `tok`, flagged, made
  *  where that kind's own scan failed), then the punctuation; and every arm ends in a token (the character
  *  no token begins with), so a failed attempt decides a token wherever it is in its arm. */
 export type LookPlan = {
-  arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: string | null }[] }[];
+  arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: string | number | null }[] }[];
   over: { tok: string; trig: CSet; examined: CSet }[];
   reach: CSet;
   // (total) the kinds with an unterminated form
@@ -828,7 +830,7 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
     if (lastNoted < 0) return;
     plan.arms.push({
       units,
-      cands: idx.slice(0, lastNoted + 1).map((i, k) => (i < toks.length ? { tok: toks[i]!.name, open: false, readEnd: noted[k] ? readEndName(toks[i]!.name) : null }
+      cands: idx.slice(0, lastNoted + 1).map((i, k) => (i < toks.length ? { tok: toks[i]!.name, open: false, readEnd: noted[k] ? readEndOf(toks[i]!) : null }
         : i < cands.length ? { tok: opens[i - toks.length]!.name, open: true, readEnd: noted[k] ? readEndName(cands[i]!.name) : null }
         : { tok: null, open: false, readEnd: null })),
     });
@@ -851,6 +853,18 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
   });
   plan.reach = reachSet;
   return plan;
+}
+
+/** What the lexer asks before it tries skip token t, where t is gated (ParserIR.gates); null: nothing. In this order: `next`, the
+ *  second unit of the literal `lit` t begins with (null: none), which hardly any token that begins with the same unit has, so that
+ *  it pays one comparison and no call (the scanner reads the literal whole); the goal word's test (`mask` 0: none); `first`: a line
+ *  break before it since the last token, or no token yet. The walk of a gap (gapTries) asks nothing: what begins so in a gap is the
+ *  comment, else it were a token. */
+export function tokenAsks(ir: Pick<ParserIR, 'gates'>, t: LexTok): { lit: string | null; next: number | null; mask: number; val: number; first: boolean } | null {
+  const g = ir.gates?.[t.name];
+  if (g === undefined) return null;
+  const lit = t.kind === 'line' ? t.prefix : t.kind === 'block' ? t.open : null, next = lit !== null && /^[\0-\x7f]{2}/.test(lit) ? lit.charCodeAt(1) : null;
+  return { lit, next, ...g };
 }
 
 // The scanned tokens: every lexer token except the template token, which the target's template
@@ -2003,12 +2017,12 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }, open));
     if (ir.elements?.root) b.fns.push(...rootFns(ir, ir.elements, b));
     if (ir.container) b.fns.push(...containerFns(ir.container));
-    const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
+    const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string').map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
     // the total relex's (relex-family.ts relexTotalFns): its plan notes more failed scans, the unterminated forms' too
     if (open) {
-      const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd));
+      const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string'));
       for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
       for (const t of openTokens(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
     }
@@ -2095,7 +2109,8 @@ function gapTries(ir: ParserIR, fns: Fn[], open: boolean, p: string, moved: stri
     if (!f) throw new Error(`lex-family: no scanner for ${t.name}`);
     const m = `${tag}${j}`;
     return if_(and(eq(moved, I(0)), any([...fb.bytes.map((u) => eq(code(p), I(u))), ...(wide ? [ge(code(p), I(128))] : [])])), [
-      ...inlineFn(f, ['s', p], m, UNSET),
+      // (a gated token is rare, and its test is the scanner's own: called)
+      ...(ir.gates?.[t.name] ? [let_(m, call(fname, p))] : inlineFn(f, ['s', p], m, UNSET)),
       if_(gt(m, p), [...found(i, m, opened), set(p, m), set(moved, I(1))]),
     ]);
   });

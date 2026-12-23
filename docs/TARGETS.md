@@ -135,7 +135,10 @@ every edit, its validation parse included.
 | `goTarget` | `type Goal uint8`: `GoalScript`, `GoalModule`, `GoalCommonjs` (0: none) | `ParseWithGoal(src, b, g)`, `NewDocGoal(src, g)`, `NewDocWithGoal(src, b, g)`, `ParseTotalGoal(src, b, g)`, `NewTotalDocGoal(src, g)` |
 | `rustTarget` | `enum Goal { Script, Module, Commonjs }`, passed as `Option<Goal>` (None: none) | `parse_with_goal(src, b, goal)`, `Doc::new_with_goal(text, b, goal)`, `parse_total_goal(src, b, goal)`, `TotalDoc::new_goal(text, goal)` |
 
-The test runners take a goal too (`batch <goal>`), and the lists gate runs each goal's rows
+A grammar may have comments of one goal (docs/GRAMMAR.md "Skip tokens of one goal": JavaScript's `<!--` and `-->`).
+The tokenizer entries (`tokenize`, `Tokenize`) take no goal, so they read such text as with none named.
+
+The test runners take a goal too (`batch <goal>`, `batch-total <goal>`, `goal` in an edit session), and the lists gate runs each goal's rows
 (test/portable-cases.ts `Case.goals`) in every target.
 
 ## What each target accepts
@@ -812,8 +815,8 @@ The context is what a text does not say of itself: the attributes the spec hands
   grammar with a small matcher would add about 30 kB (estimated, not built) for the last 0.7 % of test262.
 - `checks` together with `shape` is refused: a parser that builds a shape has no tree to read.
 
-With the option an emitted parser gets 24,497 of test262's 24,677 tests right (99.27 %: `parse` or `check` reports an
-error exactly where the suite expects one); `parse` alone gets 22,391 right (90.74 %).
+With the option an emitted parser gets 24,505 of test262's 24,677 tests right (99.30 %: `parse` or `check` reports an
+error exactly where the suite expects one); `parse` alone gets 22,399 right (90.77 %).
 
 What it costs, on `typescript.js` (9.1 MB, 930,582 nodes; GitHub's Linux runner). Instructions are counted with
 callgrind; a time is the median of five runs without it:

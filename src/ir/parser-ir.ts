@@ -27,7 +27,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { typeParameterLists, KIND, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, tokenGates, type TokenGate, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -1024,6 +1024,9 @@ export type ParserIR = {
   goals?: { name: string; word: number }[];
   goalCtx?: number;
   goalWhen?: boolean;
+  /** The skip tokens the lexer reads in some goals or at a line's start only (grammar-utils.ts tokenGates). Absent: it has
+   *  none, and no lexer takes a goal word. */
+  gates?: Record<string, TokenGate>;
   ctxWords: string[];          // the operator word each context bit reserves in an `aheadCtx` test (ctxWords[i] for bit 1 << i); empty when no step tests one
   lookaheads: Alt[];           // the bodies `look` steps run, indexed by Step.id; a body names only lower ids
   shared: Step[];              // the steps printed once and called from each site, indexed by Step.share (see shareSteps)
@@ -1680,6 +1683,8 @@ export function elementInnerName(e: ElementPlan, ids: LexIdPlan, count: string, 
   const longer = e.tagInner.some((t) => ids.lids.some((l) => l.length > 1 && l.charCodeAt(l.length - 1) === t.after));
   return [`${count} >= 2`, `${tok(2, 'end')} == ${tok(1, 'off')}`, ...(longer ? [`${tok(1, 'end')} == ${tok(1, 'off')} + 1`] : []), ...notAfter.map((l) => `${tok(2, 'lid')} != ${lidOf(ids, l)}`), ...values.map((v) => `${tok(2, 'kid')} != ${kidOf(ids, v)}`)].join(' && ');
 }
+// Whether the lexer reads the goal of the parse (a gated token has a `when`): then every lex is handed the goal word.
+export const lexReadsGoal = (ir: Pick<ParserIR, 'gates'>): boolean => Object.values(ir.gates ?? {}).some((g) => g.mask !== 0);
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
@@ -2654,7 +2659,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const voids = [...a.nullableRules].some((n) => n !== entry || grammar.rules.some((r) => refersTo(r.body, n)));
   // The goals: each one's context word and goal word, the two parts of the word its equations make.
   const goals = goalWords(grammar);
-  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
+  const gates = tokenGates(grammar);
+  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──

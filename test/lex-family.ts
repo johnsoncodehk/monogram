@@ -590,7 +590,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     BlockComment: [Infinity, 0, true], Ident: [Infinity, Infinity, false], HexNumber: [Infinity, 2, false],
     OctalNumber: [Infinity, 2, false], BinaryNumber: [Infinity, 2, false], BigInt: [Infinity, 1, true], Number: [Infinity, 3, false], LegacyNumber: [Infinity, Infinity, false],
     String: [Infinity, Infinity, true], Template: [Infinity, 0, true], Regex: [Infinity, Infinity, false], Decorator: [Infinity, Infinity, false],
-    PrivateField: [Infinity, Infinity, false],
+    PrivateField: [Infinity, Infinity, false], HtmlOpenComment: [4, 1, true], HtmlCloseComment: [3, 1, true],
   };
   const jsg = (await import('../javascript.ts')).default as Grammar;
   for (const d of jsg.tokens) {
@@ -625,7 +625,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   const jplan = lexLookPlan(jir);
   const noted = [...new Set(jplan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok)))].sort();
   const overToks = jplan.over.map((o) => o.tok).sort();
-  if (JSON.stringify(noted) !== JSON.stringify(['BigInt', 'BinaryNumber', 'BlockComment', 'Decorator', 'HexNumber', 'JSDoc', 'Number', 'OctalNumber', 'Regex', 'TripleSlash'])) fail(`javascript: failed attempts checked ${JSON.stringify(noted)}`);
+  if (JSON.stringify(noted) !== JSON.stringify(['BigInt', 'BinaryNumber', 'BlockComment', 'Decorator', 'HexNumber', 'HtmlOpenComment', 'JSDoc', 'Number', 'OctalNumber', 'Regex', 'TripleSlash'])) fail(`javascript: failed attempts checked ${JSON.stringify(noted)}`);
   if (JSON.stringify(overToks) !== JSON.stringify(['Decorator', 'Ident', 'LegacyNumber', 'Number', 'PrivateField', 'Regex'])) fail(`javascript: matches checked ${JSON.stringify(overToks)}`);
   console.log(`  ${rows} tokens of 6 grammars: read bounds consistent; javascript's pinned; its relex checks the failed attempts of ${noted.length} tokens and the matches of ${overToks.length}`);
 
@@ -641,7 +641,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     // the read-end routines of the strict lexer's plan and of the total lexer's (lexLookPlan(ir, true): every
     // failed scan decides a token there, an unterminated form's too), printed with the total lexer's scanners
     const plans = [lexLookPlan(gir), lexLookPlan(gir, true)];
-    const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd && !c.open).map((c) => c.tok!))));
+    const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string' && !c.open).map((c) => c.tok!))));
     const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');

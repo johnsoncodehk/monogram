@@ -17,7 +17,7 @@
 // group. test/lexer-verify.ts gates the output against the golden token streams.
 import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, inertPlanOf, type CodeElementRegion, type InertPlan } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { collectLiterals, gtComposites, isKeywordLiteral, punctNotBeforeOf } from '../grammar/grammar-utils.ts';
+import { collectLiterals, gtComposites, isKeywordLiteral, punctNotBeforeOf, tokenGates, type TokenGate } from '../grammar/grammar-utils.ts';
 import { type Directives, SIGNATURE_ENDS, SIGNATURE_LOOK, directivesOf, signatureStart, triviaPattern, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
@@ -68,6 +68,8 @@ export interface LexSpec {
   newline?: NewlineConfig | null;
   // Whitespace is read by the tokens, not skipped (Grammar.whitespace).
   whitespace?: 'token';
+  // The skip tokens read in some goals or at a line's start only (grammar-utils.ts tokenGates); ABSENT when it has none.
+  gates?: Record<string, TokenGate>;
 }
 
 export function lexSpecOf(grammar: Grammar): LexSpec {
@@ -82,6 +84,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
   const region = root ? undefined : codeRegionOf(grammar);
   return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
     ...(grammar.punctNotBefore ? { punctNotBefore: grammar.punctNotBefore } : {}),
+    ...(tokenGates(grammar) ? { gates: tokenGates(grammar)! } : {}),
     ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),
     ...(grammar.elements && tagBlankOf(grammar, grammar.elements) ? { elementTagBlank: tagBlankOf(grammar, grammar.elements)! } : {}),
     ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
@@ -182,10 +185,13 @@ export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(s
     // The parser's demanded forms (offset -> true: a regex, false: division, or code at a tagOpen), or null:
     // the context rule alone decides (prevIsValue). Set for one tokenize call.
     `let lexForced = null;`,
+    // The goal word of the parse (grammar-utils.ts goalWord), which a gated token's test reads. Set for one tokenize call.
+    `let lexGoal = 0;`,
     emitTokenColumns(st),
     emitLexer(spec, st).code,
-    `function tokenize(source, forced) {`,
+    `function tokenize(source, forced, goal) {`,
     `  lexForced = forced ?? null;`,
+    `  lexGoal = goal ?? 0;`,
     `  docLex.length = 0;`,
     `  try { lexFull(source); } finally { lexForced = null; }`,
     `  const out = new Array(tokN);`,
@@ -206,7 +212,8 @@ export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(s
 // offset: it opens no element there (interpreter.ts recode).
 // `recovering`: a character no token begins with is a one-character token of no kind (and an
 // unterminated template ends at the end of the text) instead of an error.
-export function compileTokenizer(spec: LexSpec, recovering = false): (source: string, forced?: ReadonlyMap<number, boolean>) => Token[] {
+// `goal`: the goal word the text is read in (none: 0, no goal).
+export function compileTokenizer(spec: LexSpec, recovering = false): (source: string, forced?: ReadonlyMap<number, boolean>, goal?: number) => Token[] {
   return new Function(emitTokenizerModule(spec, lexSymtab(spec), recovering) + '\nreturn tokenize;')();
 }
 
@@ -1013,6 +1020,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`${i2}${CONT}`);
     emit(`${ind}  } }`);
   };
+  const gateTest = (g: TokenGate): string => [...(g.mask ? [`(lexGoal & ${g.mask}) === ${g.val}`] : []), ...(g.first ? ['(pendingNl || tokN === 0)'] : [])].join(' && ');
   const emitAct = (a: Act, ind: string) => {
     const reOf = (v: 'R' | 'B') => (v === 'B' ? a.m.blockRe! : a.m.re);
     const body = (v: 'R' | 'B', i: string) => {
@@ -1020,6 +1028,10 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
         // A forced decision at this offset (lexForced: the parser's demand, tokenize's second
         // argument) replaces the context rule's (src/ir/trail.algo.ts, "The stream").
         emit(`${i}if (lexForced === null || !lexForced.has(pos) ? !prevIsValue() : lexForced.get(pos)) {`);
+        emitMatcherTry(a.m, reOf(v), i + '  ');
+        emit(`${i}}`);
+      } else if (spec.gates?.[a.m.name]) {
+        emit(`${i}if (${gateTest(spec.gates[a.m.name]!)}) {`);
         emitMatcherTry(a.m, reOf(v), i + '  ');
         emit(`${i}}`);
       } else emitMatcherTry(a.m, reOf(v), i);

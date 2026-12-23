@@ -177,7 +177,6 @@ const record = R.join('\n') + '\n';
 const VERDICT_TEXT: Record<Verdict, string> = {
   'grammar-bug': 'grammar bug: fix',
   adding: 'syntax being added (decided)',
-  'needs-parameter': 'needs a parameterised production, or a goal in the lexer, that the engine lacks (roadmap item 4)',
   'early-error': 'early error: the checks\' (javascript.checks.ts), not the grammar\'s: not written yet',
   unknown: '**unclassified: read these**',
 };
@@ -231,20 +230,28 @@ D.push('');
 D.push('Every disagreement has one cause class, the first whose predicate holds (the order of');
 D.push('`test/test262-classes.ts`); each class was read on a sample of its files. Verdicts: **grammar bug** (no goal');
 D.push('or mode derives it, or derivable syntax refused); **adding** (valid syntax the grammar lacks, decided to add);');
-D.push('**needs-parameter** (a parameterised production the engine lacks, or a goal its lexer does not know:');
-D.push('roadmap item 4); **early error** (a static-semantic rule: not the context-free grammar\'s,');
+D.push('**early error** (a static-semantic rule: not the context-free grammar\'s,');
 D.push('[CORRECTNESS.md](CORRECTNESS.md), but the checks\' over the tree, where it is not written yet; see "Early errors" below).');
 D.push('"acorn agrees": acorn, a production parser that implements most early errors, gets these files right (in every');
 D.push('run); where it does not, the rule is outside even its syntactic layer.');
-const VERDICT_ORDER: Verdict[] = ['unknown', 'grammar-bug', 'adding', 'needs-parameter', 'early-error'];
+const VERDICT_ORDER: Verdict[] = ['unknown', 'grammar-bug', 'adding', 'early-error'];
+const NONE_REJECTED = [
+  'None.',
+  '',
+  'HTML-like comments (Annex B: `<!--`, and `-->` first on its line) are read by `javascript.ts` in the goals `script` and `commonjs`',
+  'only; in a module `a <!--b` is `a < !--b`. The JSX grammar (`javascriptreact.ts`) leaves them out, and test262 has no JSX. With them a',
+  'parse of JSX took more than the limit of 0.1 % more instructions in the best form measured: 0.2 % in Rust on the JSX test corpus and',
+  '0.11 % in Go on a file dense with elements.',
+];
 for (const dir of ['we-reject', 'we-accept'] as const) {
   D.push('');
   D.push(`### ${dir === 'we-reject' ? 'WE-REJECT: valid JavaScript the grammar refuses' : 'WE-ACCEPT: SyntaxErrors the grammar parses'}`);
   D.push('');
-  D.push('| class | files | acorn agrees | verdict | witnesses |');
-  D.push('|---|---:|---:|---|---|');
   const cs = allClasses.filter((c) => c.direction === dir && byClass.get(c.id)?.length)
     .sort((a, b) => VERDICT_ORDER.indexOf(a.verdict) - VERDICT_ORDER.indexOf(b.verdict) || byClass.get(b.id)!.length - byClass.get(a.id)!.length || a.id.localeCompare(b.id));
+  if (cs.length === 0) { D.push(...(dir === 'we-reject' ? NONE_REJECTED : ['None.'])); continue; }
+  D.push('| class | files | acorn agrees | verdict | witnesses |');
+  D.push('|---|---:|---:|---|---|');
   for (const c of cs) {
     const rs = byClass.get(c.id)!;
     const step = rs.length / Math.min(3, rs.length);

@@ -1,6 +1,6 @@
 import type { LedPrec, Grammar, TokenDecl, DeclarationBody, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed, ValuePattern } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
-import { collectLiterals, ctxEquation, goalWords, whenTest } from './grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, goalWords, tokenGates, whenTest } from './grammar/grammar-utils.ts';
 import { markupInjectMoved } from './grammar/markup-view.ts';
 import { placeBody } from './grammar/grammar-names.ts';
 import {
@@ -79,6 +79,12 @@ interface TokenOptions {
   blockPattern?: TokenPattern;
   // Block-context ONLY (indentation grammars): match this token only outside flow — see TokenDecl.blockOnly.
   blockOnly?: boolean;
+  // On a skip token: the lexer reads it only in a parse whose goal passes this condition (`'~module'`, over the
+  // parameters that only the goals set), so a comment form of one goal is no comment in another. See TokenDecl.when.
+  when?: string;
+  // On a skip token: only as the first thing on its line but whitespace and comments (a comment that holds a line
+  // break begins a line). `lineStart()` in a pattern asks more: a line break right before the token.
+  firstOnLine?: true;
 }
 
 export class TokenRef {
@@ -884,7 +890,7 @@ export type { Grammar, Element, Sequence, Alternative, ValuePattern };
 // What Node runs is not type-checked: a misspelled key would be dropped without a word, and a RegExp where a
 // pattern belongs would fail far from its token. Each list is the interface's own (the type says when one is missing).
 const GRAMMAR_KEYS: Record<keyof GrammarConfig, true> = { name: true, displayName: true, scopeName: true, tokens: true, prec: true, ledPrec: true, params: true, goals: true, assignTargets: true, composeGt: true, composeLt: true, punctNotBefore: true, rules: true, scopes: true, contextualScopes: true, entry: true, markup: true, elements: true, embeds: true, indent: true, newline: true, whitespace: true, expression: true, aliasScopes: true, canonicalRepoNames: true, manifest: true, treeSitterConflicts: true, treeSitterContextualNames: true };
-const TOKEN_KEYS: Record<keyof TokenOptions, true> = { skip: true, label: true, scope: true, escape: true, interpolation: true, lineComment: true, escapeValid: true, regex: true, embed: true, identifier: true, identifierPrefix: true, identifierClasses: true, spelled: true, template: true, regexContext: true, string: true, declaration: true, blockPattern: true, blockOnly: true };
+const TOKEN_KEYS: Record<keyof TokenOptions, true> = { skip: true, label: true, scope: true, escape: true, interpolation: true, lineComment: true, escapeValid: true, regex: true, embed: true, identifier: true, identifierPrefix: true, identifierClasses: true, spelled: true, template: true, regexContext: true, string: true, declaration: true, blockPattern: true, blockOnly: true, when: true, firstOnLine: true };
 const RULE_KEYS: Record<keyof RuleOptions, true> = { type: true, label: true, scope: true, prec: true };
 function knownKeys(what: string, given: object, known: Record<string, true>): void {
   for (const key of Object.keys(given)) if (!Object.hasOwn(known, key)) throw new Error(`${what}: unknown key '${key}' (known: ${Object.keys(known).join(', ')})`);
@@ -972,6 +978,8 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       },
       string: tok.opts.string,
       ...(tok.opts.declaration ? { declaration: tok.opts.declaration } : {}),
+      ...(tok.opts.when !== undefined ? { when: tok.opts.when } : {}),
+      ...(tok.opts.firstOnLine ? { firstOnLine: true as const } : {}),
     };
   });
 
@@ -1071,6 +1079,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
   const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.goals ? { goals: config.goals } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, ...(config.whitespace ? { whitespace: config.whitespace } : {}), expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  tokenGates(grammar);   // refuses a gate no lexer reads, by name
 
   // A `templateStart` reads one token of a template, so it stands only where nothing is consumed:
   // inside a `not(…)`, or in a rule every reference to which is inside one or in another such rule.

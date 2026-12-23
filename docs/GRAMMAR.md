@@ -392,10 +392,28 @@ gated operator or led, or a reserved-word guard, on one is refused by name). The
 one word. A `when` on a parameter is placed after its arm's first token (`export`, `import`): a test
 before it would leave the rule's first-token dispatch nothing to predict.
 
-The goals are the parser's: the lexer reads every goal alike (Annex B's HTML-like comments, which a
-Script's lexer reads and a Module's does not, are not modelled). An early error that depends on the
-goal (a UsingDeclaration at a Script's top level, the strict mode module code implies) is a CST
-consumer's (docs/CORRECTNESS.md).
+An early error that depends on the goal (a UsingDeclaration at a Script's top level, the strict mode
+module code implies) is a CST consumer's (docs/CORRECTNESS.md).
+
+### Skip tokens of one goal
+
+The lexer reads every goal alike but for a skip token that says otherwise. ECMAScript's Annex B has two: in a
+Script, `<!--` begins a comment to the line's end, and so does `-->` where nothing but blanks and comments stands
+before it on its line; in a Module `a <!--b` is `a < !(--b)`.
+
+```ts
+const HtmlOpen  = token(seq('<!--', star(noneOf(lineTerminator))), { skip: true, when: '~module' });
+const HtmlClose = token(seq('-->',  star(noneOf(lineTerminator))), { skip: true, when: '~module', firstOnLine: true });
+```
+
+- `when: '~module'` (or `'module'`): the token exists only in the goals that give this GOAL-ONLY parameter that value.
+  A parse that names no goal has no such token, whichever value is asked for, and neither has `tokenize`, which takes no goal.
+- `firstOnLine: true`: the token is matched only with no token before it since the last line break (or at the text's
+  start). A comment that holds a line break counts as one. It needs a grammar with a `regexContext` token, whose lexer knows the token before.
+
+Both are for skip tokens, in a grammar without `elements`, `indent`, `newline` or `whitespace: 'token'`; any other use is refused by
+name. The JSX grammar drops JavaScript's two for that reason (`javascriptreact.ts`). Highlighters, the tree-sitter grammar and the editor
+configuration know no goal: they are generated as if a token with `when` were not declared.
 
 ## Declared assignment-target contexts
 

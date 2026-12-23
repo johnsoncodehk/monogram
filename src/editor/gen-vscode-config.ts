@@ -1,7 +1,7 @@
 import type { Grammar } from '../grammar/types.ts';
 import { drawnTagName, markupOf } from '../grammar/markup-view.ts';
 import { embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
-import { collectLiterals } from '../grammar/grammar-utils.ts';
+import { collectLiterals, goalFreeView } from '../grammar/grammar-utils.ts';
 import { tokenPatternBlockDelimiters, tokenPatternHasStartAnchor, tokenPatternLiteralPrefix, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
 // Generate a VS Code `language-configuration.json` from the grammar. This is the
@@ -29,7 +29,8 @@ export interface LanguageConfig {
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escClass = (s: string) => s.replace(/[\]^\\-]/g, '\\$&');
 
-export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
+export function generateLanguageConfig(of: Grammar): LanguageConfig {
+  const grammar = goalFreeView(of);
   const config: LanguageConfig = {};
 
   // Rule-body literals — to detect generic `<…>` brackets and the `:` separator.

@@ -282,12 +282,14 @@ cost model: [docs/TARGETS.md](docs/TARGETS.md).
   record were retired: test262 is JavaScript's oracle, below).
 - **JavaScript against test262**: JavaScript is checked against test262, the language's conformance
   suite (24,677 syntax tests, gate `conformance/test262`, [docs/TEST262.md](docs/TEST262.md)).
-  Parser and checks together get 24,667 of them right (99.96%): 20,192 of the 20,200 valid tests are accepted and
+  Parser and checks together get 24,675 of them right (99.99%): all 20,200 valid tests are accepted and
   4,475 of the 4,477 invalid ones rejected, by the grammar or by the early errors
   [`javascript.checks.ts`](javascript.checks.ts) checks on the parsed tree (strict mode, invalid assignment targets,
-  names declared twice or not at all, labels, the patterns and flags of regular expressions). The parser alone gets 22,391
-  right (90.7%). The emitted TypeScript, Go and Rust parsers have the checks with the option `checks`, all but the one of
-  regular expressions, and get 24,497 right (99.3%) ([TARGETS](docs/TARGETS.md#checks)).
+  names declared twice or not at all, labels, the patterns and flags of regular expressions). The parser alone gets 22,399
+  right (90.8%). The 2 invalid tests it accepts put a line break between `let` and `await` or `yield` in an async function or a
+  generator: it reads two statements there. Reporting them would slow the checks by 7 to 11%. The emitted
+  TypeScript, Go and Rust parsers have the checks with the option `checks`, all but the one of
+  regular expressions, and get 24,505 right (99.3%) ([TARGETS](docs/TARGETS.md#checks)).
   The TypeScript grammar parses 20,190 of the valid tests; the 10 it rejects,
   tsc rejects too.
 - **Where Monogram departs from `tsc` on purpose**, following the ECMAScript productions:

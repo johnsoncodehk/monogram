@@ -21,9 +21,9 @@ that a "use strict" directive, a class or module code sets). A `module` test is 
 other test with `script`, once; a test that test262 runs both sloppy and strict is checked in both modes and
 agrees only if both verdicts are right. `"use strict";` is prepended for `onlyStrict`.
 
-**24667 of 24677 agree (100.0%)**, the parser and the checks together.
+**24675 of 24677 agree (100.0%)**, the parser and the checks together.
 
-The parser alone: 22391 of 24677 (90.7%). This is the figure for the emitted parsers (TypeScript, Go,
+The parser alone: 22399 of 24677 (90.8%). This is the figure for the emitted parsers (TypeScript, Go,
 Rust): they do not run the checks yet. It is the interpreter's verdict, which the gates `portable-targets/*` hold them to.
 
 ## Scoreboard
@@ -58,14 +58,14 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `statements` | 9399 | 7885 | 1512 | 2 | 0 | 0 |
 | `types` | 113 | 102 | 11 | 0 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
-| `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
+| `annexB/comments` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/eval-code` | 469 | 469 | 0 | 0 | 0 | 0 |
 | `annexB/expressions` | 26 | 25 | 1 | 0 | 0 | 0 |
 | `annexB/function-code` | 159 | 159 | 0 | 0 | 0 | 0 |
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 6 | 0 | 0 | 0 |
-| **total** | **24677** | **20192** | **4475** | **2** | **8** | **0** |
+| **total** | **24677** | **20200** | **4475** | **2** | **0** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -74,23 +74,19 @@ WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 pars
 Every disagreement has one cause class, the first whose predicate holds (the order of
 `test/test262-classes.ts`); each class was read on a sample of its files. Verdicts: **grammar bug** (no goal
 or mode derives it, or derivable syntax refused); **adding** (valid syntax the grammar lacks, decided to add);
-**needs-parameter** (a parameterised production the engine lacks, or a goal its lexer does not know:
-roadmap item 4); **early error** (a static-semantic rule: not the context-free grammar's,
+**early error** (a static-semantic rule: not the context-free grammar's,
 [CORRECTNESS.md](CORRECTNESS.md), but the checks' over the tree, where it is not written yet; see "Early errors" below).
 "acorn agrees": acorn, a production parser that implements most early errors, gets these files right (in every
 run); where it does not, the rule is outside even its syntactic layer.
 
 ### WE-REJECT: valid JavaScript the grammar refuses
 
-| class | files | acorn agrees | verdict | witnesses |
-|---|---:|---:|---|---|
-| `reject/annexb-html-comments`: HTML-like comments (Annex B) | 8 | 8 | needs a parameterised production, or a goal in the lexer, that the engine lacks (roadmap item 4) | `annexB/language/comments/multi-line-html-close.js`<br>`annexB/language/comments/single-line-html-close-first-line-1.js`<br>`annexB/language/comments/single-line-html-close-unicode-separators.js` |
+None.
 
-| verdict | files |
-|---|---:|
-| needs a parameterised production, or a goal in the lexer, that the engine lacks (roadmap item 4) | 8 |
-
-- `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). The goals are the parser's: the lexer reads every goal alike, and accepting them there would change the meaning of valid module code.
+HTML-like comments (Annex B: `<!--`, and `-->` first on its line) are read by `javascript.ts` in the goals `script` and `commonjs`
+only; in a module `a <!--b` is `a < !--b`. The JSX grammar (`javascriptreact.ts`) leaves them out, and test262 has no JSX. With them a
+parse of JSX took more than the limit of 0.1 % more instructions in the best form measured: 0.2 % in Rust on the JSX test corpus and
+0.11 % in Go on a file dense with elements.
 
 ### WE-ACCEPT: SyntaxErrors the grammar parses
 
@@ -117,10 +113,10 @@ the TypeScript grammar; there it is held to tsc's parser ([CORRECTNESS.md](CORRE
 
 | cell | cause | files | witness | evidence |
 |---|---|---:|---|---|
-| `ts/by-design` | TypeScript rejects it (JavaScript class `reject/annexb-html-comments`) | 7 | `annexB/language/comments/multi-line-html-close.js` | tsc TS1109: Expression expected. |
+| `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 7 | `annexB/language/comments/multi-line-html-close.js` | tsc TS1109: Expression expected. |
+| `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 1 | `annexB/language/comments/single-line-html-open.js` | tsc TS1110: Type expected. |
 | `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 1 | `language/literals/numeric/legacy-octal-integer.js` | tsc TS1121: Octal literals are not allowed. Use the syntax '0o0'. |
 | `ts/by-design` | TypeScript rejects it (JavaScript class `javascript.ts parses it`) | 1 | `language/literals/numeric/non-octal-decimal-integer.js` | tsc TS1489: Decimals with leading zeros are not allowed. |
-| `ts/by-design` | TypeScript rejects it (JavaScript class `reject/annexb-html-comments`) | 1 | `annexB/language/comments/single-line-html-open.js` | tsc TS1110: Type expected. |
 
 ## Early errors: the checks not written yet
 
@@ -148,7 +144,7 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 24667 | 100.0% | 20192 (100.0%) | 4475 (100.0%) |
+| `javascript.ts` (interpreter) | 24675 | 100.0% | 20200 (100.0%) | 4475 (100.0%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |

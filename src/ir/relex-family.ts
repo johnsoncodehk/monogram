@@ -36,7 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
-import { type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { lexReadsGoal, type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { E_CUT, E_FULL, E_LONG, TEXT_BYTES, rejectFn } from './reject-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
@@ -100,6 +100,8 @@ export interface RelexMode {
   // a document's first bracket check does not make it by a loop over every token (2.6% of opening a 22,000-token text);
   // a window's step passes the lexer none (its tokens are not the stream's).
   slash?: boolean;
+  // The lexer reads the goal the text is parsed in (ParserIR.gates): every function that lexes takes its goal word, last.
+  goal?: boolean;
   // The lexer has slash forms a parse demands: the step also runs over an unchanged text (trail.algo.ts relexWin).
   again?: boolean;
   // The step takes the log of the parse that calls it (a slash demanded in another form: the text's lexing in the forms of the
@@ -132,6 +134,7 @@ export function relexMode(ir: ParserIR, leafToks?: number): RelexMode {
     newline,
     regex,
     ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
+    ...(lexReadsGoal(ir) ? { goal: true } : {}),
     ...(window && ir.slash !== undefined ? { again: true } : {}),
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
@@ -240,8 +243,11 @@ export function lexState(m: RelexMode): StateField[] {
 }
 
 const stateLets = (m: RelexMode): Stmt[] => lexState(m).map((f) => let_(f.name, f.ty, f.init));
+// The goal word a text is lexed in: the parameter, and the argument that passes it on (RelexMode.goal).
+const goalPar = (m: RelexMode): Fn['params'] => (m.goal ? [{ name: 'gw', ty: 'int' }] : []);
+const goalArg = (m: RelexMode): string[] => (m.goal ? ['gw'] : []);
 const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string, log?: string): Stmt =>
-  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}), ...(log ? { log } : {}) });
+  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}), ...(log ? { log } : {}), ...(m.goal ? { goal: x('gw') } : {}) });
 // A total step's error that is no stop (an unterminated token, an unknown character, an identifier's
 // invalid escape: each is a token, its diagnostic derived from the tokens by lexDiags) is dropped,
 // so `err` holds only the one a total lex stops at.
@@ -397,14 +403,14 @@ function scanMetaToksFn(m: RelexMode): Fn {
   const doc = m.total ? 'Fresh total lex of src: (meta, tokens, the error it stops at or none).' : 'Fresh lex of src: (meta, tokens).';
   if (!perToken(m)) {
     return {
-      name: nm(m, 'scanMetaToks'), doc, params: [{ name: 'src', ty: 'str' }], ret: ['metas', 'toks', ERR],
-      body: [{ k: 'lexAll', text: x('src'), out: 'toks', err: 'err', ...(m.total ? { total: true } : {}) }, ...softErr(m), ret(call('toMeta', 'toks'), 'toks', 'err')],
+      name: nm(m, 'scanMetaToks'), doc, params: [{ name: 'src', ty: 'str' }, ...goalPar(m)], ret: ['metas', 'toks', ERR],
+      body: [{ k: 'lexAll', text: x('src'), out: 'toks', err: 'err', ...(m.total ? { total: true } : {}), ...(m.goal ? { goal: x('gw') } : {}) }, ...softErr(m), ret(call('toMeta', 'toks'), 'toks', 'err')],
     };
   }
   return {
     name: nm(m, 'scanMetaToks'),
     doc: `${doc} One lexFrom step per token so each meta records the lexer state after it.\nBoth lists grow as tokens are pushed: their length is known only once the scan ends.${m.slash ? '\nThe last result: the indices of the slash tokens.' : ''}`,
-    params: [{ name: 'src', ty: 'str' }],
+    params: [{ name: 'src', ty: 'str' }, ...goalPar(m)],
     ret: ['metas', 'toks', ERR, ...(m.slash ? ['idxs' as const] : [])],
     body: [
       let_('toks', 'toks', newList('toks')),
@@ -448,10 +454,10 @@ const checkStreamEqFn = (m: RelexMode): Fn => {
   return {
     name: nm(m, 'checkStreamEq'),
     doc: `A document's meta and tokens == a fresh scan's (every field of both, plus token text)${stop ? '; stop: up to that error' : ''}.`,
-    params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }, ...(stop ? [{ name: 'stop', ty: ERR }] : [])],
+    params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }, ...(stop ? [{ name: 'stop', ty: ERR }] : []), ...goalPar(m)],
     ret: ['bool'],
     body: [
-      { k: 'letCall', names: [m.indent ? '_' : 'fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text') },
+      { k: 'letCall', names: [m.indent ? '_' : 'fresh', 'freshTk', 'err', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'text', ...goalArg(m)) },
       ...(stop ? [let_('cut', 'bool', F), if_(failed('stop'), [
         // (THE CUT: tk are the text's first tokens)
         set('cut', eq(E('stop', 'kind'), I(E_CUT))),
@@ -783,7 +789,7 @@ const readsBeforeFn = (m: RelexMode): Fn => {
     const steps: Stmt[] = [];
     arm.cands.forEach((c, k) => {
       if (c.tok !== null) steps.push(if_(ownCand(m, { tok: c.tok, open: c.open }), [ret('r')]));
-      const read = c.readEnd ? [let_(`e${ai}_${k}`, 'int', call(c.readEnd, 'text', 'off')), if_(gt(`e${ai}_${k}`, 'r'), [set('r', `e${ai}_${k}`)])] : [];
+      const read = typeof c.readEnd === 'number' ? [if_(gt(add('off', I(c.readEnd)), 'r'), [set('r', add('off', I(c.readEnd)))])] : c.readEnd ? [let_(`e${ai}_${k}`, 'int', call(c.readEnd, 'text', 'off')), if_(gt(`e${ai}_${k}`, 'r'), [set('r', `e${ai}_${k}`)])] : [];
       steps.push(...(read.length && c.tok === m.rxTok ? [if_(call('relexRxTried', 'text', 'toks', 'w'), read)] : read));
     });
     const test = arm.units === null ? ge('u', I(128)) : inUnits('u', unitRuns(arm.units));
@@ -1390,7 +1396,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas', take: true }, { name: 'oldTk', ty: 'toks', take: true },
       ...(L ? [{ name: 'look', ty: 'ints' as const, take: true }] : []), ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'newText', ty: 'str' },
-      { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' }, ...(L ? [{ name: 'check', ty: 'bool' as const }] : []), ...(STOP.length ? [{ name: 'lim', ty: 'int' as const }, { name: 'ask', ty: 'bool' as const }] : []), ...(m.log ? [{ name: 'log', ty: 'log' as const }] : []),
+      { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' }, ...(L ? [{ name: 'check', ty: 'bool' as const }] : []), ...(STOP.length ? [{ name: 'lim', ty: 'int' as const }, { name: 'ask', ty: 'bool' as const }] : []), ...(m.log ? [{ name: 'log', ty: 'log' as const }] : []), ...goalPar(m),
     ],
     ret: [...(['metas', 'toks'] as Ty[]), ...(L ? ['ints' as const] : []), ...(m.total ? ['ints' as const] : []), 'int', 'idx', 'idx', ...(L ? ['bool' as const] : []), ERR, ...(STOP.length ? ['toks' as const] : [])],
     body: [
@@ -1542,13 +1548,14 @@ function indentRelexStepFn(m: RelexMode): Fn {
 /** The arguments of a relexEdits call. A windowed relex TAKES the document's two lists (`toks`, `tk`: spelled as the target
  * hands a list over; the document assigns the returned ones) and its list of long readers (`look`, relexLookSplice: empty
  * in a new document, and wherever the document drops its token lists; it stays empty in a mode without reads past a token) and is told whether to check its alignment (a document with
- * validation on); a mode without one only reads the old meta (`toksRead`: spelled as the target lends a list). */
-export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; toksRead: string; tk: string; look: string; edits: string; check: string; lim: string }): string[] =>
-  (relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.edits, a.check, ...(relexMode(ir).stop ? [a.lim] : [])] : [a.text, a.toksRead, a.edits]);
+ * validation on); a mode without one only reads the old meta (`toksRead`: spelled as the target lends a list). `goal`: the document's
+ * goal word, passed where the lexer reads it (ParserIR.gates). */
+export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; toksRead: string; tk: string; look: string; edits: string; check: string; lim: string; goal: string }): string[] =>
+  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.edits, a.check, ...(relexMode(ir).stop ? [a.lim] : [])] : [a.text, a.toksRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
 /** The arguments of a relexEditsTotal call: relexEditsArgs's, and a windowed relex also TAKES the document's flagged tokens
  * (`flags`, relexFlagSplice; a mode without a window counts them afresh). */
 export const relexEditsTotalArgs = (ir: ParserIR, a: Omit<Parameters<typeof relexEditsArgs>[1], 'lim'> & { flags: string }): string[] =>
-  (relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, a.check] : [a.text, a.toksRead, a.edits]);
+  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, a.check] : [a.text, a.toksRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
 /** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
 export const relexTakes = (ir: ParserIR): boolean => relexMode(ir).window;
 
@@ -1606,7 +1613,7 @@ function relexEditsFn(m: RelexMode): Fn {
     : `Apply edits to a document's (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, tokens relexed, the alignment's prefix and suffix,\nwhether check found it to be the computed one, the lexer error or none${m.stop ? ', the tokens lexed before it, the old ones kept before those' : ''}).${m.hold ? '\nWith a lexer error: the text and lists before that edit, how many edits they hold, and the range the rest replaces.' : ' With a lexer error the lists are unspecified.'}`;
   // a total relex: the document's flagged tokens (lex-family.ts lexFlags), taken and returned (empty with a lexer error)
   const FL = m.total ? ['flags'] : [];
-  const params: Fn['params'] = [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'look', ty: 'ints', take: true }, ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'edits', ty: 'edits' }, { name: 'check', ty: 'bool' }, ...(m.stop && !m.total ? [{ name: 'lim', ty: 'int' as const }] : [])];
+  const params: Fn['params'] = [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'look', ty: 'ints', take: true }, ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'edits', ty: 'edits' }, { name: 'check', ty: 'bool' }, ...(m.stop && !m.total ? [{ name: 'lim', ty: 'int' as const }] : []), ...goalPar(m)];
   const retTy: Ty[] = ['str', 'metas', 'toks', 'ints', ...(m.total ? ['ints' as const] : []), 'int', 'idx', 'idx', 'bool', ERR, ...(m.stop && !m.total ? ['toks' as const, 'idx' as const] : [])];
   const STOP = m.stop && !m.total, stops = (toks: Ex, kept: Ex): Ex[] => (STOP ? [toks, kept] : []), stepStop = STOP ? ['stepLexed'] : [];
   if (!m.window) {
@@ -1614,10 +1621,10 @@ function relexEditsFn(m: RelexMode): Fn {
     // the flagged tokens are counted afresh
     return {
       name: nm(m, RELEX_EDITS), doc: `${doc}\nThis lexer mode has no windowed relex: the whole text is re-lexed, and the alignment computed.`,
-      params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'edits', ty: 'edits' }], ret: retTy.slice(0, 3).concat(retTy.slice(4)),
+      params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'edits', ty: 'edits' }, ...goalPar(m)], ret: retTy.slice(0, 3).concat(retTy.slice(4)),
       body: [
         let_('next', 'str', call('applyEdits', 'text', 'edits')),
-        { k: 'letCall', names: ['meta', 'fresh', 'err'], call: call(nm(m, 'scanMetaToks'), 'next') },
+        { k: 'letCall', names: ['meta', 'fresh', 'err'], call: call(nm(m, 'scanMetaToks'), 'next', ...goalArg(m)) },
         ...(m.total ? [let_('flags', 'ints', newList('ints'))] : []),
         if_(failed('err'), [ret('next', 'meta', 'fresh', ...FL, I(0), I(0), I(0), T, 'err')]),
         ...(m.total ? [set('flags', call(LEX_FLAGS_FN, 'next', 'fresh'))] : []),
@@ -1636,7 +1643,7 @@ function relexEditsFn(m: RelexMode): Fn {
     if_(and(failed('err'), gt('left', I(0))), [
       { k: 'letCall', names: ['all', 'from', 'to', 'till'], call: call('joinEdits', 'curText', 'edits', sub(sub(len('edits'), 'left'), I(1))) },
       set('relexed', add('relexed', 'stepRelexed')),
-      { k: 'setCall', names, call: call(nm(m, 'windowRelexStep'), 'curText', ...lists, 'all', 'from', 'to', { k: 'substr', s: x('all'), a: x('from'), b: x('till') }, ...check, ...NOLOG) } as Stmt,
+      { k: 'setCall', names, call: call(nm(m, 'windowRelexStep'), 'curText', ...lists, 'all', 'from', 'to', { k: 'substr', s: x('all'), a: x('from'), b: x('till') }, ...check, ...NOLOG, ...goalArg(m)) } as Stmt,
       set('next', 'all'),
       ...(hold ? [set('start', 'from'), set('end', 'to')] : []),
       set('left', I(0)),
@@ -1647,7 +1654,7 @@ function relexEditsFn(m: RelexMode): Fn {
   // of the whole text knows.
   const limitFirst = (lists: string[]): Stmt[] => m.leafToks === undefined ? [] : [
     if_(gt(len('next'), shr(I(m.leafToks), I(2))), [
-      { k: 'letCall', names: ['_', STOP ? 'firstTk' : '_', 'first', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'next') },
+      { k: 'letCall', names: ['_', STOP ? 'firstTk' : '_', 'first', ...(m.slash ? ['_'] : [])], call: call(nm(m, 'scanMetaToks'), 'next', ...goalArg(m)) },
       ret(hold ? 'curText' : 'next', ...lists, ...stopped, 'ok', 'first', ...stops('firstTk', I(0))),
     ]),
   ];
@@ -1678,13 +1685,13 @@ function relexEditsFn(m: RelexMode): Fn {
         let_('before', 'metas', newList('metas')),
         if_('check', copyMetas('before', 'toks')),
         ...(looks(m) ? [
-          { k: 'letCall', names: ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err', ...stepStop], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', 'look', ...FL, 'next', 'start', 'end', 'ins', 'check', ...NOLOG) } as Stmt,
+          { k: 'letCall', names: ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err', ...stepStop], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', 'look', ...FL, 'next', 'start', 'end', 'ins', 'check', ...NOLOG, ...goalArg(m)) } as Stmt,
           ...joinRest(['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err', ...stepStop], ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : [])], ['check']),
           if_(failed('err'), [...limitFirst(['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : [])]), ret(hold ? 'curText' : 'next', 'stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), ...stopped, 'ok', 'err', ...stops('stepLexed', 'p'))]),
           set('look', 'stepLook'),
           if_({ k: 'not', e: x('stepOk') }, [set('ok', F)]),
         ] : [
-          { k: 'letCall', names: ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err', ...stepStop], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', ...FL, 'next', 'start', 'end', 'ins', ...NOLOG) } as Stmt,
+          { k: 'letCall', names: ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err', ...stepStop], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', ...FL, 'next', 'start', 'end', 'ins', ...NOLOG, ...goalArg(m)) } as Stmt,
           ...joinRest(['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err', ...stepStop], ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : [])], []),
           if_(failed('err'), [...limitFirst(['stepToks', 'stepTk', 'look', ...(m.total ? ['stepFlags'] : [])]), ret(hold ? 'curText' : 'next', 'stepToks', 'stepTk', 'look', ...(m.total ? ['stepFlags'] : []), ...stopped, 'ok', 'err', ...stops('stepLexed', 'p'))]),
         ]),
@@ -1741,7 +1748,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn(), relexCarryFn(m), relexCarriedFn());
     if (looks(m)) {
       // The read-end routines are the lex-scan family's, printed with the scanners.
-      for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd ? [c.readEnd] : []))))) {
+      for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' ? [c.readEnd] : []))))) {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
       fns.push(...(triesRx(m) ? [valueExtern(), rxTriedFn(m)] : []), ...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), ...(reachIsEveryUnit(m.look.reach) ? [] : [inReachFn(m, u)]));
@@ -1769,8 +1776,8 @@ export function relexTotalFns(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const u = new UnitSets('relexUnitsTotal');
   const lookFns: Fn[] = [];
   if (t.window && looks(t)) {
-    const strictEnds = new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd ? [c.readEnd] : []))));
-    for (const name of new Set(t.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd && !(looks(m) && strictEnds.has(c.readEnd)) ? [c.readEnd] : []))))) {
+    const strictEnds = new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' ? [c.readEnd] : []))));
+    for (const name of new Set(t.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' && !(looks(m) && strictEnds.has(c.readEnd)) ? [c.readEnd] : []))))) {
       lookFns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
     }
     // (the matches' reads, relexOverEnd, are the strict family's: a total lex's own tokens add none, lexLookPlan)

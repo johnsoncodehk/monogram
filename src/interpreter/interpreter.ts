@@ -51,7 +51,7 @@ export function getText(node: { offset: number; end: number }, source: string): 
 }
 
 // The lexer is the generated one (lexer.ts), compiled in-process once per grammar.
-const tokenizers = new WeakMap<Grammar, (source: string, forced?: ReadonlyMap<number, boolean>) => Token[]>();
+const tokenizers = new WeakMap<Grammar, ReturnType<typeof compileTokenizer>>();
 
 export function createParser(grammar: Grammar) {
   let lex = tokenizers.get(grammar);
@@ -62,8 +62,8 @@ export function createParser(grammar: Grammar) {
   const tokenize = lex;
   // The lexer that records a character no token begins with as a token (lexer.ts `recovering`): the
   // stream a parse with slash forms runs on once the lexer's guesses fail to lex (reslash).
-  let lexTotal: ((source: string, forced?: ReadonlyMap<number, boolean>) => Token[]) | null = null;
-  const tokenizeTotal = (source: string, forced?: ReadonlyMap<number, boolean>): Token[] => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced);
+  let lexTotal: ReturnType<typeof compileTokenizer> | null = null;
+  const tokenizeTotal: ReturnType<typeof compileTokenizer> = (source, forced, goal) => (lexTotal ??= compileTokenizer(lexSpecOf(grammar), true))(source, forced, goal);
   // The rules that read a type-parameter list whose tagOpen the lexer may have opened an element at, and
   // what follows such a list in that reading (recode).
   const listRules = new Set(typeParameterLists(grammar)), textToken = grammar.elements?.text, sigStart = listRules.size > 0 ? new RegExp(signatureStart(grammar.tokens, grammar.elements!.typeParameters!.signature!), 'y') : null;
@@ -476,7 +476,7 @@ export function createParser(grammar: Grammar) {
     // (checked after the parse; its error is the text's error).
     let total = false;
     let tokens: Token[];
-    try { tokens = tokenize(source); } catch (e) { if (rxName === null) throw e; total = true; tokens = tokenizeTotal(source); }
+    try { tokens = tokenize(source, undefined, startWord); } catch (e) { if (rxName === null) throw e; total = true; tokens = tokenizeTotal(source, undefined, startWord); }
     let pos = 0;
     let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
     // The farthest piece a `cooked` template reference refused (its token index; -1: none) and the
@@ -552,8 +552,8 @@ export function createParser(grammar: Grammar) {
     // lex alike wherever the guessing one does not throw, so the stream stays a function of the log).
     function lexLog(): Token[] {
       const forced = new Map(log);
-      if (!total) try { return tokenize(source, forced); } catch { total = true; }
-      return tokenizeTotal(source, forced);
+      if (!total) try { return tokenize(source, forced, startWord); } catch { total = true; }
+      return tokenizeTotal(source, forced, startWord);
     }
     // Make nt the stream, mapping every index the parse keeps outside its frames; false when nothing changes.
     // d: the least offset whose demand changed. The tokens before it are the same in both streams (the
@@ -1697,7 +1697,7 @@ export function createParser(grammar: Grammar) {
     }
     let result: CstNode | null;
     try { result = parseRule(entry); } catch (e) { throw isOverflow(e) ? tooDeep(tokens[Math.max(pos, maxPos)]?.offset ?? source.length, e) : e; }
-    if (total) tokenize(source, new Map(log));   // the forms the parse demanded must lex (throws the lexer's error)
+    if (total) tokenize(source, new Map(log), startWord);   // the forms the parse demanded must lex (throws the lexer's error)
     const tok = tokens[pos];
     const error: ParseError | null = !result ? parseError(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`, tok?.offset ?? 0)
       : tok ? parseError(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`, tok.offset) : null;

@@ -14,8 +14,6 @@
 //                  refuses): the grammar is wrong; owed to the grammar's lane
 //    adding        valid syntax the grammar lacks, decided to be added (Stage 3 proposals, Annex B
 //                  literals)
-//    needs-parameter  depends on a goal in the lexer, or on another parameter the engine does not have
-//                  yet (roadmap item 4: parameterised productions)
 //    early-error   a static-semantic rule ("It is a Syntax Error if …" in an Early Errors clause):
 //                  not the context-free grammar's (docs/CORRECTNESS.md) but the checks' over the
 //                  tree (javascript.checks.ts), where the rule is not written yet (a file a written
@@ -24,7 +22,7 @@
 //                  names each scope declares); together they are the spec of that pass.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type Verdict = 'grammar-bug' | 'adding' | 'needs-parameter' | 'early-error' | 'unknown';
+export type Verdict = 'grammar-bug' | 'adding' | 'early-error' | 'unknown';
 export interface TestInfo {
   path: string;          // relative to the corpus root: test/language/…
   flags: string[];
@@ -50,12 +48,6 @@ const says = (t: TestInfo, re: RegExp) => re.test(t.description);
 
 export const CLASSES: CauseClass[] = [
   // ── WE-REJECT: valid JavaScript the grammar refuses ──
-  {
-    id: 'reject/annexb-html-comments', direction: 'we-reject', verdict: 'needs-parameter',
-    title: 'HTML-like comments (Annex B)',
-    why: '`<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). The goals are the parser\'s: the lexer reads every goal alike, and accepting them there would change the meaning of valid module code.',
-    match: (t) => inDir(t, /^test\/annexB\/language\/comments\//),
-  },
   {
     id: 'reject/lexer-division-after-object-literal', direction: 'we-reject', verdict: 'grammar-bug',
     title: 'a `/` after an object literal\'s `}` is lexed as a regular expression',

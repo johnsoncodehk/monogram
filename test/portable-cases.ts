@@ -227,13 +227,18 @@ const JS_GOAL_TEXTS = {
   ret: ['return;', 'if (a) return 1;'],
   mod: ['export {};', 'export const x = 1;', 'export default 1;', 'export * from "m";', 'import x from "m";', 'import "m";', 'import.meta;', 'x = import.meta.url;', 'new import.meta.x();', 'function f() { return import.meta.url; }'],
   topAwait: ['await 0;', 'await using x = null;', 'for await (x of y);'],
-  all: ['function f() { return; }', 'import("m");', 'await(0);', 'async function f() { await 0; }', 'using x = null;'],
+  all: ['function f() { return; }', 'import("m");', 'await(0);', 'async function f() { await 0; }', 'using x = null;', 'a <!--b;'],
+  // Annex B.1.1's comments, a script's alone: `<!--` anywhere, `-->` first on its line. (`a <!--b;` above parses in every goal,
+  // to `a` or to `a < !--b`: a lexer that is not handed the goal gives one tree for both.)
+  html: ['a <!-- b c', '--> a b', 'a;\n --> b c', '/* a\n */ /**/ --> b c\nd;', 'a;\u2028--> b c', '<!-- a b\n--> c d'],
+  notFirst: ['a --> b c', '/* a */ x --> b c', 'a;\n b --> c d', '`\n` --> b c'],
 };
-const JS_GOALS = {
-  script: { accept: [...JS_GOAL_TEXTS.all, 'var await;'], reject: [...JS_GOAL_TEXTS.ret, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'class C { static { return; } }'] },
-  module: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait], reject: [...JS_GOAL_TEXTS.ret, 'var await;', 'export {}; return;'] },
-  commonjs: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.ret, 'var await;'], reject: [...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'export {}; return;'] },
-};
+// (`html`: whether the grammar has Annex B.1.1's comments; javascriptreact.ts leaves them out, so it refuses them in every goal)
+const jsGoals = (html: boolean) => ({
+  script: { accept: [...JS_GOAL_TEXTS.all, ...(html ? JS_GOAL_TEXTS.html : []), 'var await;'], reject: [...(html ? [] : JS_GOAL_TEXTS.html), ...JS_GOAL_TEXTS.notFirst, ...JS_GOAL_TEXTS.ret, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'class C { static { return; } }'] },
+  module: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait], reject: [...JS_GOAL_TEXTS.html, ...JS_GOAL_TEXTS.ret, 'var await;', 'export {}; return;'] },
+  commonjs: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.ret, ...(html ? JS_GOAL_TEXTS.html : []), 'var await;'], reject: [...(html ? [] : JS_GOAL_TEXTS.html), ...JS_GOAL_TEXTS.notFirst, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'export {}; return;'] },
+});
 const JS_NO_GOAL = [...JS_GOAL_TEXTS.ret, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, ...JS_GOAL_TEXTS.all, 'var await;', 'export {}; return;'];
 // An object binding pattern's rest is `... BindingIdentifier` (13.3.3 BindingRestProperty), never a
 // pattern, in both grammars (tsc's parser reads a property name after `...`); an array binding
@@ -1140,7 +1145,7 @@ export const CASES: Case[] = [
     // that the target-agnostic emitter handles a full language end-to-end in ts/go/rust.
     // ASCII corpus only (byte-based go/rust use UTF-8 offsets, identical to the JS oracle's
     // UTF-16 offsets for ASCII; non-ASCII offset units differ inherently).
-    grammar: 'javascript', path: '../javascript.ts', goals: JS_GOALS,
+    grammar: 'javascript', path: '../javascript.ts', goals: jsGoals(true),
     accept: [
       'var x = 1, y = 2;', 'function f(a, b) { return a + b; }', 'const g = (x) => x * 2;',
       'x => x + 1;', 'a ? b : c;', 'a.b.c();', 'f(g(1, 2), 3);', '[1, 2, 3].map(f);',
@@ -1685,7 +1690,7 @@ export const CASES: Case[] = [
       'x = <a>{b,}</a>;', 'x = <a>{, b}</a>;', 'x = <a>{b, ...c}</a>;', 'x = <a b={c,} />;', '@a<T> class C {}'],
   },
   {
-    grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: JS_GOALS,
+    grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: jsGoals(false),
     accept: [
       // a regex literal is a value: the `<` behind it compares
       'x = /b/<c && d>e;',

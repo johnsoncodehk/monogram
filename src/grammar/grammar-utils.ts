@@ -88,6 +88,34 @@ export function goalOnlyMask(g: Pick<Grammar, 'params' | 'goals' | 'rules' | 'to
   for (const t of g.tokens) if (t.template?.holeCtx !== undefined) set |= ctxEquation(t.template.holeCtx, g.params).keep ^ ctxAll(g.params);
   return named & ~set;
 }
+/** Where the lexer reads a gated skip token (TokenDecl.when, TokenDecl.firstOnLine): in a parse whose GOAL word
+ *  passes `(word & mask) === val`, and (`first`) with only whitespace and skip tokens before it on its line. */
+export type TokenGate = { mask: number; val: number; first: boolean };
+/** The grammar's gated tokens, by name; null: it has none, and its lexer reads neither a goal nor a line's start for
+ *  one. A gate the lexers do not read throws by name. */
+export function tokenGates(g: Pick<Grammar, 'params' | 'goals' | 'rules' | 'tokens' | 'indent' | 'newline' | 'elements' | 'whitespace'>): Record<string, TokenGate> | null {
+  const gated = g.tokens.filter((t) => t.when !== undefined || t.firstOnLine);
+  if (gated.length === 0) return null;
+  const goalBits = goalOnlyMask(g);
+  return Object.fromEntries(gated.map((t) => {
+    const no = (why: string): never => { throw new Error(`token '${t.name}': ${t.when !== undefined ? `when: ${JSON.stringify(t.when)}` : 'firstOnLine'} ${why}`); };
+    if (!t.flags.includes('skip')) no('is read on a skip token only');
+    if (g.indent || g.newline || g.whitespace || g.elements) no("is not read by the lexer of a grammar with `indent`, `newline`, `whitespace: 'token'` or `elements`");
+    const { mask, val } = t.when === undefined ? { mask: 0, val: 0 } : whenTest(t.when, g.params);
+    if ((mask & ~goalBits) !== 0) no('names a parameter that is not set by the goals only: the lexer knows the goal of a parse, not the context of a token');
+    if (t.firstOnLine && !g.tokens.some((x) => x.regexContext)) no('needs a token with `regexContext`: only that lexer keeps whether a token came before');
+    return [t.name, { mask, val, first: t.firstOnLine === true }];
+  }));
+}
+/** The grammar without the skip tokens of one goal (TokenDecl.when), for a reader that knows no goal: the text
+ *  highlighters, tree-sitter, an editor's language configuration. Itself where it has none. */
+const goalFreeViews = new WeakMap<object, unknown>();
+export function goalFreeView<G extends { tokens: Grammar['tokens'] }>(g: G): G {
+  if (!g.tokens.some((t) => t.when !== undefined)) return g;
+  let view = goalFreeViews.get(g) as G | undefined;
+  if (view === undefined) goalFreeViews.set(g, view = { ...g, tokens: g.tokens.filter((t) => t.when === undefined) });
+  return view;
+}
 /** The number of distinct values of the context word: a key that joins a position with a word
  *  (the packrat memo's) is `pos * ctxSpan + word`. */
 export const ctxSpan = (params: CtxParams | undefined): number => 1 << Object.keys(params ?? {}).length;
