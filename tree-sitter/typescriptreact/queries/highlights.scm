@@ -87,7 +87,7 @@
   "override" "accessor" "default" "private" "declare" "extends" "switch" "export"
   "module" "public" "static" "target" "source" "const" "using" "class"
   "async" "case" "with" "from" "type" "enum" "meta" "let"
-  "var" "get" "set" "out" "as"
+  "var" "out" "get" "set" "as"
 ] @keyword
 [
   "constructor" "function" "=>"

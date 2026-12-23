@@ -1144,6 +1144,55 @@
         "include": "@typeEntry"
       },
       [
+        "(?:>>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|>>|\\*\\*|\\||&|\\*|=|\\^|%|~)(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "operator",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:\\?|@)(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "delimiter",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:case(?![\\w$])|delete(?![\\w$])|extends(?![\\w$])|instanceof(?![\\w$])|return(?![\\w$])|throw(?![\\w$])|typeof(?![\\w$])|void(?![\\w$]))(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "keyword",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:<<)(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "operator",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:\\[)(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "delimiter.square",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:\\()(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "delimiter.parenthesis",
+          "switchTo": "@member"
+        }
+      ],
+      [
+        "(?:await(?![\\w$]))(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "keyword",
+          "switchTo": "@member"
+        }
+      ],
+      [
         "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|export|const|super|defer|let|var|using|if|for|while|switch|require|break|continue|debugger|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
@@ -2330,6 +2379,55 @@
       {
         "include": "@typeEntry"
       },
+      [
+        "(?:>>>=|\\.\\.\\.|\\*\\*=|<<=|>>=|\\?\\?=|\\|\\|=|&&=|===|!==|>>>|=>|\\+=|-=|\\*=|%=|&=|\\|=|\\^=|\\?\\?|\\|\\||&&|==|!=|<=|>=|>>|\\*\\*|\\||&|\\*|=|\\^|%|~)(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "operator",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:\\?|@)(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "delimiter",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:case(?![\\w$])|delete(?![\\w$])|extends(?![\\w$])|instanceof(?![\\w$])|return(?![\\w$])|throw(?![\\w$])|typeof(?![\\w$])|void(?![\\w$]))(?=\\s*(?:abstract|accessor|constructor|declare|get|implements|interface|let|module|namespace|of|out|override|private|protected|public|satisfies|set|static|type|using)(?![\\w$]))",
+        {
+          "token": "keyword",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:<<)(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "operator",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:\\[)(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "delimiter.square",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:\\()(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "delimiter.parenthesis",
+          "next": "@memberN"
+        }
+      ],
+      [
+        "(?:await(?![\\w$]))(?=\\s*(?:constructor|get|interface|is|module|namespace|of|satisfies|set|type)(?![\\w$]))",
+        {
+          "token": "keyword",
+          "next": "@memberN"
+        }
+      ],
       {
         "include": "@keywordName"
       },

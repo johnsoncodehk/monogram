@@ -406,6 +406,10 @@ const cases: Case[] = [
     // A word of a type is a value where what stands before it takes one, and a type in one.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('words of types', 'support.type.primitive')(scope, ['f(symbol); a.b(any, c); d(e, object);', 'if (number) {}', 'return string;', 'a = !never && unknown;', 'let bigint = a;', 'for (const b in object) {}', 'c = d as string;', 'type A = number', '  | symbol', '  | (any);'],
       ['!0 symbol', '!0 any', '!0 object', '!1 number', '!2 string', '!3 never', '!3 unknown', '!4 bigint', '!5 object', '6 string', '7 number', '8 symbol', '9 any']) : []),
+    // A keyword word is a name behind what an operand follows and the keyword never does; it stays the keyword elsewhere.
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? names(scope, ['return out', 'a = b ? module : c;', 'd = [module, e];', 'out[f] = g;', 'export { default as h };', 'i = j as K;', 'interface L<out M> {}', 'class N { readonly o = 1; }', 'for (const p of (q)) {}'],
+      ['0 out', '1 module', '2 module', '3 out', '!4 as', '!5 as', '!6 out', '!7 readonly', '!8 of']) : []),
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? callees(scope, ['a = () => of(b);', 'c(readonly(d));'], ['0 of', '1 readonly']) : []),
     // A word that is one after a `.` only (`new.target`) is a name elsewhere, and so is one before `as T` or `of`.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? names(scope, ['a = b && target', 'a = type as B; b = out as C;', 'for (const type of d) {}', 'if (type instanceof E) {}', "import { type as } from 'g';", 'class H { static async i() {} }'],
       ['0 target', '1 type', '1 out', '3 type', '!4 type', '!5 static', '!5 async']) : []),

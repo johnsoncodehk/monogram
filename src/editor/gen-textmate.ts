@@ -6465,16 +6465,38 @@ function finishedRules(of: Grammar): TmGrammar {
     // (`{ type: … }`, `return out;`, `set('k', v)`, `accessor.get()`). Scoped as the name it is (a
     // callee as a function, else a plain variable); ranked before every keyword group.
     const kwNames = facts.keywordNameGroups;
-    const kwNamePats: TmPattern[] = kwNames.flatMap(({ words, always, ahead }) => [
-      ...always.includes('(') ? [{ match: `${keywordAlternation(words)}(?=\\s*\\()`, name: `entity.name.function.${langName}` }] : [],
-      { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` },
-    ]);
+    // (A group that a `(` may follow lists its words once for both: a list costs to compile, and is read at every word.)
+    const kwNamePats: TmPattern[] = kwNames.map(({ words, always, ahead }) => always.includes('(') && words.every(w => /^\w+$/.test(w)) ? {
+      match: `\\b(?=(?:${words.map(escapeRegex).join('|')})\\b)(?:(\\w++)(?=\\s*\\()|(\\w++)(?=\\s*${ahead}))`,
+      captures: { '1': { name: `entity.name.function.${langName}` }, '2': { name: `variable.other.readwrite.${langName}` } },
+    } : { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` });
     // … and what comes after it is an operator written as a word, with its operand (`type as T`: namesBeforeWords).
     // (The operator is asked for ahead of the words: most words have none behind them, and that is one test for all. A
     // grammar without types goes without: up to 1.5% of the work on a file, and none of its names was drawn wrong for it in 2,283 files.)
     for (const { words, operators } of hasTypeAnnotations ? facts.namesBeforeWords : []) {
       const ops = `(?:${operators.map(escapeRegex).join('|')})\\s`;
       kwNamePats.push({ match: `\\b(?=[${nameChars}]++\\s++${ops})${keywordAlternation(words)}(?=\\s+${ops}\\s*(?!${ops})[${nameChars}"'\\[{(])`, name: `variable.other.readwrite.${langName}` });
+    }
+    // … and what stands before it is followed by an operand, and never by the keyword (`= module`, `[as]`, `return out`:
+    // namesAfter). (The words are asked for first, so that no other place pays for the texts. A grammar without types goes
+    // without: 2.5% more to compile, for 6 names in 4,173 files.)
+    const after = (hasTypeAnnotations ? facts.namesAfter : []).map(({ words, symbols, after }) => {
+      const signs = symbols.filter(l => l.length === 1).map(escapeForCharClass).join(''), texts = [...signs ? [`[${signs}]`] : [], ...symbols.filter(l => l.length > 1).map(escapeRegex)];
+      return { words: words.filter(w => !contextDeclaredKws.has(w)), before: [...texts, ...[...texts, ...after.map(w => `\\b${escapeRegex(w)}`)].map(t => `${t}\\s`)] };
+    });
+    if (after.length) {
+      // (A list of words is long and says nearly the same for each text: each names the words it is not for, where those
+      // are fewer. The word itself is read as `\w`, so that this rule is one with those beside it: join-match-rules.)
+      const all = [...new Set(after.flatMap(a => a.words))], listed = (words: string[]) => `(?:${words.map(escapeRegex).join('|')})\\b`;
+      const only = (words: string[]) => {
+        const not = all.filter(w => !words.includes(w));
+        return !not.length ? '' : not.length < words.length ? `(?!${listed(not)})` : `(?=${listed(words)})`;
+      };
+      const word = all.every(w => /^\w+$/.test(w)) ? '\\w++' : wholeName;
+      kwNamePats.push({
+        match: `\\b(?=${listed(all)})(?:${after.map(({ words, before }) => `${only(words)}(?<=${before.join('|')})`).join('|')})(?:(${word})(?=\\s*\\()|(${word}))`,
+        captures: { '1': { name: `entity.name.function.${langName}` }, '2': { name: `variable.other.readwrite.${langName}` } },
+      });
     }
     // A word that a `:` follows as a clause and as a key alike (`default:`): a key where its line shows
     // it (clauseKeys). What stands before the word is asked after the word is read, so that no other word

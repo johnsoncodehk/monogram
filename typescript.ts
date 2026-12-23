@@ -1432,7 +1432,7 @@ export default defineGrammar({
     'storage.type.namespace': ['namespace', 'module'],
     'storage.modifier': [
       'public', 'private', 'protected',
-      'static', 'readonly', 'abstract', 'override', 'declare', 'async', 'accessor',
+      'static', 'readonly', 'abstract', 'override', 'declare', 'async', 'accessor', 'out',
     ],
     'storage.type.property': jsScopes['storage.type.property'],
     'keyword.other.extends': ['extends', 'implements'],

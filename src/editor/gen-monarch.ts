@@ -921,8 +921,21 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   // the declaration heads push in a base state and in a hole alike: one state, included by both
   const typeEntry: MonarchRule[] = typeEntryRules.length ? [{ include: '@typeEntry' }] : [];
   if (typeEntryRules.length) tokenizer['typeEntry'] = typeEntryRules;
-  const identRules = [...typeEntry, ...kwNameModeRules, ...kwName, identRule];
-  const identRulesInterp = [...typeEntry, ...kwName, identRuleInterp];
+  // … and so is such a word behind what an operand follows and the keyword never does (highlight-facts' namesAfter, which
+  // TextMate reads too): `= module`, `=> of(1)`, `return out`. Monarch sees nothing before a rule's match, so that sign or
+  // word looks ahead for one of them and enters the state that reads the next word as a name (`member`, below).
+  const nameEntry = (nested: boolean): MonarchRule[] => (facts.typeAnnotations && facts.memberAccessTexts.some(t => allLiterals.has(t)) ? facts.namesAfter : []).flatMap(({ words, symbols, after }) => {
+    const ws = words.filter(w => identKeywordToken.has(w));
+    if (!ws.length) return [];
+    const ahead = `(?=\\s*(?:${ws.map(escapeRegex).join('|')})${wordEnd})`, byToken = new Map<string, string[]>();
+    const add = (token: string, re: string) => (byToken.get(token) ?? byToken.set(token, []).get(token)!).push(re);
+    // (an accessor has the rule below; `<` and a `/` have their own)
+    for (const l of symbolicLiterals.filter(l => symbols.some(s => l.endsWith(s)) && !facts.memberAccessTexts.includes(l) && !(angle && (l === '<' || l === '>')) && !(regexToken && l[0] === '/')).sort((a, b) => b.length - a.length)) add(symbolToken.get(l) ?? 'delimiter', escapeRegex(l));
+    for (const w of after) add(identKeywordToken.get(w) ?? 'keyword', escapeRegex(w) + wordEnd);
+    return [...byToken].map(([token, res]) => [`(?:${res.join('|')})${ahead}`, nested ? { token, next: '@memberN' } : { token, switchTo: '@member' }] as MonarchRule);
+  });
+  const identRules = [...typeEntry, ...nameEntry(false), ...kwNameModeRules, ...kwName, identRule];
+  const identRulesInterp = [...typeEntry, ...nameEntry(true), ...kwName, identRuleInterp];
 
   // ── Operators & structural punctuation ──
   // Closers (`)`,`]`,`}`) → value position; everything else (openers, `,`, ops,

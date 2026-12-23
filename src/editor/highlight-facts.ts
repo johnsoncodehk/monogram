@@ -535,8 +535,8 @@ export function loopConnectorKeywords(grammar: Grammar): Set<string> {
  * `{`/`...` (a binding pattern / rest the shared member-body rules permit), or
  * another such modifier. Modifiers whose FOLLOW also contains a non-member token
  * — `(` / `=>` (`async () =>`), `{` reached as a *block* / `+`/`-` (`static {…}`,
- * `static +readonly [`), `<` (`async <T>()`), a type-operator operand
- * (`readonly (A|B)[]`), or a declaration keyword (`declare function`) — are NOT
+ * `static +readonly [`), `<` (`async <T>()`),
+ * or a declaration keyword (`declare function`) — are NOT
  * pure prefixes: their flat unconditional match stays correct, so they are
  * excluded. Language-agnostic: reads only the rule graph and the scope map.
  */
@@ -605,7 +605,8 @@ export function findContextualAccessibilityModifiers(grammar: Grammar): Set<stri
     else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
     else if (e.type === 'sep') walk(e.element);
   };
-  for (const r of grammar.rules) walk(r.body);
+  // (a type reads the word by a rule of its own: what follows it there, `readonly (A | B)[]`, says nothing here)
+  for (const r of grammar.rules) if (!r.flags.includes('type')) walk(r.body);
 
   // A follower literal begins a member/binding name iff its first char is an
   // identifier-start char or one of `[ * # @ " ' { ...` / a digit. A decorator, a spread `...`
@@ -2558,6 +2559,118 @@ export interface TypeContext {
   conflicts: { literal: string; reads: 'type' | 'closer' }[];
 }
 
+/** The words that are keywords in some places and names in others, by what stands right before them where they can only
+ *  be the name: something an operand follows and the keyword never does (`= module`, `[as]`, `return out`, `=> of(`). The
+ *  mirror of keywordFollowers. Types are left out: a type's words are read inside a type only. */
+export interface NamesAfter { words: string[]; symbols: string[]; after: string[] }
+export function namesAfter(grammar: Grammar): NamesAfter[] {
+  const g = armGraph(grammar), { prattRules } = analyzeGrammar(grammar), types = highlightFacts(grammar).typeRuleNames;
+  const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const)), ruleOf = (p: number) => grammar.rules[g.ruleIndex[g.root[p]]].name;
+  const ops = (position: string) => grammar.precs.flatMap(l => l.operators.filter(o => o.position === position).map(o => o.value));
+  const opsOf: Record<string, string[]> = { op: ops('infix'), prefix: ops('prefix'), postfix: ops('postfix') };
+  const rootOf = new Map<string, number>(), sepRoot = new Map<RuleExpr, number>();
+  g.body.forEach((b, r) => { if (g.rootKind[r] === 'rule') rootOf.set(grammar.rules[g.ruleIndex[r]].name, r); else sepRoot.set(b, r); });
+  const rootAt = (x: RuleExpr) => x.type === 'ref' ? rootOf.get(x.name) : x.type === 'sep' ? sepRoot.get(x.element) : undefined;
+  const uses: number[][] = g.body.map(() => []), firsts: number[][] = [], lasts: number[][] = [], preds: number[][] = g.node.map(() => []);
+  g.node.forEach((x, p) => { const r = rootAt(x); if (r !== undefined) uses[r].push(p); });
+  // What stands before what, on ONE line: an item that repeats stands before itself, and an arm that only a line's end or
+  // the text behind it ends (`not(sameLine)`, a statement without its `;`) ends nothing here.
+  const literalsOf = (e: RuleExpr): string[] => e.type === 'literal' ? [e.value] : e.type === 'alt' ? e.items.flatMap(literalsOf) : e.type === 'group' ? literalsOf(e.body) : [];
+  const guards = new Map<number, string[]>();   // the words a `not` right before an item refuses there
+  g.body.forEach((body, r) => {
+    let next = g.rootFrom[r];
+    type Part = { first: number[]; last: number[]; nullable: boolean };
+    const link = (from: number[], to: number[]) => { for (const t of to) preds[t].push(...from); };
+    const walk = (e: RuleExpr): Part => {
+      switch (e.type) {
+        case 'seq': return e.items.map(walk).reduce((a, b, i) => {
+          const guard = e.items[i - 1];
+          if (guard?.type === 'not') for (const p of b.first) guards.set(p, literalsOf(guard.body));
+          link(a.last, b.first);
+          return { first: a.nullable ? [...a.first, ...b.first] : a.first, last: b.nullable ? [...a.last, ...b.last] : b.last, nullable: a.nullable && b.nullable };
+        }, { first: [], last: [], nullable: true });
+        case 'alt': { const of = e.items.map(walk); return { first: of.flatMap(x => x.first), last: of.flatMap(x => x.last), nullable: of.some(x => x.nullable) }; }
+        case 'group': return walk(e.body);
+        case 'not': return { first: [], last: [], nullable: e.body.type !== 'sameLine' && !(e.body.type === 'not' && e.body.body.type === 'literal') };
+        case 'quantifier': {
+          const of = walk(e.body);
+          if (e.kind !== '?') link(of.last, of.first);
+          return e.kind === '+' ? of : { ...of, nullable: true };
+        }
+        default: return { first: [next], last: [next++], nullable: false };
+      }
+    };
+    const whole = walk(body);
+    firsts.push(whole.first); lasts.push(whole.last);
+  });
+  const empty = (x: RuleExpr) => zeroWidthItem(x) || x.type === 'assignTarget' || ruleIsNullable(x, byName);
+  // the literals an item may end with (a type's own are read in its region)
+  const ends = (p: number, out: Set<string>, seen: Set<number>): void => {
+    if (seen.has(p)) return;
+    seen.add(p);
+    const x = g.node[p], r = rootAt(x);
+    for (const l of x.type === 'literal' ? [x.value] : opsOf[x.type] ?? []) out.add(l);
+    if (r !== undefined && !(x.type === 'ref' && types.has(x.name))) for (const l of lasts[r]) ends(l, out, seen);
+    if (empty(x)) for (const q of preds[p]) ends(q, out, seen);
+  };
+  const endsOf = new Map<number, Set<string>>();
+  // the literals that may stand right before a place (at the start of an arm: before the uses of its rule)
+  const before = (p: number, out: Set<string>, seen: Set<number>): void => {
+    if (seen.has(p)) return;
+    seen.add(p);
+    for (const q of preds[p]) {
+      if (!endsOf.has(q)) { const of = new Set<string>(); ends(q, of, new Set()); endsOf.set(q, of); }
+      for (const l of endsOf.get(q)!) out.add(l);
+      if (empty(g.node[q])) before(q, out, seen);
+    }
+    if (firsts[g.root[p]].includes(p)) for (const u of uses[g.root[p]]) {
+      const x = g.node[u];
+      if (types.has(ruleOf(u))) continue;
+      if (x.type === 'sep') out.add(x.delimiter);
+      before(u, out, seen);
+    }
+  };
+  // The words an expression refuses as its name are no names (`if`).
+  const identifiers = new Set(grammar.tokens.filter(t => t.identifier).map(t => t.name)), refused = new Set<string>();
+  const atoms = (e: RuleExpr): void => {
+    if (e.type === 'alt') e.items.forEach(atoms);
+    else if (e.type === 'group') atoms(e.body);
+    else if (e.type === 'seq' && e.items.at(-1)?.type === 'ref' && identifiers.has((e.items.at(-1) as { name: string }).name) && e.items.slice(0, -1).every(i => i.type === 'not')) for (const i of e.items) if (i.type === 'not') literalsOf(i.body).forEach(l => refused.add(l));
+  };
+  for (const r of prattRules) if (byName.has(r)) atoms(byName.get(r)!);
+  // Nor are those a rule of their own draws where they are keywords, and those that are one after a `.` only.
+  const { keywordFollowers: { members }, alwaysBeforeString, importStar: { phaseModsByKw } } = highlightFacts(grammar);
+  const placed = new Set([...members, ...[...phaseModsByKw.values()].flat(), ]);
+  const isName = (k: string) => !refused.has(k) && !placed.has(k) && !alwaysBeforeString(k) && /^(?:keyword|storage)\./.test(getScope(grammar.scopeOverrides, k) ?? 'keyword.');
+  const operand = new Set<string>(), seen = new Set<number>(), keywords = new Map<string, Set<string>>();
+  g.node.forEach((e, p) => {
+    if (types.has(ruleOf(p))) return;
+    if (e.type === 'ref' && prattRules.has(e.name)) before(p, operand, seen);
+    for (const k of e.type === 'literal' ? [e.value] : opsOf[e.type] ?? []) if (isKeywordLiteral(k) && isName(k)) before(p, keywords.get(k) ?? keywords.set(k, new Set()).get(k)!, new Set());
+  });
+  // (a sign that ends a comment too tells nothing)
+  const commentEnds = (highlightFacts(grammar).regexLiteral?.blockComments ?? []).map(c => c.end.replaceAll('\\', ''));
+  const byText = new Map<string, string[]>(), last = (l: string) => l[l.length - 1];
+  const signs = [...operand].filter(l => !isKeywordLiteral(l) && !commentEnds.some(e => e.endsWith(l)));
+  // (nor does a word where any may be the name before the keyword: `export { default as a }`)
+  const anyName = (k: string, w: string) => g.node.some((e, p) => (e.type === 'literal' ? [e.value] : opsOf[e.type] ?? []).includes(k) && !types.has(ruleOf(p))
+    && preds[p].some(q => { const x = g.node[q]; return x.type === 'ref' && identifiers.has(x.name) && !guards.get(q)?.includes(w); }));
+  for (const [word, texts] of keywords) {
+    const free = signs.filter(l => ![...texts].some(t => t.endsWith(l)));
+    // (a last sign that every such text may have stands for all of them)
+    const whole = new Set(free.map(last).filter(c => ![...texts, ...signs.filter(l => !free.includes(l))].some(t => last(t) === c)));
+    for (const t of new Set([...free.map(l => whole.has(last(l)) ? last(l) : l), ...[...operand].filter(l => isKeywordLiteral(l) && refused.has(l) && !texts.has(l) && !anyName(word, l))])) (byText.get(t) ?? byText.set(t, []).get(t)!).push(word);
+  }
+  // Two groups and no more: the texts that tell (nearly) every word, and those that tell most words (a bracket, which a
+  // modifier follows too), each for the words that all its texts tell. A list of words for every text costs an engine four
+  // times what the rule is worth, and a text that tells of a few words only is asked for at every other word.
+  const all = [...new Set([...byText.values()].flat())].sort(), told = (from: number, to: number): NamesAfter => {
+    const texts = [...byText].filter(([, words]) => words.length >= from * all.length && words.length < to * all.length);
+    return { words: all.filter(w => texts.every(([, words]) => words.includes(w))), symbols: longestFirstOf(texts.map(([t]) => t).filter(t => !isKeywordLiteral(t))), after: texts.map(([t]) => t).filter(isKeywordLiteral).sort() };
+  };
+  return [told(0.9, 2), told(0.5, 0.9)].filter(({ words, symbols, after }) => words.length && symbols.length + after.length);
+}
+
 /** After which text on its line a built-in type's word (`string`, which no rule holds) is any name and
  *  no type, as a pattern: what may follow a name, and neither closes a type position nor goes on a
  *  type. A type that an operator of expressions opens (`x as string`) may be followed by all an
@@ -3229,6 +3342,7 @@ const FACTS = {
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
   objectKeys: (g: Grammar) => objectKeys(g),
+  namesAfter: (g: Grammar) => namesAfter(g),
   notTypeAhead: (g: Grammar) => notTypeAhead(g),
   beforeValueOnly: (g: Grammar) => beforeValueOnly(g),
   namesBeforeWords: (g: Grammar) => namesBeforeWords(g),
