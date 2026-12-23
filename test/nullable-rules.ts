@@ -102,10 +102,25 @@ check('the inlined form parses what the filler form silently rejected', (() => {
   }
 }
 
-// ── 3. There is no opt-out: the former `allowNullableRules` key is not honoured ──
-let optOutRejected = false;
-try { filler({ allowNullableRules: true }); } catch { optOutRejected = true; }
-check('a stray `allowNullableRules: true` does not exempt a nullable rule', optOutRejected);
+// ── 3. What nothing reads is refused by name: a key, a RegExp for a pattern, an emit option ──
+// (Node runs a grammar without type-checking it: a misspelling was dropped without a word.)
+const refusal = (run: () => unknown): string => { try { run(); return ''; } catch (e) { return (e as Error).message; } };
+check('a stray `allowNullableRules: true` is refused as an unknown key, and exempts nothing', refusal(() => filler({ allowNullableRules: true })).includes("grammar 'filler': unknown key 'allowNullableRules' (known: name, "));
+{
+  const Program = rule(() => [[many(IDENT)]]);
+  const of = (tokens: object, rules: object = { Program }) => () => defineGrammar({ name: 'r', tokens, rules } as any);
+  check('an unknown token key names the token', refusal(of({ WS, IDENT: token(plus(oneOf('a')), { skipp: true } as any) })).startsWith("token 'IDENT': unknown key 'skipp'"));
+  check('an unknown rule key names the rule', refusal(of({ WS, IDENT }, { Program: rule(() => [IDENT], { lable: 'x' } as any) })).startsWith("rule 'Program': unknown key 'lable'"));
+  check('a RegExp as a token pattern names the token', refusal(of({ WS, IDENT: token(/a+/ as any) })).startsWith("token 'IDENT': its pattern is not a token pattern"));
+  check('a RegExp inside a pattern too', refusal(of({ WS, IDENT: token(plus(/a/ as any)) })).startsWith("token 'IDENT': its pattern is not a token pattern"));
+  check('a token `tokens` does not list names the rule', refusal(of({ WS }, { Program })).startsWith("rule 'Program': it reads a token that `tokens` of defineGrammar does not list"));
+  check('an unknown emit option names the known ones', refusal(() => emitParser(inlined(), tsTarget, { recover: true } as any)) === "emitParser: unknown option 'recover' (known: recovery, trivia, shape, checks)");
+  check('the target refuses it too, asked directly', refusal(() => tsTarget.emitParser(inlined(), { check: 1 } as any)).startsWith("emitParser: unknown option 'check'"));
+  // The interpreter's error says where, as the emitted parsers' SyntaxError does: a lexer's and a parser's.
+  const at = (src: string): unknown => { try { createParser(inlined()).parse(src); return null; } catch (e) { return (e as { offset?: unknown }).offset; } };
+  check('the interpreter\'s parse error has its offset', at('a,b ,') === 4);
+  check('the interpreter\'s lexer error has its offset', at('a #') === 2);
+}
 
 // ── 4. The shipped grammars have no nullable non-entry rule ──
 let yaml: any = null;

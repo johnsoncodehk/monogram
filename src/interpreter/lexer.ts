@@ -386,6 +386,8 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`// window-truncation retry: a matcher failing at the WINDOW edge is not a lex`);
   emit(`// error — the caller re-materializes a larger window`);
   emit(`const LEX_RETRY = { retry: true };`);
+  // a lexer error says where, as the emitted parsers' SyntaxError does (docs/TARGETS.md "Errors and tokens")
+  emit(`const lexFail = (message, offset) => Object.assign(new Error(message), { offset });`);
   emit(`let lexWindowMore = false;`);
   emit(`let lexSrcBase = 0;`);
   emit(`let lexDiagBase = 0;   // docLex floor for the current window (its own emissions sit above)`);
@@ -588,7 +590,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`  }`);
     // At the end of the input, where the closer is missing (pos may be one past it: an escape's
     // backslash as the last character skipped two units).
-    emit(`  throw new Error('Unterminated template literal at offset ' + source.length);`);
+    emit(`  throw lexFail('Unterminated template literal at offset ' + source.length, source.length);`);
     emit(`}`);
   }
   if (indent) emitIndentHelpers(emit, indent, keyValueSep, compactIndicators, docMarkers);
@@ -730,7 +732,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`      const m = LX_TAG_HANDLE.exec(source.slice(rawOff, rawEnd));`);
     emit(`      const handle = m ? m[1] : null;`);
     emit(`      if (handle && !LX_TAG_BUILTINS.has(handle) && !declaredHandles.has(handle)) {`);
-    emit(`        throw new Error("Undeclared tag handle '" + handle + "' at offset " + off);`);
+    emit(`        throw lexFail("Undeclared tag handle '" + handle + "' at offset " + off, off);`);
     emit(`      }`);
     emit(`    }`);
   }
@@ -796,7 +798,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`      if (flowDepth === 0 && tokN > 0 && ${punctIs('tokN - 1', indicatorLits)}) {`);
       emit(`        let q = pos; while (q < n && (source.charCodeAt(q) === 32 || source.charCodeAt(q) === 9)) q++;`);
       emit(`        if (source.slice(pos, q).includes('\\t') && lxStartsBlock(source, q, tkT[tokN - 1] !== ${puT(keyValueSep)})) {`);
-      emit(`          throw new Error('Tab character used in indentation at offset ' + pos);`);
+      emit(`          throw lexFail('Tab character used in indentation at offset ' + pos, pos);`);
       emit(`        }`);
       emit(`      }`);
     }
@@ -825,7 +827,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`          const isComment = ${indentComment !== undefined ? startsWithExpr('source', 'q', indentComment) : 'false'};`);
       emit(`          const isClose = q < n && ${ccIn('fc', flowClose)};`);
       emit(`          if (!blank && !isComment && !isClose && col <= flowValueIndent) {`);
-      emit(`            throw new Error('Flow collection line is not sufficiently indented at offset ' + q);`);
+      emit(`            throw lexFail('Flow collection line is not sufficiently indented at offset ' + q, q);`);
       emit(`          }`);
       emit(`        }`);
       emit(`      }`);
@@ -981,7 +983,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`${i2}      const sp = line.length - line.replace(/^ +/, '').length;`);
       emit(`${i2}      if (sp <= nodeParent) { bad = pos + k + 1; break; }`);
       emit(`${i2}    }`);
-      emit(`${i2}    if (bad >= 0) throw new Error('Multi-line quoted scalar continuation is not sufficiently indented at offset ' + bad);`);
+      emit(`${i2}    if (bad >= 0) throw lexFail('Multi-line quoted scalar continuation is not sufficiently indented at offset ' + bad, bad);`);
       emit(`${i2}  }`);
       emit(`${i2}}`);
     }
@@ -994,7 +996,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       const plen = (identPrefixByName.get(m.name) ?? '').length;
       emit(`${i2}if (!lexIdentValid(m[0], ${plen})) {`);
       emit(`${i2}  if (lexWindowMore) throw LEX_RETRY;`);
-      emit(`${i2}  if (!recovering) throw new Error("Invalid identifier escape at offset " + pos + ": '" + m[0] + "'");`);
+      emit(`${i2}  if (!recovering) throw lexFail("Invalid identifier escape at offset " + pos + ": '" + m[0] + "'", pos);`);
       emit(`${i2}  docLex.push({ offset: pos + lexSrcBase, end: pos + lexSrcBase + m[0].length, kind: 3, ch: m[0] });`);
       emit(`${i2}}`);
     }
@@ -1239,7 +1241,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`      pos += 1;`);
   emit(`      ${CONT}`);
   emit(`    }`);
-  emit(`    throw new Error("Unexpected character at offset " + pos + ": '" + String.fromCodePoint(source.codePointAt(pos)) + "'");`);
+  emit(`    throw lexFail("Unexpected character at offset " + pos + ": '" + String.fromCodePoint(source.codePointAt(pos)) + "'", pos);`);
   emit(`  }`);
   if (indent) {
     emit(`  while (indentStack.length > 1) { indentStack.pop(); tkPush(${kOf(indent.dedentToken)}, 0, pos, pos); }`);
@@ -1414,7 +1416,7 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
     emit(`      foldOpen = false;`);
   }
   // §6.1: a tab is illegal where the leading whitespace is a block-structural node's indentation.
-  emit(`      if (ch === 9 && lxStartsBlock(source, text, true)) throw new Error('Tab character used in indentation at offset ' + p);`);
+  emit(`      if (ch === 9 && lxStartsBlock(source, text, true)) throw lexFail('Tab character used in indentation at offset ' + p, p);`);
   emit(`      if (col > top) {`);
   emit(`        indentStack.push(col);`);
   emit(`        tkPush(${kIndent}, 0, pos, pos);`);
@@ -1461,7 +1463,7 @@ function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok:
   emit(`          let t = q; while (t < n && (source.charCodeAt(t) === 32 || source.charCodeAt(t) === 9)) t++;`);
   emit(`          const tc = source.charCodeAt(t);`);
   emit(`          if (t >= n || tc === 10 || tc === 13) {`);
-  emit(`            if (c <= nodeParent) throw new Error('Tab character used in indentation at offset ' + q);`);
+  emit(`            if (c <= nodeParent) throw lexFail('Tab character used in indentation at offset ' + q, q);`);
   emit(`            if (!sawContent && c > maxLeadingBlankCol) maxLeadingBlankCol = c;`);
   emit(`            p = t + 1; if (tc === 13 && source.charCodeAt(p) === 10) p++;`);
   emit(`            continue;`);
@@ -1471,7 +1473,7 @@ function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok:
   emit(`        const isContent = pinnedContentCol >= 0 ? c >= pinnedContentCol : c > nodeParent;`);
   emit(`        if (isContent) {`);
   emit(`          if (!sawContent && maxLeadingBlankCol > c && !explicitIndicator) {`);
-  emit(`            throw new Error('Block scalar leading empty line is more indented than content at offset ' + q);`);
+  emit(`            throw lexFail('Block scalar leading empty line is more indented than content at offset ' + q, q);`);
   emit(`          }`);
   emit(`          sawContent = true;`);
   emit(`          let e = q; while (e < n && source.charCodeAt(e) !== 10) e++; p = e < n ? e + 1 : e;`);

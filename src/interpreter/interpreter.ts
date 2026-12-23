@@ -28,13 +28,16 @@ export interface CstLeaf {
 export type CstChild = CstNode | CstLeaf;
 
 /** The error a parse throws for a text it does not derive. `at`: how far the parse read before it could not go on. */
-export type ParseError = Error & { at?: number };
+export type ParseError = Error & { offset: number; at?: number };
+// The error of a text the grammar does not derive: `offset` as the emitted parsers' SyntaxError has it (where the
+// message says it stopped), `at` the deepest token the parse reached.
+const parseError = (message: string, offset: number, options?: ErrorOptions): ParseError => Object.assign(new Error(message, options), { offset });
 /** The error for a text nested deeper than the native stack holds: no verdict on the text, and no fault of the
  * program either (`tooDeep` tells it from both). `node --stack-size` moves the limit. The generated parsers have a
  * fixed one instead (src/ir/parser-ir.ts DEPTH_LIMIT). */
-export type TooDeepError = RangeError & { tooDeep: true };
+export type TooDeepError = RangeError & { tooDeep: true; offset: number };
 export const tooDeep = (offset: number, cause: unknown): TooDeepError =>
-  Object.assign(new RangeError(`unexpected nesting at offset ${offset}: deeper than the stack holds (Maximum call stack size exceeded)`, { cause }), { tooDeep: true as const });
+  Object.assign(new RangeError(`unexpected nesting at offset ${offset}: deeper than the stack holds (Maximum call stack size exceeded)`, { cause }), { tooDeep: true as const, offset });
 /** Whether `e` is the engine's own stack overflow. */
 export const isOverflow = (e: unknown): boolean => e instanceof RangeError && e.message === 'Maximum call stack size exceeded';
 
@@ -637,7 +640,7 @@ export function createParser(grammar: Grammar) {
         w = base;
         for (let j = base; j < log.length; j++) if (log[j][0] !== d) log[w++] = log[j];
         log.length = w;
-        if (adopt(lexLog(), d)) throw new Error(`Parse error at offset ${d}: ${SLASH_CONFLICT}`);
+        if (adopt(lexLog(), d)) throw parseError(`Parse error at offset ${d}: ${SLASH_CONFLICT}`, d);
       }
     }
     // The end of a candidate that is not taken: its demands are undone.
@@ -1696,10 +1699,10 @@ export function createParser(grammar: Grammar) {
     try { result = parseRule(entry); } catch (e) { throw isOverflow(e) ? tooDeep(tokens[Math.max(pos, maxPos)]?.offset ?? source.length, e) : e; }
     if (total) tokenize(source, new Map(log));   // the forms the parse demanded must lex (throws the lexer's error)
     const tok = tokens[pos];
-    const error: ParseError | null = !result ? new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`)
-      : tok ? new Error(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`) : null;
+    const error: ParseError | null = !result ? parseError(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`, tok?.offset ?? 0)
+      : tok ? parseError(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`, tok.offset) : null;
     // A piece a cooked reference refused, where no match reached past it: the parse's error (its cause: the place it stopped at).
-    if (error && tplFailTok >= 0 && tplFailTok >= maxPos) throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`, { cause: error });
+    if (error && tplFailTok >= 0 && tplFailTok >= maxPos) throw parseError(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`, tplFailQ, { cause: error });
     if (error) error.at = tokens[Math.max(pos, maxPos)]?.offset ?? source.length;
     if (!result || error) throw error;
     return result;

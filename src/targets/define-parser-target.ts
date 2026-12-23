@@ -5,7 +5,7 @@
 // target never authors or re-decides those algorithms. A target that embeds no shared algorithm
 // may omit the lowering; asking it for one is then an error.
 import type { Lowering } from '../ir/algo-ir.ts';
-import type { EmitOptions, Target } from './target.ts';
+import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, changesState } from '../ir/lex-family.ts';
@@ -227,6 +227,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lowering: def.lowering,
     shared,
     emitParser: (grammar, opts = {}) => {
+      checkEmitOptions(opts);
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
       if (opts.checks && opts.shape) throw new Error('portable: the emit options `checks` and `shape` together: the checks read the tree, which a shape-building parser does not build');
       if (opts.checks && opts.checks.shape.source !== grammar) throw new Error('portable: the checks were defined on another grammar object than the one emitted');

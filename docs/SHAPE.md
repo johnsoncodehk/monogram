@@ -24,7 +24,8 @@ the grammar's own list of them:
 1. **Print the skeleton.** `node src/cli.ts calc.ts --shape-skeleton > calc-shape.ts` prints a
    complete shape module: every arm of every rule, mapped to a node `Rule.arm` that holds its
    named children (the CST as a shape), each arm with its children and their multiplicity in a
-   comment (`left: Expr, op: leaf, right: Expr`; `x?` optional, `x[]` a list). It loads as it is.
+   comment (`left: Expr, op: leaf, right: Expr`; `x?` optional, `x[]` a list). It loads as it is, when `calc.ts` and
+   `calc-shape.ts` stand inside a clone of monogram: it imports `monogram/shape`, which resolves only there.
 2. **Fill it in.** Replace each term with the node you want; delete the arms you do not map yet.
 3. **Check it.** `node src/cli.ts calc.ts --shape calc-shape.ts` loads the shape (every problem
    is reported at once, `<where>: <what>`, with the names that do exist: in full when there are

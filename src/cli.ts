@@ -29,17 +29,24 @@ const shapeFile = shapeAt >= 0 ? args[shapeAt + 1] : undefined;
 // The flags that take the next argument as their value; every other argument is a grammar file.
 const valued = ['--shape', '--vscode', '--publisher'];
 const valueOf = (flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+const fail = (line: string): never => { console.error(line); process.exit(1); };
+const flags = ['--decisions', '--shape-skeleton', '--help', ...valued];
+const unknown = args.find((a) => a.startsWith('--') && !flags.includes(a));
+if (unknown) fail(`unknown option ${unknown} (known: ${flags.join(', ')})`);
 const files = args.filter((a, i) => !a.startsWith('--') && !valued.includes(args[i - 1]));
 const file = files[0];
 const vscodeDir = valueOf('--vscode');
 const publisher = valueOf('--publisher');
-if (!file || valued.some(f => args.includes(f) && (valueOf(f) ?? '--').startsWith('--')) || (files.length > 1 && !vscodeDir) || (publisher !== undefined && !vscodeDir)) {
+if (!file || args.includes('--help') || valued.some(f => args.includes(f) && (valueOf(f) ?? '--').startsWith('--')) || (files.length > 1 && !vscodeDir) || (publisher !== undefined && !vscodeDir)) {
   console.error('Usage: node src/cli.ts <grammar.ts> [--decisions] | <grammar.ts> --shape <shape.ts> | <grammar.ts> --shape-skeleton\n       node src/cli.ts <grammar.ts>... --vscode <dir> [--publisher <id>]');
-  process.exit(1);
+  process.exit(args.includes('--help') ? 0 : 1);
 }
+const missing = [...files, ...(shapeFile ? [shapeFile] : [])].find((f) => !existsSync(f));
+if (missing !== undefined) fail(`no such file: ${missing}`);
 
 if (vscodeDir) {
   const { vscodeExtension } = await import('./editor/vscode-extension.ts');
+  const { generateContributes } = await import('./editor/gen-textmate.ts');
   const dir = resolve(vscodeDir);
   const manifest = join(dir, 'package.json');
   if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).generatedBy !== 'monogram') {
@@ -50,6 +57,12 @@ if (vscodeDir) {
   for (const f of files) grammars.push((await import(resolve(f))).default as Grammar);
   const name = basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
   const written = vscodeExtension(grammars, { name, publisher: publisher ?? 'local' });
+  for (const g of grammars) {
+    const [language] = generateContributes(g).languages;
+    if (!(language.extensions?.length || language.filenames?.length || language.filenamePatterns?.length)) {
+      console.warn(`warning: ${g.name} declares no file extensions, so VS Code applies it to no file: add \`manifest: { extensions: ['.${g.name}'] }\` to defineGrammar`);
+    }
+  }
   mkdirSync(dir, { recursive: true });
   for (const f of written) writeFileSync(join(dir, f.path), f.content);
   console.log(`→ Generated VS Code extension ${publisher ?? 'local'}.${name} in ${dir} (${written.length} files)`);

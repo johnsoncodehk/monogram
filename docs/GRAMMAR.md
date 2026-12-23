@@ -155,6 +155,13 @@ reachable real TSX and the cases planned regions add.
 `Word`, with no templates or regex, on the same engine. [`html.ts`](../html.ts) is markup and
 shares no token with TypeScript.
 
+## The entry rule, and keys that are checked
+
+`defineGrammar`'s `entry` is the rule a text is parsed as. Left out, it is the LAST rule of `rules`.
+
+A key that `defineGrammar`, `token` or `rule` does not know is an error that names it, and so is a `RegExp` where a
+token pattern belongs: Node runs a grammar without type-checking it.
+
 ## How a rule chooses
 
 A rule chooses among its alternatives by **longest match**: every alternative is a candidate,

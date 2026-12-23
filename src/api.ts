@@ -6,7 +6,7 @@ import { placeBody } from './grammar/grammar-names.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
   notPrecededBy, oneOf, optPattern, plus, precededBy, range, repeat,
-  seq, star, start, lineStart, end,
+  seq, star, start, lineStart, end, tokenPatternToRegex,
 } from './grammar/token-pattern.ts';
 
 export {
@@ -615,6 +615,7 @@ export function none(...ops: OpSpec[]): PrecLevelDef {
 interface Lowering {
   get(ref: object): string | undefined;
   expression: RuleRef | undefined;
+  rule?: string;   // the rule being lowered, for a message
 }
 
 function toRuleExpr(el: Element, names: Lowering): RuleExpr {
@@ -623,7 +624,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
   }
   if (el instanceof TokenRef) {
     const name = names.get(el);
-    if (!name) throw new Error('Token not registered in defineGrammar');
+    if (!name) throw new Error(`rule '${names.rule}': it reads a token that \`tokens\` of defineGrammar does not list (pattern /${tokenPatternToRegex(el.pattern)}/)`);
     if (!el.opts.template) return { type: 'ref', name };
     // A template reference carries the rule that parses its holes. Nothing stands in for a
     // missing declaration: the parse context a reference happens to be reached from is not one.
@@ -646,13 +647,13 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
   }
   if (el instanceof TemplateStartNode) {
     const name = names.get(el.token);
-    if (!name) throw new Error('Token not registered in defineGrammar');
+    if (!name) throw new Error(`rule '${names.rule}': it reads a token that \`tokens\` of defineGrammar does not list`);
     if (!el.token.opts.template) throw new Error(`templateStart(${name}): '${name}' is not a template token (it declares no \`template\` delimiters)`);
     return { type: 'ref', name, head: true };
   }
   if (el instanceof HolesNode) {
     const name = names.get(el.token);
-    if (!name) throw new Error('Token not registered in defineGrammar');
+    if (!name) throw new Error(`rule '${names.rule}': it reads a token that \`tokens\` of defineGrammar does not list`);
     if (!el.token.opts.template) {
       throw new Error(`withHoles(${name}, …): '${name}' is not a template token (it declares no \`template\` delimiters), so it has no holes to parse`);
     }
@@ -662,7 +663,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
   }
   if (el instanceof RuleRef) {
     const name = names.get(el);
-    if (!name) throw new Error('Rule not registered in defineGrammar');
+    if (!name) throw new Error(`rule '${names.rule}': it reads a rule that \`rules\` of defineGrammar does not list`);
     return { type: 'ref', name };
   }
   if (el instanceof SepNode) {
@@ -880,6 +881,29 @@ export type EmbedDecl =
 // The DSL's own vocabulary, for a grammar file's helpers to name what they take and return.
 export type { Grammar, Element, Sequence, Alternative, ValuePattern };
 
+// What Node runs is not type-checked: a misspelled key would be dropped without a word, and a RegExp where a
+// pattern belongs would fail far from its token. Each list is the interface's own (the type says when one is missing).
+const GRAMMAR_KEYS: Record<keyof GrammarConfig, true> = { name: true, displayName: true, scopeName: true, tokens: true, prec: true, ledPrec: true, params: true, goals: true, assignTargets: true, composeGt: true, composeLt: true, punctNotBefore: true, rules: true, scopes: true, contextualScopes: true, entry: true, markup: true, elements: true, embeds: true, indent: true, newline: true, whitespace: true, expression: true, aliasScopes: true, canonicalRepoNames: true, manifest: true, treeSitterConflicts: true, treeSitterContextualNames: true };
+const TOKEN_KEYS: Record<keyof TokenOptions, true> = { skip: true, label: true, scope: true, escape: true, interpolation: true, lineComment: true, escapeValid: true, regex: true, embed: true, identifier: true, identifierPrefix: true, identifierClasses: true, spelled: true, template: true, regexContext: true, string: true, declaration: true, blockPattern: true, blockOnly: true };
+const RULE_KEYS: Record<keyof RuleOptions, true> = { type: true, label: true, scope: true, prec: true };
+function knownKeys(what: string, given: object, known: Record<string, true>): void {
+  for (const key of Object.keys(given)) if (!Object.hasOwn(known, key)) throw new Error(`${what}: unknown key '${key}' (known: ${Object.keys(known).join(', ')})`);
+}
+function isPattern(p: unknown): boolean {
+  if (typeof p === 'string') return true;
+  if (typeof p !== 'object' || p === null || p instanceof RegExp) return false;
+  const node = p as { type?: unknown; items?: unknown; body?: unknown };
+  if (typeof node.type !== 'string') return false;
+  if (node.body !== undefined) return isPattern(node.body);
+  return node.type === 'seq' || node.type === 'alt' ? (node.items as unknown[]).every(isPattern) : true;
+}
+function checkToken(name: string, tok: TokenRef): void {
+  knownKeys(`token '${name}'`, tok.opts, TOKEN_KEYS);
+  for (const [what, p] of [['pattern', tok.pattern], ['blockPattern', tok.opts.blockPattern], ['escape', tok.opts.escape], ['escapeValid', tok.opts.escapeValid]] as const) {
+    if ((p !== undefined || what === 'pattern') && !isPattern(p)) throw new Error(`token '${name}': its ${what} is not a token pattern. A pattern is a string or what the combinators build (seq, oneOf, range, plus, ...), not a RegExp (docs/GRAMMAR.md "Token patterns are combinators")`);
+  }
+}
+
 export function defineGrammar<const R extends Record<string, RuleRef>>(config: GrammarConfig<R>): Grammar<keyof R & string> {
   // `indent` is the richer layer built on top of newline-significant line boundaries, so the two
   // modes are mutually exclusive — declaring both is a configuration error, not a merge.
@@ -892,11 +916,14 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       throw new Error(`newline.${k} is not a newline option (token, flowOpen, flowClose): newline mode emits a NEWLINE at every line break outside flow delimiters, and the grammar decides which breaks it skips (blank lines, comment-only lines)`);
     }
   }
+  knownKeys(`grammar '${config.name}'`, config, GRAMMAR_KEYS);
   const names = new Map<object, string>();
   for (const [name, tok] of Object.entries(config.tokens)) {
+    checkToken(name, tok);
     names.set(tok, name);
   }
   for (const [name, r] of Object.entries(config.rules)) {
+    knownKeys(`rule '${name}'`, r.opts, RULE_KEYS);
     names.set(r, name);
   }
 
@@ -958,7 +985,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     const alts = r.def(r);
     return {
       name: name as keyof R & string,
-      body: convertAlternatives(alts, lowering, name),
+      body: convertAlternatives(alts, { ...lowering, rule: name }, name),
       flags: r.opts.type ? ['type'] : [],
       label: r.opts.label,
       ...(r.opts.scope !== undefined ? { scope: r.opts.scope } : {}),

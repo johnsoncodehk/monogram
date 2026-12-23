@@ -290,7 +290,7 @@ register moves at the lexer loop's merges, not element work.
   (TypeScript's `validate: true`, the self-check the tests use, runs out of stack on a chain of 100,000 links.)
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → the error (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*SyntaxError` (nil when it lexes);
-  - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&SyntaxError>`.
+  - Rust: `let d: Doc = Doc::new(src.to_string())` (the type written: `Doc` is `Doc<CstBuilder>`, which Rust does not infer from `new`) then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&SyntaxError>`.
   A recovering emission (`{ recovery: true }`) does not change this for the `Doc`, which parses
   strictly; its `parseTotal` lexes totally (below).
   Inside the portable lexers an error is a returned value, never a throw or panic used for
@@ -332,8 +332,8 @@ register moves at the lexer loop's merges, not element work.
   recovery module's strict entries lex as the default module does; the TypeScript module also has
   the helpers and variables only the region reads, which the default one leaves out; without the
   option the entry below does not exist). It adds TS
-  `parseTotal(src, builder) -> { root, errors }`, Go `ParseTotal(src, b) (h, ok, errs)`, Rust
-  `parse_total(src, &mut b) -> (Option<H>, Vec<Diagnostic>)`. It never throws or panics on input:
+  `parseTotal(src, builder) -> { root, errors, strict? }`, Go `ParseTotal(src, b) (h, ok, errs, strict)`, Rust
+  `parse_total(src, &mut b) -> (Option<H>, Vec<Diagnostic>, Option<Diagnostic>)`; `strict` is the error `parse` gives, absent for a text it accepts. It never throws or panics on input:
   an accepted text gives `parseWith`'s root and no errors; a text the parser rejects gives a tree
   all the same, with its repairs: zero-width `$missing` nodes where a literal, a token or an
   operand the parse required is absent, `$error` nodes over tokens it skipped, and one diagnostic
@@ -475,6 +475,83 @@ register moves at the lexer loop's merges, not element work.
   because that builder drops the punctuation a node may begin or end with.
 - Every other offset (a node, a leaf, a token, an edit, a diagnostic) counts what an error's does:
   UTF-16 units in TypeScript, bytes in Go and Rust. For ASCII text they are the same.
+
+## Documents and total parsing, from outside
+
+A document (`createDoc`, `NewDoc`, `Doc::new`) holds a text and its tree. `edit` takes a list of edits, each a range of
+the text and what stands there instead: TypeScript `{ start, end, text }`, Go `Edit{Start, End, Text}`, Rust
+`Edit { start, end, text }`. The edits of one call apply in order, each to the text the one before left. A range that is
+not inside the text throws (TypeScript) or panics (Go, Rust), before the document changes. The three programs below are
+compiled outside the generated file and run by the gate `parser-ir-library`, which also holds this page to them.
+
+```ts
+// A document that is edited, and total parsing. `parser.ts`: emitParser(grammar, tsTarget, { recovery: true }) of a
+// grammar with `let x = 1;` statements (test/fixtures/calc.ts). Offsets count UTF-16 units.
+import { createDoc, parseTotal, cstBuilder } from './parser.ts';
+
+const doc = createDoc('let a = 1;');
+// An edit replaces [start, end) with `text`. The edits of one call apply in order, each to the text the one before left.
+doc.edit([{ start: 8, end: 9, text: '2 + b' }, { start: 4, end: 5, text: 'sum' }]);
+console.log(doc.text());                                   // let sum = 2 + b;
+console.log(doc.root()?.end);                              // 16
+
+doc.edit([{ start: 0, end: 0, text: ')' }]);               // now the text does not parse: no tree
+console.log(doc.root(), doc.lexError());                   // null null (`parse` gives the parser's error)
+
+const { root, errors } = parseTotal('let a = ;', cstBuilder);
+console.log(root !== null, errors.length, errors[0]?.offset);   // true 1 8
+```
+
+```go
+// A document that is edited, and total parsing. `parser`: emitParser(grammar, goTarget, { recovery: true }) of a
+// grammar with `let x = 1;` statements (test/fixtures/calc.ts), in a package of its own. Offsets count bytes.
+package main
+
+import (
+	"fmt"
+
+	"consumer/parser"
+)
+
+func main() {
+	doc := parser.NewDoc("let a = 1;")
+	// An edit replaces [Start, End) with Text. The edits of one call apply in order, each to the text the one before left.
+	doc.Edit([]parser.Edit{{Start: 8, End: 9, Text: "2 + b"}, {Start: 4, End: 5, Text: "sum"}})
+	fmt.Println(doc.Text())        // let sum = 2 + b;
+	fmt.Println(doc.Root() >= 0)   // true (the tree as JSON: doc.CstJSON())
+
+	doc.Edit([]parser.Edit{{Start: 0, End: 0, Text: ")"}}) // now the text does not parse: no tree
+	fmt.Println(doc.Root(), doc.LexError())                 // -1 <nil> (ParseWith gives the parser's error)
+
+	b := &parser.CstBuilder{}
+	root, ok, errs, strict := parser.ParseTotal("let a = ;", b)
+	// strict: the error ParseWith gives for this text; nil when it parses
+	fmt.Println(root >= 0, ok, len(errs), errs[0].Offset, strict != nil) // true true 1 8 true
+}
+```
+
+```rust
+// A document that is edited, and total parsing. `parser`: emitParser(grammar, rustTarget, { recovery: true }) of a
+// grammar with `let x = 1;` statements (test/fixtures/calc.ts), a module or a crate of its own. Offsets count bytes.
+use parser::{parse_total, CstBuilder, Doc, Edit};
+
+fn main() {
+    // (`Doc` alone is a document with the built-in `CstBuilder`; write the type, Rust does not infer it from `new`)
+    let mut doc: Doc = Doc::new("let a = 1;".to_string());
+    // An edit replaces [start, end) with `text`. The edits of one call apply in order, each to the text the one before left.
+    doc.edit(&[Edit { start: 8, end: 9, text: "2 + b".into() }, Edit { start: 4, end: 5, text: "sum".into() }]);
+    println!("{}", doc.text());                  // let sum = 2 + b;
+    println!("{}", doc.root_handle().is_some()); // true (the tree as JSON: doc.cst_json())
+
+    doc.edit(&[Edit { start: 0, end: 0, text: ")".into() }]); // now the text does not parse: no tree
+    println!("{:?} {:?}", doc.root_handle(), doc.lex_error()); // None None (`parse_with` gives the parser's error)
+
+    let mut b = CstBuilder::new();
+    let (root, errors, strict) = parse_total("let a = ;", &mut b);
+    // strict: the error `parse_with` gives for this text; None when it parses
+    println!("{} {} {} {}", root.is_some(), errors.len(), errors[0].offset, strict.is_some()); // true 1 8 true
+}
+```
 
 ## The builder contract
 

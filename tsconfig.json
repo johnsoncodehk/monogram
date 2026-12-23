@@ -17,6 +17,6 @@
     "types": ["node"]
   },
   "include": ["src", "test", "*.ts"],
-  // Parser INPUT, not a program (free names on purpose).
-  "exclude": ["test/fixtures/shape-built-witnesses.ts"]
+  // Parser INPUT, not a program (free names on purpose); and a documented program that imports an emitted file.
+  "exclude": ["test/fixtures/shape-built-witnesses.ts", "test/documented/documents.ts"]
 }

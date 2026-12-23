@@ -34,6 +34,14 @@ export interface Target {
   emitRunner?(opts?: EmitOptions): string;
 }
 
+// Every option's name (the type says when one is missing). A misspelled one would emit a parser without what it asked for.
+const EMIT_OPTIONS: Record<keyof EmitOptions, true> = { recovery: true, trivia: true, shape: true, checks: true, goals: true, slash: true };
+export function checkEmitOptions(opts: EmitOptions): void {
+  for (const key of Object.keys(opts)) {
+    if (!Object.hasOwn(EMIT_OPTIONS, key)) throw new Error(`emitParser: unknown option '${key}' (known: recovery, trivia, shape, checks)`);
+  }
+}
+
 export function emitParser(grammar: Grammar, target: Target, opts: EmitOptions = {}): string {
   return target.emitParser(grammar, opts);
 }

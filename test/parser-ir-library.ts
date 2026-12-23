@@ -19,13 +19,14 @@
 //
 //   node test/parser-ir-library.ts
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { goldenStream } from './golden-lexer.ts';
+import calc from './fixtures/calc.ts';
 import { scratchDir } from './scratch.ts';
 import { cachedGoBuild, cachedRustc, RUSTC_LINTS } from './build-cache.ts';
 import { QUICK } from './check-targets.ts';
@@ -434,6 +435,47 @@ fn main() {
     check('rust: Doc::new of an unlexable text has no tree and its lex_error()', json(out.badDoc) === json({ msg: refLexError, off: BAD_LEX.indexOf('#') }), json(out.badDoc));
   } catch (e) {
     check('rust: library crate builds, links and runs', false, String((e as { stderr?: Buffer }).stderr ?? e).slice(0, 800));
+  }
+}
+
+// ── The documented examples (docs/TARGETS.md "Documents and total parsing, from outside") ──
+// Each is a whole program compiled against the emitted file from outside it: a signature or a call the page gets wrong
+// does not compile, or prints something else than its own comments say.
+{
+  const xdir = join(dir, 'documents');
+  mkdirSync(join(xdir, 'parser'), { recursive: true });
+  const page = readFileSync('docs/TARGETS.md', 'utf8');
+  const fixtures = { ts: 'test/documented/documents.ts', go: 'test/fixtures/documents.go', rust: 'test/fixtures/documents.rs' };
+  for (const [fence, path] of Object.entries(fixtures)) check(`docs/TARGETS.md holds ${path} verbatim`, page.includes(`\`\`\`${fence}\n${readFileSync(path, 'utf8')}\`\`\`\n`));
+  const emitted = (target: typeof tsTarget) => cachedEmit('test/fixtures/calc.ts', target.name, { recovery: true }, () => emitParser(calc, target, { recovery: true }));
+  const prints = (lang: string, run: () => string, want: string[]) => {
+    try {
+      const got = run().trimEnd();
+      check(`${lang}: the documents example prints what it says`, got === want.join('\n'), JSON.stringify(got));
+    } catch (e) {
+      check(`${lang}: the documents example builds and runs`, false, String((e as { stderr?: unknown }).stderr ?? e).slice(0, 800));
+    }
+  };
+  writeFileSync(join(xdir, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(xdir, 'parser.ts'), emitted(tsTarget));
+  copyFileSync(fixtures.ts, join(xdir, 'documents.ts'));
+  prints('ts', () => execFileSync(process.execPath, ['documents.ts'], { cwd: xdir, encoding: 'utf8', timeout: 30_000 }), ['let sum = 2 + b;', '16', 'null null', 'true 1 8']);
+  if (!have('go')) console.log('  go: (toolchain not found — skipped)');
+  else if (!QUICK) {
+    writeFileSync(join(xdir, 'go.mod'), 'module consumer\n\ngo 1.21\n');
+    writeFileSync(join(xdir, 'parser', 'parser.go'), emitted(goTarget));
+    copyFileSync(fixtures.go, join(xdir, 'main.go'));
+    prints('go', () => { cachedGoBuild(['-o', 'documents-go', '.'], { cwd: xdir }); return execFileSync(join(xdir, 'documents-go'), { encoding: 'utf8', timeout: 30_000 }); },
+      ['let sum = 2 + b;', 'true', '-1 <nil>', 'true true 1 8 true']);
+  }
+  if (have('rustc') && !QUICK) {
+    writeFileSync(join(xdir, 'parser.rs'), emitted(rustTarget));
+    copyFileSync(fixtures.rust, join(xdir, 'documents.rs'));
+    prints('rust', () => {
+      cachedRustc([...RUSTC_LINTS, '--crate-type', 'lib', '--crate-name', 'parser', 'parser.rs'], { cwd: xdir, stdio: 'pipe' });
+      cachedRustc(['--edition', '2021', 'documents.rs', '--extern', 'parser=libparser.rlib', '-o', 'documents-rs'], { cwd: xdir, stdio: 'pipe' });
+      return execFileSync(join(xdir, 'documents-rs'), { encoding: 'utf8', timeout: 30_000 });
+    }, ['let sum = 2 + b;', 'true', 'None None', 'true 1 8 true']);
   }
 }
 

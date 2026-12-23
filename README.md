@@ -97,6 +97,11 @@ tested. What to expect:
 npm install github:johnsoncodehk/monogram
 ```
 
+The installed package gives you the grammar files: `monogram/grammars/<name>.tmLanguage.json` and the language
+configurations. Its code (the combinators, the generators, the parser emitters, `defineShape`) is TypeScript, which Node
+does not run from inside `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`): for that, use a clone of this
+repository.
+
 The grammars are `monogram/grammars/<name>.tmLanguage.json` (or copy the files of the same
 name from the root of this repository). With [Shiki](https://shiki.style):
 
@@ -147,9 +152,8 @@ node src/cli.ts mini.ts --vscode ~/.vscode/extensions/mini-syntax   # a VS Code 
 node src/cli.ts mini.ts                                             # or only the files, next to mini.ts
 ```
 
-`mini.ts` is the grammar of [Quick start](#quick-start). The grammar file imports the
-combinators from a clone (`./src/api.ts`): Node does not run TypeScript from `node_modules`, so
-generating from the installed package needs a loader that strips the types. `--publisher <id>` sets
+`mini.ts` is the grammar of [Quick start](#quick-start). The grammar file stands in a clone and imports the
+combinators from it (`./src/api.ts`). `--publisher <id>` sets
 the manifest's `publisher` (default `local`). Other `manifest` fields VS Code reads:
 [`ContributesManifest`](src/grammar/types.ts).
 
@@ -235,13 +239,18 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | TextMate grammar + VS Code language configuration | `node src/cli.ts` | All six grammars; compared with the official grammars below. |
 | tree-sitter grammar + highlight queries | `node src/cli.ts` | Builds to wasm in CI; TypeScript query accuracy gated. |
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
-| Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
+| Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`, in a clone: the installed package's code does not run under Node) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
+
+Every incremental document takes edits the same way, and total parsing gives a tree for any text:
+[examples for the three targets](docs/TARGETS.md#documents-and-total-parsing-from-outside).
 
 **Text that does not parse:** every parse entry gives one error with an `offset` and a `message`, in each
 language's own way: TypeScript `parse(src)` throws a `SyntaxError`, Go `ParseWith(src, b)` returns an
 `error` (`*SyntaxError`), Rust `parse_with(src, &mut b)` returns `Result<_, SyntaxError>`. No text
 makes them panic; one of more than 33,554,432 tokens or 2 GiB is such an error in Go and Rust. Until 2026-12-23 a rejected text gave `null` / `false` / `None` with no place, and in Go and
 Rust a character the lexer does not know stopped the program ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
+(An edit whose range is not inside the text is a mistake of the caller, not a text: it throws in TypeScript and panics in
+Go and Rust, before the document changes.)
 
 **Nesting limit and stack:** every target rejects input nested deeper than 145 levels
 (`unexpected nesting: deeper than 145 levels`, the same verdict and position in TS, Go and Rust)
