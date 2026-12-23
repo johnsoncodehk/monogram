@@ -801,6 +801,12 @@ writeFileSync('parser.ts', emitParser(grammar, tsTarget, { checks }));
 | `goTarget` | `Check(src, b, root, CheckContext{Goal: CheckGoalModule})`, `b` the `CstBuilder` of the parse; offsets in bytes |
 | `rustTarget` | `check(src, &b, root, CheckContext { goal: CheckGoal::Module, ..Default::default() })`; offsets in bytes |
 
+Whoever checks many texts keeps the memory the check works in: `check_with(src, &b, root, context, &mut kept)` with a
+`CheckWorkspace` in Rust, `CheckWith(src, b, root, ctx, &kept)` in Go. From the second text on it takes 7 to 20 % less time (Go
+6 to 19 %), and in Go it allocates nothing. A workspace stays as large as the largest text needed; dropping it
+gives the memory back. It can be used again after a check that ended in an error or a panic. TypeScript has no such call: a
+JavaScript array that is emptied gives its store back.
+
 The context is what a text does not say of itself: the attributes the spec hands down from the root (JavaScript's
 `goal`, `strict`). A parse in a goal and its check are told the goal separately.
 
@@ -818,8 +824,8 @@ The context is what a text does not say of itself: the attributes the spec hands
 With the option an emitted parser gets 24,505 of test262's 24,677 tests right (99.30 %: `parse` or `check` reports an
 error exactly where the suite expects one); `parse` alone gets 22,399 right (90.77 %).
 
-What it costs, on `typescript.js` (9.1 MB, 930,582 nodes; GitHub's Linux runner). Instructions are counted with
-callgrind; a time is the median of five runs without it:
+What it costs, on `typescript.js` (9.1 MB, 930,582 nodes; GitHub's Linux runner), one check with memory of its own. Instructions
+are counted with callgrind; a time is the median of five runs without it:
 
 | | parse | `check` | `check` / parse, instructions | code added | memory while it runs |
 | --- | --- | --- | --- | --- | --- |
@@ -834,7 +840,9 @@ from the leaves whether it can hold on a node at all and in which contexts, on t
 A parser emitted without the option is the same to the byte as before the option existed, and a parse costs nothing more
 with it. The evaluator is one shared program ([`src/ir/check.algo.ts`](../src/ir/check.algo.ts)) over a table made from
 the spec ([`src/shape/checks-plan.ts`](../src/shape/checks-plan.ts)); its stacks are its own, so a deep tree does not
-end it. Gates: `checks-emit`, `checks-emit/test262`.
+end it. The names of a text go through a table with a random seed (Rust's own, Go's and JavaScript's maps), so a text written to make
+its names collide costs what any other does: 100,000 such names, 42 ms in Rust, 48 in Go, 284 in TypeScript.
+Gates: `checks-emit`, `checks-emit/test262`.
 
 ## AST shapes
 

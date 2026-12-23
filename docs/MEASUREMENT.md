@@ -366,7 +366,9 @@ a part of these errors itself, monogram's none, so the comparison is of the sums
 - With new buffers each time (`fresh`) only `typescript.js` is given: 0.78 and 0.81. On the small files the allocator decides, not the parser: glibc
   gives memory back after some calls and not after others. On `web-tree-sitter.js` oxc's parse alone takes 194 page faults a call and its parse with the
   semantic pass 2, and so the shorter work takes 1.57 ms and the longer 1.91; monogram's `factory.generated.js` has 156 and 2.
-- In `reuse` monogram's `check` still takes its memory anew at every call: 43 to 103 page faults on the small files, where oxc's pass has none.
+- In these runs monogram's `check` took its memory anew at every call, also in `reuse`: 43 to 103 page faults on the small files, where oxc's pass has
+  none. Since then `check_with` keeps it, and `reuse` times that: 7% to 20% less time for the check on these files (lane job 51408665718). oxc's
+  `SemanticBuilder` takes the sizes to start from, but no memory to use again. The table has not been measured again.
 - Why the large file differs: oxc's pass executes no more instructions a byte there (27.9; 27 to 40 on the small files) but takes over twice as long a
   byte. At that size its memory is given back and taken anew (13,134 page faults a call against 0), and its tables no longer fit the last cache (0.30
   misses a byte against 0.10 on `acorn.js`, simulated with 32 MB).

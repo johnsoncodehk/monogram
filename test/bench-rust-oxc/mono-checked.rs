@@ -5,15 +5,19 @@
 //   mono-checked --accept <file> <script|module>        whether the parse, and the parse with its check, find no error
 //   mono-checked --count <file> <script|module> <parse|check>   one call of `counted` (callgrind collects that function)
 //   mono-checked --verdicts <runs>                      per run of the file verdicts.ts writes: the verdict of each of the two
-type Kept = CstBuilder;
+// With BENCH_MODE=reuse the check works in memory kept from call to call, as the parse does (check_with); otherwise it is `check`.
+type Kept = (CstBuilder, CheckWorkspace);
 /// Whether the text has no error (`checked`: no early error either).
-fn work(src: &str, goal: &str, checked: bool, kept: &mut Kept) -> bool {
+fn run(src: &str, goal: &str, checked: bool, kept: &mut Kept, again: bool) -> bool {
     let (g, c) = if goal == "module" { (Goal::Module, CheckGoal::Module) } else { (Goal::Script, CheckGoal::Script) };
-    let Ok(root) = parse_with_goal(src, kept, Some(g)) else { return false };
+    let Ok(root) = parse_with_goal(src, &mut kept.0, Some(g)) else { return false };
     std::hint::black_box(root);
-    !checked || std::hint::black_box(check(src, kept, root, CheckContext { goal: c, ..Default::default() })).is_empty()
+    if !checked { return true; }
+    let context = CheckContext { goal: c, ..Default::default() };
+    std::hint::black_box(if again { check_with(src, &kept.0, root, context, &mut kept.1) } else { check(src, &kept.0, root, context) }).is_empty()
 }
+fn work(src: &str, goal: &str, checked: bool, kept: &mut Kept) -> bool { run(src, goal, checked, kept, false) }
 fn fresh() -> Kept { Kept::default() }
-fn work_reuse(src: &str, goal: &str, checked: bool, kept: &mut Kept) -> bool { work(src, goal, checked, kept) }
+fn work_reuse(src: &str, goal: &str, checked: bool, kept: &mut Kept) -> bool { run(src, goal, checked, kept, true) }
 const VERDICTS: &[&str] = &["parse", "check"];
 fn verdict(src: &str, goal: &str, what: &str) -> bool { work(src, goal, what == "check", &mut fresh()) }

@@ -5138,10 +5138,65 @@ impl Default for CheckContext {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CheckDiagnostic { pub id: &'static str, pub message: String, pub offset: usize, pub end: usize, pub related: Option<(usize, usize)> }
 const CHECK_MESSAGES: &[(&str, &str)] = &[${plan.messages.map((m) => `(${J(m.id)}, ${J(m.message)})`).join(', ')}];
+/// The memory check_with works in, kept by the caller for its next call. It stays as large as the largest text needed: dropping
+/// it gives the memory back. A call reads nothing an earlier one left, one that ended in an error or a panic included.
+#[derive(Default)]
+pub struct CheckWorkspace { rows: Vec<i32>, needs: Vec<i32>, names: CheckNames, ints: [Vec<isize>; 10] }
+/// The names of a text, numbered from 1: each one's hash and the place of its bytes in the text, or, for one written with
+/// escapes, in own (places from the text's end on). slots: hash's upper half and number, 0: free; at most half are taken.
+#[derive(Default)]
+struct CheckNames { list: Vec<(u64, usize, usize)>, own: Vec<u8>, slots: Vec<u64>, seed: u64 }
+impl CheckNames {
+    fn clear(&mut self) {
+        self.list.clear();
+        self.own.clear();
+        self.slots.clear();
+        self.slots.resize(256, 0);
+        // (random: no text can be written so that its names meet in one slot)
+        if self.seed == 0 { self.seed = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) | 1; }
+    }
+    fn hash(&self, s: &[u8]) -> u64 {
+        let mix = |x: u64| { let r = x as u128 * 0x9e37_79b9_7f4a_7c15; (r ^ r >> 64) as u64 };
+        let r4 = |i: usize| u32::from_le_bytes([s[i], s[i + 1], s[i + 2], s[i + 3]]) as u64;
+        let (n, mut h, mut i) = (s.len(), self.seed ^ s.len() as u64, 0);
+        if n < 4 { return mix(s.iter().fold(h, |h, &c| h.rotate_left(8) ^ c as u64)); }
+        while i + 8 < n { h = mix(h ^ (r4(i) << 32 | r4(i + 4))); i += 8; }
+        // (the last eight bytes, some of them read before; the first and last four of a shorter name)
+        mix(h ^ (r4(n.max(8) - 8) << 32 | r4(n - 4)))
+    }
+    fn bytes<'b>(&'b self, src: &'b str, a: usize, b: usize) -> &'b [u8] {
+        let n = src.len();
+        if a < n { &src.as_bytes()[a..b] } else { &self.own[a - n..b - n] }
+    }
+    /// The number of the name at [a, b); a new one gets the next.
+    fn number(&mut self, src: &str, a: usize, b: usize) -> isize {
+        let key = self.bytes(src, a, b);
+        let (h, m) = (self.hash(key), self.slots.len() - 1);
+        let mut p = h as usize & m;
+        while self.slots[p] != 0 {
+            let (v, i) = (self.slots[p], self.slots[p] as u32 as usize);
+            let (_, c, d) = self.list[i - 1];
+            if v >> 32 == h >> 32 && self.bytes(src, c, d) == key { return i as isize; }
+            p = (p + 1) & m;
+        }
+        self.list.push((h, a, b));
+        let n = self.list.len();
+        self.slots[p] = h >> 32 << 32 | n as u64;
+        if n * 2 > m {
+            self.slots.clear();
+            self.slots.resize(2 * m + 2, 0);
+            for (i, x) in self.list.iter().enumerate() {
+                let mut p = x.0 as usize & (2 * m + 1);
+                while self.slots[p] != 0 { p = (p + 1) & (2 * m + 1); }
+                self.slots[p] = x.0 >> 32 << 32 | (i + 1) as u64;
+            }
+        }
+        n as isize
+    }
+}
 /// One check's state (its engine fields: check.algo.ts), over a builder's arena. rows: per node its row. needs: its conditions.
 struct Checker<'a> {
-    ck_src: &'a str, nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], rows: Vec<i32>, needs: Vec<i32>, ck_ba: isize, ck_kh: isize, ck_vm: isize, names: Vec<std::borrow::Cow<'a, str>>,
-    ids: std::collections::HashMap<std::borrow::Cow<'a, [u8]>, isize>, tab: &'static [isize; ${plan.table.length}],
+    ck_src: &'a str, nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], rows: Vec<i32>, needs: Vec<i32>, ck_ba: isize, ck_kh: isize, ck_vm: isize, names: CheckNames, tab: &'static [isize; ${plan.table.length}],
     ck_bh: isize, ck_pc: isize, ck_nk: isize, ck_lo: isize, ck_hi: isize, ck_fv: isize, ck_acc: isize, ck_cr: isize, ck_cc: isize, ck_mo: isize, ck_ms: isize, ck_at: isize, ck_ca: isize, ck_cv: isize, ck_e0: isize, ck_e1: isize,
     ck_sv: Vec<isize>, ck_ks: Vec<isize>, ck_cx: Vec<isize>, ck_st: Vec<isize>, ck_dg: Vec<isize>, ck_bg: Vec<isize>, ck_bs: Vec<isize>, ck_bl: Vec<isize>, ck_mk: Vec<isize>, ck_bf: Vec<isize>,
 }
@@ -5176,26 +5231,33 @@ impl<'a> Checker<'a> {
     fn ck_row_set(&mut self, h: isize, r: isize) { self.rows[h as usize] = r as i32; }
     fn ck_need(&self, h: isize) -> isize { self.needs[h as usize] as isize }
     fn ck_need_set(&mut self, h: isize, n: isize) { self.needs[h as usize] = n as i32; }
-${recovery ? `    fn ck_broken(&self, h: isize) -> bool { self.nodes[h as usize].rule_id >= ${ar.ruleNames.length} }\n` : ''}    fn ck_name_at(&mut self, a: isize, b: isize) -> isize {
-        let s: &'a str = &self.ck_src[a as usize..b as usize];
-        if let Some(&i) = self.ids.get(s.as_bytes()) { return i; }
-        self.names.push(s.into());
-        self.ids.insert(s.as_bytes().into(), self.names.len() as isize);
-        self.names.len() as isize
+${recovery ? `    fn ck_broken(&self, h: isize) -> bool { self.nodes[h as usize].rule_id >= ${ar.ruleNames.length} }\n` : ''}    /// The diagnostics: ck_dg's records of six, with their messages (half of a surrogate pair alone, three bytes, shows as U+FFFD).
+    fn said(&self) -> Vec<CheckDiagnostic> {
+        self.ck_dg.chunks_exact(6).map(|d| {
+            let (id, m) = CHECK_MESSAGES[d[0] as usize];
+            let mut message = m.to_string();
+            if d[5] > 0 {
+                let (_, a, b) = self.names.list[d[5] as usize - 1];
+                let mut s = self.names.bytes(self.ck_src, a, b).to_vec();
+                for k in 0..s.len() { if s[k] == 0xed && s[k + 1] >= 0xa0 { s[k..k + 3].copy_from_slice(&[0xef, 0xbf, 0xbd]); } }
+                message = m.replace("{name}", &String::from_utf8_lossy(&s));
+            }
+            CheckDiagnostic { id, message, offset: d[1] as usize, end: d[2] as usize, related: if d[3] < 0 { None } else { Some((d[3] as usize, d[4] as usize)) } }
+        }).collect()
     }
+    fn ck_name_at(&mut self, a: isize, b: isize) -> isize { self.names.number(self.ck_src, a as usize, b as usize) }
     fn ck_name_of(&mut self) -> isize {
-        // (half of a surrogate pair alone is no UTF-8: the key keeps which it is, the name shows U+FFFD)
-        let (mut key, mut name) = (Vec::new(), String::new());
+        let (from, had) = (self.names.own.len(), self.names.list.len());
         for &c in &self.ck_bf {
             match char::from_u32(c as u32) {
-                Some(ch) => { name.push(ch); key.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()); }
-                None => { name.push('\u{fffd}'); key.extend_from_slice(&[0xe0 | (c >> 12) as u8, 0x80 | (c >> 6 & 63) as u8, 0x80 | (c & 63) as u8]); }
+                Some(ch) => self.names.own.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
+                None => self.names.own.extend_from_slice(&[0xe0 | (c >> 12) as u8, 0x80 | (c >> 6 & 63) as u8, 0x80 | (c & 63) as u8]),
             }
         }
-        if let Some(&i) = self.ids.get(key.as_slice()) { return i; }
-        self.names.push(name.into());
-        self.ids.insert(key.into(), self.names.len() as isize);
-        self.names.len() as isize
+        let n = self.ck_src.len();
+        let i = self.names.number(self.ck_src, n + from, n + self.names.own.len());
+        if self.names.list.len() == had { self.names.own.truncate(from); }
+        i
     }
 ${methods.trimEnd().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
@@ -5205,18 +5267,29 @@ ${free}
 /// missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without its
 /// end) has a whole tree, which is checked.` : ''}
 pub fn check(src: &str, b: &CstBuilder, root: i32, context: CheckContext) -> ${recovery ? 'Result<Vec<CheckDiagnostic>, String>' : 'Vec<CheckDiagnostic>'} {
+    check_with(src, b, root, context, &mut CheckWorkspace::default())
+}
+/// check, in memory the caller keeps from call to call.
+pub fn check_with(src: &str, b: &CstBuilder, root: i32, context: CheckContext, kept: &mut CheckWorkspace) -> ${recovery ? 'Result<Vec<CheckDiagnostic>, String>' : 'Vec<CheckDiagnostic>'} {
     let word: isize = ${[plan.at.init, ...plan.inputs.map((i) => `(context.${rsIdent(snake(i.name))} as isize) << ${i.shift}`)].join(' | ')};
-    let mut ck = Checker { ck_src: src, nodes: &b.nodes, kids: &b.kids, toks: &b.toks, rows: vec![0; b.nodes.len()], needs: vec![0; b.nodes.len()], ck_ba: 0, ck_kh: -1, ck_vm: 0, names: Vec::new(), ids: std::collections::HashMap::new(), tab: std::convert::TryFrom::try_from(TAB_CK_T.get_or_init(|| unpack_ints(TABS_CK_T)).as_slice()).expect("the table of the checks"),
+    // (taken: a panic leaves an empty one)
+    let CheckWorkspace { mut rows, mut needs, mut names, mut ints } = std::mem::take(kept);
+    for v in [&mut rows, &mut needs] { v.clear(); v.resize(b.nodes.len(), 0); }
+    for v in &mut ints { v.clear(); }
+    names.clear();
+    let [mut ck_sv, ck_ks, ck_cx, ck_st, ck_dg, mut ck_bg, ck_bs, ck_bl, ck_mk, ck_bf] = ints;
+    ck_sv.push(0);
+    ck_bg.resize(4, 0);
+    let mut ck = Checker { ck_src: src, nodes: &b.nodes, kids: &b.kids, toks: &b.toks, rows, needs, ck_ba: 0, ck_kh: -1, ck_vm: 0, names, tab: std::convert::TryFrom::try_from(TAB_CK_T.get_or_init(|| unpack_ints(TABS_CK_T)).as_slice()).expect("the table of the checks"),
         ck_bh: -1, ck_pc: 0, ck_nk: 0, ck_lo: 0, ck_hi: 0, ck_fv: 0, ck_acc: 0, ck_cr: 0, ck_cc: 0, ck_mo: 0, ck_ms: 0, ck_at: 0, ck_ca: -1, ck_cv: 0, ck_e0: 0, ck_e1: 0,
-        ck_sv: vec![0], ck_ks: Vec::new(), ck_cx: Vec::new(), ck_st: Vec::new(), ck_dg: Vec::new(), ck_bg: vec![0; 4], ck_bs: Vec::new(), ck_bl: Vec::new(), ck_mk: Vec::new(), ck_bf: Vec::new() };
+        ck_sv, ck_ks, ck_cx, ck_st, ck_dg, ck_bg, ck_bs, ck_bl, ck_mk, ck_bf };
     ${recovery ? `let bad = ck.ck_up(root as isize);
-    if bad >= 0 { return Err(format!("check: the tree has a repair at offset {} (check the tree of a text that parses)", ck.ck_off(bad))); }` : 'ck.ck_up(root as isize);'}
+    if bad < 0 { ck.ck_down(root as isize, word); }
+    let out = if bad < 0 { Ok(ck.said()) } else { Err(format!("check: the tree has a repair at offset {} (check the tree of a text that parses)", ck.ck_off(bad))) };` : `ck.ck_up(root as isize);
     ck.ck_down(root as isize, word);
-    let out = ck.ck_dg.chunks_exact(6).map(|d| {
-        let (id, m) = CHECK_MESSAGES[d[0] as usize];
-        CheckDiagnostic { id, message: if d[5] > 0 { m.replace("{name}", &ck.names[d[5] as usize - 1]) } else { m.to_string() }, offset: d[1] as usize, end: d[2] as usize, related: if d[3] < 0 { None } else { Some((d[3] as usize, d[4] as usize)) } }
-    }).collect();
-    ${recovery ? 'Ok(out)' : 'out'}
+    let out = ck.said();`}
+    *kept = CheckWorkspace { rows: ck.rows, needs: ck.needs, names: ck.names, ints: [ck.ck_sv, ck.ck_ks, ck.ck_cx, ck.ck_st, ck.ck_dg, ck.ck_bg, ck.ck_bs, ck.ck_bl, ck.ck_mk, ck.ck_bf] };
+    out
 }
 `;
 }
@@ -5225,7 +5298,7 @@ const rsBatchCheck = (opts: EmitOptions): string => {
   if (!opts.checks) return '';
   const pascal = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
   return `    if args.get(1).map(|a| a.as_str()) == Some("batch-check") {
-        let mut out = String::new();
+        let (mut out, mut kept) = (String::new(), CheckWorkspace::default());
         for r in src.split("\\0--\\0") {
             let (head, s) = r.split_once('\\n').unwrap();
             let mut ctx = CheckContext::default();
@@ -5239,10 +5312,10 @@ ${(opts.goals ?? []).map((g) => `                    "parse=${g}" => g = Some(Go
             let mut cb = CstBuilder::new();
             let parsed = ${opts.goals ? 'parse_with_goal(s, &mut cb, g)' : 'parse_with(s, &mut cb)'}.map_err(|e| e.message.to_string());
 ${opts.recovery ? `            let parsed = parsed.or_else(|e| { cb = CstBuilder::new(); ${opts.goals ? 'parse_total_goal(s, &mut cb, g)' : 'parse_total(s, &mut cb)'}.0.ok_or(e) });
-            match parsed.and_then(|root| check(s, &cb, root, ctx)) {
+            match parsed.and_then(|root| check_with(s, &cb, root, ctx, &mut kept)) {
                 Ok(ds) => {` : `            match parsed {
                 Ok(root) => {
-                    let ds = check(s, &cb, root, ctx);`}
+                    let ds = check_with(s, &cb, root, ctx, &mut kept);`}
                     let rows: Vec<String> = ds.iter().map(|d| { let (a, b) = d.related.map_or((-1, -1), |(a, b)| (a as isize, b as isize)); format!("[{:?},\\"{}\\",{},{},{},{}]", d.id, d.message.replace('\\\\', "\\\\\\\\").replace('"', "\\\\\\""), d.offset, d.end, a, b) }).collect();
                     out.push('['); out.push_str(&rows.join(",")); out.push(']');
                 }

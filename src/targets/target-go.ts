@@ -5218,6 +5218,15 @@ type checker struct {
 	ckBh, ckBa, ckKh, ckVm, ckPc, ckNk, ckLo, ckHi, ckFv, ckAcc, ckCr, ckCc, ckMo, ckMs, ckAt, ckCa, ckCv, ckE0, ckE1 int
 	ckSv, ckKs, ckCx, ckSt, ckDg, ckBg, ckBs, ckBl, ckMk, ckBf []int
 }
+// CheckWorkspace is the memory CheckWith works in, kept by the caller for its next call; the zero value is ready. It stays as
+// large as the largest text needed: dropping it gives the memory back. A call reads nothing an earlier one left, one that ended in
+// an error or a panic included. One goroutine at a time.
+type CheckWorkspace struct{ ck checker }
+func checkRows(v []int32, n int) []int32 {
+	if cap(v) < n { return make([]int32, n) }
+	clear(v[:n])
+	return v[:n]
+}
 func (ck *checker) ckOpen(h int) int { return int(ck.nodes[h].KidCount) }
 func (ck *checker) ckKids(h int) int { return int(ck.nodes[h].KidCount) }
 func (ck *checker) ckFirst(h int) int { return int(ck.nodes[h].KidStart) }
@@ -5271,11 +5280,20 @@ ${fam.methods}
 // missing in one would make names look undeclared. A text with only a token in error (a wrong escape, a string without its
 // end) has a whole tree, which is checked.` : ''}
 func Check(src string, b *CstBuilder, root int32, ctx CheckContext) ([]CheckDiagnostic${recovery ? ', error' : ''}) {
+	return CheckWith(src, b, root, ctx, &CheckWorkspace{})
+}
+// CheckWith is Check, in memory the caller keeps from call to call.
+func CheckWith(src string, b *CstBuilder, root int32, ctx CheckContext, kept *CheckWorkspace) ([]CheckDiagnostic${recovery ? ', error' : ''}) {
 	word := ${plan.root}
 ${plan.inputs.map((i) => i.type === 'bool'
     ? `\tif ctx.${exported(i.name)} { word |= ${2 ** i.shift} }`
     : `\tif ctx.${exported(i.name)} != 0 { word = word&^${i.mask * 2 ** i.shift} | int(ctx.${exported(i.name)})<<${i.shift} }`).join('\n')}
-	ck := &checker{ckSrc: src, nodes: b.Nodes, kids: b.Kids, toks: b.Toks, rows: make([]int32, len(b.Nodes)), needs: make([]int32, len(b.Nodes)), ckKh: -1, ids: map[string]int{}, tabckT: tabckTDecoded(), ckCa: -1, ckBg: []int{0, 0, 0, 0}, ckSv: []int{0}}
+	ck, was := &kept.ck, kept.ck
+	// (a map is cleared at the cost of the most it ever held)
+	if was.ids == nil || len(b.Nodes) < len(was.rows)>>4 { was.ids = map[string]int{} }
+	clear(was.ids)
+	*ck = checker{ckSrc: src, nodes: b.Nodes, kids: b.Kids, toks: b.Toks, rows: checkRows(was.rows, len(b.Nodes)), needs: checkRows(was.needs, len(b.Nodes)), ckKh: -1, names: was.names[:0], ids: was.ids, tabckT: tabckTDecoded(), ckCa: -1,
+		ckBg: append(was.ckBg[:0], 0, 0, 0, 0), ckSv: append(was.ckSv[:0], 0), ckKs: was.ckKs[:0], ckCx: was.ckCx[:0], ckSt: was.ckSt[:0], ckDg: was.ckDg[:0], ckBs: was.ckBs[:0], ckBl: was.ckBl[:0], ckMk: was.ckMk[:0], ckBf: was.ckBf[:0]}
 	${recovery ? `if bad := ck.ckUp(int(root)); bad >= 0 { return nil, fmt.Errorf("check: the tree has a repair at offset %d (check the tree of a text that parses)", ck.ckOff(bad)) }` : 'ck.ckUp(int(root))'}
 	ck.ckDown(int(root), word)
 	out := make([]CheckDiagnostic, 0, len(ck.ckDg)/6)
@@ -5285,6 +5303,10 @@ ${plan.inputs.map((i) => i.type === 'bool'
 		if d[5] > 0 { text = strings.ReplaceAll(text, "{name}", ck.names[d[5]-1]) }
 		out = append(out, CheckDiagnostic{ID: m[0], Message: text, Offset: d[1], End: d[2], RelatedOffset: d[3], RelatedEnd: d[4]})
 	}
+	// (nothing of the tree or its text is kept)
+	ck.ckSrc, ck.nodes, ck.kids, ck.toks = "", nil, nil, nil
+	clear(ck.names)
+	clear(ck.ids)
 	return out${recovery ? ', nil' : ''}
 }
 `;
@@ -5294,6 +5316,7 @@ ${plan.inputs.map((i) => i.type === 'bool'
 // goal as \`parse\`, then the check's context) and the text.
 const goBatchCheck = (opts: EmitOptions): string => !opts.checks ? '' : `	if len(os.Args) > 1 && os.Args[1] == "batch-check" {
 		var b strings.Builder
+		var kept CheckWorkspace
 		for _, r := range strings.Split(src, "\\x00--\\x00") {
 			head, s, _ := strings.Cut(r, "\\n")
 			var ctx CheckContext
@@ -5312,7 +5335,7 @@ ${opts.recovery ? `			if err != nil {
 				if h, ok, _, _ := ${opts.goals ? 'ParseTotalGoal(s, cb, g)' : 'ParseTotal(s, cb)'}; ok { root, err = h, nil }
 			}
 ` : ''}			if err != nil { b.WriteString("!" + strings.ReplaceAll(err.Error(), "\\n", " ") + "\\n"); continue }
-			ds${opts.recovery ? ', err' : ''} := Check(s, cb, root, ctx)
+			ds${opts.recovery ? ', err' : ''} := CheckWith(s, cb, root, ctx, &kept)
 ${opts.recovery ? `			if err != nil { b.WriteString("!" + err.Error() + "\\n"); continue }
 ` : ''}			rows := make([][6]interface{}, len(ds))
 			for i, d := range ds { rows[i] = [6]interface{}{d.ID, d.Message, d.Offset, d.End, d.RelatedOffset, d.RelatedEnd} }

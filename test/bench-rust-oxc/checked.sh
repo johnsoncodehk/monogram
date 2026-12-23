@@ -9,7 +9,8 @@
 # resolved references; `check` keeps nothing. oxc's parser finds a part of the early errors itself, monogram's none.
 # So Ec against Cc is the comparison, not the passes against each other. Neither side reads regular-expression patterns.
 #   SIDES="ours"            without oxc (what a change of the checks costs)
-#   BENCH_MODE              fresh | reuse | once, as in run.sh
+#   BENCH_MODE              fresh | reuse | once, as in run.sh (reuse: monogram's check works in kept memory too, `check_with`; oxc's
+#                           SemanticBuilder takes sizes to start from but no memory to use again)
 #   COUNTS=1                also instructions and cache misses (callgrind: one call with a new builder or arena, its drop included)
 #   VERDICTS=1              also the verdicts on test262, which must be at /tmp/test262 (verdicts.ts)
 set -euo pipefail
