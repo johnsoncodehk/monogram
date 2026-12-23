@@ -16,7 +16,7 @@ import { type bool, type int, type ints, type str, type table } from './algo-ts-
 /* Generation-time inputs: the table's offsets and constants (ChecksPlan.at), the target's text units, and whether a
    tree can hold repairs (the emit option `recovery`). */
 declare const $: {
-  rules: int; bases: int; defs: int; conds: int; nConds: int; bagBits: int; keep: int; always: int; buckets: int; words: int; copy: int; init: int; other: int; empty: int; bags: int; copyBags: int;
+  rules: int; states: int; facts: int; accepts: int; comb: int; defs: int; conds: int; nConds: int; bagBits: int; keep: int; always: int; firsts: int; buckets: int; words: int; copy: int; init: int; other: int; empty: int; bags: int; copyBags: int;
   hashLen: int; hashFirst: int; hashMask: int; maxWord: int; utf8: bool; recovery: bool;
 };
 declare const ckT: table;
@@ -202,6 +202,13 @@ export function ckPick(of: int, op: int): int {
 
 /* ── Texts ── */
 
+// Whether [a, b), not empty, is seen at once to be no string the spec compares with and to hold no backslash: it lies in the stretch
+// last seen to hold none, and no string has its first character and its length. (False says nothing.)
+// @method @inline @reads
+export function ckPlain(a: int, b: int): bool {
+  return a >= ckE0 && b <= ckE1 && b - a < 31 && ((ckT[$.firsts + (ckSrc.charCodeAt(a) & 127)] >> (b - a)) & 1) === 0;
+}
+
 // The number of the string [a, b), when the spec compares with it.
 // @method @reads
 export function ckWord(a: int, b: int): int {
@@ -386,6 +393,7 @@ export function ckCook(fn: int, a: int, b: int): int {
   if (fn === 0) {
     // (one name is often compared with several words)
     if (a === ckCa) return ckCv;
+    if (ckPlain(a, b)) return $.other;
     let w: int = ckWord(a, b);
     // (no escape is shorter than six characters)
     if (w === $.other && b - a > 5 && ckEsc(a, b)) {
@@ -403,6 +411,7 @@ export function ckCook(fn: int, a: int, b: int): int {
   }
   let i: int = a;
   if (fn === 2) {
+    if (!ckEsc(a, b)) return 0;
     while (i < b) {
       if (ckSrc.charCodeAt(i) === 92 && i + 2 < b) {
         let c: int = ckSrc.charCodeAt(i + 1);
@@ -455,12 +464,17 @@ export function ckAsk(h: int, arm: int, vals: int): int {
       ckBa = arm;
       ckCr = ckRow(h);
       let k: int = ckT[c + 3];
-      if (ckT[c + 2] >= 0) {
-        let i: int = ckFind(k);
-        if (i >= 0) {
-          let x: int = ckKid(h, i);
-          let v: int = ckCook(ckT[c + 2], ckOff(x), ckEnd(x));
-          if (v === $.other) z = z + 1;
+      if (ckT[arm + 6] > 0) {
+        // (ckNode has looked)
+        if ((vals & (1 << 29)) === 0) z = z + 1;
+      } else {
+        if (ckT[c + 2] >= 0) {
+          let i: int = ckFind(k);
+          if (i >= 0) {
+            let x: int = ckKid(h, i);
+            let v: int = ckCook(ckT[c + 2], ckOff(x), ckEnd(x));
+            if (v === $.other) z = z + 1;
+          }
         }
       }
       let p: int = c + 7;
@@ -487,8 +501,11 @@ export function ckPass(h: int, arm: int): int {
   let fl: int = ckT[arm + 2];
   // (a child is asked what the context it is handed leaves of its conditions)
   let q: int = 0;
-  let e: int = 0;
-  if ((fl & 32) !== 0) {
+  let n: int = ckKids(h);
+  let e: int = n;
+  let placed: bool = (fl & 32) !== 0;
+  if (placed) {
+    // (only the places a node can have: the table lists them all)
     q = arm + 8 + (ckT[arm + 3] << 1);
     q = q + 2 + (ckT[q] << 1);
     e = q + (ckT[q - 1] << 1);
@@ -497,22 +514,25 @@ export function ckPass(h: int, arm: int): int {
     ckBa = arm;
     if (ckKh !== ckBh) ckBind();
   }
-  let i: int = 0;
-  let n: int = ckKids(h);
-  while (i < n) {
-    let x: int = ckKid(h, i);
+  let j: int = ckFirst(h);
+  while (q < e) {
+    let i: int = q;
     let f: int = 0;
-    if ((fl & 32) !== 0) {
-      if (q < e && ckT[q] === i) {
-        f = ckT[q + 1];
-        q = q + 2;
-      }
+    q = q + 1;
+    if (placed) {
+      i = ckT[i];
+      f = ckT[q];
+      q = q + 1;
     } else {
       let k: int = ckKs[i];
       if (ckT[k] > 0 && ckT[k + 1] === 1) f = ckT[k + 2];
     }
-    if (x >= 0) {
-      let b: int = ckNeed(x);
+    let b: int = 0;
+    if (i < n) {
+      i = ckKidAt(j + i);
+      if (i >= 0) b = ckNeed(i);
+    }
+    if (b !== 0) {
       if (f > 0) {
         need = need | (b & ckT[f]);
         b = b & ckT[f + 1];
@@ -528,9 +548,18 @@ export function ckPass(h: int, arm: int): int {
         if ((b & $.always) !== 0) need = need | 1;
       }
     }
-    i = i + 1;
   }
   return need;
+}
+
+// Whether the text of child x, read by leaf function fn (0, 1), is no string the spec compares with.
+// @method
+export function ckTold(x: int, fn: int): bool {
+  let a: int = ckOff(x);
+  let b: int = ckEnd(x);
+  if (fn === 0 && ckPlain(a, b)) return true;
+  let v: int = ckCook(fn, a, b);
+  return v === $.other;
 }
 
 // Node h, its children done: its row, its attributes other than the defaults (ckVm), and its conditions, which are given back.
@@ -542,16 +571,19 @@ export function ckNode(h: int, arm: int, vals: int, below: int): int {
   if (arm > 0) {
     ckVm = ckT[arm + 5];
     need = ckT[arm + 7];
-    let wake: bool = (vals & ckT[arm + 4]) !== 0;
-    if (wake) {
+    let wake: int = vals & ckT[arm + 4];
+    if (wake !== 0) {
       let g: int = ckT[arm + 6] - 1;
       if (g >= 0) {
-        let x: int = ckKid(h, g >> 1);
-        let v: int = ckCook(g & 1, ckOff(x), ckEnd(x));
-        if (v === $.other) wake = false;
+        let told: bool = ckTold(ckKid(h, g >> 1), g & 1);
+        if (told) {
+          // (bit 29: the text of that child may be a word of the spec's)
+          vals = vals - (1 << 29);
+          wake = vals & ckT[arm + 4];
+        }
       }
     }
-    if (wake) {
+    if (wake !== 0) {
       let v: int = ckRowOf(h, arm, vals);
       need = need | v;
       // (bit 30: a check of the node itself can hold)
@@ -573,35 +605,27 @@ export function ckNode(h: int, arm: int, vals: int, below: int): int {
   return need;
 }
 
-// The state after s (0: none) at a child of kind y, its rule's states counted from b.
+// The state after s at a child of kind y; 0: no arm has it.
 // @method @inline @reads
-export function ckStep(s: int, b: int, y: int): int {
-  if (s === 0) return 0;
-  let f: int = ckT[s];
-  let k: int = f >> 4;
-  if ((f & 1) === 1) {
-    let z: int = y - ckT[s + 3];
-    if (z < 0 || z >= k) return 0;
-    let t: int = ckT[s + 4 + z];
-    if (t === 0) return 0;
-    return b + t;
-  }
-  let p: int = s + 3;
-  let e: int = p + k + k;
-  while (p < e) {
-    if (ckT[p] === y) return b + ckT[p + 1];
-    p = p + 2;
-  }
-  return 0;
+export function ckStep(s: int, y: int): int {
+  let x: int = ckT[$.comb + (ckT[$.states + s] >> 4) + y];
+  if (x >> 16 !== s) return 0;
+  return x & 65535;
+}
+
+// The same on the way up: 0 - the arm where no child left changes it.
+// @method @inline @reads
+export function ckGo(s: int, y: int): int {
+  let t: int = ckStep(s, y);
+  if ((ckT[$.states + t] & 8) !== 0) return 0 - ckT[$.accepts + t];
+  return t;
 }
 
 // What the children of node ckBh are in its arm: the facts of each, in ckKs. Read only when a term asks for them, and once.
 // @method @cold
 export function ckBind(): void {
   let h: int = ckBh;
-  let r: int = ckRule(h);
-  let base: int = ckT[$.bases + r];
-  let s: int = ckT[$.rules + r];
+  let s: int = ckT[$.rules + ckRule(h)];
   let a: int = ckT[ckBa + 2] >> 6;
   let n: int = ckKids(h);
   ckNk = n;
@@ -611,19 +635,9 @@ export function ckBind(): void {
   ckKs.length = 0;
   let i: int = 0;
   while (i < n) {
-    let y: int = ckSym(ckKid(h, i));
-    let p: int = s + 3;
-    if ((ckT[s] & 1) === 1) {
-      p = p + 1 + y - ckT[p];
-    } else {
-      while (ckT[p] !== y) {
-        p = p + 2;
-      }
-      p = p + 1;
-    }
-    s = base + ckT[p];
-    let f: int = ckT[s];
-    let w: int = ckT[s + 1];
+    s = ckStep(s, ckSym(ckKid(h, i)));
+    let f: int = ckT[$.states + s];
+    let w: int = ckT[$.facts + s];
     if ((f & 4) !== 0) {
       let q: int = w + 1;
       while (ckT[q] !== a) {
@@ -807,7 +821,13 @@ export function ckEv(code: int): int {
       return ckEv(ckT[t + 4 + b]);
     }
     if (i < 0) return i;
-    if (op === 9) return ckWord(ckOff(ckKid(ckBh, i)), ckEnd(ckKid(ckBh, i)));
+    if (op === 9) {
+      let x: int = ckKid(ckBh, i);
+      let a: int = ckOff(x);
+      let b: int = ckEnd(x);
+      if (ckPlain(a, b)) return $.other;
+      return ckWord(a, b);
+    }
     let m: int = ckArm(ckKid(ckBh, i));
     if (m === 0) return $.other;
     return ckT[m];
@@ -901,7 +921,7 @@ export function ckEv(code: int): int {
 // The bit of attribute a (past the 29th there is none left, and it stands for the rest).
 // @method @reads
 export function ckBitOf(a: int): int {
-  if (a > 29) return 1 << 29;
+  if (a > 28) return 1 << 28;
   return 1 << a;
 }
 
@@ -950,14 +970,12 @@ export function ckRowOf(h: int, arm: int, vals: int): int {
 // @method
 export function ckUp(root: int): int {
   let h: int = root;
-  let y: int = ckRule(h);
   let e: int = ckOpen(h);
   let i: int = ckFirst(h);
   e = e + i;
-  // (s: the automaton's state; 0 - the arm, when no child left changes it)
-  let s: int = ckT[$.rules + y];
-  let b: int = ckT[$.bases + y];
-  let vals: int = 1 << 30;
+  // (s: the automaton's state, 0: none; 0 - the arm, when no child left changes it)
+  let s: int = ckT[$.rules + ckRule(h)];
+  let vals: int = 3 << 29;
   let below: int = 0;
   if ($.recovery) {
     if (ckBroken(h)) return h;
@@ -966,51 +984,49 @@ export function ckUp(root: int): int {
     if (i < e) {
       let x: int = ckKidAt(i);
       i = i + 1;
-      if (x >= 0) y = ckRule(x);
-      if (s > 0) {
-        if (x < 0) y = ckSym(x);
-        s = ckStep(s, b, y);
-        if (s > 0 && (ckT[s] & 8) !== 0) s = 0 - ckT[s + 2];
-      }
-      if (x >= 0) {
+      if (x < 0) {
+        if (s > 0) s = ckGo(s, ckSym(x));
+      } else {
         if ($.recovery) {
           if (ckBroken(x)) {
             ckSt.length = 0;
             return x;
           }
         }
-        let s1: int = ckT[$.rules + y];
-        let b1: int = ckT[$.bases + y];
+        let y: int = ckRule(x);
+        if (s > 0) s = ckGo(s, y);
+        y = ckT[$.rules + y];
         let m: int = ckOpen(x);
         let j: int = ckFirst(x);
         let z: int = 0;
         if (m === 1) z = ckKidAt(j);
         if (z < 0) {
           // (a node of one leaf)
-          let arm: int = 0;
-          if (s1 > 0) {
-            let k: int = ckSym(z);
-            s1 = ckStep(s1, b1, k);
-            if (s1 > 0) arm = ckT[s1 + 2];
+          if (y > 0) {
+            y = ckT[$.accepts + ckStep(y, ckSym(z))];
+            if (y > 0) {
+              let v: int = ckNode(x, y, 3 << 29, 0);
+              below = below | v;
+              vals = vals | ckVm;
+            }
           }
-          let v: int = ckNode(x, arm, 1 << 30, 0);
-          below = below | v;
-          vals = vals | ckVm;
         } else {
           ckSt.push(h, i, s, vals, below);
           h = x;
           i = j;
           e = j + m;
-          s = s1;
-          b = b1;
-          vals = 1 << 30;
+          s = y;
+          vals = 3 << 29;
           below = 0;
         }
       }
     } else {
-      let arm: int = 0 - s;
-      if (s > 0) arm = ckT[s + 2];
-      y = ckNode(h, arm, vals, below);
+      if (s > 0) {
+        s = ckT[$.accepts + s];
+      } else {
+        s = 0 - s;
+      }
+      let v: int = ckNode(h, s, vals, below);
       let t: int = ckSt.length;
       t = t - 5;
       if (t < 0) return 0 - 1;
@@ -1018,10 +1034,9 @@ export function ckUp(root: int): int {
       i = ckSt[t + 1];
       s = ckSt[t + 2];
       vals = ckSt[t + 3] | ckVm;
-      below = ckSt[t + 4] | y;
+      below = ckSt[t + 4] | v;
       ckSt.length = t;
       e = ckFirst(h) + ckKids(h);
-      b = ckT[$.bases + ckRule(h)];
     }
   }
 }
@@ -1232,7 +1247,11 @@ export function ckVisit(h: int, c: int): void {
       let q: int = ckT[p + 1];
       if (q < n) {
         let c1: int = 0;
-        if (ckAsks(ckKid(h, q), ckT[p + 2], c)) c1 = ckFeed(ckT[p + 2]);
+        if (ckT[p + 2] === 0) {
+          c1 = hand;
+        } else if (ckAsks(ckKid(h, q), ckT[p + 2], c)) {
+          c1 = ckFeed(ckT[p + 2]);
+        }
         ckSt[b + 2 + q] = c1;
       }
       p = p + 2;

@@ -13,8 +13,8 @@ is the TypeScript / JavaScript family: there the Rust target takes less time tha
 hand-written parser, on every TypeScript file timed so far: 21% to 45% less when it builds a CST, and 12% to
 43% less when it builds an AST as oxc does. On React code (TSX) it takes 19% to 33% less with the CST and
 8% to 23% less with the AST; on test code that is nearly all JSX elements the AST takes between 10% less and
-5% more. That is parsing alone: when both also report JavaScript's early errors, it takes 10% to 24% more
-than oxc on ordinary files with kept buffers ([Speed](#speed)). The other
+5% more. That is parsing alone: when both also report JavaScript's early errors, most of the lead is gone, and
+on ordinary files with kept buffers it takes between 6% less time than oxc and the same ([Speed](#speed)). The other
 targets and languages have not been compared with a hand-written parser yet.
 
 A hand-written highlighter guesses at structure with regexes: in `typeof x < y` it must guess
@@ -438,12 +438,13 @@ of 3 runs on cloud machines (2026-12-23, `a234e485`, oxc 0.126.0). The percentag
 - **Dense element code is where monogram has the least room.** `jsx-corpus.tsx` is the JSX conformance code of the TypeScript compiler that both parsers accept, so
   it has far more elements than a usual file. The typed AST is 5% to 10% ahead of oxc with kept buffers; for one parse per process it was ahead on two
   of three machines and 5% behind on the third. In instructions, with kept buffers, the typed AST executes 4% more than oxc and the CST 10% fewer.
-- **With the syntax errors reported, monogram is behind on ordinary files.** The figures above are parsing alone. When both sides also report JavaScript's
-  early errors, such as `let a; let a;` (monogram's option `checks`; oxc's parser and its semantic pass), monogram takes 1.10 to 1.24 times oxc's time on
-  five JavaScript files of 145 to 243 KB with kept buffers, and 0.83 to 1.11 times for one parse per process. On `typescript.js` (9.1 MB) it is ahead:
-  0.74 to 0.81. In instructions it is behind on all six files, by 29% to 49%. oxc's pass also builds the scopes, symbols and references a linter uses later;
-  monogram's keeps nothing, so this is the time to an answer, not a comparison of two equal passes
-  ([figures](docs/MEASUREMENT.md#with-the-early-errors-reported-2026-12-23-e006bcd3)).
+- **With the syntax errors reported, monogram is about level with oxc on ordinary files.** The figures above are parsing alone. When both sides also report
+  JavaScript's early errors, such as `let a; let a;` (monogram's option `checks`; oxc's parser and its semantic pass), monogram takes 0.94 to 1.00 times
+  oxc's time on five JavaScript files of 145 to 243 KB with kept buffers, and 0.84 to 1.06 times for one parse per process: on `web-tree-sitter.js`
+  it was behind by 6% on one of two machines. On `typescript.js` (9.1 MB) it is ahead: 0.63 to 0.78. In instructions it is behind on all six
+  files, by 15% to 31%. The limits: six files, oxc 0.126.0, a full tree against an AST, and two sets of checks that are not
+  the same. oxc's pass also builds the scopes, symbols and references a linter uses later; monogram's keeps nothing
+  ([figures](docs/MEASUREMENT.md#with-the-early-errors-reported-2026-12-23-1c27c2bf)).
 - Every pull request that touches the parser is measured against its merge base on every
   target: Rust and Go instruction counts (Callgrind), TypeScript and JavaScript block-execution
   counts, allocator calls and page faults. A change that moves one target only is listed as

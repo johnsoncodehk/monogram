@@ -824,16 +824,16 @@ The context is what a text does not say of itself: the attributes the spec hands
 With the option an emitted parser gets 24,505 of test262's 24,677 tests right (99.30 %: `parse` or `check` reports an
 error exactly where the suite expects one); `parse` alone gets 22,399 right (90.77 %).
 
-What it costs, on `typescript.js` (9.1 MB, 930,582 nodes; GitHub's Linux runner), one check with memory of its own. Instructions
-are counted with callgrind; a time is the median of five runs without it:
+What it costs, on `typescript.js` (9.1 MB, 930,582 nodes) on one GitHub runner (EPYC 9V45, lane job 51420034155; medians of alternating
+rounds). Instructions are counted with callgrind; the memory is an earlier measurement, of a check with memory of its own:
 
-| | parse | `check` | `check` / parse, instructions | code added | memory while it runs |
-| --- | --- | --- | --- | --- | --- |
-| Rust | 361 M instructions, 68 ms | 531 M, 60 ms | 1.47 | 94 kB | 20.0 MB at its peak (the tree: 66.3 MB) |
-| Go | 603 M, 80 ms | 683 M, 77 ms | 1.13 | 72 kB | 51.7 MB allocated in all |
-| TypeScript | 351 ms | 449 ms | not counted | 79 kB | not measured |
+| | parse | `check`, memory kept | the same, memory of its own | `check` / parse, memory kept | code added | memory while it runs |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rust | 28 ms | 42 ms, 422 M instructions | 48 ms | 1.47 | 101 kB | 20.0 MB at its peak (the tree: 66.3 MB) |
+| Go | 39 ms | 49 ms, 563 M instructions | 53 ms | 1.26 | 76 kB | 51.7 MB allocated in all |
+| TypeScript | 270 ms | has no such call | 459 ms | 1.70 | 82 kB | not measured |
 
-On `acorn.js` (0.24 MB) the ratio of the instructions is 1.14 in Rust and 0.99 in Go. A check is asked twice: on the way up
+On `acorn.js` (0.24 MB) `check` takes 0.80 of the parse's time in Rust, 0.64 in Go and 1.18 in TypeScript. A check is asked twice: on the way up
 from the leaves whether it can hold on a node at all and in which contexts, on the way down only where it can; of the
 930,582 nodes 19,748 are visited then. A text that breaks many rules costs more.
 

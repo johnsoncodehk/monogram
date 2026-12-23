@@ -5117,13 +5117,15 @@ export const FACTS: PortableFacts = { calleeFirstGuards: true };
 function checksRegionRust(ir: ParserIR, shared: SharedAlgorithms, checks: Checks, recovery: boolean): string {
   const plan = shared.checkPlan(checks, ir), { ar } = plan, fam = shared.checkFamily(plan, recovery, !recovery);
   const lit = ar.ruleNames.length + ar.ttNames.length;
+  // (the table's length made a power of two: an index masked with it needs no test)
+  const size = 2 ** Math.ceil(Math.log2(plan.table.length));
   const pascal = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
   // (a method; unpack_ints, printed with them in a module that has no other table, is none)
   const at = fam.methods.indexOf('// The int table packed in s'), methods = at < 0 ? fam.methods : fam.methods.slice(0, at), free = at < 0 ? '' : fam.methods.slice(at);
   return `
 // ── Checks: ${checks.spec.name} ──
 ${fam.table}
-static TAB_CK_T: std::sync::OnceLock<Vec<isize>> = std::sync::OnceLock::new();
+static TAB_CK_T: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
 ${plan.inputs.filter((i) => i.type === 'string').map((i) => `/// What a CheckContext says of ${i.name}.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Check${pascal(i.name)} { ${i.values!.map((v) => `${pascal(v.text)} = ${v.id}`).join(', ')} }
@@ -5196,13 +5198,13 @@ impl CheckNames {
 }
 /// One check's state (its engine fields: check.algo.ts), over a builder's arena. rows: per node its row. needs: its conditions.
 struct Checker<'a> {
-    ck_src: &'a str, nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], rows: Vec<i32>, needs: Vec<i32>, ck_ba: isize, ck_kh: isize, ck_vm: isize, names: CheckNames, tab: &'static [isize; ${plan.table.length}],
+    ck_src: &'a str, nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], rows: Vec<i32>, needs: Vec<i32>, ck_ba: isize, ck_kh: isize, ck_vm: isize, names: CheckNames, tab: &'static [i32; ${size}],
     ck_bh: isize, ck_pc: isize, ck_nk: isize, ck_lo: isize, ck_hi: isize, ck_fv: isize, ck_acc: isize, ck_cr: isize, ck_cc: isize, ck_mo: isize, ck_ms: isize, ck_at: isize, ck_ca: isize, ck_cv: isize, ck_e0: isize, ck_e1: isize,
     ck_sv: Vec<isize>, ck_ks: Vec<isize>, ck_cx: Vec<isize>, ck_st: Vec<isize>, ck_dg: Vec<isize>, ck_bg: Vec<isize>, ck_bs: Vec<isize>, ck_bl: Vec<isize>, ck_mk: Vec<isize>, ck_bf: Vec<isize>,
 }
 impl<'a> Checker<'a> {
     ${RS_INLINE}
-    fn t_ck_t(&self, i: isize) -> isize { self.tab[i as usize] }
+    fn t_ck_t(&self, i: isize) -> isize { self.tab[i as usize & ${size - 1}] as isize }
     fn ck_open(&mut self, h: isize) -> isize { self.nodes[h as usize].kid_count as isize }
     fn ck_kids(&self, h: isize) -> isize { self.nodes[h as usize].kid_count as isize }
     fn ck_first(&self, h: isize) -> isize { self.nodes[h as usize].kid_start as isize }
@@ -5219,9 +5221,11 @@ impl<'a> Checker<'a> {
         let (off, end) = SpanRead { nodes: self.nodes,${VOIDS_RS ? ' kids: self.kids,' : ''} toks: self.toks }.of(x as i32);
         (off as isize, end as isize)
     }
+    ${RS_INLINE}
     fn ck_off(&self, x: isize) -> isize {
         if x >= 0 { self.ck_span(x).0 } else { self.toks[decode_leaf(x as i32).0 as usize].off as isize }
     }
+    ${RS_INLINE}
     fn ck_end(&self, x: isize) -> isize {
         if x >= 0 { return self.ck_span(x).1; }
         let (ti, tt) = decode_leaf(x as i32);
@@ -5280,7 +5284,7 @@ pub fn check_with(src: &str, b: &CstBuilder, root: i32, context: CheckContext, k
     let [mut ck_sv, ck_ks, ck_cx, ck_st, ck_dg, mut ck_bg, ck_bs, ck_bl, ck_mk, ck_bf] = ints;
     ck_sv.push(0);
     ck_bg.resize(4, 0);
-    let mut ck = Checker { ck_src: src, nodes: &b.nodes, kids: &b.kids, toks: &b.toks, rows, needs, ck_ba: 0, ck_kh: -1, ck_vm: 0, names, tab: std::convert::TryFrom::try_from(TAB_CK_T.get_or_init(|| unpack_ints(TABS_CK_T)).as_slice()).expect("the table of the checks"),
+    let mut ck = Checker { ck_src: src, nodes: &b.nodes, kids: &b.kids, toks: &b.toks, rows, needs, ck_ba: 0, ck_kh: -1, ck_vm: 0, names, tab: std::convert::TryFrom::try_from(TAB_CK_T.get_or_init(|| unpack_ints(TABS_CK_T).into_iter().map(|x| x as i32).chain(std::iter::repeat(0)).take(${size}).collect()).as_slice()).expect("the table of the checks"),
         ck_bh: -1, ck_pc: 0, ck_nk: 0, ck_lo: 0, ck_hi: 0, ck_fv: 0, ck_acc: 0, ck_cr: 0, ck_cc: 0, ck_mo: 0, ck_ms: 0, ck_at: 0, ck_ca: -1, ck_cv: 0, ck_e0: 0, ck_e1: 0,
         ck_sv, ck_ks, ck_cx, ck_st, ck_dg, ck_bg, ck_bs, ck_bl, ck_mk, ck_bf };
     ${recovery ? `let bad = ck.ck_up(root as isize);

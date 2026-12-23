@@ -28,7 +28,7 @@ export const leftOutNote = (checks?: Checks): string => {
  * decodes it, for a module that has no other int table). */
 export function emitCheckFamily(L: Lowering, plan: CheckPlan, recovery: boolean, unpack = false): { methods: string; table: string } {
   const G = { ...plan.at, utf8: L.units === 'utf8', recovery };
-  const fns = [CK.ckUnion(), CK.ckFlat(), CK.ckMark(), CK.ckPick(), CK.ckWord(G), CK.ckWordOf(G), CK.ckEsc(), CK.ckHex(), CK.ckPut(), CK.ckChar(G), CK.ckDecode(), CK.ckCook(G), CK.ckNamed(), CK.ckStep(), CK.ckBind(G), CK.ckFind(), CK.ckArm(), CK.ckSyn(G), CK.ckEv(G), CK.ckBitOf(), CK.ckNode(G), CK.ckAsk(G), CK.ckPass(G), CK.ckRowOf(G), CK.ckUp(G), CK.ckSat(G), CK.ckMake(G), CK.ckHand(G), CK.ckFeed(), CK.ckTest(G), CK.ckSay(), CK.ckDrop(), CK.ckAsks(), CK.ckVisit(), CK.ckDown()];
+  const fns = [CK.ckUnion(), CK.ckFlat(), CK.ckMark(), CK.ckPick(), CK.ckPlain(G), CK.ckWord(G), CK.ckWordOf(G), CK.ckEsc(), CK.ckHex(), CK.ckPut(), CK.ckChar(G), CK.ckDecode(), CK.ckCook(G), CK.ckNamed(), CK.ckStep(G), CK.ckGo(G), CK.ckTold(G), CK.ckBind(G), CK.ckFind(), CK.ckArm(), CK.ckSyn(G), CK.ckEv(G), CK.ckBitOf(), CK.ckNode(G), CK.ckAsk(G), CK.ckPass(G), CK.ckRowOf(G), CK.ckUp(G), CK.ckSat(G), CK.ckMake(G), CK.ckHand(G), CK.ckFeed(), CK.ckTest(G), CK.ckSay(), CK.ckDrop(), CK.ckAsks(), CK.ckVisit(), CK.ckDown()];
   const tables: IntTable[] = [{ name: CHECK_TABLE, data: plan.table }];
   if (!L.intTable) throw new Error('checks: the lowering prints no int tables');
   return { methods: printFns(L, [...fns, ...CHECK_EXTERNS], [], [], tables, (f) => f.method === true || (unpack && f.name === 'unpackInts'), false, CHECK_FIELDS), table: L.intTable(CHECK_TABLE, packInts(plan.table)) };

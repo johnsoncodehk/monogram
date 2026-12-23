@@ -8,20 +8,20 @@
 // two arms that do, one of them named by the spec, is refused.
 //
 // The table's blocks, each at its offset (0: none):
-//   state   [16 n + flags, FACTS, arm (0: none), transitions]   transitions: n pairs (symbol, state), or (flag 1)
-//           the first symbol, then n states (0: none); a state is counted from the block before its rule's first one. arm: the
-//           arm that accepts here.
+//   state   [16 c + flags], [FACTS], [arm (0: none)], three lists; numbered from 1 over all rules. arm: the arm that accepts here. Its transitions
+//           lie among the other states' in one list, comb: at c + a symbol, 65536 * the state whose transition it is + the state it leads to.
 //           Flag 8: no child after this one changes the arm: it is said here already.
 //           Flag 4: FACTS depend on the arm, and are at [m, m pairs (arm, facts)].
 //   facts   [n, pairs (key, value)] what a child is in its arm: a named child (1), the branch of an alternation it is in
 //           (its index), an iteration it starts (1) or is inside (0), the context it is handed (a feed)
 //   arm     [its name's value, its checks, flags + 64 its number, s, R, M, W, S, s terms (its stored synthesized values), s sources, n, pairs (attribute, value * 2 | index * 2 + 1),
-//           (flag 32) m, m pairs (place, feed)]
+//           (flag 32) m, m pairs (place that can hold a node, feed or 0: what the node hands on by itself)]
 //           flags: 1 it hands a child a context of its own; 8 a check of it is asked on the way up; 32 the contexts it hands are by the child's place. An arm has a block per way to derive it (`wayOf`).
 //           R: the attributes (bits) of the children its values and the checks asked on the way up come from: where every child has the defaults
 //           of those, so has the node, and none of those checks can hold; a value's source is the same of it alone. M: the attributes that
 //           are constants other than the default. W: 1 + leaf function + 2 * place of a child whose text, when it is no word of the spec's,
-//           leaves the node the defaults and lets no check hold that is asked on the way up (0: none). S: the conditions on a context (bits, `conds`) under which one of its checks can hold on any such node.
+//           leaves values the default or lets checks not hold that are asked on the way up (0: none): in R and the sources those have bit 29, the others that
+//           read more than their children's attributes bit 30. S: the conditions on a context (bits, `conds`) under which one of its checks can hold on any such node.
 //   feed    [keep, always, ask, and, or, n, n triples (shift, mask, term), m, m pairs (bag, term)] a child's context: scalars packed in one word, a bag per names attribute.
 //           keep, always: of the conditions a child's subtree needs of its context, those that are asked of its parent's as they are, those that can hold whatever it is; ask: a term (0: none)
 //           that says which of the latter can on this node
@@ -50,11 +50,13 @@ export const COOK_IDS: Record<string, number> = { identifierName: 0, stringValue
 export const ABSENT = -1;
 /** A bit of what a node's children have that is always set; and no value of a term. */
 const ALWAYS = 2 ** 30;
+// The same of a value that is the default where the text of one child (W) is no word of the spec's.
+const WORD = 2 ** 29;
 
 export type ChecksPlan = {
   table: number[];
   /** Offsets and sizes the evaluator takes as constants. */
-  at: { rules: number; bases: number; defs: number; conds: number; nConds: number; bagBits: number; keep: number; always: number; buckets: number; words: number; copy: number; init: number; other: number; empty: number; bags: number; copyBags: number; hashLen: number; hashFirst: number; hashMask: number; maxWord: number; nRules: number };
+  at: { rules: number; states: number; facts: number; accepts: number; comb: number; defs: number; conds: number; nConds: number; bagBits: number; keep: number; always: number; firsts: number; buckets: number; words: number; copy: number; init: number; other: number; empty: number; bags: number; copyBags: number; hashLen: number; hashFirst: number; hashMask: number; maxWord: number; nRules: number };
   /** Each message's check id and text (`{name}`: the name of the occurrence). */
   messages: { id: string; message: string }[];
   /** The context a caller may give at the root: each autocopy scalar attribute, where it is in the word, and its values. */
@@ -265,6 +267,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       case OP.and: case OP.or: case OP.not: case OP.next: return [0, 1];
       case OP.if: return all([D[t + 2]!, D[t + 3]!]);
       case OP.match: return all([D[t + 2]!, ...Array.from({ length: D[t + 3]! }, (_, i) => D[t + 5 + 2 * i]!)]);
+      case OP.branch: { const vs = all(D.slice(t + 4, t + 4 + D[t + 3]!)); return D[t + 2]! < 0 ? vs && [...vs, ABSENT] : vs; }
       case OP.fold: {
         const vs = outcomes(D[t + 2]!);
         for (const v of vs ?? []) { const more = outcomes(rewrite(D[t + 3]!, { leaf: (x) => (D[x] === OP.var ? cst(v) : null) })); if (!more) return null; for (const x of more) if (!vs!.includes(x)) vs!.push(x); }
@@ -360,7 +363,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
   /** The bags of the context a term reads. */
   const bagsIn = (t: number, into = new Set<number>()): Set<number> => { if (D[t] === OP.inhBag) into.add(D[t + 1]!); for (const x of partsOf(t).terms) bagsIn(D[x]!, into); return into; };
   /** The attributes a term reads of the node's children, as bits (past the 29th there is no bit left, and it stands for the rest). */
-  const attrBit = (a: number): number => 2 ** Math.min(a, 29);
+  const attrBit = (a: number): number => 2 ** Math.min(a, 28);
   const below = (t: number): number => (D[t] === OP.syn || D[t] === OP.synAll ? attrBit(D[t + 1]!) : partsOf(t).terms.reduce((m, x) => m | below(D[x]!), 0));
   const reads = new Map<number, boolean>();
   /** Whether term t reads the context. */
@@ -449,7 +452,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
   };
   /** The values of the inherited attribute at a shift of the word. */
   const domainAt = (shift: number): number[] => { const [k, { mask }] = [...bits].find(([, b]) => b.shift === shift)!; return mask === 1 ? [0, 1] : [...domains.get(k)!].map(strId); };
-  const checksBlock = (cs: [number, number, number][], self: (attr: number) => number, quiet: (t: number) => number): { at: number; keys: Set<number>; sure: number; asks: boolean; wake: number; guard: number } => {
+  const checksBlock = (cs: [number, number, number][], self: (attr: number) => number, quiet: (t: number, open?: number) => number, reads: (t: number) => number): { at: number; keys: Set<number>; sure: number; asks: boolean; wake: number; guard: number | null } => {
     const falsy = (t: number): boolean => { const v = isConst(asked(t)); return v !== null && v <= 0; }, keys = new Set<number>();
     const need = cs.map(([t], i) => {
       let mask = 0, want = 0;
@@ -498,8 +501,11 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     }
     const ms = [...maybe.values()].filter(([bit]) => !(sure & bit!) && !(sure & 1));
     // (one that cannot hold on a node of defaults is asked where the values are)
-    return { keys, sure, asks: ms.length > 0, wake: ms.reduce((m, x) => m | (x[2]! & 4 ? below(x[1]!) : x[2]! & 2 ? 0 : ALWAYS), 0),
-      guard: best && best.key % 4 === 2 && ms.every((x) => x[2]! & 1) ? 1 + best.fn + 2 * (best.key >> 2) : 0, at: block([cs.length, cs.length - (best?.n ?? 0), best ? best.fn : -1, best ? best.key : 0, ms.length, ms.reduce((z, x) => z & x[2]!, 7), ms.reduce((m, x) => (x[2]! & 4 ? m | below(x[1]!) : m), 0), ...ms.flatMap(([bit, f, z]) => [bit!, emit(f!), z!]), ...cs.flatMap(([t, at, m], i) => [Math.log2(condBit(...need[i]!)), emit(t), at, m * 4 + flags[i]!])]) };
+    // (of the attributes a check reads, those that settle it when they are the default, whatever the others are)
+    const settles = (t: number): number => { const all = reads(t); let open = 0; for (let b = 1; b <= all; b *= 2) if (all & b && falsy(quiet(t, open | b))) open |= b; return all & ~open; };
+    const placed = best !== null && best.key % 4 === 2;
+    return { keys, sure, asks: ms.length > 0, wake: ms.reduce((m, x) => m | (x[2]! & 4 ? settles(x[1]!) : x[2]! & 2 ? 0 : x[2]! & 1 && placed ? WORD : ALWAYS), 0),
+      guard: !best ? null : placed ? 1 + best.fn + 2 * (best.key >> 2) : 0, at: block([cs.length, cs.length - (best?.n ?? 0), best ? best.fn : -1, best ? best.key : 0, ms.length, ms.reduce((z, x) => z & x[2]!, 7), ms.reduce((m, x) => (x[2]! & 4 ? m | settles(x[1]!) : m), 0), ...ms.flatMap(([bit, f, z]) => [bit!, emit(f!), z!]), ...cs.flatMap(([t, at, m], i) => [Math.log2(condBit(...need[i]!)), emit(t), at, m * 4 + flags[i]!])]) };
   };
 
   // ── Keys: what a child can be asked for, per arm; the same child name is the same number in every arm where it can be, so that terms are shared.
@@ -776,7 +782,8 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
           const can = (b: number): boolean => f.vals.has(b) || (b === none && !f.sure);
           if (f.sure && f.vals.size === 1) return of([...f.vals][0]!);
           const ts = Array.from({ length: n }, (_, b) => (can(b) ? of(b) : 0)), some = ts.find((x) => x > 0)!;
-          return mk.branch(k, none, ts.map((x) => x || some), !f.sure);
+          // (always there: the branch it takes when it is not is any)
+          return mk.branch(k, f.sure && none < 0 ? [...f.vals][0]! : none, ts.map((x) => x || some), !f.sure);
         },
       };
     };
@@ -792,11 +799,14 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       return [special(t), i.vals.size === 0 ? 1 : i.at || at, m];
     }).filter(([t]) => { const v = isConst(asked(t)); return v === null || v > 0; });
     // Whether a value is the default whenever every child's are: then a node over such children is not evaluated.
-    const quiet = (t: number): number => rewrite(t, {
-      leaf: (x) => (D[x] === OP.syn || D[x] === OP.synAll ? cst(defs[D[x + 1]!]!) : null),
-      fold: (x) => { const v = quiet(D[x + 2]!), kept = isConst(v) === null ? null : quiet(rewrite(D[x + 3]!, { leaf: (y) => (D[y] === OP.var ? v : null) })); return kept === v ? v : null; },
+    // (a value of the node itself is what its own term says then)
+    const ownTerm = (a: number): number | null => stored.find((x) => x[0] === a)?.[1] ?? null, ownConst = (a: number): number => { const c = consts.find((x) => x[0] === a); return c ? isConst(c[1])! : defs[a]!; };
+    const quiet = (t: number, open = 0): number => rewrite(t, {
+      leaf: (x) => { const own = D[x] === OP.synSelf ? ownTerm(D[x + 1]!) : null; return own !== null ? quiet(own, open) : D[x] === OP.synSelf ? cst(ownConst(D[x + 1]!)) : (D[x] === OP.syn || D[x] === OP.synAll) && !(attrBit(D[x + 1]!) & open) ? cst(defs[D[x + 1]!]!) : null; },
+      fold: (x) => { const v = quiet(D[x + 2]!, open), kept = isConst(v) === null ? null : quiet(rewrite(D[x + 3]!, { leaf: (y) => (D[y] === OP.var ? v : null) }), open); return kept === v ? v : null; },
     });
-    const checks = cs.length ? checksBlock(cs, (a) => { const c = consts.find((x) => x[0] === a); return c ? isConst(c[1])! : defs[a]!; }, quiet) : { at: 0, keys: new Set<number>(), sure: 0, asks: false, wake: 0, guard: 0 };
+    const reads = (t: number): number => { const own = D[t] === OP.synSelf ? ownTerm(D[t + 1]!) : null; return own !== null ? reads(own) : D[t] === OP.syn || D[t] === OP.synAll ? attrBit(D[t + 1]!) : partsOf(t).terms.reduce((m, x) => m | reads(D[x]!), 0); };
+    const checks = cs.length ? checksBlock(cs, ownConst, quiet, reads) : { at: 0, keys: new Set<number>(), sure: 0, asks: false, wake: 0, guard: null };
     const sources = stored.map(([a, t]) => (outcomes(quiet(t))?.every((v) => isDefault(a, v)) ? below(t) : ALWAYS));
     // The contexts by the child's place, where a place is always the same child.
     const byPlace: number[] = [];
@@ -805,28 +815,32 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       const fs = new Set([...step].map((p) => { const n = childName(M, p); return n === undefined ? undefined : w.feeds.get(n)?.get(M.pos[p]!.scope); }));
       const f = [...fs][0], ts = f ? [...f.vars.map((x) => x[2]), ...f.bags.map((x) => x[1])] : [];
       if (fs.size > 1 || i >= M.pos.length || ts.some((t) => [...keysIn(special(t))].some((k) => !(k & 2)))) placed = false;
-      else if (f) byPlace.push(i, feedBlock(f, special));
+      else if (f || [...step].some((p) => M.pos[p]!.syms.some((y) => y[0] === 'r'))) byPlace.push(i, f ? feedBlock(f, special) : 0);
       step = new Set([...step].flatMap((p) => [...M.follow[p]!].filter((q) => { const x = reach([q], () => false); return ends.some((e) => x.has(e)); })));
     }
     if (w.feeds.size && !placed) w.byFacts = true;
     if (w.feeds.size && !placed) for (const at of w.feeds.values()) for (const f of at.values()) for (const t of [...f.vars.map((x) => x[2]), ...f.bags.map((x) => x[1])]) for (const k of keysIn(t)) w.used.add(k >> 2);
-    const read = facts(new Set([...checks.keys, ...stored.flatMap(([, t]) => [...keysIn(t)])])), feeds = !w.feeds.size ? 0 : !placed ? 1 : byPlace.length ? 32 : 0;
-    // A child whose text, when it is no word of the spec's, leaves every value the default.
-    let word = 0;
-    const cooked = (t: number): void => { if ((D[t] === OP.cook && D[t + 1]! < 2 || D[t] === OP.text) && !word) { const fn = D[t] === OP.text ? 0 : D[t + 1]!, k = D[D[t] === OP.text ? t + 1 : t + 2]!; if ((k & 3) === 2 && stored.every(([a, x]) => isConst(rewrite(x, { leaf: (y) => ((D[y] === OP.cook && D[y + 1] === fn && D[y + 2] === k) || (fn === 0 && D[y] === OP.text && D[y + 1] === k) ? cst(other) : null) })) === defs[a])) word = 1 + fn + 2 * (k >> 2); } partsOf(t).terms.forEach((x) => cooked(D[x]!)); };
-    stored.forEach(([, t]) => cooked(t));
-    if (checks.asks) word = !stored.length || word === checks.guard ? checks.guard : 0;
+    const read = facts(new Set([...checks.keys, ...stored.flatMap(([, t]) => [...keysIn(t)])])), feeds = !w.feeds.size ? 0 : !placed ? 1 : byPlace.some((x, i) => i % 2 && x) ? 32 : 0;
+    // A child whose text, when it is no word of the spec's, leaves values the default: the one the checks ask, or the one that says it of most values.
+    const plain = (w: number, a: number, t: number): boolean => { const fn = (w - 1) % 2, k = 4 * ((w - 1) >> 1) + 2; return w > 0 && outcomes(rewrite(t, { leaf: (y) => ((D[y] === OP.cook && D[y + 1] === fn && D[y + 2] === k) || (fn === 0 && D[y] === OP.text && D[y + 1] === k) ? cst(other) : null) }))?.every((v) => isDefault(a, v)) === true; };
+    const cooked = new Set<number>(), cooks = (t: number): void => { const fn = D[t] === OP.text ? 0 : D[t] === OP.cook ? D[t + 1]! : 2, k = fn < 2 ? D[t + (D[t] === OP.text ? 1 : 2)]! : 0; if ((k & 3) === 2) cooked.add(1 + fn + 2 * (k >> 2)); partsOf(t).terms.forEach((x) => cooks(D[x]!)); };
+    stored.forEach(([, t]) => cooks(t));
+    const spares = (w: number): number => stored.filter(([a, t]) => plain(w, a, quiet(t))).length;
+    let word = (checks.asks ? checks.guard : null) ?? [...cooked].sort((a, b) => spares(b) - spares(a))[0] ?? 0;
+    const from = stored.map(([a, t], i) => (sources[i] !== ALWAYS ? sources[i]! : plain(word, a, t) ? WORD : plain(word, a, quiet(t)) ? WORD | below(t) : ALWAYS));
+    if (![...from, checks.wake].some((m) => m & WORD)) word = 0;
     const name = named.has(M.arm.rule) ? known(M.arm.arm) : other;
     const at = !stored.length && !consts.length && !checks.at && !feeds && name === other ? 0
       : block([name, checks.at, feeds + (checks.asks ? 8 : 0) + (feeds === 1 || read ? 64 * no : 0), stored.length,
-        sources.reduce((m, x) => m | x, checks.wake), consts.reduce((m, [a]) => m | attrBit(a), 0), word, checks.sure, ...stored.map(([, t]) => emit(t)), ...sources, stored.length + consts.length, ...stored.flatMap(([a], i) => [a, i * 2 + 1]), ...consts.flatMap(([a, t]) => [a, isConst(t)! * 2]), ...(feeds === 32 ? [byPlace.length / 2, ...byPlace] : [])]);
+        from.reduce((m, x) => m | x, checks.wake), consts.reduce((m, [a]) => m | attrBit(a), 0), word, checks.sure, ...stored.map(([, t]) => emit(t)), ...from, stored.length + consts.length, ...stored.flatMap(([a], i) => [a, i * 2 + 1]), ...consts.flatMap(([a, t]) => [a, isConst(t)! * 2]), ...(feeds === 32 ? [byPlace.length / 2, ...byPlace] : [])]);
     ways.set(k, at);
     return at;
   };
 
   // ── The automata ──
   const none = block([0]);
-  const starts = new Map<string, [number, number]>();   // per rule its automaton's first state and what its states are counted from
+  const made: { flags: number; facts: number; arm: number; next: [number, number][] }[] = [];   // a state's number is its place + 1
+  const starts = new Map<string, number>();   // per rule its automaton's first state
   for (const [rule, arms] of g.arms) {
     if (!arms.some((a) => works.has(a))) continue;
     const all = arms.map((a) => machineOf(g, a));
@@ -841,8 +855,8 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     starts.set(rule, automaton(all.filter((m) => works.has(m.arm)), all.filter((m) => !works.has(m.arm)), works, false));
   }
 
-  /** The automaton of a rule's arms: its states written to the table, the first one's offset. rest: the arms with nothing to do, which it has no state for. */
-  function automaton(ms: Machine[], rest: Machine[], works: Map<ArmInfo, Work>, dry: boolean): [number, number] {
+  /** The automaton of a rule's arms: its states added to the list, the first one's number. rest: the arms with nothing to do, which it has no state for. */
+  function automaton(ms: Machine[], rest: Machine[], works: Map<ArmInfo, Work>, dry: boolean): number {
     type State = { set: [number, number[]][]; facts: Map<number, number>; accept: number; next: Map<number, State>; at: number };
     /** The facts of a child of arm m at one of the positions ps (which only what follows can tell apart); null when they contradict each other. */
     const factsOf = (m: number, ps: number[]): number | null => {
@@ -909,7 +923,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     ms.forEach((m, i) => { for (const p of m.first) for (const y of m.pos[p]!.syms) { if (!firsts.has(y)) firsts.set(y, new Map()); const b = firsts.get(y)!; b.set(i, [...(b.get(i) ?? []), p]); } });
     for (const [y, b] of firsts) { const sym = symbols.get(y); if (sym !== undefined) root.next.set(sym, stateOf([...b])); }
     order.push(root);
-    if (dry) return [0, 0];
+    if (dry) return 0;
     // Equal states are one (Moore: split by what they say until no transition splits them further).
     let cls = new Map<State, number>();
     const number = (k: (s: State) => string): number => { const m = new Map<string, number>(); const next = new Map<State, number>(); for (const s of order) { const x = k(s); if (!m.has(x)) m.set(x, m.size); next.set(s, m.get(x)!); } cls = next; return m.size; };
@@ -918,13 +932,12 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     const reps = new Map<number, State>();
     for (const s of order) if (!reps.has(cls.get(s)!)) reps.set(cls.get(s)!, s);
     const laid = [...reps.values()].map((s) => {
-      const next = [...s.next].sort((a, b) => a[0] - b[0]), lo = next[0]?.[0] ?? 0, span = next.length ? next[next.length - 1]![0] - lo + 1 : 0;
       const fs = [...s.facts], one = fs.every(([, f]) => f === fs[0]?.[1]);
-      return { s, next, lo, span, dense: next.length > 6, facts: one ? fs[0]?.[1] ?? none : block([fs.length, ...fs.flat()]), one };
+      return { s, facts: one ? fs[0]?.[1] ?? none : block([fs.length, ...fs.flat()]), one };
     });
     // The arm of a state after which every way on ends in the same one.
-    const ends = new Map<State, Set<number>>(laid.map((l) => [l.s, new Set(l.s.accept || !l.next.length ? [l.s.accept] : [])]));
-    for (let more = true; more;) { more = false; for (const l of laid) for (const [, t] of l.next) for (const a of ends.get(reps.get(cls.get(t)!)!)!) if (!ends.get(l.s)!.has(a)) { ends.get(l.s)!.add(a); more = true; } }
+    const ends = new Map<State, Set<number>>(laid.map((l) => [l.s, new Set(l.s.accept || !l.s.next.size ? [l.s.accept] : [])]));
+    for (let more = true; more;) { more = false; for (const l of laid) for (const [, t] of l.s.next) for (const a of ends.get(reps.get(cls.get(t)!)!)!) if (!ends.get(l.s)!.has(a)) { ends.get(l.s)!.add(a); more = true; } }
     // (not while the node can still be one of the arms with nothing to do)
     const idle = new Map<State, Set<string>>([[root, new Set()]]), open: State[] = [root];
     const go = (t: State, xs: string[]): void => { const had = idle.get(t); if (had && xs.every((x) => had.has(x))) return; idle.set(t, new Set([...(had ?? []), ...xs])); open.push(t); };
@@ -934,18 +947,25 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     }
     const both = new Set(order.filter((s) => idle.get(s)?.size).map((s) => reps.get(cls.get(s)!)!));
     const settled = (s: State): number | null => { const e = ends.get(s)!; return both.has(s) || s === reps.get(cls.get(root)!) ? null : e.size === 1 ? [...e][0]! : null; };
-    const base = table.length - 1;
-    let at = base + 1;
-    for (const l of laid) { l.s.at = at; at += 3 + (l.dense ? 1 + l.span : 2 * l.next.length); }
-    const to = (s: State): number => reps.get(cls.get(s)!)!.at - base;
-    for (const l of laid) {
-      const row = new Array<number>(l.dense ? l.span : 0).fill(0);
-      if (l.dense) for (const [y, t] of l.next) row[y - l.lo] = to(t);
-      table.push(16 * (l.dense ? l.span : l.next.length) + (l.dense ? 1 : 0) + (l.one ? 0 : 4) + (settled(l.s) === null ? 0 : 8), l.facts, settled(l.s) ?? l.s.accept,
-        ...(l.dense ? [l.lo, ...row] : l.next.flatMap(([y, t]) => [y, to(t)])));
-    }
-    return [reps.get(cls.get(root)!)!.at, base];
+    for (const l of laid) l.s.at = made.length + laid.indexOf(l) + 1;
+    made.push(...laid.map((l) => ({
+      flags: (l.one ? 0 : 4) + (settled(l.s) === null ? 0 : 8), facts: l.facts, arm: settled(l.s) ?? l.s.accept,
+      next: [...l.s.next].map(([y, t]): [number, number] => [y, reps.get(cls.get(t)!)!.at]),
+    })));
+    return reps.get(cls.get(root)!)!.at;
   }
+  // The transitions of all states in one list, each state's where they fit between the others' (first fit, the largest first). Its
+  // first place is no one's, and it is as long as the last state's symbols can reach.
+  if (made.length > 32767) throw new Error('checks: more than 32767 states');
+  const comb: number[] = [0], combAt = made.map(() => 1), top = Math.max(...symbols.values()) + 1;
+  for (const [s, i] of made.map((s, i) => [s, i] as const).sort((a, b) => b[0].next.length - a[0].next.length)) {
+    let c = 1;
+    while (s.next.some(([y]) => comb[c + y])) c++;
+    combAt[i] = c;
+    for (const [y, t] of s.next) comb[c + y] = (i + 1) * 65536 + t;
+  }
+  const combEnd = Math.max(...combAt) + top;
+  for (let i = 0; i < combEnd; i++) comb[i] ??= 0;
 
   // ── The words: every string the spec compares, found by a hash of its length, first and last character ──
   const words = [...strings].filter(([s]) => s !== '');
@@ -967,14 +987,20 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
   for (const [at, f] of feedsMade) { const xs = passed(f, f.and, f.or); xs.forEach((x, i) => { table[at + i] = x; }); }
   const [keep, always] = passed(null, copy, word((d) => !d.copy));
   const push = (xs: number[]): number => { const at = table.length; table.push(...xs); return at; };
+  // (ckPlain: per first character, modulo 128, the lengths of the words that have it, as bits; of a backslash every length)
+  const firsts = new Array<number>(128).fill(0);
+  for (const [s] of words) if (s.length > 30) refuse(`the string ${JSON.stringify(s)} (longer than 30)`); else firsts[s.charCodeAt(0)]! |= 1 << s.length;
+  firsts[92] = 2 ** 31 - 2;
   const at: ChecksPlan['at'] = {
     bagBits: push(Array.from(bagAt, (_, b) => { const i = conds.findIndex(([m, w]) => m === 0 && w === 1 + b); return i < 0 ? 0 : 2 ** i; })),
-    rules: push(ar.ruleNames.map((r) => starts.get(r)?.[0] ?? 0)), bases: push(ar.ruleNames.map((r) => starts.get(r)?.[1] ?? 0)),
+    rules: push(ar.ruleNames.map((r) => starts.get(r) ?? 0)), states: push([0, ...made.map((s, i) => 16 * combAt[i]! + s.flags)]), facts: push([0, ...made.map((s) => s.facts)]), accepts: push([0, ...made.map((s) => s.arm)]), comb: push(comb),
     defs: push(defs), conds: push(conds.flat()), nConds: conds.length, keep, always,
-    buckets: push(buckets), words: push([...words.flatMap(([s, id]) => [s.length, id, ...[...s].map((c) => c.charCodeAt(0))]), 0]),
+    firsts: push(firsts), buckets: push(buckets), words: push([...words.flatMap(([s, id]) => [s.length, id, ...[...s].map((c) => c.charCodeAt(0))]), 0]),
     copy, init: word((d) => !d.copy), other, empty: known(''), bags: bagAt.size, copyBags,
     hashLen: best!.a, hashFirst: best!.b, hashMask: mask, maxWord: Math.max(...words.map(([s]) => s.length)), nRules: ar.ruleNames.length,
   };
+  // (unpackInts adds 1 in 32 bits; one number past them would also make every read of the table in JavaScript a double's)
+  if (table.some((x) => x < -1 || x > 2 ** 31 - 2)) throw new Error('checks: a number of the table is outside 32 bits');
   const inputs = scalars.filter(([, d]) => d.copy).map(([k, d]) => ({ name: k, type: d.type as 'bool' | 'string', ...bits.get(k)!, ...(d.type === 'string' ? { values: [...(d.values ?? domains.get(k)!)].map((text) => ({ text, id: strId(text) })) } : {}) }));
   return { table, at, messages, inputs, armNames: new Map([...ways].map(([k, w]) => [w, k])) };
 }

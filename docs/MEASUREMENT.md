@@ -340,7 +340,7 @@ Instructions (`measure-profile` full scope, run 51363821837), monogram ÷ oxc:
 | `jsx-corpus.tsx` | 0.905 | 1.039 | 0.935 | 1.138 |
 | `gen-tm.tsx` | 0.788 | 0.964 | 0.805 | 1.029 |
 
-### With the early errors reported (2026-12-23, `e006bcd3`)
+### With the early errors reported (2026-12-23, `1c27c2bf`)
 
 What a program needs to say "this file is correct": the parse, and the errors no grammar rule states (`let a; let a;`,
 `1 = x`, an undeclared `#name`). Monogram: the parser emitted from `javascript.ts` with `checks`, and its `check`. oxc:
@@ -351,24 +351,33 @@ a part of these errors itself, monogram's none, so the comparison is of the sums
   resolved references, and the unused labels, for a linter or a transformer to use. `check` leaves nothing but the errors.
 - What neither does here: read the patterns of regular expressions. That is oxc's default, and monogram's emitted checks do not have them.
 
-`measure-bench` with `checked`, runs 51402970027 and 51406368813, 9 alternating rounds each: reuse on an EPYC 9V74 and an Intel Xeon
-6973P-C, once on an EPYC 9V45 and an Intel Xeon 6975P-C. monogram ÷ oxc (below 1: monogram takes less time), the medians of the two runs:
+`measure-bench` with `checked`, runs 51421898373 and 51421878064, 9 alternating rounds each: reuse on an EPYC 9V45 and an Intel Xeon
+6975P-C, once on an EPYC 9V45 and an Intel Xeon Platinum 8573C. In `reuse` monogram keeps its builder and its `CheckWorkspace`, and oxc its arena;
+`SemanticBuilder` takes the sizes to start from, but no memory to use again. monogram ÷ oxc (below 1: monogram takes less time), the medians of
+the two runs:
 
 | input | parse and errors, once | parse and errors, reuse | parse alone, once | parse alone, reuse | instructions, parse and errors |
 |:--|--:|--:|--:|--:|--:|
-| `typescript.js` (9.1 MB) | 0.75, 0.81 | 0.74, 0.76 | 0.84, 0.85 | 0.77, 0.77 | 1.29 |
-| `acorn.js` (243 KB) | 0.97, 1.06 | 1.10, 1.10 | 0.96, 0.97 | 0.87, 0.89 | 1.44 |
-| `acorn.mjs` (231 KB) | 1.00, 1.06 | 1.11, 1.11 | 0.94, 0.92 | 0.80, 0.85 | 1.48 |
-| `web-tree-sitter.js` (154 KB) | 1.04, 1.11 | 1.24, 1.22 | 0.91, 0.88 | 0.78, 0.80 | 1.49 |
-| `tree-sitter-wasm.js` (169 KB) | 0.94, 1.03 | 1.13, 1.13 | 0.85, 0.87 | 0.77, 0.79 | 1.38 |
-| `factory.generated.js` (145 KB) | 0.83, 0.97 | 1.16, 1.20 | 0.74, 0.78 | 0.69, 0.69 | 1.39 |
+| `typescript.js` (9.1 MB) | 0.73, 0.78 | 0.63, 0.66 | 0.83, 0.84 | 0.81, 0.79 | 1.15 |
+| `acorn.js` (243 KB) | 0.97, 1.00 | 1.00, 0.97 | 0.96, 0.97 | 0.88, 0.90 | 1.27 |
+| `acorn.mjs` (231 KB) | 0.98, 1.00 | 0.99, 0.97 | 0.94, 0.92 | 0.81, 0.83 | 1.31 |
+| `web-tree-sitter.js` (154 KB) | 0.99, 1.06 | 1.00, 0.98 | 0.90, 0.89 | 0.77, 0.80 | 1.30 |
+| `tree-sitter-wasm.js` (169 KB) | 0.93, 0.96 | 0.96, 0.94 | 0.85, 0.88 | 0.78, 0.80 | 1.21 |
+| `factory.generated.js` (145 KB) | 0.84, 0.91 | 1.00, 0.96 | 0.72, 0.75 | 0.66, 0.67 | 1.25 |
 
-- With new buffers each time (`fresh`) only `typescript.js` is given: 0.78 and 0.81. On the small files the allocator decides, not the parser: glibc
-  gives memory back after some calls and not after others. On `web-tree-sitter.js` oxc's parse alone takes 194 page faults a call and its parse with the
-  semantic pass 2, and so the shorter work takes 1.57 ms and the longer 1.91; monogram's `factory.generated.js` has 156 and 2.
-- In these runs monogram's `check` took its memory anew at every call, also in `reuse`: 43 to 103 page faults on the small files, where oxc's pass has
-  none. Since then `check_with` keeps it, and `reuse` times that: 7% to 20% less time for the check on these files (lane job 51408665718). oxc's
-  `SemanticBuilder` takes the sizes to start from, but no memory to use again. The table has not been measured again.
+- What the table does not say: these are six JavaScript files and one release of oxc, 0.126.0. monogram builds a full tree of the text, oxc an AST.
+  The two sets of checks are not the same: of test262's invalid tests, oxc's rejects 5 that monogram's accepts, and monogram's rejects 63 that oxc's accepts (all
+  `import(…)`).
+- Where monogram is not ahead: `web-tree-sitter.js` takes 6% more on the Xeon with one parse per process, and 0.1% more on the EPYC in `reuse`. The
+  other figures of 1.00 are ties: 0.999 for `acorn.js` and `factory.generated.js` in `reuse`, 1.003 and 1.002 for `acorn.js` and `acorn.mjs`, once.
+  On the EPYC the single rounds in `reuse` go past 1.00 on each of the five small files (0.92 to 1.05), on the Xeon on none (0.93 to 0.98).
+- Before the check kept its memory and looked at fewer nodes (`e006bcd3`, runs 51402970027 and 51406368813) `reuse` was 1.10 to 1.24 on the five small
+  files and 0.74 and 0.76 on `typescript.js`. Those runs were on other processors, an EPYC 9V74 and a Xeon 6973P-C, so not all of the
+  difference has to be the code's. In instructions, which do not depend on the processor, the ratio was 1.29 to 1.49.
+- With new buffers each time (`fresh`, an EPYC 9V45 and an EPYC 7763) `typescript.js` gives 0.74 and 0.76. On the small files the allocator decides, not
+  the parser: glibc gives memory back after some calls and not after others. Four of them give 0.78 to 0.94, `web-tree-sitter.js` 1.25 and 1.11. There
+  monogram's parse with the check takes 133 page faults a call and oxc's parse with its pass 1 or 2, while of the parses alone monogram's takes
+  none and oxc's 194.
 - Why the large file differs: oxc's pass executes no more instructions a byte there (27.9; 27 to 40 on the small files) but takes over twice as long a
   byte. At that size its memory is given back and taken anew (13,134 page faults a call against 0), and its tables no longer fit the last cache (0.30
   misses a byte against 0.10 on `acorn.js`, simulated with 32 MB).

@@ -122,6 +122,11 @@ ordinary files (888 of `node_modules`, 330 of this repository), in 3 of 5,696 fi
 the parser asked for at the last such `/` before it; a chain then takes two lexes, a text in which the two forms alternate gains
 nothing. **Trigger:** a real file with more than 100 such slashes, or a report.
 
+`<` after `}` is guessed in the same way, and there the guess is a gap in what is accepted: in the TSX and JSX grammars it begins an
+element, so an object literal compared with something is refused as soon as a `>` closes the angle: `x = {} < y > z;`, `f({} < y > z)`, and in
+TSX `x = {}<T>;` and `x = {}<>;`, all of which `tsc`'s parser accepts. `x = {} < y;` and `x = ({}) < y > z;` parse, and so does everything
+here in the grammars without JSX.
+
 A total parse asks for the other form too: where a `<` typed before a statement with tags makes all that follows a tag, a repair asks
 for a regular expression at each `/`. Where none can be read, which is nearly everywhere, the text is not lexed again
 (`src/ir/trail.algo.ts`, `demand`). What stays is a statement with two such `/` **on one line**: there the text from the first to the
