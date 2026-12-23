@@ -328,7 +328,7 @@ export function slashLexOf(grammar: Grammar): SlashLex | null {
 }
 // (a grammar with slash forms) The total lex of src with the slash at each offset of `forms` read as said (true: the regex token).
 const TS_LEX_AS = `
-export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] { _lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); try { return tokenizeTotal(src); } finally { _lg = []; } }
+export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] { _lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); _so = []; try { return tokenizeTotal(src); } finally { _lg = []; _so = []; } }
 `;
 // (appended to a TypeScript recovery emission; nothing where the grammar has no slash forms)
 export const lexAsOf = (tsLib: string): string => (/\nlet _tot = /.test(tsLib) ? TS_LEX_AS : '');

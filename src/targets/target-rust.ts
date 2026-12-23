@@ -12,7 +12,7 @@
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { emitTrailFamily } from '../ir/trail-family.ts';
+import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
@@ -1081,17 +1081,21 @@ function rsSlashParam(ir: ParserIR, text: string): string {
   const from = /(fn lex_from<'a>\([^)]*)acc: &mut Vec<Tok>, limit: usize\)/;
   const into = /(fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks\) -> Option<LexErr> \{\n    toks\.clear\(\);\n)([^\n]*lex_from\([^\n]*), toks, 0\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('rust: a lexer with slash forms needs lex_from and a lex_into that calls it (rsSlashParam)');
-  return `${text.replace(from, `$1${sk ? 'mut ' : ''}tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
+  return `${text.replace(from, `$1mut tr: Option<&mut Trail>, acc: &mut Vec<Tok>, limit: usize)`).replace(into, `$1    stk.tr.so.clear();\n${sk ? '    stk.tr.sl.clear(); stk.tr.sl.reserve(256); stk.tr.sl_ok = true;\n' : ''}$2, Some(&mut stk.tr), toks, 0)`)}
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}, conf: isize }
+struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}, conf: isize }
 impl Trail {
-    fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
+    fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, so: t.so, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
     fn lg_at(&self, k: isize) -> isize { self.lg[k as usize] }
-${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => f === 'rxAt').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    fn so_len(&self) -> isize { self.so.len() as isize }
+    fn so_at(&self, k: isize) -> isize { self.so[k as usize] }
+    fn so_set(&mut self, k: isize, v: isize) { self.so[k as usize] = v; }
+    fn so_push(&mut self, v: isize) { self.so.push(v); }
+${emitTrailFamily(rustLowering, hasFailMemo(ir), LEXER_TRAIL).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
-${RS_INLINE} fn rx_lc(x: &Option<&mut Trail>, o: usize, d: bool) -> bool { match x { Some(x) if !x.lg.is_empty() => x.rx_at(o as isize, d), _ => d } }`;
+${RS_INLINE} fn rx_lc(x: Option<&mut Trail>, o: usize, d: bool) -> bool { match x { Some(x) if !x.lg.is_empty() => x.rx_at(o as isize, d), _ => d } }`;
 }
 // The recovery module's lex_from takes `total`; every call passes it (lex_into and the relex step:
 // false, as the default module lexes; RS_TOTAL). Total parsing's lex_into_t, lex_into passing true,
@@ -1153,7 +1157,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const escTotal = recovery ? `if total { let e = (-2 - e) as usize; ${errAt} = Some(LexErr { kind: 1, off: pos as isize, end: e as isize }); ${ext}${push}pos = e; continue; } ` : '';
   const escErr = identLike.has(name) ? ` if e < -1 { ${escTotal}${rsFail(errAt, '1', 'pos as isize', '-2 - e')} }` : '';
   const scan = `{ let e = ${shared.scanner(name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${ext}${slashRecRs(ir, name)}${push}pos = e; continue; }${escErr} }`;
-  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? `rx_lc(&tr, pos, !st.prev_is_value())` : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
+  return rxTok !== undefined && name === rxTok ? `        if ${ir.slash ? `rx_lc(tr.as_deref_mut(), pos, !st.prev_is_value())` : '!st.prev_is_value()'} ${scan}` : `        ${scan}`;
 }
 
 /** A Rust byte-string literal of text's UTF-8 bytes (printable ASCII as is, the rest escaped). */
@@ -1312,7 +1316,7 @@ ${methods}}
     : `        if ${opensTag} && st.operand_starts() {
             let (op, re) = ${shared.elementFn('opens')}(src, pos as isize);
             if re > st.la_end { st.la_end = re; }
-            if op == 1${sig ? ' && st.tag_angle == 0 && rx_lc(&tr, pos, true)' : ''} {
+            if op == 1${sig ? ' && st.tag_angle == 0 && rx_lc(tr.as_deref_mut(), pos, true)' : ''} {
 ${enter}            }
         }
 `;
@@ -1354,7 +1358,7 @@ ${dirs ? `                // a directive opener: its frame (or a code block's ho
                     if st.acc[n3 + 1].kid == _KID_IDENT && st.acc[n3].lid == _LID_EL_OPEN && st.template_stack.get(below).map_or(true, |&t| t & 3 != 2) {
                         // (only here do the tokens depend on the read: an edit's relex may not see three tokens elsewhere)
                         if gr > st.la_end { st.la_end = gr; }
-                        if !rx_lc(&tr, st.acc[n3].off as usize, gv < 2) { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''} st.refresh(); continue; }
+                        if !rx_lc(tr.as_deref_mut(), st.acc[n3].off as usize, gv < 2) { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''} st.refresh(); continue; }
                     }
 ${hasSlashSkips(ir) ? '                    if gv > 0 { if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } }\n' : ''}                }
 ` : ''}                st.emit(pos, fe as usize, fk as u16, fl as u16);
@@ -2588,7 +2592,7 @@ ${recovery ? '        self.kp_end();\n' : ''}        self.tr.lg.clear();
         if full.is_some() { self.tr.lx_e = full; }
         self.tr.lx_e.is_none()
     }
-${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => f !== 'rxAt', true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => !LEXER_TRAIL(f), true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).

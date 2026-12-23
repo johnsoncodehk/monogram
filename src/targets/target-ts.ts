@@ -2690,7 +2690,7 @@ function _mkSame(): boolean { return mkNames(_mk, ${lidOf(ids, m.back.open)}, ${
 // A total document's edit refuses first (`if (_busy) _enter();`), before it assigns its text and
 // tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
 // The trail's run-time part (trail.algo.ts externs and the candidate hooks) in a grammar with slash forms.
-// The log `_lg` (offset * 2 + form; the lexer reads it, rxAt); the lexer's per-token states `_mt` and
+// The log `_lg` (offset * 2 + form; the lexer reads it, rxAt, sorted: `_so`, emptied where the log changes); the lexer's per-token states `_mt` and
 // long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own (a
 // document's lists stay its own; the document's window relex needs them); a candidate's mark on `_mks`
 // (pushed at its start, _cmk, which also gives the child stack's height the candidate keeps as its slot c;
@@ -2733,7 +2733,7 @@ const _lgi: number[] = [];
 function enGen(): number { return _lg.length === 0 ? 0 : _lgi[_lg.length - 1]!; }
 function enOff(i: number): number { const l = ${cap ? '_cc >= 0 ? _cf : toks' : 'toks'}; return i < 0 ? -1 : i < l.length ? l[i]!.off : 2147483647; }
 function enAt(o: number): number { let a = 0, b = toks.length; while (a < b) { const m = (a + b) >> 1; if (toks[m]!.off < o) a = m + 1; else b = m; } return a; }
-` : ''}let _lg: number[] = [], lgTaken = false, _mt: AlignMeta[] | null = null, _lk: number[] = [];
+` : ''}let _lg: number[] = [], _so: number[] = [], soK = 0, lgTaken = false, _mt: AlignMeta[] | null = null, _lk: number[] = [];
 ${recovery ? `function lgGen(m: number): number { return m === 0 ? 0 : _lgi[m - 1]!; }
 function kpGen(e: number): number { return _kp[e]!.g; }
 // The strict parse's re-lexes, one entry each: the id of the log its old list was lexed in, that list's count n, and its tokens w from index a on that
@@ -2763,17 +2763,22 @@ ${TRAIL_VERIFY ? `  kpOld(m, 0, 0);
 ` : ''}  return r;
 }
 function kpOld(m: number, _lo: number, _hi: number): void {
-  const l = _lg.splice(m)${hasSlashSkips(ir) ? ', s = _sl, o = _slOf' : ''}, t = lexAll(_src, _tot)[0];
-  ${TRAIL_VERIFY ? 'const same = (a: Tok[]): void => { const u = lexAll(_src, _tot)[0]; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error(\'a token list is not what the text lexes to\'); };\n  same(t); ' : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l);${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''} ${hasSlashSkips(ir) ? '_sl = s; _slOf = o;' : ''}
+  const l = _lg.splice(m)${hasSlashSkips(ir) ? ', s = _sl, o = _slOf' : ''}; _so = [];
+  const t = lexAll(_src, _tot)[0];
+  ${TRAIL_VERIFY ? 'const same = (a: Tok[]): void => { const u = lexAll(_src, _tot)[0]; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error(\'a token list is not what the text lexes to\'); };\n  same(t); ' : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l); _so = [];${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''} ${hasSlashSkips(ir) ? '_sl = s; _slOf = o;' : ''}
 }
 function kpToks(e: number): number { return _kp[e]!.t.length; }
 function kpTok(e: number, i: number): number { return _kp[e]!.t[i]!.off; }
 ` : ''}const _mks: number[] = [];
 function lgLen(): number { return _lg.length; }
 function lgAt(k: number): number { return _lg[k]!; }
-function lgSet(k: number, v: number): void { _lg[k] = v;${recovery ? ' _lgi[k] = ++_gid;' : ''} }
-function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); }
-function lgCut(n: number): void { _lg.length = n; }${ir.elements?.signature ? `
+function lgSet(k: number, v: number): void { _lg[k] = v; _so = [];${recovery ? ' _lgi[k] = ++_gid;' : ''} }
+function lgPush(v: number): void { ${recovery ? `_lgi[_lg.length] = ++_gid; if (_tot) { if (_mt === null) { _mt = [];${SITES ? ' _ob = null;' : ''} } } else ` : ''}if (_mt === null) { [_mt, toks] = scanMetaToks(_src); _lk = [];${SITES ? ' _ob = null;' : ''}${hasRebind(ir) ? ' if (_cc >= 0) _cf = toks, toks = capCut();' : ''} } _lg.push(v); _so = []; }
+function lgCut(n: number): void { _lg.length = n; _so = []; }
+function soLen(): number { return _so.length; }
+function soAt(k: number): number { return _so[k]!; }
+function soSet(k: number, v: number): void { _so[k] = v; }
+function soPush(v: number): void { _so.push(v); }${ir.elements?.signature ? `
 function lgSig(o: number): number { ${tsTake(['v', 're'], guessFn, '_src, o')} let k = pos; while (k < toks.length && toks[k]!.off < re) k++; if (k >= maxLook) maxLook = k + 1; return v; }` : ''}
 let relexWin_r1 = 0;
 function relexWin(o: number): number {${recovery ? `

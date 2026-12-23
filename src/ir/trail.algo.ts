@@ -137,16 +137,52 @@ export declare function lgMoved(o: int): void;
 // @rare @method
 export declare function cfmCut(n: int): void;
 
-/* The form the lexer gives the slash at offset o: the last demand there, else d (the context rule's). */
-// @rare @method @reads
-export function rxAt(o: int, d: bool): bool {
-  let k: int = lgLen();
-  while (k > 0) {
-    k = k - 1;
-    let v: int = lgAt(k);
-    if (v >> 1 === o) return v - ((v >> 1) << 1) === 1;
+/* THE SORTED LOG, the lexer's: the log's demands by offset, those at one offset in the order they were made. A demand
+   may come after one at a later offset (retag: a tag's `<`, after a slash inside the tag), and undo cuts the log
+   where it grew, so the log itself keeps its order. The copy is made at a lex's first question (soMake) and empty
+   until then: a target empties it where a lex begins or where the log changes.
+   soK: how many of its entries stand at or before the offset asked last. A lex asks from left to right; the one
+   question behind it is for the tagOpen of a `<Name>` that just ended, and no slash token lies between the two, so
+   no entry. Only the next lex over the same log goes back, once, over its entries. So a lex takes at most as many
+   steps here as it asks questions and twice the log has entries, not the product of the two. */
+// @method @reads
+export declare function soLen(): int;
+// @method @reads
+export declare function soAt(k: int): int;
+// @method
+export declare function soSet(k: int, v: int): void;
+// @method
+export declare function soPush(v: int): void;
+declare let soK: int;
+
+/* An insertion sort: the demands out of order are few (at most 16 entries moved in one lex over 180,000 random texts
+   and nestings built to reverse the log: they come from nested tags, and the parser's nesting is bounded). */
+// @rare @method
+export function soMake(): void {
+  let n: int = 0;
+  while (n < lgLen()) {
+    let v: int = lgAt(n);
+    let k: int = n;
+    soPush(v);
+    while (k > 0 && soAt(k - 1) >> 1 > v >> 1) {
+      soSet(k, soAt(k - 1));
+      k = k - 1;
+    }
+    soSet(k, v);
+    n = n + 1;
   }
-  return d;
+  soK = 0;
+}
+
+/* The form the lexer gives the slash at offset o: the last demand there, else d (the context rule's). */
+// @rare @method
+export function rxAt(o: int, d: bool): bool {
+  if (lgLen() === 0) return d;
+  if (soLen() === 0) soMake();
+  while (soK < soLen() && soAt(soK) >> 1 <= o) soK = soK + 1;
+  while (soK > 0 && soAt(soK - 1) >> 1 > o) soK = soK - 1;
+  if (soK === 0 || soAt(soK - 1) >> 1 !== o) return d;
+  return soAt(soK - 1) - (o << 1) === 1;
 }
 
 /* Demand form rx (1: the regex token, 0: division) of the slash at pos: false where it lexes the same

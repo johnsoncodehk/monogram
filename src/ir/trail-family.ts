@@ -10,16 +10,18 @@ import * as TR from './trail.algo.gen.ts';
 const trailFns = (empty: boolean, verify: boolean, total: boolean, memo: boolean, recode: boolean, steps: boolean): Fn[] => [
   ...(total ? [TR.lgGen(), TR.kpGen(), TR.kpOld(), TR.kpToks(), TR.kpTok(), TR.enOff(), TR.enAt(), ...(steps ? [TR.kpStep()] : []), TR.lookMap({ steps }), TR.kpTrim()] : []),
   TR.lgLen(), TR.lgAt(), TR.lgSet(), TR.lgPush(), TR.lgCut(), TR.relexWin(), TR.back(), TR.lgConflict(), ...(memo ? [TR.cfmCut()] : []),
-  TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
+  TR.soLen(), TR.soAt(), TR.soSet(), TR.soPush(), TR.soMake(), TR.rxAt(), TR.demand(), ...(recode ? [TR.lgSig(), TR.recode(), TR.recodeAt(), TR.demandAt(), TR.retag(), TR.retagAt()] : []), ...(verify || total ? [TR.lgBefore()] : []), ...(verify ? [TR.lgMoved()] : []),
   ...(total ? [TR.kpCount(), TR.kpSum(), TR.kpOff(), TR.kpLen(), TR.kpAt(), TR.kpKeep(), TR.kpTake(), TR.kpLex(), TR.kpSame(), TR.kpNow(), TR.kpCut(), ...(verify ? [TR.kpCheck()] : []), TR.relexKept({ verify }), TR.kpDiff()] : []),
   TR.relexAt({ verify }), TR.relexOff(), TR.tkOff(), TR.mapIdx(), TR.lgEdge(), TR.lgDrop({ memo }), TR.settle(), TR.undo({ memo }), TR.wonOf(), TR.won({ empty }), TR.ended({ empty }),
 ];
+/** The methods the lexer asks: they read the log and the sorted log, nothing of the parser. */
+export const LEXER_TRAIL = (name: string): boolean => name === 'rxAt' || name === 'soMake';
 export const TRAIL_ENGINE_FIELDS = TR.ENGINE_FIELDS;
 
 // (the @rare functions that only @rare ones call: Rust needs no attribute on them)
 const INNER = new Set(['relexAt', 'relexOff', 'tkOff', 'mapIdx', 'lgEdge', 'lgDrop', 'settle', 'lgBefore', 'kpDiff', 'lookMap', 'kpTrim']);
 
-// `only`: the methods it admits (Rust prints rxAt on the lexer's half of the trail, the rest on the parser). `empty`:
+// `only`: the methods it admits (the lexer's, LEXER_TRAIL, are printed over the lexer's state in Go and Rust, the rest over the parser's). `empty`:
 // a candidate's fast test compares the log's length with 0, not with its mark (Rust: the compare then loads no
 // second operand; TS and Go print the mark's). `verify`: the gates' emission (trail.algo.ts). `total`: the parser that recovers, whose re-lexes keep the lists they leave (relexKept) and whose extents put aside are HELD EXTENTS. `memo`: the grammar has
 // failure-memo sites (parser-ir.ts planFailMemo), which number the log's states. `recode`: the grammar's

@@ -109,9 +109,23 @@ inputs that the productions reject. The parser rejects both:
 
 ## Known cost: a `/` read again lexes the rest of the text
 
-Lexed tokens grow with the square of the length for `x = {} / {} / {} …` (1,000 links: 2.2 million tokens, counted in the
-TypeScript parser that recovers) and for many lines `y = (({} / 1) / 2);` (1,000 lines: 5 million): each `/` guessed to begin a
-regular expression is a change up to the end of the text.
+The lexer guesses that a `/` after `}` begins a regular expression. Where the parser needs a division, it asks for one, and the
+text is lexed again: whole in Go and Rust, up to where the tokens agree again in TypeScript, which here is the end of the text. So
+the tokens lexed grow with the square of the length for `x = {} / {} / {} …` (1,000 links: 2.2 million tokens, counted in the
+TypeScript parser that recovers) and for many lines `y = (({} / 1) / 2);` (1,000 lines: 5 million). No such `/` stands in 1,218
+ordinary files (888 of `node_modules`, 330 of this repository), in 3 of 5,696 files of tsc's conformance tests, and in 25 of
+24,115 of test262, at most 10 in one. **Exit:** a `/` after a closing bracket that is guessed a regular expression takes the form
+the parser asked for at the last such `/` before it; a chain then takes two lexes, a text in which the two forms alternate gains
+nothing. **Trigger:** a real file with more than 100 such slashes, or a report.
+
+## Known cost: a total parse of nested broken text changes its token list very often
+
+Where the attempts of a total parse nest, each asks for its slashes again, and each request puts another token list in place: mostly one
+kept from before, else the text is lexed. `x = <T,>(a = {} / <T,>(a = {} / … 1) => 1) => 1` in TypeScript, where no such function may stand
+after a `/`, takes 0.9 s at 50 levels (164,150 requests, about 90 lexes), 11 s at 250, 38 s at 500 and 216 s at 1,000 (4.7 million
+requests, about 27,000 lexes): one run each of a TypeScript parser that counts. `parse` refuses such a text at once. Another text of this
+kind, 50 levels of `<T a={` around `{} / 1` in TSX, takes 3.7 s with only 15 requests and about 2 lexes: its cause is not known.
+**Trigger:** a real text with more than 1,000 requests, or a report.
 
 ## The engines' mechanisms, one by one
 

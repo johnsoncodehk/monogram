@@ -7,7 +7,7 @@ export type Gen = { empty: bool; verify: bool; memo: bool; steps: bool };
 const at = authoredIn("src/ir/trail.algo.ts");
 
 // The engine fields the methods read and write (`declare let`).
-export const ENGINE_FIELDS: EngineField[] = [{ name: "pos", ty: "idx" }, { name: "toks", ty: "toks" }, { name: "peekEnd", ty: "idx" }, { name: "maxLook", ty: "idx" }];
+export const ENGINE_FIELDS: EngineField[] = [{ name: "pos", ty: "idx" }, { name: "toks", ty: "toks" }, { name: "peekEnd", ty: "idx" }, { name: "maxLook", ty: "idx" }, { name: "soK", ty: "int" }];
 
 export function lgLen(r: Rename = {}): Fn {
   return at(46, 1, { name: r.lgLen ?? "lgLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
@@ -125,374 +125,415 @@ export function cfmCut(r: Rename = {}): Fn {
   return at(138, 1, { name: r.cfmCut ?? "cfmCut", doc: "", params: [{ name: "n", ty: "int" }], ret: [], body: [], rare: true, method: true, extern: true });
 }
 
-export function rxAt(r: Rename = {}): Fn {
-  return at(142, 1, { name: r.rxAt ?? "rxAt", doc: "", params: [{ name: "o", ty: "int" }, { name: "d", ty: "bool" }], ret: ["bool"], body: [
-    at(143, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(144, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "int", v: 0 } }, body: [
-      at(145, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
-      at(146, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] } }),
-      at(147, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } }, then: [
-        at(147, 23, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "bin", op: "shl", a: { k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "int", v: 1 } } }, b: { k: "int", v: 1 } }] }),
+export function soLen(r: Rename = {}): Fn {
+  return at(149, 1, { name: r.soLen ?? "soLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
+}
+
+export function soAt(r: Rename = {}): Fn {
+  return at(151, 1, { name: r.soAt ?? "soAt", doc: "", params: [{ name: "k", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
+}
+
+export function soSet(r: Rename = {}): Fn {
+  return at(153, 1, { name: r.soSet ?? "soSet", doc: "", params: [{ name: "k", ty: "int" }, { name: "v", ty: "int" }], ret: [], body: [], method: true, extern: true });
+}
+
+export function soPush(r: Rename = {}): Fn {
+  return at(155, 1, { name: r.soPush ?? "soPush", doc: "", params: [{ name: "v", ty: "int" }], ret: [], body: [], method: true, extern: true });
+}
+
+export function soMake(r: Rename = {}): Fn {
+  return at(161, 1, { name: r.soMake ?? "soMake", doc: "", params: [], ret: [], body: [
+    at(162, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 0 } }),
+    at(163, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "n" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }, body: [
+      at(164, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "n" }] } }),
+      at(165, 5, { k: "let", name: "k", ty: "int", init: { k: "var", name: "n" } }),
+      at(166, 5, { k: "run", call: { k: "call", fn: r.soPush ?? "soPush", args: [{ k: "var", name: "v" }] } }),
+      at(167, 5, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } } } }, body: [
+        at(168, 7, { k: "run", call: { k: "call", fn: r.soSet ?? "soSet", args: [{ k: "var", name: "k" }, { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } }] }] } }),
+        at(169, 7, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
       ] }),
+      at(171, 5, { k: "run", call: { k: "call", fn: r.soSet ?? "soSet", args: [{ k: "var", name: "k" }, { k: "var", name: "v" }] } }),
+      at(172, 5, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(149, 3, { k: "return", es: [{ k: "var", name: "d" }] }),
-  ], rare: true, method: true, reads: true });
+    at(174, 3, { k: "setEng", f: "soK", e: { k: "int", v: 0 } }),
+  ], rare: true, method: true });
+}
+
+export function rxAt(r: Rename = {}): Fn {
+  return at(179, 1, { name: r.rxAt ?? "rxAt", doc: "", params: [{ name: "o", ty: "int" }, { name: "d", ty: "bool" }], ret: ["bool"], body: [
+    at(180, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 0 } }, then: [
+      at(180, 22, { k: "return", es: [{ k: "var", name: "d" }] }),
+    ] }),
+    at(181, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.soLen ?? "soLen", args: [] }, b: { k: "int", v: 0 } }, then: [
+      at(181, 22, { k: "run", call: { k: "call", fn: r.soMake ?? "soMake", args: [] } }),
+    ] }),
+    at(182, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "eng", f: "soK" }, b: { k: "call", fn: r.soLen ?? "soLen", args: [] } }, b: { k: "bin", op: "le", a: { k: "bin", op: "shr", a: { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "eng", f: "soK" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } } }, body: [
+      at(182, 48, { k: "setEng", f: "soK", e: { k: "bin", op: "add", a: { k: "eng", f: "soK" }, b: { k: "int", v: 1 } } }),
+    ] }),
+    at(183, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "gt", a: { k: "eng", f: "soK" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "bin", op: "sub", a: { k: "eng", f: "soK" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } } }, body: [
+      at(183, 45, { k: "setEng", f: "soK", e: { k: "bin", op: "sub", a: { k: "eng", f: "soK" }, b: { k: "int", v: 1 } } }),
+    ] }),
+    at(184, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "eq", a: { k: "eng", f: "soK" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "ne", a: { k: "bin", op: "shr", a: { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "bin", op: "sub", a: { k: "eng", f: "soK" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } } }, then: [
+      at(184, 46, { k: "return", es: [{ k: "var", name: "d" }] }),
+    ] }),
+    at(185, 3, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "bin", op: "sub", a: { k: "call", fn: r.soAt ?? "soAt", args: [{ k: "bin", op: "sub", a: { k: "eng", f: "soK" }, b: { k: "int", v: 1 } }] }, b: { k: "bin", op: "shl", a: { k: "var", name: "o" }, b: { k: "int", v: 1 } } }, b: { k: "int", v: 1 } }] }),
+  ], rare: true, method: true });
 }
 
 export function demand(r: Rename = {}): Fn {
-  return at(155, 1, { name: r.demand ?? "demand", doc: "", params: [{ name: "rx", ty: "int" }], ret: ["bool"], body: [
-    at(156, 3, { k: "let", name: "o", ty: "int", init: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "off" } }),
-    at(157, 3, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "var", name: "o" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "rx" } }] } }),
-    at(158, 3, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
-      at(158, 19, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(191, 1, { name: r.demand ?? "demand", doc: "", params: [{ name: "rx", ty: "int" }], ret: ["bool"], body: [
+    at(192, 3, { k: "let", name: "o", ty: "int", init: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "off" } }),
+    at(193, 3, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "var", name: "o" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "rx" } }] } }),
+    at(194, 3, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
+      at(194, 19, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(159, 3, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "bin", op: "sub", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 1 } }] } }),
-    at(160, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(195, 3, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "bin", op: "sub", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 1 } }] } }),
+    at(196, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], rare: true, method: true });
 }
 
 export function lgSig(r: Rename = {}): Fn {
-  return at(167, 1, { name: r.lgSig ?? "lgSig", doc: "", params: [{ name: "o", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(203, 1, { name: r.lgSig ?? "lgSig", doc: "", params: [{ name: "o", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function recode(r: Rename = {}): Fn {
-  return at(173, 1, { name: r.recode ?? "recode", doc: "", params: [{ name: "text", ty: "int" }, { name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["bool"], body: [
-    at(174, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "kid" }, b: { k: "var", name: "text" } } }, then: [
-      at(174, 52, { k: "run", call: { k: "call", fn: r.recodeAt ?? "recodeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
+  return at(209, 1, { name: r.recode ?? "recode", doc: "", params: [{ name: "text", ty: "int" }, { name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["bool"], body: [
+    at(210, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "kid" }, b: { k: "var", name: "text" } } }, then: [
+      at(210, 52, { k: "run", call: { k: "call", fn: r.recodeAt ?? "recodeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
     ] }),
-    at(175, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(211, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], inline: true, method: true });
 }
 
 export function recodeAt(r: Rename = {}): Fn {
-  return at(178, 1, { name: r.recodeAt ?? "recodeAt", doc: "", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: [], body: [
-    at(179, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.lgSig ?? "lgSig", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "off" }] }, b: { k: "int", v: 0 } }, then: [
-      at(179, 35, { k: "return", es: [] }),
+  return at(214, 1, { name: r.recodeAt ?? "recodeAt", doc: "", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: [], body: [
+    at(215, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.lgSig ?? "lgSig", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "off" }] }, b: { k: "int", v: 0 } }, then: [
+      at(215, 35, { k: "return", es: [] }),
     ] }),
-    at(180, 3, { k: "let", name: "k", ty: "idx", init: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
-    at(181, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
-    at(182, 3, { k: "comment", text: "(a list that recovery repaired may hold a tagClose too many: then no tagOpen may be left to find)" }),
-    at(183, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "gt", a: { k: "var", name: "n" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "int", v: 0 } } }, body: [
-      at(184, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
-      at(185, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "lid" }, b: { k: "var", name: "close" } }, then: [
-        at(185, 32, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
+    at(216, 3, { k: "let", name: "k", ty: "idx", init: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
+    at(217, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
+    at(218, 3, { k: "comment", text: "(a list that recovery repaired may hold a tagClose too many: then no tagOpen may be left to find)" }),
+    at(219, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "gt", a: { k: "var", name: "n" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "int", v: 0 } } }, body: [
+      at(220, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(221, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "lid" }, b: { k: "var", name: "close" } }, then: [
+        at(221, 32, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
       ] }),
-      at(186, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
-        at(186, 31, { k: "set", name: "n", e: { k: "bin", op: "sub", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
+      at(222, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
+        at(222, 31, { k: "set", name: "n", e: { k: "bin", op: "sub", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
       ] }),
     ] }),
-    at(188, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "n" }, b: { k: "int", v: 0 } }, then: [
-      at(188, 16, { k: "run", call: { k: "call", fn: r.demandAt ?? "demandAt", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, { k: "int", v: 0 }] } }),
+    at(224, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "n" }, b: { k: "int", v: 0 } }, then: [
+      at(224, 16, { k: "run", call: { k: "call", fn: r.demandAt ?? "demandAt", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, { k: "int", v: 0 }] } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function demandAt(r: Rename = {}): Fn {
-  return at(191, 1, { name: r.demandAt ?? "demandAt", doc: "", params: [{ name: "o", ty: "int" }, { name: "form", ty: "int" }], ret: [], body: [
-    at(192, 3, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "var", name: "o" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "form" } }] } }),
-    at(193, 3, { k: "if", c: { k: "not", e: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] } }, then: [
-      at(193, 20, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "bin", op: "sub", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 1 } }] } }),
+  return at(227, 1, { name: r.demandAt ?? "demandAt", doc: "", params: [{ name: "o", ty: "int" }, { name: "form", ty: "int" }], ret: [], body: [
+    at(228, 3, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "var", name: "o" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "form" } }] } }),
+    at(229, 3, { k: "if", c: { k: "not", e: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] } }, then: [
+      at(229, 20, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "bin", op: "sub", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 1 } }] } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function retag(r: Rename = {}): Fn {
-  return at(200, 1, { name: r.retag ?? "retag", doc: "", params: [{ name: "sig", ty: "lid" }, { name: "open", ty: "lid" }], ret: ["bool"], body: [
-    at(201, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "lid" }, b: { k: "var", name: "sig" } } }, then: [
-      at(201, 51, { k: "run", call: { k: "call", fn: r.retagAt ?? "retagAt", args: [{ k: "var", name: "open" }] } }),
+  return at(236, 1, { name: r.retag ?? "retag", doc: "", params: [{ name: "sig", ty: "lid" }, { name: "open", ty: "lid" }], ret: ["bool"], body: [
+    at(237, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "lid" }, b: { k: "var", name: "sig" } } }, then: [
+      at(237, 51, { k: "run", call: { k: "call", fn: r.retagAt ?? "retagAt", args: [{ k: "var", name: "open" }] } }),
     ] }),
-    at(202, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(238, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], inline: true, method: true });
 }
 
 export function retagAt(r: Rename = {}): Fn {
-  return at(207, 1, { name: r.retagAt ?? "retagAt", doc: "", params: [{ name: "open", ty: "lid" }], ret: [], body: [
-    at(208, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } }, b: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } } }, f: "lid" }, b: { k: "var", name: "open" } } }, then: [
-      at(208, 46, { k: "return", es: [] }),
+  return at(243, 1, { name: r.retagAt ?? "retagAt", doc: "", params: [{ name: "open", ty: "lid" }], ret: [], body: [
+    at(244, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } }, b: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } } }, f: "lid" }, b: { k: "var", name: "open" } } }, then: [
+      at(244, 46, { k: "return", es: [] }),
     ] }),
-    at(209, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.lgSig ?? "lgSig", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }, f: "end" }] }, b: { k: "int", v: 3 } }, then: [
-      at(209, 39, { k: "return", es: [] }),
+    at(245, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.lgSig ?? "lgSig", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }, f: "end" }] }, b: { k: "int", v: 3 } }, then: [
+      at(245, 39, { k: "return", es: [] }),
     ] }),
-    at(210, 3, { k: "let", name: "at", ty: "idx", init: { k: "eng", f: "pos" } }),
-    at(211, 3, { k: "run", call: { k: "call", fn: r.demandAt ?? "demandAt", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } } }, f: "off" }, { k: "int", v: 1 }] } }),
-    at(212, 3, { k: "setEng", f: "pos", e: { k: "var", name: "at" } }),
+    at(246, 3, { k: "let", name: "at", ty: "idx", init: { k: "eng", f: "pos" } }),
+    at(247, 3, { k: "run", call: { k: "call", fn: r.demandAt ?? "demandAt", args: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "int", v: 3 } } }, f: "off" }, { k: "int", v: 1 }] } }),
+    at(248, 3, { k: "setEng", f: "pos", e: { k: "var", name: "at" } }),
   ], rare: true, method: true });
 }
 
 export function relexAt($: Pick<Gen, "verify">, r: Rename = {}): Fn {
-  return at(218, 1, { name: r.relexAt ?? "relexAt", doc: "", params: [{ name: "o", ty: "int" }], ret: ["bool"], body: [
-    at(219, 3, { k: "let", name: "n0", ty: "idx", init: { k: "len", e: { k: "eng", f: "toks" } } }),
-    at(220, 3, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "pos" }] } }),
-    at(221, 3, { k: "let", name: "b", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "maxLook" }] } }),
-    at(222, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "peekEnd" }] } }),
+  return at(254, 1, { name: r.relexAt ?? "relexAt", doc: "", params: [{ name: "o", ty: "int" }], ret: ["bool"], body: [
+    at(255, 3, { k: "let", name: "n0", ty: "idx", init: { k: "len", e: { k: "eng", f: "toks" } } }),
+    at(256, 3, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "pos" }] } }),
+    at(257, 3, { k: "let", name: "b", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "maxLook" }] } }),
+    at(258, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "peekEnd" }] } }),
     ...($.verify ? [
-      at(223, 3, { k: "let", name: "i", ty: "idx", init: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "o" }] } }),
+      at(259, 3, { k: "let", name: "i", ty: "idx", init: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "o" }] } }),
     ] : []),
-    at(224, 3, { k: "letCall", names: ["p", "s"], call: { k: "call", fn: r.relexWin ?? "relexWin", args: [{ k: "var", name: "o" }] } }),
+    at(260, 3, { k: "letCall", names: ["p", "s"], call: { k: "call", fn: r.relexWin ?? "relexWin", args: [{ k: "var", name: "o" }] } }),
     ...($.verify ? [
-      at(226, 5, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "p" }, b: { k: "var", name: "i" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "p" }, b: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "o" }] } } }, then: [
-        at(226, 35, { k: "run", call: { k: "call", fn: r.lgMoved ?? "lgMoved", args: [{ k: "var", name: "o" }] } }),
+      at(262, 5, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "p" }, b: { k: "var", name: "i" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "p" }, b: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "o" }] } } }, then: [
+        at(262, 35, { k: "run", call: { k: "call", fn: r.lgMoved ?? "lgMoved", args: [{ k: "var", name: "o" }] } }),
       ] }),
     ] : []),
-    at(228, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "bin", op: "add", a: { k: "var", name: "p" }, b: { k: "var", name: "s" } }, b: { k: "var", name: "n0" } }, b: { k: "bin", op: "ge", a: { k: "bin", op: "add", a: { k: "var", name: "p" }, b: { k: "var", name: "s" } }, b: { k: "len", e: { k: "eng", f: "toks" } } } }, then: [
-      at(228, 44, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(264, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "bin", op: "add", a: { k: "var", name: "p" }, b: { k: "var", name: "s" } }, b: { k: "var", name: "n0" } }, b: { k: "bin", op: "ge", a: { k: "bin", op: "add", a: { k: "var", name: "p" }, b: { k: "var", name: "s" } }, b: { k: "len", e: { k: "eng", f: "toks" } } } }, then: [
+      at(264, 44, { k: "return", es: [{ k: "bool", v: false }] }),
     ] }),
-    at(229, 3, { k: "setEng", f: "pos", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "pos" }, { k: "var", name: "a" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
-    at(230, 3, { k: "setEng", f: "maxLook", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "maxLook" }, { k: "var", name: "b" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
-    at(231, 3, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "peekEnd" }, { k: "var", name: "c" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
-    at(232, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(265, 3, { k: "setEng", f: "pos", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "pos" }, { k: "var", name: "a" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
+    at(266, 3, { k: "setEng", f: "maxLook", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "maxLook" }, { k: "var", name: "b" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
+    at(267, 3, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.mapIdx ?? "mapIdx", args: [{ k: "eng", f: "peekEnd" }, { k: "var", name: "c" }, { k: "var", name: "p" }, { k: "var", name: "s" }, { k: "var", name: "n0" }] } }),
+    at(268, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], rare: true, method: true });
 }
 
 export function lookMap($: Pick<Gen, "steps">, r: Rename = {}): Fn {
-  return at(241, 1, { name: r.lookMap ?? "lookMap", doc: "", params: [{ name: "m", ty: "int" }, { name: "e", ty: "int" }], ret: ["int"], body: [
-    at(242, 3, { k: "let", name: "d", ty: "int", init: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
-    at(243, 3, { k: "if", c: { k: "bin", op: "le", a: { k: "call", fn: r.enOff ?? "enOff", args: [{ k: "var", name: "e" }] }, b: { k: "var", name: "d" } }, then: [
-      at(243, 22, { k: "return", es: [{ k: "var", name: "e" }] }),
+  return at(277, 1, { name: r.lookMap ?? "lookMap", doc: "", params: [{ name: "m", ty: "int" }, { name: "e", ty: "int" }], ret: ["int"], body: [
+    at(278, 3, { k: "let", name: "d", ty: "int", init: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
+    at(279, 3, { k: "if", c: { k: "bin", op: "le", a: { k: "call", fn: r.enOff ?? "enOff", args: [{ k: "var", name: "e" }] }, b: { k: "var", name: "d" } }, then: [
+      at(279, 22, { k: "return", es: [{ k: "var", name: "e" }] }),
     ] }),
     ...($.steps ? [
-      at(245, 5, { k: "let", name: "j", ty: "int", init: { k: "call", fn: r.kpStep ?? "kpStep", args: [{ k: "var", name: "m" }, { k: "var", name: "e" }] } }),
-      at(246, 5, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "j" }, b: { k: "int", v: 0 } }, then: [
-        at(246, 17, { k: "return", es: [{ k: "var", name: "j" }] }),
+      at(281, 5, { k: "let", name: "j", ty: "int", init: { k: "call", fn: r.kpStep ?? "kpStep", args: [{ k: "var", name: "m" }, { k: "var", name: "e" }] } }),
+      at(282, 5, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "j" }, b: { k: "int", v: 0 } }, then: [
+        at(282, 17, { k: "return", es: [{ k: "var", name: "j" }] }),
       ] }),
     ] : []),
-    at(248, 3, { k: "let", name: "g", ty: "int", init: { k: "call", fn: r.lgGen ?? "lgGen", args: [{ k: "var", name: "m" }] } }),
-    at(249, 3, { k: "let", name: "x", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
-    at(250, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "x" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "ne", a: { k: "call", fn: r.kpGen ?? "kpGen", args: [{ k: "var", name: "x" }] }, b: { k: "var", name: "g" } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "x" }] }, b: { k: "var", name: "d" } } } }, body: [
-      at(250, 54, { k: "set", name: "x", e: { k: "bin", op: "sub", a: { k: "var", name: "x" }, b: { k: "int", v: 1 } } }),
+    at(284, 3, { k: "let", name: "g", ty: "int", init: { k: "call", fn: r.lgGen ?? "lgGen", args: [{ k: "var", name: "m" }] } }),
+    at(285, 3, { k: "let", name: "x", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
+    at(286, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "x" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "ne", a: { k: "call", fn: r.kpGen ?? "kpGen", args: [{ k: "var", name: "x" }] }, b: { k: "var", name: "g" } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "x" }] }, b: { k: "var", name: "d" } } } }, body: [
+      at(286, 54, { k: "set", name: "x", e: { k: "bin", op: "sub", a: { k: "var", name: "x" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(251, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "x" }, b: { k: "int", v: 0 } }, then: [
-      at(252, 5, { k: "run", call: { k: "call", fn: r.kpTrim ?? "kpTrim", args: [] } }),
-      at(253, 5, { k: "run", call: { k: "call", fn: r.kpOld ?? "kpOld", args: [{ k: "var", name: "m" }, { k: "var", name: "d" }, { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "m" }, { k: "bool", v: false }] }] } }),
-      at(254, 5, { k: "set", name: "x", e: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
+    at(287, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "x" }, b: { k: "int", v: 0 } }, then: [
+      at(288, 5, { k: "run", call: { k: "call", fn: r.kpTrim ?? "kpTrim", args: [] } }),
+      at(289, 5, { k: "run", call: { k: "call", fn: r.kpOld ?? "kpOld", args: [{ k: "var", name: "m" }, { k: "var", name: "d" }, { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "m" }, { k: "bool", v: false }] }] } }),
+      at(290, 5, { k: "set", name: "x", e: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(256, 3, { k: "let", name: "i", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "e" }, b: { k: "call", fn: r.enAt ?? "enAt", args: [{ k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "x" }] }] } } }),
-    at(257, 3, { k: "let", name: "o", ty: "int", init: { k: "int", v: 2147483647 } }),
-    at(258, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "call", fn: r.kpToks ?? "kpToks", args: [{ k: "var", name: "x" }] } }, b: { k: "bin", op: "or", a: { k: "bin", op: "eq", a: { k: "var", name: "i" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "bin", op: "sub", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } }] }, b: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "var", name: "i" }] } } } }, then: [
-      at(258, 70, { k: "set", name: "o", e: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "var", name: "i" }] } }),
+    at(292, 3, { k: "let", name: "i", ty: "int", init: { k: "bin", op: "sub", a: { k: "var", name: "e" }, b: { k: "call", fn: r.enAt ?? "enAt", args: [{ k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "x" }] }] } } }),
+    at(293, 3, { k: "let", name: "o", ty: "int", init: { k: "int", v: 2147483647 } }),
+    at(294, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "call", fn: r.kpToks ?? "kpToks", args: [{ k: "var", name: "x" }] } }, b: { k: "bin", op: "or", a: { k: "bin", op: "eq", a: { k: "var", name: "i" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "bin", op: "sub", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } }] }, b: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "var", name: "i" }] } } } }, then: [
+      at(294, 70, { k: "set", name: "o", e: { k: "call", fn: r.kpTok ?? "kpTok", args: [{ k: "var", name: "x" }, { k: "var", name: "i" }] } }),
     ] }),
-    at(259, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.enAt ?? "enAt", args: [{ k: "var", name: "o" }] } }),
-    at(260, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "call", fn: r.enOff ?? "enOff", args: [{ k: "var", name: "k" }] }, b: { k: "var", name: "o" } }, body: [
-      at(260, 24, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+    at(295, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.enAt ?? "enAt", args: [{ k: "var", name: "o" }] } }),
+    at(296, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "call", fn: r.enOff ?? "enOff", args: [{ k: "var", name: "k" }] }, b: { k: "var", name: "o" } }, body: [
+      at(296, 24, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(261, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "o" }, b: { k: "int", v: 2147483647 } }, then: [
-      at(261, 25, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "i" } }, b: { k: "call", fn: r.kpToks ?? "kpToks", args: [{ k: "var", name: "x" }] } }] }),
+    at(297, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "o" }, b: { k: "int", v: 2147483647 } }, then: [
+      at(297, 25, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "i" } }, b: { k: "call", fn: r.kpToks ?? "kpToks", args: [{ k: "var", name: "x" }] } }] }),
     ] }),
-    at(262, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
+    at(298, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
   ], rare: true, method: true });
 }
 
 export function kpStep(r: Rename = {}): Fn {
-  return at(267, 1, { name: r.kpStep ?? "kpStep", doc: "", params: [{ name: "m", ty: "int" }, { name: "e", ty: "int" }], ret: ["int"], body: [], method: true, extern: true });
+  return at(303, 1, { name: r.kpStep ?? "kpStep", doc: "", params: [{ name: "m", ty: "int" }, { name: "e", ty: "int" }], ret: ["int"], body: [], method: true, extern: true });
 }
 
 export function relexKept($: Pick<Gen, "verify">, r: Rename = {}): Fn {
-  return at(279, 1, { name: r.relexKept ?? "relexKept", doc: "", params: [], ret: ["idx"], body: [
-    at(280, 3, { k: "let", name: "d", ty: "int", init: { k: "call", fn: r.kpDiff ?? "kpDiff", args: [{ k: "int", v: -1 }] } }),
-    at(281, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "d" }, b: { k: "int", v: 2147483647 } }, then: [
-      at(281, 25, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
+  return at(315, 1, { name: r.relexKept ?? "relexKept", doc: "", params: [], ret: ["idx"], body: [
+    at(316, 3, { k: "let", name: "d", ty: "int", init: { k: "call", fn: r.kpDiff ?? "kpDiff", args: [{ k: "int", v: -1 }] } }),
+    at(317, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "d" }, b: { k: "int", v: 2147483647 } }, then: [
+      at(317, 25, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
     ] }),
-    at(282, 3, { k: "let", name: "i", ty: "idx", init: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "d" }] } }),
-    at(283, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
-    at(284, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "gt", a: { k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "e" }] }, b: { k: "var", name: "d" } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.kpDiff ?? "kpDiff", args: [{ k: "var", name: "e" }] }, b: { k: "int", v: 2147483647 } } } }, body: [
-      at(284, 64, { k: "set", name: "e", e: { k: "bin", op: "sub", a: { k: "var", name: "e" }, b: { k: "int", v: 1 } } }),
+    at(318, 3, { k: "let", name: "i", ty: "idx", init: { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "var", name: "d" }] } }),
+    at(319, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 1 } } }),
+    at(320, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "gt", a: { k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "e" }] }, b: { k: "var", name: "d" } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.kpDiff ?? "kpDiff", args: [{ k: "var", name: "e" }] }, b: { k: "int", v: 2147483647 } } } }, body: [
+      at(320, 64, { k: "set", name: "e", e: { k: "bin", op: "sub", a: { k: "var", name: "e" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(285, 3, { k: "run", call: { k: "call", fn: r.kpKeep ?? "kpKeep", args: [{ k: "var", name: "d" }, { k: "var", name: "i" }] } }),
-    at(286, 3, { k: "let", name: "q", ty: "idx", init: { k: "var", name: "i" } }),
-    at(287, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, then: [
-      at(288, 5, { k: "set", name: "q", e: { k: "call", fn: r.kpLex ?? "kpLex", args: [] } }),
+    at(321, 3, { k: "run", call: { k: "call", fn: r.kpKeep ?? "kpKeep", args: [{ k: "var", name: "d" }, { k: "var", name: "i" }] } }),
+    at(322, 3, { k: "let", name: "q", ty: "idx", init: { k: "var", name: "i" } }),
+    at(323, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, then: [
+      at(324, 5, { k: "set", name: "q", e: { k: "call", fn: r.kpLex ?? "kpLex", args: [] } }),
     ], else: [
-      at(290, 5, { k: "run", call: { k: "call", fn: r.kpTake ?? "kpTake", args: [{ k: "var", name: "e" }, { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "e" }] }] }] } }),
-      at(291, 5, { k: "set", name: "q", e: { k: "call", fn: r.kpSame ?? "kpSame", args: [{ k: "var", name: "i" }] } }),
+      at(326, 5, { k: "run", call: { k: "call", fn: r.kpTake ?? "kpTake", args: [{ k: "var", name: "e" }, { k: "call", fn: r.lgBefore ?? "lgBefore", args: [{ k: "call", fn: r.kpOff ?? "kpOff", args: [{ k: "var", name: "e" }] }] }] } }),
+      at(327, 5, { k: "set", name: "q", e: { k: "call", fn: r.kpSame ?? "kpSame", args: [{ k: "var", name: "i" }] } }),
       ...($.verify ? [
-        at(292, 19, { k: "run", call: { k: "call", fn: r.kpCheck ?? "kpCheck", args: [] } }),
+        at(328, 19, { k: "run", call: { k: "call", fn: r.kpCheck ?? "kpCheck", args: [] } }),
       ] : []),
     ] }),
-    at(294, 3, { k: "run", call: { k: "call", fn: r.kpNow ?? "kpNow", args: [] } }),
-    at(295, 3, { k: "run", call: { k: "call", fn: r.kpTrim ?? "kpTrim", args: [] } }),
-    at(296, 3, { k: "return", es: [{ k: "var", name: "q" }] }),
+    at(330, 3, { k: "run", call: { k: "call", fn: r.kpNow ?? "kpNow", args: [] } }),
+    at(331, 3, { k: "run", call: { k: "call", fn: r.kpTrim ?? "kpTrim", args: [] } }),
+    at(332, 3, { k: "return", es: [{ k: "var", name: "q" }] }),
   ], rare: true, method: true });
 }
 
 export function kpTrim(r: Rename = {}): Fn {
-  return at(300, 1, { name: r.kpTrim ?? "kpTrim", doc: "", params: [], ret: [], body: [
-    at(301, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "gt", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 64 } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.kpSum ?? "kpSum", args: [] }, b: { k: "bin", op: "add", a: { k: "bin", op: "add", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "int", v: 65536 } } } }, body: [
-      at(301, 73, { k: "run", call: { k: "call", fn: r.kpCut ?? "kpCut", args: [] } }),
+  return at(336, 1, { name: r.kpTrim ?? "kpTrim", doc: "", params: [], ret: [], body: [
+    at(337, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "gt", a: { k: "call", fn: r.kpCount ?? "kpCount", args: [] }, b: { k: "int", v: 64 } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.kpSum ?? "kpSum", args: [] }, b: { k: "bin", op: "add", a: { k: "bin", op: "add", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "int", v: 65536 } } } }, body: [
+      at(337, 73, { k: "run", call: { k: "call", fn: r.kpCut ?? "kpCut", args: [] } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function kpDiff(r: Rename = {}): Fn {
-  return at(307, 1, { name: r.kpDiff ?? "kpDiff", doc: "", params: [{ name: "e", ty: "int" }], ret: ["int"], body: [
-    at(308, 3, { k: "let", name: "n", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(309, 3, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.kpLen ?? "kpLen", args: [{ k: "var", name: "e" }] } }),
-    at(310, 3, { k: "let", name: "k", ty: "int", init: { k: "int", v: 0 } }),
-    at(311, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] } } }, body: [
-      at(311, 52, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+  return at(343, 1, { name: r.kpDiff ?? "kpDiff", doc: "", params: [{ name: "e", ty: "int" }], ret: ["int"], body: [
+    at(344, 3, { k: "let", name: "n", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+    at(345, 3, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.kpLen ?? "kpLen", args: [{ k: "var", name: "e" }] } }),
+    at(346, 3, { k: "let", name: "k", ty: "int", init: { k: "int", v: 0 } }),
+    at(347, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] } } }, body: [
+      at(347, 52, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(312, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: 2147483647 } }),
-    at(313, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }, body: [
-      at(314, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "r" } } }, then: [
-        at(314, 36, { k: "set", name: "r", e: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
+    at(348, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: 2147483647 } }),
+    at(349, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }, body: [
+      at(350, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, b: { k: "bin", op: "lt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "r" } } }, then: [
+        at(350, 36, { k: "set", name: "r", e: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
       ] }),
-      at(315, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } }, b: { k: "bin", op: "lt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "r" } } }, then: [
-        at(315, 39, { k: "set", name: "r", e: { k: "bin", op: "shr", a: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
+      at(351, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } }, b: { k: "bin", op: "lt", a: { k: "bin", op: "shr", a: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "r" } } }, then: [
+        at(351, 39, { k: "set", name: "r", e: { k: "bin", op: "shr", a: { k: "call", fn: r.kpAt ?? "kpAt", args: [{ k: "var", name: "e" }, { k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
       ] }),
-      at(316, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(352, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(318, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
+    at(354, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
   ], rare: true, method: true, reads: true });
 }
 
 export function lgBefore(r: Rename = {}): Fn {
-  return at(323, 1, { name: r.lgBefore ?? "lgBefore", doc: "", params: [{ name: "o", ty: "int" }], ret: ["idx"], body: [
-    at(324, 3, { k: "let", name: "k", ty: "idx", init: { k: "int", v: 0 } }),
-    at(325, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "lt", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, b: { k: "var", name: "o" } } }, body: [
-      at(325, 46, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+  return at(359, 1, { name: r.lgBefore ?? "lgBefore", doc: "", params: [{ name: "o", ty: "int" }], ret: ["idx"], body: [
+    at(360, 3, { k: "let", name: "k", ty: "idx", init: { k: "int", v: 0 } }),
+    at(361, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "lt", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, b: { k: "var", name: "o" } } }, body: [
+      at(361, 46, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(326, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
+    at(362, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
   ], rare: true, method: true, reads: true });
 }
 
 export function relexOff(r: Rename = {}): Fn {
-  return at(330, 1, { name: r.relexOff ?? "relexOff", doc: "", params: [{ name: "o", ty: "int" }], ret: [], body: [
-    at(331, 3, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
-      at(331, 19, { k: "return", es: [] }),
+  return at(366, 1, { name: r.relexOff ?? "relexOff", doc: "", params: [{ name: "o", ty: "int" }], ret: [], body: [
+    at(367, 3, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
+      at(367, 19, { k: "return", es: [] }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function tkOff(r: Rename = {}): Fn {
-  return at(336, 1, { name: r.tkOff ?? "tkOff", doc: "", params: [{ name: "j", ty: "idx" }], ret: ["int"], body: [
-    at(337, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "j" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(337, 24, { k: "return", es: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "j" } }, f: "off" }] }),
+  return at(372, 1, { name: r.tkOff ?? "tkOff", doc: "", params: [{ name: "j", ty: "idx" }], ret: ["int"], body: [
+    at(373, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "j" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(373, 24, { k: "return", es: [{ k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "j" } }, f: "off" }] }),
     ] }),
-    at(338, 3, { k: "return", es: [{ k: "int", v: 2147483647 }] }),
+    at(374, 3, { k: "return", es: [{ k: "int", v: 2147483647 }] }),
   ], rare: true, method: true, reads: true });
 }
 
 export function mapIdx(r: Rename = {}): Fn {
-  return at(344, 1, { name: r.mapIdx ?? "mapIdx", doc: "", params: [{ name: "j", ty: "idx" }, { name: "o", ty: "int" }, { name: "p", ty: "idx" }, { name: "s", ty: "idx" }, { name: "n0", ty: "idx" }], ret: ["idx"], body: [
-    at(345, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "j" }, b: { k: "var", name: "p" } }, then: [
-      at(345, 14, { k: "return", es: [{ k: "var", name: "j" }] }),
+  return at(380, 1, { name: r.mapIdx ?? "mapIdx", doc: "", params: [{ name: "j", ty: "idx" }, { name: "o", ty: "int" }, { name: "p", ty: "idx" }, { name: "s", ty: "idx" }, { name: "n0", ty: "idx" }], ret: ["idx"], body: [
+    at(381, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "j" }, b: { k: "var", name: "p" } }, then: [
+      at(381, 14, { k: "return", es: [{ k: "var", name: "j" }] }),
     ] }),
-    at(346, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "j" }, b: { k: "bin", op: "sub", a: { k: "var", name: "n0" }, b: { k: "var", name: "s" } } }, then: [
-      at(346, 20, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "bin", op: "add", a: { k: "var", name: "j" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "var", name: "n0" } }] }),
+    at(382, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "j" }, b: { k: "bin", op: "sub", a: { k: "var", name: "n0" }, b: { k: "var", name: "s" } } }, then: [
+      at(382, 20, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "bin", op: "add", a: { k: "var", name: "j" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "var", name: "n0" } }] }),
     ] }),
-    at(347, 3, { k: "let", name: "k", ty: "idx", init: { k: "var", name: "p" } }),
-    at(348, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "lt", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, b: { k: "var", name: "o" } } }, body: [
-      at(348, 46, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+    at(383, 3, { k: "let", name: "k", ty: "idx", init: { k: "var", name: "p" } }),
+    at(384, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, b: { k: "bin", op: "lt", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "k" } }, f: "off" }, b: { k: "var", name: "o" } } }, body: [
+      at(384, 46, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(349, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
+    at(385, 3, { k: "return", es: [{ k: "var", name: "k" }] }),
   ], rare: true, method: true, reads: true });
 }
 
 export function lgEdge(r: Rename = {}): Fn {
-  return at(354, 1, { name: r.lgEdge ?? "lgEdge", doc: "", params: [{ name: "t", ty: "int" }, { name: "lo", ty: "bool" }], ret: ["int"], body: [
-    at(355, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: -1 } }),
-    at(356, 3, { k: "let", name: "k", ty: "int", init: { k: "var", name: "t" } }),
-    at(357, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }, body: [
-      at(358, 5, { k: "let", name: "o", ty: "int", init: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
-      at(359, 5, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "and", a: { k: "var", name: "lo" }, b: { k: "bin", op: "lt", a: { k: "var", name: "o" }, b: { k: "var", name: "r" } } } }, b: { k: "bin", op: "and", a: { k: "not", e: { k: "var", name: "lo" } }, b: { k: "bin", op: "gt", a: { k: "var", name: "o" }, b: { k: "var", name: "r" } } } }, then: [
-        at(359, 51, { k: "set", name: "r", e: { k: "var", name: "o" } }),
+  return at(390, 1, { name: r.lgEdge ?? "lgEdge", doc: "", params: [{ name: "t", ty: "int" }, { name: "lo", ty: "bool" }], ret: ["int"], body: [
+    at(391, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: -1 } }),
+    at(392, 3, { k: "let", name: "k", ty: "int", init: { k: "var", name: "t" } }),
+    at(393, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }, body: [
+      at(394, 5, { k: "let", name: "o", ty: "int", init: { k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } } }),
+      at(395, 5, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "and", a: { k: "var", name: "lo" }, b: { k: "bin", op: "lt", a: { k: "var", name: "o" }, b: { k: "var", name: "r" } } } }, b: { k: "bin", op: "and", a: { k: "not", e: { k: "var", name: "lo" } }, b: { k: "bin", op: "gt", a: { k: "var", name: "o" }, b: { k: "var", name: "r" } } } }, then: [
+        at(395, 51, { k: "set", name: "r", e: { k: "var", name: "o" } }),
       ] }),
-      at(360, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(396, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(362, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
+    at(398, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
   ], rare: true, method: true, reads: true });
 }
 
 export function lgDrop($: Pick<Gen, "memo">, r: Rename = {}): Fn {
-  return at(367, 1, { name: r.lgDrop ?? "lgDrop", doc: "", params: [{ name: "t", ty: "int" }, { name: "o", ty: "int" }], ret: [], body: [
+  return at(403, 1, { name: r.lgDrop ?? "lgDrop", doc: "", params: [{ name: "t", ty: "int" }, { name: "o", ty: "int" }], ret: [], body: [
     ...($.memo ? [
-      at(368, 15, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "t" }] } }),
+      at(404, 15, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "t" }] } }),
     ] : []),
-    at(369, 3, { k: "let", name: "w", ty: "int", init: { k: "var", name: "t" } }),
-    at(370, 3, { k: "let", name: "k", ty: "int", init: { k: "var", name: "t" } }),
-    at(371, 3, { k: "let", name: "n", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(372, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, body: [
-      at(373, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] } }),
-      at(374, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } }, then: [
-        at(375, 7, { k: "run", call: { k: "call", fn: r.lgSet ?? "lgSet", args: [{ k: "var", name: "w" }, { k: "var", name: "v" }] } }),
-        at(376, 7, { k: "set", name: "w", e: { k: "bin", op: "add", a: { k: "var", name: "w" }, b: { k: "int", v: 1 } } }),
+    at(405, 3, { k: "let", name: "w", ty: "int", init: { k: "var", name: "t" } }),
+    at(406, 3, { k: "let", name: "k", ty: "int", init: { k: "var", name: "t" } }),
+    at(407, 3, { k: "let", name: "n", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+    at(408, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "var", name: "n" } }, body: [
+      at(409, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] } }),
+      at(410, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "o" } }, then: [
+        at(411, 7, { k: "run", call: { k: "call", fn: r.lgSet ?? "lgSet", args: [{ k: "var", name: "w" }, { k: "var", name: "v" }] } }),
+        at(412, 7, { k: "set", name: "w", e: { k: "bin", op: "add", a: { k: "var", name: "w" }, b: { k: "int", v: 1 } } }),
       ] }),
-      at(378, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(414, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(380, 3, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "var", name: "w" }] } }),
+    at(416, 3, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "var", name: "w" }] } }),
   ], rare: true, method: true });
 }
 
 export function settle(r: Rename = {}): Fn {
-  return at(392, 1, { name: r.settle ?? "settle", doc: "", params: [{ name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
-    at(393, 3, { k: "let", name: "end", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "pos" }] } }),
-    at(394, 3, { k: "let", name: "o", ty: "int", init: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: false }] } }),
-    at(395, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "o" }, b: { k: "var", name: "end" } }, body: [
-      at(396, 5, { k: "run", call: { k: "call", fn: r.lgDrop ?? "lgDrop", args: [{ k: "var", name: "t" }, { k: "var", name: "o" }] } }),
-      at(397, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "var", name: "o" }] } }),
-      at(398, 5, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: false }] } }),
+  return at(428, 1, { name: r.settle ?? "settle", doc: "", params: [{ name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
+    at(429, 3, { k: "let", name: "end", ty: "int", init: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "eng", f: "pos" }] } }),
+    at(430, 3, { k: "let", name: "o", ty: "int", init: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: false }] } }),
+    at(431, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "o" }, b: { k: "var", name: "end" } }, body: [
+      at(432, 5, { k: "run", call: { k: "call", fn: r.lgDrop ?? "lgDrop", args: [{ k: "var", name: "t" }, { k: "var", name: "o" }] } }),
+      at(433, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "var", name: "o" }] } }),
+      at(434, 5, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: false }] } }),
     ] }),
-    at(400, 3, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: true }] } }),
-    at(401, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "o" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "best" }, b: { k: "int", v: 0 } } }, b: { k: "bin", op: "ge", a: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "bin", op: "sub", a: { k: "var", name: "best" }, b: { k: "int", v: 1 } }] }, b: { k: "var", name: "o" } } }, body: [
-      at(402, 5, { k: "run", call: { k: "call", fn: r.lgDrop ?? "lgDrop", args: [{ k: "var", name: "t" }, { k: "var", name: "o" }] } }),
-      at(403, 5, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
-        at(404, 7, { k: "run", call: { k: "call", fn: r.lgConflict ?? "lgConflict", args: [{ k: "var", name: "o" }] } }),
-        at(405, 7, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(436, 3, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: true }] } }),
+    at(437, 3, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "o" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "best" }, b: { k: "int", v: 0 } } }, b: { k: "bin", op: "ge", a: { k: "call", fn: r.tkOff ?? "tkOff", args: [{ k: "bin", op: "sub", a: { k: "var", name: "best" }, b: { k: "int", v: 1 } }] }, b: { k: "var", name: "o" } } }, body: [
+      at(438, 5, { k: "run", call: { k: "call", fn: r.lgDrop ?? "lgDrop", args: [{ k: "var", name: "t" }, { k: "var", name: "o" }] } }),
+      at(439, 5, { k: "if", c: { k: "call", fn: r.relexAt ?? "relexAt", args: [{ k: "var", name: "o" }] }, then: [
+        at(440, 7, { k: "run", call: { k: "call", fn: r.lgConflict ?? "lgConflict", args: [{ k: "var", name: "o" }] } }),
+        at(441, 7, { k: "return", es: [{ k: "bool", v: true }] }),
       ] }),
-      at(407, 5, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: true }] } }),
+      at(443, 5, { k: "set", name: "o", e: { k: "call", fn: r.lgEdge ?? "lgEdge", args: [{ k: "var", name: "t" }, { k: "bool", v: true }] } }),
     ] }),
-    at(409, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(445, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], rare: true, method: true });
 }
 
 export function undo($: Pick<Gen, "memo">, r: Rename = {}): Fn {
-  return at(414, 1, { name: r.undo ?? "undo", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [
+  return at(450, 1, { name: r.undo ?? "undo", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [
     ...($.memo ? [
-      at(415, 15, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "t" }] } }),
+      at(451, 15, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "t" }] } }),
     ] : []),
-    at(416, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(417, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "var", name: "t" } }, body: [
-      at(418, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
-      at(419, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] } }),
-      at(420, 5, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "var", name: "k" }] } }),
-      at(421, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] } }),
+    at(452, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+    at(453, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "var", name: "t" } }, body: [
+      at(454, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(455, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] } }),
+      at(456, 5, { k: "run", call: { k: "call", fn: r.lgCut ?? "lgCut", args: [{ k: "var", name: "k" }] } }),
+      at(457, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "bin", op: "shr", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function won($: Pick<Gen, "empty">, r: Rename = {}): Fn {
-  return at(430, 1, { name: r.won ?? "won", doc: "", params: [{ name: "b", ty: "bool" }, { name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
+  return at(466, 1, { name: r.won ?? "won", doc: "", params: [{ name: "b", ty: "bool" }, { name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
     ...($.empty ? [
-      at(432, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 0 } }, then: [
-        at(432, 22, { k: "return", es: [{ k: "call", fn: r.wonOf ?? "wonOf", args: [{ k: "var", name: "b" }, { k: "var", name: "best" }, { k: "var", name: "t" }] }] }),
+      at(468, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 0 } }, then: [
+        at(468, 22, { k: "return", es: [{ k: "call", fn: r.wonOf ?? "wonOf", args: [{ k: "var", name: "b" }, { k: "var", name: "best" }, { k: "var", name: "t" }] }] }),
       ] }),
     ] : [
-      at(434, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "t" } }, then: [
-        at(434, 22, { k: "return", es: [{ k: "call", fn: r.wonOf ?? "wonOf", args: [{ k: "var", name: "b" }, { k: "var", name: "best" }, { k: "var", name: "t" }] }] }),
+      at(470, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "t" } }, then: [
+        at(470, 22, { k: "return", es: [{ k: "call", fn: r.wonOf ?? "wonOf", args: [{ k: "var", name: "b" }, { k: "var", name: "best" }, { k: "var", name: "t" }] }] }),
       ] }),
     ]),
-    at(436, 3, { k: "return", es: [{ k: "var", name: "b" }] }),
+    at(472, 3, { k: "return", es: [{ k: "var", name: "b" }] }),
   ], inline: true, method: true });
 }
 
 export function wonOf(r: Rename = {}): Fn {
-  return at(439, 1, { name: r.wonOf ?? "wonOf", doc: "", params: [{ name: "b", ty: "bool" }, { name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
-    at(440, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "not", e: { k: "call", fn: r.settle ?? "settle", args: [{ k: "var", name: "best" }, { k: "var", name: "t" }] } }, b: { k: "var", name: "b" } }, then: [
-      at(440, 30, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(475, 1, { name: r.wonOf ?? "wonOf", doc: "", params: [{ name: "b", ty: "bool" }, { name: "best", ty: "idx" }, { name: "t", ty: "int" }], ret: ["bool"], body: [
+    at(476, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "not", e: { k: "call", fn: r.settle ?? "settle", args: [{ k: "var", name: "best" }, { k: "var", name: "t" }] } }, b: { k: "var", name: "b" } }, then: [
+      at(476, 30, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(441, 3, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
-    at(442, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(477, 3, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
+    at(478, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], rare: true, method: true });
 }
 
 export function ended($: Pick<Gen, "empty">, r: Rename = {}): Fn {
-  return at(447, 1, { name: r.ended ?? "ended", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [
+  return at(483, 1, { name: r.ended ?? "ended", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [
     ...($.empty ? [
-      at(449, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 0 } }, then: [
-        at(449, 22, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
+      at(485, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "int", v: 0 } }, then: [
+        at(485, 22, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
       ] }),
     ] : [
-      at(451, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "t" } }, then: [
-        at(451, 22, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
+      at(487, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "t" } }, then: [
+        at(487, 22, { k: "run", call: { k: "call", fn: r.undo ?? "undo", args: [{ k: "var", name: "t" }] } }),
       ] }),
     ]),
   ], inline: true, method: true });

@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { emitTrailFamily } from '../ir/trail-family.ts';
+import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -915,7 +915,7 @@ const sigRecGo = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashS
 // A grammar with slash forms: lexFrom takes the parse's log (its demands decide a slash's form: rxLc;
 // nil, a lex with no parse, takes the context's guess) and, where the bracket checks ask them
 // (hasSlashSkips), the list it records its slash tokens in (before acc; a relex window passes nil for
-// both: a pointer to the log, since its three words were stored at every step of a document's lex), and lexInto passes its stacks' own (stk.lg; stk.sl, emptied first), which the engine entries
+// both: a pointer to the log's view, since a slice's three words were stored at every step of a document's lex), and lexInto passes its stacks' own (stk.lv over stk.lg; stk.sl, emptied first), which the engine entries
 // that lex into a workspace read. The log, not the cursor: a cursor pointer in the stacks, which lexInto
 // leaks, moved a one-shot parse's engine to the heap (lexer-reservation, CI 50670045529).
 function goSlashParam(ir: ParserIR, text: string): string {
@@ -924,9 +924,22 @@ function goSlashParam(ir: ParserIR, text: string): string {
   const from = /(func lexFrom\([^)]*)acc \*\[\]Tok, limit int\)/;
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([\s\S]*?= lexFrom\([^\n]*)&out, limit\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('go: a lexer with slash forms needs lexFrom and a lexInto that calls it (goSlashParam)');
-  return `${text.replace(from, `$1lg *[]int, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lg, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
+  return `${text.replace(from, `$1lg *logView, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1\tstk.lv = logView{lg: stk.lg}\n${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lv, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
 // rxLc: the slash${ir.elements?.signature ? ' (or tagOpen)' : ''} at offset o in the log's form, else d (trail.algo.ts rxAt).
-func rxLc(lg *[]int, o int, d bool) bool { if lg == nil || len(*lg) == 0 { return d }; c := cursor{lg: *lg}; return c.rxAt(o, d) }`;
+//
+// Not inlined: in lexFrom it cost every lex 1% (the registers of the loop), and only a slash asks.
+//
+//go:noinline
+func rxLc(lg *logView, o int, d bool) bool { if lg == nil || len(lg.lg) == 0 { return d }; return lg.rxAt(o, d) }
+// logView: a parse's log as one lex reads it, with the copy sorted by offset (trail.algo.ts).
+type logView struct { lg, so []int; soK int }
+func (v *logView) lgLen() int { return len(v.lg) }
+func (v *logView) lgAt(k int) int { return v.lg[k] }
+func (v *logView) soLen() int { return len(v.so) }
+func (v *logView) soAt(k int) int { return v.so[k] }
+func (v *logView) soSet(k, x int) { v.so[k] = x }
+func (v *logView) soPush(x int) { v.so = append(v.so, x) }
+${emitTrailFamily(goLoweringFor('cu', 'logView'), hasFailMemo(ir), LEXER_TRAIL)}`;
 }
 // scanMetaToks's last result (relex-family.ts RelexMode.slash: the slash tokens' list) where it is called: into `to`, or dropped.
 const slResGo = (ir: ParserIR, to = '_'): string => (hasSlashSkips(ir) ? `, ${to}` : '');
@@ -1541,7 +1554,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   // The lexer's bracket-head and template-depth stacks, bounded by nesting depth: lexInto reuses
   // the capacity of the ones in stk (a reused builder's) and leaves them there.
   // (a root region's tag records too: its root frame holds one from the first token on)
-  const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n' : ''].join('');
+  const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n\tlv logView // the log as the running lex reads it\n' : ''].join('');
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goRoom(hasSites(ir) || hasEntrySites(ir))}${goLexErr()}`;
@@ -1846,7 +1859,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
