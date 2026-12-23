@@ -2055,7 +2055,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).${ir.slash ? `
   const bad = lexErr !== null;
-  _enter(); try {
+  _enter(${ir.goals ? 'goal' : ''}); try {
   _lxBad = bad; _lxK = lexErr;
   reparse(tk, 0, 0);
   } finally { _busy = false; }

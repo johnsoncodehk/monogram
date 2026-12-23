@@ -976,6 +976,8 @@ const GOAL_EDIT_SESSIONS: { goal: string; name: string; init: string; batches: E
   { goal: 'module', name: 'return typed into a module', init: 'a;\nb;\n', batches: [[[5, 5, 'return;']]] },
   { goal: 'module', name: 'a name edited into await in a module', init: 'var x;\nvar y;\n', batches: [[[4, 5, 'await']]] },
   { goal: 'commonjs', name: 'export typed into a commonjs script', init: 'return;\nb;\n', batches: [[[8, 8, 'export {};']]] },
+  // (a document whose first parse is not told its goal: in TypeScript it was not, and only an edit read the goal)
+  { goal: 'module', name: 'return in a module, opened and not edited', init: 'return;', batches: [] },
   { goal: 'module', name: 'a module edited three times', init: 'a;\n', batches: [[[3, 3, 'return;']], [[3, 10, '']], [[3, 3, 'var await;']]] },
 ];
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || c.grammar in FRAME_EDIT_DOCS || c.grammar in EDIT_SCENARIOS))) {
