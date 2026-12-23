@@ -703,7 +703,11 @@ lists) starts there and reads only the window's own tokens, before the lists cha
 the result is the one computed over both lists; for several edits in one call it is the least of the steps'
 (a token every step kept), which may be less than a comparison of the first and the last stream
 finds (an edit and its undo in one call). With validation on, `relexEdits` copies the old list and
-checks both statements after every step and call; a document reports a failure as `streamEq` false.
+checks both statements after every step and call (the call's: the two lists do share that many tokens at the
+start and that many at the end); a document reports a failure as `streamEq` false.
+The text between two edits of a call is no text of the document, and need not lex (quotes put around a word are two
+edits). Where the lexer stops in one, that edit and the rest of the call are made again as ONE edit of the text before
+it (`joinEdits`), from the same lists: a step that returns an error has not changed them.
 An indent grammar's lexer (yaml) is not one step per token, so its window is a run of the whole lexer resumed from a kept
 token: a token's metadata says whether the lexer can be restarted after it (`td` 0) and how high the indent stack is
 there (`fd`), both fields idle in that mode and written at the document's first edit, so opening one pays nothing for them, and the stack's columns are read back from the INDENT tokens. Where a restart is

@@ -1,7 +1,8 @@
 // EDIT FUZZER (not a gate; the nightly workflow `fuzz-edits.yml` runs it, test/check.ts a smoke run).
 // Random edit sessions over the TypeScript target's incremental documents of a grammar: a small
-// text made of the grammar's accepted snippets (test/portable-cases.ts), then up to 40 edits;
-// after EVERY edit
+// text made of the grammar's accepted snippets (test/portable-cases.ts), then up to 40 edits, about
+// one in six of them made in ONE call with the edit after it (an editor's "surround with quotes");
+// after EVERY call
 //   - the total document (createTotalDoc, validate): its relexed tokens ≡ a fresh total lex's
 //     (align().streamEq), and its tree, diagnostics and strict error ≡ a fresh parseTotal's;
 //   - the strict document (createDoc, validate): its relexed stream and tree ≡ a fresh parse's
@@ -33,7 +34,10 @@
 import { readFileSync } from 'node:fs';
 import type { Outcome, Runner, Total, TotalState, TsLib } from './portable-harness.ts';
 
-type Edit = [number, number, string];
+/** An edit; a 1 after it: the next edit is made in the same call (each edit's range is of the text the one before it left). */
+type Edit = [number, number, string, 1?];
+const edit = (start: number, end: number, text: string, more?: 1): Edit => (more ? [start, end, text, 1] : [start, end, text]);
+const joined = (log: readonly Edit[], k: number): boolean => log[k]![3] === 1 && k + 1 < log.length;
 type Session = { t0: string; log: Edit[]; mode?: string };
 type Repro = Session & { grammar: string; mode: string; seed: number };
 type Mode = 'raw' | 'valid';
@@ -61,6 +65,7 @@ class Docs {
   private d: ReturnType<TsLib['createTotalDoc']> | null;
   private s: StrictDoc;
   private lib: TsLib;
+  private call: { start: number; end: number; text: string }[] = [];
   constructor(lib: TsLib, t0: string) {
     this.lib = lib;
     this.text = t0;
@@ -68,12 +73,17 @@ class Docs {
     this.d = typeof lib.createTotalDoc === 'function' ? lib.createTotalDoc(t0, { validate: true }) : null;
     this.s = lib.createDoc(t0, { validate: true }) as unknown as StrictDoc;
   }
-  apply([start, end, ins]: Edit, fresh?: unknown): Step {
+  /** One edit of a session; `more`: it waits for the next one, which is made in the same call (nothing to compare yet). */
+  apply([start, end, ins]: Edit, more: boolean, fresh?: unknown): Step | null {
     this.text = this.text.slice(0, start) + ins + this.text.slice(end);
+    this.call.push({ start, end, text: ins });
+    if (more) return null;
+    const call = this.call;
+    this.call = [];
     const f = fresh !== undefined ? fresh : freshOf(this.lib, this.text);
     let why = '', reused = 0, totalReused = 0;
     if (this.d) try {
-      this.d.edit([{ start, end, text: ins }]);
+      this.d.edit(call);
       const t = this.lib.parseTotal(this.text, this.lib.cstBuilder), a = this.d.align();
       totalReused = a?.reused ?? 0;
       if (a?.streamEq === false) why = 'total streamEq';
@@ -82,7 +92,7 @@ class Docs {
       else if (!same(t.strict, this.d.strict())) why = 'total strict';
     } catch (e) { why = `total THROW ${String(e).slice(0, 300)}`; }
     if (!why) try {
-      this.s.edit([{ start, end, text: ins }]);
+      this.s.edit(call);
       const a = this.s.align();
       reused = a?.reused ?? 0;
       if (a?.streamEq === false) why = 'strict streamEq';
@@ -92,6 +102,15 @@ class Docs {
     return { why, ok: f !== null, reused, totalReused };
   }
 }
+/** A session's edits by the call they are made in. */
+function callsOf(log: readonly Edit[]): Edit[][] {
+  const out: Edit[][] = [[]];
+  log.forEach((e, k) => { out[out.length - 1]!.push(e); if (!joined(log, k) && k + 1 < log.length) out.push([]); });
+  return log.length ? out : [];
+}
+/** Per call, the index of its last edit: where a mismatch after that call is reported. */
+const callEnds = (log: readonly Edit[]): number[] => log.flatMap((_, k) => (joined(log, k) ? [] : [k]));
+const textAfter = (S: Session, at: number): string => S.log.slice(0, at + 1).reduce((x, [s, e, t]) => x.slice(0, s) + t + x.slice(e), S.t0);
 const whyClass = (why: string) => why.replace(/ THROW[^]*/, ' THROW');
 /** The first edit of a session whose documents differ from a fresh parse (a session out of range: none). */
 function firstMismatch(lib: TsLib, S: Session): { at: number; why: string } | null {
@@ -100,8 +119,8 @@ function firstMismatch(lib: TsLib, S: Session): { at: number; why: string } | nu
   for (let k = 0; k < S.log.length; k++) {
     const [s, e] = S.log[k]!;
     if (s < 0 || e < s || e > docs.text.length) return null;
-    const { why } = docs.apply(S.log[k]!);
-    if (why) return { at: k, why };
+    const r = docs.apply(S.log[k]!, joined(S.log, k));
+    if (r?.why) return { at: k, why: r.why };
   }
   return null;
 }
@@ -131,15 +150,15 @@ function shrink(first: First, S: Session, cls: string): Session {
       for (let o = 0; o + size <= S.t0.length;) {
         const end = o + size;
         if (S.log.some(([s, e]) => s < end && e > o || (s === e && s > o && s < end))) { o += size; continue; }
-        const T = { t0: S.t0.slice(0, o) + S.t0.slice(end), log: S.log.map(([s, e, t]): Edit => (s >= end ? [s - size, e - size, t] : [s, e, t])) };
+        const T = { t0: S.t0.slice(0, o) + S.t0.slice(end), log: S.log.map(([s, e, t, j]): Edit => (s >= end ? edit(s - size, e - size, t, j) : edit(s, e, t, j))) };
         if (fails(T)) { S = T; progress = true; } else o += size;
       }
     }
     // shorten each edit's inserted text
     for (let i = 0; i < S.log.length; i++) {
       for (let c = 0; c < S.log[i]![2].length;) {
-        const [s, e, t] = S.log[i]!;
-        const T = { t0: S.t0, log: S.log.map((x, j): Edit => (j === i ? [s, e, t.slice(0, c) + t.slice(c + 1)] : x)) };
+        const [s, e, t, more] = S.log[i]!;
+        const T = { t0: S.t0, log: S.log.map((x, j): Edit => (j === i ? edit(s, e, t.slice(0, c) + t.slice(c + 1), more) : x)) };
         if (fails(T)) { S = T; progress = true; } else c++;
       }
     }
@@ -155,7 +174,7 @@ function show(lib: TsLib, S: Session): boolean {
   console.log(`edit ${m.at} (${JSON.stringify(S.log[m.at])}): ${m.why}\n  text before: ${JSON.stringify(S.log.slice(0, m.at).reduce((x, [s, e, t]) => x.slice(0, s) + t + x.slice(e), S.t0))}\n  text after:  ${JSON.stringify(text)}`);
   // the edited documents against fresh ones, node by node
   const d = typeof lib.createTotalDoc === 'function' ? lib.createTotalDoc(S.t0, { validate: true }) : null, sd = lib.createDoc(S.t0, { validate: true }) as unknown as StrictDoc;
-  for (let k = 0; k <= m.at; k++) { const [s, e, t] = S.log[k]!; try { d?.edit([{ start: s, end: e, text: t }]); } catch { /* shown above */ } try { sd.edit([{ start: s, end: e, text: t }]); } catch { /* shown above */ } }
+  for (const call of callsOf(S.log.slice(0, m.at + 1))) { const es = call.map(([start, end, text]) => ({ start, end, text })); try { d?.edit(es); } catch { /* shown above */ } try { sd.edit(es); } catch { /* shown above */ } }
   console.log(`  total align ${JSON.stringify(d?.align() ?? null)}, strict align ${JSON.stringify(sd.align())}`);
   type N = { rule?: string; tokenType?: string; offset?: number; end?: number; children?: N[] };
   const diff = (a: N | null, b: N | null, path: string): boolean => {
@@ -254,6 +273,9 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
   const rnd = (n: number) => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return Math.floor(st / 4294967296 * n); };
+  // whether an edit is made in one call with the next: drawn apart, so the edits of a seed are the same with and without
+  let st2 = st ^ 0x5bd1e995;
+  const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
   const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0, bad: 0, repros: [] };
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
@@ -284,10 +306,12 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
         }
         S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
       }
-      log.push(e!);
+      const more = rnd2(6) === 0 && k + 1 < perSession && S.edits + 1 < edits;
+      log.push(edit(e![0], e![1], e![2], more ? 1 : undefined));
       undo.push([e![0], e![0] + e![2].length, docs.text.slice(e![0], e![1])]);
-      const r = docs.apply(e!, fresh);
+      const r = docs.apply(e!, more, fresh);
       S.edits++;
+      if (!r) continue;
       if (r.ok) S.valid++;
       if (r.ok && ok) { S.vv++; S.reusedVv += r.reused; }
       S.reused += r.reused; S.totalReused += r.totalReused;
@@ -321,22 +345,22 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
 // prefix, and one that panics on a fresh parse at the edit whose text it was (freshStates).
 type NativeKind = 'total' | 'strict';
 type Mismatch = { at: number; why: string } | null;
-/** The text after each edit of a session, or null where an edit is out of range (a shrunk session). */
+/** The text after each CALL of a session (callsOf), or null where an edit is out of range (a shrunk session). */
 function sessionTexts(S: Session): string[] | null {
   let text = S.t0;
   const out: string[] = [];
-  for (const [s, e, t] of S.log) {
+  for (const [k, [s, e, t]] of S.log.entries()) {
     if (s < 0 || e < s || e > text.length) return null;
     text = text.slice(0, s) + t + text.slice(e);
-    out.push(text);
+    if (!joined(S.log, k)) out.push(text);
   }
   return out;
 }
-/** A session (its first n edits) as a runner's edit-session payload, offsets in UTF-8 bytes. */
-function nativeJson(S: Session, n = S.log.length): string {
+/** A session (its first n calls) as a runner's edit-session payload, offsets in UTF-8 bytes. */
+function nativeJson(S: Session, n = Infinity): string {
   const bytes = (s: string, o: number) => Buffer.byteLength(s.slice(0, o));
   let text = S.t0;
-  const batches = S.log.slice(0, n).map(([s, e, t]) => { const b = [[bytes(text, s), bytes(text, e), t]]; text = text.slice(0, s) + t + text.slice(e); return b; });
+  const batches = callsOf(S.log).slice(0, n).map((call) => call.map(([s, e, t]) => { const b = [bytes(text, s), bytes(text, e), t]; text = text.slice(0, s) + t + text.slice(e); return b; }));
   return JSON.stringify({ init: S.t0, batches });
 }
 const panicLine = (err: string) => (err.split('\n').find((l) => /panic/.test(l)) ?? err.trim().split('\n').pop() ?? '').trim().slice(0, 300);
@@ -352,7 +376,7 @@ function freshStates(r: Runner, kind: NativeKind, chunk: { S: Session; i: number
     let lo = 0, hi = texts.length;
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (crash(texts.slice(0, mid)) !== null) hi = mid; else lo = mid; }
     const { x, k, text } = states[hi - 1]!, alone = crash([text]);
-    out[x.i] = { at: k, why: `fresh ${kind} THROW ${alone ?? `${crash(texts.slice(0, hi))} (only after the texts before it in the batch)`}` };
+    out[x.i] = { at: callEnds(x.S.log)[k]!, why: `fresh ${kind} THROW ${alone ?? `${crash(texts.slice(0, hi))} (only after the texts before it in the batch)`}` };
     chunk.splice(chunk.indexOf(x), 1);
   }
 }
@@ -364,7 +388,7 @@ function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch
   // 40,000-edit run passed Node's largest string (fuzz-edits.yml run 48116025137, tagtokdialect).
   for (let a = 0; a < live.length;) {
     let n = 0, b = a;
-    while (b < live.length && (b === a || n + live[b]!.S.log.length <= 2000)) n += live[b++]!.S.log.length;
+    while (b < live.length && (b === a || n + live[b]!.texts!.length <= 2000)) n += live[b++]!.texts!.length;
     const chunk = live.slice(a, b);
     a = b;
     const fresh = freshStates(r, kind, chunk, out);
@@ -378,21 +402,21 @@ function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch
         got = chunk.map((x) => {
           try { return r.totalEdit([nativeJson(x.S)])[0]!; } catch (e) {
             let m = 1;
-            for (; m < x.S.log.length; m++) try { r.totalEdit([nativeJson(x.S, m)]); } catch { break; }
-            out[x.i] = { at: m - 1, why: `total THROW ${panicLine(String((e as Error).message))}` };
+            for (; m < x.texts!.length; m++) try { r.totalEdit([nativeJson(x.S, m)]); } catch { break; }
+            out[x.i] = { at: callEnds(x.S.log)[m - 1]!, why: `total THROW ${panicLine(String((e as Error).message))}` };
             return [];
           }
         });
       }
-      chunk.forEach((x, c) => x.S.log.forEach((_, k) => {
+      chunk.forEach((x, c) => callEnds(x.S.log).forEach((at, k) => {
         const st = got[c]![k + 1], t = fresh[j++] as Total;
         if (out[x.i] || !st) return;
-        if (!st.s) out[x.i] = { at: k, why: 'total streamEq/treeEq (its own validation)' };
-        else if (!same([st.x, st.g, st.p], [t.cst ?? null, t.errors, t.strict])) out[x.i] = { at: k, why: 'total tree / diagnostics ≢ parseTotal' };
+        if (!st.s) out[x.i] = { at, why: 'total streamEq/treeEq (its own validation)' };
+        else if (!same([st.x, st.g, st.p], [t.cst ?? null, t.errors, t.strict])) out[x.i] = { at, why: 'total tree / diagnostics ≢ parseTotal' };
       }));
     } else {
-      const got = r.editBatch(chunk.flatMap((x) => x.S.log.map((_, k) => nativeJson(x.S, k + 1))), false);
-      chunk.forEach((x) => x.S.log.forEach((_, k) => {
+      const got = r.editBatch(chunk.flatMap((x) => x.texts!.map((_, k) => nativeJson(x.S, k + 1))), false);
+      chunk.forEach((x) => callEnds(x.S.log).forEach((at) => {
         const o = got[j]!, f = fresh[j++] as Outcome;
         if (out[x.i]) return;
         // a rejected text, run alone, reports its alignment line and "parse error"; anything else is a failure
@@ -401,7 +425,7 @@ function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch
           : o.align?.streamEq === false ? 'strict streamEq (its own validation)'
           : o.align?.treeEq === false ? 'strict treeEq (its own validation)'
           : o.ok !== f.ok || (o.ok && !same(o.cst, f.cst)) ? `strict tree ≢ parse (${o.ok ? 'a tree' : 'none'} where a fresh parse gives ${f.ok ? 'a tree' : 'none'})` : '';
-        if (why) out[x.i] = { at: k, why };
+        if (why) out[x.i] = { at, why };
       }));
     }
   }
@@ -424,7 +448,7 @@ if (REPLAY !== undefined) {
   // with --targets: the same session through those runners' documents
   for (const r of p.runners.slice(1)) for (const kind of nativeKinds(lib)) {
     const m = nativeFirst(r, kind, [R])[0];
-    console.log(`${r.label} ${kind} document: ${m ? `edit ${m.at} (${JSON.stringify(R.log[m.at])}): ${m.why}\n  text after: ${JSON.stringify(sessionTexts(R)![m.at])}` : 'no mismatch'}`);
+    console.log(`${r.label} ${kind} document: ${m ? `edit ${m.at} (${JSON.stringify(R.log[m.at])}): ${m.why}\n  text after: ${JSON.stringify(textAfter(R, m.at))}` : 'no mismatch'}`);
     if (m) failed = true;
   }
   process.exit(failed ? 1 : 0);
@@ -459,7 +483,7 @@ for (const g of grammars) {
     // the first two mismatching sessions are shrunk against the same runner and printed
     for (const i of failing.slice(0, 2)) {
       const m = firsts[i]!, S = sessions[i]!;
-      console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(sessionTexts(S)![m.at])}`);
+      console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(textAfter(S, m.at))}`);
       const R = { grammar: g, mode: S.mode, seed, ...shrink((T) => nativeFirst(r, kind, [T])[0]!, { t0: S.t0, log: S.log.slice(0, m.at + 1) }, whyClass(m.why)) };
       console.log(`  REPRO ${JSON.stringify(R)}`);
       console.log(`  replay: node test/fuzz-edits.ts --targets=${r.label} --replay='${JSON.stringify(R).replace(/'/g, "'\\''")}'`);

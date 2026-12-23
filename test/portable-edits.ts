@@ -619,6 +619,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   // its length before a plain scalar's continuation (the comment flag ends the scalar), and a line
   // break inside a flow that becomes a blank (the multi-line flow flag of the token after it).
   yaml: [
+    // One call of two edits, the text between them does not lex (quotes put around a value, in both orders; a flow opened and closed)
+    { init: 'a: b\nc: d\n', batches: [[[3, 3, '"'], [5, 5, '"']]] },
+    { init: 'a: b\nc: d\n', batches: [[[4, 4, '"'], [3, 3, '"']]] },
+    { init: 'a: b\nc: d\ne: f\n', batches: [[[3, 3, '['], [10, 10, ']'], [5, 6, ','], [7, 8, ':']]] },
     { init: 'a: b  \n  c\nd: e\n', batches: [[[5, 6, '#']]] },
     { init: 'a: b #\n  c\nd: e\n', batches: [[[5, 6, ' ']]] },
     { init: 'a: [b,\n c]\nd: e\n', batches: [[[6, 7, ' ']]] },
@@ -684,6 +688,8 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '12+34+56', batches: [[[2, 3, '']]] },
   ],
   javascript: [
+    // One call of two edits, the text between them does not lex (a template made of a name): the tokens and the statements around it are kept.
+    { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '`'], [11, 11, '`']]], maxRelexed: 5, reused: 3 },
     // The document's kept tokens across edits (relex-family.ts: kept, lexed, shifted): an identifier made a
     // keyword by one edit is in the shifted suffix of the next, in the kept prefix of the one after, and an
     // identifier again at the end; every state's tokens and tree ≡ a fresh document's.
@@ -827,6 +833,8 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   ],
   // Reuse sites (parser-ir.ts SitePlan; Node and Element): the nodes an edit reuses, and edits that must not reuse one.
   html: [
+    // One call of two edits, the text between them does not lex (quotes put around an attribute's value); the elements before are reused.
+    { init: '<i>0</i><b>1</b><p a=x>y</p>', batches: [[[21, 21, '"'], [23, 23, '"']]], minReused: 1 },
     // The typed character re-parses the elements around it; every other element of the page is reused.
     { init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
     // A node's end decided by the tokens after it: `<p>` ends at `<ul` (an omitted end tag) and not at `<xl`. Its own

@@ -432,6 +432,34 @@ const applyEditsFn = (): Fn => ({
   ],
 });
 
+const joinEditsFn = (): Fn => ({
+  name: 'joinEdits',
+  doc: 'The edits of a call from the one at from on, as ONE edit of text: the text after them, the edit\'s start and end, and where its inserted text ends in the new one.',
+  params: [{ name: 'text', ty: 'str' }, { name: 'edits', ty: 'edits' }, { name: 'from', ty: 'idx' }],
+  ret: ['str', 'int', 'int', 'int'],
+  body: [
+    let_('out', 'str', { k: 'lend', e: x('text') }),
+    // out[a, b): what the edits so far wrote or removed around; the text before a and after b is as it was
+    let_('a', 'int', len('text')),
+    let_('b', 'int', I(0)),
+    let_('i', 'idx', I(0)),
+    { k: 'forEach', v: 'e', list: x('edits'), body: [
+      if_(ge('i', 'from'), [
+        { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'out', 'e') },
+        let_('ins', 'str', { k: 'editText', e: x('e') }),
+        if_(lt('start', 'a'), [set('a', 'start')]),
+        if_(gt('end', 'b'), [set('b', 'end')]),
+        set('b', add('b', sub(len('ins'), sub('end', 'start')))),
+        set('out', { k: 'splice', s: x('out'), a: x('start'), b: x('end'), ins: x('ins') }),
+      ]),
+      set('i', add('i', I(1))),
+    ] },
+    let_('outLen', 'int', len('out')),
+    let_('stop', 'int', sub('b', sub('outLen', len('text')))),
+    ret('out', 'a', 'stop', 'b'),
+  ],
+});
+
 const findTokAtOffKindFn = (): Fn => ({
   name: 'findTokAtOffKind',
   doc: 'Index of the first token at offset off with kind kid (tokens sorted by off), or -1.',
@@ -675,17 +703,17 @@ function relexAlignFn(m: RelexMode): Fn {
   const newAt = (i: Ex): Expr => call('relexNewAt', 'toks', 'win', 'rb', 'wn', 'tokDelta', 'delta', i);
   return {
     name: 'relexAlign',
-    doc: 'The tokens of toks the new stream (relexNewAt) has at its start and at its end, counted on from p0 and s0.',
+    doc: 'The tokens of toks the new stream (relexNewAt) has at its start (pMax of them at most) and at its end, counted on from p0 and s0.',
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'win', ty: 'metas' },
-      { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'newN', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 's0', ty: 'int' },
+      { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'newN', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 's0', ty: 'int' }, { name: 'pMax', ty: 'int' },
     ],
     ret: ['int', 'int'],
     body: [
       let_('oldN', 'int', len('toks')),
       let_('tokDelta', 'int', sub('newN', 'oldN')),
       let_('prefix', 'int', 'p0'),
-      while_(and(lt('prefix', 'oldN'), lt('prefix', 'newN')), [
+      while_(and(lt('prefix', 'pMax'), lt('prefix', 'newN')), [
         let_('o', 'meta', at('toks', 'prefix')),
         let_('m', 'meta', newAt('prefix')),
         brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), ne(mi('o', 'off'), mi('m', 'off')), ne(mi('o', 'end'), mi('m', 'end')), flagsNe)),
@@ -724,8 +752,8 @@ function relexAlignFn(m: RelexMode): Fn {
 
 // The alignment computed over two whole lists: the new stream is the list itself (a window from the
 // first token to the last), nothing known at either end.
-const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex) =>
-  call('relexAlign', oldText, oldToks, newText, newToks, I(-1), len(newToks), len(newToks), I(0), I(0), I(0));
+const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex, pMax: Ex = len(oldToks)) =>
+  call('relexAlign', oldText, oldToks, newText, newToks, I(-1), len(newToks), len(newToks), I(0), I(0), I(0), pMax);
 
 // The end of a windowed step: the document's two lists changed IN PLACE (the old tokens (rb, oIdx]
 // replaced by the window's, every token after them moved by delta in one pass over both lists), and
@@ -747,7 +775,7 @@ function relexSpliceFn(): Fn {
       let_('oldN', 'int', len('toks')),
       let_('wn', 'int', len('win')),
       let_('newN', 'int', sub(add(add('rb', 'wn'), 'oldN'), 'oIdx')),
-      { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'toks', 'newText', 'win', 'rb', 'wn', 'newN', 'delta', add('rb', I(1)), sub(sub('oldN', 'oIdx'), I(1))) },
+      { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'toks', 'newText', 'win', 'rb', 'wn', 'newN', 'delta', add('rb', I(1)), sub(sub('oldN', 'oIdx'), I(1)), 'oldN') },
       { k: 'spliceIn', list: 'toks', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('win'), n: x('wn') },
       { k: 'spliceIn', list: 'tk', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('scratch'), n: x('wn') },
       if_(ne('delta', I(0)), [
@@ -1323,6 +1351,17 @@ function relexEditsFn(m: RelexMode): Fn {
       ],
     };
   }
+  // A text between two edits of a call is no text of the document, so it need not lex: where the lexer stops in one, that edit and the
+  // rest of the call are one edit of the text before it (the step leaves its lists as they were when it returns an error).
+  const joinRest = (names: string[], lists: string[], check: Ex[]): Stmt[] => [
+    if_(and(failed('err'), gt('left', I(0))), [
+      { k: 'letCall', names: ['all', 'from', 'to', 'till'], call: call('joinEdits', 'curText', 'edits', sub(sub(len('edits'), 'left'), I(1))) },
+      set('relexed', add('relexed', 'stepRelexed')),
+      { k: 'setCall', names, call: call(nm(m, 'windowRelexStep'), 'curText', ...lists, 'all', 'from', 'to', { k: 'substr', s: x('all'), a: x('from'), b: x('till') }, ...check) } as Stmt,
+      set('next', 'all'),
+      set('left', I(0)),
+    ]),
+  ];
   return {
     name: nm(m, RELEX_EDITS), doc, params, ret: retTy,
     body: [
@@ -1336,9 +1375,11 @@ function relexEditsFn(m: RelexMode): Fn {
       let_('prefix', 'idx', 'oldN'),
       let_('suffix', 'idx', 'oldN'),
       let_('ok', 'bool', T),
+      let_('left', 'idx', len('edits')),
       let_('orig', 'metas', newList('metas')),
       if_('check', copyMetas('orig', 'toks')),
       { k: 'forEach', v: 'e', list: x('edits'), body: [
+        set('left', sub('left', I(1))),
         { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'curText', 'e') },
         let_('ins', 'str', { k: 'editText', e: x('e') }),
         let_('next', 'str', { k: 'splice', s: x('curText'), a: x('start'), b: x('end'), ins: x('ins') }),
@@ -1346,11 +1387,13 @@ function relexEditsFn(m: RelexMode): Fn {
         if_('check', copyMetas('before', 'toks')),
         ...(looks(m) ? [
           { k: 'letCall', names: ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', 'look', ...FL, 'next', 'start', 'end', 'ins', 'check') } as Stmt,
+          ...joinRest(['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err'], ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : [])], ['check']),
           if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'relexed', I(0), I(0), 'ok', 'err')]),
           set('look', 'stepLook'),
           if_({ k: 'not', e: x('stepOk') }, [set('ok', F)]),
         ] : [
           { k: 'letCall', names: ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', ...FL, 'next', 'start', 'end', 'ins') } as Stmt,
+          ...joinRest(['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'err'], ['stepToks', 'stepTk', ...(m.total ? ['stepFlags'] : [])], []),
           if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'look', ...(m.total ? ['stepFlags'] : []), 'relexed', I(0), I(0), 'ok', 'err')]),
         ]),
         set('toks', 'stepToks'),
@@ -1369,15 +1412,16 @@ function relexEditsFn(m: RelexMode): Fn {
         if_(lt('s', 'suffix'), [set('suffix', 's')]),
         set('curText', 'next'),
         set('relexed', add('relexed', 'stepRelexed')),
+        if_(eq('left', I(0)), [BREAK]),
       ] },
       let_('minN', 'idx', 'oldN'),
       if_(lt(len('toks'), 'minN'), [set('minN', len('toks'))]),
       if_(gt(add('prefix', 'suffix'), 'minN'), [set('suffix', sub('minN', 'prefix'))]),
-      // ... and the call's is within the computed one over the document's old and new list (several
-      // edits may leave more tokens equal than any step kept: an edit and its undo)
+      // ... and the call's names tokens the document's old and new list share: that many at the start, that many at
+      // the end (several edits may leave more equal than any step kept: an edit and its undo)
       if_('check', [
-        { k: 'letCall', names: ['cp', 'cs'], call: alignOf('text', 'orig', 'curText', 'toks') },
-        if_(or(gt('prefix', 'cp'), gt('suffix', 'cs')), [set('ok', F)]),
+        { k: 'letCall', names: ['cp', 'cs'], call: alignOf('text', 'orig', 'curText', 'toks', 'prefix') },
+        if_(or(lt('cp', 'prefix'), lt('cs', 'suffix')), [set('ok', F)]),
       ]),
       ret('curText', 'toks', 'tk', 'look', ...FL, 'relexed', 'prefix', 'suffix', 'ok', NO_ERR),
     ],
@@ -1409,7 +1453,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       fns.push(readToFn(m), walkReadsFn(m), readsAnchorFn(m), lookSpliceFn(m), lookOkFn(m));
     }
     if (m.inert) fns.push(inertStartFn(m));
-    fns.push(relexSpliceFn(), m.indent ? indentRelexStepFn(m) : windowRelexStepFn(m), checkEditsFn());
+    fns.push(relexSpliceFn(), m.indent ? indentRelexStepFn(m) : windowRelexStepFn(m), checkEditsFn(), joinEditsFn());
   }
   fns.push(relexEditsFn(m));
   return { fns, sets: u.sets };
