@@ -171,7 +171,7 @@ const WE_ACCEPT: CauseClass[] = [
     id: 'accept/await-yield-binding-identifier', direction: 'we-accept', verdict: 'early-error',
     checker: { needs: 'tree', reads: "a binding name and its enclosing function kinds (async, generator, static block)" },
     title: '`await` / `yield` as a binding name in an async function / generator',
-    why: 'Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc\'s parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.',
+    why: 'Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc\'s parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration. Two ways to report it were measured and not taken: a lookahead before every statement makes the generated parsers do 8 to 9% more steps in recovery, and a check over each statement and the one before it makes the checks 7 to 11% slower.',
     match: (t) => says(t, /\b(await|yield)\b/i) && says(t, /binding identifier|BindingIdentifier|binding name|as a parameter|as an identifier in functions nested/i),
   },
   {

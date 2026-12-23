@@ -102,7 +102,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 |---|---:|
 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 2 |
 
-- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.
+- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration. Two ways to report it were measured and not taken: a lookahead before every statement makes the generated parsers do 8 to 9% more steps in recovery, and a check over each statement and the one before it makes the checks 7 to 11% slower.
 
 ## TypeScript: `typescript.ts` on the valid tests
 
