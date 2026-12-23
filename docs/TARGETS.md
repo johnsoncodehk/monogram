@@ -25,6 +25,44 @@ const cst    = parse(src);      // lex + parse; throws a SyntaxError where the g
 | `goTarget` | `package parser` | `Tokenize(src) ([]Token, error)` — a `*SyntaxError` on malformed input | `ParseWith(src, b) (root, error)`, `NewDoc` (incremental; each `Doc` owns its tree, read via `CstJSON`; different `Doc`s may be used from concurrent goroutines) |
 | `rustTarget` | one library crate file | `tokenize(src) -> Result<Vec<Token>, SyntaxError>` | `parse_with(src, &mut b) -> Result<root, SyntaxError>`, `Doc` (incremental) |
 
+### Reading the tree
+
+In TypeScript the tree is plain objects. In Rust a parse gives a handle of its root, and the builder reads
+it. This program is complete: it prints every node's rule, every leaf's kind and text, depth first
+([`walk-tree.rs`](../test/fixtures/walk-tree.rs); the gate `builder-reuse` compiles it outside the generated
+file and compares what it prints with the interpreter's tree).
+
+```rust
+// Prints the tree of a text, depth first: a node's rule, a leaf's kind and its text.
+// `parser` is the generated file: a package of its own, or (with `mod parser;` here) a module.
+use parser::{parse_with, Cst, CstBuilder};
+
+fn main() {
+    for path in std::env::args().skip(1) {
+        let src = std::fs::read_to_string(path).unwrap();
+        let mut b = CstBuilder::new();
+        let root = match parse_with(&src, &mut b) {
+            Ok(root) => root,
+            Err(e) => { println!("{e}"); continue; }
+        };
+        // (a list, not a recursion: the tree of `a + b + c + …` is as deep as the sum is long)
+        let mut todo = vec![(b.cst(root), 0)];
+        while let Some((at, depth)) = todo.pop() {
+            match at {
+                Cst::Node(n) => {
+                    println!("{:depth$}{}", "", n.rule());
+                    todo.extend(n.children().rev().map(|kid| (kid, depth + 1)));
+                }
+                Cst::Leaf(l) => println!("{:depth$}{} {:?}", "", l.token_type(), &src[l.offset() as usize..l.end() as usize]),
+            }
+        }
+    }
+}
+```
+
+`b.cst(handle)` works for the `CstBuilder` and the `SlimBuilder`, and for a document: its `builder()` and
+`root_handle()`, or a `TotalDoc`'s `tree()`. A node and a leaf both have `offset()` and `end()`.
+
 `tokenize` never touches parser state: its result is independent of every tree, handle and
 earlier result, and a parse is unaffected by any tokenize call before or after it.
 
@@ -447,6 +485,86 @@ nothing for the root is a programming error and fails loudly: Go panics (`errNoR
 panics (`Spanned::root`), TS throws (`runW`). It is never reported as a reject. A rejected input
 still gives its error, whatever the builder.
 
+In Go a builder is any type with the methods of `Builder`, in TypeScript an object of the type
+`Builder<H>`. In Rust it is a type with the trait `Builder`, in a file of your own beside the generated
+one. This one is complete ([`test/fixtures/own-builder.rs`](../test/fixtures/own-builder.rs); the gate
+`builder-reuse` compiles it and compares what it lists with the interpreter's tree):
+
+```rust
+// A builder of your own: it prints the nodes of a text as an outline.
+// `parser` is the generated file: a package of its own, or (with `mod parser;` here) a module.
+use parser::{parse_with, Builder, Tok, RULE_NAMES};
+
+#[derive(Default)]
+struct Outline {
+    nodes: Vec<Item>,
+    toks: Vec<Tok>, // filled by the parser: the tokens of the text
+}
+struct Item { rule: u16, start: u32, end: u32, toks: (u32, u32), kids: Vec<usize> }
+
+/// What the parser holds for a child: its node (none for a leaf), its text, the end of its first leaf, its tokens.
+#[derive(Clone, Copy, Default)]
+struct Part { node: Option<usize>, start: u32, end: u32, head_end: u32, toks: (u32, u32) }
+
+impl Builder for Outline {
+    type H = Part;
+    fn leaf(&mut self, stack: &mut Vec<Part>, _kind: u16, tok: u32, start: u32, end: u32) -> bool {
+        stack.push(Part { node: None, start, end, head_end: end, toks: (tok, tok + 1) });
+        true
+    }
+    // The node's children are stack[from..]: the node takes their place.
+    fn node(&mut self, stack: &mut Vec<Part>, from: usize, rule: u16, start: u32, end: u32, tok_start: u32, tok_end: u32) {
+        let head_end = stack.get(from).map_or(end, |first| first.head_end);
+        let toks = (tok_start, tok_end);
+        let kids = stack.drain(from..).filter_map(|kid| kid.node).collect();
+        stack.push(Part { node: Some(self.nodes.len()), start, end, head_end, toks });
+        self.nodes.push(Item { rule, start, end, toks, kids });
+    }
+    fn span_of(&self, part: Part, _: &[Tok]) -> (u32, u32) { (part.start, part.end) }
+    fn head_span(&self, part: Part, _: &[Tok]) -> (u32, u32) { (part.start, part.head_end) }
+    fn tok_range(&self, part: Part) -> (u32, u32) { part.toks }
+    fn dummy_h() -> Part { Part::default() }
+    fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
+}
+
+impl Outline {
+    fn print(&self, src: &str, root: usize) {
+        // (a list, not a recursion: the tree of `a + b + c + …` is as deep as the sum is long)
+        let mut todo = vec![(root, 0)];
+        while let Some((node, depth)) = todo.pop() {
+            let n = &self.nodes[node];
+            print!("{:depth$}{} {:?}", "", RULE_NAMES[n.rule as usize], &src[n.start as usize..n.end as usize]);
+            if n.toks.0 < n.toks.1 {
+                let first = &self.toks[n.toks.0 as usize];
+                print!(" begins with {:?} {:?}", first.kind(), &src[first.offset() as usize..first.end() as usize]);
+            }
+            println!();
+            todo.extend(n.kids.iter().rev().map(|&kid| (kid, depth + 1)));
+        }
+    }
+}
+
+fn main() {
+    for path in std::env::args().skip(1) {
+        let src = std::fs::read_to_string(path).unwrap();
+        let mut outline = Outline::default();
+        match parse_with(&src, &mut outline) {
+            Ok(root) => outline.print(&src, root.node.unwrap()), // (the root is always a node)
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+```
+
+Take the tree from the root the parse returns, not from the calls of `node`: the parser tries several readings
+of a text, and nodes of a reading that lost can stay in the builder. In `x => 1`, `node` is also called
+for `x` as an expression. The optional `checkpoint` and `restore` (Go `Checkpoint`, `Restore`) let a builder drop
+most of them, not all.
+
+`TT_NAMES` and `RULE_NAMES` give the names for the numbers of a leaf and of a node. A `Tok` says its
+`offset()`, its `end()` and its `kind()`; its fields are the parser's own. A leaf's text can be longer
+than its token (`>>` is two tokens), so take a leaf's place from the call.
+
 To ask only whether a text parses, no target has an entry that builds nothing. The cheapest
 existing way:
 
@@ -586,4 +704,11 @@ end it. Gates: `checks-emit`, `checks-emit/test262`.
 emits a parser that builds the shape's values instead of the CST (TypeScript: plain objects;
 Rust: typed data, [`src/targets/rust-shape.ts`](../src/targets/rust-shape.ts)). The Go target
 has none. The calculus, what each target builds today and its limits: [SHAPE.md](SHAPE.md).
+
+- **A tree and an AST of one text.** In Rust, emit the grammar twice, with the shape and without it, as two modules: the typed
+  module has `parse_shape` and `parse_shape_into`, the other `parse_with`, `Builder`, `CstBuilder`, `SlimBuilder` and `Doc`; the text is
+  then parsed twice. In TypeScript the typed module's `createDoc` gives the CST.
+- **An edited text.** No target has a document that keeps a typed AST: after an edit the text is parsed again whole
+  (Rust: `parse_shape_into` keeps the buffers of the parse before).
+
 Gates: `shape2-oracle`, `shape-typed-rust`, `define-parser-target`.

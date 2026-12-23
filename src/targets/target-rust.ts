@@ -930,8 +930,10 @@ ${lenFn('lid_of_kw', kwArms)}${lenFn('lid_of_punct', puArms)}`;
 
 /** Emit TT_NAMES / RULE_NAMES from ArenaIdPlan (slim arena leaf + rule ids). */
 function renderArenaIdTablesRust(ar: ArenaIdPlan): string {
-  return `const TT_NAMES: &[&str] = &[${ar.ttNames.map(J).join(', ')}];
-const RULE_NAMES: &[&str] = &[${ar.ruleNames.map(J).join(', ')}];
+  return `/// The kind of a leaf, by the number a Builder's leaf is given.
+${rsCstPub()}const TT_NAMES: &[&str] = &[${ar.ttNames.map(J).join(', ')}];
+/// The rule of a node, by the number a Builder's node is given.
+${rsCstPub()}const RULE_NAMES: &[&str] = &[${ar.ruleNames.map(J).join(', ')}];
 `;
 }
 
@@ -3457,8 +3459,9 @@ ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv
   const drop = `self.root = None;${sitesRs() ? ' self.st.ok = false; self.st.th.clear();' : ''}`;
   const docExtraField = `${sitesRs() ? '\n    st: Sites<B::H>,' : ''}${rowToksRs() ? '\n    // (validation) the tokens of the text the table is of\n    held_tk: Option<Vec<Tok>>,' : ''}`;
   const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}${rowToksRs() ? ', held_tk: None' : ''}`;
-  return `pub struct Edit { pub start: usize, pub end: usize, pub text: String }
-/// Packed Doc-state token (16B). kind → kid+KIND_STR; text → src[off..end];
+  // (a typed AST has no document; the relex family is printed all the same: its limits and its reject are the parse's too, and
+  // what nothing reaches is dropped)
+  return `${SHAPE_RS ? '' : 'pub struct Edit { pub start: usize, pub end: usize, pub text: String }\n'}/// Packed Doc-state token (16B). kind → kid+KIND_STR; text → src[off..end];
 /// nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AlignMeta { off: u32, end: u32, kid: u16, pd: u16, fd: u16, flags: u8, td: u8 }
@@ -3476,9 +3479,9 @@ ${RS_INLINE} fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u1
 ${RS_INLINE} fn shift_align(m: &AlignMeta, delta: isize) -> AlignMeta {
     AlignMeta { off: (m.off as isize + delta) as u32, end: (m.end as isize + delta) as u32, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td }
 }
-/// What the last edit re-used and re-lexed (\`Doc::alignment\` returns it).
+${SHAPE_RS ? '' : `/// What the last edit re-used and re-lexed (\`Doc::alignment\` returns it).
 pub struct Align { pub old_n: usize, pub new_n: usize, pub prefix: usize, pub suffix: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>, pub tree_eq: Option<bool> }
-// A position of s (relex-family.ts editRange): 0 <= p <= len(s), on a character boundary.
+`}// A position of s (relex-family.ts editRange): 0 <= p <= len(s), on a character boundary.
 fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize) }
 // relex-family.ts \`splice\`, allocated once (format! grows from empty)
 fn str_splice(s: &str, a: usize, b: usize, ins: &str) -> String {
@@ -3490,7 +3493,7 @@ fn str_splice(s: &str, a: usize, b: usize, ins: &str) -> String {
     panic!("edit: start {}, end {} is not a range of the text (length {})", start, end, n);
 }
 ${relexFamily}
-// A document's lexer tokens, kept once: in its builder if it keeps them (Builder::toks), else in the document's tk
+${SHAPE_RS ? '' : `// A document's lexer tokens, kept once: in its builder if it keeps them (Builder::toks), else in the document's tk
 fn doc_tk<'a, B: Builder>(b: &'a B, tk: &'a Vec<Tok>) -> &'a Vec<Tok> { b.toks().unwrap_or(tk) }
 fn doc_take_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>) -> Vec<Tok> { std::mem::take(b.toks_mut().unwrap_or(tk)) }
 fn doc_keep_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>, t: Vec<Tok>) { *b.toks_mut().unwrap_or(tk) = t; }
@@ -3519,12 +3522,11 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     last_pos: usize,
 }
 impl<B: Builder + Default> Doc<B> {
-${SHAPE_RS ? `    const HOLDS: () = assert!(B::DOCUMENTS, "a Doc holds no typed AST: call parse_shape_into for each text");
-` : ''}    /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
+    /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
     pub fn new_with(text: String, b: B) -> Doc<B> {${G(` Doc::new_with_goal(text, b, None) }
     /// new_with whose every parse, edits included, begins in \`goal\`.
     pub fn new_with_goal(text: String, b: B, goal: Option<Goal>) -> Doc<B> {`)}
-${SHAPE_RS ? '        let () = Self::HOLDS;\n' : ''}        // A text that does not lex: the state an edit to it leaves (no tokens, no tree${ir.slash ? ' unless the forms its parse demands lex' : ''}; the next
+        // A text that does not lex: the state an edit to it leaves (no tokens, no tree${ir.slash ? ' unless the forms its parse demands lex' : ''}; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, tk, err${slResRs(ir, 'sl')}) = ${initToks('&text')};
         let lexes = err.is_none();
@@ -3620,8 +3622,10 @@ impl Doc<CstBuilder> {
         write_json_arena(&self.b.nodes, &self.b.kids, &self.b.toks, root, &mut out);
         Some(out)
     }
-}`;
+}`}`;
 }
+// What builds a tree of the user's choice is public only where a builder can be the user's: a typed AST's rules call its own.
+const rsCstPub = (): string => (SHAPE_RS ? '' : 'pub ');
 // scan_meta_toks's last result (relex-family.ts RelexMode.slash: the slash tokens' list) where it is bound: as `to`, or dropped.
 const slResRs = (ir: ParserIR, to = '_'): string => (hasSlashSkips(ir) ? `, ${to}` : '');
 
@@ -3728,7 +3732,7 @@ ${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid
 // Builder is pure / bottom-up. Backtracking truncates scratch (+ optional arena
 // checkpoint); discarded handles are garbage. H: Copy (arena i32) — owning
 // builders that need cleanup on truncate must self-manage.
-pub trait Builder {
+${rsCstPub()}trait Builder {
     type H: Copy;
     /// When false, Doc::edit skips subtree reuse (fresh parse). Default: no shift.
     const SUPPORTS_SHIFT: bool = false;
@@ -3820,8 +3824,6 @@ ${api ? `    /// The entry group's rows against the tree and its tokens (CstBuil
     fn dummy_h() -> Self::H;
     /// Token span of handle h (leaf encoding or rule node).
     fn tok_range(&self, h: Self::H) -> (u32, u32);${SHAPE_RS ? `
-    /// Whether a Doc can hold the tree. A typed AST's builder cannot: its root and its text are parse_shape's to set.
-    const DOCUMENTS: bool = true;
     /// A shape's look at the token table, once after the lexer (rust-shape.ts: escaped identifiers).
     ${RS_INLINE} fn lexed(&mut self) {}
     /// A shape's step: the slot just left gets grammar tag t (rust-shape.ts).
@@ -3848,7 +3850,7 @@ ${api ? `    /// The entry group's rows against the tree and its tokens (CstBuil
 /// Opaque: only parse_with reads or writes it, and each parse starts every buffer empty, so what a
 /// previous parse (accepted, rejected or panicking) left in it is never observed. Generic over the
 /// builder's handle type because the scratch stack holds handles.
-pub struct Workspace<H> {
+${rsCstPub()}struct Workspace<H> {
     scratch: Vec<H>,
     lex: LexStacks,${rsNeed('bm_at') ? `
     bm: Vec<i32>, bm_log: Vec<u32>,` : ''}${rsNeed('cfm') ? `
@@ -3889,7 +3891,7 @@ fn copy_kids(kids: &mut Vec<i32>, s: &[i32], done: usize, total: usize) {
 }
 ${macrosRs(rsMacroUses, SHAPE_RS !== null)}
 
-#[derive(Default)]
+${SHAPE_RS ? '' : `#[derive(Default)]
 pub struct CstBuilder {
     pub nodes: Vec<Node>,
     pub kids: Vec<i32>,
@@ -4115,7 +4117,7 @@ impl Builder for SlimBuilder {
         else { let nd = &self.nodes[h as usize].n; (nd.tok_start, nd.tok_end) }
     }
 }
-
+`}
 ${rsNeed('bm_at') ? `/// A document's bracket cells (Parser::bm) opened for its next parse: the ones the last parse wrote
 /// cleared (the log), so it costs what that parse found, not the token count; taken out of the document.
 fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
@@ -4123,7 +4125,7 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     log.clear();
     std::mem::take(bm)
 }
-` : ''}struct Parser<${rsLt()}B: Builder = CstBuilder, const X: bool = true> {
+` : ''}struct Parser<${rsLt()}B: Builder${SHAPE_RS ? '' : ' = CstBuilder'}, const X: bool = true> {
     toks: Vec<Tok>,
     pos: usize,
     /// One past the furthest token the current entry's parse has examined, as far as recorded:
@@ -4656,9 +4658,9 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default, const X: bool>(${rsLt() ? "src
 }
 
 /// The tree of src, built with b: its root's handle, or the error of a text the grammar does not derive.
-pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Result<B::H, SyntaxError> {${G(` parse_with_goal(src, b, None) }
+${rsCstPub()}fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Result<B::H, SyntaxError> {${G(` parse_with_goal(src, b, None) }
 /// parse_with of a parse that begins in \`goal\`.
-pub fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}
+${rsCstPub()}fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}
     // (nothing reads a plain parse's look extent: Parser's X)
     let mut g = parse_begin::<B, false>(${rsLt() ? 'src, ' : ''}b${G(', goal_word(goal)')});
     let p = &mut g.p;
@@ -4685,6 +4687,58 @@ impl<'x, ${rsLt()}B: Builder + Default, const X: bool> Drop for ParseGuard<'x, $
     }
 }
 
+${SHAPE_RS ? '' : `/// What a handle of a tree stands for: \`b.cst(root)\`, b the builder the text was parsed with.
+#[derive(Clone, Copy)]
+pub enum Cst<'t> { Node(CstNode<'t>), Leaf(CstLeaf) }
+/// A node of the tree: its rule, where it begins and ends in the text (bytes), its children in order.
+#[derive(Clone, Copy)]
+pub struct CstNode<'t> { tree: CstTree<'t>, rule: u16, off: u32, end: u32, kids: &'t [i32] }
+/// A leaf of the tree: a token, or the operator that two or more \`>\` and \`=\` make.
+#[derive(Clone, Copy)]
+pub struct CstLeaf { tt: u8, off: u32, end: u32 }
+#[derive(Clone, Copy)]
+enum CstTree<'t> { Full(&'t CstBuilder), Slim(&'t SlimBuilder) }
+impl<'t> CstTree<'t> {
+    #[inline]
+    fn at(self, h: i32) -> Cst<'t> {
+        let (off, end) = match self { CstTree::Full(b) => b.span_of(h, &b.toks), CstTree::Slim(b) => b.span_of(h, &b.toks) };
+        if h < 0 { return Cst::Leaf(CstLeaf { tt: decode_leaf(h).1, off, end }); }
+        let (n, kids) = match self { CstTree::Full(b) => (&b.nodes[h as usize], &b.kids), CstTree::Slim(b) => (&b.nodes[h as usize].n, &b.kids) };
+        let from = if n.kid_count == 0 { 0 } else { n.kid_start as usize };
+        Cst::Node(CstNode { tree: self, rule: n.rule_id, off, end, kids: &kids[from..from + n.kid_count as usize] })
+    }
+}
+impl<'t> CstNode<'t> {
+    #[inline]
+    pub fn rule(self) -> &'static str { RULE_NAMES[self.rule as usize] }
+    #[inline]
+    pub fn children(self) -> impl DoubleEndedIterator<Item = Cst<'t>> + ExactSizeIterator + 't {
+        self.kids.iter().map(move |&h| self.tree.at(h))
+    }
+    #[inline]
+    pub fn offset(self) -> u32 { self.off }
+    #[inline]
+    pub fn end(self) -> u32 { self.end }
+}
+impl CstLeaf {
+    #[inline]
+    pub fn token_type(self) -> &'static str { TT_NAMES[self.tt as usize] }
+    #[inline]
+    pub fn offset(self) -> u32 { self.off }
+    #[inline]
+    pub fn end(self) -> u32 { self.end }
+}
+impl CstBuilder {
+    /// The tree at a handle of the last parse with this builder (its root, or a document's root_handle).
+    #[inline]
+    pub fn cst(&self, h: i32) -> Cst<'_> { CstTree::Full(self).at(h) }
+}
+impl SlimBuilder {
+    /// The tree at a handle of the last parse with this builder.
+    #[inline]
+    pub fn cst(&self, h: i32) -> Cst<'_> { CstTree::Slim(self).at(h) }
+}
+
 pub fn cst_json_with(b: &CstBuilder, root: i32) -> String {
     let mut out = String::new();
     write_json_arena(&b.nodes, &b.kids, &b.toks, root, &mut out);
@@ -4697,7 +4751,7 @@ pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
     JsonWalk { nodes: &nodes, slim: &b.nodes, kids: &b.kids, toks: &b.toks, out: &mut out, st: Vec::new() }.ar_json(root as isize);
     out
 }
-`;
+`}`;
 }
 
 const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', idxs: 'u32', edits: 'Edit' };
@@ -5194,11 +5248,10 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
     SLASH_RS = ir.slash !== undefined;
     const shapeB = ir.sites?.entry?.multi === true;
     // EntryMeta: a row of the entry group, as a document made with validate gives them to Builder::validate_entries.
-    const entryMetaStruct = entrySitesRs() ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
+    const entryMetaStruct = entrySitesRs() ? `\n#[derive(Clone, Copy)]\n${rsCstPub()}struct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
     const arenaIdTables = renderArenaIdTablesRust(recovery ? withReservedRules(ar) : ar);
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
-// Public API: tokenize(src) -> Result<Vec<Token>, SyntaxError> (the lexer alone; tokens borrow only src), parse_with /
-// Doc (CST). Compile as a library (rustc --crate-type lib) or include via \`mod\`.
+// Public API: tokenize(src) -> Result<Vec<Token>, SyntaxError> (the lexer alone; tokens borrow only src), ${SHAPE_RS ? 'parse_shape /\n// parse_shape_into (the typed AST; no CST and no document: emit the grammar without a shape for those)' : 'parse_with /\n// Doc (CST)'}. Compile as a library (rustc --crate-type lib) or include via \`mod\`.
 // Stack: input nested deeper than ${ir.depth.limit} levels is rejected (\`unexpected nesting\`), so a parse needs at most
 // 2 MB of stack in an optimised build and about 8 MB in a debug build (opt-level 0): a Linux main thread's usual
 // size; a spawned thread that parses in a debug build needs \`std::thread::Builder::new().stack_size(8 << 20)\`.
@@ -5207,9 +5260,16 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
 // Slim hot-path token (16B): kind/text reconstructed via KIND_STR / src[off..end].
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl: u8' : ''} }
+${rsCstPub()}struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl: u8' : ''} }
 const _: () = assert!(std::mem::size_of::<Tok>() == 16);
-
+${SHAPE_RS ? '' : `/// What a Builder outside this file reads of a token (its fields are the parser's own).
+impl Tok {
+    pub fn offset(&self) -> u32 { self.off }
+    pub fn end(&self) -> u32 { self.end }
+    /// The kind tokenize gives for it.
+    pub fn kind(&self) -> &'static str { tok_kind(self) }
+}
+`}${SHAPE_RS ? '' : `
 // Arena node: a flat record in \`nodes\`; children are a contiguous range in \`kids\`.
 // Rule nodes only — leaf kids are negative i32 encodings in \`kids\` / \`scratch\`.
 #[repr(C)]
@@ -5218,7 +5278,7 @@ const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 // without a child covers no token: its kid_start is its offset.${VOIDS_RS ? ' void: its last leaf is such a node: it ends there,\n// not at its last token.' : ''}
 struct Node { rule_id: u16,${VOIDS_RS ? ' void: bool,' : ''} kid_start: u32, kid_count: u32, tok_start: u32, tok_end: u32 }
 const _: () = assert!(std::mem::size_of::<Node>() == 20);
-${entryMetaStruct}
+`}${entryMetaStruct}
 ${rsLexFull('lex_into', recovery ? rsTotalParam(rsSlashParam(ir, lexer(ir, ids, shared, true))) : rsSlashParam(ir, lexer(ir, ids, shared, false)))}
 
 ${arenaIdTables}
@@ -5246,7 +5306,7 @@ fn leaf_end(toks: &[Tok], ti: u32, tt: u8) -> u32 {
 
 ${emitParserMachine(ir, ids, ar, shapeB, shared, recovery)}${hasRebind(ir) ? shared.rebindFamily(ir, 'free') : ''}
 
-// The tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
+${SHAPE_RS ? '' : `// The tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
 fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &mut String) {
     JsonWalk { nodes, slim: &[], kids, toks, out, st: Vec::new() }.ar_json(id as isize);
 }
@@ -5283,7 +5343,7 @@ ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
 fn write_json(p: &Parser, id: i32, out: &mut String) {
     write_json_arena(&p.b.nodes, &p.b.kids, &p.toks, id, out);
 }
-
+`}
 /// A token of the public tokenizer: owned fields plus a text slice borrowed from the source.
 pub struct Token<'a> { pub kind: &'static str, pub text: &'a str, pub off: usize, pub end: usize, pub nl: bool, pub kid: u16, pub lid: u16${ir.indent ? ', pub fl: u8' : ''} }
 /// The lexer alone: a fresh Vec the caller owns (Rust keeps no globals, so nothing else is touched),
@@ -5295,7 +5355,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, SyntaxError> {
         (_, Some(e)) => Err(lex_error(src, e)),
     }
 }
-// The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
+${SHAPE_RS ? '' : `// The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
 // Library callers use parse_with / Doc.
 fn ${G('parse_in(src: &str, gw: u8)', 'parse(src: &str)')} -> Result<(Parser, i32), SyntaxError> {
     let (toks, e) = lex_all(src);
@@ -5304,7 +5364,7 @@ ${ir.slash ? '' : '    if let Some(e) = e { return Err(lex_error(src, e)); }\n'}
     let h = p.verdict(src, r)?;
     Ok((p, h))
 }
-${docEditBlockRust(ir, shared)}
+`}${docEditBlockRust(ir, shared)}
 ${emitParseWithHelpers(ir)}
 `;
 }

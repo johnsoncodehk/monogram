@@ -665,6 +665,55 @@ console.log('\nbuilder-api: ts createDoc builder / shift contracts');
 }
 
 // ─── 4. Rust target: parse_with(CstBuilder) ≡ parse + SlimBuilder smoke ──────
+// ─── The examples of docs/TARGETS.md, from outside the emitted file ─
+// (each path in full: test/gate-deps.ts derives the gate's files from the text)
+const OWN_RS = readFileSync(new URL('./fixtures/own-builder.rs', import.meta.url), 'utf8');
+const WALK_RS = readFileSync(new URL('./fixtures/walk-tree.rs', import.meta.url), 'utf8');
+const TARGETS_MD = readFileSync(new URL('../docs/TARGETS.md', import.meta.url), 'utf8');
+for (const [name, code] of [['own-builder.rs', OWN_RS], ['walk-tree.rs', WALK_RS]] as const)
+  check(`docs/TARGETS.md shows test/fixtures/${name}`, TARGETS_MD.includes('```rust\n' + code + '```'));
+const OUTSIDE = CASES.filter((c) => c.grammar === 'calc' || c.grammar === 'javascript');
+type Outside = { label: string; files: string[]; want: Record<string, string[]> };
+/** The accepted seeds of a case as files in dir, and what each example prints of them, from the interpreter's trees. */
+async function outsideTexts(c: Case, grammar: Grammar, dir: string): Promise<Outside> {
+  mkdirSync(dir, { recursive: true });
+  const oracle = createParser(grammar), mod = await loadMod(grammar, `outside_${c.grammar}`);
+  const files: string[] = [], outline: string[] = [], walk: string[] = [], slim: string[] = [];
+  for (const src of c.seeds) {
+    if (/[^\x00-\x7f]/.test(src)) continue; // (the examples print bytes, the interpreter counts UTF-16 units)
+    let root: CstNode;
+    try { root = oracle.parse(src) as CstNode; } catch { continue; }
+    files.push(join(dir, `${files.length}.txt`));
+    writeFileSync(files.at(-1)!, src);
+    const toks = mod.tokenize(src), text = (n: CstLeaf | CstNode): string => JSON.stringify(src.slice(n.offset, n.end));
+    const nodes = (n: CstNode, depth: number): void => {
+      const first = toks.find((t) => t.off >= n.offset && t.off < n.end);
+      outline.push(`${' '.repeat(depth)}${n.rule} ${text(n)}${first ? ` begins with ${JSON.stringify(first.kind)} ${JSON.stringify(first.text)}` : ''}`);
+      for (const k of n.children) if ('children' in k) nodes(k, depth + 1);
+    };
+    nodes(root, 0);
+    const tree = (out: string[], n: CstLeaf | CstNode, depth: number): void => {
+      out.push(' '.repeat(depth) + ('children' in n ? n.rule : `${n.tokenType} ${text(n)}`));
+      if ('children' in n) for (const k of n.children) tree(out, k, depth + 1);
+    };
+    tree(walk, root, 0);
+    tree(slim, slimOf(root, true)!, 0);
+  }
+  return { label: c.grammar, files, want: { outline, walk, slim } };
+}
+function checkOutside(target: string, t: Outside, dir: string, lib: () => void, names: string[], build: (name: string) => void): void {
+  try { lib(); for (const name of names) build(name); } catch (e) {
+    check(`${target} ${t.label}: the examples compile outside the emitted file`, false, String((e as { stderr?: unknown }).stderr ?? e).slice(0, 600));
+    return;
+  }
+  for (const name of names) {
+    const want = t.want[name]!, got = execFileSync(join(dir, name), t.files, { encoding: 'utf8', timeout: 30_000 }).trimEnd().split('\n');
+    const at = want.findIndex((l, i) => l !== got[i]);
+    check(`${target} ${t.label}: the ${name} example prints ${want.length} lines of ${t.files.length} texts`, t.files.length > 0 && at < 0 && got.length === want.length,
+      at < 0 ? `${got.length} lines` : `line ${at}: got ${got[at]}, want ${want[at]}`);
+  }
+}
+
 console.log('\nbuilder-api: rust parse_with(CstBuilder) ≡ parse()');
 const RUST_TMP = scratchDir('builder-api-rust');
 
@@ -955,6 +1004,17 @@ if (!haveRustc()) {
       input: JSON.stringify([corpus]), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 180_000,
     }).trim();
     check('rust 2MB corpus parse_with ≡ parse', out === 'ok 1', out);
+  }
+
+  // The examples of docs/TARGETS.md, each compiled against the emitted file as a library (every harness above is appended to
+  // that file, so a private name in the public API does not show there).
+  for (const c of OUTSIDE) {
+    const grammar: Grammar = (await import(c.path)).default;
+    const dir = join(RUST_TMP, `outside-${c.grammar}`), texts = await outsideTexts(c, grammar, dir);
+    writeFileSync(join(dir, 'parser.rs'), emitParser(grammar, rustTarget));
+    for (const [name, code] of Object.entries({ outline: OWN_RS, walk: WALK_RS, slim: WALK_RS.replaceAll('CstBuilder', 'SlimBuilder') })) writeFileSync(join(dir, `${name}.rs`), code);
+    checkOutside('rust', texts, dir, () => cachedRustc([...RUSTC_LINTS, '--crate-type', 'lib', '--crate-name', 'parser', 'parser.rs'], { cwd: dir, stdio: 'pipe', timeout: 120_000 }),
+      ['outline', 'walk', 'slim'], (name) => cachedRustc([...RUSTC_LINTS, '--edition', '2021', '--extern', 'parser=libparser.rlib', `${name}.rs`, '-o', name], { cwd: dir, stdio: 'pipe', timeout: 120_000 }));
   }
 
   // Doc<B> + optional shift: CstBuilder / SlimBuilder / MirrorBuilder (third-party SUPPORTS_SHIFT)

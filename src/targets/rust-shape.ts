@@ -860,7 +860,6 @@ ${fns.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 }
 impl<'s> Builder for Ast<'s> {
     type H = Slot;
-    const DOCUMENTS: bool = false;
 ${st.plan.ir.noteEscapes ? '    fn lexed(&mut self) { self.esc = _ESC.with(|c| c.get()); }\n' : ''}    ${RS_INLINE}
     fn leaf(&mut self, scratch: &mut Vec<Slot>, _tt_id: u16, _tok_idx: u32, off: u32, end: u32) -> bool {
         scratch.push(Slot { w: W_ABSENT, tag: -1, arm: -1, off, end, sy: SH_SYN0 });
