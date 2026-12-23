@@ -121,6 +121,9 @@ const PLAIN_BODY_BLOCK = star(altPattern(noneOf(':', '#', '\n'), seq(':', follow
 // A PLAIN scalar needs the colon to be followed by whitespace/EOL/flow-indicator, because a bare
 // `:` glued to more text is plain-scalar content (`foo:bar` is one scalar, `http://x` a URL).
 const KEY_SEP = followedBy(seq(star(hspace), ':', altPattern(whitespace, ',', '[', ']', '{', '}', end())));
+// In block context the flow indicators end nothing (YAML 1.2.2 §7.3.3: a `:` is text when an ns-plain-safe(c) follows, and
+// outside flow collections that is any character but a blank): `a: ([^:]+)(?::x)` and `a: x{{ b }}:{{ c }}` hold one `:` that separates.
+const KEY_SEP_BLOCK = followedBy(seq(star(hspace), ':', altPattern(whitespace, end())));
 // A QUOTED scalar, by contrast, is a mapping KEY whenever ANY `:` follows it (after optional
 // spaces) — `"x":v` (glued) and `"x": v` are both keys, and a quoted scalar can never run past its
 // closing quote, so the colon is always the entry separator, never scalar content. (In valid YAML a
@@ -133,7 +136,7 @@ const QKEY_SEP = followedBy(seq(star(hspace), ':'));
 // Plain scalar that is a mapping key → entity.name.tag (the YAML convention for a key name).
 const Key = token(
   seq(PLAIN_HEAD, PLAIN_BODY, KEY_SEP),
-  { scope: 'entity.name.tag', blockPattern: seq(PLAIN_HEAD_BLOCK, PLAIN_BODY_BLOCK, KEY_SEP) },
+  { scope: 'entity.name.tag', blockPattern: seq(PLAIN_HEAD_BLOCK, PLAIN_BODY_BLOCK, KEY_SEP_BLOCK) },
 );
 // Double-quoted scalar in KEY position (a `"…"` immediately followed by a `:` key-separator). An
 // implicit key — a quoted scalar that is a mapping key — must be on a SINGLE line (§7.4.2 / the

@@ -1862,8 +1862,12 @@ export const CASES: Case[] = [
       'a:\n- b\n- c\n', '{a: [1, 2], b: {c: d}}', '[a,\n b]', 'k: |\n  text\n  more\nj: >-\n  folded\n', 'a: b\n  c\n',
       '? a\n: b\n', '? - a\n: - b\n', '--- a\n...\n--- b\n', '%TAG !e! tag:x,2000:\n---\n!e!t a\n', 'a: "q\n  r"\n', "a: 'it''s'\n",
       '&x a: *x\n', 'a: !!str b # c\n', '::\n', 'a:\tb\n',
+      // in block text a `:` needs a blank after it: `:{` `:[` `:,` separate inside a flow collection alone
+      'pattern: ^[a-z]+:[0-9]+$\n', 'a: x{{ b }}:{{ c }}\n', 'a: ([^:]+)(?::x)?\n', 'a: b:]c\n', 'a: b:}c\n', 'a:,b\n', '- a:{b\n', '? a:[ b\n: c\n',
+      '{a:,b}\n', '[a:]\n', '{a:{b}}\n', '[a:[b], c]\n', 'k: {a:,b}\n', '{"a":[b], "c":{d: e}}\n',
     ],
-    reject: ['a: [1', 'a:\n\t- b\n', '!e!t a\n', 'a: "q\nr"\n', 'k: |\n \n  \n text\n', 'a: [b\nc]\n', 'a: b: c\n', '- a\n -b: c\n  - d\n', '{a: 1}}'],
+    // inside one, a second `:` before an indicator separates again
+    reject: ['{a: b:,c}\n', '{a: b:}\n', '{a: b:[c]}\n', 'a: [1', 'a:\n\t- b\n', '!e!t a\n', 'a: "q\nr"\n', 'k: |\n \n  \n text\n', 'a: [b\nc]\n', 'a: b: c\n', '- a\n -b: c\n  - d\n', '{a: 1}}'],
   },
   {
     // Markup mode (MarkupPlan). The inputs are test/html-cases.ts's, the lists test/html-conformance.ts
