@@ -1722,7 +1722,7 @@ const lvBinDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTy
 // the lexer reads the log slice instead. With slash forms parseText reads the tokens before a lex error: lexEnd.)
 // Its fields: lg, the log (a demand per entry, offset * 2 + form; the lexer reads it: rxLc); lgAny, a demand made in
 // this parse; tx, the text the parse reads (a demand relexes it); lxBad, the list stops at a lex error and the parse reads the tokens before it (set by the entry: a strict
-// lex's error leaves the tokens before it, the parse demanding forms that may lex); lxE, the text's lex error in
+// lex's error leaves the tokens before it, the parse demanding forms that may lex); lxK, that error (a parse that demands no form ends with it, not lexing again); lxE, the text's lex error in
 // the forms the last parse demanded (lexEnd; nil: it lexes); rlx, the relexes made (rbCapped: whether the list
 // changed under its cap); st, the document's row table (an adopting parse stops adopting at its first demand, and
 // siteTab.dem keeps none of its rows: they are over a stream the document's lists are not); cf, the whole list while
@@ -1735,7 +1735,7 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \tlgAny bool
 \ttx string
 \tlxBad bool
-\tlxE *lexErr
+\tlxE, lxK *lexErr
 \trlx int
 ${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int\n\tlgi []int\n\tgid int\n' : ''}`;
 // The trail's externs (trail.algo.ts) and the parse's edges, in Go (the family's receiver is `cu`: the
@@ -1805,7 +1805,7 @@ func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut(p.cf) } }
 ` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
 func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
-func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }; p.lg = p.lg[:0]; return p.lxE == nil }`;
+func (p *cursor) lexEnd() bool { p.settle(0, 0);${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; if p.lxK != nil && !p.lgAny { p.lxE = p.lxK } else { _, p.lxE = lexInto(p.tx, nil, &lexStacks{lg: p.lg}) }${TRAIL_VERIFY ? '; if _, e := lexInto(p.tx, nil, &lexStacks{lg: p.lg}); (e == nil) != (p.lxE == nil) || e != nil && *e != *p.lxE { panic("a kept lexer error is not the one its text gives") }' : ''} }; p.lxK = nil; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 // The other recorded tokens (sigRecGo; a text token a signature can begin in), where the list is made from the tokens.
 const sigToksGo = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string[] => { const e = ir.elements; return e?.signature ? [`t.Kid == ${kidOf(ids, e.text!)} && func() bool { v, _ := ${guessFn}(p.tx, int(t.Off)); return v > 0 }()`, `t.Lid == ${lidOf(ids, e.signature.open)} && i > 2 && p.toks[i-1].Lid == ${lidOf(ids, e.tagClose)} && p.toks[i-2].Kid == ${kidOf(ids, ir.identToken!)} && p.toks[i-3].Lid == ${lidOf(ids, e.tagOpen)}`] : []; };
@@ -2345,7 +2345,7 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
   const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: shared.relexHolds(ir) ? 'todo' : 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir), shared.relexHolds(ir),
     ir.slash ? `\t\t_, ptk, _${slResGo(ir)} := scanMetaToks(d.text)
-\t\tp.lxBad = true${SITES ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}
+\t\tp.lxBad, p.lxK = true, lerr${SITES ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}
 \t\td.root = p.parse(d.text, ptk)
 \t\tif p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) } else { d.lexErr = nil }
 ` : null);
@@ -2897,7 +2897,7 @@ func (p *engine) checkTreeEq(text string, root int32) bool {
 	rootOk := root >= 0 && p.pos == len(p.toks)
 	f := &engine{}${G('; f.goal = p.goal')}
 	toks, err := lexAll(text)
-	${ir.slash ? 'f.lxBad = err != nil // (as parseText: the tokens before a lex error, whose forms the parse demands)' : 'if err != nil { return !rootOk }'}
+	${ir.slash ? 'f.lxBad, f.lxK = err != nil, err // (as parseText: the tokens before a lex error, whose forms the parse demands)' : 'if err != nil { return !rootOk }'}
 	fresh := f.parse(text, toks)
 	freshOk := fresh >= 0 && f.pos == len(f.toks)${ir.slash ? ' && f.lxE == nil' : ''}
 	if !rootOk || !freshOk { return rootOk == freshOk }
@@ -2987,7 +2987,7 @@ ${ir.slash ? '' : `\tif err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lex
 	// the parse, from the token count alone, is neither a fit nor a bound (6183a29, PR #126); the
 	// growth measures how many nodes a token of this text makes (grown).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
-${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(src))\n' : ''}${ir.slash ? `	d.e.lxBad${hasSlashSkips(ir) ? ', d.e.slOk' : ''} = err != nil${hasSlashSkips(ir) ? ', true // (the opening lex records its slash tokens; an edit keeps no list: slLen makes one where asked)' : ''}
+${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(src))\n' : ''}${ir.slash ? `	d.e.lxBad, d.e.lxK${hasSlashSkips(ir) ? ', d.e.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', true // (the opening lex records its slash tokens; an edit keeps no list: slLen makes one where asked)' : ''}
 ` : ''}	d.root = d.e.parse(src, toks)
 ${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0)\n' : ''}${ir.slash ? '\tif d.e.lxE != nil { d.lexErr = lexError(src, d.e.lxE) }\n\tif err != nil { d.toks, d.tk = nil, nil }\n' : ''}\treturn d
 }
@@ -3737,7 +3737,7 @@ func parseWithCst(src string, b *CstBuilder${G(', g Goal')}) (int32, error) {
 \tw := &b.ws
 \tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
-${ir.slash ? `\tp.lxBad${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
+${ir.slash ? `\tp.lxBad, p.lxK${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
 \th := p.parse(src, toks)
 \tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${hasBracketCells(ir) ? `
 \t// (the bracket matches' cells are the workspace's, as the builder engine's: kept for the next parse)
@@ -3774,7 +3774,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 ${ir.slash ? (recovery && hardLexTest(!!ir.indent, 'err.Kind', '==') !== null ? `\tif err != nil && total && ${hardLexTest(!!ir.indent, 'err.Kind', '==')} { return p, spanned{}, false, err }\n` : '') : `\tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }\n`}\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${hasSlashSkips(ir) ? ', sl: w.lex.sl' : ''}${hasFailMemo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
-${ir.slash ? `\tp.lgOpen(src); p.lxBad = err != nil${recovery ? ' && !total; p.tot = err != nil && total' : ''}${ENTRY_SITES ? '; p.st, p.dem = &p.siteTab, false' : ''}${hasSlashSkips(ir) ? '; p.slOk = true' : ''}\n` : ''}\tfr, ok := p.parse${ir.entry}W()
+${ir.slash ? `\tp.lgOpen(src); p.lxK = err; p.lxBad = err != nil${recovery ? ' && !total; p.tot = err != nil && total' : ''}${ENTRY_SITES ? '; p.st, p.dem = &p.siteTab, false' : ''}${hasSlashSkips(ir) ? '; p.slOk = true' : ''}\n` : ''}\tfr, ok := p.parse${ir.entry}W()
 \tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
 ${ir.slash ? '\tif !p.lexEnd() { return p, fr, false, p.lxE }\n' : ''}${recovery ? `\tif err != nil${ir.slash ? ' && total' : ''} { return p, fr, ok, err }\n` : ''}\treturn p, fr, ok, nil
@@ -4464,7 +4464,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
 	// (with slash forms: on the tokens before a lex error, the log empty, as runW parses: the trail's hooks in its steps)
 	var le *lexErr
 	if err != nil || p.lgAny { p.toks, le = lexInto(src, nil, &lexStacks{}); p.toksNew() }
-	p.lgOpen(src); p.lxBad = le != nil` : ''}
+	p.lgOpen(src); p.lxBad, p.lxK = le != nil, le` : ''}
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
@@ -4727,7 +4727,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 	if d.soft {${ir.slash ? `
 		// parse()'s verdict first, as ParseTotal's (strictAcceptW): a soft text it accepts keeps its tree, no strict error
 		b.Toks = make([]Tok, 0, len(toks)) // (a run before left it the document's own list, and parse()'s lex writes into it)
-		if h, ok := strictAcceptW(d.text, b${G(', d.e.goal')}); ok { d.rroot, d.rtree = h, true; return 0 }
+		if h, ok, _ := strictAcceptW(d.text, b${G(', d.e.goal')}); ok { d.rroot, d.rtree = h, true; return 0 }
 		b.Restore(0, 0)` : ''}
 		fr, ok := pw.runToks(d.text, toks, b${G(', d.e.goal')})
 		d.rroot, d.errs, _, _ = pw.totalFrom(d.text, b, fr, ok, true, lexd)
@@ -4792,12 +4792,13 @@ func rejectedLx(src string, p *cursor, entryOk bool) *Diagnostic {
 	return rejected(src, p, entryOk)
 }
 // strictAcceptW: with slash forms parse() parses a text whose strict lex fails on the tokens before the error
-// (the forms it demands may lex): where that accepts, its root (ParseTotal's, with no errors); ok false: strictOfW.
-func strictAcceptW(src string, b Builder${G(', g Goal')}) (h int32, ok bool) {
+// (the forms it demands may lex): where that accepts, its root (ParseTotal's, with no errors); else its error, of the same run.
+func strictAcceptW(src string, b Builder${G(', g Goal')}) (h int32, ok bool, d *Diagnostic) {
 	ps, fr, okS, se := runW(src, b, false${G(', g')})
-	if se != nil || !okS || ps.pos != len(ps.toks) { return 0, false }
+	if se != nil { return 0, false, lexDiag(src, se) }
+	if !okS || ps.pos != len(ps.toks) { return 0, false, rejected(src, &ps.cursor, okS) }
 	if !fr.present { panic(errNoRoot) }
-	return fr.h, true
+	return fr.h, true, nil
 }` : ''}
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {${G(`
@@ -4816,9 +4817,10 @@ ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && 
 	// the repairs skip): none for a text that lexes.
 	var lexd []Diagnostic
 	if err != nil {
-${ir.slash ? `		if h, ok := strictAcceptW(src, b${G(', g')}); ok { return h, true, nil, nil, w }
-` : ''}		// parse()'s error, then the total parse again, in the workspace the strict run took
-		strict = strictOfW(src, b${G(', g')})
+		// parse()'s error, then the total parse again, in the workspace the strict run took
+${ir.slash ? `		h, ok, d := strictAcceptW(src, b${G(', g')})
+		if ok { return h, true, nil, nil, w }
+		strict = d` : `		strict = strictOfW(src, b${G(', g')})`}
 		p, fr, entryOk, _ = runW(src, b, true${G(', g')})
 		lexd = lexDiagnostics(src, p.toks, lexFlags(src, p.toks))
 	}${ir.slash ? ` else if p.lgAny && !(entryOk && p.pos == len(p.toks)) {
@@ -5253,7 +5255,7 @@ func goalNamed(n string) Goal {
 `)}// parseText is the engine's parse of src (the runner's): its root, or the error.
 func (p *engine) parseText(src string) (int32, *SyntaxError) {
 	toks, err := lexAll(src)
-	${opts.slash ? 'p.lxBad = err != nil' : 'if err != nil { return -1, lexError(src, err) }'}
+	${opts.slash ? 'p.lxBad, p.lxK = err != nil, err' : 'if err != nil { return -1, lexError(src, err) }'}
 	root := p.parse(src, toks)
 	if root < 0 { return root, p.failed(src, ${opts.slash ? 'p.lxE' : 'nil'}) }
 	return root, nil

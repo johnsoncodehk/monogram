@@ -1957,7 +1957,8 @@ function runW<H>(builder: Builder<H>): H | null {
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
   _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `
-  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
+  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src)[1];${TRAIL_VERIFY ? ` if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src)[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
+  _lxK = null;
   _lg.length = 0;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}   // (the lexer reads the log only during a parse)
   if (_lxE !== null) { _ok = false; return null; }` : ''}
   // Accepting or rejecting is the parser's verdict, never the builder's: an accepted parse whose
@@ -2019,7 +2020,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const bad = lexErr !== null;
   _enter(); try {${sites ? `
   if (recording) siteBegin(st, false, 0, 0, 0, 0, tk.length, src.length);` : ''}
-  _src = src; _lxBad = bad;
+  _src = src; _lxBad = bad; _lxK = lexErr;
   root = parseWithToks(tk, builder); lexErr = _lxE;${sites ? `
   if (recording) siteEnd(st, root !== null);` : ''}
   } finally { _busy = false; }
@@ -2066,7 +2067,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         look = [];` : ''}
         root = null;${sites ? `
         st.tb = null; st.th = [];` : ''}`}${ir.slash ? `
-        _src = text; _lxBad = true; root = parseWithToks(scanMetaToks(text)[1], builder); lexErr = _lxE; _busy = false;` : ''}
+        _src = text; _lxBad = true; _lxK = lexErr; root = parseWithToks(scanMetaToks(text)[1], builder); lexErr = _lxE; _busy = false;` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? ${ir.slash ? `checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''})` : 'true'} : null } : lexReject;
         return ${ir.slash ? 'root' : 'null'};
@@ -2802,8 +2803,8 @@ function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i
 function kpNow(): void { _kl = _lg.slice(); _kg = enGen(); }
 function kpCut(): void { _kp.shift(); }
 ${TRAIL_VERIFY ? "function kpCheck(): void { const t = lexAll(_src, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
-let _lxBad = false, _lxE: LexErr | null = null;
-function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; return t; }
+let _lxBad = false, _lxE: LexErr | null = null, _lxK: LexErr | null = null;   // _lxK: the error of the list a run begins with
+function lexP(src: string): Tok[] { const [t, e] = lexAll(src); _lxBad = e !== null; _lxK = e; return t; }
 function lgConflict(o: number): void { if (_deepAt < 0) { let k = 0; while (k < toks.length && toks[k]!.off < o) k++; _deepAt = k; _bud -= ${DEPTH_STICKY}; _conf = 1; } }
 function _cmk(): number { _mks.push(_lg.length); return _n; }
 function _bt(best: number): boolean { return lgTaken = won(pos > best, best, _mks[_mks.length - 1]!); }
@@ -3064,7 +3065,8 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
   _hs.fill(null);${ir.slash ? `
-  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = lexAll(_src)[1]; }
+  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src)[1];${TRAIL_VERIFY ? ` if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src)[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
+  _lxK = null;
   _lg.length = 0;
   if (_lxE !== null) return { root: null, steps: _steps };` : ''}
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
@@ -3112,7 +3114,7 @@ export function lastTotalWork(): { steps: number; attempts: number; maxAttempts:
 // guess lexes but a total lex finds its error (a regex guessed over a template's end) and the parse demanded.` : ''}
 function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   const [st, se] = lexAll(src);
-  ${ir.slash ? '_lxBad = se !== null;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
+  ${ir.slash ? '_lxBad = se !== null; _lxK = se;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
   toks = st;
   ${ir.slash ? `const r = runW(builder);
   if (r !== null) { if (se !== null || _mt !== null) return { root: r };` : 'if (runW(builder) !== null)'} throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');${ir.slash ? ' }' : ''}
