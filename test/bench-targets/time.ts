@@ -1,7 +1,7 @@
 // node time.ts <ts.mts> <mode> <file>: one emitted TS-target parser timed in a
 // fresh process (no JIT state carried between measurements), as go-main.go times the Go target:
 // 3 warm-up parses, then parses until at least 1 s and 5 parses; prints "<ms per parse> <parses>".
-// Modes: parse = parse(src); parseWith = parseWith(src, cstBuilder); check = one parse, prints
+// Modes: parse = parse(src); parseWith = parseWith(src, cstBuilder); check-ts = one parse, prints
 // ACCEPT or REJECT. edit (a markup grammar's input) = the incremental document (createDoc): one
 // character typed into a text run and deleted again, ms per edit (the text run: the first Text token
 // at or after the middle of the file that starts with three word characters after blanks; the

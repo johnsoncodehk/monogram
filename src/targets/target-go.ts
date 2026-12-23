@@ -1084,7 +1084,7 @@ const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}${elementReadsEq(el) ? 
   // hot: whether the loop head has work (an element or raw frame on top of the frame stack),
   // kept by every change of the stack's top; elEndAt: the token
   // count after the token that ended an element (that token is a value).
-  const hotState = `\tes := [3]int{tagAngle, laEnd, 1 << 62}
+  const hotState = `\tes := [3]int{tagAngle, laEnd, int(^uint(0) >> 1)}
 \thot, elEndAt${rx ? ', valueTo' : ''} := false, -1${rx ? ', -1' : ''}
 \tif elEnded { elEndAt = len(*acc) }
 `;
@@ -1095,7 +1095,7 @@ const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}${elementReadsEq(el) ? 
 \t\tif len(templateStack) > 0 { top = templateStack[len(templateStack)-1] }
 \t\thot = top&2 != 0
 ${rx ? `\t\tvalueTo = elEndAt
-\t\tif top&3 == 2 && top&12 != 0${dirs ? ' && top&12 != 12' : ''} { valueTo = 1 << 62 }
+\t\tif top&3 == 2 && top&12 != 0${dirs ? ' && top&12 != 12' : ''} { valueTo = int(^uint(0) >> 1) }
 ` : ''}\t}
 \trefresh()
 `;
