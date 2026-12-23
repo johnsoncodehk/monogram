@@ -1,7 +1,8 @@
 // The EMISSION CACHE: emitParser(grammar, target, opts) kept in test/build-cache.ts's store, keyed
 // by the content of every file the emission can read: the grammar module's graph and the target
 // module's graph as test/gate-deps.ts derives them (its over-approximation only costs hits), the
-// grammar's parts (a text dialect built from parts), the target and the options. A change to one
+// grammar's parts (a text dialect built from parts), the target, the options and the one setting a test
+// changes in the generator itself (CUT, which the edit fuzzer lowers). A change to one
 // printer re-emits that target only; a change to a test re-emits nothing.
 //   cachedEmit(grammarFile, target, opts, emit, parts?)   the emitted source
 import { createHash } from 'node:crypto';
@@ -9,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { buildAll, buildKey } from './build-cache.ts';
 import { edges, ROOT, TARGET_ROOTS } from './gate-deps.ts';
+import { CUT } from '../src/ir/relex-family.ts';
 
 const fileHash = new Map<string, string>();
 const hashOf = (f: string) => {
@@ -42,7 +44,7 @@ export function cachedEmit(grammarFile: string, target: string, opts: object, em
   const g = grammarFile.startsWith('/') ? relative(ROOT, grammarFile) : grammarFile;
   // The entry's file is not called 'src': test/gate-deps.ts reads a directory's name joined onto a
   // path as the repository's directory, and would give every user of this cache all of src/.
-  const key = buildKey('emitted', target, JSON.stringify(opts), JSON.stringify(parts), g, hashGraph(g), hashGraph(tfile), hashGraph('src/targets/target.ts'));
+  const key = buildKey('emitted', target, JSON.stringify(opts), JSON.stringify(CUT), JSON.stringify(parts), g, hashGraph(g), hashGraph(tfile), hashGraph('src/targets/target.ts'));
   let fresh: string | undefined;
   const [dir] = buildAll([{ key, build: (out) => writeFileSync(join(out, 'emitted'), (fresh = emit())) }]);
   return fresh ?? readFileSync(join(dir!, 'emitted'), 'utf8');
