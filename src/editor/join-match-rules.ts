@@ -84,6 +84,9 @@ function read(re: string): Pattern | undefined {
   return { groups, starts: empty ? either : [other, word].filter(k => starts.includes(k)).join('') };
 }
 
+/** Whether whatever a pattern matches begins with a word character, and it can stand inside a larger pattern. */
+export const beginsWithWord = (re: string): boolean => read(re)?.starts === 'w';
+
 const FIELDS = new Set(['match', 'name', 'captures']);
 
 // The pattern of a rule that can be joined: it only matches, no scope is built from its text (`$1`), and none of its

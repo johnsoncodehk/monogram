@@ -164,3 +164,4 @@
 (type "import" @keyword.operator)
 (typeof_ref "import" @keyword.operator)
 (type "new" @keyword)
+(module_reference "require" @function.builtin)

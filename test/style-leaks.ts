@@ -35,7 +35,12 @@ function watch(): void {
   proto.pop = function (this: Frame) { scanning = null; return pop.call(this); };
   proto.push = function (this: Frame, ...a: unknown[]) {
     const f = push.apply(this, a), m = last?.captureIndices[0];
-    if (m) opened.set(f, { start: offset + m.start, end: offset + m.end });
+    if (m) {
+      const o = { start: offset + m.start, end: offset + m.end }, around = opened.get(this);
+      opened.set(f, o);
+      // a rule that took no character stands for the one that begins inside it at the same place: its opening token is that one's
+      if (around && around.start === around.end && around.end === o.start) opened.set(this, o);
+    }
     return f;
   };
   const same = (from: Frame, to: Frame): Frame => { const o = opened.get(from); if (o) opened.set(to, o); return to; };

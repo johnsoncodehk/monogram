@@ -147,7 +147,7 @@ const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFun
 const isConstant = (list: ts.Node): boolean => !!(list.flags & ts.NodeFlags.Constant);
 /** The words VS Code draws as control flow wherever they stand; the other keywords are operators, declarations and modifiers. */
 const CONTROL = new Set([K.IfKeyword, K.ElseKeyword, K.SwitchKeyword, K.CaseKeyword, K.DefaultKeyword, K.ForKeyword, K.WhileKeyword, K.DoKeyword, K.BreakKeyword, K.ContinueKeyword, K.ReturnKeyword, K.AwaitKeyword, K.YieldKeyword,
-  K.TryKeyword, K.CatchKeyword, K.FinallyKeyword, K.ThrowKeyword, K.WithKeyword, K.ImportKeyword, K.ExportKeyword, K.FromKeyword, K.AsKeyword, K.SatisfiesKeyword]);
+  K.TryKeyword, K.CatchKeyword, K.FinallyKeyword, K.ThrowKeyword, K.WithKeyword, K.ImportKeyword, K.ExportKeyword, K.FromKeyword, K.AsKeyword, K.SatisfiesKeyword, K.RequireKeyword]);   // (`require` is one in `import a = require(…)` only)
 function keywordRole(n: ts.Node): string {
   const p = n.parent;
   const control = n.kind === K.ImportKeyword ? !ts.isImportTypeNode(p) && !ts.isCallExpression(p)       // `import('a')`: an operator, in a type and in code
@@ -177,7 +177,7 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
   if (ts.isTypeQueryNode(p)) return valueRole(n);                                          // the operand of `typeof` is a value
   if (ts.isQualifiedName(p)) {
     let r: ts.Node = p; while (ts.isQualifiedName(r.parent)) r = r.parent;
-    return ts.isTypeQueryNode(r.parent) ? (n === (r as ts.QualifiedName).right ? 'property.access' : 'type.qualifier') : ts.isImportEqualsDeclaration(r.parent) ? 'import.binding' : 'type.ref';
+    return ts.isTypeQueryNode(r.parent) ? (n === (r as ts.QualifiedName).right ? 'property.access' : n.getText() === 'this' ? 'this.super' : 'type.qualifier') : ts.isImportEqualsDeclaration(r.parent) ? 'import.binding' : 'type.ref';
   }
   // `class A extends b.C`, `implements D`, and `f<T>` as a value (not a heritage clause)
   let h: ts.Node = n; while (ts.isPropertyAccessExpression(h.parent)) h = h.parent;

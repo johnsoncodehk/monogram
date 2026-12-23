@@ -1059,7 +1059,7 @@
     },
     "tag": {
       "name": "meta.tag.html",
-      "begin": "(<)(/?)([a-zA-Z][A-Za-z0-9_:.\\-$\\u200c\\u200d\\p{ID_Continue}]*)",
+      "begin": "(<)(/?)([a-zA-Z][A-Za-z0-9_:.\\-\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]*)",
       "beginCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"

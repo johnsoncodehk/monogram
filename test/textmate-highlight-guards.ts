@@ -57,13 +57,48 @@ const names = drawn('names', 'variable.other.readwrite'), keys = drawn('keys', '
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
-  // `default:` is a key where its line shows one, and a switch's clause everywhere else.
-  ...['source.ts', 'source.js'].map((scope): Case => {
-    const keys = ['x = { default: 1 };', 'x = { a: 1, default: b };', '  default: b,', "  default: 'medium'", '  default: -1', '  default: { a: 1 }'];
-    const clauses = ['switch (x) { default: f() }', '  default:', '  default: f();', '  default: throw new Error(a,', '  default: // a, b,', '  default: {'];   // (that brace last: what stands below it is another matter)
-    return { label: `${scope}: default as a key and as a clause`, scope, lines: [...keys, ...clauses],
-      checks: [...keys, ...clauses].map((_, line) => ({ line, text: 'default', scope: 'keyword.control.switch', absent: line < keys.length })) };
-  }),
+  // A call being typed among parameters takes neither the list's `)` nor the body (the member below keeps its colours) …
+  ...drawn('an unfinished call among parameters', 'punctuation.definition.block')('source.ts', ['class A {', '  constructor(', "    foo('abc", '    private readonly b: B', '  ) {', '    c(() => {', '      if (d) {', '        e();', '      }', '    });', '  }', '  f() {}', '}'], ['4 {', '11 {']),
+  // … and an `if` whose `)` begins a line closes nothing around it: the name below is still one of the constructor's parameters.
+  ...drawn('a head over lines inside a default value', 'variable.parameter')('source.ts', ['class A {', '  constructor(a = f(() => {', '    if (', '      b', '    ) {', '      d();', '    }', '  }), z: B) {', '  }', '}'], ['7 z']),
+  // `default:` is a clause at the level of a `switch`'s body and a key anywhere else, whatever its line shows.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => drawn('`default` as a clause', 'keyword.control.switch')(scope,
+    ['switch (a) {', '  case b: { c({ default: 1 }); }', '  default: {', '    d = {', '      default: e', '    };', '  }', '}', 'f = { default: g,', '  h: {', '    default: {', '    } } };',
+      'switch (i({ default: 1 }))', '{ default: return () => { switch (j) { default: } }; }'],
+    ['!1 default', '2 default', '!4 default', '!8 default', '!10 default', '!12 default', '13 default'])),
+  // What a grammar of lines can tell of a word: a name where the keyword has no place.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => [
+    ...names(scope, ["import document, { as as a, type, module as b, let } from 'c';", 'export {', '  let as of,', '  process', '};'], ['0 document', '0 type', '0 module', '0 let', '2 let', '2 of', '3 process']),
+    ...drawn('the words of a list', 'keyword.control')(scope, ["import { as as a, default as b } from 'c';", 'export {', '  d as default,', '  as', '};', 'import {', '  e,', 'if (f) g;'], ['0 import', '0 default', '2 as', '2 default', '!3 as', '7 if']),
+    ...drawn('labels', 'entity.name.label')(scope, ['a: for (;;) {', '  break a;', '  continue a;', '}', 'switch (b) { case c: if (d) e(); }', 'f = { g: h };'], ['0 a', '1 a', '2 a', '!4 c', '!5 g']),
+    ...callees(scope, ['a = of(1); return of(2);', 'for (const b of(c)) {}', 'process(1); require(2);'], ['0 of', '!1 of', '0 of', '2 process']),
+    ...drawn('the word of a loop', 'keyword.operator.expression.of')(scope, ['for (const [a] of[b]) {}', 'for (c of (d)) {}', 'for (e of f) {}'], ['0 of', '1 of', '2 of']),
+    ...names(scope, ['var document = window.document, a;', 'process => process.b;'], ['0 document']),
+    ...params(scope, ['a = ({ b, c = null, d = () => {}, e }) => b;'], ['0 b', '0 c', '0 d', '0 e', '!0 null']),
+    ...drawn('the words of statements', 'keyword.control')(scope, ['class A {', '  static {', '    if (a) { b(); }', '    for (const c of d) { e(); }', '  }', '}'], ['2 if', '3 for']),
+    ...drawn('a clause', 'keyword.control')(scope, ['switch (a) {', '  case b:', '    c = [', '  case d:', '    return e(f)', '  default:', '}'], ['5 default']),   // a bracket being typed takes no clause below it
+    ...drawn('strings', 'string.quoted')(scope, ['a = "b \\\\', 'let c;', "d = 'e \\\\\\", "f'; g;"], ['!1 c', '2 e ', '3 f', '!3 g']),   // two backslashes are one escaped: the line ends the string
+    ...drawn('strings', 'string.quoted')(scope, ['a = "b \\', '  let c \\', '  d"; e(f);', "g = 'h", 'i;'], ['1   let c ', '1 \\', '2   d', '!2 e', '!4 i']),
+    ...drawn('constants', 'variable.other.constant')(scope, ['const a = b(1),', '  { c, d } = b(2),', '  [e] = f;'], ['1 c', '1 d', '2 e']),
+    ...drawn('names in capitals', 'variable.other.constant')(scope, ['let A, b; return B;'], ['!0 A', '0 B']),
+    ...names(scope, ['x = { code: "a => b" };'], ['0 code']),
+    // (last on its line, or alone there)
+    ...names(scope, ['a = {', '  of,', '  set,', '  get', '};', 'b = {', '  set', '};', 'f(', '  of', ');', 'c = d ? get : set;'], ['1 of', '2 set', '3 get', '6 set', '9 of', '11 get', '11 set']),
+    ...drawn('the word of a loop', 'keyword.operator.expression.of')(scope, ['for (const a of', '  b) {}', 'for (const [c] of // d', '  e) {}'], ['0 of', '2 of']),
+    ...drawn('constants', 'variable.other.constant')(scope, ['const [a, b] = c(1, 2),', '  d = e;', 'f = g;'], ['0 a', '0 b', '1 d', '!2 f']),
+  ]),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...callees(scope, ["a = await b<typeof import('c')>();", "d = e.f<Map<string, import('g').H>>(1);"], ['0 b', '1 f']),
+    ...params(scope, ['type A = ({ a, b }: C, [d]: E) => void;', 'type F = (g, h?: I) => J;', 'let k: (l) => m;', 'type N = (O | P)[] | (Q);', 'let r = (s): (T | U) => v;', 'function w(x: any): asserts x;'],
+      ['0 a', '0 b', '0 d', '1 g', '1 h', '2 l', '!3 O', '!3 Q', '4 s', '!4 T', '5 x']),
+    ...names(scope, ['f(as, as[0]);', '  return as', 'a = b ? satisfies : c;', '  as,', '  type', '  satisfies)'], ['0 as', '1 as', '2 satisfies', '3 as', '4 type', '5 satisfies']),
+    ...drawn('the operator', 'keyword.control')(scope, ['a as B; c() as D; e! as F; "g" as H; i[0] satisfies J;', 'a.default as B; c.in satisfies D;'], ['0 as', '0 satisfies', '1 as', '1 satisfies']),
+    ...drawn('the words of a module', 'keyword.control')(scope, ["import a = require('b');", "import type c = require('d');", "e = require('f');", 'export as namespace G;'], ['0 require', '1 type', '1 require', '!2 require', '3 as']),
+    ...drawn('the name of a module', 'entity.name.type.module')(scope, ["declare module 'a' {", '  global {', '  }', '}', 'global.b;'], ['1 global', '!4 global']),
+    ...types(scope, ['switch (a) {', '  case b(c):', '    d(e);', '}', 'type F = G.delete.H;'], ['!2 e', '4 delete']),
+    ...names(scope, ['a = b ? undefined : symbol;'], ['0 symbol']),
+  ]),
+  ...typeBrackets('source.ts', ['a = (<{ b: C; d: E }>f).g || <number>h; i = <\'j\' | \'k\'>l;'], ['0 <']),
   // Names with a meaning of their own, and the same words as keys and properties.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [
     ...drawn('`arguments`', 'variable.language')(scope, ['a = arguments.length;', 'b = { arguments: c, arguments() {} };', 'd.arguments = e;'], ['0 arguments', '!1 arguments', '!2 arguments']),
@@ -438,7 +473,7 @@ const cases: Case[] = [
     // (a declared constant is no member)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('constants', 'variable.other.constant')(scope, ['declare const a: B;', 'declare const c: (d: E) => F;'], ['0 a', '!1 c']) : []),
     // (the first word below the brace of an object, though a block may follow `default:` on a line of its own)
-    ...keys(scope, ['a = {', '  b: {', '    default: {', '    },', '  }', '};', 'return {', '  // c', '', '  default: {', 'switch (d) {', '  default: {', '  }', '}', 'if (e) {', '  default: {'], ['2 default', '2 :', '9 default', '!11 default', '!15 default']),
+    ...keys(scope, ['a = {', '  b: {', '    default: {', '    },', '  }', '};', 'return {', '  // c', '', '  default: {', 'switch (d) {', '  default: {', '  }', '}', 'if (e) {', '  default: {'], ['2 default', '2 :', '9 default', '!11 default']),
     // A name that is given a function is drawn as a function's: a variable, a member, a parameter by its default. One
     // with a look of its own keeps it, and a value in brackets is no function.
     ...drawn('names of functions', 'entity.name.function')(scope, ['a = () => 1;', 'b.c = function () {};', 'class D { e = async f => f; }', 'function g(h = () => 1, i = (j), k) {}', 'module.exports = function () {};', 'l.m = (n) + 1;', 'o = async (', 'p = ({'],
@@ -594,7 +629,7 @@ const cases: Case[] = [
     ['type A = [B, C];', 'B entity.name.type', 'C entity.name.type'],
     ['type A = { [b: string]: C; [D in E]: F[G] };', 'b variable.parameter', 'D entity.name.type', 'in keyword.operator.expression.in', 'G entity.name.type'],
     ['type A = { readonly [b.c]: D; [Symbol.iterator](): E };', 'b variable.other', 'c variable.other.property', 'D entity.name.type', 'iterator variable.other.property', 'E entity.name.type'],
-    ['export { a as enum, b as default };', 'enum entity.name.type', 'default keyword.control'],
+    ['export { a as enum, b as default };', 'enum variable.other.readwrite.alias', 'default keyword.control'],
     // `[]` behind a type makes an array of it, elsewhere it is the empty tuple
     ['type A = [];', '[ punctuation.definition.block'],
     ['type A = readonly [] | B;', '[ punctuation.definition.block', 'B entity.name.type'],

@@ -755,10 +755,11 @@ export function detectAngleBracketAmbiguity(grammar: Grammar): AngleBracketAmbig
 /** What a type can hold besides words and angle brackets, read from the rule the type arguments list
  *  (AngleBracketAmbiguity.innerRuleName): the bracket pairs it opens, the punctuation that joins two
  *  types (`A | B`, `A & B`, `A.B`), the longer literals a `>` belongs to (`=>`) and the quotes of the
- *  string tokens it begins with. A prefix or postfix mark (`!T`, `T?`) and what a conditional type
+ *  string tokens it begins with, and the words a `(` of a type stands right behind (`import('a')`, no call). A prefix or postfix mark (`!T`, `T?`) and what a conditional type
  *  needs after its keyword (`? :`) are left out: before a `>` they are an expression's far more often. */
-export function typeArgumentText(grammar: Grammar, innerRuleName: string): { brackets: [string, string][]; infix: string[]; closing: string[]; quotes: string[] } {
-  const g = armGraph(grammar), root = rootOfRule(g, grammar, innerRuleName);
+export function typeArgumentText(grammar: Grammar, innerRuleName: string): { brackets: [string, string][]; infix: string[]; closing: string[]; quotes: string[]; roundAfter: string[] } {
+  const g = armGraph(grammar), root = rootOfRule(g, grammar, innerRuleName), { typeRuleNames } = highlightFacts(grammar);
+  const roundAfter = new Set(findWindows(g, [isKeywordItem, isLit('(')]).filter(([w]) => typeRuleNames.has(grammar.rules[g.ruleIndex[g.root[w]]].name)).map(([w]) => wordAt(g, w)));
   const literals = new Set<string>(), infix = new Set<string>(), quotes = new Set<string>();
   const zeroWidth = (e: RuleExpr) => e.type === 'sameLine' || e.type === 'adjacent' || e.type === 'not' || e.type === 'notLeftLeaf';
   const isInner = (e: RuleExpr) => e.type === 'ref' && e.name === innerRuleName;
@@ -775,7 +776,7 @@ export function typeArgumentText(grammar: Grammar, innerRuleName: string): { bra
   }
   const brackets = ([['(', ')'], ['[', ']'], ['{', '}']] as [string, string][]).filter(([o, c]) => literals.has(o) && literals.has(c));
   const opens = new Set([...brackets.flat(), '<', '>']);
-  return { brackets, infix: [...infix].filter(l => !opens.has(l)), closing: [...literals].filter(l => l.length > 1 && l.includes('>')), quotes: [...quotes] };
+  return { brackets, infix: [...infix].filter(l => !opens.has(l)), closing: [...literals].filter(l => l.length > 1 && l.includes('>')), quotes: [...quotes], roundAfter: [...roundAfter] };
 }
 
 
@@ -2133,6 +2134,22 @@ export function declarationHeads(grammar: Grammar): Map<string, string[]> {
   return new Map([...out].map(([w, ds]) => [w, [...ds]]));
 }
 
+/** A statement's label, or null: a name and a `:` before a statement (`outer: for (…)`), in the rule whose other arms begin
+ *  with the `words` that take one (`break outer`: a keyword, on its own line a name, and no more). A token that ends the
+ *  statement is one no rule goes on from. */
+export function labels(grammar: Grammar): { colon: string; words: string[] } | null {
+  const g = armGraph(grammar), { identToken } = highlightFacts(grammar), root = ruleRoots(g);
+  const isIdent = (e: RuleExpr) => e.type === 'ref' && e.name === identToken?.name, between = (e: RuleExpr) => zeroWidthItem(e) || e.type === 'not';
+  const nameOf = (r: number) => grammar.rules[g.ruleIndex[r]].name, { prattRules } = analyzeGrammar(grammar);
+  for (const [name, c, body] of findWindows(g, [isIdent, (e) => e.type === 'literal' && !isKeywordLiteral(e.value), (e) => e.type === 'ref'], root)) {
+    const r = g.root[name], begins = (p: number) => g.first[r].some(f => f === p || (between(g.node[f]) && reachable(g, f, between, (e) => e === g.node[p]).includes(p)));
+    if (!begins(name) || (g.node[body] as { name: string }).name !== nameOf(r) || prattRules.has(nameOf(r))) continue;   // (`x => x` is an expression)
+    const words = g.first[r].filter(p => isKeywordItem(g.node[p]) && g.follow[p].some(q => g.node[q].type === 'sameLine' && reachable(g, q, between, (e) => !between(e)).every(n => isIdent(g.node[n]))));
+    return { colon: wordAt(g, c), words: [...new Set(words.map(p => wordAt(g, p)))] };
+  }
+  return null;
+}
+
 /** The type operators between a parameter's name and a type (`x is T`): keywords before a type that some
  *  arm holds right after the identifier token, and none right after a type (`T extends U`). The name
  *  before one is a value's, no type's. */
@@ -2213,7 +2230,7 @@ export interface ScopedPlace { entry: ContextualScope; word: string; scope: stri
 export function scopedPlaces(grammar: Grammar): ScopedPlace[] {
   const entries = (grammar.contextualScopes ?? []).flatMap(e => 'literal' in e && isKeywordLiteral(e.literal) ? [e] : []);
   if (!entries.length) return [];
-  const g = armGraph(grammar), { typeRuleNames, declarations, tokenNames } = highlightFacts(grammar), { exprFirst } = analyzeGrammar(grammar);
+  const g = armGraph(grammar), { typeRuleNames, declarations, tokenNames, reservedWords } = highlightFacts(grammar), { exprFirst } = analyzeGrammar(grammar);
   const within = (e: RuleExpr, out: Set<RuleExpr>): Set<RuleExpr> => {
     out.add(e);
     if (e.type === 'seq' || e.type === 'alt') e.items.forEach(i => within(i, out));
@@ -2232,7 +2249,8 @@ export function scopedPlaces(grammar: Grammar): ScopedPlace[] {
     const heads = rest.length > 0 && declarations.some(d => d.keyword === word)
       && rest.every(p => g.first[g.root[p]].includes(p) && next(p).every(e => e.type === 'ref' && tokenNames.has(e.name)));
     const follow = (ps: number[]) => [...new Set(ps.flatMap(p => next(p).flatMap(e => [...exprFirst(e) ?? []])))];
-    const mineAhead = follow(code), elsewhere = new Set(follow(rest)), tells = (l: string) => !elsewhere.has(l) && !tokenNames.has(l) && !isKeywordLiteral(l);
+    // (a word that is no reserved one is a name anywhere else, and what may follow a name tells nothing)
+    const mineAhead = follow(code), elsewhere = new Set([...follow(rest), ...reservedWords.has(word) ? [] : highlightFacts(grammar).keywordFollowers.names.literals]), tells = (l: string) => !elsewhere.has(l) && !tokenNames.has(l) && !isKeywordLiteral(l);
     const beside = code.length > 0 && heads;
     return { entry, word, scope, inType: mine.some(inTypeRule), beside, ahead: beside ? [] : mineAhead.filter(tells),
       untold: beside ? [] : mineAhead.filter(l => !tells(l)) };
@@ -2246,6 +2264,14 @@ const rootOfRule = (g: ArmGraph, grammar: Grammar, name: string): number => {
   const i = grammar.rules.findIndex(r => r.name === name);
   return i < 0 ? -1 : g.rootKind.findIndex((k, r) => k === 'rule' && g.ruleIndex[r] === i);
 };
+
+/** The keywords a type predicate may begin with (`asserts x`, `asserts x is T`): a parameter's name follows. */
+export function typeAssertionWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { typeRuleNames, identToken, typePredicateKeywords } = highlightFacts(grammar);
+  const inTypeRule = (r: number) => g.rootKind[r] === 'rule' && typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name);
+  return [...new Set(findWindows(g, [isKeywordItem, (e) => e.type === 'ref' && e.name === identToken?.name, (e) => isKeywordItem(e) && typePredicateKeywords.includes(e.value)], inTypeRule)
+    .filter(([w]) => g.first[g.root[w]].includes(w)).map(([w]) => wordAt(g, w)))];
+}
 
 /** The keywords of a type rule that a type follows (`is`, `keyof`, `extends`): what begins after one, a `{` too, is
  *  a type still. */
@@ -2389,6 +2415,93 @@ export function importStar(grammar: Grammar): { importExportKws: Set<string>; st
   const { reservedWords } = highlightFacts(grammar);
   for (const [a] of findWindows(g, [isKeywordItem, isLit('*'), isKeywordItem])) { const kw = wordAt(g, a); if (reservedWords.has(kw)) starAllKws.add(kw); }
   return { importExportKws, starAllKws, phaseModsByKw };
+}
+
+/** The lists of names a module imports and exports in braces (`import type a, { type b, c as d } from`), or null: the `heads`
+ *  such a list stands behind, the `modifiers` that may stand between, whether a name of its own may (`named`), the modifiers of
+ *  one name (`ofName`: no modifier but a name itself before the word that renames) and the word that `renames`. */
+export interface ModuleLists { heads: string[]; modifiers: string[]; named: boolean; ofName: string[]; renames: string }
+export function moduleLists(grammar: Grammar): ModuleLists | null {
+  const g = armGraph(grammar), { identToken, valueWords, importStar: { importExportKws } } = highlightFacts(grammar);
+  const isIdent = (e: RuleExpr) => e.type === 'ref' && e.name === identToken?.name, between = (e: RuleExpr) => zeroWidthItem(e) || e.type === 'not';
+  const isHead = (e: RuleExpr) => e.type === 'literal' && (importExportKws.has(e.value) || !!getScope(grammar.scopeOverrides, e.value)?.startsWith('keyword.control.export'));
+  const inRule = (name: string) => (r: number) => g.rootKind[r] === 'rule' && grammar.rules[g.ruleIndex[r]].name === name;
+  const out = { heads: new Set<string>(), modifiers: new Set<string>(), named: false, ofName: new Set<string>(), renames: new Set<string>() };
+  // the braces that hold a list of a rule with an arm `name word name`, by the rule they are written in
+  const braces = findWindows(g, [isLit('{'), (e) => e.type === 'sep' && e.element.type === 'ref', isLit('}')], ruleRoots(g)).filter(([, list]) => {
+    const { name } = (g.node[list] as { element: { name: string } }).element, words: string[] = [];
+    for (const [, w] of findWindows(g, [isIdent, isKeywordItem], inRule(name)))
+      if (reachable(g, w, between, isIdent).some(n => g.isLast[n])) words.push(wordAt(g, w));
+    if (!words.length) return false;
+    for (const w of words) out.renames.add(w);
+    for (const p of g.first[rootOfRule(g, grammar, name)] ?? []) if (isKeywordItem(g.node[p])) out.ofName.add(wordAt(g, p));
+    return true;
+  }).map(([open]) => open);
+  if (!braces.length || out.renames.size !== 1) return null;
+  const ruleOf = (p: number) => grammar.rules[g.ruleIndex[g.root[p]]].name, holders = new Set(braces.map(ruleOf));
+  const isList = (p: number) => { const e = g.node[p]; return braces.includes(p) || (e.type === 'ref' && holders.has(e.name)); };
+  g.node.forEach((e, h) => {
+    if (!isHead(e) || !inRule(ruleOf(h))(g.root[h])) return;
+    for (const p of g.follow[h]) {
+      if (isList(p)) out.heads.add(wordAt(g, h));
+      // (`export default {` is an object)
+      else if (isKeywordItem(g.node[p]) && !valueWords.includes(wordAt(g, p)) && g.follow[p].some(isList)) { out.heads.add(wordAt(g, h)); out.modifiers.add(wordAt(g, p)); }
+    }
+  });
+  out.named = braces.some(p => g.node.some((e, n) => g.root[n] === g.root[p] && isIdent(e) && reachesThrough(g, n, (x) => x.type === 'literal' && !isKeywordLiteral(x.value) && x.value !== '{', (x) => x === g.node[p])));
+  return out.heads.size ? { heads: [...out.heads], modifiers: [...out.modifiers], named: out.named, ofName: [...out.ofName], renames: [...out.renames][0] } : null;
+}
+
+/** Statements that begin with words of a fixed order, up to a name. `equals`: `import a = require(…)`, the heads, the modifiers
+ *  that may stand before the name and the words the value begins with, which are calls anywhere else; `rows`: three words and
+ *  a name, the second an operator anywhere else (`export as namespace A`). */
+export function wordStatements(grammar: Grammar): { equals: { heads: string[]; modifiers: string[]; words: string[] } | null; rows: string[][] } {
+  const g = armGraph(grammar), { identToken, reservedWords, typeKeywords, importStar: { importExportKws } } = highlightFacts(grammar);
+  const isIdent = (e: RuleExpr) => e.type === 'ref' && e.name === identToken?.name, between = (e: RuleExpr) => zeroWidthItem(e) || e.type === 'not', isWord = (e: RuleExpr) => isKeywordItem(e);
+  const heads = new Set<string>(), modifiers = new Set<string>(), words = new Set<string>(), rows: string[][] = [];
+  const inRule = ruleRoots(g), names = (p: number) => reachable(g, p, between, isIdent);
+  g.node.forEach((e, h) => {
+    if (!isWord(e) || !inRule(g.root[h])) return;
+    const named = (p: number, modifier?: string): void => {
+      for (const n of names(p)) for (const q of g.follow[n]) if (isLit('=')(g.node[q])) for (const v of g.follow[q]) {
+        const x = g.node[v], root = x.type === 'ref' ? rootOfRule(g, grammar, x.name) : -1;
+        for (const w of root < 0 ? [] : g.first[root]) if (isWord(g.node[w]) && !reservedWords.has(wordAt(g, w)) && g.follow[w].some(r => isLit('(')(g.node[r]))) {
+          heads.add(wordAt(g, h)); words.add(wordAt(g, w)); if (modifier) modifiers.add(modifier);
+        }
+      }
+    };
+    if (importExportKws.has(wordAt(g, h))) { named(h); for (const m of g.follow[h]) if (isWord(g.node[m])) named(m, wordAt(g, m)); }
+  });
+  for (const w of findWindows(g, [isWord, isWord, isWord], inRule)) if (g.first[g.root[w[0]]].includes(w[0]) && names(w[2]).length) {
+    const row = w.map(p => wordAt(g, p));
+    if (reservedWords.has(row[0]) && typeKeywords.includes(row[1]) && !rows.some(r => r.join() === row.join())) rows.push(row);
+  }
+  return { equals: words.size ? { heads: [...heads], modifiers: [...modifiers], words: [...words] } : null, rows };
+}
+
+/** The modifiers of a member that is a block of statements (`static { … }`). */
+export function blockMemberWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { prattRules } = analyzeGrammar(grammar);
+  const block = (e: RuleExpr) => e.type === 'ref' && !prattRules.has(e.name) && ruleBeginsWith(grammar, e.name, isLit('{'));
+  return [...new Set(findWindows(g, [isKeywordItem, block]).map(([w]) => wordAt(g, w)))].filter(w => getScope(grammar.scopeOverrides, w)?.startsWith('storage.modifier'));
+}
+
+/** The words that stand between an operand and what follows (`a as T`): one that is no reserved word is a name where no
+ *  operand is. */
+export function infixWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { typeRuleNames } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar);
+  const nameOf = (r: number) => grammar.rules[g.ruleIndex[r]].name, isSelf = (p: number) => { const e = g.node[p]; return e.type === 'ref' && e.name === nameOf(g.root[p]) && g.first[g.root[p]].includes(p); };
+  const out = findWindows(g, [(e) => e.type === 'ref' && prattRules.has(e.name) && !typeRuleNames.has(e.name), (e) => isKeywordItem(e) || zeroWidthItem(e)], ruleRoots(g))
+    .filter(([a]) => isSelf(a)).flatMap(([, b]) => reachable(g, b, zeroWidthItem, isKeywordItem)).map(p => wordAt(g, p));
+  return [...new Set(out)];
+}
+
+/** The keywords of a clause whose operand a `:` ends (`case a:`): the keyword begins an arm, an expression and the `:` follow. */
+export function valueClauseWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), { typeRuleNames } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar);
+  const inRule = (r: number) => g.rootKind[r] === 'rule' && !typeRuleNames.has(grammar.rules[g.ruleIndex[r]].name);
+  return [...new Set(findWindows(g, [isKeywordItem, (e) => e.type === 'ref' && prattRules.has(e.name) && !typeRuleNames.has(e.name), isLit(':')], inRule)
+    .filter(([w]) => g.first[g.root[w]].includes(w)).map(([w]) => wordAt(g, w)))];
 }
 
 /** The import keywords directly followed by the identifier, or by a rule that begins with it (a
@@ -2846,7 +2959,8 @@ export function objectKeys(grammar: Grammar): ObjectKeys | null {
 }
 
 /** A keyword that a `:` follows both where it is the keyword (`default:` of a switch) and where it is
- *  a key (`{ default: 1 }`), told apart by what its own line shows:
+ *  a key (`{ default: 1 }`). `heads` are the keywords of the statement whose body holds such clauses (`switch`): a
+ *  highlighter with regions knows the body by it. For one without, what the word's own line shows:
  *  - `inList`, what stands before a key: the separator or the opening bracket of a list of keyed
  *    elements. No clause can stand after either, but for a bracket that opens the body the keyword
  *    stands in: `inBody` (`) {` of `switch (x) {`).
@@ -2855,14 +2969,14 @@ export function objectKeys(grammar: Grammar): ObjectKeys | null {
  *    there. A statement can be written so and does nothing. An object opened at the end of the line
  *    (`default: {`) may be a block, so there the word stays the keyword.
  *  All but `words` are patterns for Oniguruma and for JavaScript, those before the word of a fixed length each. */
-export interface ClauseKeys { words: string[]; colon: string; inList: string[]; inBody: string[]; ahead: string }
+export interface ClauseKeys { words: string[]; heads: string[]; colon: string; inList: string[]; inBody: string[]; ahead: string }
 export function clauseKeys(grammar: Grammar): ClauseKeys | null {
   const keys = highlightFacts(grammar).objectKeys;
   if (!keys) return null;
   const g = armGraph(grammar);
   const preds: number[][] = g.node.map(() => []);
   g.follow.forEach((ns, q) => { for (const n of ns) preds[n].push(q); });
-  const words = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
+  const words = new Set<string>(), heads = new Set<string>(), bodies = new Set<string>(), colons = new Set<string>();
   for (const [w, c] of findWindows(g, [e => e.type === 'literal' && isKeywordLiteral(e.value), e => e.type === 'literal' && !isKeywordLiteral(e.value)])) {
     const colon = (g.node[c] as { value: string }).value, root = g.root[w];
     if (g.rootKind[root] !== 'rule' || !g.first[root].includes(w)) continue;
@@ -2871,6 +2985,7 @@ export function clauseKeys(grammar: Grammar): ClauseKeys | null {
     const opened = g.node.flatMap((e, p) => e.type === 'ref' && e.name === rule ? openedBefore(p) : []);
     if (!opened.length || !keys.colons.includes(colon)) continue;
     words.add((g.node[w] as { value: string }).value); colons.add(colon);
+    for (const o of opened) for (const h of g.first[g.root[o]]) if (isKeywordItem(g.node[h]) && reachable(g, h, () => true, e => e === g.node[o]).length) heads.add(wordAt(g, h));
     for (const o of opened) for (const q of preds[o]) { const x = g.node[q]; if (x.type === 'literal') bodies.add(x.value); }
   }
   if (!words.size) return null;
@@ -2884,6 +2999,7 @@ export function clauseKeys(grammar: Grammar): ClauseKeys | null {
   const noValue = [...wholeWord(keys.noValue), ...commentOpeners(grammar).map(escapeRegex)];
   return {
     words: [...words],
+    heads: [...heads],
     colon: c,
     inList: spaced([...keys.before].sort((a, b) => Number(a === '{') - Number(b === '{')).map(escapeRegex)),
     inBody: spaced([...bodies].map(escapeRegex).flatMap(b => [`${b}\\{`, `${b} \\{`])),
@@ -3304,6 +3420,7 @@ const FACTS = {
   bindingFollowWords: (g: Grammar) => (introducer: string) => bindingFollowWords(g, introducer),
   declarationHeads: (g: Grammar) => declarationHeads(g),
   typePredicateKeywords: (g: Grammar) => typePredicateKeywords(g),
+  labels: (g: Grammar) => labels(g),
   parameterModifiers: (g: Grammar) => parameterModifiers(g),
   ternary: (g: Grammar) => hasTernary(g),
   /** Keywords directly followed by a `@type` rule reference (none without `@type` rules). */
@@ -3322,6 +3439,12 @@ const FACTS = {
   statementStartKeywords: (g: Grammar) => statementStartKeywords(g),
   importStar: (g: Grammar) => importStar(g),
   defaultBindImportKeywords: (g: Grammar) => defaultBindImportKeywords(g),
+  moduleLists: (g: Grammar) => moduleLists(g),
+  wordStatements: (g: Grammar) => wordStatements(g),
+  valueClauseWords: (g: Grammar) => valueClauseWords(g),
+  infixWords: (g: Grammar) => infixWords(g),
+  blockMemberWords: (g: Grammar) => blockMemberWords(g),
+  typeAssertionWords: (g: Grammar) => typeAssertionWords(g),
   lexedByToken: (g: Grammar) => lexedByToken(g),
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),
   keywordFollowers: (g: Grammar) => keywordFollowers(g),

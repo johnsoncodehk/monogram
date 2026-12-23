@@ -226,6 +226,7 @@ export function scopeToCapture(scope: string): string | null {
     ['keyword.control.loop', '@keyword.repeat'],
     ['keyword.control.flow', '@keyword.return'],
     ['keyword.control.trycatch', '@keyword.exception'],
+    ['keyword.control.require', '@function.builtin'],   // `import a = require('b')`: a call to tree-sitter's queries, a control keyword to VS Code's grammar
     ['keyword.control', '@keyword'],
     // the literal position roles (positionRules): a type annotation's `:` and a `T[]` keep the
     // separator / bracket captures; type-argument angles are brackets; the conditional's `?` `:`

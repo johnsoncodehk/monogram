@@ -5,8 +5,9 @@
   "agree": 98.78,
   "classes": {
    "name -> keyword": 51,
-   "type -> name": 2785,
+   "type -> name": 2783,
    "text -> punct": 1,
+   "name -> type": 5,
    "regexp -> punct": 2
   },
   "refusals": {
@@ -36,7 +37,8 @@
     "type position after `:` in ClassMember (10): not entered (its left context is not in one rule's text): Monarch matches at the cursor and sees no text before it",
     "contextualScopes \"type\" within Decl.exportAll, Decl.exportNamedType, Decl.importDeclaration, ImportSpecifier, ExportSpecifier: Monarch keeps no rule context outside an element region",
     "contextualScopes \"import\" within Type, TypeofRef, Expr.import_: Monarch keeps no rule context outside an element region",
-    "contextualScopes \"new\" within Type: Monarch keeps no rule context outside an element region"
+    "contextualScopes \"new\" within Type: Monarch keeps no rule context outside an element region",
+    "contextualScopes \"require\" within ModuleReference: Monarch keeps no rule context outside an element region"
    ],
    "treesitter-highlights": [
     "contextualScopes \"type\" within Decl.exportAll, Decl.exportNamedType, Decl.importDeclaration: grammar.js has no capture, leaf or rule node to query for it",
@@ -47,7 +49,7 @@
  "javascript": {
   "files": 1205,
   "chars": 1738281,
-  "agree": 99.19,
+  "agree": 99.94,
   "classes": {
    "type -> name": 284,
    "comment -> invalid": 5,
@@ -55,11 +57,10 @@
    "comment -> keyword": 3,
    "comment -> name": 32,
    "comment -> number": 2,
-   "name -> keyword": 43,
+   "name -> keyword": 40,
    "type -> keyword": 1,
    "text -> punct": 3,
    "text -> invalid": 5,
-   "text -> name": 4349,
    "keyword -> punct": 6,
    "keyword -> name": 1,
    "punct -> invalid": 3,

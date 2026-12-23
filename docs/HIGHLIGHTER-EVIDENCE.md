@@ -47,10 +47,9 @@ carries the records.
     the grammars were improved on says little about other code. Regions that did not end: 0, 4, 0 and 0 (VS Code's 16, 23, 0 and 0).
     Two JavaScript files are left out because `tsc`'s parser rejects them, and 72 of the 160 taken for JSX because no element is in them.
     Of the 405, 210 were in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
-    They are corrected since: 195 are left there, and in the second set 512 of 674. The README keeps the first count, because this sample has been worked on now.
-    161 are a method with type arguments that no `(` follows on the same line, or whose arguments hold
-    an `import(…)`. 117 of these are in one file of type tests: `x.toEqualTypeOf<` is
-    drawn as a call there, and that it is none is only said two lines below, by `>;`.
+    They are corrected since, and so is what a line tells of the rest: 159 are left there, and in the second set 131 of 674. The README keeps the first count, because this sample has been worked on now.
+    149 of the 159 are `x.toEqualTypeOf<` with its type arguments on the lines below, in type tests of one project: it is
+    drawn as a call, and that it is none is only said below, by `>;`.
   - *Figures from before 2026-12-23 are too good for the generated grammars.* The third sample's first count gave TypeScript 267 (VS Code's grammar 2,279). Looking at the
     errors showed that `test/style-roles.ts` treated the two forms of one declaration differently, each time in favour of the generated grammar:
     - the name in `using a = b` was judged a variable, and the one in `await using a = b` a constant. Neither can be assigned again, so both are constants now.
@@ -68,6 +67,14 @@ carries the records.
     | TSX, first set | 44 -> 48 | 2,416 -> 2,412 |
 
     The other rows did not move.
+  - *Three more corrections of the measure, 2026-12-23.* `require` in `import a = require('b')` counts as a control keyword and `this` in `typeof this.a` as `this`: VS Code's
+    grammar draws both so. Its count falls from 2,915 to 2,894, from 7,870 to 7,854 and from 2,141 to 2,135 (TypeScript; first set, second set, third sample). The generated grammar's count
+    on the first set falls by 2; its count of the second set at `2663b79b` was not repeated. `test/style-leaks.ts` took a rule that matches no character, and only
+    holds the rule that begins at the same place, for a region that never ended.
+  - *What is left, by cause* (the three samples, all four languages): 797 tokens.
+    363 are Flow syntax in `.js` files, a type syntax the JavaScript grammar does not have. 358 are said only by the lines below: parameters over several lines
+    whose `=>` stands behind the last one, type arguments that close on a later line, a label alone on its line. 42 are said by the lines above, where the
+    region that would remember them stays open when the code is unfinished. 34 are single places a line would tell.
   - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
     or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
     in `test/style-roles.ts`).

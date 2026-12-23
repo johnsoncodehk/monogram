@@ -37,7 +37,8 @@ const check = (label: string, cond: boolean) => {
   const btRepo = tm.repository.bt;
   check('tm: backtick token repository entry exists', !!btRepo);
   check('tm: backtick token begin delimiter is `', btRepo?.begin === '`');
-  check('tm: backtick token end delimiter is `|$', btRepo?.end === '`|$');
+  // (the token takes a `\` and the line end behind it, so a line that ends in one does not end the string)
+  check('tm: backtick token end delimiter is `, or the end of a line no `\\` takes', btRepo?.end === '`|(?<!\\n)$');
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +349,19 @@ const has = (scopes: string[], frag: string) => scopes.some((sc) => sc.includes(
   const tmRefused = textmateRefusals(flat);
   check(`ctx-literal: TextMate records a refusal for an entry it places nowhere (saw ${JSON.stringify(tmRefused)})`, tmRefused.some((r) => r.construct === 'contextualScopes ":" within NoCall'));
   check('ctx-literal: TextMate records none for an entry it places (inside call arguments)', textmateRefusals(g).length === 0);
+}
+
+// ── A string left open ends with its line unless a backslash takes the line end: an odd number of them ──
+{
+  const BT = token(seq('`', star(altPattern(seq('\\', anyChar()), noneOf(oneOf('`', '\\')))), '`'), { scope: 'string.quoted.other', string: true, escape: seq('\\', anyChar()) });
+  const File = rule(() => [[BT]]), tm = generateTmLanguage(defineGrammar({ name: 'btline', scopeName: 'source.btline', tokens: { BT }, rules: { File }, entry: File }));
+  const registry = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (str: string) => new OnigString(str) }),
+    loadGrammar: async () => parseRawGrammar(JSON.stringify(tm), 'g.json'),
+  });
+  const g = (await registry.loadGrammar('source.btline'))!;
+  const goesOn = [0, 1, 2, 3].map((n) => g.tokenizeLine('b', g.tokenizeLine('`a' + '\\'.repeat(n), INITIAL).ruleStack).tokens[0]!.scopes.length > 1);
+  check(`tm: an open backtick string goes on below after 1 and 3 backslashes, not after 0 and 2 (saw ${goesOn})`, String(goesOn) === 'false,true,false,true');
 }
 
 // ── contextualScopes on a KEYWORD, within one named arm of a rule ('Rule.arm') ──

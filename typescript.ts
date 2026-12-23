@@ -1473,11 +1473,12 @@ export default defineGrammar({
     'support.variable.property': jsScopes['support.variable.property'],
   },
   // Words whose colour depends on their place, as in VS Code: `type` beside `import` / `export` is no
-  // declaration of a type, `import('a')` no import, and `new` in a type no construction.
+  // declaration of a type, `import('a')` no import, `new` in a type no construction, and `require` a call but in `import a = require('a')`.
   contextualScopes: [
     { literal: 'type', within: ['Decl.exportAll', 'Decl.exportNamedType', 'Decl.importDeclaration', ImportSpecifier, ExportSpecifier], scope: 'keyword.control.type' },
     { literal: 'import', within: [Type, TypeofRef, 'Expr.import_'], scope: 'keyword.operator.expression.import' },
     { literal: 'new', within: Type, scope: 'keyword.control.new' },
+    { literal: 'require', within: ModuleReference, scope: 'keyword.control.require' },
   ],
 
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」) — the part that makes Monogram's source.ts a
