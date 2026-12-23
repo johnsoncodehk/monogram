@@ -4680,7 +4680,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(d.text)) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
 		kb, fresh := len(p.kids), p.ob == nil` : ''}
-		${hasSlashSkips(ir) ? 'p.slOk = !hasOld   // (the opening lex records its slash tokens; an edit keeps no list)\n\t\t' : ''}${REC_ROWS_GO && ir.slash ? 'p.softIn = d.soft\n\t\t' : ''}d.root = p.parse(d.text, toks)${REC_ROWS_GO ? `
+		${hasSlashSkips(ir) ? `p.slOk = !hasOld${REC_ROWS_GO && ir.slash ? ' && !d.soft' : ''}   // (the opening lex records its slash tokens; an edit keeps no list${REC_ROWS_GO && ir.slash ? ", nor does a soft text's strict run" : ''})\n\t\t` : ''}${REC_ROWS_GO && ir.slash ? 'p.softIn = d.soft\n\t\t' : ''}d.root = p.parse(d.text, toks)${REC_ROWS_GO ? `
 		${ir.slash ? 'p.softIn = false\n\t\t' : ''}if d.root < 0 {
 			// The recovering parse records and adopts too, in this engine (its arena holds the old tree an adopted
 			// row's node is in): the strict run's nodes are cut back (a parse afresh began at an empty arena) and
