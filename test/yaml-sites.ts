@@ -188,6 +188,55 @@ const cases: Case[] = [
   // the rules that share a start with a plain scalar keep their order: a key, a number or a constant before a plain scalar
   ...([['12: a', '12', 'entity.name.tag'], ['true: a', 'true', 'entity.name.tag'], ['a: 12', '12', 'constant.numeric'], ['a: 12 b', '12', 'string.unquoted'], ['a: true', 'true', 'constant.language'], ['a: truer', 'truer', 'string.unquoted'], ['[12, true, a b]', '12', 'constant.numeric'], ['--- a', '---', 'entity.other.document.begin']] as const)
     .map(([input, find, want]): Case => ({ state: 'scalar kinds', input: `${input}\n`, find, want, note: 'the scope of the scalar\'s own kind' })),
+  // ── what a KEY is: a line is an entry up to its first `: `, never one that stands in a quoted scalar, in a comment, or
+  //    without the blank that block text wants after the `:` (`:{` `:[` `:,` separate in a flow collection alone).
+  ...([
+    ['a: ([^:]+)(?::\\d+)?;(\\d+)', '([^:]', 'string.unquoted', 'a regular expression with `:]` in it'],
+    ['a: P {{ b }}:{{ c }}', 'P', 'string.unquoted', '`:{` in a plain value'],
+    ['  image: ${{ x }}:${{ y }}', '${{ x', 'string.unquoted', 'an image and its tag, both filled in'],
+    ['a: "P {{ b }}:{{ c }}"', 'P', 'string.quoted.double', '`:{` in a quoted value'],
+    ["a: 'x' # TODO: y", 'x', 'string.quoted.single', 'a quoted value before a comment with a `: ` in it'],
+    ["- a: 'x' # TODO: y", 'x', 'string.quoted.single', 'the same in a sequence'],
+    ['a: b#c # d: e', '#c', 'string.unquoted', 'a `#` without a blank before it is text'],
+    ['a: b#c # d: e', '# d', 'comment', 'and one with a blank is a comment'],
+    ['a:\n  - b\n  # run: |\n  - c', '# run', 'comment', 'a comment that ends like a block scalar, between two items'],
+    ['a:\n  - b\n  # run: |\n  - c', '- c', 'punctuation', 'and the item below it'],
+    ['a:\n  - b: c\n    # run: >-\n    d: 1', 'd', 'entity.name.tag', 'the entry below such a comment'],
+    ['"a: b": |\n  # c', '# c', 'string.unquoted.block', 'a block scalar below a quoted key with a `: ` in it'],
+    ['a[0]: |\n  # c', '# c', 'string.unquoted.block', 'a block scalar below a key with brackets'],
+    ['&a !b c: |\n  # c', '# c', 'string.unquoted.block', 'a block scalar below a key with an anchor and a tag'],
+    ['a: 15, 20', ',', 'string.unquoted', 'a `,` in block text'],
+    ['a: 15, 20', '15', 'string.unquoted', 'and the text before it is no number'],
+    ['a: [15, 20]', '15', 'constant.numeric', 'in a flow sequence it is one'],
+  ] as const).map(([input, find, want, note]): Case => ({ state: 'what a key is', input: `${input}\n`, find, want, ...(want === 'string.unquoted' ? { notWant: 'string.unquoted.block' } : {}), note })),
+  // ── the items of a COMPACT sequence (`- - a`, then `  - b`): each stands deeper than its line, and is an item all the same.
+  ...([
+    ['- - |\n      a\n  - |\n      b', '|', 1, 'keyword.control.flow', 'a block scalar below a block scalar'],
+    ['- - |\n      a\n  - |2\n      b\n  - c', '- c', 0, 'punctuation', 'an item below one with an indentation digit'],
+    ['- - >-\n      a: b', 'a: b', 0, 'string.unquoted.block', 'the text of an item that is a block scalar'],
+    ['- - a\n  - !Ref b', '!Ref', 0, 'storage.type.tag', 'an item with a tag'],
+    ['- - a\n  - 2', '2', 0, 'constant.numeric', 'an item that is a number'],
+    ['- - !Join\n    - !Ref b', '!Join', 0, 'storage.type.tag', 'a tag alone on the item\'s line'],
+    ['- - !Join\n    - !Ref b', '!Ref', 0, 'storage.type.tag', 'an item below a tag that stands alone'],
+    ['- - a: # b\n      - 2', '2', 0, 'constant.numeric', 'an item below a key with a comment'],
+    ['- - a\n      2 b', '2 b', 0, 'string.unquoted', 'a deeper line below text is text'],
+  ] as const).map(([input, find, nth, want, note]): Case => ({ state: 'items of a compact sequence', input: `${input}\n`, find, nth, want, note })),
+  // ── a flow collection or a quoted scalar its line leaves open: it holds what stands deeper than its parent, a closing bracket and a comment, and
+  //    ends at any other line, so a bracket or a quote that is being typed does not take the rest of the file.
+  ...([
+    ['a: [\nb: |\n  c: d', 'c: d', 'string.unquoted.block', 'the entry below `a: [` is a block entry again'],
+    ['a:\n  b: {c: d,\n  e: |\n    f', 'f', 'string.unquoted.block', 'the same below `b: {c: d,`'],
+    ['- a: [\n  b: |\n    c', 'c', 'string.unquoted.block', 'the next entry of a sequence item'],
+    ['- [\n- |\n  a', 'a', 'string.unquoted.block', 'the next item'],
+    ['a: [\n  b: c,\n# d\n  1, e\n]', ', e', 'punctuation.separator.sequence', 'a comment at the line\'s start does not end it'],
+    ['- a: [\n    b\n  ]\n  c: 1', ']', 'punctuation.definition.sequence.end', 'nor a closing bracket at the key\'s column'],
+    ['a:\n  [\n  b,\n  1, e\n  ]', ', e', 'punctuation.separator.sequence', 'a collection on its own line has no column to go by'],
+    ["a: 'b\nc: d", 'c', 'entity.name.tag', 'an open quote ends the same way'],
+    ['- a: "b\n  c: d', 'c', 'entity.name.tag', 'and in a sequence item'],
+    ["a: 'b\n  c: d\n\n  e''f'\ng: h", 'f', 'string.quoted.single', 'a quoted scalar over lines that stand deeper'],
+    ['a: "b \\\n  c: d"\ne: f', 'c', 'string.quoted.double', 'and one with an escaped line end'],
+    ["'a\nb: c'", 'b', 'string.quoted.single', 'a quoted scalar with nothing before it has no column to go by'],
+  ] as const).map(([input, find, want, note]): Case => ({ state: 'a value its line leaves open', input: `${input}\n`, find, want, note })),
 ];
 section('witnesses', (fail) => {
   for (const c of cases) {

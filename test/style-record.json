@@ -4,5 +4,5 @@
   "js": {"tokens":10785,"wrong":0,"edits":204,"editsSpread":5},
   "jsx": {"tokens":3774,"wrong":0,"edits":132,"editsSpread":28},
   "html": {"tokens":6498,"wrong":0,"edits":144,"editsSpread":29},
-  "yaml": {"tokens":2157,"wrong":7,"edits":204,"editsSpread":45}
+  "yaml": {"tokens":2157,"wrong":0,"edits":204,"editsSpread":10}
 }

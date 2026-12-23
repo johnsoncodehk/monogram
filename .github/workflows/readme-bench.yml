@@ -89,7 +89,7 @@ jobs:
 
       # Data only: nothing fetched is run.
       - name: Fetch the official VS Code grammars, the themes and the real code (pinned in test/real-code.ts)
-        run: node test/real-code.ts --fetch
+        run: node test/real-code.ts --fetch && node test/real-code.ts --fetch=html,yaml --unseen
 
       - name: Clone pinned corpora to the fixed /tmp paths the coverage adapters read
         run: |

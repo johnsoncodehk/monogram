@@ -14,7 +14,7 @@
 // Every row that accepts more than the role's one usual scope says why beside it.
 import ts from 'tsc-oracle';
 import { parse as parseHtml } from 'parse5';
-import { parseAllDocuments } from 'yaml';
+import { isMap, parseAllDocuments, visit, type Node } from 'yaml';
 import { oracle } from './oracle.ts';
 import { yamlOracle } from './yaml-oracle.ts';
 import type { Lang } from './real-code.ts';
@@ -355,10 +355,22 @@ function yamlRoles(text: string): RoleToken[] {
 
 /** `sf`: the official parser's tree, for a language that has statements. */
 export interface Parsed { roles: RoleToken[]; sf?: ts.SourceFile }
-/** The roles of a file's tokens; undefined when the official parser rejects it: then nobody can say who is right. */
+// A page or a manifest that a program fills in first is written in the template's language: no parser of HTML or YAML says
+// what its tokens are. A `{{ name }}` inside HTML text or a YAML string is text to both, and stays.
+const isHtmlTemplate = (text: string): boolean => /^---\r?\n|<\?(?:php|=)|<%|\{%/.test(text);
+/** `a: {{ b }}` parses as YAML, as a mapping whose key is a mapping: nobody writes that and means it. */
+function isYamlTemplate(root: unknown): boolean {
+  let found = false;
+  visit(root as Node, { Map: (_, map) => { const key = map.items[0]?.key; if (map.flow && isMap(key) && key.flow && key.range![0] === map.range![0] + 1) { found = true; return visit.BREAK; } } });
+  return found;
+}
+/** The roles of a file's tokens; undefined when it is a template or the official parser rejects it: then nobody can say who is right. */
 export function parseRoles(lang: Lang, text: string): Parsed | undefined {
-  if (lang === 'html') return { roles: htmlRoles(text) };
-  if (lang === 'yaml') return parseAllDocuments(text).every((d) => d.errors.length === 0) ? { roles: yamlRoles(text) } : undefined;
+  if (lang === 'html') return isHtmlTemplate(text) ? undefined : { roles: htmlRoles(text) };
+  if (lang === 'yaml') {
+    const docs = parseAllDocuments(text);
+    return docs.every((d) => d.errors.length === 0 && !isYamlTemplate(d.contents)) ? { roles: yamlRoles(text) } : undefined;
+  }
   const sf = ts.createSourceFile(`x.${lang}`, text, ts.ScriptTarget.Latest, true, KIND[lang]);
   if ((sf as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics.length) return undefined;
   return { roles: tsRoles(sf, text, KIND[lang]), sf };

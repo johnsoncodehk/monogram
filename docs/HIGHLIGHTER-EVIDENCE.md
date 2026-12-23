@@ -29,6 +29,13 @@ carries the records.
   Home Assistant YAML and others, each pinned by version or commit in
   [`test/real-code.ts`](../test/real-code.ts)) is drawn by both grammars and compared with what the
   language's official parser says the token is.
+  - *Second set of projects* (HTML and YAML, `--unseen`): about 2,400 more files, of projects that are not in the
+    first set. They were chosen by the rule written at `UNSEEN_GIT` in `test/real-code.ts` before anything was
+    counted on them, and none was exchanged after it. The YAML grammar has been corrected on them since, so they
+    no longer say how it does on code nobody has looked at.
+  - A file that is a template and not the language is left out, for both grammars: HTML with PHP, `<% %>`, `{% %}`
+    or a front matter block, YAML with a value that opens with an unquoted `{{` (`isHtmlTemplate`, `isYamlTemplate`
+    in `test/style-roles.ts`).
   - What is compared is what a theme *draws* (colour and font style), not scope names: two scopes a
     theme draws alike are equal, and a scope no theme has a colour for is plain text.
   - A token is wrong in a theme when it is drawn in none of the styles that theme gives the scopes

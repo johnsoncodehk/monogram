@@ -17,6 +17,7 @@ import {
   tokenPatternLeadingSource,
   tokenPatternLiteralPrefix,
   tokenPatternPrefixBeforeTrailingLookahead,
+  tokenPatternIsNever,
   tokenPatternLineRun,
   tokenPatternQuoteDelimAndEscape,
   tokenPatternSource,
@@ -3386,6 +3387,8 @@ function finishedRules(of: Grammar): TmGrammar {
     // Skip the element region's own tokens (`/>`, `</`, the text, the tag tokens): lexed only
     // inside the region, scoped by the element patterns, never a flat token match.
     if (regionOwnedTokens.has(tok.name)) continue;
+    // A token the lexer makes from indentation has no text to match: a rule for it is tried at every place and never holds.
+    if (tokenPatternIsNever(tok)) continue;
 
     const classified = tokenRole(tok);
     const scope = classified.scope;  // the @scope override wins inside tokenRole
@@ -3763,11 +3766,9 @@ function finishedRules(of: Grammar): TmGrammar {
     }
   }
 
-  // ── 2a. Block scalar (`|` / `>`) — a real begin/end region replacing the dead `(?!)` token ──
+  // ── 2a. Block scalar (`|` / `>`) — a region ──
   // The BlockScalar token is emitted by the lexer's indentation state machine (its pattern is a
-  // `never()` placeholder), so the flat token loop above produced a dead `(?!)` match for it and
-  // the verbatim body was never scoped — it fell through to the comment / plain rules (`# x` inside
-  // a body became a comment, the scalar "ended early", tabs mis-scoped). In TextMate the construct
+  // `never()` placeholder), so the flat token loop above has no rule for it. In TextMate the construct
   // is a REGION: the `|`/`>` introducer (+ optional indentation / chomping indicators) opens it and
   // the more-indented lines below are opaque string content, NEVER re-scanned. Everything is DERIVED
   // from `indent.blockScalar`: the introducer chars and the header signature, which mirrors the
@@ -3788,8 +3789,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // YAML structural literals DERIVED from the indent config (kept data-driven, NOT hardcoded in the
     // generator) — used by the block-scalar value-prefix (`bsVp`) and the multi-line plain-scalar fold
     // regions (§2a′/§2a″): the comment introducer, the compact indicators (`-`/`?`) as an alternation
-    // and a char class, the document markers (`---`/`...`), the flow brackets (for the key-scan
-    // exclusion class), and the mapping key/value separator (`:`). The one structural literal WITHOUT a
+    // and a char class, the document markers (`---`/`...`), and the mapping key/value separator (`:`). The one structural literal WITHOUT a
     // dedicated field — node-property `&`/`!` in `bsProp` below — is anchor/tag-specific (it comes from
     // the Anchor/Tag tokens, not the indent config) and stays inline.
     const ind = grammar.indent!;
@@ -3798,8 +3798,28 @@ function finishedRules(of: Grammar): TmGrammar {
     const compactAlt = (ind.compactIndicators ?? []).map((c) => `${escapeRegex(c)}[\\t ]`).join('|');
     const compactCls = `[${(ind.compactIndicators ?? []).map(escapeForCharClass).join('')}]`;
     const docAlt = (blockScalar.documentMarkers ?? []).map(escapeRegex).join('|');
-    const flowEx = `[^\\n${[...(ind.flowOpen ?? []), ...(ind.flowClose ?? [])].map(escapeForCharClass).join('')}]`;
     const kvSep = escapeRegex(ind.keyValueSeparator ?? ':');
+    // What stands before the `:` of a block mapping's entry: node properties, then a key as the grammar's own key
+    // tokens read it in block context: quoted, or plain up to the first `: ` and never into a ` #` comment. Every
+    // region below that asks whether a line is an entry asks with this. It is ATOMIC, because a key has one reading:
+    // a scan that may go on past the first `: ` takes `a: 'b' # c: d` for the key `a: 'b' # c`, and one that may read
+    // `'a''b'` as two scalars tries every split of a run of escapes.
+    const keyScopeName = facts.explicitKey?.keyScope ?? facts.flowCollections?.keyScope;
+    const keyDelims: string[] = [];
+    const keyShapes = grammar.tokens.filter(t => t.scope === keyScopeName)
+      .map(t => {
+        const key = tokenPatternPrefixBeforeTrailingLookahead({ pattern: t.blockPattern ?? t.pattern }), quote = key && tokenPatternQuoteDelimAndEscape({ pattern: key.body });
+        if (!quote) return key?.bodySource;
+        keyDelims.push(quote.delim);
+        // up to its closing quote: which escapes are legal inside makes no difference here
+        const q = escapeForCharClass(quote.delim), esc = quote.escape.startsWith('\\\\') ? '\\\\' : '';
+        return `${escapeRegex(quote.delim)}(?:${esc ? `${esc}.` : quote.escape}|[^${q}${esc}])*${escapeRegex(quote.delim)}`;
+      }).filter(k => k !== undefined);
+    const keyHead = keyShapes.length ? `(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>${keyShapes.join('|')})?[\\t ]*` : '[^\\n]*?';
+    // The same question about a line BELOW an open node, for a `while`: a scanner is compiled for it every time a region
+    // opens, so it is short. A line of text has no `: `, so whatever stands before one is a key, unless a comment is first.
+    const quoteRuns = keyDelims.map(q => `${escapeRegex(q)}[^${escapeForCharClass(q)}]*${escapeRegex(q)}`).join('|');
+    const entryBelow = `(?>${quoteRuns ? `(?:${quoteRuns})*+` : ''}.*?(?:${kvSep}(?=[\\t ]|$)|[\\t ]${cmtLit}))(?<!${cmtLit})`;
     const bsTok = grammar.tokens.find(t => t.name === blockScalar.token);
     const bsKey = blockScalar.token.toLowerCase();
     const bsScope = bsTok?.scope ?? 'string.unquoted.block';
@@ -3867,18 +3887,9 @@ function finishedRules(of: Grammar): TmGrammar {
       while: '\\G',
       patterns: funkyBody(contentScope),
     });
-    // The `|N`/`>N` indentation indicator (a digit with optional chomping in either order). For the
-    // EXPLICIT-indent block scalars (§2a‴) the digit is LITERAL (one region per digit), so the floor is
-    // known and the body needs no funky auto-detect: a simpler inner rule opens at the header EOL and
-    // paints every line the outer `\1 {N}` bound admits as block content via `contentName` (a deeper
-    // key-/comment-shaped body line is therefore NOT re-scoped — it is opaque block string).
+    // The `|N`/`>N` indentation indicator (a digit with optional chomping in either order). The digit is LITERAL (one
+    // latch per digit), so the floor is known and the body needs no auto-detect (`seqLatchExplicit`).
     const bsDigitAlt = (n: number) => `(?:${n}[-+]?|[-+]${n})`;
-    const bsExplicitIntroRule = (n: number) => ({
-      begin: `[\\t ]*(${introClass}${bsDigitAlt(n)})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
-      beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
-      while: '\\G',
-      contentName: bsContent,
-    });
     // Header-prefix token includes: re-scope the part of the header line BEFORE the introducer (a doc
     // marker / key / `:` / anchor / tag), since the line-start indent consume swallowed the engine
     // position past them. Derived from what this grammar actually emits (an unresolved include is a
@@ -3904,9 +3915,33 @@ function finishedRules(of: Grammar): TmGrammar {
     // mapping key + `:` separator, and node properties (anchors `&` / tags `!`) may sit before it —
     // never plain-scalar content. This is what stops `a: foo|` / `a: foo |` (plain scalars that merely
     // END in a pipe) from opening a region: after `a: ` the next token is `foo`, not a separator/
-    // key-colon/property, so the lookahead fails. The key arm matches up to the FIRST `: ` separator.
+    // key-colon/property, so the lookahead fails.
     const bsProp = '(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*';
-    const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*+(?:[^\\n]*?${kvSep}[\\t ]+)?${bsProp}`;
+    // A flow collection or a quoted scalar that its line leaves open (`key: [`, `key: 'a`) is held the same way: its lines
+    // stand deeper than its parent's column, or begin with the closing bracket or a comment, so a line that does neither
+    // ends a bracket or a quote nobody closes (one that is being typed). One with no key or dash before it has no such
+    // column, and stays open.
+    const flowPairs = facts.flowCollections?.colls ?? [], flowCc = (side: 'open' | 'close') => flowPairs.map(c => escapeForCharClass(c[side])).join('');
+    const quotedToks = grammar.tokens.filter(t => t.string && t.scope?.startsWith('string.') && repository[t.name.toLowerCase()]).flatMap(t => {
+      const q = tokenPatternQuoteDelimAndEscape(t);
+      return q ? [{ include: `#${t.name.toLowerCase()}`, ...q }] : [];
+    });
+    const openQuote = quotedToks.map(({ delim, escape }) => {
+      const q = escapeRegex(delim), byBackslash = escape.startsWith('\\\\');
+      return `${q}(?:${byBackslash ? '\\\\.' : escape}|[^${escapeForCharClass(delim)}${byBackslash ? '\\\\' : ''}\\n])*+${byBackslash ? '\\\\?' : ''}$`;
+    }).join('|');
+    const openFlow = flowPairs.length ? `[${flowCc('open')}][^${flowCc('close')}\\n]*$` : '';
+    const openNode = [openFlow, openQuote].filter(Boolean).join('|') || '(?!)';
+    const heldLine = flowPairs.length ? `[\\t ]*+(?=$|[${cmtCc}${flowCc('close')}])` : '[\\t ]*$';
+    const openLatches: TmPattern[] = [
+      ...(openFlow ? [{
+        begin: `(?=${openFlow})`,
+        while: `\\G(?=[\\t ]|$|[${cmtCc}${flowCc('close')}])`,
+        patterns: [...flowPairs.map(c => ({ include: c.colon ? '#flow-mapping' : '#flow-sequence' })), ...commentIncs],
+      }] : []),
+      ...(openQuote ? [{ begin: `(?=${openQuote})`, while: '\\G(?=[\\t ]|$)', patterns: [...quotedToks.map(({ include }) => ({ include })), ...commentIncs] }] : []),
+    ];
+    const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*+(?:${keyHead}${kvSep}[\\t ]+)?${bsProp}`;
     // ── 2a⁗. COMPACT-NESTED block scalar — a column-CARRYING nested region (monogram#12 #14) ──
     // A `|N`/`>N` (or auto-detect `|`) block scalar whose mapping sits inside a COMPACT block sequence
     // (`-  -  abc: |2`) has a content floor of `dashPrefixWidth + N`, where `dashPrefixWidth` is the full
@@ -3925,7 +3960,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // dash's own column + the run after the dash) each line, advancing `\G` to exactly `dashPrefixWidth`
     // before the innermost latch runs. Portable Oniguruma only (no `{\N}` backref-as-count, no
     // variable-length lookbehind): the dash level is `\G`-relative and self-recursive (one level per
-    // dash), and the explicit-N latch uses a LITERAL `{N}` floor (one region per digit, as §2a‴).
+    // dash), and the explicit-N latch uses a LITERAL `{N}` floor (one latch per digit: a captured digit as a repeat count is not portable).
     //
     // The dash level opens ONLY on a real block-scalar header — `(?:dash )*… key: … |/> (#|$)` — so a
     // plain compact nest (`- - a`, `- - k: v`) never matches it and still falls to §2c #block-sequence.
@@ -3944,7 +3979,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // separator + optional node properties + the block-scalar introducer (auto-detect `intro`, or the
     // explicit `introClass${bsDigitAlt(n)}`), then a blank/comment rest-of-line.
     const seqHeader = (header: string) =>
-      `(?:${seqLeadCls}[\\t ]+)*+[^\\n]*?${kvSep}[\\t ]+${bsProp}${header}[\\t ]*(?:#|$)`;
+      `(?:${seqLeadCls}[\\t ]+)*+${keyHead}${kvSep}[\\t ]+${bsProp}${header}`;
     // The innermost latch — IDENTICAL in shape to `bsIntroRule`: a whitespace-only `[\t ]*` lead-in (NOT
     // `\G`-anchored) so it matches the `|`/`>` introducer AFTER `bsHeaderIncs` have scoped the inline
     // header (`key:`/anchor/tag). Two flaws of a `\G`-anchored skip the no-`\G` form avoids: a `\G[^…]*`
@@ -3963,10 +3998,10 @@ function finishedRules(of: Grammar): TmGrammar {
       while: '\\G(?=[\\t ]|$)',
       patterns: funkyBody(bsContent),
     };
-    const seqLatchExplicit = (n: number) => ({
+    const seqLatchExplicit = (n: number, floor = n) => ({
       begin: `[\\t ]*(${introClass}${bsDigitAlt(n)})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
-      while: `\\G(?> {${n}}(?=[\\t ]|[\\t ]*${cmtLit}?)|[\\t ]*$)`,
+      while: `\\G(?> {${floor}}(?=[\\t ]|[\\t ]*${cmtLit}?)|[\\t ]*$)`,
       patterns: [{ begin: '$', while: '\\G', contentName: bsContent }],
     });
     // EVERY compact-sequence block-scalar level carries the FULL latch set, because a single `- ` entry's
@@ -3976,7 +4011,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // listed FIRST so a `|N` key takes the precise `{N}` floor; the AUTO latch is the fallback for a plain
     // `|`/`>`/`|-` (whose floor auto-detects from the first body line). Each latch keys on the block
     // scalar's OWN indicator, independent of which key opened the enclosing dash level.
-    const seqLatches = [...Array.from({ length: 9 }, (_, i) => seqLatchExplicit(i + 1)), seqLatchAuto];
+    const seqExplicitLatches = Array.from({ length: 9 }, (_, i) => seqLatchExplicit(i + 1)), seqLatches = [...seqExplicitLatches, seqLatchAuto];
     // The consuming dash-level region: `\G`-anchored (nests via the meta.stream `\G` re-anchor), opens on
     // one compact dash whose line carries a block-scalar header, CONSUMES `\1[ \t]\3` each line (so `\G`
     // advances by this level's width), and its body self-includes (deeper dash) + every latch + header
@@ -3988,8 +4023,8 @@ function finishedRules(of: Grammar): TmGrammar {
     const emitSeqBlockScalar = (selfKey: string, header: string, latches: TmPattern[]): TmPattern => ({
       begin: `\\G( *+)(${seqDashRe})([\\t ]++)(?=${seqHeader(header)})`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
-      while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${seqHeader(header)})|[\\t ]*$)`,
-      patterns: [{ include: `#${selfKey}` }, ...latches, ...bsHeaderIncs, ...commentIncs],
+      while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${entryBelow}[\\t ]+${bsProp}${header})|${heldLine})`,
+      patterns: [{ include: `#${selfKey}` }, ...latches, ...openLatches, ...bsHeaderIncs, ...commentIncs],
     });
     // Expose the introducer / inner-rule / header-includes to §2b (the `? |` explicit-key variant).
     bsIntro = intro;
@@ -3997,11 +4032,17 @@ function finishedRules(of: Grammar): TmGrammar {
     bsHeaderIncludes = bsHeaderIncs;
     bsIndicatorScope = bsIndicator;
     bsContentScope = bsContent;
-    repository[bsKey] = emitIndentRegion({
-      lookahead: `(?=${bsVp}${intro}[\\t ]*(?:#|$))`,
-      cont: '\\1[ \\t]',
-      patterns: [bsIntroRule(bsIndicator, bsContent), ...bsHeaderIncs],
-    });
+    // The `while` consumes the node's indentation, so that an indicator's digit (`|5`, monogram#12 #10) counts from there:
+    // it PINS the content indent at parent+N, where the auto-detected one would be the first content line's.
+    // `- - |` is #block-sequence's: its next item (`  - |`) stands deeper than the line, where this region would hold it.
+    const notCompact = seqDash ? `(?!${seqDashRe}[\\t ]+${seqDashRe}[\\t ])` : '';
+    const notBare = openFlow || openQuote ? `(?!(?:(?:${docAlt})[\\t ]+)?${bsProp}(?:${openNode}))` : '';
+    topPatterns.push({ include: `#${bsKey}` });
+    repository[bsKey] = {
+      begin: `^([ \\t]*+)(?=${bsVp}(?:${intro}[\\t ]*(?:#|$)|${openNode}))${notBare}${notCompact}`,
+      while: `\\G(?>\\1(?=[ \\t])|${heldLine})`,
+      patterns: [...seqLatches, ...openLatches, ...bsHeaderIncs, ...commentIncs],
+    };
     // DOCUMENT-ROOT block scalar (`--- |` / bare `|` at column 0, NO mapping key / sequence dash
     // before it). Such a node sits at the document level, whose indentation is "-1", so its body may
     // begin at COLUMN 0 (W4TN `--- |` / M7A3 bare `|`, both valid YAML). The node-indent–bounded
@@ -4027,7 +4068,7 @@ function finishedRules(of: Grammar): TmGrammar {
         // here — a `#`-led body line at column 0 is then block-scalar string, not a comment (#12/#15).
         begin: `^([\\t ]*)(?=(?:${docMark}[\\t ]+)?${intro}[\\t ]*(?:#|$))`,
         while: `\\G(?!${docMark})`,
-        patterns: [bsIntroRule(bsIndicator, bsContent), ...bsHeaderIncs],
+        patterns: [...seqExplicitLatches, bsIntroRule(bsIndicator, bsContent), ...bsHeaderIncs],
       };
       topPatterns.push({ include: `#${bsKey}-doc` });
     }
@@ -4038,33 +4079,17 @@ function finishedRules(of: Grammar): TmGrammar {
     // monogram#12 #14). ONE region opens on the AUTO `intro` (admits `|`/`>`/`|N`) and its body carries
     // ALL latches (`seqLatches`: explicit `{N}` floors + auto fallback), so every key of the entry's
     // mapping — even with mixed indicators — takes the right floor. Self-includes `#${bsKey}-seq`.
-    repository[`${bsKey}-seq`] = emitSeqBlockScalar(`${bsKey}-seq`, intro, seqLatches);
+    repository[`${bsKey}-seq`] = emitSeqBlockScalar(`${bsKey}-seq`, `(?:${intro}[\\t ]*(?:#|$)|${openNode})`, seqLatches);
     topPatterns.push({ include: `#${bsKey}-seq` });
-
-    // ── 2a‴. EXPLICIT-indent block scalars (`|N` / `>N`, monogram#12 #10) ──
-    // An explicit indentation indicator (`|5`) PINS the content indent at parent+N, OVERRIDING the
-    // funky body's auto-detect (which floors at the FIRST content line's indent). With `abc: |5` whose
-    // first body line is at column 6, auto-detect floors at 6, so a real body line at column 5
-    // (`# string 5`) is then SHALLOWER than the detected floor and RELEASED — re-scanned as a comment.
-    // The fix pins the floor to parent+N. TextMate cannot use a CAPTURED digit as a repeat count
-    // portably (RedCMD does, via Oniguruma `{\N}` backref-as-count + conditionals + subroutines — all
-    // rejected by Onigmo / GitHub-Linguist), so the only portable spelling is a region per digit with a
-    // LITERAL `{N}` count. Same structure as the auto-detect block scalars (forward-captured node indent
-    // + an inner introducer rule that opens the body at the header EOL); only two things change: the
-    // `while` bound is `\1 {N}` (parent+N) instead of `\1[ \t]` (parent+1), and the inner rule paints
-    // the body via `contentName` instead of the funky auto-detect (the floor is already known). Emitted
-    // for digits 1–9 in VALUE position (`key: |N`, nested, and doc-root `|N` / `--- |N` — `bsVp` admits
-    // the optional `---` / key / properties). The SEQUENCE-position explicit floor (`- a: |N`) is no
-    // longer a separate region: it is the `seqLatchExplicit(n)` latch carried inside the unified §2a⁗
-    // `${bsKey}-seq` region above. Ranked above the auto-detect value variant (scopeOrder).
-    for (let n = 1; n <= 9; n++) {
-      repository[`${bsKey}-explicit-${n}`] = emitIndentRegion({
-        lookahead: `(?=${bsVp}${introClass}${bsDigitAlt(n)}[\\t ]*(?:#|$))`,
-        cont: `\\1 {${n}}`,
-        patterns: [bsExplicitIntroRule(n), ...bsHeaderIncs],
-      });
-      topPatterns.push({ include: `#${bsKey}-explicit-${n}` });
-    }
+    // The item of a COMPACT sequence that is a block scalar itself (`- - |`, and the `- |` below it): the same carried
+    // column, one level. The body stands past the dash, so the `while` consumes the dash's column and no more, and an
+    // indicator's digit counts from the dash. Only #block-sequence lists it; a `- |` at a line's start is `${bsKey}`'s.
+    if (seqDash) repository[`${bsKey}-item`] = {
+      begin: `\\G( *+)(${seqDashRe})(?=[\\t ]++${bsProp}${intro}[\\t ]*(?:#|$))`,
+      beginCaptures: { '2': { name: `punctuation.${langName}` } },
+      while: '\\G(?>\\1[\\t ]|[\\t ]*$)',
+      patterns: [...Array.from({ length: 9 }, (_, i) => seqLatchExplicit(i + 1, i)), { ...seqLatchAuto, while: '\\G' }, ...bsHeaderIncs, ...commentIncs],
+    };
 
     // ── 2a′. Multi-line PLAIN scalar continuation (monogram#12 §6/§7) ──
     // A plain scalar may FOLD across a more-indented continuation line (`key: a\n  b` → "a b";
@@ -4098,27 +4123,24 @@ function finishedRules(of: Grammar): TmGrammar {
     // rules the parser uses — rather than from the `repository['plain']` proxy.
     const fold = facts.fold;
     if (repository['plain'] && fold) {
-      // The plain-scalar match, used ONLY as a zero-width `(?=plainSrc)` value-head probe below. The
-      // flow→block body loosening (`loosenBlockScalar`, in the flow section further down) runs AFTER
-      // this point, so this is the flow-body snapshot — irrelevant here, since a lookahead only needs
-      // the HEAD char class (identical in both variants) to confirm a plain value opens the line.
-      const plainSrc = repository['plain'].match!;
+      // The first character of a plain scalar in block context: what tells that a plain value stands here.
+      const plainTok = grammar.tokens.find(t => t.name.toLowerCase() === 'plain')!;
+      const plainSrc = tokenPatternLeadingSource({ pattern: plainTok.blockPattern ?? plainTok.pattern }) ?? repository['plain'].match!;
       // The continuation is PLAIN-scalar content, so it takes the plain token's own scope
       // (`string.unquoted.<lang>`) — not the block-scalar body scope `bsContent`
       // (`string.unquoted.block.<lang>`), which would mis-label a folded plain run as a block scalar.
       const plainContent = repository['plain'].name!;
       // A line (after its leading indent) that opens a STRUCTURAL node or comment, NOT plain content:
       // a `#` comment, a `- `/`? ` indicator (a `-1`/`?x` plain scalar is NOT one — the indicator needs
-      // a trailing space), or a mapping key (`…: ` / `…:`-EOL). `[^\n{}\[\]]*?` stops the key scan at a
-      // flow bracket (a `{`/`[` is flow, handled elsewhere), and `:(?:[\t ]|$)` requires the colon to be
+      // a trailing space), or a mapping key (`…: ` / `…:`-EOL, `keyHead`); `:(?:[\t ]|$)` requires the colon to be
       // a real key separator (`http://x` keeps its glued `:` → still plain content). Used as a NEGATIVE
       // lookahead to bound the fold at the first sibling/comment line, matching the parser's foldedPlain.
-      const structAhead = `(?:${cmtLit}|${compactAlt}|${flowEx}*?${kvSep}(?:[\\t ]|$))`;
+      const structAhead = `(?:${cmtLit}|${compactAlt}|${keyHead}${kvSep}(?:[\\t ]|$))`;
       // Fold-RELEASE variant (drops the `-`/`?` compact arm from structAhead, like §2c's foldExclude):
       // once an inline plain value has started, a strictly-deeper line (the `\\1[ \\t]+` already
       // guarantees it) that begins with `-`/`?` is plain-scalar CONTENT (a multi-line fold), not a
       // sibling node — only a comment or a real `key:` separator ends the fold. (monogram#12 AB8U.)
-      const foldRelease = `(?:${cmtLit}|${flowEx}*?${kvSep}(?:[\\t ]|$))`;
+      const foldRelease = `(?:${cmtLit}|${entryBelow})`;
       // ── VALUE-POSITION guard (the closed transform's hinge) ──
       // The IR-derived value-positions (valuePositions): the structural introducers (`-`/`?`/`:`) that
       // open an indented value block. A FOLD region must YIELD at a value-position — the indented block
@@ -4153,27 +4175,8 @@ function finishedRules(of: Grammar): TmGrammar {
       // and a BARE `key:` introducing a NESTED block (no inline value, EOL after `:`) is excluded
       // because both arms REQUIRE a value: the `:` arm needs `:[\t ]+` (colon + space + plain), and the
       // indicator arm needs `[-?][\t ]+` + plain. This is what keeps `key:\n  nested: v` and the bare
-      // `a: b\nc: d` sibling out of the fold. The mapping-key run is `[^\n{}\[\]]*?` (NO flow brackets):
-      // a flow collection (`{ a: b,\n  c }` / `a: { b: c,\n  d }`) is a multi-line begin/end region of
-      // its own — a `{`/`[` before the `:` means the `:` is a FLOW separator, not a block one, so the
-      // region must NOT open and steal those lines from #flow-mapping/#flow-sequence.
-      // The key-scan up to the `:` separator. A leading / embedded QUOTED scalar is consumed as one
-      // WHOLE escape-aware token (`fc.dq`/`fc.sq`) so its INTERNAL `:` is never mistaken for the key
-      // separator: a line-start double/single-quoted scalar with an inner colon (`"a: b"`) is ONE
-      // scalar, not a `key: value`, and must NOT open a fold (it falls to #dquote/#squote). The bare
-      // run excludes the quote chars so a quote can ONLY match via the token branch — otherwise the
-      // engine skips the (optional) token and the bare class re-swallows the opening quote, re-mis-
-      // reading the inner colon. Derived from the grammar's quoted-scalar tokens; a grammar with no
-      // quoted scalar keeps the plain `flowEx` scan (byte-identical).
-      // Each token is ATOMIC, as the lexer reads it: `'a''b'` is one scalar with an escaped quote, never the two
-      // scalars `'a'` `'b'`. The scan is retried at every length until a `:` fits; with both readings open it tried
-      // every split of a run of n escapes (2^n), and Oniguruma gave the line up unscoped.
-      const fcQuote = facts.flowCollections;
-      const quotedScalarToks = [fcQuote?.dq, fcQuote?.sq].filter((s): s is string => !!s);
-      const quoteCharCls = quotedScalarToks.map(t => escapeForCharClass(t[0] === '\\' ? t.slice(0, 2) : t[0])).join('');
-      const keyToSep = quotedScalarToks.length
-        ? `(?:${quotedScalarToks.map(t => `(?>${t})`).join('|')}|${flowEx.slice(0, -1)}${quoteCharCls}])*?`
-        : `${flowEx}*?`;
+      // `a: b\nc: d` sibling out of the fold. No key begins with a flow bracket, so a line of a flow collection
+      // (`{ a: b,\n  c }`) opens no fold: it stays with #flow-mapping/#flow-sequence.
       // The indicator-led arm (`-`/`?` then a value) and the bare `key:`-led arm. Each ends in a plain
       // VALUE confirmed by `(?=plainSrc)`. The indicator arm splits at the value-position guard: after
       // `(?:compactCls[\t ]+)+`, either a `key:` + INLINE plain value (`- a: hello`, the colon group
@@ -4183,7 +4186,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // a dispatch site), so `(?!key)` fails and the fold does not open — the indented value-block then
       // routes to the shared dispatch (the `-`/`?` indicator scoped structurally). The bare `key:` arm
       // needs `:[\t ]+` (an inline value), so a value-position `key:`-EOL never matches it either.
-      const plainVp = `(?:(?:${docAlt})[\\t ]+)?(?:(?:${compactCls}[\\t ]+)++(?:${keyToSep}${kvSep}[\\t ]+(?=${plainSrc})|(?=${plainSrc})${keyColonGuard})|${keyToSep}${kvSep}[\\t ]+(?=${plainSrc}))`;
+      const plainVp = `(?:(?:${docAlt})[\\t ]+)?(?:(?:${compactCls}[\\t ]+)++(?>${keyHead}${kvSep}(?:[\\t ]+|$)|)|${keyHead}${kvSep}[\\t ]+)(?=${plainSrc})`;
       // Header-line token includes: the same shape any plain `key: value` line gets, so the header is
       // scoped identically to the top level (only the CONTINUATION changes). Includes the typed-value
       // tokens (`#num`/`#boolnull`) so a SINGLE-line `a: 1` keeps `constant.numeric`, and the full
@@ -4222,7 +4225,7 @@ function finishedRules(of: Grammar): TmGrammar {
         const seqInKeyGuard = (ekInd && seqInd) ? `(?!${escapeRegex(ekInd)}[\\t ]+${escapeRegex(seqInd)}[\\t ])` : '';
         repository['plain-continuation'] = emitIndentRegion({
           lookahead: `(?=${seqInKeyGuard}${plainVp})`,
-          cont: `\\1[ \\t]+(?!${foldRelease})`,
+          cont: `\\1[ \\t]++(?!${foldRelease})`,
           blankFirst: true,
           patterns: [continuationRule, ...plainHeaderIncs],
         });
@@ -4250,7 +4253,7 @@ function finishedRules(of: Grammar): TmGrammar {
         // the guard is the explicit-key instance of "a fold yields to a value-position".
         repository['explicit-key-continuation'] = emitIndentRegion({
           lookahead: `(?=${escapeRegex(ekFold.indicator)}[\\t ]+(?=${plainSrc})${keyColonGuard})`,
-          cont: `\\1[ \\t]+(?!${foldRelease})`,
+          cont: `\\1[ \\t]++(?!${foldRelease})`,
           blankFirst: true,
           patterns: [ekContRule, ...plainHeaderIncs],
         });
@@ -4274,7 +4277,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // an inner `begin:$`/`while:\G` body swallows each following line as `string.unquoted` (stopping
       // before an inline ` #` comment, which then falls to `#comment`). structRelease extends §2a′'s
       // `structAhead` with the doc markers (a `---`/`...` ends a doc-body fold).
-      const structRelease = `(?:${cmtLit}|${compactAlt}|(?:${docAlt})(?:[\\t ]|$)|${flowEx}*?${kvSep}(?:[\\t ]|$))`;
+      const structRelease = `(?:${cmtLit}|${compactAlt}|(?:${docAlt})(?:[\\t ]|$)|${entryBelow})`;
       // The HEADER line is scoped by the normal token includes (so a standalone bare `42`/`true` keeps
       // its `#num`/`#boolnull` typing). A CONTINUATION line that opens with a non-token char (`%`, which
       // no header include matches) would leave that char unscoped and let a LATER `#plain` claim only the
@@ -4387,10 +4390,18 @@ function finishedRules(of: Grammar): TmGrammar {
         // `- x` is the mapping value's sequence item → `punctuation`) while `- - a\n   - b` (no value-position
         // `:`, so this never opens → the deeper `- b` folds via #block-fold → `string`). DERIVED from
         // `indent.keyValueSeparator`; its body is filled with the same dispatch at the END.
+        const noValueYet = `(?=[\\t ]*$|[\\t ]+${cmtLit})`;
         repository['block-value'] = {
-          begin: `${kvSep}(?=[\\t ]*$)`,
+          begin: `${kvSep}${noValueYet}`,
           beginCaptures: { '0': { name: `punctuation.${langName}` } },
           while: '\\G(?>(?=[\\t ])|[\\t ]*$)',
+          patterns: [],
+        };
+        // The same for an item that is only a tag or an anchor so far (`- !Join`, then its items below).
+        repository['block-value-properties'] = {
+          begin: `((?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]*)++)(?=$|${cmtLit})`,
+          beginCaptures: { '1': { patterns: ['anchor', 'tag'].filter(k => repository[k]).map(k => ({ include: `#${k}` })) } },
+          while: repository['block-value'].while,
           patterns: [],
         };
         // A deeper line (kept alive by the `while`'s arm 2) that is NOT a nested sibling folds into the
@@ -4404,7 +4415,7 @@ function finishedRules(of: Grammar): TmGrammar {
         // stopping before an inline ` #` (same idiom as the §2a′ continuation / §2a″ bareCont). Listed in
         // the region body right AFTER the self-include so a deeper COMPACT line opens a nested
         // #block-sequence instead of folding. (monogram#24 deeper residual.)
-        const foldExclude = `(?:${cmtLit}|${flowEx}*?${kvSep}(?:[\\t ]|$))`;
+        const foldExclude = `(?:${cmtLit}|${keyHead}${kvSep}(?:[\\t ]|$))`;
         repository['block-fold'] = {
           // group 1 is all of the indentation, or, before a comment or the line's end, all but what follows its last space.
           // Written as these two so that a line the exclusion refuses is read once, not once per space.
@@ -4662,54 +4673,18 @@ function finishedRules(of: Grammar): TmGrammar {
     // overlap with the scalar tokens); ranked before #punctuation so the bracket opens the region.
     for (const c of flow.colls) topPatterns.push({ include: c.colon ? '#flow-mapping' : '#flow-sequence' });
 
-    // ── Block-context plain scalars absorb the flow-indicator chars (`{`,`}`,`[`,`]`,`,`) ──
-    // These chars are indicators ONLY inside a flow region (now handled above); in BLOCK context
-    // they are ordinary plain-scalar content (`- bla]keks: foo`, a key with `]`; a key full of
-    // `[]{},` punctuation — yaml-test-suite AZW3 / 2EBW). The shared token EXCLUDES them from its
-    // body (the parser's context-free lexer needs that to stop a flow scalar at a `,`/`]`), but the
-    // block-context TM rule — reached only OUTSIDE a flow region (the flow regions never include the
-    // top-level plain/key tokens; they use #flow-plain/#flow-key-plain) — can safely absorb them.
-    // Transform: in the broad plain scalar (string.unquoted) and its key variant (the key scope),
-    // drop the flow-boundary chars from the BODY's NEGATED character classes only — never from the
-    // LEADING char (a scalar still can't START with `{`/`[`, which opens a flow region) nor from the
-    // trailing key-separator's POSITIVE lookahead. Derived from `flowOpen`/`flowClose`/separator, so
-    // it is agnostic and fires only for an indentation grammar that declares flow collections.
-    const boundaryChars = new Set(flow.colls.flatMap(c => [c.open, c.close, c.sep]));
-    const firstGroupLen = (pat: string): number => {
-      if (pat[0] !== '(') return 0;
-      let depth = 0;
-      for (let i = 0; i < pat.length; i++) {
-        if (pat[i] === '\\') { i++; continue; }
-        if (pat[i] === '(') depth++;
-        else if (pat[i] === ')') { depth--; if (depth === 0) return i + 1; }
+    // ── A token that reads differently in block context ──
+    // In a flow collection `,` `[` `]` `{` `}` end a plain scalar; in block text they are content (`a: b, c`,
+    // `x[0]: 1`, `15, 20` is no number). The grammar states both readings (`pattern`, `blockPattern`). The rules
+    // above took the first; the top level is block text and takes the second, and #flow-node keeps the first.
+    for (const t of grammar.tokens) {
+      const key = t.name.toLowerCase(), rule = repository[key], block = tokenBlockPatternSource(t);
+      if (!rule?.match || block === undefined) continue;
+      for (const i of repository['flow-node'].patterns as { include?: string }[]) if (i.include === `#${key}`) {
+        i.include = `#flow-${key}`;
+        repository[`flow-${key}`] = { ...rule };
       }
-      return 0;
-    };
-    // Remove the boundary chars from every NEGATED class `[^…]` in `s` (positive classes untouched).
-    // Handles both bare (`,`,`{`,`}`) and escaped (`\[`,`\]`) forms of a boundary char in the class.
-    const stripBoundaryFromNegatedClasses = (s: string): string =>
-      s.replace(/\[\^((?:\\.|[^\]\\])*)\]/g, (_whole, inner: string) => {
-        let out = '', i = 0;
-        while (i < inner.length) {
-          if (inner[i] === '\\') {
-            if (boundaryChars.has(inner[i + 1])) { i += 2; continue; }   // drop escaped boundary char
-            out += inner.slice(i, i + 2); i += 2; continue;
-          }
-          if (boundaryChars.has(inner[i])) { i++; continue; }            // drop bare boundary char
-          out += inner[i++];
-        }
-        return `[^${out}]`;
-      });
-    const loosenBlockScalar = (pat: string): string => {
-      const lead = firstGroupLen(pat);
-      if (!lead) return pat;
-      return pat.slice(0, lead) + stripBoundaryFromNegatedClasses(pat.slice(lead));
-    };
-    // Identify the block plain & key repo entries by their DERIVED scopes (not by name) and loosen.
-    for (const entry of Object.values(repository)) {
-      if (!entry.match || !entry.name) continue;
-      const scope = entry.name.replace(new RegExp(`\\.${ln}$`), '');
-      if (scope === flow.plainScope || scope === flow.keyScope) entry.match = loosenBlockScalar(entry.match);
+      rule.match = block;
     }
   }
 
@@ -7456,13 +7431,8 @@ function finishedRules(of: Grammar): TmGrammar {
     //     (those carry a leading `-`/`?` its lookahead forbids).
     //   • the plain `blockscalar` is the fallback (bare `|`, `key: |`, `--- |` with an indented body).
     const bsRank = grammar.indent?.blockScalar?.token.toLowerCase();
-    // EXPLICIT-indent block scalars (`|N`, §2a‴) must out-rank their auto-detect counterparts so a
-    // `|N` header takes the digit-aware floor. The unified sequence region (`${bsRank}-seq`, §2a⁗) ranks
-    // above the value `-explicit-` variant: a `- …: |N` line matches BOTH (the value `bsVp` admits a
-    // leading `- `), and only the sequence region carries the dash column, so it must win. It stays below
-    // `blockscalar-key` (0.55) so a `? |N` explicit-key block scalar still scopes its `?` as the map key
-    // (and `-seq` requires a leading dash its lookahead forbids for `? |`, so they never truly collide).
-    if (bsRank && key.startsWith(`${bsRank}-explicit-`)) return 0.57;
+    // The unified sequence region (`${bsRank}-seq`, §2a⁗) ranks above the value variant: a `- …: |` line matches BOTH (the
+    // value `bsVp` admits a leading `- `), and only the sequence region carries the dash column, so it must win.
     if (bsRank && key === `${bsRank}-seq`) return 0.5;
     if (key === 'blockscalar-key') return 0.55;
     if (bsRank && key === `${bsRank}-doc`) return 0.58;
@@ -7594,6 +7564,7 @@ function finishedRules(of: Grammar): TmGrammar {
   // nested sequence folds into the item's plain scalar (monogram#24 deeper residual), while a deeper
   // COMPACT line still re-opens #block-sequence first.
   if (repository['block-sequence']) {
+    const bsKeyOf = grammar.indent?.blockScalar?.token.toLowerCase();
     const body = orderedPatterns.filter(p => p.include !== '#plain-continuation' && p.include !== '#plain-bare-fold');
     if (repository['block-fold']) {
       const selfAt = body.findIndex(p => p.include === '#block-sequence');
@@ -7604,14 +7575,15 @@ function finishedRules(of: Grammar): TmGrammar {
     // inside this region (a sibling item's value) — never a top-level include.
     if (repository['block-value']) {
       const foldAt = body.findIndex(p => p.include === '#block-fold');
-      if (foldAt >= 0) body.splice(foldAt, 0, { include: '#block-value' });
+      if (foldAt >= 0) body.splice(foldAt, 0, { include: '#block-value' }, { include: '#block-value-properties' });
     }
+    if (bsKeyOf && repository[`${bsKeyOf}-item`]) body.unshift({ include: `#${bsKeyOf}-item` });
     const seqBody = [...body, { include: '#block-plain-item' }];
     repository['block-sequence'].patterns = seqBody;
     // The value block RE-DISPATCHES its deeper nodes through the SAME body, with #block-fold REMOVED (a value
     // block's deeper lines are structural — a sequence item / mapping entry — not a plain-scalar fold). It
     // self-includes #block-value (a nested `key:`-EOL value) and #block-sequence (a deeper compact sequence).
-    if (repository['block-value']) repository['block-value'].patterns = seqBody.filter(p => p.include !== '#block-fold');
+    for (const key of ['block-value', 'block-value-properties']) if (repository[key]) repository[key].patterns = seqBody.filter(p => p.include !== '#block-fold');
   }
   // An outer dash level of a compact nest (`- - a: |` … `    b: c`) goes on at a line its inner level
   // ended at, so it reads the values of such a line: every token rule, none of the line-spanning ones.

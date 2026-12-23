@@ -4,6 +4,7 @@
 //   node test/real-code.ts --fetch           everything (the readme-bench workflow; about 1 GB)
 //   node test/real-code.ts --fetch=sample    the themes, the grammars HTML embeds and the gate's small sample (about 5 MB); CI's
 //                                            gates job and test/check.ts do it once before the gates start
+//   node test/real-code.ts --fetch=yaml,html these languages alone
 //   node test/real-code.ts --fetch --unseen  the second corpus (below), then `node test/style-grade.ts <ts|tsx|js|jsx> --unseen`
 // Every source is pinned by package version or commit, so the same revision of this repository always
 // measures the same files. Moving a pin moves the README's numbers: do it on its own.
@@ -66,7 +67,7 @@ const CORPUS: Record<Lang, Record<string, number>> = {
 const EXTENSIONS: Record<Lang, string[]> = { ts: ['.ts', '.mts', '.cts'], tsx: ['.tsx'], js: ['.js', '.mjs', '.cjs'], jsx: ['.jsx', '.js'], html: ['.html', '.htm'], yaml: ['.yaml', '.yml'] };
 
 // A SECOND corpus, taken with `--unseen` (by the fetch and by test/style-grade.ts alike): code of projects the
-// grammars were never fitted to, to see how well they do there. No gate and no published figure reads it.
+// grammars were never fitted to, to see how well they do there. The README's table has a row of it for HTML and YAML; no gate reads it.
 // How it was chosen, before any count of it: well-known projects that are not in the corpus above and not by its
 // authors, in mixed styles; each at the head of its default branch on 2026-12-22; every file of the grammar's
 // extensions except trees of fixtures, dependencies, build output and generated code; the per-source limit below
@@ -124,13 +125,54 @@ const UNSEEN_GIT: typeof GIT = {
   mastodon: ['mastodon/mastodon', '6e98c3131289330628cf8bc138580be77dadb4f1', unseen('*.jsx', '*.js')],
   forem: ['forem/forem', '4a8138dd3405be257463a0b29043a527cca776ea', unseen('*.jsx', '*.js')],
   reactstrap: ['reactstrap/reactstrap', '090bc1eeb19bcc269970151d330c6bc03f731635', unseen('*.jsx', '*.js')],
+  // YAML
+  pytorch: ['pytorch/pytorch', 'bd81eba9f6b90faa8cb87936237022e029ec2588', unseen('/.github/**/*.yaml', '/.github/**/*.yml')],
+  'dotnet-runtime': ['dotnet/runtime', '09091c65dd8c7b879706b4136f539ca4269a5658', unseen('/eng/**/*.yaml', '/eng/**/*.yml')],
+  gitlab: ['gitlabhq/gitlabhq', 'd7b9a6176ab4e279465ba3ee09922cde2b74de47', unseen('/.gitlab/**/*.yaml', '/.gitlab/**/*.yml', '/lib/gitlab/ci/templates/**/*.yaml', '/lib/gitlab/ci/templates/**/*.yml')],
+  istio: ['istio/istio', 'ef1fd47927a2d43fe30a6eb77fec3ff44c1c83aa', unseen('*.yaml', '*.yml')],
+  'argo-cd': ['argoproj/argo-cd', '55b9544d51f4390ba227c9fa39b4199d0a6b2c04', unseen('*.yaml', '*.yml')],
+  cilium: ['cilium/cilium', '9680a3137339c251c38f706ded91e9ddb39a9b9c', unseen('/examples/**/*.yaml', '/examples/**/*.yml')],
+  'microservices-demo': ['GoogleCloudPlatform/microservices-demo', '097f332bca595d1fa12c1550cf993467bbf5dab3', unseen('*.yaml', '*.yml')],
+  'compose-examples': ['Haxxnet/Compose-Examples', 'c36339d64fb7d52d941c83c204537823c5d85a23', unseen('*.yaml', '*.yml')],
+  'sentry-self-hosted': ['getsentry/self-hosted', '673924c0c0b73177bf2128aa76f912fcd904f0a8', unseen('*.yaml', '*.yml')],
+  'learn-openapis': ['OAI/learn.openapis.org', 'e2a7747e4483544babff9210c1ac98e8ff667fae', unseen('*.yaml', '*.yml')],
+  'digitalocean-openapi': ['digitalocean/openapi', '535aaebf08336e80169b17e3719e351cc82e1f02', unseen('*.yaml', '*.yml')],
+  'mattermost-api': ['mattermost/mattermost', '0d64fc2f7d9941dca70dc8a15556f2e786e4f32b', unseen('/api/**/*.yaml', '/api/**/*.yml')],
+  'ansible-for-devops': ['geerlingguy/ansible-for-devops', '86e1bf80098239cd995d54217585e8d61117d2e7', unseen('*.yaml', '*.yml')],
+  debops: ['debops/debops', '70770643bab850db718446f94c06679f508d3bc9', unseen('*.yaml', '*.yml')],
+  sigma: ['SigmaHQ/sigma', '7e5653f48a85fd2e12f79f2ead7451776e49dce0', unseen('*.yaml', '*.yml')],
+  'semgrep-rules': ['semgrep/semgrep-rules', 'bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3', unseen('*.yaml', '*.yml')],
+  'semantic-conventions': ['open-telemetry/semantic-conventions', '444f2e492be10f9b52b483a0bf68582c55a0fa9d', unseen('*.yaml', '*.yml')],
+  rubocop: ['rubocop/rubocop', '653809ce3e19674a1fa62f91ae24919f476983a6', unseen('*.yaml', '*.yml')],
+  'discourse-config': ['discourse/discourse', '6c43c0cfbd3604123c8b5e5c5a02bf60c3544b73', unseen('/config/**/*.yaml', '/config/**/*.yml')],
+  esphome: ['esphome/esphome', '96eb5c7e2e6295ca44ce06b24deab2773bd92442', unseen('*.yaml', '*.yml')],
+  'cloudformation-templates': ['aws-cloudformation/aws-cloudformation-templates', 'a0f43bc6d20813052892546f445037cf84c75b54', unseen('*.yaml', '*.yml')],
+  'elasticsearch-spec': ['elastic/elasticsearch', '5275dadd870f994e2a8ff3aa3a45d88d604c47d0', unseen('/rest-api-spec/**/*.yaml', '/rest-api-spec/**/*.yml')],
+  beats: ['elastic/beats', '0b6c8143081f2cfa553338b4fc0a24c5a5d9824f', unseen('*.yaml', '*.yml')],
+  // HTML
+  'sb-admin-2': ['StartBootstrap/startbootstrap-sb-admin-2', 'f0309881ef82794a1bd6257cd321801bc38a0f3d', unseen('*.html', '*.htm')],
+  reveal: ['hakimel/reveal.js', 'e240e175232fa2de660a02bc0d7bf5f655b159bb', unseen('*.html', '*.htm')],
+  impress: ['impress/impress.js', 'b44b9694b41fd2c076c3d1ad7a0c3e0cea9eb262', unseen('*.html', '*.htm')],
+  'backbone-docs': ['jashkenas/backbone', '79ce81ea7c55ab440fc201c964fe44706e5c57ac', unseen('*.html', '*.htm')],
+  'underscore-docs': ['jashkenas/underscore', '6b47c22d0271cc166391de342a71b024a609a48c', unseen('*.html', '*.htm')],
+  'aria-practices': ['w3c/aria-practices', 'cd214bd34a458293874367971d546c7c08c0e5d7', unseen('*.html', '*.htm')],
+  wcag: ['w3c/wcag', 'd319a6c62f7fd585e4bbbf549f07a15bdeadcd71', unseen('*.html', '*.htm')],
+  jdk: ['openjdk/jdk', '49abe2cbdd20c708c4ef3f53880cfe0beff67328', unseen('/src/**/*.html', '/src/**/*.htm')],
+  'responsive-email': ['leemunroe/responsive-html-email-template', '60b5b6ddf9600e4b7d7e1ef60e5a3a8f1e56e186', unseen('*.html', '*.htm')],
+  cerberus: ['TedGoas/Cerberus', 'af3cec9dd12fbbea0c6e9a1b0bf82a0479726957', unseen('*.html', '*.htm')],
+  'mailgun-templates': ['mailgun/transactional-email-templates', 'e05e59e8c1e0fa7ffbacc7a165a609fd37c590b5', unseen('*.html', '*.htm')],
+  'openbsd-www': ['openbsd/www', '93220f0e2e82b4c9cec9f67acf452d09a4a825c6', unseen('*.html', '*.htm')],
+  'jquery-ui': ['jquery/jquery-ui', 'dcf10556bbcfdf3e10e3ea30966482e201191411', unseen('*.html', '*.htm')],
+  'three-examples': ['mrdoob/three.js', '21a2e131ee587adabae92578eedb819ff181b151', unseen('/examples/**/*.html', '/examples/**/*.htm')],
+  'tfjs-examples': ['tensorflow/tfjs-examples', '51430d697acd332f9d89fefe6df2fd90537d9e96', unseen('*.html', '*.htm')],
 };
 const UNSEEN_CORPUS: typeof CORPUS = {
   ts: { nest: 150, angular: 150, typeorm: 150, effect: 150, 'fp-ts': 150, vue: 150, vite: 150, prisma: 150, n8n: 150, echarts: 150, rollup: 150, 'redux-toolkit': 150, 'graphql-js': 150, hono: 150, 'deno-std': 150, lexical: 150, pixijs: 150 },
   tsx: { grafana: 150, superset: 150, 'ant-design': 150, mantine: 150, outline: 150, posthog: 150, calcom: 150, mattermost: 150, radix: 150, twenty: 150 },
   js: { jquery: 120, backbone: 120, underscore: 120, moment: 120, webpack: 120, eslint: 120, prettier: 120, ghost: 120, node: 120, chartjs: 120, videojs: 120, ramda: 120, webtorrent: 120, pdfjs: 120, discourse: 120 },
   jsx: { calypso: 150, gutenberg: 150, mastodon: 150, forem: 150, reactstrap: 150 },
-  html: {}, yaml: {},
+  html: { 'sb-admin-2': 100, reveal: 100, impress: 100, 'backbone-docs': 100, 'underscore-docs': 100, 'aria-practices': 100, wcag: 100, jdk: 100, 'responsive-email': 100, cerberus: 100, 'mailgun-templates': 100, 'openbsd-www': 100, 'jquery-ui': 100, 'three-examples': 100, 'tfjs-examples': 100 },
+  yaml: { pytorch: 80, 'dotnet-runtime': 80, gitlab: 80, istio: 80, 'argo-cd': 80, cilium: 80, 'microservices-demo': 80, 'compose-examples': 80, 'sentry-self-hosted': 80, 'learn-openapis': 80, 'digitalocean-openapi': 80, 'mattermost-api': 80, 'ansible-for-devops': 80, debops: 80, sigma: 80, 'semgrep-rules': 80, 'semantic-conventions': 80, rubocop: 80, 'discourse-config': 80, esphome: 80, 'cloudformation-templates': 80, 'elasticsearch-spec': 80, beats: 80 },
 };
 const UNSEEN = process.argv.includes('--unseen');
 if (UNSEEN) Object.assign(GIT, UNSEEN_GIT);
@@ -357,8 +399,10 @@ export const sampleFiles = (lang: Lang): CodeFile[] => SAMPLE[lang].map((name) =
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--fetch=sample')) await fetchSample();
+  const some = process.argv.find((a) => a.startsWith('--fetch='))?.slice(8).split(',') ?? [];
+  if (some[0] === 'sample') await fetchSample();
+  else if (some.length && some.every((l) => l in CORPUS)) { await fetchSample(); await officials(Object.keys(OFFICIAL)); for (const l of some) await fetchCorpus(l as Lang); }
   else if (process.argv.includes('--fetch')) await fetchAll();
-  else { console.error('usage: node test/real-code.ts --fetch[=sample]'); process.exit(1); }
+  else { console.error('usage: node test/real-code.ts --fetch[=sample|=<ts|tsx|js|jsx|html|yaml>,...] [--unseen]'); process.exit(1); }
   console.log(`real code: present in ${CACHE}`);
 }

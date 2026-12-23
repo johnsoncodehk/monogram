@@ -97,7 +97,8 @@ check('rejects a statement with no value', !accepts('A='));
 const tm = generateTmLanguage(g);
 check('TextMate grammar has a non-empty repository', !!tm.repository && Object.keys(tm.repository).length > 0);
 check('TextMate grammar has patterns', Array.isArray(tm.patterns) && tm.patterns.length > 0);
-check('TextMate: NEWLINE is an invisible never-match (?!) rule (same convention as YAML indent tokens)', tm.repository.newline?.match === '(?!)');
+check('TextMate: NEWLINE has no text to match, so it has no rule (as the YAML indent tokens) and nothing includes one',
+  !('newline' in tm.repository) && !JSON.stringify(tm).includes('"#newline"'));
 
 // ── 4. Monarch: generates without error ──
 const mon = generateMonarch(g);

@@ -9,7 +9,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-efql"
+          "include": "#comment-list-yqkb"
         }
       ]
     },
@@ -19,7 +19,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-efql"
+          "include": "#comment-list-yqkb"
         }
       ]
     }
@@ -131,261 +131,186 @@
       "name": "storage.type.tag.yaml",
       "match": "!(?:<[^>]*>|[^\\t\\n\\f\\r \\[\\]{},]*)"
     },
-    "blockscalar": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
-      "patterns": [
-        {
-          "include": "#control-flow-block-scalar-list-mgav"
-        }
-      ]
-    },
     "key": {
       "name": "entity.name.tag.yaml",
-      "match": "(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))"
+      "match": "(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$))"
     },
-    "indent": {
-      "name": "variable.other.readwrite.yaml",
-      "match": "(?!)"
-    },
-    "dedent": {
-      "name": "variable.other.yaml",
-      "match": "(?!)"
-    },
-    "newline": {
-      "name": "variable.other.yaml",
-      "match": "(?!)"
+    "blockscalar": {
+      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*(?:[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$)|[\\[{][^\\]}\\n]*$|\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$))(?!(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*(?:[\\[{][^\\]}\\n]*$|\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$))(?!-[\\t ]+-[\\t ])",
+      "while": "\\G(?>\\1(?=[ \\t])|[\\t ]*+(?=$|[#\\]}]))",
+      "patterns": [
+        {
+          "include": "#control-flow-block-scalar-bfjt"
+        },
+        {
+          "include": "#control-flow-block-scalar-azfx"
+        },
+        {
+          "include": "#control-flow-block-scalar-reld"
+        },
+        {
+          "include": "#control-flow-block-scalar-knci"
+        },
+        {
+          "include": "#control-flow-block-scalar-rxzm"
+        },
+        {
+          "include": "#control-flow-block-scalar-ehyk"
+        },
+        {
+          "include": "#control-flow-block-scalar-jkta"
+        },
+        {
+          "include": "#control-flow-block-scalar-mmxl"
+        },
+        {
+          "include": "#control-flow-block-scalar-xmge"
+        },
+        {
+          "include": "#control-flow-block-scalar-rkqq"
+        },
+        {
+          "include": "#flow-sequence-bejl"
+        },
+        {
+          "include": "#dquote-lxmu"
+        },
+        {
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
     },
     "blockscalar-doc": {
       "begin": "^([\\t ]*)(?=(?:(?:---|\\.\\.\\.)(?=[\\t ]|$)[\\t ]+)?[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))",
       "while": "\\G(?!(?:---|\\.\\.\\.)(?=[\\t ]|$))",
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-list-mgav"
+          "include": "#control-flow-block-scalar-bfjt"
+        },
+        {
+          "include": "#control-flow-block-scalar-azfx"
+        },
+        {
+          "include": "#control-flow-block-scalar-reld"
+        },
+        {
+          "include": "#control-flow-block-scalar-knci"
+        },
+        {
+          "include": "#control-flow-block-scalar-rxzm"
+        },
+        {
+          "include": "#control-flow-block-scalar-ehyk"
+        },
+        {
+          "include": "#control-flow-block-scalar-jkta"
+        },
+        {
+          "include": "#control-flow-block-scalar-mmxl"
+        },
+        {
+          "include": "#control-flow-block-scalar-xmge"
+        },
+        {
+          "include": "#control-flow-block-scalar-gogl"
+        },
+        {
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
     "blockscalar-seq": {
-      "begin": "\\G( *+)(-)([\\t ]++)(?=(?:[\\-?][\\t ]+)*+[^\\n]*?:[\\t ]+(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))",
+      "begin": "\\G( *+)(-)([\\t ]++)(?=(?:[\\-?][\\t ]+)*+(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:[\\t ]+(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*(?:[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$)|[\\[{][^\\]}\\n]*$|\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$))",
       "beginCaptures": {
         "2": {
           "name": "punctuation.yaml"
         }
       },
-      "while": "\\G(?>\\1[\\t ]\\3(?=[\\t ]|(?:[\\-?][\\t ]+)*+[^\\n]*?:[\\t ]+(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))|[\\t ]*$)",
+      "while": "\\G(?>\\1[\\t ]\\3(?=[\\t ]|(?>(?:\"[^\"]*\"|'[^']*')*+.*?(?::(?=[\\t ]|$)|[\\t ]#))(?<!#)[\\t ]+(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*(?:[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$)|[\\[{][^\\]}\\n]*$|\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$))|[\\t ]*+(?=$|[#\\]}]))",
       "patterns": [
         {
           "include": "#blockscalar-seq"
         },
         {
-          "begin": "[\\t ]*([|>](?:1[-+]?|[-+]1))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-bfjt"
         },
         {
-          "begin": "[\\t ]*([|>](?:2[-+]?|[-+]2))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-azfx"
         },
         {
-          "begin": "[\\t ]*([|>](?:3[-+]?|[-+]3))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-reld"
         },
         {
-          "begin": "[\\t ]*([|>](?:4[-+]?|[-+]4))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-knci"
         },
         {
-          "begin": "[\\t ]*([|>](?:5[-+]?|[-+]5))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-rxzm"
         },
         {
-          "begin": "[\\t ]*([|>](?:6[-+]?|[-+]6))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-ehyk"
         },
         {
-          "begin": "[\\t ]*([|>](?:7[-+]?|[-+]7))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-jkta"
         },
         {
-          "begin": "[\\t ]*([|>](?:8[-+]?|[-+]8))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-mmxl"
         },
         {
-          "begin": "[\\t ]*([|>](?:9[-+]?|[-+]9))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?> {9}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-mizi"
-            }
-          ]
+          "include": "#control-flow-block-scalar-xmge"
         },
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G(?=[\\t ]|$)",
-          "patterns": [
-            {
-              "include": "#unquoted-block-lanr"
-            }
-          ]
+          "include": "#control-flow-block-scalar-rkqq"
+        },
+        {
+          "include": "#flow-sequence-bejl"
+        },
+        {
+          "include": "#dquote-lxmu"
         },
         {
           "include": "#comment"
@@ -430,22 +355,18 @@
           "include": "#alias"
         },
         {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
           "include": "#anchor"
         }
       ]
     },
-    "blockscalar-explicit-1": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:1[-+]?|[-+]1)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {1}|[ \\t]*$)",
+    "blockscalar-item": {
+      "begin": "\\G( *+)(-)(?=[\\t ]++(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?[\\t ]*(?:#|$))",
+      "beginCaptures": {
+        "2": {
+          "name": "punctuation.yaml"
+        }
+      },
+      "while": "\\G(?>\\1[\\t ]|[\\t ]*$)",
       "patterns": [
         {
           "begin": "[\\t ]*([|>](?:1[-+]?|[-+]1))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
@@ -461,39 +382,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {0}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-2": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:2[-+]?|[-+]2)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {2}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:2[-+]?|[-+]2))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -508,39 +403,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-3": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:3[-+]?|[-+]3)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {3}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:3[-+]?|[-+]3))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -555,39 +424,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-4": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:4[-+]?|[-+]4)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {4}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:4[-+]?|[-+]4))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -602,39 +445,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-5": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:5[-+]?|[-+]5)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {5}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:5[-+]?|[-+]5))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -649,39 +466,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-6": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:6[-+]?|[-+]6)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {6}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:6[-+]?|[-+]6))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -696,39 +487,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-7": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:7[-+]?|[-+]7)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {7}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:7[-+]?|[-+]7))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -743,39 +508,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-8": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:8[-+]?|[-+]8)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {8}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:8[-+]?|[-+]8))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -790,39 +529,13 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
         },
-        {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
-        }
-      ]
-    },
-    "blockscalar-explicit-9": {
-      "begin": "^([ \\t]*+)(?=(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:[\\-?][\\t ]+)*+(?:[^\\n]*?:[\\t ]+)?(?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*[|>](?:9[-+]?|[-+]9)[\\t ]*(?:#|$))",
-      "while": "\\G(?=\\1 {9}|[ \\t]*$)",
-      "patterns": [
         {
           "begin": "[\\t ]*([|>](?:9[-+]?|[-+]9))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
           "beginCaptures": {
@@ -837,8 +550,15 @@
               ]
             }
           },
-          "while": "\\G",
-          "contentName": "string.unquoted.block.yaml"
+          "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+          "patterns": [
+            {
+              "include": "#unquoted-block-mizi"
+            }
+          ]
+        },
+        {
+          "include": "#control-flow-block-scalar-gogl"
         },
         {
           "include": "#docstart-to-docend"
@@ -863,12 +583,15 @@
         },
         {
           "include": "#punctuation"
+        },
+        {
+          "include": "#comment"
         }
       ]
     },
     "plain-continuation": {
-      "begin": "^([ \\t]*+)(?=(?!\\?[\\t ]+-[\\t ])(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:(?:[\\-?][\\t ]+)++(?:(?:(?>\"(?:\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)|[^\"\\\\])*\")|(?>'(?:''|[^'])*')|[^\\n\\[{\\]}\"'])*?:[\\t ]+(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)|(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)(?!(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$))))|(?:(?>\"(?:\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)|[^\"\\\\])*\")|(?>'(?:''|[^'])*')|[^\\n\\[{\\]}\"'])*?:[\\t ]+(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)))",
-      "while": "\\G(?=[ \\t]*$|\\1[ \\t]+(?!(?:#|[^\\n\\[{\\]}]*?:(?:[\\t ]|$))))",
+      "begin": "^([ \\t]*+)(?=(?!\\?[\\t ]+-[\\t ])(?:(?:---|\\.\\.\\.)[\\t ]+)?(?:(?:[\\-?][\\t ]+)++(?>(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:(?:[\\t ]+|$)|)|(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:[\\t ]+)(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ])))",
+      "while": "\\G(?=[ \\t]*$|\\1[ \\t]++(?!(?:#|(?>(?:\"[^\"]*\"|'[^']*')*+.*?(?::(?=[\\t ]|$)|[\\t ]#))(?<!#))))",
       "patterns": [
         {
           "match": "\\G[\\t ]+(?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*",
@@ -907,8 +630,8 @@
       ]
     },
     "explicit-key-continuation": {
-      "begin": "^([ \\t]*+)(?=\\?[\\t ]+(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)(?!(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$))))",
-      "while": "\\G(?=[ \\t]*$|\\1[ \\t]+(?!(?:#|[^\\n\\[{\\]}]*?:(?:[\\t ]|$))))",
+      "begin": "^([ \\t]*+)(?=\\?[\\t ]+(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?!(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$))))",
+      "while": "\\G(?=[ \\t]*$|\\1[ \\t]++(?!(?:#|(?>(?:\"[^\"]*\"|'[^']*')*+.*?(?::(?=[\\t ]|$)|[\\t ]#))(?<!#))))",
       "patterns": [
         {
           "match": "\\G[\\t ]+(?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*",
@@ -947,8 +670,8 @@
       ]
     },
     "plain-bare-fold": {
-      "begin": "^([ \\t]*+)(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)(?!(?:#|-[\\t ]|\\?[\\t ]|(?:---|\\.\\.\\.)(?:[\\t ]|$)|[^\\n\\[{\\]}]*?:(?:[\\t ]|$)))",
-      "while": "\\G(?=[ \\t]*$|\\1(?=[ \\t]*\\S)(?![ \\t]*(?:#|-[\\t ]|\\?[\\t ]|(?:---|\\.\\.\\.)(?:[\\t ]|$)|[^\\n\\[{\\]}]*?:(?:[\\t ]|$))))",
+      "begin": "^([ \\t]*+)(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?!(?:#|-[\\t ]|\\?[\\t ]|(?:---|\\.\\.\\.)(?:[\\t ]|$)|(?>(?:\"[^\"]*\"|'[^']*')*+.*?(?::(?=[\\t ]|$)|[\\t ]#))(?<!#)))",
+      "while": "\\G(?=[ \\t]*$|\\1(?=[ \\t]*\\S)(?![ \\t]*(?:#|-[\\t ]|\\?[\\t ]|(?:---|\\.\\.\\.)(?:[\\t ]|$)|(?>(?:\"[^\"]*\"|'[^']*')*+.*?(?::(?=[\\t ]|$)|[\\t ]#))(?<!#))))",
       "patterns": [
         {
           "include": "#docstart-to-docend"
@@ -987,7 +710,7 @@
       ]
     },
     "block-plain-item": {
-      "begin": "(?=(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n,\\[\\]{}]|:(?=[^\\t\\n\\f\\r ,\\]}])|#(?<=[^\\t\\n\\f\\r ]#))*)(?!(?:#|-[\\t ]|\\?[\\t ]|[^\\n\\[{\\]}]*?:(?:[\\t ]|$)))",
+      "begin": "(?=[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?!(?:#|-[\\t ]|\\?[\\t ]|(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:(?:[\\t ]|$)))",
       "while": "\\G",
       "patterns": [
         {
@@ -1026,6 +749,9 @@
       "while": "\\G(?>\\1[\\t ]\\3|[\\t ]*$)",
       "patterns": [
         {
+          "include": "#blockscalar-item"
+        },
+        {
           "include": "#comment"
         },
         {
@@ -1033,33 +759,6 @@
         },
         {
           "include": "#blockscalar-key"
-        },
-        {
-          "include": "#blockscalar-explicit-1"
-        },
-        {
-          "include": "#blockscalar-explicit-2"
-        },
-        {
-          "include": "#blockscalar-explicit-3"
-        },
-        {
-          "include": "#blockscalar-explicit-4"
-        },
-        {
-          "include": "#blockscalar-explicit-5"
-        },
-        {
-          "include": "#blockscalar-explicit-6"
-        },
-        {
-          "include": "#blockscalar-explicit-7"
-        },
-        {
-          "include": "#blockscalar-explicit-8"
-        },
-        {
-          "include": "#blockscalar-explicit-9"
         },
         {
           "include": "#blockscalar-doc"
@@ -1075,6 +774,9 @@
         },
         {
           "include": "#block-value"
+        },
+        {
+          "include": "#block-value-properties"
         },
         {
           "include": "#block-fold"
@@ -1119,15 +821,6 @@
           "include": "#alias"
         },
         {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
           "include": "#anchor"
         },
         {
@@ -1136,7 +829,7 @@
       ]
     },
     "block-value": {
-      "begin": ":(?=[\\t ]*$)",
+      "begin": ":(?=[\\t ]*$|[\\t ]+#)",
       "beginCaptures": {
         "0": {
           "name": "punctuation.yaml"
@@ -1145,114 +838,33 @@
       "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#comment"
-        },
+          "include": "#blockscalar-item-list-iuwe"
+        }
+      ]
+    },
+    "block-value-properties": {
+      "begin": "((?:[&!][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]*)++)(?=$|#)",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "#anchor"
+            },
+            {
+              "include": "#tag"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
+      "patterns": [
         {
-          "include": "#blockscalar-seq"
-        },
-        {
-          "include": "#blockscalar-key"
-        },
-        {
-          "include": "#blockscalar-explicit-1"
-        },
-        {
-          "include": "#blockscalar-explicit-2"
-        },
-        {
-          "include": "#blockscalar-explicit-3"
-        },
-        {
-          "include": "#blockscalar-explicit-4"
-        },
-        {
-          "include": "#blockscalar-explicit-5"
-        },
-        {
-          "include": "#blockscalar-explicit-6"
-        },
-        {
-          "include": "#blockscalar-explicit-7"
-        },
-        {
-          "include": "#blockscalar-explicit-8"
-        },
-        {
-          "include": "#blockscalar-explicit-9"
-        },
-        {
-          "include": "#blockscalar-doc"
-        },
-        {
-          "include": "#blockscalar"
-        },
-        {
-          "include": "#explicit-key-continuation"
-        },
-        {
-          "include": "#block-sequence"
-        },
-        {
-          "include": "#block-value"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#flow-sequence"
-        },
-        {
-          "include": "#flow-mapping"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key-or-docstart-or-docend-or-num-or-boolnull-or-plain"
-        },
-        {
-          "include": "#dquote"
-        },
-        {
-          "include": "#squote"
-        },
-        {
-          "include": "#yamldirective-to-directive"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#directive-malformed"
-        },
-        {
-          "include": "#punctuation"
-        },
-        {
-          "include": "#alias"
-        },
-        {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#block-plain-item"
+          "include": "#blockscalar-item-list-iuwe"
         }
       ]
     },
     "block-fold": {
-      "match": "\\G([\\t ]++|[\\t ]+(?= \\t*+(?:[#\\r\\n]|$)))(?=[^\\t\\r\\n#])(?!(?:#|[^\\n\\[{\\]}]*?:(?:[\\t ]|$)))((?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*)",
+      "match": "\\G([\\t ]++|[\\t ]+(?= \\t*+(?:[#\\r\\n]|$)))(?=[^\\t\\r\\n#])(?!(?:#|(?:[&!*][^\\t\\n\\f\\r \\[\\]{},]*[\\t ]+)*+(?>\"(?:\\\\.|[^\"\\\\])*\"|'(?:''|[^'])*'|(?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)?[\\t ]*:(?:[\\t ]|$)))((?:[^#\\n]|#(?<=[^\\t\\n\\f\\r ]#))*)",
       "captures": {
         "2": {
           "name": "string.unquoted.yaml"
@@ -1269,7 +881,31 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-list-mgav"
+          "include": "#control-flow-block-scalar-gogl"
+        },
+        {
+          "include": "#docstart-to-docend"
+        },
+        {
+          "include": "#explicit-key-to-explicit-key-indicator"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
         }
       ]
     },
@@ -1549,7 +1185,7 @@
       "name": "punctuation.yaml"
     },
     "key-or-docstart-or-docend-or-num-or-boolnull-or-plain": {
-      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$)))|(^---(?=[\\t ]|\\r|\\n|$))|(^\\.\\.\\.(?=[\\t ]|\\r|\\n|$))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
+      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$)))|(^---(?=[\\t ]|\\r|\\n|$))|(^\\.\\.\\.(?=[\\t ]|\\r|\\n|$))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|:(?:[\\t\\n\\f\\r ]|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|:(?:[\\t\\n\\f\\r ]|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
       "captures": {
         "1": {
           "name": "entity.name.tag.yaml"
@@ -1572,7 +1208,7 @@
       }
     },
     "key-or-num-or-boolnull-or-plain": {
-      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$)))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|,|\\[|\\]|\\{|\\}|:(?:[\\t\\n\\f\\r ]|,|\\[|\\]|\\{|\\}|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ,\\[\\]{}]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
+      "match": "((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*(?=[ \\t]*:(?:[\\t\\n\\f\\r ]|$)))|((?:[+\\-]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)|0x[0-9A-Fa-f]+|0o[0-7]+|[+\\-]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][+\\-]?[0-9]+)?)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|:(?:[\\t\\n\\f\\r ]|$))|$))|((?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)(?=[ \\t]+#|[ \\t]*(?:\\r|\\n|:(?:[\\t\\n\\f\\r ]|$))|$))|((?:[^\\t\\n\\f\\r \\-?:,\\[\\]{}#&*!|>'\"%@`]|[\\-?:](?=[^\\t\\n\\f\\r ]))(?:[^:#\\n]|:(?=[^\\t\\n\\f\\r ])|#(?<=[^\\t\\n\\f\\r ]#))*)",
       "captures": {
         "1": {
           "name": "entity.name.tag.yaml"
@@ -1588,57 +1224,42 @@
         }
       }
     },
-    "control-flow-block-scalar-list-mgav": {
+    "unquoted-block-lanr": {
+      "begin": "$",
+      "while": "\\G",
       "patterns": [
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G",
+          "begin": "\\G( ++)$",
+          "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
+          "contentName": "string.unquoted.block.yaml"
+        },
+        {
+          "begin": "\\G(?!$)(?=( *+))",
+          "end": "\\G(?!\\1)(?=[\\t ]*+#)",
           "patterns": [
             {
-              "include": "#unquoted-block-lanr"
+              "begin": "\\G( *+)",
+              "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
+              "contentName": "string.unquoted.block.yaml"
             }
           ]
         },
         {
-          "include": "#docstart-to-docend"
-        },
-        {
-          "include": "#explicit-key-to-explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
+          "begin": "(?!\\G)(?=[\\t ]*+#)",
+          "while": "\\G",
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
         }
       ]
     },
-    "comment-list-efql": {
+    "blockscalar-item-list-iuwe": {
       "patterns": [
+        {
+          "include": "#blockscalar-item"
+        },
         {
           "include": "#comment"
         },
@@ -1649,31 +1270,85 @@
           "include": "#blockscalar-key"
         },
         {
-          "include": "#blockscalar-explicit-1"
+          "include": "#blockscalar-doc"
         },
         {
-          "include": "#blockscalar-explicit-2"
+          "include": "#blockscalar"
         },
         {
-          "include": "#blockscalar-explicit-3"
+          "include": "#explicit-key-continuation"
         },
         {
-          "include": "#blockscalar-explicit-4"
+          "include": "#block-sequence"
         },
         {
-          "include": "#blockscalar-explicit-5"
+          "include": "#block-value"
         },
         {
-          "include": "#blockscalar-explicit-6"
+          "include": "#block-value-properties"
         },
         {
-          "include": "#blockscalar-explicit-7"
+          "include": "#explicit-key-to-explicit-key-indicator"
         },
         {
-          "include": "#blockscalar-explicit-8"
+          "include": "#flow-sequence"
         },
         {
-          "include": "#blockscalar-explicit-9"
+          "include": "#flow-mapping"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key-or-docstart-or-docend-or-num-or-boolnull-or-plain"
+        },
+        {
+          "include": "#dquote"
+        },
+        {
+          "include": "#squote"
+        },
+        {
+          "include": "#yamldirective-to-directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#anchor"
+        },
+        {
+          "include": "#block-plain-item"
+        }
+      ]
+    },
+    "unquoted-block-mizi": {
+      "begin": "$",
+      "while": "\\G",
+      "contentName": "string.unquoted.block.yaml"
+    },
+    "comment-list-yqkb": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#blockscalar-seq"
+        },
+        {
+          "include": "#blockscalar-key"
         },
         {
           "include": "#blockscalar-doc"
@@ -1733,47 +1408,217 @@
           "include": "#alias"
         },
         {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
           "include": "#anchor"
         }
       ]
     },
-    "unquoted-block-lanr": {
-      "begin": "$",
-      "while": "\\G",
-      "patterns": [
-        {
-          "begin": "\\G( ++)$",
-          "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-          "contentName": "string.unquoted.block.yaml"
+    "control-flow-block-scalar-bfjt": {
+      "begin": "[\\t ]*([|>](?:1[-+]?|[-+]1))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
         },
-        {
-          "begin": "\\G(?!$)(?=( *+))",
-          "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-          "patterns": [
-            {
-              "begin": "\\G( *+)",
-              "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-              "contentName": "string.unquoted.block.yaml"
-            }
-          ]
-        },
-        {
-          "begin": "(?!\\G)(?=[\\t ]*+#)",
-          "while": "\\G",
+        "2": {
           "patterns": [
             {
               "include": "#comment"
             }
           ]
+        }
+      },
+      "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-azfx": {
+      "begin": "[\\t ]*([|>](?:2[-+]?|[-+]2))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-reld": {
+      "begin": "[\\t ]*([|>](?:3[-+]?|[-+]3))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-knci": {
+      "begin": "[\\t ]*([|>](?:4[-+]?|[-+]4))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-rxzm": {
+      "begin": "[\\t ]*([|>](?:5[-+]?|[-+]5))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-ehyk": {
+      "begin": "[\\t ]*([|>](?:6[-+]?|[-+]6))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-jkta": {
+      "begin": "[\\t ]*([|>](?:7[-+]?|[-+]7))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-mmxl": {
+      "begin": "[\\t ]*([|>](?:8[-+]?|[-+]8))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-xmge": {
+      "begin": "[\\t ]*([|>](?:9[-+]?|[-+]9))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?> {9}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-mizi"
+        }
+      ]
+    },
+    "control-flow-block-scalar-gogl": {
+      "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G",
+      "patterns": [
+        {
+          "include": "#unquoted-block-lanr"
         }
       ]
     },
@@ -1800,10 +1645,56 @@
         }
       ]
     },
-    "unquoted-block-mizi": {
-      "begin": "$",
-      "while": "\\G",
-      "contentName": "string.unquoted.block.yaml"
+    "control-flow-block-scalar-rkqq": {
+      "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G(?=[\\t ]|$)",
+      "patterns": [
+        {
+          "include": "#unquoted-block-lanr"
+        }
+      ]
+    },
+    "dquote-lxmu": {
+      "begin": "(?=\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$)",
+      "while": "\\G(?=[\\t ]|$)",
+      "patterns": [
+        {
+          "include": "#dquote"
+        },
+        {
+          "include": "#squote"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
+    },
+    "flow-sequence-bejl": {
+      "begin": "(?=[\\[{][^\\]}\\n]*$)",
+      "while": "\\G(?=[\\t ]|$|[#\\]}])",
+      "patterns": [
+        {
+          "include": "#flow-sequence"
+        },
+        {
+          "include": "#flow-mapping"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
     },
     "comment-list-xoah": {
       "patterns": [
