@@ -140,7 +140,17 @@ export type Term =
   | { t: 'fold'; over: string; init: Term; acc: string; body: Term; right?: true }
   /** Bind a name to a value for `body`; its span is the value's span (a node) or the arm's. */
   | { t: 'let'; name: string; value: Term; body: Term }
-  | { t: 'var'; name: string };
+  | { t: 'var'; name: string }
+  /** NAMES, a checks spec only (NAMES_OPS): the names a scope declares or a construct uses, as a bag of
+   * occurrences (src/shape/names.ts: a name's VALUE and where it stands, repeats kept). `name`: the
+   * occurrence a leaf is, cooked by `fn` (an absent leaf: none). `union` of no bag is the empty one, and
+   * so is a names term with no value (`syn` of an absent child); `syn` of a list is the union over it. */
+  | { t: 'name'; name: string; fn: CookFn }
+  | { t: 'union'; args: Term[] }
+  /** The occurrences whose name occurs earlier in `of`. */
+  | { t: 'repeated'; of: Term }
+  /** The occurrences of `of` whose name is / is not a name of `in`. */
+  | { t: 'within' | 'without'; of: Term; in: Term };
 
 export type TermTag = Term['t'];
 
@@ -176,7 +186,14 @@ export const OPERATORS: Record<TermTag, { dep: 'synthesized' | 'inherited'; synA
   fold: { dep: 'synthesized', synAttr: false },
   let: { dep: 'synthesized', synAttr: false },
   var: { dep: 'synthesized', synAttr: false },
+  name: { dep: 'synthesized', synAttr: false },
+  union: { dep: 'synthesized', synAttr: false },
+  repeated: { dep: 'synthesized', synAttr: false },
+  within: { dep: 'synthesized', synAttr: false },
+  without: { dep: 'synthesized', synAttr: false },
 };
+/** The operators over names: a checks spec's (no shape builds a value from names). */
+export const NAMES_OPS: ReadonlySet<TermTag> = new Set<TermTag>(['name', 'union', 'repeated', 'within', 'without']);
 
 /** The closed set of leaf cooking functions: each a pure function of one leaf's source text.
  * Every printer will implement exactly these (shape2-eval.ts holds the reference definitions). */
@@ -208,6 +225,7 @@ export type CookFn = (typeof COOK_FNS)[number];
  * no parser carries them. */
 export const CHECK_COOK_FNS = [
   'legacyEscape',     // whether a string literal holds a LegacyOctalEscapeSequence or a NonOctalDecimalEscapeSequence (ECMA-262 12.9.4: `\1`, `\01`, `\8`; `\0` alone is neither)
+  'loneSurrogate',    // whether a string literal's value holds a surrogate code unit without its other half (not IsStringWellFormedUnicode)
 ] as const;
 export type CheckCookFn = (typeof CHECK_COOK_FNS)[number];
 
@@ -263,19 +281,26 @@ export type NodesAttr<R extends string = string> = { type: 'nodes'; rules: ByRul
  * checked when the shape is loaded (`defineShape`). */
 export type ByRule<R extends string, X> = string extends R ? Record<string, X> : { [K in R]?: X };
 
+/** A NAMES attribute of a checks spec: its value is a bag of names (the `names` operators); an arm
+ * without an equation, and the root, has the empty one. Inherited, `copy` is a scalar attribute's. */
+export type NamesSyn<R extends string = string> = { type: 'names'; rules: ByRule<R, Record<string, Term>> };
+export type NamesInh<R extends string = string> = { type: 'names'; rules: ByRule<R, Record<string, Record<string, InhEq>>>; copy?: boolean };
 /** A CHECK (src/shape/checks.ts): on a node of its (rule, arm), the diagnostic `id` / `message` when
  * `when` (a bool term over the arm, its children's synthesized attributes and its own inherited
  * ones) holds; it spans the child `at` (a child of the arm or of a branch it took, present when
- * `when` holds), or the node. */
-export type Check = { id: string; when: Term; at?: string; message: string };
+ * `when` holds), or the node. With `each` (a names term) in place of `when`: one diagnostic per
+ * occurrence, at the occurrence, `{name}` in the message standing for its name; an occurrence that
+ * is an error because of another one (`repeated`, `within`) is reported at the later of the two, with
+ * the earlier as the diagnostic's `related` place. */
+export type Check = { id: string; when: Term; at?: string; message: string } | { id: string; each: Term; message: string };
 /** A CHECKS spec: the attribute calculus of a shape (synthesized and scalar inherited attributes)
  * with checks in place of values, over a FINISHED tree: an inherited equation may read any scalar
  * of the parent arm (its children's synthesized attributes included), and a synthesized equation
  * may fold over a repetition (`fold` with `var`), since nothing is built while the text is read. */
 export type ChecksSpec<R extends string = string> = {
   name: string;
-  synthesized?: Record<string, SynAttr<R>>;
-  inherited?: Record<string, Extract<InhAttr<R>, { default: Scalar }>>;
+  synthesized?: Record<string, SynAttr<R> | NamesSyn<R>>;
+  inherited?: Record<string, Extract<InhAttr<R>, { default: Scalar }> | NamesInh<R>>;
   checks: ByRule<R, Record<string, Check[]>>;
 };
 
@@ -337,6 +362,13 @@ export const fold = (over: string, init: Term, acc: string, body: Term): Term =>
 export const foldRight = (over: string, init: Term, acc: string, body: Term): Term => ({ t: 'fold', over, init, acc, body, right: true });
 export const let_ = (name: string, value: Term, body: Term): Term => ({ t: 'let', name, value, body });
 export const v = (name: string): Term => ({ t: 'var', name });
+export const name = (leaf: string, fn: CookFn = 'identifierName'): Term => ({ t: 'name', name: leaf, fn });
+export const union = (...args: Term[]): Term => ({ t: 'union', args });
+/** The union of a names term over the iterations of a repetition. */
+export const unionOf = (over: string, body: Term): Term => fold(over, union(), 'names', union(v('names'), body));
+export const repeated = (of: Term): Term => ({ t: 'repeated', of });
+export const within = (of: Term, names: Term): Term => ({ t: 'within', of, in: names });
+export const without = (of: Term, names: Term): Term => ({ t: 'without', of, in: names });
 export const own = (of: Term): OwnEq => ({ t: 'own', of });
 export const thread = (init: Term, acc: string, next: Term): ThreadEq => ({ t: 'thread', init, acc, next });
 

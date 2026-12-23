@@ -171,7 +171,7 @@ const WE_ACCEPT: CauseClass[] = [
     id: 'accept/await-yield-binding-identifier', direction: 'we-accept', verdict: 'early-error',
     checker: { needs: 'tree', reads: "a binding name and its enclosing function kinds (async, generator, static block)" },
     title: '`await` / `yield` as a binding name in an async function / generator',
-    why: 'Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc\'s parser does.',
+    why: 'Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc\'s parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.',
     match: (t) => says(t, /\b(await|yield)\b/i) && says(t, /binding identifier|BindingIdentifier|binding name|as a parameter|as an identifier in functions nested/i),
   },
   {
@@ -198,7 +198,7 @@ const WE_ACCEPT: CauseClass[] = [
     id: 'accept/assignment-target', direction: 'we-accept', verdict: 'early-error',
     checker: { needs: 'tree', reads: "the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern" },
     title: 'an invalid assignment target, or a literal that does not cover an AssignmentPattern',
-    why: 'Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md).',
+    why: 'Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md). What is left is a comma after an object\'s rest (`({ ...a, } = b)`): the tree does not hold that comma, so no check can see it.',
     match: (t) => !says(t, /using escape/) && inDir(t, /\/assignmenttargettype\//) || !says(t, /using escape/) && says(t, /AssignmentTargetType|IsValidSimpleAssignmentTarget|assignment target|DestructuringAssignmentTarget|AssignmentRestElement|AssignmentElement|AssignmentPattern|AssignmentProperty|simple assignment|invalid (destructuring )?assignment|valid reference|write context|execution of "[^"]*=[^"]*" fails|non-simple target|Applied to (assignment|a "covered" YieldExpression)|cannot be target of assignment|AssginmentTargetType/i),
   },
   {

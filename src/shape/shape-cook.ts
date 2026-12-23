@@ -142,7 +142,9 @@ export function cookTable(): Record<CookFn, (raw: string) => Scalar | undefined>
   return COOK;
 }
 /** The checks' leaf functions (CHECK_COOK_FNS), apart from cookTable, whose source a parser embeds. */
+const cooks = cookTable();
 const checkCooks: Record<CheckCookFn, (raw: string) => Scalar> = {
   legacyEscape: (raw) => /^(?:[^\\]|\\(?:[^0-9]|0(?![0-9])))*\\(?:[1-9]|0[0-9])/s.test(raw),
+  loneSurrogate: (raw) => /\p{Surrogate}/u.test(String(cooks.stringValue(raw))),
 };
-export const COOK = { ...cookTable(), ...checkCooks };
+export const COOK = { ...cooks, ...checkCooks };

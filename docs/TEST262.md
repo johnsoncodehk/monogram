@@ -21,7 +21,7 @@ that a "use strict" directive, a class or module code sets). A `module` test is 
 other test with `script`, once; a test that test262 runs both sloppy and strict is checked in both modes and
 agrees only if both verdicts are right. `"use strict";` is prepended for `onlyStrict`.
 
-**24009 of 24677 agree (97.3%)**, the parser and the checks together.
+**24494 of 24677 agree (99.3%)**, the parser and the checks together.
 
 The parser alone: 22391 of 24677 (90.7%). This is the figure for the emitted parsers (TypeScript, Go,
 Rust): they do not run the checks yet. It is the interpreter's verdict, which the gates `portable-targets/*` hold them to.
@@ -32,30 +32,30 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 |---|---:|---:|---:|---:|---:|---:|
 | `arguments-object` | 263 | 262 | 1 | 0 | 0 | 0 |
 | `asi` | 102 | 67 | 35 | 0 | 0 | 0 |
-| `block-scope` | 145 | 43 | 10 | 92 | 0 | 0 |
+| `block-scope` | 145 | 43 | 102 | 0 | 0 | 0 |
 | `comments` | 52 | 27 | 25 | 0 | 0 | 0 |
 | `computed-property-names` | 48 | 48 | 0 | 0 | 0 | 0 |
 | `destructuring` | 19 | 19 | 0 | 0 | 0 | 0 |
 | `directive-prologue` | 62 | 51 | 11 | 0 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9114 | 1927 | 115 | 0 | 0 |
+| `expressions` | 11156 | 9114 | 2041 | 1 | 0 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 26 | 0 | 0 | 0 |
-| `global-code` | 42 | 28 | 10 | 4 | 0 | 0 |
+| `global-code` | 42 | 28 | 14 | 0 | 0 | 0 |
 | `identifier-resolution` | 14 | 13 | 1 | 0 | 0 | 0 |
 | `identifiers` | 268 | 152 | 116 | 0 | 0 | 0 |
-| `import` | 129 | 119 | 9 | 1 | 0 | 0 |
+| `import` | 129 | 119 | 10 | 0 | 0 | 0 |
 | `keywords` | 25 | 0 | 25 | 0 | 0 | 0 |
 | `line-terminators` | 41 | 24 | 17 | 0 | 0 | 0 |
 | `literals` | 536 | 215 | 151 | 170 | 0 | 0 |
-| `module-code` | 599 | 433 | 121 | 45 | 0 | 0 |
+| `module-code` | 599 | 433 | 166 | 0 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
 | `reserved-words` | 27 | 14 | 13 | 0 | 0 | 0 |
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 1281 | 233 | 0 | 0 |
+| `statements` | 9399 | 7885 | 1510 | 4 | 0 | 0 |
 | `types` | 113 | 102 | 11 | 0 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -65,7 +65,7 @@ Rust): they do not run the checks yet. It is the interpreter's verdict, which th
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 6 | 0 | 0 | 0 |
-| **total** | **24677** | **20192** | **3817** | **660** | **8** | **0** |
+| **total** | **24677** | **20192** | **4302** | **175** | **8** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -96,29 +96,17 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 248 | 248 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-generator.js`<br>`language/statements/class/static-init-invalid-lex-dup.js` |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
-| `accept/private-names`: private names | 150 | 150 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/expressions/class/elements/fields-duplicate-privatenames.js`<br>`language/expressions/function/early-errors/invalid-names-member-expression-this.js`<br>`language/statements/class/elements/syntax/early-errors/grammar-privatemeth-duplicate-async-gen.js` |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 49 | 49 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/statements/block/labeled-continue.js`<br>`language/statements/continue/S12.7_A1_T3.js`<br>`language/statements/for-of/labelled-fn-stmt-let.js` |
-| `accept/strict-mode`: strict mode code | 21 | 21 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/block-scope/syntax/redeclaration/function-name-redeclaration-attempt-with-function.js`<br>`language/statements/async-function/early-errors-declaration-duplicate-parameters.js`<br>`language/statements/function/param-duplicated-strict-3.js` |
-| `accept/module-goal`: module code | 16 | 16 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/module-code/early-export-global.js`<br>`language/module-code/export-default-asyncgenerator-declaration-binding-exists.js`<br>`language/module-code/export-expname-import-unpaired-surrogate.js` |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | 3 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-in/dstr/obj-rest-before-comma-invalid.js`<br>`language/statements/for-of/dstr/obj-rest-before-comma-invalid.js` |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | 2 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/statements/async-function/let-newline-await-in-async-function.js`<br>`language/statements/let/syntax/let-newline-yield-in-generator-function.js` |
-| `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 1 | 1 | early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | `language/statements/class/static-init-invalid-await.js` |
 
 | verdict | files |
 |---|---:|
-| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 660 |
+| early error: the checks' (javascript.checks.ts), not the grammar's: not written yet | 175 |
 
-- `accept/duplicate-bindings` — Early error: LexicallyDeclaredNames with a duplicate, or one that also occurs in VarDeclaredNames (`let a; var a`, `let a; let a`, a `catch (e)` with `let e` in its block, duplicate parameters where they are not allowed).
 - `accept/regexp-pattern` — Early error: the body must parse with the Pattern grammar (named groups, quantifiers, class escapes, `u` / `v` rules) and the flags must be known and unique. The token reads any body and flag run.
-- `accept/private-names` — Early error: a `#name` declared twice, used without a declaration in an enclosing class, `#constructor`, `delete this.#x`.
-- `accept/labels-break-continue` — Early error: an undefined or duplicate label, `continue` outside an iteration, `break` outside a breakable statement, IsLabelledFunction.
-- `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
-- `accept/module-goal` — Module code's early errors the grammar does not model (duplicate or undeclared names, an ill-formed ModuleExportName, an undefined break / continue label, a top-level `new.target`), the strict mode module code implies (`eval` / `arguments` as a binding, `yield`), and a Script's top-level `using` (an early error). A module test is parsed with the `module` goal and every other with `script` (docs/GRAMMAR.md "Goals"), which decide the rest.
-- `accept/assignment-target` — Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md).
-- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does.
-- `accept/static-block-contexts` — Early error: ContainsArguments / ContainsAwait of ClassStaticBlockStatementList, and `yield` / `await` reserved there by the block's own [~Yield, +Await] context.
+- `accept/assignment-target` — Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md). What is left is a comma after an object's rest (`({ ...a, } = b)`): the tree does not hold that comma, so no check can see it.
+- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does. What is left is `let`, a line break and `await` / `yield`: the parser reads two statements where the productions have one declaration.
 
 ## TypeScript: `typescript.ts` on the valid tests
 
@@ -149,17 +137,11 @@ means the pass must collect the names each scope (or class) declares.
 
 | class | files | needs | what the checker reads |
 |---|---:|---|---|
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 248 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
-| `accept/private-names`: private names | 150 | scope | the private names each class declares, resolved through the enclosing classes (duplicates, getter / setter pairing, undeclared uses), plus `delete` of a private reference |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 49 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
-| `accept/strict-mode`: strict mode code | 21 | tree | whether code is strict (a directive prologue, a class, a module), and there the names, targets, literals and statements strict mode forbids |
-| `accept/module-goal`: module code | 16 | scope | the names a module declares, imports and exports, given that the text is a module |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 3 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
-| `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 1 | tree | a class static block: does it contain `arguments` or an AwaitExpression outside a nested function |
 
-Tree alone: 246 files; scope analysis: 414 files.
+Tree alone: 175 files; scope analysis: 0 files.
 
 ## Calibration: production parsers on the same files
 
@@ -172,9 +154,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 24009 | 97.3% | 20192 (100.0%) | 3817 (85.3%) |
+| `javascript.ts` (interpreter) | 24494 | 99.3% | 20192 (100.0%) | 4302 (96.1%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 660 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 657, tsc's parser + binder 492.
+Of the 175 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 172, tsc's parser + binder 172.

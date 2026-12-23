@@ -8,6 +8,13 @@ the early errors written so far, as checks over the grammar's names (`defineChec
 [`src/checks.ts`](../src/checks.ts)), evaluated over a parsed tree; the test262 gate counts a
 text they raise a diagnostic on as rejected.
 
+What a scope declares is an attribute of the tree there, a bag of names
+([`src/shape/names.ts`](../src/shape/names.ts)). Bags are joined, not copied, so the checks' time follows
+the length of a scope: 1.5 s for 50,000 `let` names in one, 3.6 s for 100,000. In deep nesting it grows
+faster, because each block looks at every `var` below it: 1.0 s for 5,000 nested blocks with a `let` and
+a `var` each, 2.6 s for 10,000. (One run on a CI machine with a larger stack; with the default one the
+parser itself ends first.)
+
 ## The line between syntax and static semantics
 
 The conformance runs measure Monogram against `tsc`, but `tsc` is the **oracle, not the

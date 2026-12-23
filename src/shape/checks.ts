@@ -20,14 +20,19 @@ import type { Check, ChecksSpec, Scalar } from './shape2-schema.ts';
 
 /** A checks spec checked against its grammar. */
 export type Checks = { spec: ChecksSpec; shape: Shape };
-/** One diagnostic: the check's id and message, and the span it names. */
-export type Diagnostic = { id: string; message: string; offset: number; end: number };
+/** One diagnostic: the check's id and message, and the span it names. `related`: the earlier place that
+ * makes this one an error (the first declaration of a name declared twice). */
+export type Diagnostic = { id: string; message: string; offset: number; end: number; related?: { offset: number; end: number } };
 
 export function defineChecks<const R extends string>(grammar: Grammar & { rules: readonly { name: R }[] }, spec: ChecksSpec<NoInfer<R>>): Checks;
 export function defineChecks(grammar: Grammar, spec: ChecksSpec): Checks {
-  const shape = loadSpec(grammar, { name: spec.name, rules: {}, synthesized: spec.synthesized, inherited: spec.inherited }, spec.checks as Record<string, Record<string, Check[]>>);
+  const shape = loadSpec(grammar, { name: spec.name, rules: {}, synthesized: withNone(spec.synthesized), inherited: withNone(spec.inherited) }, spec.checks as Record<string, Record<string, Check[]>>);
   return { spec, shape };
 }
+
+/** The attributes with a names attribute's default, the empty bag (null), written out. */
+const withNone = <A extends { type: string }>(attrs: Record<string, A> = {}): Record<string, never> =>
+  Object.fromEntries(Object.entries(attrs).map(([k, d]) => [k, d.type === 'names' ? { ...d, default: null } : d])) as Record<string, never>;
 
 /** Every diagnostic of `checks` on the tree `root` of `src`, in document order (a node's own before
  * its descendants'). `root` must carry its arms (`parse(src, { arms: true })`). `context` is what
@@ -38,6 +43,7 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
   for (const [k, x] of Object.entries(context)) {
     const want = Object.hasOwn(inhs, k) ? inhs[k]!.type : undefined;
     if (want === undefined) throw new Error(`checks: ${checks.spec.name} has no inherited attribute ${k} (it has ${Object.keys(inhs).join(', ')})`);
+    if (want === 'names') throw new Error(`checks: the names attribute ${k} has no root value to give`);
     if (typeof x !== (want === 'bool' ? 'boolean' : want)) throw new Error(`checks: the attribute ${k} is a ${want}, not ${JSON.stringify(x)}`);
     const values = inhs[k]!.values;
     if (values && !values.includes(x as string)) throw new Error(`checks: ${k} is one of ${values.join(', ')}, not ${JSON.stringify(x)}`);
@@ -51,6 +57,13 @@ export function checkTree(checks: Checks, root: CstNode, src: string, context: R
       if (n.arm === undefined) throw new Error(`checks: the ${n.rule} node at ${n.offset}..${n.end} carries no arm: parse with { arms: true }`);
       ev.enter(n);
       for (const ch of table[n.rule]?.[n.arm] ?? []) {
+        if ('each' in ch) {
+          for (const o of ev.names(n, ch.each)) {
+            const [at, other] = o.first && o.first.start > o.start ? [o.first, o] : [o, o.first];
+            out.push({ id: ch.id, message: ch.message.replaceAll('{name}', () => o.name), offset: at.start, end: at.end, ...(other ? { related: { offset: other.start, end: other.end } } : {}) });
+          }
+          continue;
+        }
         if (ev.at(n, ch.when) !== true) continue;
         const sp = ch.at === undefined ? { start: n.offset, end: n.end } : ev.span(n, ch.at);
         if (!sp) throw new Error(`checks: ${ch.id} holds on ${n.rule}.${n.arm} at ${n.offset}..${n.end}, but its child ${ch.at} is absent there`);

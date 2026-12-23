@@ -3,7 +3,7 @@
 // derive (docs/CORRECTNESS.md). Plain data over the grammar's names, checked against it by
 // `defineChecks` and evaluated over a parsed tree by `checkTree` (src/shape/checks.ts).
 //
-// Thirteen rules so far, each named by its test262 cause class (test/test262-classes.ts):
+// Seventeen rules so far, each named by its test262 cause class (test/test262-classes.ts):
 //   super-new-target           `super(…)` outside a derived class's constructor, `super.x` outside a
 //                              method, `new.target` outside a non-arrow function
 //   escaped-keyword            an identifier spelled with `\u` escapes whose value is a reserved word, or
@@ -26,16 +26,25 @@
 //                              for `=` and the heads, a well-formed pattern (`1 = a`, `a?.b = 1`,
 //                              `[...a, b] = c`); not `eval` or `arguments` in strict code
 //   object-literal             `{ a = 1 }` that is no pattern; two `__proto__: …` in one object
-//   module-goal                in module code: `await` as a name
+//   duplicate-bindings         a name declared twice in one scope, or as `let` and `var`; two parameters of one
+//                              name in strict code, an arrow, a method or beside a pattern or a default; a
+//                              name exported twice; an exported name nothing declares
+//   labels                     a label inside a statement of the same label, `break` or `continue` with nothing
+//                              to leave or repeat, a labelled function as the body of a loop, `if` or `with`
+//   static-block-await         an `await` expression directly in a class static block
+//   private-names              `#x` used where no class around it declares it, or declared twice in one
+//                              class (a getter and a setter of one name, both static or both not, are one)
+//   module-goal                in module code: `await` as a name, a string as the local name of an export, an
+//                              export or import name with half a surrogate pair; in a script: `using` at the top
 // Whether code is strict is an attribute of the tree (a "use strict" directive, a class). What the text
 // does not say is the caller's to give, as a root value: `checkTree(checks, root, src, { goal: 'module' })`
 // with the goal it was parsed with (`script` when none is given), `{ strict: true }` for a script or a
 // function body that is strict from outside.
 import grammar, { reservedWords } from './javascript.ts';
-import { defineChecks, own, type Check, type OwnEq } from './src/checks.ts';
+import { defineChecks, name, own, repeated, union, unionOf, within, without, type Check, type OwnEq } from './src/checks.ts';
 import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, orElse, present, syn, text, v, type Term } from './src/shape.ts';
 
-const T = c(true), F = c(false);
+const T = c(true), F = c(false), none = union();
 /** Whether a string term is one of `values`. */
 const is = (on: Term, ...values: string[]): Term => match(on, Object.fromEntries(values.map((x) => [x, T])), F);
 
@@ -46,7 +55,7 @@ const CTX: Ctx[] = ['newTarget', 'superProperty', 'superCall', 'await', 'yield',
 /** Whether a `yield` / `await` expression here is in a parameter list (an early error), and the other attributes. */
 /** An equation: a term, or one read in the scope that holds the child (`own`). */
 type Eq = Term | OwnEq;
-type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait' | 'strict' | 'target';
+type Attr = Ctx | 'privateNames' | 'outerNames' | 'functionBody' | 'labels' | 'loopLabels' | 'inBreak' | 'inLoop' | 'brand' | 'inStatic' | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait' | 'strict' | 'target';
 /** rule -> arm -> child -> attribute -> equation */
 const eqs: Record<string, Record<string, Record<string, Partial<Record<Attr, Eq>>>>> = {};
 const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Attr, Eq>>): void => {
@@ -98,15 +107,15 @@ give('ClassMember', 'staticBlock', ['body'], { ...fieldCtx, await: T, ...NO_PARA
 /** A ClassMember.member term per kind of element that has parameters and a body. `named` is a method
  * named `constructor` (a constructor unless static) or another method. */
 type Member = 'constructor' | 'method' | 'generator' | 'async' | 'asyncGenerator' | 'getter' | 'setter';
-const byMember = (pick: (m: Member) => Term): Term => branch('form', {
+const byMember = (pick: (m: Member) => Term, other: Term = F): Term => branch('form', {
   constructor: pick('constructor'),
   element: branch('member', {
     async: branch('form', { generatorMethod: pick('asyncGenerator'), method: pick('async') }),
     generatorMethod: pick('generator'),
     getter: pick('getter'),
     setter: pick('setter'),
-    named: branch('tail', { method: iff(and(not(present('staticWord')), syn('constructorName', 'key')), pick('constructor'), pick('method')), field: F }),
-    accessorField: F,
+    named: branch('tail', { method: iff(and(not(present('staticWord')), syn('constructorName', 'key')), pick('constructor'), pick('method')), field: other }),
+    accessorField: other,
   }),
 });
 give('ClassMember', 'member', ['parameter', 'body'], {
@@ -158,6 +167,36 @@ give('SpreadElement', 'spread', ['argument'], { target });
 give('Expr', 'object', ['property'], { target: inPattern });
 give('Prop', 'init', ['value'], { target });
 give('Prop', 'spread', ['argument'], { target: iff(is(target, ''), c(''), c('simple')) });
+// The private names in scope: a class's members see its own and those of the classes around it; its
+// heritage and its decorators only the latter (15.7.1, AllPrivateIdentifiersValid).
+const PRIVATE = ['privateElement', 'privateGet', 'privateSet', 'privateStaticGet', 'privateStaticSet'];
+const membersOf = (attr: string): Term => syn(attr, 'member');
+const CLASS_ARMS: [string, string][] = [['Expr', 'namedClass'], ['Expr', 'anonymousClass'], ['Expr', 'newNamedClass'], ['Expr', 'newAnonymousClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_'], ['Declaration', 'decorated'], ['Decl', 'exportDefault']];
+for (const [rule, arm] of CLASS_ARMS) give(rule, arm, ['member'], { privateNames: own(union(inh('privateNames'), ...PRIVATE.map(membersOf))) });
+// The labels around a statement, those of them on a loop, and whether a plain `break` / `continue` has
+// something to leave / repeat. A function, a field's initializer and a static block start with none.
+const NO_LABELS = { labels: none, loopLabels: none, inBreak: F, inLoop: F, inStatic: F };
+for (const arm of ['for_', 'while_', 'do_']) give('Statement', arm, ['body'], { inBreak: T, inLoop: T });
+give('Statement', 'switch_', ['caseClause', 'defaultClause', 'caseClause2'], { inBreak: T });
+give('Statement', 'labelled', ['statement'], { labels: union(inh('labels'), name('label')), loopLabels: own(union(inh('loopLabels'), iff(syn('isLoop', 'statement'), name('label'), none))) });
+give('ClassMember', 'member', ['value'], NO_LABELS);
+for (const arm of ['arrow', 'arrowIdentifier', 'asyncArrow', 'asyncArrowIdentifier']) give('Expr', arm, ['expr'], NO_LABELS);
+// A function's body: its top-level functions are var names (they are lexical in any other block), and it
+// may not redeclare the parameters. A catch block may not redeclare the catch parameter.
+const params = syn('bound', 'parameter');
+const inBody = (rule: string, arm: string, kids: string[], outerNames: Eq): void => give(rule, arm, kids, { functionBody: T, outerNames, ...NO_LABELS });
+for (const arm of Object.keys(FN_ARMS)) for (const rule of ['Expr', 'NewTarget', 'Declaration']) inBody(rule, arm, ['body'], params);
+for (const [rule, arm] of [['Statement', 'if_'], ['Statement', 'labelled'], ['Decl', 'exportDefault']]) inBody(rule!, arm!, ['body'], own(params));
+for (const arm of Object.keys(PROP_ARMS)) inBody('Prop', arm, ['body'], arm === 'getter' ? none : arm === 'setter' ? syn('bound', 'parameter') : params);
+for (const arm of ['arrow', 'asyncArrow']) inBody('Expr', arm, ['block'], params);
+for (const arm of ['arrowIdentifier', 'asyncArrowIdentifier']) inBody('Expr', arm, ['block'], name('parameter'));
+const memberParams = byMember((m) => (m === 'getter' ? none : m === 'setter' ? syn('bound', 'parameter') : params), none);
+inBody('ClassMember', 'member', ['body'], memberParams);
+inBody('ClassMember', 'staticBlock', ['body'], none);
+give('ClassMember', 'staticBlock', ['body'], { inStatic: T });
+give('Statement', 'try_', ['handler'], { outerNames: syn('bound', 'parameter') });
+// `#a in b`: the one place of a private name that is no member's.
+give('Expr', 'led_in', ['left'], { brand: T });
 // Which bindings must have an initializer: a `const` declaration's and a `using` declaration's, but
 // not in a `for … in` / `for … of` head.
 const constKind = is(text('kind'), 'const');
@@ -171,10 +210,12 @@ give('ForHead', 'declaration', ['binding', 'bindingRest'], { initRequired: branc
   varInitializer: F,
 }) });
 
+/** The equations given for an attribute: rule -> arm -> child. */
+const given = (attr: Attr) => Object.fromEntries(Object.entries(eqs).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms).map(([arm, kids]) => [arm,
+  Object.fromEntries(Object.entries(kids).filter(([, vs]) => vs[attr] !== undefined).map(([k, vs]) => [k, vs[attr]!]))]).filter(([, kids]) => Object.keys(kids!).length))]).filter(([, arms]) => Object.keys(arms!).length));
+const namesInherited = (attr: Attr, copy: boolean) => ({ type: 'names' as const, copy, rules: given(attr) });
 const inherited = (attr: Attr, copy: boolean, type: 'bool' | 'string' = 'bool') => ({
-  type, default: type === 'bool' ? false : '', copy,
-  rules: Object.fromEntries(Object.entries(eqs).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms).map(([arm, kids]) => [arm,
-    Object.fromEntries(Object.entries(kids).filter(([, vs]) => vs[attr] !== undefined).map(([k, vs]) => [k, vs[attr]!]))]).filter(([, kids]) => Object.keys(kids).length))]).filter(([, arms]) => Object.keys(arms).length)),
+  type, default: type === 'bool' ? false : '', copy, rules: given(attr),
 });
 
 // ── Synthesized attributes ──
@@ -242,6 +283,109 @@ const boundLet = {
     ArrayBindingElement: { bindingElement: syn('boundLet', 'bindingElement'), rest: branch('argument', { ident: isLet('ident'), bindingPattern: syn('boundLet', 'bindingPattern') }) },
   },
 };
+// The names a construct declares, as bags (8.2 "Scope Analysis"): BoundNames; and for a statement list
+// LexicallyDeclaredNames in three parts (`lexical`: let, const, using, class; `fn`: a plain function;
+// `otherFn`: an async function or a generator) and VarDeclaredNames. The parts are apart because the
+// rules are: at the top of a function or a script every function is a var name, in a block or a module
+// a lexical one, and sloppy code may repeat plain functions in one block.
+type NamesRules = Record<string, Record<string, Term>>;
+const bag = (rules: NamesRules) => ({ type: 'names' as const, rules });
+const identOr = (pattern?: Term): Term => branch('name', { ident: name('ident'), ...(pattern ? { bindingPattern: pattern } : {}) });
+const patternNames = syn('bound', 'bindingPattern');
+const list = (first: string, rest: string, attr: string): Term => union(syn(attr, first), syn(attr, rest));
+const bindings = list('binding', 'bindingRest', 'bound');
+const bound = bag({
+  ...Object.fromEntries(['Binding', 'ForBinding', 'BindingElement'].map((r) => [r, { seq: identOr(patternNames) }])),
+  UsingBinding: { seq: identOr() },
+  Param: { plain: branch('binding', { single: identOr(patternNames), rest: identOr(patternNames) }) },
+  CatchParameter: { ident: name('ident'), bindingPattern: patternNames },
+  BindingPattern: { object: syn('bound', 'property'), array: list('element', 'elementRest', 'bound') },
+  BindingProperty: { identPair: syn('bound', 'value'), shorthand: name('name'), pair: syn('bound', 'value'), rest: branch('argument', { ident: name('ident') }) },
+  ArrayBindingElement: { bindingElement: syn('bound', 'bindingElement'), rest: branch('argument', { ident: name('ident'), bindingPattern: patternNames }) },
+});
+/** `attr` of a statement list and of what hands its own declarations on to the list it is in. */
+const listed = (attr: string, own: NamesRules): NamesRules => {
+  const items = syn(attr, 'stmt'), decl = syn(attr, 'declaration');
+  return {
+    Block: { brace: items }, CaseClause: { case_: items }, DefaultClause: { default_: items },
+    Program: { decl: unionOf('alt', branch('alt', { decl: syn(attr, 'decl'), stmt: syn(attr, 'stmt') })) },
+    ...own,
+    Stmt: { declaration: decl, ...own.Stmt },
+    Decl: { declaration: decl, exportDeclaration: branch('declaration', { decl: syn(attr, 'decl'), variable: none }), decorated: branch('declaration', { export_: syn(attr, 'decl') }), ...own.Decl },
+  };
+};
+const defaultOf = (of: Record<string, Term>): Term => branch('declaration', { ...Object.fromEntries([...Object.keys(FN_ARMS), 'namedClass', 'anonymousClass', 'expression'].map((k) => [k, none])), ...of });
+const isVar = is(text('kind'), 'var'), theName = name('name');
+const OTHER_FNS = ['generator', 'asyncFunction', 'asyncGenerator'];
+const lexical = bag(listed('lexical', {
+  Stmt: { variable: bindings, using: bindings },
+  Declaration: { class_: theName, decorated: branch('declaration', { class_: theName }) },
+  Decl: { exportDeclaration: branch('declaration', { decl: syn('lexical', 'decl'), variable: iff(isVar, none, bindings) }), exportDefault: defaultOf({ namedClass: theName }), importDeclaration: branch('form', { clause: syn('imported', 'clause'), source: theName, bare: none }) },
+}));
+// A label hands on the function it labels.
+const fn = bag(listed('fn', { Stmt: { statement: syn('fn', 'statement') }, Declaration: { function_: theName }, Decl: { exportDefault: defaultOf({ function_: theName }) }, Statement: { labelled: branch('item', { statement: syn('fn', 'statement'), function_: theName }) } }));
+const otherFn = bag(listed('otherFn', { Declaration: Object.fromEntries(OTHER_FNS.map((a) => [a, theName])), Decl: { exportDefault: defaultOf(Object.fromEntries(OTHER_FNS.map((a) => [a, theName]))) } }));
+const inClause = (name: string): Term => branch(name, { statement: syn('varNames', 'statement'), function_: none });
+const ofList = (attr: string): Term => union(syn(attr, 'caseClause'), syn(attr, 'defaultClause'), syn(attr, 'caseClause2'));
+const bodyVars = syn('varNames', 'body');
+const headVars = (more: Term) => iff(isVar, union(syn('bound', 'binding'), more), none);
+const varNames = bag(listed('varNames', {
+  Stmt: { statement: syn('varNames', 'statement') },
+  Statement: {
+    variable: bindings, block: syn('varNames', 'block'), if_: union(inClause('consequence'), inClause('alternative')), while_: bodyVars, do_: bodyVars, with_: bodyVars,
+    for_: union(branch('alt', { paren: syn('varNames', 'head'), await_: syn('varNames', 'head') }), bodyVars),
+    switch_: ofList('varNames'), try_: union(bodyVars, syn('varNames', 'handler'), syn('varNames', 'finalizer')), labelled: branch('item', { statement: syn('varNames', 'statement'), function_: none }),
+  },
+  Decl: { exportDeclaration: branch('declaration', { decl: none, variable: iff(isVar, bindings, none) }) },
+  ForHead: { declaration: branch('alt', { let_: headVars(branch('tail', { classic: syn('bound', 'bindingRest'), in_: none, of: none })), using: none, varInitializer: syn('bound', 'binding') }) },
+  ForAwaitHead: { declaration: branch('alt', { let_: headVars(none), using: none }) },
+}));
+/** The let / const / using names of a `for` head. */
+const headLexical = (more: Term) => union(syn('bound', 'binding'), more), headRest = syn('bound', 'bindingRest');
+const headNames = bag({
+  ForHead: { declaration: branch('alt', { let_: iff(isVar, none, headLexical(branch('tail', { classic: headRest, in_: none, of: none }))), using: headLexical(branch('tail', { classic: headRest, of: none })), varInitializer: none }) },
+  ForAwaitHead: { declaration: branch('alt', { let_: iff(isVar, none, syn('bound', 'binding')), using: syn('bound', 'binding') }) },
+});
+// A module's imports and exports (16.2.2, 16.2.3). A name can be a string there.
+const wordOr = (string: Term) => ({ ident: name('ident'), string });
+const word = wordOr(name('string', 'stringValue'));
+const specifiers = (attr: string) => syn(attr, 'specifier');
+const imported = bag({
+  ImportClause: { deferNamespace: name('namespace'), namespace: name('namespace'), named: specifiers('imported'), defaultBinding: union(theName, branch('bindings', { named: specifiers('imported'), namespace: name('namespace') })) },
+  ImportSpecifier: Object.fromEntries(['renamed', 'plain', 'stringRenamed'].map((a) => [a, name('local')])),
+});
+const exported = bag({
+  ExportSpecifier: { specifier: iff(present('exported'), branch('exported', word), branch('local', word)) },
+  Decl: {
+    exportNamed: specifiers('exported'), exportAll: branch('form', { plain: none, aliased: branch('exported', word) }), exportDefault: name('defaultKeyword'),
+    exportDeclaration: branch('declaration', { decl: union(syn('lexical', 'decl'), syn('fn', 'decl'), syn('otherFn', 'decl')), variable: bindings }), decorated: branch('declaration', { export_: syn('exported', 'decl') }),
+  },
+  Program: { decl: unionOf('alt', branch('alt', { decl: syn('exported', 'decl'), stmt: none })) },
+});
+/** The names `export { … }` without a `from` takes from the module. */
+const exportedLocals = bag({
+  ExportSpecifier: { specifier: branch('local', wordOr(none)) },
+  Decl: { exportNamed: iff(present('source'), none, specifiers('exportedLocals')) },
+  Program: { decl: unionOf('alt', branch('alt', { decl: syn('exportedLocals', 'decl'), stmt: none })) },
+});
+/** `export { "a" as b }`: the strings used as local names. */
+const stringLocals = bag({
+  ExportSpecifier: { specifier: branch('local', { ident: none, string: name('string', 'stringValue') }) },
+  Decl: { exportNamed: iff(present('source'), none, specifiers('stringLocals')) },
+});
+/** The names a script declares with `using` at its top. */
+const usingNames = bag({ Stmt: { using: bindings } });
+/** Whether a statement is a loop, whatever labels stand before it. */
+const isLoop = { type: 'bool' as const, default: false, rules: { Statement: { for_: T, while_: T, do_: T, labelled: branch('item', { statement: syn('isLoop', 'statement'), function_: F }) } } };
+/** The private name a class element declares, by its kind: a field or a method, or half of an accessor. */
+const privateKey = { type: 'names' as const, rules: { MemberName: { privateField: name('privateField') } } };
+const privateOf = (kinds: { element?: Term; getter?: Term; setter?: Term }) => {
+  const el = kinds.element ?? none;
+  return { type: 'names' as const, rules: { ClassMember: { member: branch('form', { constructor: none, element: branch('member', {
+    accessorField: el, async: branch('form', { generatorMethod: el, method: el }), generatorMethod: el, named: el, getter: kinds.getter ?? none, setter: kinds.setter ?? none,
+  }) }) } } };
+};
+const declares = syn('privateKey', 'key'), ofStatic = iff(present('staticWord'), declares, none), ofInstance = iff(present('staticWord'), none, declares);
 /** A `__proto__: value` of an object literal (not computed, no shorthand). */
 const setsProto = { type: 'bool' as const, default: false, rules: { Prop: { init: syn('protoName', 'key') } } };
 const protoName = {
@@ -362,6 +506,9 @@ bindAt('Decl', 'importDeclaration', (is) => branch('form', { clause: F, source: 
   check('Expr', 'prefixOp', SM, 'a private member cannot be deleted', and(isDelete, is(syn('deleted', 'operand'), 'private')), 'operand');
 }
 
+/** A function's parameters are plain names (IsSimpleParameterList). */
+const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'parameter')));
+
 // assignment-target
 {
   const AT = 'assignment-target', INVALID = 'this cannot be assigned to';
@@ -393,9 +540,107 @@ bindAt('Decl', 'importDeclaration', (is) => branch('form', { clause: F, source: 
   check('NewTarget', 'object', 'object-literal', 'an object literal sets `__proto__` at most once', is(protos, 'two'));
 }
 
+// duplicate-bindings
+{
+  const DB = 'duplicate-bindings', TWICE = '`{name}` is declared twice';
+  const each = (rule: string, arm: string, names: Term, message = TWICE) => ((checks[rule] ??= {})[arm] ??= []).push({ id: DB, message, each: names });
+  type Parts = Record<'lexical' | 'fn' | 'otherFn' | 'varNames', Term>;
+  const self: Parts = { lexical: syn('lexical'), fn: syn('fn'), otherFn: syn('otherFn'), varNames: syn('varNames') };
+  /** What a block (14.2.1), a case block (14.12.1: one scope over its clauses) declares wrongly. Plain
+   * functions may repeat in sloppy code. */
+  const inBlock = (p: Parts): Term => {
+    const all = union(p.lexical, p.fn, p.otherFn), noFn = union(p.lexical, p.otherFn);
+    return union(iff(inh('strict'), repeated(all), union(repeated(noFn), within(p.fn, noFn))), within(p.varNames, all));
+  };
+  /** The same of a function body, a script or a static block (15.2.1, 16.1.1, 15.7.1): its functions are var names. */
+  const atTop = (p: Parts): Term => union(repeated(p.lexical), within(union(p.varNames, p.fn, p.otherFn), p.lexical));
+  each('Block', 'brace', iff(inh('functionBody'), union(atTop(self), within(self.lexical, inh('outerNames'))), union(inBlock(self), within(union(self.lexical, self.fn, self.otherFn), inh('outerNames')))));
+  each('Statement', 'switch_', inBlock({ lexical: ofList('lexical'), fn: ofList('fn'), otherFn: ofList('otherFn'), varNames: ofList('varNames') }));
+  // A catch parameter (14.15.1): a `var` in the block may have a plain parameter's name (B.3.4), not one of a pattern.
+  each('Statement', 'try_', union(repeated(syn('bound', 'parameter')), iff(is(orElse(armOf('parameter'), c('')), 'bindingPattern'), within(syn('varNames', 'handler'), syn('bound', 'parameter')), none)));
+  // A `for` head (14.7.4.1, 14.7.5.1).
+  const head = branch('alt', { paren: syn('headNames', 'head'), await_: syn('headNames', 'head') });
+  each('Statement', 'for_', union(repeated(head), within(syn('varNames', 'body'), head)));
+  // Parameters (15.1.1, 15.2.1): always unique but for a plain sloppy function with a simple list.
+  const ifUnique = (strict: Term): Term => iff(or(strict, not(allSimple)), repeated(params), none);
+  for (const arm of Object.keys(FN_ARMS)) for (const rule of ['Expr', 'NewTarget', 'Declaration']) each(rule, arm, ifUnique(fnStrict));
+  for (const clause of ['consequence', 'alternative']) each('Statement', 'if_', branch(clause, { statement: none, function_: ifUnique(fnStrict) }));
+  each('Statement', 'labelled', branch('item', { statement: none, function_: ifUnique(fnStrict) }));
+  each('Decl', 'exportDefault', defaultOf(Object.fromEntries(Object.keys(FN_ARMS).map((a) => [a, ifUnique(fnStrict)]))));
+  for (const arm of Object.keys(PROP_ARMS)) if (arm !== 'getter') each('Prop', arm, repeated(arm === 'setter' ? syn('bound', 'parameter') : params));
+  for (const arm of ['arrow', 'asyncArrow']) each('Expr', arm, repeated(params));
+  each('ClassMember', 'member', repeated(memberParams));
+  // Import attributes (16.2.1.1, WithClause): no key twice.
+  const key = (n: string) => branch(n, word), keys = repeated(union(iff(present('attributeKey'), key('attributeKey'), none), unionOf('attributeKeyRest', key('attributeKeyRest'))));
+  const GIVEN = 'the import attribute `{name}` is given twice';
+  each('Decl', 'exportNamed', keys, GIVEN);
+  each('Decl', 'exportAll', branch('form', { plain: keys, aliased: keys }), GIVEN);
+  each('Decl', 'importDeclaration', branch('form', { clause: keys, source: keys, bare: keys }), GIVEN);
+  // A script, a CommonJS file (a function body), or a module (16.2.1.1), whose functions are lexical.
+  const isModule = is(inh('goal'), 'module'), declared = union(self.lexical, self.fn, self.otherFn);
+  each('Program', 'decl', iff(isModule, union(repeated(declared), within(self.varNames, declared)), atTop(self)));
+  each('Program', 'decl', iff(isModule, repeated(syn('exported')), none), '`{name}` is exported twice');
+  const goal = (rule: string, arm: string, message: string, names: Term) => ((checks[rule] ??= {})[arm] ??= []).push({ id: 'module-goal', message, each: names });
+  goal('Decl', 'exportNamed', 'the string `{name}` is not the name of a declaration', syn('stringLocals'));
+  goal('Program', 'decl', '`using` cannot declare `{name}` at the top of a script', iff(is(inh('goal'), 'script'), unionOf('alt', branch('alt', { decl: none, stmt: syn('usingNames', 'stmt') })), none));
+  each('Program', 'decl', iff(isModule, without(syn('exportedLocals'), union(declared, self.varNames)), none), '`{name}` is exported but not declared');
+}
+
+// module-goal: an export or import name is well-formed Unicode (16.2.2, 16.2.3: IsStringWellFormedUnicode)
+{
+  const half = cook('loneSurrogate', 'string'), in_ = (b: string) => branch(b, { ident: F, string: half }), M = 'the name of an export cannot hold half of a surrogate pair';
+  check('ExportSpecifier', 'specifier', 'module-goal', M, or(in_('local'), and(present('exported'), in_('exported'))));
+  check('Decl', 'exportAll', 'module-goal', M, branch('form', { plain: F, aliased: in_('exported') }));
+  check('ImportSpecifier', 'stringRenamed', 'module-goal', M, cook('loneSurrogate', 'imported'), 'imported');
+}
+
+// labels (14.13.1, 14.8.1, 14.9.1, and IsLabelledFunction of 14.6.1, 14.7.1.1, 14.11.1)
+{
+  const L = 'labels';
+  const each = (rule: string, arm: string, message: string, names: Term) => ((checks[rule] ??= {})[arm] ??= []).push({ id: L, message, each: names });
+  const label = name('label');
+  each('Statement', 'labelled', 'the label `{name}` is inside a statement of the same label', within(label, inh('labels')));
+  each('Statement', 'break_', 'no statement around this has the label `{name}`', without(label, inh('labels')));
+  each('Statement', 'continue_', 'no loop around this has the label `{name}`', without(label, inh('loopLabels')));
+  check('Statement', 'break_', L, '`break` is outside a loop or `switch`', and(not(present('label')), not(inh('inBreak'))));
+  check('Statement', 'continue_', L, '`continue` is outside a loop', and(not(present('label')), not(inh('inLoop'))));
+  // In strict code a label is on no function at all (strict-mode).
+  const FN = 'the labelled function `{name}` cannot be the body of this statement', sloppy = (t: Term) => iff(inh('strict'), none, t);
+  for (const arm of ['for_', 'while_', 'do_', 'with_']) each('Statement', arm, FN, sloppy(syn('fn', 'body')));
+  const clause = (b: string) => branch(b, { statement: syn('fn', 'statement'), function_: none });
+  each('Statement', 'if_', FN, sloppy(union(clause('consequence'), clause('alternative'))));
+}
+
+// static-block-await (15.7.1: ClassStaticBlockStatementList Contains await)
+{
+  const id = 'static-block-await', M = '`await` cannot be used in a class static block';
+  check('Expr', 'prefixOp', id, M, and(inh('inStatic'), is(text('op'), 'await')));
+  check('Statement', 'for_', id, M, and(inh('inStatic'), is(armOf('alt'), 'await_')));
+}
+
+// private-names (15.7.1)
+{
+  const PN = 'private-names';
+  const each = (rule: string, arm: string, message: string, names: Term) => ((checks[rule] ??= {})[arm] ??= []).push({ id: PN, message, each: names });
+  const [element, get, set, staticGet, staticSet] = PRIVATE.map(membersOf) as [Term, Term, Term, Term, Term];
+  // Declared twice, but for a getter and a setter that are both static or both not.
+  const twice = union(repeated(element), repeated(union(get, staticGet)), repeated(union(set, staticSet)), within(element, union(get, set, staticGet, staticSet)), within(get, staticSet), within(staticGet, set));
+  for (const [rule, arm] of CLASS_ARMS) {
+    each(rule, arm, 'the private name `{name}` is declared twice in this class', rule === 'Decl' ? branch('declaration', { namedClass: twice, anonymousClass: twice, ...Object.fromEntries(Object.keys(FN_ARMS).map((a) => [a, none])), expression: none })
+      : arm === 'decorated' ? branch('declaration', { class_: twice }) : twice);
+  }
+  const unknown = (rule: string, arm: string, used: Term) => each(rule, arm, 'no class around this declares the private name `{name}`', without(used, inh('privateNames')));
+  const used = name('privateField'), member = { ident: none, privateField: used };
+  unknown('Expr', 'privateField', used);
+  check('Expr', 'privateField', PN, 'a private name stands alone only on the left of `in`', not(inh('brand')));
+  for (const arm of [...Object.keys(PROP_ARMS), 'init']) each('Prop', arm, 'an object has no private names: `{name}`', syn('privateKey', 'key'));
+  for (const rule of ['Expr', 'NewTarget', 'ClassHeritage']) unknown(rule, 'led_dot', branch('alt', member));
+  for (const rule of ['Expr', 'ClassHeritage']) unknown(rule, 'led_optChain', branch('alt', { ...member, paren: none, bracket: none, template: none }));
+  unknown('DecoratorExpr', 'decorator', unionOf('alt2', branch('alt2', member)));
+}
+
 // use-strict-with-non-simple-parameters
 const USM = 'a function with a "use strict" directive has a simple parameter list';
-const allSimple = fold('parameter', T, 'ok', and(v('ok'), syn('simple', 'parameter')));
 const nonSimpleStrict = (params: Term = allSimple, body = 'body') => and(not(params), bodyStrict(body));
 const us = (rule: string, arm: string, when: Term) => check(rule, arm, 'use-strict-with-non-simple-parameters', USM, when);
 for (const rule of ['Expr', 'NewTarget', 'Declaration']) for (const arm of Object.keys(FN_ARMS)) us(rule, arm, nonSimpleStrict());
@@ -479,7 +724,10 @@ for (const [rule, arm] of [['CaseClause', 'case_'], ['DefaultClause', 'default_'
 
 export default defineChecks(grammar, {
   name: 'javascript',
-  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, setsProto, protoName, deleted, optionalChain },
+  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, setsProto, protoName, deleted, bound, lexical, fn, otherFn, varNames, headNames, imported, exported, exportedLocals, stringLocals, usingNames, isLoop, privateKey,
+    privateElement: privateOf({ element: declares }), privateGet: privateOf({ getter: ofInstance }), privateSet: privateOf({ setter: ofInstance }),
+    privateStaticGet: privateOf({ getter: ofStatic }), privateStaticSet: privateOf({ setter: ofStatic }),
+    optionalChain },
   inherited: {
     newTarget: inherited('newTarget', true),
     superProperty: inherited('superProperty', true),
@@ -492,6 +740,15 @@ export default defineChecks(grammar, {
     paramYield: inherited('paramYield', true),
     paramAwait: inherited('paramAwait', true),
     strict: inherited('strict', true),
+    privateNames: namesInherited('privateNames', true),
+    outerNames: namesInherited('outerNames', false),
+    labels: namesInherited('labels', true),
+    loopLabels: namesInherited('loopLabels', true),
+    inBreak: inherited('inBreak', true),
+    inLoop: inherited('inLoop', true),
+    inStatic: inherited('inStatic', true),
+    brand: inherited('brand', false),
+    functionBody: inherited('functionBody', false),
     target: inherited('target', false, 'string'),
     goal: { type: 'string', default: 'script', values: ['script', 'module', 'commonjs'], copy: true, rules: {} },
   },

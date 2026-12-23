@@ -76,7 +76,7 @@ const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   ['"use strict"; eval; arguments; eval(1);', ''], ['"use strict"; var eval;', 'strict-mode'], ['var eval, arguments;', ''], ['"use strict"; let [eval] = a;', 'strict-mode'], ['"use strict"; ({ eval: 1 }).eval;', ''], ['"use strict"; try {} catch (eval) {}', 'strict-mode'],
   ['function eval() { "use strict"; }', 'strict-mode'], ['(function eval() { "use strict"; });', 'strict-mode'], ['(function eval() { });', ''], ['function f(eval) { "use strict"; }', 'strict-mode'], ['function f(eval) { function g() { "use strict"; } }', ''],
   ['eval => { "use strict"; };', 'strict-mode'], ['async eval => { "use strict"; };', 'strict-mode'], ['eval => 1;', ''], ['(eval) => { "use strict"; };', 'strict-mode'], ['({ set a(eval) { "use strict"; } });', 'strict-mode'], ['({ eval() { "use strict"; } });', ''],
-  ['import { eval } from "a";', 'strict-mode', 'module'], ['import { eval as a } from "a";', '', 'module'], ['import a, * as arguments from "a";', 'strict-mode', 'module'], ['export { a as eval };', '', 'module'],
+  ['import { eval } from "a";', 'strict-mode', 'module'], ['import { eval as a } from "a";', '', 'module'], ['import a, * as arguments from "a";', 'strict-mode', 'module'], ['export { a as eval }; let a;', '', 'module'],
   // strict-mode: statements, literals, delete
   ['"use strict"; for (var a = 1 in b);', 'strict-mode'], ['for (var a = 1 in b);', ''], ['"use strict"; for (var a in b);', ''],
   ['"use strict"; if (a) function f() {}', 'strict-mode'], ['if (a) function f() {}', ''], ['"use strict"; if (a) ; else function f() {}', 'strict-mode'], ['"use strict"; if (a) { function f() {} }', ''], ['"use strict"; l: function f() {}', 'strict-mode'], ['l: function f() {}', ''],
@@ -97,15 +97,70 @@ const cases: [string, string, ('module' | 'commonjs' | 'strict')?][] = [
   // object-literal
   ['({ a = 1 });', 'object-literal'], ['({ a = 1 } = b);', ''], ['({ a = 1 }).b = c;', 'object-literal'], ['[{ a = 1 }] = b; for ({ a = 1 } of b);', ''], ['[{ a = 1 }];', 'object-literal'], ['({ a: { b = 1 } } = c);', ''], ['({ a = 1 }) => a;', ''], ['f({ a = 1 });', 'object-literal'], ['({ [{ a = 1 }]: b } = c);', 'object-literal'],
   ['({ __proto__: a, "__proto__": b });', 'object-literal'], ['({ __proto__: a, ["__proto__"]: b, __proto__() {} });', ''], ['({ __proto__: a, __proto__ });', ''], ['({ __proto__: a, __proto__: b } = c);', ''],
+  // duplicate-bindings
+  ['import "a" with { b: "c", "b": "d" };', 'duplicate-bindings', 'module'], ['import a from "a" with { b: "c", d: "c" };', '', 'module'], ['export * from "a" with { b: "c", b: "c" };', 'duplicate-bindings', 'module'], ['export { a } from "a" with { b: "c", b: "c" };', 'duplicate-bindings', 'module'],
+  ['let a; let a;', 'duplicate-bindings'], ['let a; var a;', 'duplicate-bindings'], ['var a; let a;', 'duplicate-bindings'], ['var a; var a;', ''], ['let a; { let a; var b; }', ''], ['let a; { var a; }', 'duplicate-bindings'],
+  ['let a; function f() { var a; }', ''], ['{ var a; } { let a; }', ''], ['class A {} let A;', 'duplicate-bindings'], ['const [a, { b: a }] = c;', 'duplicate-bindings'], ['let a, \\u0061;', 'duplicate-bindings'], ['function a() {} function a() {}', ''],
+  ['function a() {} var a;', ''], ['let a; function a() {}', 'duplicate-bindings'], ['function a() {} function a() {}', 'duplicate-bindings', 'module'], ['function a() {} var a;', 'duplicate-bindings', 'module'], ['async function a() {} function* a() {}', ''],
+  ['{ function a() {} function a() {} }', ''], ['"use strict"; { function a() {} function a() {} }', 'duplicate-bindings'], ['{ function a() {} function* a() {} }', 'duplicate-bindings'],
+  ['{ async function a() {} async function a() {} }', 'duplicate-bindings'], ['{ function a() {} var a; }', 'duplicate-bindings'], ['{ function a() {} { var a; } }', 'duplicate-bindings'], ['{ function a() {} let a; }', 'duplicate-bindings'],
+  ['{ l: function a() {} let a; }', 'duplicate-bindings'], ['{ if (b) function a() {} let a; }', ''], ['function f() { function a() {} function a() {} var a; }', ''], ['function f() { let a; function a() {} }', 'duplicate-bindings'],
+  ['class A { static { function a() {} function a() {} var a; } }', ''], ['class A { static { let a; var a; } }', 'duplicate-bindings'], ['switch (b) { case 1: let a; default: let a; }', 'duplicate-bindings'],
+  ['switch (b) { case 1: let a; case 2: { let a; } }', ''], ['switch (b) { case 1: function a() {} default: function a() {} }', ''], ['switch (b) { case 1: let a; case 2: var a; }', 'duplicate-bindings'],
+  ['switch (b) { default: let a; case 2: let a; }', 'duplicate-bindings'], ['switch (a) { case 1: let a; }', ''], ['for (let a, a;;);', 'duplicate-bindings'], ['for (let a of b) { var a; }', 'duplicate-bindings'], ['for (let a of b) { let a; }', ''],
+  ['for (let a;;) var a;', 'duplicate-bindings'], ['for (var a of b) { var a; }', ''], ['for (var a;;) { let a; }', ''], ['let a; for (var a in b);', 'duplicate-bindings'], ['let a; for (var a = 1 in b);', 'duplicate-bindings'],
+  ['for (let [a, a] of b);', 'duplicate-bindings'], ['async function f() { for await (const a of b) { var a; } }', 'duplicate-bindings'], ['try {} catch (a) { let a; }', 'duplicate-bindings'], ['try {} catch (a) { var a; }', ''],
+  ['try {} catch ([a]) { var a; }', 'duplicate-bindings'], ['try {} catch ([a, a]) {}', 'duplicate-bindings'], ['try {} catch (a) { { let a; } }', ''], ['try {} catch (a) { function a() {} }', 'duplicate-bindings'],
+  ['try {} catch (a) { for (var a of b); }', ''], ['let a; try { } catch (b) { var a; }', 'duplicate-bindings'], ['try {} catch {} finally { let a; var a; }', 'duplicate-bindings'], ['function f(a, a) {}', ''],
+  ['"use strict"; function f(a, a) {}', 'duplicate-bindings'], ['function f(a, a) { "use strict"; }', 'duplicate-bindings'], ['function f(a, [a]) {}', 'duplicate-bindings'], ['function f(a, a = 1) {}', 'duplicate-bindings'],
+  ['function f(a, ...a) {}', 'duplicate-bindings'], ['(a, a) => 1;', 'duplicate-bindings'], ['async (a, a) => 1;', 'duplicate-bindings'], ['({ m(a, a) {} });', 'duplicate-bindings'], ['({ set m([a, a]) {} });', 'duplicate-bindings'],
+  ['class A { m(a, a) {} }', 'duplicate-bindings'], ['class A { constructor(a, a) {} }', 'duplicate-bindings'], ['function f(a) { let a; }', 'duplicate-bindings'], ['function f(a) { var a; function a() {} }', ''], ['function f(a) { { let a; } }', ''],
+  ['a => { let a; };', 'duplicate-bindings'], ['({ a }) => { const a = 1; };', 'duplicate-bindings'], ['class A { m(a) { let a; } }', 'duplicate-bindings'], ['class A { set m(a) { let a; } get b() { let a; } }', 'duplicate-bindings'],
+  ['function f() { let f; }', ''], ['if (b) function f(a) { let a; }', 'duplicate-bindings'], ['if (b) function f(a) {} else function g(b) { let a; }', ''], ['import a, { b as a } from "c";', 'duplicate-bindings', 'module'],
+  ['import a from "b"; var a;', 'duplicate-bindings', 'module'], ['import a from "b"; { let a; }', '', 'module'], ['export let a; export { a };', 'duplicate-bindings', 'module'], ['export let a; export { a as b };', '', 'module'],
+  ['export default 1; export default 2;', 'duplicate-bindings', 'module'], ['export default 1; export { a as default }; let a;', 'duplicate-bindings', 'module'], ['export { a };', 'duplicate-bindings', 'module'], ['export { a }; { var a; }', '', 'module'],
+  ['export { a }; import { a } from "b";', '', 'module'], ['export { a } from "b";', '', 'module'], ['export { a }; { let a; }', 'duplicate-bindings', 'module'], ['export { a as "b", c as b }; let a, c;', 'duplicate-bindings', 'module'],
+  ['export * as a from "b"; export * as a from "c";', 'duplicate-bindings', 'module'], ['export default function a() {} let a;', 'duplicate-bindings', 'module'], ['export default class a {} export { a };', '', 'module'],
+  // labels, static-block-await, module-goal's names
+  ['a: a: b;', 'labels'], ['a: { a: b; }', 'labels'], ['a: b; a: c;', ''], ['a: { b: c; }', ''], ['a: { \\u0061: b; }', 'labels'], ['a: { (function () { a: b; }); }', ''], ['a: { () => { a: b; }; }', ''], ['a: { class B { static { a: c; } } }', ''],
+  ['a: { ({ b() { a: c; } }); }', ''], ['break;', 'labels'], ['while (a) break;', ''], ['switch (a) { case 1: break; }', ''], ['a: { break; }', 'labels'], ['a: { break a; }', ''], ['a: break a;', ''], ['a: { break b; }', 'labels'],
+  ['a: { b: { break a; } break b; }', 'labels'], ['while (a) { (function () { break; }); }', 'labels'], ['while (a) { () => { break; }; }', 'labels'], ['a: { () => { break a; }; }', 'labels'], ['while (a) { class B { static { break; } } }', 'labels'],
+  ['a: while (b) { class B { static { break a; } } }', 'labels'], ['function f() { while (a) break; }', ''], ['continue;', 'labels'], ['switch (a) { case 1: continue; }', 'labels'], ['while (a) switch (b) { case 1: continue; }', ''],
+  ['do { if (a) continue; } while (b);', ''], ['a: while (b) continue a;', ''], ['a: b: for (;;) continue a;', ''], ['a: { while (b) continue a; }', 'labels'], ['a: for (;;) b: { continue b; }', 'labels'], ['a: for (b of c) { for (;;) { continue a; } }', ''],
+  ['a: while (b) { () => { continue a; }; }', 'labels'], ['while (a) b: function c() {}', 'labels'], ['for (;;) a: b: function c() {}', 'labels'], ['do a: function c() {} while (b);', 'labels'], ['if (a) b: function c() {}', 'labels'],
+  ['if (a); else b: function c() {}', 'labels'], ['with (a) b: function c() {}', 'labels'], ['a: function c() {}', ''], ['while (a) { b: function c() {} }', ''], ['if (a) function c() {}', ''], ['class A { static { await 0; } }', 'static-block-await'],
+  ['async function f() { class A { static { await 0; } } }', 'static-block-await'], ['class A { static { async () => await 0; } }', ''], ['class A { static { async function f() { await 0; for await (a of b); } } }', ''],
+  ['class A { static { for await (a of b); } }', 'static-block-await'], ['async function f() { class A { static { class B { [await 0]; } } } }', 'static-block-await'], ['export { "a" as "b" };', 'module-goal', 'module'],
+  ['export { "a" as "b" } from "c";', '', 'module'], ['export { a as "\\uD83C" }; let a;', 'module-goal', 'module'], ['export { a as "\\uD83C\\uDF19" }; let a;', '', 'module'], ['export { "\\uD83C" } from "b";', 'module-goal', 'module'],
+  ['export * as "\\uDF19" from "b";', 'module-goal', 'module'], ['export * as "a" from "b";', '', 'module'], ['import { "\\uD83C" as a } from "b";', 'module-goal', 'module'], ['import { "a" as b } from "b";', '', 'module'], ['using a = b;', 'module-goal'],
+  ['using a = b;', '', 'module'], ['using a = b;', '', 'commonjs'], ['{ using a = b; }', ''], ['function f() { using a = b; }', ''],
+  // private-names
+  ['({ #a() {} });', 'private-names'], ['class A { #a; m() { ({ get #a() {} }); } }', 'private-names'], ['({ async *#a() {} });', 'private-names'], ['class A { #a; m() { #a in #a in this; } }', 'private-names'], ['class A { #a; m(b) { #a in b in b; } }', ''],
+  ['class A { #a; m() { this.#a; } }', ''], ['class A { m() { this.#a; } }', 'private-names'], ['a.#b;', 'private-names'], ['class A { m() { this.#a; } #a; }', ''], ['class A { #a; m() { class B { n(x) { x.#a; } } } }', ''], ['class A { m() { class B { #a; } this.#a; } }', 'private-names'],
+  ['class A { #a; m(x) { #a in x; x?.#a; x?.b.#a; new x.#a(); } }', ''], ['class A { m(x) { #a in x; } }', 'private-names'], ['class A { m(x) { x?.#a; } }', 'private-names'], ['class A { m(x) { new x.#a(); } }', 'private-names'], ['class A { #a; m() { `${this.#a}`; } }', ''],
+  ['class A extends B.#a { #a; }', 'private-names'], ['class A { #a; m(B) { class C extends B.#a {} } }', ''], ['class A { #a; [B.#a]; }', ''], ['class A { a = this.#b; #b; static { this.#b; } }', ''], ['class A { #\\u0061; m() { this.#a; } }', ''],
+  ['class A { #a; #a; }', 'private-names'], ['class A { #a; #\\u0061() {} }', 'private-names'], ['class A { #a; static #a; }', 'private-names'], ['class A { #a; a; "#a"; }', ''], ['class A { get #a() {} set #a(b) {} }', ''], ['class A { static get #a() {} static set #a(b) {} }', ''],
+  ['class A { get #a() {} static set #a(b) {} }', 'private-names'], ['class A { get #a() {} get #a() {} }', 'private-names'], ['class A { get #a() {} #a; }', 'private-names'], ['class A { get #a() {} set #a(b) {} get #a() {} }', 'private-names'], ['class A { async #a() {} *#a() {} }', 'private-names'],
+  ['class A { #a; } class B { #a; }', ''], ['export default class { #a; #a; }', 'private-names', 'module'], ['(class { #a; #a; });', 'private-names'], ['class A { @(b.#a) c; #a; }', ''], ['@(b.#a) class A { #a; }', 'private-names'], ['class A { accessor #a; get #a() {} }', 'private-names'],
   // module-goal
   ['function f() { var await; }', 'module-goal', 'module'], ['function f() { var await; }', ''], ['a.await; ({ await: 1 });', '', 'module'], ['with (a) b;', 'strict-mode', 'module'],
 ];
+// The place a diagnostic names, and the earlier one that makes it an error.
+const places: [string, string][] = [
+  ['a: { b; a: c; }', 'a@8 <- a@0'], ['a: { break b; }', 'b@11'], ['a: { break; }', 'break;@5'],
+  ['let a; b; let a;', 'a@14 <- a@4'], ['let a, a, a;', 'a@7 <- a@4, a@10 <- a@4'], ['{ let f; function f() {} }', 'f@18 <- f@6'], ['{ function f() {} let f; }', 'f@22 <- f@11'], ['function g(a) { let a; }', 'a@20 <- a@11'],
+  ['class A { #a; b; #a() {} }', '#a@17 <- #a@10'], ['class A { get #a() {} static set #a(b) {} }', '#a@33 <- #a@14'], ['class A { static set #a(b) {} get #a() {} }', '#a@34 <- #a@21'], ['class A { m() { this.#a; } }', '#a@21'],
+];
 let bad = 0;
+for (const [src, want] of places) {
+  const got = checkTree(checks, parse(src, { arms: true }), src).map((d) => `${src.slice(d.offset, d.end)}@${d.offset}${d.related ? ` <- ${src.slice(d.related.offset, d.related.end)}@${d.related.offset}` : ''}`).join(', ');
+  if (got !== want) { bad++; console.log(`✗ ${JSON.stringify(src)}: want ${want}, got ${got}`); }
+}
 for (const [src, want, context] of cases) {
   let got: string;
   try { got = [...new Set(checkTree(checks, parse(src, { goal: context === 'strict' ? undefined : context, arms: true }), src, context === 'strict' ? { strict: true } : { goal: context ?? 'script' }).map((d) => d.id))].join(','); }
   catch (e) { got = `threw ${String((e as Error).message).slice(0, 200)}`; }
   if (got !== want) { bad++; console.log(`✗ ${JSON.stringify(src)}: want ${want || '(none)'}, got ${got || '(none)'}`); }
 }
-if (bad) { console.log(`✗ js-checks: ${bad} of ${cases.length} texts wrong`); process.exit(1); }
-console.log(`✓ js-checks: ${cases.length} texts as expected`);
+if (bad) { console.log(`✗ js-checks: ${bad} of ${cases.length + places.length} texts wrong`); process.exit(1); }
+console.log(`✓ js-checks: ${cases.length + places.length} texts as expected`);

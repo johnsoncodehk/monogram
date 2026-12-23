@@ -15,7 +15,8 @@ import type { Grammar, RuleDecl, RuleExpr, TemplateDelimiters } from '../grammar
 import { isKeywordLiteral, ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import { nameRule, OP_FORM_CHILDREN, type RuleNames } from '../grammar/grammar-names.ts';
 import { COOK } from './shape-cook.ts';
-import { CHECK_COOK_FNS, COOK_FNS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
+import * as Bag from './names.ts';
+import { CHECK_COOK_FNS, COOK_FNS, NAMES_OPS, OPERATORS, kindFields, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
 
 // ── Values ──
 
@@ -520,7 +521,7 @@ const hasVar = (s: SScope, name: string): boolean => s.vars.has(name) || (s.oute
 /** Whether `name` is bound (innermost binding first) to a nodes attribute. */
 const hasNodesVar = (s: SScope, name: string): boolean => s.vars.has(name) ? (s.nodeVars?.has(name) ?? false) : (s.outer ? hasNodesVar(s.outer, name) : false);
 
-type Ty = 'string' | 'number' | 'bool' | 'null' | 'node' | 'list' | 'nodes' | 'record' | 'any';
+type Ty = 'string' | 'number' | 'bool' | 'null' | 'node' | 'list' | 'nodes' | 'record' | 'names' | 'any';
 
 /** Check `spec` against `grammar` and return the shape. The grammar's TYPE carries its rule names
  * (`Grammar<R>` from defineGrammar), so a rule key that is not one is a TypeScript error; every
@@ -625,7 +626,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         }
       }
     });
-    if (!scalarOk(constTy(d.default), d.type)) err(`inherited ${attr}`, `default ${JSON.stringify(d.default)} is not a ${d.type}`);
+    if ((d.type as string) !== 'names' && !scalarOk(constTy(d.default), d.type)) err(`inherited ${attr}`, `default ${JSON.stringify(d.default)} is not a ${d.type}`);
   }
   // A scalar attribute's `inh` copy or thread init of a nodes attribute fails the type check above
   // (`copies modifiers (nodes) into a bool attribute`).
@@ -637,13 +638,14 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         if (ch === null || typeof ch !== 'object') { err(at, 'a check is { id, when, at?, message }'); return; }
         if (typeof ch.id !== 'string' || !ch.id) err(at, 'id is a non-empty string');
         if (typeof ch.message !== 'string' || !ch.message) err(at, 'message is a non-empty string');
-        if (ch.at !== undefined) {
+        if ('at' in ch && ch.at !== undefined) {
           const r = typeof ch.at === 'string' ? findSlotAnywhere(a, ch.at) : undefined;
           if (!r) err(at, `at: ${a.where} has no child ${String(ch.at)} (its children: ${nearest(slotOrder(a).keys(), String(ch.at))})`);
           else if (r.kind === 'branch') err(at, `at: ${ch.at} is an inline alternation; a diagnostic spans a leaf or a rule node`);
         }
-        const ty = term(ch.when, { info: a, base: [], vars: new Set() }, `${at} when`, 'checkeq', a);
-        if (ty !== 'bool' && ty !== 'any') err(`${at} when`, `must be a bool, is a ${ty}`);
+        const [of, key, want] = 'each' in ch ? [ch.each, 'each', 'names'] as const : [ch.when, 'when', 'bool'] as const;
+        const ty = term(of, { info: a, base: [], vars: new Set() }, `${at} ${key}`, 'checkeq', a);
+        if (ty !== want && ty !== 'any') err(`${at} ${key}`, `must be a ${want}, is a ${ty}`);
       });
     });
   }
@@ -723,6 +725,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
     const e = raw as Term;
     if (!known.has(e.t)) { err(w, `\`${String((e as { t: unknown }).t)}\` is not an operator of the calculus (${[...known].join(', ')})`); return 'any'; }
     if (ctx === 'nodeseq' && NODES_EQ_EXCLUDED.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a nodes attribute's equation (a list of nodes built from the children left of the child it feeds)`); return 'any'; }
+    if (NAMES_OPS.has(e.t) && !forChecks) { err(w, `\`${e.t}\` is an operator of a checks spec (src/shape/checks.ts)`); return 'any'; }
     if (ctx === 'checkeq' && !OPERATORS[e.t].synAttr && !CHECK_EQ_EXTRA.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a check or a checks spec's inherited equation (a scalar over the arm: ${[...Object.keys(OPERATORS).filter((k) => OPERATORS[k as TermTag].synAttr), ...CHECK_EQ_EXTRA].join(', ')})`); return 'any'; }
     if (ctx === 'syn' && !OPERATORS[e.t].synAttr && !(forChecks && SYN_FOLD.has(e.t))) { err(w, `\`${e.t}\` cannot appear in a synthesized attribute's equation (scalars over the subtree only)`); return 'any'; }
     if (ctx === 'thread' && !OPERATORS[e.t].synAttr && e.t !== 'var') { err(w, `\`${e.t}\` cannot appear in a thread's next state (a scalar over the state and the element's own children only)`); return 'any'; }
@@ -804,8 +807,17 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         const r = slotOf(e.name, 'cook');
         if (r && r.slot.kind !== 'leaf') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a ${r.slot.kind}; cooking reads one leaf`);
         if (r && r.card === 'many') err(w, `cook(${e.fn}, ${e.name}): ${e.name} is a list; cooking reads one leaf`);
-        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' || e.fn === 'legacyEscape' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
+        return e.fn === 'numberValue' || e.fn === 'tsNumericLiteralFlags' || e.fn === 'tsTemplateFlags' ? 'number' : e.fn === 'hasExtendedUnicodeEscape' || e.fn === 'tsJsxBlankText' || e.fn === 'legacyEscape' || e.fn === 'loneSurrogate' ? 'bool' : e.fn === 'templateCooked' ? 'any' : 'string';
       }
+      case 'name': {
+        const r = slotOf(e.name, 'name');
+        if (!(COOK_FNS as readonly string[]).includes(e.fn)) err(w, `name: ${JSON.stringify(e.fn)} is not a cooking function of the calculus`);
+        if (r && (r.slot.kind !== 'leaf' || r.card === 'many')) err(w, `name(${e.name}): ${e.name} is a ${r.card === 'many' ? 'list' : r.slot.kind}; a name is one leaf`);
+        return 'names';
+      }
+      case 'union': (e.args ?? []).forEach((x, i) => need(x, `union[${i}]`, 'names')); return 'names';
+      case 'repeated': need(e.of, 'of', 'names'); return 'names';
+      case 'within': case 'without': need(e.of, 'of', 'names'); need(e.in, 'in', 'names'); return 'names';
       case 'present': {
         // `present(v)` of a variable bound to a nodes attribute: whether the list is non-empty.
         if (typeof e.name === 'string' && hasVar(s, e.name)) {
@@ -832,7 +844,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
         }
         const r = slotOf(e.name, 'syn');
         if (r && r.slot.kind !== 'node') err(w, `syn(${e.attr}, ${e.name}): ${e.name} is a ${r.slot.kind}; only a rule node has attributes`);
-        if (r && r.card === 'many') err(w, `syn(${e.attr}, ${e.name}): ${e.name} is a list`);
+        if (r && r.card === 'many' && (d.type as string) !== 'names') err(w, `syn(${e.attr}, ${e.name}): ${e.name} is a list`);
         return d.type === 'bool' ? 'bool' : d.type;
       }
       case 'inh': {
@@ -955,8 +967,8 @@ type Ctx = 'value' | 'syn' | 'thread' | 'inheq' | 'nodeseq' | 'checkeq';
 /** In a checks spec, beyond the synthesized-attribute operators: a check or an inherited equation
  * reads the node's own inherited attributes and folds over a repetition; a synthesized equation
  * folds (SYN_FOLD). */
-const CHECK_EQ_EXTRA = new Set<TermTag>(['inh', 'fold', 'var']);
-const SYN_FOLD = new Set<TermTag>(['fold', 'var']);
+const CHECK_EQ_EXTRA = new Set<TermTag>(['inh', 'fold', 'var', ...NAMES_OPS]);
+const SYN_FOLD = new Set<TermTag>(['fold', 'var', ...NAMES_OPS]);
 const INH_EQ_OPS = new Set<TermTag>(['const', 'inh', 'text', 'cook', 'present', 'armOf', 'branch', 'match', 'if', 'and', 'or', 'not', 'orElse']);
 /** Whether every slot of a branch slot's scopes, recursively, is a leaf. */
 function leavesOnly(slot: Slot): boolean {
@@ -1018,13 +1030,14 @@ export function evaluateShape(loaded: Shape, cst: CstNode, src: string): ShapeVa
  * ancestors (and, through a thread, its left siblings) give it. Matches and attributes are
  * memoised across calls. */
 /** An evaluator over one tree: `value(n)`, a node's value; `arm(n)`, its arm; `at(n, t)`, a scalar
- * term in its arm's scope and context (a check's condition); `span(n, name)`, a named child's span;
+ * term in its arm's scope and context (a check's condition); `names(n, t)`, a names term's occurrences; `span(n, name)`, a named child's span;
  * `enter(n)`, its context computed now: a walk that enters each node before its children computes
  * each from its parent's, however deep the tree is. */
 export type TreeEvaluator = {
   value: (n: CstNode) => ShapeValue | undefined;
   arm: (n: CstNode) => string;
   at: (n: CstNode, t: Term) => ShapeValue | undefined;
+  names: (n: CstNode, t: Term) => Iterable<Bag.Occurrence>;
   span: (n: CstNode, name: string) => { start: number; end: number } | undefined;
   enter: (n: CstNode) => void;
 };
@@ -1084,9 +1097,26 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     return val;
   }
   function synOf(n: CstNode, attr: string): Scalar {
+    const { rules, default: none } = spec.synthesized![attr]!;
+    if (none !== undefined && rules[n.rule]?.[matched(n).info.arm] === undefined) return none;
     let memo = synMemo.get(n);
     if (!memo) { memo = new Map(); synMemo.set(n, memo); }
     if (memo.has(attr)) return memo.get(attr)!;
+    // An attribute that comes up a deep tree (the names of 1,000 nested blocks) would nest as deep in calls:
+    // every so many levels, it is taken from the leaves up instead.
+    synDepth++;
+    try {
+      if (synDepth % 50 === 0) fromLeaves(n, attr);
+      return memo.has(attr) ? memo.get(attr)! : synValue(n, attr, memo);
+    } finally { synDepth--; }
+  }
+  let synDepth = 0;
+  function fromLeaves(n: CstNode, attr: string): void {
+    const rules = spec.synthesized![attr]!.rules, order: CstNode[] = [], open: CstNode[] = [n];
+    for (let x; (x = open.pop());) for (const k of x.children) if (!isLeaf(k)) { open.push(k); if (rules[k.rule]) order.push(k); }
+    for (let i = order.length; i-- > 0;) if (rules[order[i]!.rule]![matched(order[i]!).info.arm] !== undefined) synOf(order[i]!, attr);
+  }
+  function synValue(n: CstNode, attr: string, memo: Map<string, Scalar>): Scalar {
     const d = spec.synthesized![attr];
     const s = scopeOf(n, {});
     const eq = d.rules[n.rule]?.[s.m.info.arm];
@@ -1261,6 +1291,9 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     return spanOfItem(edge === 'start' ? items[0] : items[items.length - 1])[edge];
   }
 
+  // A bag travels where every other value does; only the names operators and a check's `each` read one.
+  const bag = (b: Bag.Names): ShapeValue => b as unknown as ShapeValue;
+  const names = (t: Term, s: RScope): Bag.Names => (ev(t, s) ?? Bag.NO_NAMES) as unknown as Bag.Names;
   function ev(t: Term, s: RScope): ShapeValue | undefined {
     switch (t.t) {
       case 'const': return t.value;
@@ -1280,6 +1313,18 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
         const it = one(s, t.name);
         return it === undefined ? undefined : COOK[t.fn](textOf(it));
       }
+      case 'name': {
+        const it = one(s, t.name);
+        if (it === undefined) return bag(Bag.NO_NAMES);
+        const sp = spanOfItem(it);
+        return bag(Bag.nameAt(String(COOK[t.fn](textOf(it))), sp.start, sp.end));
+      }
+      case 'union': return bag(t.args.reduce<Bag.Names>((b, x) => Bag.union(b, names(x, s)), Bag.NO_NAMES));
+      case 'repeated': return bag(Bag.repeated(names(t.of, s)));
+      case 'within': case 'without': {
+        const of = names(t.of, s);
+        return bag(of === Bag.NO_NAMES ? of : Bag[t.t](of, names(t.in, s)));   // mostly there is none: `in` is not read
+      }
       case 'present': {
         const b = lookupVar(s, t.name);
         if (b) return (b.value as ShapeValue[]).length > 0;   // a nodes variable: non-empty
@@ -1292,7 +1337,13 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
       }
       case 'syn': {
         if (t.name === undefined) return synOf(s.node, t.attr);
-        const it = one(s, t.name);
+        const r = resolve(s, t.name);
+        if (r.card === 'many') {   // a names attribute (the loader's rule): of all of them
+          let all = Bag.NO_NAMES;
+          for (const it of r.items) if (it !== undefined) all = Bag.union(all, synOf((it as { node: CstNode }).node, t.attr) as unknown as Bag.Names);
+          return bag(all);
+        }
+        const it = r.items[0];
         return it === undefined ? undefined : synOf((it as { node: CstNode }).node, t.attr);
       }
       case 'inh': {
@@ -1414,7 +1465,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
     }
   }
 
-  return { value: (n) => valueOf(n, inhOf(n)), arm: (n) => matched(n).info.arm, at: (n, t) => ev(t, scopeOf(n, inhOf(n))), span: childSpan, enter: inhOf };
+  return { value: (n) => valueOf(n, inhOf(n)), arm: (n) => matched(n).info.arm, at: (n, t) => ev(t, scopeOf(n, inhOf(n))), names: (n, t) => Bag.occurrences(names(t, scopeOf(n, inhOf(n)))), span: childSpan, enter: inhOf };
 
   /** The span of the first item named `name` in `n`'s arm or in a branch it took (absent: undefined). */
   function childSpan(n: CstNode, name: string): { start: number; end: number } | undefined {
