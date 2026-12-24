@@ -248,7 +248,11 @@ export interface AttributeEmbed {
   // it makes the attribute this grammar's own: its name, `=` and quotes end with `markup.language`, not with the
   // inherited `attributeLanguage` (an undeclared one is the markup's ordinary attribute with an embedded value).
   scope?: string;
-  tag?: never; lang?: never; forceClose?: never; languageWhen?: never; within?: never; head?: never;
+  // Attribute value, TextMate only: a raw body's `forceClose` for a value over several lines. The embedded grammar can leave
+  // a region open at the value's close: the line of the close is then drawn on its own, without the state of the lines
+  // before it. ABSENT: it keeps that state, and what is still open there takes the close and the text behind it.
+  forceClose?: true;
+  tag?: never; lang?: never; languageWhen?: never; within?: never; head?: never;
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
  *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders

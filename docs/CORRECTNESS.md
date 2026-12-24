@@ -98,6 +98,13 @@ inputs that the productions reject. The parser rejects both:
 | `a ? b : () => {} ? c : d` | accept | reject | `ConditionalExpression : ShortCircuitExpression ? AssignmentExpression : AssignmentExpression`. The arrow is the first conditional's last AssignmentExpression. It cannot also be the ShortCircuitExpression that heads the second conditional, because an ArrowFunction is no ShortCircuitExpression. |
 | `() => {} ? c : d`, `a => {} ** c` | accept | reject | The same: an ArrowFunction is an AssignmentExpression only, never the operand of a conditional or a binary operator. |
 
+## Known gaps: HTML
+
+- **An element of SVG or MathML does not close itself where its name is a raw-text one of HTML.** `<svg><title/><g fill="red"/></svg>` is
+  valid HTML, and the parser refuses it: `<title/>`, `<style/>` and `<script/>` begin a body that must be closed, as they do outside `<svg>`.
+  The generated highlighter reads them so too, so what follows is drawn as that body's text. The grammar has no fact yet for the
+  foreign elements, inside which a `/>` closes any element. In 406 pages of five public projects no such element occurs.
+
 ## Known gaps: YAML
 
 - **A block scalar does not end at its content's column.** YAML 1.2.2 §8.1.1.1 takes the column from the first line of the content; a line

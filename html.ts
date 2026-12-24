@@ -166,14 +166,16 @@ export const elements: ElementRegion = {
 // region of `rule-list-innards`) ends only at `;` `}` `)` and reads a quote as a CSS string, so a value whose last
 // declaration has no `;` and spans lines would take the attribute's closing quote (`style="color:⏎ red"`). The region
 // is CSS's own, listed before `rule-list-innards` so it is the one that opens at `:`, and it `endsWithValue`.
-// Depends on source.css's keys `rule-list-innards`, `comment-block`, `property-values`. Exported for a grammar that
+// A character reference comes before CSS's own patterns: the `;` of `&quot;` ends no declaration (`font-family:&quot;A&quot;,b`).
+// Depends on this markup's key `value-entities` and source.css's keys `rule-list-innards`, `comment-block`, `property-values`. Exported for a grammar that
 // declares its own `style` embed (Vue's).
 export const styleValuePatterns: ValuePattern[] = [
+  { include: '#value-entities' },
   {
     begin: '(:)\\s*', beginCaptures: { 1: { name: 'punctuation.separator.key-value.css' } },
     end: '\\s*(;)|\\s*(?=}|\\))', endCaptures: { 1: { name: 'punctuation.terminator.rule.css' } },
     contentName: 'meta.property-value.css',
-    patterns: [{ include: 'source.css#comment-block' }, { include: 'source.css#property-values' }],
+    patterns: [{ include: '#value-entities' }, { include: 'source.css#comment-block' }, { include: 'source.css#property-values' }],
     endsWithValue: true,
   },
   { include: 'source.css#rule-list-innards' },
@@ -200,7 +202,7 @@ export const scriptEmbed: EmbedDecl = {
 export const embeds: EmbedDecl[] = [
   scriptEmbed,
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
-  { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
+  { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true, forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
 ];
 // HTML's named character references: the table, as data (its `source` names where it comes from).

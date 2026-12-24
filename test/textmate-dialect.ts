@@ -63,15 +63,17 @@ const cssStub = { scopeName: 'source.css', patterns: [{ match: '[a-z-]+(?=\\s*:)
   'comment-block': { patterns: [] } } };
 const jsStub = { scopeName: 'source.js', patterns: [{ match: '\\blet\\b', name: 'storage.type.js' }] };
 
-async function load(g: Grammar) {
+// `wrap`: a grammar that includes this one, loaded in its place.
+async function load(g: Grammar, wrap?: { scopeName: string }) {
   const tm = generateTmLanguage(g);
   const reg = new Registry({
     onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new onig.OnigScanner(p), createOnigString: (s: string) => new onig.OnigString(s) }),
     loadGrammar: async (sc: string) => sc === tm.scopeName ? parseRawGrammar(JSON.stringify(tm), 'g.json')
       : sc === 'source.css' ? parseRawGrammar(JSON.stringify(cssStub), 'css.json')
-      : sc === 'source.js' ? parseRawGrammar(JSON.stringify(jsStub), 'js.json') : null,
+      : sc === 'source.js' ? parseRawGrammar(JSON.stringify(jsStub), 'js.json')
+      : sc === wrap?.scopeName ? parseRawGrammar(JSON.stringify(wrap), 'w.json') : null,
   });
-  const grammar = await reg.loadGrammar(tm.scopeName);
+  const grammar = await reg.loadGrammar(wrap?.scopeName ?? tm.scopeName);
   if (!grammar) throw new Error(`failed to load ${tm.scopeName}`);
   return { tm, grammar };
 }
@@ -536,6 +538,16 @@ const attrSrc = [
       `<a style=${q}a:\n  b${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x));
     for (const [q, o, str] of [['"', "'", 'string.quoted.single.css'], ["'", '"', 'string.quoted.double.css']]) scopeRow(`in a ${q}…${q} style value, ${o}q${o} on the closing line is a CSS string: <a style=${q}a:\\n  ${o}q${o}${q} title="t">`, 'pass', undefined, h,
       `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str);
+    // A character reference in a value is no CSS: its `;` ends no declaration (on one line and over lines).
+    for (const at of ['a:&quot;b&quot;,c', 'a:\n&quot;b&quot;,c']) scopeRow(`the \`;\` of a reference ends no declaration: <a style="${at.replace('\n', '\\n')}">`, 'pass', undefined, h,
+      `<a style="${at}">`, ',c', 0, has('meta.property-value.css'));
+    // A page inside a region that reads the start of every line itself, as a quote or a list item of Markdown does.
+    { const { grammar: q } = await load(html as Grammar, { scopeName: 'text.quote', patterns: [{ begin: '^(> )', while: '^(> )', patterns: [{ include: 'text.html.basic' }] }] } as { scopeName: string });
+      const page = '> <script>\n> let a\n> </script>\n> <p onclick="if (b) {\n> let c\n> }">d</p>\n> <title>\n> e\n> </title>\n> <i>f</i>';
+      scopeRow('a script inside a quote of Markdown is JavaScript', 'pass', undefined, q, page, 'let', 0, has('source.js'));
+      scopeRow('a handler over lines there is JavaScript', 'pass', undefined, q, page, 'let', 1, has('source.js'));
+      for (const at of ['p onclick', 'i>f']) scopeRow(`the tags behind them are tags (\`${at}\`)`, 'pass', undefined, q, page, at, 0, x => inner(x).startsWith('entity.name.tag'));
+    }
     // An attribute may begin a line of its tag (no white space before it there), whatever its value's form; a line of a
     // value is no attribute.
     const col0 = '<div\nhidden\nclass="a"\nid=x\ntitle="p\nq=r"\nlang=\ny z>t</div>', attr = (x: string[]) => inner(x).startsWith('entity.other.attribute-name');

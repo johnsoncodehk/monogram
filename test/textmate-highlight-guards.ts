@@ -84,6 +84,15 @@ const cases: Case[] = [
     ...drawn('code below a signature without a name', 'storage.type')(scope, ['interface A {', '  <T>(p: T): T;', '}', 'const b = 1;'], ['3 const']),
   ]),
   ...drawn('an element below an unfinished interface', 'entity.name.tag')('source.tsx', ['interface A {', 'const b = () => (', '  <div>', '    <p c="d">e</p>', '  </div>', ');'], ['2 div', '3 p']),
+  // A handler over lines ends at its quote, whatever the script grammar leaves open there.
+  ...drawn('tags behind a handler over lines', 'entity.name.tag')('text.html.basic', ['<b onclick="if (a) {', '  c();', '}">d</b>', "<i onclick='return e(1,", " 2)'>f</i>", '<p>g</p>'], ['2 b', '4 i', '5 p']),
+  // A start tag still open at a line that begins with a tag is one being typed, and so is a title or a textarea: the lines
+  // below keep their colours. A quoted value over lines may hold such a line, and a finished textarea still ends at its close.
+  ...['<title', '<title>', '<textarea rows="2"', '<textarea rows="2">', '<div class', '<div class="a"', '<script', '<style media="b"'].flatMap(typed =>
+    drawn(`the lines below \`${typed}\``, 'entity.name.tag')('text.html.basic', ['<div>', `  ${typed}`, '  <p>c</p>', '  <!-- d -->', '</div>'], ['2 p', '4 div'])),
+  ...drawn('a tag in a quoted value over lines', 'string.quoted.double')('text.html.basic', ['<p title="a', '<b>', '</b>" class="c">d</p>'], ['1 <b>', '2 </b>']),
+  ...drawn('the tag behind a quoted value over lines', 'entity.other.attribute-name')('text.html.basic', ['<p title="a', '<b>', '</b>" class="c">d</p>'], ['2 class']),
+  ...drawn('the close of a textarea over lines', 'entity.name.tag')('text.html.basic', ['<textarea', '  rows="2">', 'a &lt; b', '<', ' < c</textarea>', '<p>d</p>'], ['4 textarea', '5 p']),
   // A clause's expression over lines ends in `): {`, which is no return type: the block holds statements.
   ...drawn('statements of a clause over lines', 'keyword.control')('source.ts', ['switch (a) {', '  case b(c) ||', '    d(e): {', '    f({', '      g: h,', '    });', '    break;', '  }', '}'], ['6 break']),
   // A primitive's name behind an object's key is a value (`object` is a variable there), and a type in a member's place.

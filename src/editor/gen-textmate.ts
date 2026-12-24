@@ -2150,6 +2150,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // script→source.js, style→source.css); else the token's own scope. Nothing HTML-specific
   // is baked in — a grammar that wants script→JS declares it (html.ts does). An embed with `lang`
   // selects by a `lang="…"` start-tag attribute → one region per lang (first), then the default.
+  // A line that begins with a tag, a comment or a declaration: a start tag still open there is one being typed, and so is an
+  // element without tags in it whose text is no other language's (HTML's `<title>`): they end there, and what stands below
+  // keeps its colours. (No finished start tag has such a line outside a quoted value, which is a region of its own.)
+  const opensLine = [m.comment?.open, ...(m.declarations ?? []).map(d => d.open)].filter((x): x is string => !!x?.startsWith(m.tagOpen)).map(x => x.slice(m.tagOpen.length));
+  // (of the name only its first character, where the pattern has one: a class and a repeated class)
+  const nameHead = /^(\[(?:\\.|[^\]\\])+\])\[(?:\\.|[^\]\\])+\]\*$/.exec(namePat)?.[1] ?? namePat;
+  const tagAtLine = `^(?=\\s*${o}(?:${[`${slash}?${nameHead}`, ...opensLine.filter((x, i) => !opensLine.some((y, j) => x.startsWith(y) && (x !== y || j < i))).map(escapeRegex)].join('|')}))`;
   const ccOpen = escapeForCharClass(m.tagOpen[0]), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   // The ATTRIBUTE RUN of a start tag matched by one regex (a raw block's `<tag …>`): any char but the
   // tag close or a quote, or a whole quoted value — so a `>` INSIDE a quoted value (`generic="T extends
@@ -2249,14 +2256,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // drawn by the same embed, in the state the earlier lines left. An embed that can swallow the close mid-line
   // (`forceClose`: JS) is a `begin/while` region: the `while` drops it at a line holding the close (popping any region
   // the embed left open), and that line's content before the close is drawn by a capture of its own.
-  const bodyBound = (R: RawSet, closeAhead: string, embed: string, forceClose: boolean, drawn?: TmPattern[]): TmPattern => ({
-    ...(forceClose ? { while: `^(?!.*${closeAhead})` } : { end: `(?=${closeAhead})` }),
+  // (`\G`: in a list item or a quote of Markdown the outer region's `while` has read the line's start already.)
+  const bodyBound = (R: RawSet, closeAhead: string, embed: string, forceClose: boolean, drawn?: TmPattern[], endsAtTag = false): TmPattern => ({
+    ...(forceClose ? { while: `(?:^|\\G)(?!.*${closeAhead})${endsAtTag ? `(?!${tagAtLine.slice(4, -1)})` : ''}` } : { end: `(?=${closeAhead})` }),
     ...(bodyScope(R, embed) ? { contentName: bodyScope(R, embed) } : {}),   // a body no language reads and no scope names has none
     patterns: drawn ?? embedPatterns(embed),
   });
   // `drawn`: the patterns that draw the body when this grammar draws its language itself (a markup body), not the
   // embedded grammar.
-  const emitRaw = (R: RawSet, key: string, tag: string, embed: string, sel: string | undefined, forceClose: boolean, claimed = '', drawn?: TmPattern[]) => {
+  const emitRaw = (R: RawSet, key: string, tag: string, embed: string, sel: string | undefined, forceClose: boolean, claimed = '', drawn?: TmPattern[], endsAtTag = false) => {
     const { sOpen, sClose, sName, sfx } = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const cEnd = startTagEnd(R);
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
@@ -2311,7 +2319,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap(R, sfx), '4': { name: sClose } },
-      ...bodyBound(R, closeAhead, embed, forceClose, drawn),
+      ...bodyBound(R, closeAhead, embed, forceClose, drawn, endsAtTag),
     };
     R.out.push({ include: `#${key}` });
     // (3) a forceClose body's CLOSE LINE with leading content: `BODY</tag>`, the start tag on an earlier line (so not the
@@ -2348,13 +2356,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // groups 1 and 2), the name its close tag repeats (`close`: the literal, or `\\2` for an element of any name) and the name
   // pattern the arms inside bound their body at (`inner`: the arms are sub-rules, which cannot read the begin's captures).
   interface MlElement { key: string; name: string; scopes: TagScopes; open: string; close: string; inner: string }
-  const emitRawMultiline = (R: RawSet, el: MlElement, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody, defaultDrawn?: TmPattern[]) => {
+  const emitRawMultiline = (R: RawSet, el: MlElement, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody, defaultDrawn?: TmPattern[], endsAtTag = false) => {
     const { sOpen, sClose, sName } = el.scopes;
     const closeAhead = `${o}${slash}${el.inner}(?:[\\s${ccClose}]|$)`;   // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     // a start tag that closes itself (`/>`) opens no body where the set says so (the root's blocks): the attr phase takes the
     // `/`, and the element (and a dialect's region) ends right after it. Not at a close tag that follows a `/>`: the element
     // is innermost there when a body of any name ended at another element's close (`<br/></p>`), which is not its end
     const tagEnd = R.selfCloses ? `(${slash}?${c})` : `(${c})`, selfClosed = R.selfCloses ? `|(?<=${slash}${c})(?!${o}${slash})` : '';
+    // … and it ends, as every start tag does, at a line that begins with a tag; not at the line that closes the body.
+    const unfinished = `|${tagAtLine}(?!.*${closeAhead})`;
     // The body after `>`, bounded at `</tag`. Content on the `>` line that shares it with the close is CAPTURED and run
     // through the embed in isolation (the `-inline` twin), so a construct the embed leaves open there cannot reach across
     // the close: a region's lookahead `end` is not tried while the embed's own region is innermost. A body over lines is
@@ -2363,22 +2373,22 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // `drawn`: the patterns that draw the body when they are not the embed's grammar.
     const content = (embed: string, fc: boolean, drawn?: TmPattern[]): TmPattern[] => [
       { match: `(?<=${c})(.+?)(?=${closeAhead})`, captures: { '1': bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]) } },
-      { begin: `(?<=${c})(?!${closeAhead})`, ...bodyBound(R, closeAhead, embed, fc, drawn) },
+      { begin: `(?<=${c})(?!${closeAhead})`, ...bodyBound(R, closeAhead, embed, fc, drawn, endsAtTag) },
       ...(fc ? [{ match: `^(\\s*\\S.*?)(?=${closeAhead})`, captures: { '1': bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]) } }] : []),
     ];
     // the attr phase stops at a dialect's attribute (`claimed`); for a MARKUP body's tag also at a `lang` whose value makes
     // the body raw (the default embed)
     const stop = [claimed, markup?.rawLang ?? ''].filter(Boolean).join('|');
     // the rest of a start tag from where a region began in it: its attributes up to its close
-    const startTagRest = (): TmPattern => ({ role: `start tag rest ${el.scopes.sfx}`, ...(R.region ? { name: `meta.tag.${el.scopes.sfx}` } : {}), begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] });
+    const startTagRest = (): TmPattern => ({ role: `start tag rest ${el.scopes.sfx}`, ...(R.region ? { name: `meta.tag.${el.scopes.sfx}` } : {}), begin: '\\G', end: `${tagEnd}|${tagAtLine}`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] });
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
-      { role: `start tag attributes ${el.scopes.sfx}`, name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|${tagEnd}` : tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
+      { role: `start tag attributes ${el.scopes.sfx}`, name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: `${stop ? `(?=${stop})|` : ''}${tagEnd}|${tagAtLine}`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
     ];
     for (const d of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
         begin: `(?=${d.sel})`,
-        end: `(?=${closeAhead})${selfClosed}`,
+        end: `(?=${closeAhead})${selfClosed}${unfinished}`,
         patterns: [startTagRest(), ...content(d.language, d.forceClose, d.drawn)], patternsRole: `start tag and body ${d.language}`,
       });
     }
@@ -2386,7 +2396,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // markup body's patterns; the start tag's `>` reached without one opens the markup body (one lookahead-`end` region:
     // its nested regions of the tag's own name hold their close tags, so the first close the region meets is its own).
     if (markup) {
-      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}`, patterns: [startTagRest(), ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
+      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}${unfinished}`, patterns: [startTagRest(), ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
       pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, ...(markup.scope ? { contentName: markup.scope } : {}), patterns: [{ include: `#${markup.body}` }] });
     } else pats.push(...content(defaultEmbed, forceClose, defaultDrawn));
     repository[el.key] = {
@@ -2394,7 +2404,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       begin: `${el.open}\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) } },
       // the close tag; one whose `>` is not on its line ends the element before it, and the host's tag rule draws it
-      end: `(${o}${slash})(${el.close})\\s*(${c})|(?=${o}${slash}${el.close}(?:[\\s${ccClose}]|$))${selfClosed}`,
+      end: `(${o}${slash})(${el.close})\\s*(${c})|(?=${o}${slash}${el.close}(?:[\\s${ccClose}]|$))${selfClosed}${unfinished}`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
       patterns: pats,
     };
@@ -2462,7 +2472,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const embed = rawTextEmbed(grammar, token, tag);
     const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
     const language = embed?.language ?? rawBody(token), drawn = embed?.language === undefined ? rawDrawn(token) : undefined;
-    const plain = drawn && m.entity?.rawText?.includes(tag.toLowerCase()) ? [...drawn, { include: '#entities' }] : drawn;
+    // an element whose body is text with references (HTML's title and textarea), and no language's
+    const textOnly = !!drawn && !!m.entity?.rawText?.includes(tag.toLowerCase());
+    const plain = textOnly ? [...drawn!, { include: '#entities' }] : drawn;
     // Whether a body can swallow the close mid-line (script) or is well-behaved (style): the verdict of the entry that
     // gives the body (`forceClose`; a dialect may be listed by an entry with a verdict of its own). Absent = a
     // lookahead-`end` body whose close line keeps its dialect (issue #43); script opts in to the `while`.
@@ -2489,11 +2501,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // dialect regions FIRST (they require their attribute value), default LAST.
     const first = R.out.length;
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
-    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup ? [{ include: `#${markup.body}` }] : plain);
+    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup ? [{ include: `#${markup.body}` }] : plain, textOnly);
     const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
-    emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup, plain);   // multi-line start-tag variant (one per tag, all langs inside)
+    emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup, plain, textOnly);   // multi-line start-tag variant (one per tag, all langs inside)
     if (w?.select?.some(s => s.markup)) ownMarkups.push({ key: ownKey, R, mine: new Set(R.out.slice(first).map(p => p.include)) });
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's
@@ -2587,7 +2599,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.tag.${S.sfx}`,
       begin: `(${o})(${slash}?)${ahead}(${namePat})`,
       beginCaptures: { '1': { name: S.sOpen }, '2': { name: S.sOpen }, '3': { name: S.sName(3) } },
-      end: `(${slash}?)(${c})`,
+      end: `(${slash}?)(${c})|${tagAtLine}`,
       endCaptures: { '1': { name: S.sClose }, '2': { name: S.sClose } },
       patterns: [{ include: '#attribute' }],
     };

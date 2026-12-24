@@ -582,6 +582,21 @@ Built-in class names in **type** position (`Error` in `extends Error`) emit
 Matching the official grammar *exactly* would, in cases like `transform`, make the output
 worse. The metric counts these as differences, not defects.
 
+Two things the generated HTML grammar draws wrong so that a page keeps its colours while it is being typed:
+
+- In a finished `<textarea>` or `<title>` over lines, a line that begins with a tag is drawn as that tag, as VS Code's grammar
+  does. (It is text. The body ends there, because a `<title>` just typed would otherwise make the whole page below it plain.)
+- A start tag over lines ends at a line that begins with a tag, though HTML reads a `<b` there as an attribute's name. A quoted
+  value over lines is not touched.
+
+And two that are left as they are, until someone reports a page with one:
+
+- The last line of a script is plain where it holds a start tag of a script in a string (`w("<script src=a>")</script>`).
+- The last line of a style sheet that holds code reads as a selector (`b: c }</style>`).
+
+In 11,628 public pages 59 scripts have code on the line of `</script>`, none of them with such a string, and no style sheet has code on the line of
+`</style>`.
+
 ### A scope left out for its cost: `meta.arrow`
 
 VS Code's grammar puts `meta.arrow.ts` on an arrow function, its body with it. Ours has `meta.function` on a function declaration

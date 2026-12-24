@@ -248,9 +248,10 @@ class Lowering {
   // the text before it (a capture: what they open there cannot read past it), so a region the embedded grammar opens
   // there (CSS's property value, a TS string) cannot take the close as its content. TextMate consults that pattern only
   // when no embedded region is open: a region opened on an EARLIER line keeps its state and its end, and a close it does
-  // not end is still read as its content (`onclick="go(\n"`); no pattern of the value can end a foreign region, and a
-  // `while` region around the content, which can, cannot be left at the close on a line it continues on: it would give
-  // the close's line a fresh state (measured: valid code drawn worse) or take the close.
+  // not end is still read as its content; no pattern of the value can end a foreign region. Only a
+  // `while` region around the content can, and it gives the close's line a fresh state. Which of the two loses less is a
+  // fact about the embedded grammar, the embed's `forceClose`, as for a raw body: VS Code's JavaScript leaves regions open
+  // at the `"` of finished handlers (`onclick="if (a) {\n go();\n}"`), which then took the rest of the page.
   // Adjacent alternatives whose regions differ only by the delimiter (`"…"` and `'…'` under one scope) are one region:
   // its begin matches either open delimiter, its end is the backreference to the one it matched. An embedded value's
   // regions name their close in the confined pattern (a pattern inside a region cannot refer to the begin's match), so
@@ -262,8 +263,9 @@ class Lowering {
     const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
       const what = e && `${Lowering.embedWord(e)} value ${quoteScope(p.open)?.split('.').pop() ?? p.open}`;
+      const lines = e && Lowering.contentPatterns(e, p.close);
       const content = e && [{ role: `${what} closing line`, match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close), patternsRole: Lowering.listRole(e, p.close) } } },
-        ...Lowering.contentPatterns(e, p.close)];
+        ...'when' in e && e.forceClose ? [{ role: `${what} lines before the closing one`, begin: '\\G', while: `(?:^|\\G)(?!${tokenPatternToRegex(p.body)}${escapeRegex(p.close)})`, patterns: lines!, patternsRole: Lowering.listRole(e, p.close) }] : lines!];
       // the region after the item's other parts on its line, or (`continued`) the item's last part alone on a later line
       const roles = e && { role: `${what} lines${lead.re === '\\s*' ? ' continued' : ''}`, patternsRole: `${what} lines content` };
       if (e && frame) return { at: lead.caps.length + 2, rule: {

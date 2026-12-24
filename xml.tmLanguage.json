@@ -388,7 +388,7 @@
           "name": "entity.name.tag.xml"
         }
       },
-      "end": "(/?)(>)",
+      "end": "(/?)(>)|^(?=\\s*<(?:/?[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀]|\\?|!))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.end.xml"
