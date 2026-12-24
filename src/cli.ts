@@ -8,7 +8,8 @@ import { treeSitterFiles } from './editor/highlighters.ts';
 import { generateCstMatch } from './shape/gen-cst-match.ts';
 import type { Grammar, RuleExpr } from './grammar/types.ts';
 import { tokenPatternSource } from './grammar/token-pattern.ts';
-import { GrammarRefused } from './grammar/grammar-analysis.ts';
+import { findEntryRule, GrammarRefused } from './grammar/grammar-analysis.ts';
+import { reachedRules } from './grammar/grammar-utils.ts';
 import { decisionReport } from './ir/decision-report.ts';
 
 // `--decisions` also writes <name>.decisions.md: how the generated parser decides every choice
@@ -93,6 +94,9 @@ if (parserFile) {
   mkdirSync(dirname(resolve(parserFile)), { recursive: true });
   // (the form Go's tools know a generated file by; a blank line, or Go reads it as the package's documentation)
   writeFileSync(parserFile, `${OURS}${monogramCommit()}, from ${basename(file)}${flagsOf && ` with${flagsOf}`}; DO NOT EDIT.\n\n${source!}`);
+  // A rule nothing calls has no parser: right in a grammar being written, and just what a forgotten or misspelt reference looks like.
+  const starts = [findEntryRule(grammar), ...(entries ?? [])], called = reachedRules(grammar, starts), left = grammar.rules.filter((r) => !called.has(r.name)).map((r) => r.name);
+  if (left.length) console.error(`${file}: not in the parser, as nothing calls ${left.length === 1 ? 'it' : 'them'} from ${starts.join(', ')}: ${left.join(', ')} (--entries ${left[0]} keeps ${left.length === 1 ? 'it' : 'one'})`);
   console.log(`→ Generated ${parserFile} (${target!.name}${recovery ? ', with recovery' : ''})`);
   process.exit(0);
 }
