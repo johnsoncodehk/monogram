@@ -1,7 +1,8 @@
-import type { Grammar } from '../grammar/types.ts';
+import type { Grammar, TokenDecl } from '../grammar/types.ts';
 import { drawnTagName, markupOf } from '../grammar/markup-view.ts';
 import { embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, goalFreeView } from '../grammar/grammar-utils.ts';
+import { lineHeads } from './highlight-facts.ts';
 import { tokenPatternBlockDelimiters, tokenPatternHasStartAnchor, tokenPatternLiteralPrefix, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
 // Generate a VS Code `language-configuration.json` from the grammar. This is the
@@ -20,14 +21,27 @@ export interface LanguageConfig {
   surroundingPairs?: [string, string][];
   colorizedBracketPairs?: [string, string][];
   autoCloseBefore?: string;
-  folding?: { markers: { start: string; end: string } };
+  folding?: { offSide?: true; markers: { start: string; end: string } };
   wordPattern?: string;
-  indentationRules?: { increaseIndentPattern: string; decreaseIndentPattern: string };
-  onEnterRules?: { beforeText: EnterText; afterText?: EnterText; action: { indent: string; appendText?: string; removeText?: number } }[];
+  indentationRules?: { increaseIndentPattern: string; decreaseIndentPattern: string; unIndentedLinePattern?: string; indentNextLinePattern?: string };
+  onEnterRules?: { beforeText: EnterText; afterText?: EnterText; previousLineText?: EnterText; action: { indent: string; appendText?: string; removeText?: number } }[];
 }
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escClass = (s: string) => s.replace(/[\]^\\-]/g, '\\$&');
+
+/** What an editor takes as one word: a run of characters that are neither white space nor punctuation of the language, so a name
+ *  in any script, a number (`0xFF`, `1.5`) and a name with its mark (`#count`) are each one. The identifier token itself would do
+ *  for less: its escapes and exact classes know names only, and an editor that finds no word at the cursor offers no suggestions. */
+function wordPattern(grammar: Grammar, ident: TokenDecl): string {
+  const name = new RegExp(`^(?:${tokenPatternSource(ident)})$`, 'u');
+  const inName = new Set([...'!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'].filter(c => name.test(`a${c}a`)));
+  for (const t of grammar.tokens) if (t.identifierPrefix) for (const c of t.identifierPrefix) inName.add(c);
+  // (a tag's name may hold a `.` and a `:`, but in the text beside the tags they are punctuation)
+  if (markupOf(grammar)) for (const c of '.:') inName.delete(c);
+  const others = [...'!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'].filter(c => !inName.has(c)).join('');
+  return `(-?\\d*\\.\\d\\w*)|([^${escClass(others)}\\s]+)`;
+}
 
 export function generateLanguageConfig(of: Grammar): LanguageConfig {
   const grammar = goalFreeView(of);
@@ -82,11 +96,15 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     }
   }
   const plain = brackets.filter(([o]) => o.length === 1); // (), {}, [] — for colorize/indent
+  // An indentation language declares the pairs of its flow collections (YAML's `[ ]`, `{ }`). They indent nothing: there the
+  // indentation is the structure, so no `indentationRules` follow from them.
+  grammar.indent?.flowOpen?.forEach((open, i) => { const close = grammar.indent!.flowClose?.[i]; if (close && !brackets.some(([o]) => o === open)) brackets.push([open, close]); });
   if (brackets.length) {
+    const single = brackets.filter(([o]) => o.length === 1);
     config.brackets = brackets;
     // Generic `<>` colorizes (and surrounds) but is NOT auto-closed/matched —
     // `<` `>` double as comparison operators, like VS Code's own config.
-    config.colorizedBracketPairs = hasAngle ? [...plain, ['<', '>'] as [string, string]] : plain;
+    config.colorizedBracketPairs = hasAngle ? [...single, ['<', '>'] as [string, string]] : single;
   }
 
   // ── Quotes — delimiters of `string`-flagged tokens + the template open ──
@@ -113,6 +131,7 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
   for (const [scope, lits] of byScope)
     if (/^punctuation\.(terminator|separator|accessor)/.test(scope) || scope === 'keyword.operator.assignment')
       for (const l of lits) if (l.length === 1) before.add(l);     // ; , . =
+  if (ruleLits.has(',')) before.add(',');
   if (ruleLits.has(':')) before.add(':');                          // type-annotation / key separator
   if (tpl?.open.length === 1) before.add(tpl.open);                // `
   if (before.size) config.autoCloseBefore = [...before].join('') + ' \n\t';
@@ -120,12 +139,13 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
   // ── Folding markers — region/endregion using the derived line comment ──
   if (lineComment) {
     const c = escRe(lineComment);
-    config.folding = { markers: { start: `^\\s*${c}\\s*#?region\\b`, end: `^\\s*${c}\\s*#?endregion\\b` } };
+    // (`offSide`: a blank line below a block belongs to what follows it, where indentation is the structure)
+    config.folding = { ...(grammar.indent ? { offSide: true as const } : {}), markers: { start: `^\\s*${c}\\s*#?region\\b`, end: `^\\s*${c}\\s*#?endregion\\b` } };
   }
 
   // ── Word pattern — the identifier token ──
   const ident = drawnTagName(grammar);
-  if (ident) config.wordPattern = tokenPatternSource(ident);
+  if (ident) config.wordPattern = wordPattern(grammar, ident);
 
   // ── Indentation — derived from the single-char bracket pairs ──
   if (plain.length) {
@@ -135,8 +155,18 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     };
   }
 
+  // The heads a statement or a list of statements stands below, indented (`if (x)`, `else`, `=>`, `case 1:`).
+  const heads = lineHeads(grammar);
+  const words = (ws: string[]) => `(?:${ws.map(escRe).join('|')})`;
+  const { paren, bare } = heads;
+  // `if (…)`, `else if (…)`, `else`, to the line's end; a `}` before it closes the branch before (`} else`), and a head with
+  // parentheses right behind one is the end of a `do`
+  const head = paren.length ? `(?:${bare.length ? `(?:${words(bare)}\\s+)?` : ''}${words(paren)}\\s*\\(.*\\)${bare.length ? `|${words(bare)}` : ''})\\s*$` : '';
+  const closed = bare.length ? `\\}\\s*(?=${words(bare)}\\b)` : '(?!)';
+
   // ── onEnterRules — comment continuation (line + C-style block / JSDoc) ──
   const onEnter: NonNullable<LanguageConfig['onEnterRules']> = [];
+  let commentLines: string | undefined;   // the lines of a block comment, whose own indentation counts for nothing
   if (blockComment && blockComment[1] === blockComment[1][0] + '/') {  // C-style block: close is <cont>/
     const cont = blockComment[1][0];                                   // continuation char, e.g. '*'
     const c = escRe(cont), cls = escClass(cont);
@@ -145,12 +175,36 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     onEnter.push(
       { beforeText: `^\\s*${open}(?!/)${body}$`, afterText: `^\\s*${c}/$`, action: { indent: 'indentOutdent', appendText: ` ${cont} ` } },
       { beforeText: `^\\s*${open}(?!/)${body}$`, action: { indent: 'none', appendText: ` ${cont} ` } },
-      { beforeText: `^(\\t|[ ])*${c}([ ]${body})?$`, action: { indent: 'none', appendText: `${cont} ` } },
+      // (below another line of the comment only: `* rate` alone is a product over two lines, or an item of a list in a string)
+      { beforeText: `^(\\t|[ ])*${c}([ ]${body})?$`, previousLineText: `^\\s*(?:${open}|${c}(?!/))`, action: { indent: 'none', appendText: `${cont} ` } },
       { beforeText: `^(\\t|[ ])*[ ]${c}/\\s*$`, action: { indent: 'none', removeText: 1 } },
+      { beforeText: `^(\\t|[ ])*[ ]${c}[^/]*${c}/\\s*$`, action: { indent: 'none', removeText: 1 } },
     );
+    commentLines = `^(\\t|[ ])*[ ]${c}[^/]*${c}/\\s*$|^(\\t|[ ])*[ ]${c}/\\s*$|^(\\t|[ ])*${c}([ ]${body})?$`;
   }
-  if (lineComment) { // continue `// …` on Enter (the lookbehind avoids URLs / escapes)
-    onEnter.push({ beforeText: `(?<!\\\\|\\w:)${escRe(lineComment)}\\s*\\S`, afterText: `^(?!\\s*$).+`, action: { indent: 'none', appendText: `${lineComment} ` } });
+  if (heads.colon) {   // `case 1:`, `default:`; two of them in a row stand beside each other
+    const colon = escRe(heads.colon), all = words([...heads.clause, ...heads.clauseBare]);
+    const own = [...heads.clause.length ? [`${words(heads.clause)}\\b.*\\S`] : [], ...heads.clauseBare.length ? [words(heads.clauseBare)] : []].join('|');
+    onEnter.push({ beforeText: `^\\s*(?:${own})\\s*${colon}\\s*$`, afterText: `^(?!\\s*${all}\\b)`, action: { indent: 'indent' } });
+  }
+  // behind the one line below a head, back to the head's column (not behind a line that goes on or is the rest of the head's
+  // condition, and not where the line is the next head)
+  if (head) onEnter.push({
+    previousLineText: `^\\s*(?:${closed})?${head}`,
+    beforeText: `^\\s+(?![{}&|?:.,=*%]|${words([...paren, ...bare])}\\b)\\S(?:.*[^\\s,({[])?\\s*$`,
+    action: { indent: 'outdent' },
+  });
+  // Enter before the bracket that closes one opened earlier on the line (`f(a, |)`): the closing one goes to a line of its own
+  for (const [o, c] of grammar.indent ? [] : plain)
+    onEnter.push({ beforeText: `^.*${escRe(o)}[^${escClass(c)}]*$`, afterText: `^\\s*${escRe(c)}.*$`, action: { indent: 'indentOutdent', appendText: '\t' } });
+  if (lineComment) { // continue a comment that is split: one that begins the line, or stands behind white space with white space in it (no URL)
+    const c = escRe(lineComment);
+    onEnter.push({ beforeText: `^\\s*${c}\\s*\\S|\\s${c}\\s+\\S`, afterText: '^(?!\\s*$)', action: { indent: 'none', appendText: `${lineComment} ` } });
+  }
+  if (config.indentationRules) {
+    if (commentLines) config.indentationRules.unIndentedLinePattern = commentLines;
+    const next = [...heads.arrow ? ['.*=>\\s*$'] : [], ...head ? [`(?:\\s*|.*[;{):]\\s*|.*${closed})${head}`] : []];
+    if (next.length) config.indentationRules.indentNextLinePattern = `^(?:${next.join('|')})`;
   }
   if (onEnter.length) config.onEnterRules = onEnter;
 
@@ -188,7 +242,9 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     const rawExact = mk.rawText?.ignoreCase === false, exact = !!mk.voidTagsExact || rawExact;
     const folded = (n: string) => escRe(n).replace(/[a-zA-Z]/g, ch => `[${ch.toLowerCase()}${ch.toUpperCase()}]`);
     const spell = (n: string, isExact: boolean) => (!exact || isExact ? escRe(n) : folded(n));
-    const voidAlt = [...new Set([...(mk.voidTags ?? []).map(n => spell(n, !!mk.voidTagsExact)), ...codeRawTags.map(n => spell(n, rawExact))])].join('|');
+    // The code of a root block (Vue's `<script>`) begins at the margin; in a page (HTML's) it stands inside its tag as any child does.
+    const flat = mk.rootRawText ? codeRawTags : [];
+    const voidAlt = [...new Set([...(mk.voidTags ?? []).map(n => spell(n, !!mk.voidTagsExact)), ...flat.map(n => spell(n, rawExact))])].join('|');
     const enterText = (pattern: string): EnterText => (exact ? pattern : { pattern, flags: 'i' });
 
     // ── Brackets ── the comment pair, plus the embedded language's `{}` `()`.
@@ -225,7 +281,8 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     // ── Folding ── region markers expressed with the block-comment delimiters.
     if (cOpen && cClose) {
       const o = escRe(cOpen), c = escRe(cClose);
-      config.folding = { markers: { start: `^\\s*${o}\\s*#region\\b.*${c}`, end: `^\\s*${o}\\s*#endregion\\b.*${c}` } };
+      // (`label` is the name an editor shows for the region: the comment's closing text is no part of it)
+      config.folding = { markers: { start: `^\\s*${o}\\s*#region\\b\\s*(?<label>.*?)\\s*${c}`, end: `^\\s*${o}\\s*#endregion\\b.*${c}` } };
     }
 
     // ── Word pattern ── an embedded-code file gets the general word pattern (a tag-name pattern
@@ -237,10 +294,10 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     }
 
     // ── onEnter ── indent inside an opened tag (outdent when the close tag is on the next line),
-    // skipping void / code-raw elements. The attribute-skip clause is built from the quote chars.
+    // skipping void elements (the whole name: `<base-button>` is no `<base>`) and flat ones. The attribute-skip clause is built from the quote chars.
     const qAlts = quotes.map(q => `${escRe(q)}[^${escClass(q)}]*${escRe(q)}`).join('|');
     const attrSkip = `(?:[^${escClass(quotes.join(''))}${escClass(closeMarker)}${tcCls}]|${qAlts})*?`;
-    const beforeOpen = `${to}${voidAlt ? `(?!(?:${voidAlt}))` : ''}(${tagName})(?:${attrSkip}(?!${cm})${tc})[^${toCls}]*$`;
+    const beforeOpen = `${to}${voidAlt ? `(?!(?:${voidAlt})(?!${nameClass}))` : ''}(${tagName})(?:${attrSkip}(?!${cm})${tc})[^${toCls}]*$`;
     const afterClose = `^${to}${cm}(${tagName})\\s*${tc}`;
     config.onEnterRules = [
       { beforeText: enterText(beforeOpen), afterText: enterText(afterClose), action: { indent: 'indentOutdent' } },
@@ -252,7 +309,7 @@ export function generateLanguageConfig(of: Grammar): LanguageConfig {
     const incComment = cOpen && cClose ? `|${escRe(cOpen)}(?!.*${escRe(cClose)})` : '';
     const decComment = cClose ? `|${escRe(cClose)}` : '';
     config.indentationRules = {
-      increaseIndentPattern: `${to}(?!\\?|${voidAlt ? `(?:${voidAlt})\\b|` : ''}[^${tcCls}]*${cm}${tc})(${nameClass}+)(?=\\s|${tc})\\b[^${tcCls}]*${tc}(?!.*${to}${cm}\\1${tc})${incComment}${embedsCode ? `|\\{[^}"']*$` : ''}`,
+      increaseIndentPattern: `${to}(?!\\?|${voidAlt ? `(?:${voidAlt})(?!${nameClass})|` : ''}[^${tcCls}]*${cm}${tc})(${nameClass}+)(?=\\s|${tc})\\b[^${tcCls}]*${tc}(?!.*${to}${cm}\\1${tc})${incComment}${embedsCode ? `|\\{[^}"']*$` : ''}`,
       decreaseIndentPattern: `^\\s*(${to}${cm}${nameClass}+\\b[^${tcCls}]*${tc}${decComment}${embedsCode ? `|\\}` : ''})`,
     };
   }

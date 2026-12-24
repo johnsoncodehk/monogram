@@ -132,10 +132,12 @@
       "end": "^\\s*//\\s*#?endregion\\b"
     }
   },
-  "wordPattern": "(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|([^!\"%&'()*+,\\-./:;<=>?@[\\\\\\]\\^`{|}~\\s]+)",
   "indentationRules": {
     "decreaseIndentPattern": "^\\s*[)}\\]].*$",
-    "increaseIndentPattern": "^.*(\\([^)]*|\\{[^}]*|\\[[^\\]]*)$"
+    "increaseIndentPattern": "^.*(\\([^)]*|\\{[^}]*|\\[[^\\]]*)$",
+    "unIndentedLinePattern": "^(\\t|[ ])*[ ]\\*[^/]*\\*/\\s*$|^(\\t|[ ])*[ ]\\*/\\s*$|^(\\t|[ ])*\\*([ ]([^*]|\\*(?!/))*)?$",
+    "indentNextLinePattern": "^(?:.*=>\\s*$|(?:\\s*|.*[;{):]\\s*|.*\\}\\s*(?=(?:else|do)\\b))(?:(?:(?:else|do)\\s+)?(?:if|for|while|with)\\s*\\(.*\\)|(?:else|do))\\s*$)"
   },
   "onEnterRules": [
     {
@@ -155,6 +157,7 @@
     },
     {
       "beforeText": "^(\\t|[ ])*\\*([ ]([^*]|\\*(?!/))*)?$",
+      "previousLineText": "^\\s*(?:/\\*\\*|\\*(?!/))",
       "action": {
         "indent": "none",
         "appendText": "* "
@@ -168,8 +171,53 @@
       }
     },
     {
-      "beforeText": "(?<!\\\\|\\w:)//\\s*\\S",
-      "afterText": "^(?!\\s*$).+",
+      "beforeText": "^(\\t|[ ])*[ ]\\*[^/]*\\*/\\s*$",
+      "action": {
+        "indent": "none",
+        "removeText": 1
+      }
+    },
+    {
+      "beforeText": "^\\s*(?:(?:case)\\b.*\\S|(?:default))\\s*:\\s*$",
+      "afterText": "^(?!\\s*(?:case|default)\\b)",
+      "action": {
+        "indent": "indent"
+      }
+    },
+    {
+      "previousLineText": "^\\s*(?:\\}\\s*(?=(?:else|do)\\b))?(?:(?:(?:else|do)\\s+)?(?:if|for|while|with)\\s*\\(.*\\)|(?:else|do))\\s*$",
+      "beforeText": "^\\s+(?![{}&|?:.,=*%]|(?:if|for|while|with|else|do)\\b)\\S(?:.*[^\\s,({[])?\\s*$",
+      "action": {
+        "indent": "outdent"
+      }
+    },
+    {
+      "beforeText": "^.*\\([^)]*$",
+      "afterText": "^\\s*\\).*$",
+      "action": {
+        "indent": "indentOutdent",
+        "appendText": "\t"
+      }
+    },
+    {
+      "beforeText": "^.*\\{[^}]*$",
+      "afterText": "^\\s*\\}.*$",
+      "action": {
+        "indent": "indentOutdent",
+        "appendText": "\t"
+      }
+    },
+    {
+      "beforeText": "^.*\\[[^\\]]*$",
+      "afterText": "^\\s*\\].*$",
+      "action": {
+        "indent": "indentOutdent",
+        "appendText": "\t"
+      }
+    },
+    {
+      "beforeText": "^\\s*//\\s*\\S|\\s//\\s+\\S",
+      "afterText": "^(?!\\s*$)",
       "action": {
         "indent": "none",
         "appendText": "// "

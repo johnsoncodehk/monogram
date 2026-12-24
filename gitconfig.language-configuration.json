@@ -51,8 +51,16 @@
   },
   "onEnterRules": [
     {
-      "beforeText": "(?<!\\\\|\\w:)#\\s*\\S",
-      "afterText": "^(?!\\s*$).+",
+      "beforeText": "^.*\\[[^\\]]*$",
+      "afterText": "^\\s*\\].*$",
+      "action": {
+        "indent": "indentOutdent",
+        "appendText": "\t"
+      }
+    },
+    {
+      "beforeText": "^\\s*#\\s*\\S|\\s#\\s+\\S",
+      "afterText": "^(?!\\s*$)",
       "action": {
         "indent": "none",
         "appendText": "# "

@@ -894,6 +894,39 @@ for (const c of cases) {
         }
       }
     }
+    // Enter and words as the language configurations give them. A configuration replaces VS Code's own key by key, so a rule that
+    // is missing here is one the reader loses. Enter: `<line above>⏎<line>|<behind the cursor>` and what the new line does.
+    type Text = string | { pattern: string; flags: string } | undefined;
+    const has = (r: Text, text: string) => r === undefined || (typeof r === 'string' ? new RegExp(r) : new RegExp(r.pattern, r.flags)).test(text);
+    const config = (id: string) => JSON.parse(readFileSync(join(dir, `${id}.language-configuration.json`), 'utf-8'));
+    const enter = (id: string, row: string): string => {
+      const c = config(id), at = row.lastIndexOf('⏎'), above = row.slice(0, Math.max(at, 0)), [before, after] = row.slice(at + 1).split('|');
+      const rule = c.onEnterRules.find((r: Record<string, Text>) => has(r.previousLineText, above) && has(r.beforeText, before) && has(r.afterText, after));
+      if (rule) return rule.action.indent + (rule.action.appendText?.trim() ?? '');
+      const i = c.indentationRules;
+      return [i?.increaseIndentPattern, i?.indentNextLinePattern].some(p => p !== undefined && has(p, before)) ? 'indent' : 'none';
+    };
+    for (const [id, rows] of Object.entries({
+      typescript: {
+        '  case 1:|': 'indent', '  default:|': 'indent', '  if (x)|': 'indent', '  } else|': 'indent', '  for (const a of b)|': 'indent', 'const f = (a) =>|': 'indent',
+        '  if (x)⏎    return 1;|': 'outdent', '  if (x)⏎    for (;;)|': 'indent', '  if (a &&⏎    b)|': 'none', '  // what there is to do|': 'none',
+        'f(a, |)': 'indentOutdent', '/**⏎ * a|': 'none*', 'const x = price⏎    * rate|': 'none', 'const md = `⏎  * item|': 'none',
+        '  f(); // a |b': 'none//', 'x = "//cdn.x/|b.js"': 'none', 'const o = {|': 'indent',
+      },
+      html: { '<script>|</script>': 'indentOutdent', '<style media="a">|</style>': 'indentOutdent', '<base-button>|</base-button>': 'indentOutdent', '<br>|': 'none', '<base href="a">|': 'none', '<p>|</p>': 'indentOutdent' },
+      yaml: { 'color: "#fff |x"': 'none', '# a |b': 'none#' },
+    })) for (const [row, want] of Object.entries(rows)) {
+      const got = enter(id, row);
+      if (got === want) passed++; else fail(`${id}: Enter in ${row} gives ${got}, expected ${want}`);
+    }
+    // (an editor that finds no word at the cursor offers no suggestions)
+    for (const [id, words] of Object.entries({ typescript: ['größe', '变量名', '100', '0xFF', '1.5', '#count', '$el'], xml: ['größe', 'a-b', '100'] }))
+      for (const word of words) {
+        const got = `(${word}) `.match(new RegExp(config(id).wordPattern, 'g'));
+        if (got?.length === 1 && got[0] === word) passed++; else fail(`${id}: the words of (${word}) are ${got}`);
+      }
+    const yaml = config('yaml');
+    if (yaml.folding.offSide && ['[', '{'].every(o => yaml.autoClosingPairs.some((p: { open: string }) => p.open === o))) passed++; else fail('yaml: a flow bracket does not close itself, or blocks do not fold by indentation');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

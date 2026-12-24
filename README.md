@@ -88,8 +88,9 @@ tested. What to expect:
   still opens as Properties, choose *Git Config* once in the language picker.
 - With semantic highlighting on, a language service paints over the grammar. Set
   `"editor.semanticHighlighting.enabled": false` to see the grammar alone.
-- The extension also brings a language configuration (comments, brackets, indentation, Enter
-  rules), simpler than VS Code's own for these languages. To keep VS Code's, delete
+- The extension also brings a language configuration (comments, brackets, words, indentation,
+  Enter rules), generated from the grammar. It replaces VS Code's own key by key; what it does not
+  name (YAML's indentation rules, for one) stays VS Code's. To keep all of VS Code's, delete
   `contributes.languages` from the folder's `package.json`.
 
 ### With Shiki or any vscode-textmate host

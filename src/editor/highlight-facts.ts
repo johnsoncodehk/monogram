@@ -2989,6 +2989,38 @@ export function objectKeys(grammar: Grammar): ObjectKeys | null {
   return colons.size ? { colons: [...colons], before: [...before], tokens: [...tokens], computed: [...computed.values()], noValue, listWords: [...listWords] } : null;
 }
 
+/** The words a statement of one line may stand below, indented (an editor's Enter): `paren`, a head with its parentheses
+ *  (`if (x)`, `for (…)`), and `bare` (`else`); and the words a list of statements stands below: `clause`, with something between
+ *  it and its colon (`case 1:`), and `clauseBare` (`default:`). `colon` is that literal. `arrow`: a function's body may follow `=>`. */
+export interface LineHeads { paren: string[]; bare: string[]; clause: string[]; clauseBare: string[]; colon: string; arrow: boolean }
+export function lineHeads(grammar: Grammar): LineHeads {
+  const g = armGraph(grammar);
+  const paren = new Set<string>(), bare = new Set<string>(), clause = new Set<string>(), clauseBare = new Set<string>(), statements = new Set<string>();
+  let colon = '';
+  const refs = (from: number): string[] => g.follow[from].flatMap(n => { const e = g.node[n]; return e.type === 'ref' ? [e.name] : []; });
+  g.first.forEach((ps, root) => {
+    if (g.rootKind[root] !== 'rule') return;
+    for (const p of ps) if (isKeywordItem(g.node[p])) {
+      const word = wordAt(g, p), opened = reachable(g, p, isKeywordItem, isLit('('));
+      // the parentheses, then a statement: what the word itself begins
+      for (const c of opened.flatMap(o => reachable(g, o, () => true, isLit(')')))) for (const r of refs(c)) if (ruleBeginsWith(grammar, r, isLit(word))) { paren.add(word); statements.add(r); }
+    }
+  });
+  for (const [w] of findWindows(g, [isKeywordItem, e => e.type === 'ref' && statements.has(e.name)])) bare.add(wordAt(g, w));
+  // the statements behind a colon that may have none (`case 1:`, unlike a label), and the word that begins the arm
+  const isStatement = (e: RuleExpr) => e.type === 'ref' && [...paren].some(w => ruleBeginsWith(grammar, e.name, isLit(w)));
+  g.first.forEach((ps, root) => {
+    if (g.rootKind[root] !== 'rule') return;
+    for (const p of ps) if (isKeywordItem(g.node[p])) for (const c of [...(g.follow[p]), ...reachable(g, p, e => e.type !== 'literal' || e.value === ',', e => e.type === 'literal' && !isKeywordLiteral(e.value))]) {
+      const e = g.node[c];
+      if (e.type !== 'literal' || isKeywordLiteral(e.value) || !g.isLast[c] || !g.follow[c].some(n => isStatement(g.node[n]))) continue;
+      colon = e.value;
+      (g.follow[p].includes(c) ? clauseBare : clause).add(wordAt(g, p));
+    }
+  });
+  return { paren: [...paren], bare: [...bare], clause: [...clause], clauseBare: [...clauseBare], colon, arrow: hasBareArrowParam(grammar) || hasParenArrowParams(grammar) };
+}
+
 /** A keyword that a `:` follows both where it is the keyword (`default:` of a switch) and where it is
  *  a key (`{ default: 1 }`). `heads` are the keywords of the statement whose body holds such clauses (`switch`): a
  *  highlighter with regions knows the body by it. For one without, what the word's own line shows:
