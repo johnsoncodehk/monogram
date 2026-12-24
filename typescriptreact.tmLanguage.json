@@ -216,7 +216,7 @@
           "name": "punctuation.definition.typeparameters.begin.tsx"
         }
       },
-      "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.end.tsx"
@@ -240,7 +240,7 @@
           "name": "punctuation.bracket.angle.open.tsx"
         }
       },
-      "end": "(>)(?=\\s*[\\(`>,\\]\\):\\};])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(>)(?=\\s*[\\(`>,\\]\\):\\};])|(>)(?=\\s*$)|(>)|(?=[=\\^/%~;])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.end.tsx"
@@ -273,7 +273,7 @@
     },
     "angle-bracket-continuation": {
       "begin": "(?=\\s*$)",
-      "end": "(?=>)|(?=[=\\^/%~;])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(?=>)|(?=[=\\^/%~;])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "patterns": [
         {
           "include": "#generic-type"
@@ -301,7 +301,7 @@
           "name": "punctuation.definition.typeparameters.begin.tsx"
         }
       },
-      "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.end.tsx"
@@ -464,7 +464,7 @@
     },
     "jsx-tag-type-arguments": {
       "name": "meta.type.parameters.tsx",
-      "begin": "(<)",
+      "begin": "(?<=[^\\s\"'])(<)",
       "beginCaptures": {
         "1": {
           "name": "punctuation.definition.typeparameters.begin.tsx"
@@ -540,7 +540,7 @@
               "name": "punctuation.definition.tag.begin.tsx"
             }
           },
-          "end": "(?=/>)|(</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+          "end": "(?=/>)|(</)|(?!\\s|$|/?>|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\]|(?<=[^\\s\"'])<|<(?=\\s|$))|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
           "endCaptures": {
             "1": {
               "name": "punctuation.definition.tag.begin.tsx"
@@ -587,7 +587,7 @@
                   "name": "support.class.component.tsx"
                 }
               },
-              "end": "(?=/?>|</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+              "end": "(?=/?>|</)|(?!\\s|$|/?>|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\]|(?<=[^\\s\"'])<|<(?=\\s|$))|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
               "contentName": "meta.tag.attributes.tsx",
               "patterns": [
                 {
@@ -1450,7 +1450,7 @@
           "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
         }
       },
-      "end": "\\)|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "\\)|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "patterns": [
         {
           "include": "#parameter-type-annotation"
@@ -1470,7 +1470,7 @@
           "name": "punctuation.definition.block.tsx"
         }
       },
-      "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "0": {
           "name": "punctuation.definition.block.tsx"
@@ -1696,7 +1696,7 @@
           "name": "punctuation.definition.block.tsx"
         }
       },
-      "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "0": {
           "name": "punctuation.definition.block.tsx"
@@ -2107,6 +2107,9 @@
           "include": "#method-signature"
         },
         {
+          "include": "#call-signature"
+        },
+        {
           "include": "#index-signature-param"
         },
         {
@@ -2229,7 +2232,7 @@
     },
     "generic-arrow-function": {
       "begin": "(?:(?<=\\basync\\s)|(?<![\\w$)\\]}])(?<![\\w$)\\]}]\\s)(?<![\\w$)\\]}]\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s)(?<![\\w$)\\]}]\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s\\s))(?=<(?:(?=(?:(?:[^<>{}\"']|\\{[^{}]*\\}|\"[^\"]*\"|'[^']*')*,|(?:[^<>{}\"']|\\{[^{}]*\\}|\"[^\"]*\"|'[^']*')*\\bextends\\b\\s*(?!=)))(?:(?!</)[^>])*(?:>(?:(?!</)[^>])*)*?>\\s*\\(\\s*(?:\\)|\\.\\.\\.|(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*[:,?)]|[{\\[]|$)|\\s*$))",
-      "end": "(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\()|(?=;)",
+      "end": "(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|(?!\\G)^(?!\\s*\\()|(?=;)",
       "patterns": [
         {
           "include": "#arrow-type-parameters"
@@ -2268,7 +2271,7 @@
               "name": "punctuation.definition.typeparameters.begin.tsx"
             }
           },
-          "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+          "end": "(>)|(?=[;)\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
           "endCaptures": {
             "1": {
               "name": "punctuation.definition.typeparameters.end.tsx"
@@ -2611,6 +2614,16 @@
           ]
         }
       },
+      "end": "(?<=\\})|(?=[;,\\}])|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)",
+      "patterns": [
+        {
+          "include": "#type-parameters-list-qbur"
+        }
+      ]
+    },
+    "call-signature": {
+      "name": "meta.method.tsx",
+      "begin": "\\s*(?=<)(?!<[^<>]*>\\s*+(?!\\())",
       "end": "(?<=\\})|(?=[;,\\}])|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)",
       "patterns": [
         {
@@ -4301,7 +4314,7 @@
           "name": "punctuation.definition.parameters.begin.tsx"
         }
       },
-      "end": "(\\))|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(\\))|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.parameters.end.tsx"
@@ -4321,7 +4334,7 @@
           "name": "punctuation.definition.parameters.begin.tsx"
         }
       },
-      "end": "(\\))|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
+      "end": "(\\))|(?=[;\\]}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.parameters.end.tsx"
@@ -5410,6 +5423,25 @@
         }
       ]
     },
+    "type-parameters-list-qbur": {
+      "patterns": [
+        {
+          "include": "#type-parameters"
+        },
+        {
+          "include": "#declaration-params"
+        },
+        {
+          "include": "#decl-return-type"
+        },
+        {
+          "include": "#code-block"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "hexnumber-list-aqql": {
       "patterns": [
         {
@@ -5469,25 +5501,6 @@
         },
         {
           "include": "#declaration-body"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
-    "type-parameters-list-qbur": {
-      "patterns": [
-        {
-          "include": "#type-parameters"
-        },
-        {
-          "include": "#declaration-params"
-        },
-        {
-          "include": "#decl-return-type"
-        },
-        {
-          "include": "#code-block"
         },
         {
           "include": "$self"

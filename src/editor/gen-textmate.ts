@@ -913,13 +913,15 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   result[K('attributes')] = { patterns: attrPatterns };
 
   // ── <name>-tag-type-arguments: `<…>` generic type args on a tag (#1033) ──
-  // Inside an open tag a bare `tagOpen` can only open this list (attributes never start with
-  // it), so a begin/end region is unambiguous here. The inner types reach `#type-inner`.
+  // The list stands directly behind the name. A `tagOpen` behind white space or a string is the next tag, above which this
+  // one is being typed (`tagBreak` below). (No `\G` for "right behind the name": it doubles what the tag's patterns cost to compile.)
+  const quotes = view.tagTokens.flatMap(t => tokenPatternStringDelimiters(t));
+  const behindName = `(?<=[^\\s${quotes.map(escapeForCharClass).join('')}])`;
   const tagTypeArgsInclude: { include: string }[] = [];
   if (view.typeArgRule) {
     result[K('tag-type-arguments')] = {
       name: typeParamsMeta,
-      begin: `(${o})`,
+      begin: `${behindName}(${o})`,
       beginCaptures: { '1': { name: tpBegin } },
       end: `(${c})`,
       endCaptures: { '1': { name: tpEnd } },
@@ -939,13 +941,15 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // So each part may begin on a line of its own, and its name, a hole or a comment is drawn by the same patterns in both tags.
   // An unfinished tag ends where a tag cannot go on: at a text none of its items begins with, and at a name right after a
   // quote (`<a b="c` being typed: the quote that closed its string is the opening one of a later string).
-  const quotes = view.tagTokens.flatMap(t => tokenPatternStringDelimiters(t));
+  // It ends also at the next tag's `tagOpen` (`<Field id` being typed above `<Radio …/>`), which is then drawn as the tag it is; a
+  // `tagOpen` with nothing behind it (yet) begins none.
   const tagTokenRes = [...plan.tokens, ...plan.nameTokens.map(t => t.token), ...head.tokens.map(t => t.text)].map(n => tokenPatternSource(grammar.tokens.find(t => t.name === n)!));
   const nameChar = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}\\\\]`;
   const textsOf = (...texts: string[]) => [...new Set(texts)].filter((t, _, all) => !word(t) && !all.some(x => x !== t && t.startsWith(x))).map(escapeRegex);
   const joiners = [...tagPrefix ? [tagPrefix.text] : [], ...memberJoiners, ...inName, ...head.sigils.map(x => x.text)];
-  const inTag = ['\\s', '$', tagEndAlt, ...textsOf(region.tagOpen, region.hole.open, ...quotes, ...commentOpeners(grammar), ...joiners, ...aIn, ...aPrefix ? [aPrefix.text] : [], ...plan.assigns, ...plan.sigils.map(x => x.text), ...plan.literals.map(l => l.text), ...plan.groups.map(g => g.open), ...plan.afterName), ...tagTokenRes, nameChar];
-  const inCloseTag = view.closeAttrs ? inTag : ['\\s', '$', tagEndAlt, ...textsOf(region.tagOpen, ...commentOpeners(grammar), ...joiners, ...view.dynamicTag ? [region.hole.open] : []), ...head.tokens.map(t => tokenPatternSource(grammar.tokens.find(x => x.name === t.text)!)), nameChar];
+  const tagItems = ['\\s', '$', tagEndAlt, ...textsOf(region.hole.open, ...quotes, ...commentOpeners(grammar), ...joiners, ...aIn, ...aPrefix ? [aPrefix.text] : [], ...plan.assigns, ...plan.sigils.map(x => x.text), ...plan.literals.map(l => l.text), ...plan.groups.map(g => g.open), ...plan.afterName), ...tagTokenRes, nameChar];
+  const inTag = [...tagItems, `${behindName}${o}`, `${o}(?=\\s|$)`];
+  const inCloseTag = view.closeAttrs ? [...tagItems, o] : ['\\s', '$', tagEndAlt, o, ...textsOf(...commentOpeners(grammar), ...joiners, ...view.dynamicTag ? [region.hole.open] : []), ...head.tokens.map(t => tokenPatternSource(grammar.tokens.find(x => x.name === t.text)!)), nameChar];
   const afterQuote = quotes.length ? `|(?<=[${quotes.map(escapeForCharClass).join('')}])(?=${nameChar})` : '';
   const tagBreak = (held: string[]) => `|(?!${held.join('|')})${afterQuote}`;
   // (a close tag without attributes has one name)
@@ -4788,19 +4792,23 @@ function finishedRules(of: Grammar): TmGrammar {
   // A bracket of a type that was never closed (`type A = {` while typing) ends, besides at its own closer,
   // at what no element of its list holds: another bracket's closer or a `;` (`foreign`), and a line that
   // begins with a statement word and what no member or element has after such a word.
-  const statementAtLine = (): string => {
-    const words = typeLines?.statementWords ?? [];
-    return words.length ? `|^(?=\\s*(?:${words.map(escapeRegex).join('|')})\\s+[^\\s?:(<,;=})\\]>/|&.])` : '';
+  // Where no member can stand (`names` false: a list, not an object type) a reserved word has an element or a cast behind it too (`return <`).
+  const statementAtLine = (names = true): string => {
+    const words = typeLines?.statementWords ?? [], reserved = names ? [] : words.filter(w => facts.reservedWords.has(w));
+    const at = (ws: string[]) => `(?:${ws.map(escapeRegex).join('|')})\\s+`;
+    return words.length ? `|^(?=\\s*${reserved.length ? '(?:' : ''}${at(words)}[^\\s?:(<,;=})\\]>/|&.]${reserved.length ? `|${at(reserved)}<)` : ''})` : '';
   };
   // … and a list of types also at a line that begins with a call: no type is a name and a `(`.
   const typeWords = [...typeLiterals].filter(isKeywordLiteral).map(escapeRegex);
   // … and the head of a class at a line that begins with the word of an import or export.
   const moduleAtLine = facts.moduleLists ? `|^(?=\\s*(?:${facts.moduleLists.heads.map(escapeRegex).join('|')})\\s)` : '';
-  const callAtLine = typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${identPattern}\\s*\\()` : '';
-  const listEnd = (foreign: string): string => (typeLines ? `|(?=[${foreign}])${callAtLine}${statementAtLine()}` : '');
-  for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}');
-  // … and a `<` after a name, which may begin a list or be a comparison, at least at a statement.
-  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += statementAtLine();
+  const callAtLine = (name: string) => typeLines ? `|^(?=\\s*${typeWords.length ? `(?!(?:${typeWords.join('|')})\\b)` : ''}${name}\\s*\\()` : '';
+  const listEnd = (foreign: string, name = identPattern): string => (typeLines ? `|(?=[${foreign}])${callAtLine(name)}${statementAtLine(false)}` : '');
+  // (between angle brackets a call may be a member's, `a.b(`: no parameter's default stands there)
+  const callee = `${identPattern}(?:\\s*\\??\\.\\s*${identPattern})*`;
+  for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}', callee);
+  // … and a `<` after a name, which may begin a list or be a comparison (`total<limit` above `return (`), at the same lines.
+  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += callAtLine(callee) + statementAtLine(false);
   if (typeLines && hasTypeAnnotations) {
     const word = (l: string) => (isKeywordLiteral(l) ? `\\b${l}` : escapeRegex(l));
     // Zero-width, from the operator that ends a line to the type on a later one: while it is open the
@@ -5572,7 +5580,8 @@ function finishedRules(of: Grammar): TmGrammar {
         const typeLine = facts.angleBracketCast ? '\\s*[[:alpha:]_$({\\[][\\w$.,\\[\\]\\s|&<>]*$' : null;
         repository['generic-arrow-function'] = {
           begin: `${arrowPos}(?=<(?:${topComma}${arrowEndConfirm}|\\s*$))`,
-          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|^(?!\\s*\\(${typeLine ? `|${typeLine}` : ''})${stop}${typeLine ? '|(?=[,)\\]}])' : ''}`,
+          // (no end where it begins: the line may begin with the list)
+          end: `(?<=\\))|(?<=>)(?!\\s*(?:\\(|$))|(?!\\G)^(?!\\s*\\(${typeLine ? `|${typeLine}` : ''})${stop}${typeLine ? '|(?=[,)\\]}])' : ''}`,
           patterns: [
             ...typeLine ? [{
               begin: `^(?=${typeLine})`, end: `(?=[;,)\\]}])|^(?!${typeLine})`,
@@ -5907,6 +5916,15 @@ function finishedRules(of: Grammar): TmGrammar {
 
     const bodyPatterns = repository['declaration-body'].patterns!;
     bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#method-signature' });
+    // A signature without a name (`<T>(p: T): T;`) begins with its type parameters. Nothing else in a body begins with that text
+    // (a field's value has a region of its own); left to `$self` it is an element's tag where the grammar has elements (whose region begins with
+    // the white space before it: so does this one). A list closed on its line with no `(` behind it is no signature's: below
+    // `interface A {` typed above a component, its elements stay elements.
+    const typeParams = repository['declaration-type-params'];
+    if (typeParams) {
+      repository['call-signature'] = { ...repository['method-signature'], begin: `\\s*(?=${typeParams.begin})(?!${typeParams.begin}[^<>]*>\\s*+(?!\\())`, beginCaptures: undefined };
+      bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#call-signature' });
+    }
 
     // A member with a body, in an object too, where nothing around it says so: its line does when the
     // list closes on it and the body begins there (`name(a) {`, `get [k](): T {`), for no call has that

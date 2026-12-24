@@ -69,6 +69,20 @@ const cases: Case[] = [
   ...params('source.tsx', ['f<{', "  foo('abc", '  a?: b;', '}>(({ c }) => ({', '  d: e,', '}));'], ['!4 d', '!4 e']),
   // … and an `if` whose `)` begins a line closes nothing around it: the name below is still one of the constructor's parameters.
   ...drawn('a head over lines inside a default value', 'variable.parameter')('source.ts', ['class A {', '  constructor(a = f(() => {', '    if (', '      b', '    ) {', '      d();', '    }', '  }), z: B) {', '  }', '}'], ['7 z']),
+  // What is being typed does not reach the lines below it: a tag above another tag, whose own type arguments stand behind its name …
+  ...(['source.tsx', 'source.js.jsx'] as const).flatMap(scope => drawn('the tags below an unfinished tag', 'support.class.component')(scope,
+    ['a = <div>', '  <Field id', '  <Radio id="r" b={c} />', '  <Label d', '  <E>f</E>', '  </F', '  <G h />', '</div>;'], ['2 Radio', '4 E', '6 G'])),
+  ...types('source.tsx', ['a = <Field<B, C> d />;', 'e = <F<', '  G', '> h="i" />;'], ['0 B', '0 C', '2 G']),
+  // … and a `<` behind a name above a statement or a call, which finished code has too (`total<limit` above `return (`).
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('a statement below an open `<`', 'keyword.control')(scope, ['function f() {', '  const a = total<limit', '  return (b)', '}', 'c = d<E', 'if (g) h();', 'i = new Map<J, K', 'for (;;) {}'], ['2 return', '5 if', '7 for']),
+    ...callees(scope, ['a = b<C', 'd(e)', 'f = g<H', 'i.j(k)', 'l = m<N,', '  O', '>(p);'], ['1 d', '3 j']),
+    ...types(scope, ['l = m<N,', '  O', '>(p);'], ['0 N', '1 O']),
+    // A signature without a name is no element, and a list at the very start of a line has its colours.
+    ...params(scope, ['interface A {', '  <T>(p: T): T;', '  <U = any>(', '    q: U,', '  ): U;', '}', '<V,>(r: V) => r;'], ['1 p', '3 q', '6 r']),
+    ...drawn('code below a signature without a name', 'storage.type')(scope, ['interface A {', '  <T>(p: T): T;', '}', 'const b = 1;'], ['3 const']),
+  ]),
+  ...drawn('an element below an unfinished interface', 'entity.name.tag')('source.tsx', ['interface A {', 'const b = () => (', '  <div>', '    <p c="d">e</p>', '  </div>', ');'], ['2 div', '3 p']),
   // A clause's expression over lines ends in `): {`, which is no return type: the block holds statements.
   ...drawn('statements of a clause over lines', 'keyword.control')('source.ts', ['switch (a) {', '  case b(c) ||', '    d(e): {', '    f({', '      g: h,', '    });', '    break;', '  }', '}'], ['6 break']),
   // A primitive's name behind an object's key is a value (`object` is a variable there), and a type in a member's place.

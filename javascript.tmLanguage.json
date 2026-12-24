@@ -413,7 +413,7 @@
               "name": "punctuation.definition.tag.begin.js"
             }
           },
-          "end": "(?=/>)|(</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+          "end": "(?=/>)|(</)|(?!\\s|$|/?>|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\]|(?<=[^\\s\"'])<|<(?=\\s|$))|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
           "endCaptures": {
             "1": {
               "name": "punctuation.definition.tag.begin.js"
@@ -460,7 +460,7 @@
                   "name": "support.class.component.js"
                 }
               },
-              "end": "(?=/?>|</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+              "end": "(?=/?>|</)|(?!\\s|$|/?>|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\]|(?<=[^\\s\"'])<|<(?=\\s|$))|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
               "contentName": "meta.tag.attributes.js",
               "patterns": [
                 {
