@@ -4010,7 +4010,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // A flow collection or a quoted scalar that its line leaves open (`key: [`, `key: 'a`) is held the same way: its lines
     // stand deeper than its parent's column, or begin with the closing bracket or a comment, so a line that does neither
     // ends a bracket or a quote nobody closes (one that is being typed). One with no key or dash before it has no such
-    // column, and stays open.
+    // column: a bracket there stays open.
+    // A quote there (a text below its key, or a key being typed above the others) holds the lines of its own column too, up to
+    // one that begins as an entry, a quote or a document marker does.
     const flowPairs = facts.flowCollections?.colls ?? [], flowCc = (side: 'open' | 'close') => flowPairs.map(c => escapeForCharClass(c[side])).join('');
     const quotedToks = grammar.tokens.filter(t => t.string && t.scope?.startsWith('string.') && repository[t.name.toLowerCase()]).flatMap(t => {
       const q = tokenPatternQuoteDelimAndEscape(t);
@@ -4023,13 +4025,14 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const openFlow = flowPairs.length ? `[${flowCc('open')}][^${flowCc('close')}\\n]*$` : '';
     const openNode = [openFlow, openQuote].filter(Boolean).join('|') || '(?!)';
     const heldLine = flowPairs.length ? `[\\t ]*+(?=$|[${cmtCc}${flowCc('close')}])` : '[\\t ]*$';
-    const openLatches: TmPattern[] = [
+    // (`bare`: in the region below that also holds the lines of the quote's own column. In a list's item the next key stands there.)
+    const openLatches = (bare = false): TmPattern[] => [
       ...(openFlow ? [{
         begin: `(?=${openFlow})`,
         while: `\\G(?=[\\t ]|$|[${cmtCc}${flowCc('close')}])`,
         patterns: [...flowPairs.map(c => ({ include: c.colon ? '#flow-mapping' : '#flow-sequence' })), ...commentIncs],
       }] : []),
-      ...(openQuote ? [{ begin: `(?=${openQuote})`, while: '\\G(?=[\\t ]|$)', patterns: [...quotedToks.map(({ include }) => ({ include })), ...commentIncs] }] : []),
+      ...(openQuote ? [{ begin: `(?=${openQuote})`, while: bare ? `\\G(?![${cmtCc}${flowCc('close')}])` : '\\G(?=[\\t ]|$)', patterns: [...quotedToks.map(({ include }) => ({ include })), ...commentIncs] }] : []),
     ];
     const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*+(?:${keyHead}${kvSep}[\\t ]+)?${bsProp}`;
     // ── 2a⁗. COMPACT-NESTED block scalar — a column-CARRYING nested region (monogram#12 #14) ──
@@ -4114,7 +4117,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       begin: `\\G( *+)(${seqDashRe})([\\t ]++)(?=${seqHeader(header)})`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
       while: `\\G(?>\\1[\\t ]\\3(?=[\\t ]|${entryBelow}[\\t ]+${bsProp}${header})|${heldLine})`,
-      patterns: [{ include: `#${selfKey}` }, ...latches, ...openLatches, ...bsHeaderIncs, ...commentIncs],
+      patterns: [{ include: `#${selfKey}` }, ...latches, ...openLatches(), ...bsHeaderIncs, ...commentIncs],
     });
     // Expose the introducer / inner-rule / header-includes to §2b (the `? |` explicit-key variant).
     bsIntro = intro;
@@ -4126,12 +4129,18 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // it PINS the content indent at parent+N, where the auto-detected one would be the first content line's.
     // `- - |` is #block-sequence's: its next item (`  - |`) stands deeper than the line, where this region would hold it.
     const notCompact = seqDash ? `(?!${seqDashRe}[\\t ]+${seqDashRe}[\\t ])` : '';
-    const notBare = openFlow || openQuote ? `(?!(?:(?:${docAlt})[\\t ]+)?${bsProp}(?:${openNode}))` : '';
+    const quoteCc = quotedToks.map(q => escapeForCharClass(q.delim)).join('');
+    const notBare = openFlow || openQuote ? `(?!(?:(?:${docAlt})[\\t ]+)?${bsProp}(?:${[openFlow, quoteCc && `[${quoteCc}](?!.*${kvSep}[\\t ])`].filter(Boolean).join('|')}))` : '';
+    // The bare quote is captured: `(?<!\\2)` holds behind white space when there is one, and never when the capture is empty.
+    // (Both are short: the `begin` stands in every list, and the `while` is compiled each time the region opens.)
+    const bareQuote = openQuote ? `(?=([${quoteCc}])(?!.*\\2))|` : '';
+    const markCc = [...new Set((blockScalar.documentMarkers ?? []).map(m => m[0]))].filter(c => c !== seqDash).map(escapeForCharClass).join('');
+    const held = openQuote ? `\\1(?:(?=[ \\t])|(?<!\\2)(?![${quoteCc}${markCc}${seqDash ? escapeForCharClass(seqDash) : ''}].|\\S+${kvSep}\\s))` : '\\1(?=[ \\t])';
     topPatterns.push({ include: `#${bsKey}` });
     repository[bsKey] = {
-      begin: `^([ \\t]*+)(?=${bsVp}(?:${intro}[\\t ]*(?:#|$)|${openNode}))${notBare}${notCompact}`,
-      while: `\\G(?>\\1(?=[ \\t])|${heldLine})`,
-      patterns: [...seqLatches, ...openLatches, ...bsHeaderIncs, ...commentIncs],
+      begin: `^([ \\t]*+)(?:${bareQuote}(?=${bsVp}(?:${intro}[\\t ]*(?:#|$)|${openNode}))${notBare}${notCompact})`,
+      while: `\\G(?:${held}|${heldLine})`,
+      patterns: [...seqLatches, ...openLatches(true), ...bsHeaderIncs, ...commentIncs],
     };
     // DOCUMENT-ROOT block scalar (`--- |` / bare `|` at column 0, NO mapping key / sequence dash
     // before it). Such a node sits at the document level, whose indentation is "-1", so its body may

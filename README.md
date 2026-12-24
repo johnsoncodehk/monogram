@@ -392,18 +392,19 @@ One Dark Pro, and in JavaScript also in Night Owl; and the key of an object, abo
 
 **While code is being typed** it is not finished, and a grammar that reads line by line may take the lines below for a part of it. An unfinished
 piece of code (`const a = <`, `foo(`, `<div className=`, a line cut short) was put into files of all four sets, 176,940 times, and the lines below it,
-which nobody touched, were compared with how the same grammar drew them before. HTML has three sets, 15,708 edits. Counted on 2026-12-24, Monogram vs official:
+which nobody touched, were compared with how the same grammar drew them before. HTML and YAML have three sets, 15,708 and 31,680 edits. Counted on 2026-12-24, Monogram vs official:
 
 | Grammar | Edits | More than three lines below change colour | The colours change down to the end of the file |
 |---|---|---|---|
-| TypeScript | 65,556 | 4.0% vs 22.7% | 1.6% vs 20.0% |
-| TSX | 48,168 | 11.8% vs 27.1% | 7.9% vs 23.7% |
+| TypeScript | 65,556 | 3.8% vs 22.7% | 1.5% vs 20.0% |
+| TSX | 48,168 | 11.0% vs 27.1% | 7.8% vs 23.7% |
 | JavaScript | 42,264 | 3.6% vs 19.4% | 2.6% vs 17.0% |
 | JSX | 20,952 | 11.7% vs 26.7% | 9.6% vs 23.5% |
 | HTML | 15,708 | 22.4% vs 27.1% | 9.7% vs 21.6% |
+| YAML | 31,680 | 1.8% vs 11.9% | 1.3% vs 7.3% |
 
 The list of unfinished pieces ([`test/style-typing.ts`](test/style-typing.ts)) is ours, and the generated grammars were improved with it. On the fourth sample alone,
-whose code nobody had looked at, the shares are nearly the same: 6.5% vs 23.3%, and 4.4% vs 20.4%.
+whose code nobody had looked at, the shares are nearly the same: 6.2% vs 23.3%, and 4.3% vs 20.4%.
 
 For XML, on 2,842 files of five public projects both grammars draw nearly every character right: the
 generated one 0 wrong of 16.9 million, VS Code's 318, nearly all in `<!DOCTYPE …>`

@@ -235,7 +235,9 @@ const cases: Case[] = [
     ['- a: "b\n  c: d', 'c', 'entity.name.tag', 'and in a sequence item'],
     ["a: 'b\n  c: d\n\n  e''f'\ng: h", 'f', 'string.quoted.single', 'a quoted scalar over lines that stand deeper'],
     ['a: "b \\\n  c: d"\ne: f', 'c', 'string.quoted.double', 'and one with an escaped line end'],
-    ["'a\nb: c'", 'b', 'string.quoted.single', 'a quoted scalar with nothing before it has no column to go by'],
+    // The first is valid YAML, one text over two lines, and is drawn wrong on purpose.
+    ["'a\nb: c'", 'b', 'entity.name.tag', "a quote at a line's start ends above a key of its column: mostly a key is being typed there (docs/HIGHLIGHTER-EVIDENCE.md)"],
+    ["'a\nb c'", 'b c', 'string.quoted.single', 'a line without a key stays in the text'],
   ] as const).map(([input, find, want, note]): Case => ({ state: 'a value its line leaves open', input: `${input}\n`, find, want, note })),
 ];
 section('witnesses', (fail) => {

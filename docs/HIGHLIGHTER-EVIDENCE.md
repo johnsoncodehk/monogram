@@ -608,6 +608,23 @@ type's end. This is where the generated grammar is still well behind VS Code's i
 declaration files of one package. It stays so: hardly anybody types a statement there, and the same rule keeps an unfinished
 `let a: {` or `interface A {` from colouring the statements below it as members.
 
+JSX and HTML have two kinds each in which more lines change below than with VS Code's grammar. They are known and stay:
+
+| Typed | Edits | Lines that change, ours and VS Code's | Edits with more lines than VS Code's | Where these stand |
+|---|---|---|---|---|
+| JSX `<>` | 126 | 1,073 and 880 | 44 | 32 where a name is due: in an object literal, a declaration list or a destructuring |
+| JSX `<div className="a` | 130 | 2,174 and 2,057 | 31 | 19 in the same places |
+| HTML `<style>` | 223 | 5,441 and 5,136 | 8 | all between the attributes of a tag over several lines |
+| HTML `<!-- a` | 223 | 5,432 and 5,255 | 6 | all in the same place |
+
+No expression can stand where a name is due, so VS Code's grammar begins no tag there and ours does. Hardly anybody types a tag between the
+entries of an object. In HTML an open tag ends at a line that begins with a tag; that rule keeps the lines below a `<div class` being typed.
+
+In YAML, a quote that begins its line ends above a line of the same column that begins with a key, a dash or a comment, because it is
+mostly a key being typed there. A finished text over lines may hold such a line, and is then cut short. Of 5,546 quoted texts over
+several lines in 52,862 public files 28 stand on a line of their own, and 2 hold such a line. A document that is nothing
+but a quoted text is one of these cases.
+
 ### A scope left out for its cost: `meta.arrow`
 
 VS Code's grammar puts `meta.arrow.ts` on an arrow function, its body with it. Ours has `meta.function` on a function declaration

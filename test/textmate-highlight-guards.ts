@@ -26,6 +26,7 @@ const grammarFiles: Record<string, string> = {
   'source.js.jsx': 'javascriptreact.tmLanguage.json',
   'text.html.basic': 'html.tmLanguage.json',
   'text.html.derivative': 'html-derivative.tmLanguage.json',
+  'source.yaml': 'yaml.tmLanguage.json',
 };
 
 /** `injected`: grammars of other extensions, given for `text.html.derivative` as their `injectTo` says. */
@@ -103,6 +104,10 @@ const cases: Case[] = [
   ...drawn('attributes below a list of types typed between them', 'entity.other.attribute-name')('source.tsx', ['<A', '  b<C,', '  d-e={f}', '  g="h"', '/>'], ['2 d-e', '3 g']),
   ...drawn('tags below an open list of types', 'entity.name.tag')('source.tsx', ['a = b<C,', '  <div d="e">f</div>', 'g = h<I', '  </p>'], ['1 div']),
   ...drawn('an element below an unfinished interface', 'entity.name.tag')('source.tsx', ['interface A {', 'const b = () => (', '  <div>', '    <p c="d">e</p>', '  </div>', ');'], ['2 div', '3 p']),
+  // A quote being typed at a key's place ends above the next entry of its column; a finished text over lines holds such a line deeper.
+  ...drawn('keys below a quote being typed', 'entity.name.tag')('source.yaml', ['a:', '  b: c', "  'd", '  e: f', '  "g', '  - h: i', 'j: k'], ['3 e', '5 h', '6 j']),
+  ...drawn('keys below an item\'s value being typed', 'entity.name.tag')('source.yaml', ['- a: \'b', '  c: |', '    d', '- e: f'], ['1 c', '3 e']),
+  ...drawn('a quoted text below its key', 'string.quoted.single')('source.yaml', ['a:', "  'b c", '', '  d e', "    f: g'", 'h: i'], ['1 b c', '3 d e', '4   f: g']),
   // A handler over lines ends at its quote, whatever the script grammar leaves open there.
   ...drawn('tags behind a handler over lines', 'entity.name.tag')('text.html.basic', ['<b onclick="if (a) {', '  c();', '}">d</b>', "<i onclick='return e(1,", " 2)'>f</i>", '<p>g</p>'], ['2 b', '4 i', '5 p']),
   // A start tag still open at a line that begins with a tag is one being typed, and so is a title or a textarea: the lines
