@@ -60,7 +60,7 @@ interface Case { label: string; scope: string; lines: string[]; checks: Check[];
 const drawn = (what: string, wanted: string) => (scope: string, lines: string[], texts: string[]): Case[] => [{ label: `${scope}: ${what} of ${JSON.stringify(lines[0])}`, scope, lines,
   checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
 const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
-const names = drawn('names', 'variable.other.readwrite'), keys = drawn('keys', 'meta.object-literal.key');
+const names = drawn('names', 'variable.other.readwrite'), objects = drawn('the object of a member', 'variable.other.object'), keys = drawn('keys', 'meta.object-literal.key');
 /** Keys whose name is a word of the language or a constant elsewhere: drawn as a key, and as nothing beside it. */
 const plainKeys = (scope: string, lines: string[], texts: string[]): Case[] =>
   [...keys(scope, lines, texts), ...['keyword', 'storage', 'constant', 'support', 'variable'].flatMap((w) => drawn(`no ${w} among the keys`, w)(scope, lines, texts.map((t) => `!${t}`)))];
@@ -201,7 +201,7 @@ const cases: Case[] = [
     ...drawn('the statements of a namespace', 'keyword.control')(scope, ['namespace A.B {', '  if (a) {', '    b();', '  }', '  for (const c of d) { e(); }', '  class F { if() {} }', '}', "declare module 'g' {", '  if (a) {}', '}'], ['1 if', '4 for', '!5 if', '8 if']),
     ...drawn('the names of a namespace', 'entity.name.type.module')(scope, ['namespace A.B {', '}'], ['0 A', '0 B', '!0 .']),
   ]),
-  ...names('source.js', ['if (source) a.b = source', '  c.d = source', 'source.e;'], ['0 source', '1 source', '2 source']),
+  ...names('source.js', ['if (source) a.b = source', '  c.d = source'], ['0 source', '1 source']), ...objects('source.js', ['a = source', 'source.e;'], ['1 source']),
   ...typeBrackets('source.ts', ['a = (<{ b: C; d: E }>f).g || <number>h; i = <\'j\' | \'k\'>l;'], ['0 <']),
   // Names with a meaning of their own, and the same words as keys and properties.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => [
@@ -549,13 +549,13 @@ const cases: Case[] = [
     ...params(scope, ['a(accessor => accessor.g(b)).find(window => c); const d = async => 1; get => { e; };'], ['0 accessor', '0 window', '0 async', '0 get']),
     ...plainKeys(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
     ...plainKeys(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
-    ...names(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
+    ...objects(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
     ...drawn('the class element keyword', 'storage.modifier')(scope, ['class A { accessor b = 1; accessor [c] = 2; static d; }'], ['0 accessor', '0 static']),
     ...drawn('the word before an operator', 'keyword.')(scope, ['switch (a) { case -1: return !b; case +c: throw -d; case ~e: f = typeof !g; h = [void -1]; }'], ['0 case', '0 return', '0 throw', '0 typeof', '0 void']),
     ...drawn('the word before a comment', 'keyword.')(scope, ['export /* a */ class A {}', 'if /* b */ (c) d; else // e', '  f();'], ['0 export', '1 if', '1 else']),
     ...drawn('the export keyword', 'keyword.control')(scope, ["export { default, a as b, c as default } from 'd';", 'export default a;', 'switch (a) { default: b; }'], ['0 default', '1 default', '2 default']),
   ]),
-  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => names(scope, ['if (a) out.add(b); c(out, 1);'], ['0 out'])),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...names(scope, ['c(out, 1);'], ['0 out']), ...objects(scope, ['if (a) out.add(b);'], ['0 out'])]),
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [...names(scope, ['a = accessor', 'b = public', 'c()'], ['0 accessor', '1 public']),
     ...drawn('the modifiers', 'storage.modifier')(scope, ['class A {', '  public static b = 1;', '  protected @c() d;', '  private abstract override [e]: F;', '}'], ['1 public', '1 static', '2 protected', '3 private', '3 abstract', '3 override'])]),
   // ── The key of an object and its `:` have a scope of their own, told by what stands before the key on its line.
@@ -595,6 +595,16 @@ const cases: Case[] = [
     ...drawn('members of a keyword', 'support.variable.property')(scope, ['x = new.target;', 'y(import.meta);', 'f(target, meta);', 'new b.target(c);'], ['0 target', '1 meta', '!2 target', '!2 meta', '!3 target']),
     // A `(` and a `{` that each have a line to themselves begin a function's parameters.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? params(scope, ['a = f(', '  (', '    {', '      b,', '    }: C,', '    d,', '  ) => e,', '  (', '    g', '  ).h,', ');', 'i(', '  {', '    j,', '  },', ');'], ['3 b', '5 d', '!6 e', '!8 g', '!13 j']) : []),
+    // `exports` (and `module`, which TypeScript reads as a keyword first) has the name VS Code's grammar gives it; `window` and the like are names as any other.
+    ...drawn('names Node provides', 'support.type.object.module')(scope, ['c = exports;', 'exports.b;', 'var d,module,exports;', 'window.e;'], ['0 exports', '1 exports', '!2 module', '!2 exports', '!3 window']),
+    ...drawn('names Node provides', 'support.variable')(scope, ['c = exports;'], ['0 exports']),
+    ...objects(scope, ['window.a; f(window);', 'b.c(d);'], ['0 window', '1 b', '!1 d']),
+    // (a word of the language that is a name there is one as well)
+    ...objects(scope, ['a = source.b === from?.c;', 'd = [target.e, meta.f];', 'get.g(set);'], ['0 source', '0 from', '1 target', '1 meta', '2 get', '!2 set']),
+    // (an element read by `?.[` is no member by name)
+    ...objects(scope, ['a?.[b]; c?.d;'], ['!0 a', '0 c']),
+    ...drawn('names Node provides', 'support.variable')(scope, ['a=b,exports.c=d;'], ['0 exports']),
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? objects(scope, ['import a = Bc.D;', 'd = Ef.C;'], ['!0 Bc', '1 Ef']) : []),
     // The comma between two parameters is no comma of a list or a pattern, and `default` outside a switch no clause of one: themes colour them apart.
     ...drawn('commas between parameters', 'punctuation.separator.parameter')(scope, ['function a(b, c) {}', '(d, e) => f(g, h);', 'a = [i, j];', 'a = { k({ l, m }) {} };'], ['0 ,', '1 ,', '!2 ,', '!3 ,']),
     ...drawn('`default` of an export', 'keyword.control.default')(scope, ['export { a as default };', 'export default a;', 'switch (a) { default: b }'], ['0 default', '1 default', '!2 default']),
@@ -720,6 +730,10 @@ const cases: Case[] = [
     ['interface A { new (a: B): { c: D } }', 'new keyword.operator.new', 'D entity.name.type'],
     ['interface A { new <B>(a: B): () => { c: D } }', 'new keyword.operator.new', 'D entity.name.type'],
     ["type A = import('b').T<import('c').U>;", 'import keyword.operator.expression.import', 'T entity.name.type', 'U entity.name.type'],
+    ['class A { private readonly exports = b; }', 'exports variable.object.property'],
+    ['a.b(C.d, E?.f, g, H.i.j);', 'a variable.other.object', 'C variable.other.constant', 'g variable.other.readwrite'],
+    ['A_B.c;', 'A_B variable.other.constant'],
+    ['a = b?.5:c;', 'b variable.other.readwrite'],
     ['let a = b as const;', 'const storage.modifier'],
     ['f([b] as const, c);', 'const storage.modifier', 'c variable.other'],
     ['type A = B.default | C;', 'default entity.name.type', 'C entity.name.type'],

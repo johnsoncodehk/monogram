@@ -1,13 +1,29 @@
 // Small random grammars, drawn as plain data (printable, so that a failing one can be read and cut down), and texts for
 // them. They put the grammar language's constructs beside each other as no grammar of this repository does: elements that
 // may be empty, lookaheads, `sameLine` / `adjacent`, context parameters, words that are also tokens' names, composed `>`
-// and `<`, templates with holes, a regex, levels and capped arms, left recursion.
+// and `<`, templates with holes, a regex, levels and capped arms, left recursion, blocks by indentation, a second entry rule.
 import * as api from '../src/api.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 export type El = any[]; // ['l',text] ['t',Tok] ['r',Rule] ['opt',..] ['many',..] ['many1',..] ['alt',seq,..] ['sep',el,delim] ['not',..] ['nn',..] ['sl'] ['adj'] ['when',c,..] ['ctx',eqs,..] ['cap',op,..] ['at',op,R] ['above',op,R] ['op'] ['pre'] ['post'] ['nll',..words] ['tpl'] ['self']
-export type Spec = { opts: string[]; prec: [string, ...any[]][]; ledPrec: any[]; rules: Record<string, El[][]>; ladder?: Record<string, [string, ...string[]][]> };
+export type Spec = { opts: string[]; prec: [string, ...any[]][]; ledPrec: any[]; rules: Record<string, El[][]>; entries?: string[]; ladder?: Record<string, [string, ...string[]][]> };
 export const rng = (seed: number) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-export function make(seed: number): Spec {
+/** The grammar of a number. What `wider` adds is drawn apart, so the rest of a number's grammar is what it was without it. */
+export const make = (seed: number): Spec => wider(narrow(seed), rng(Math.imul(seed, 2654435761) + 9));
+function wider(spec: Spec, r: () => number): Spec {
+  const p = (x: number) => r() < x, pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)]!;
+  if (p(.3) && !spec.opts.includes('newline') && !spec.opts.includes('rx')) {   // lines and blocks by indentation, over the rules it has
+    spec.opts.push('indent', ...['flow', 'note', 'head'].filter(() => p(.5)));
+    const { S, ...rules } = spec.rules, block: El[] = [['t', 'In'], ['r', 'Ls'], ['t', 'De']], some = (): El => ['r', pick(['A', 'A', 'B', 'C', 'E'].filter((n) => rules[n]))];
+    const line = (): El[] => { const k = r(); return k < .35 ? [some(), ['opt', ...block]] : k < .5 ? [some(), ['l', ':'], ...block] : k < .65 ? [['l', pick(['x', '-', '?'])], ['opt', some()], ['opt', ...block]]
+      : k < .8 ? [['many1', some()], ...(p(.5) ? [['opt', ...block]] : [])] : k < .9 && spec.opts.includes('head') ? [['t', 'Hd'], ['opt', some()], ['opt', ...block]] : [some()]; };
+    if (p(.3)) { const n = pick(Object.keys(rules).filter((x) => x.length === 1 && x !== 'K')); rules[n]!.push([['l', pick([':', '-', '['])], ...block]); }   // (a block in the middle of a line's rules)
+    const S1: El[] = [['opt', ['r', 'Ls']]];
+    spec.rules = { ...rules, L: [...new Map(Array.from({ length: 1 + Math.floor(r() * 3) }, line).map((x) => [JSON.stringify(x), x])).values()], Ls: [[['r', 'L'], ['many', ['t', 'Nw'], ['r', 'L']]]], S: p(.85) ? [S1] : [...S!, S1] };
+  }
+  if (p(.3)) spec.entries = [pick(Object.keys(spec.rules).filter((n) => n !== 'S'))];
+  return spec;
+}
+function narrow(seed: number): Spec {
   const r = rng(seed), p = (x: number) => r() < x, pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)]!;
   const opts: string[] = [];
   for (const [o, x] of [['gt', .3], ['lt', .15], ['tpl', .2], ['rx', .15], ['params', .3], ['newline', .1], ['caps', .35], ['comment', .2]] as const) if (p(x)) opts.push(o);
@@ -84,6 +100,8 @@ export function source(spec: Spec): string {
     ['Rx', `token(seq('/', plus(noneOf('/', '\\n')), '/'), { regex: true, regexContext: { divisionAfterTypes: ['Id', 'Num'], divisionAfterTexts: [')', ']'] } })`, has('rx')],
     ['Com', `token(seq('#', star(noneOf('\\n'))), { skip: true })`, has('comment')],
     ['Nl', 'token(never())', has('newline')],
+    ['In', 'token(never())', has('indent')], ['De', 'token(never())', has('indent')], ['Nw', 'token(never())', has('indent')],
+    ['Hd', `token(seq('.', plus(range('a', 'z'))), { blockOnly: true })`, has('head')],
   ];
   const seq = (xs: El[]): string => xs.map(el).join(', '), group = (xs: El[]): string => `[${seq(xs)}]`;
   const el = (e: El): string => {
@@ -104,7 +122,7 @@ export function source(spec: Spec): string {
   const lines = tokens.map(([n, x]) => `const ${n} = ${x};`);
   for (const [n, alts] of Object.entries(spec.rules)) lines.push(`const ${n} = rule(($) => [\n${alts.map((a) => `  ${group(a)},\n`).join('')}]${spec.ladder?.[n] ? `, { prec: ${levels(spec.ladder[n]!)} }` : ''});`);
   lines.push(`export default defineGrammar({ name: 'rnd', scopeName: 'source.rnd', tokens: { ${tokens.map(([n]) => n).join(', ')} }, rules: { ${Object.keys(spec.rules).join(', ')} }, entry: S,`,
-    `  prec: ${levels(spec.prec)}, ledPrec: ${q(spec.ledPrec)}${has('params') ? ', params: { p: false, q: true }' : ''}${has('gt') ? ', composeGt: true' : ''}${has('lt') ? ', composeLt: true' : ''}${has('newline') ? ", newline: { token: 'Nl', flowOpen: ['('], flowClose: [')'] }" : ''} });`);
+    `  prec: ${levels(spec.prec)}, ledPrec: ${q(spec.ledPrec)}${has('params') ? ', params: { p: false, q: true }' : ''}${has('gt') ? ', composeGt: true' : ''}${has('lt') ? ', composeLt: true' : ''}${has('newline') ? ", newline: { token: 'Nl', flowOpen: ['('], flowClose: [')'] }" : ''}${has('indent') ? `, indent: { indentToken: 'In', dedentToken: 'De', newlineToken: 'Nw'${has('flow') ? ", flowOpen: ['(', '['], flowClose: [')', ']']" : ''}${has('note') ? ", comment: '%'" : ''} }` : ''} });`);
   return importing(lines.join('\n'));
 }
 export const build = (spec: Spec): Grammar => run(source(spec));
@@ -115,8 +133,16 @@ export const run = (text: string): Grammar => {
 };
 /** The import line for the names of src/api.ts that the text uses, and the text. */
 export const importing = (text: string): string => `import { ${Object.keys(api).filter((n) => new RegExp(`(?<![\\w$'"])${n}\\b(?!['":])`).test(text)).join(', ')} } from './src/api.ts';\n${text}\n`;
+/** The tokens of the layout in a derivation, until they are lines. */
+const LAYOUT: Record<string, string> = { In: '\x01', De: '\x02', Nw: '\x03' };
+/** What stands where a nesting goes on, until it does. */
+const HOLE = '\x04';
 /** Texts: derivations that ignore the tests, their damaged copies, and short strings over the alphabet. */
-export function texts(spec: Spec, seed: number, n: number): string[] {
+export const texts = (spec: Spec, seed: number, n: number, entry = 'S'): string[] => say(spec, seed, n, entry, false);
+/** Texts that repeat one nesting 12 to 16 times (`[[[[a]]]]`), a third of them without their last token: a short text hardly nests, and
+ *  a parser that reads one start twice at each level shows it only there. None where no rule holds itself. */
+export const nests = (spec: Spec, seed: number, n: number): string[] => say(spec, seed + 5, n, 'S', true);
+function say(spec: Spec, seed: number, n: number, entry: string, deep: boolean): string[] {
   const r = rng(seed * 7919 + 1), p = (x: number) => r() < x, pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)]!;
   const words = new Set<string>(['a', '1', ';']), out = new Set<string>();
   const all = (e: any): void => { if (!Array.isArray(e)) return; if (e[0] === 'l') words.add(e[1]); if (e[0] === 'sep') words.add(e[2]); e.forEach(all); };
@@ -126,24 +152,52 @@ export function texts(spec: Spec, seed: number, n: number): string[] {
   [...infix, ...pre, ...post].forEach((w) => words.add(w));
   if (spec.opts.includes('tpl')) { words.add('`t`'); words.add('`t${a}u`'); } if (spec.opts.includes('rx')) words.add('/r/');
   const ws = [...words];
-  let budget = 0;
+  let budget = 0, hole: string | undefined;   // (the rule whose next call is left open)
   const go = (e: El, self: string, d: number, o: string[]): void => {
     if (--budget < 0) return;
     const seq = (xs: El[]) => xs.forEach((x) => go(x, self, d, o));
-    const rule = (n: string) => { const alts = spec.rules[n]!; const a = d <= 0 ? alts.reduce((x, y) => (JSON.stringify(y).length < JSON.stringify(x).length ? y : x)) : pick(alts); a.forEach((x) => go(x, n, d - 1, o)); };
+    const rule = (n: string) => { if (n === hole && p(.6)) { hole = undefined; o.push(HOLE); return; } const alts = spec.rules[n]!; const a = d <= 0 ? alts.reduce((x, y) => (JSON.stringify(y).length < JSON.stringify(x).length ? y : x)) : pick(alts); a.forEach((x) => go(x, n, d - 1, o)); };
     switch (e[0]) {
-      case 'l': o.push(e[1]); return; case 't': o.push(e[1] === 'Num' ? pick(['1', '22']) : e[1] === 'Rx' ? '/r/' : e[1] === 'Nl' ? '\n' : pick(['a', 'b', 'Num', 'x'])); return;
+      case 'l': o.push(e[1]); return; case 't': o.push(e[1] === 'Num' ? pick(['1', '22']) : e[1] === 'Rx' ? '/r/' : e[1] === 'Nl' ? '\n' : e[1] === 'Hd' ? pick(['.a', '.x']) : e[1] in LAYOUT ? LAYOUT[e[1]]! : pick(['a', 'b', 'Num', 'x'])); return;
       case 'tpl': o.push(p(.6) ? '`t`' : '`t${a}u`'); return; case 'r': rule(e[1]); return; case 'self': rule(self); return; case 'at': case 'above': rule(e[2]); return;
       case 'opt': if (p(d > 0 ? .5 : .1)) seq(e.slice(1)); return; case 'many': for (let i = d > 0 ? Math.floor(r() * 3) : 0; i > 0; i--) seq(e.slice(1)); return; case 'many1': for (let i = d > 0 ? 1 + Math.floor(r() * 2) : 1; i > 0; i--) seq(e.slice(1)); return;
       case 'alt': seq(pick(e.slice(1))); return; case 'sep': { const k = d > 0 ? Math.floor(r() * 4) : 1; for (let i = 0; i < k; i++) { if (i) o.push(e[2]); go(e[1], self, d, o); } if (k && p(.2)) o.push(e[2]); return; }
       case 'when': case 'ctx': case 'cap': seq(e.slice(2)); return; case 'op': o.push(pick(infix)); return; case 'pre': o.push(pick(pre)); return; case 'post': o.push(pick(post)); return;
     }
   };
-  const join = (o: string[]): string => o.map((w) => w + (p(.75) ? ' ' : p(.3) ? '\n' : '')).join('').trimEnd();
+  const plain = (o: string[]): string => o.map((w) => w + (p(.75) ? ' ' : p(.3) ? '\n' : '')).join('').trimEnd();
+  // Lines: a mark of the layout is a line break and the block's column; now and then a break or a column that is none of a block's.
+  const lines = (o: string[]): string => {
+    let depth = 0, out = '';
+    const wide = p(.5) ? '  ' : ' ', line = (): void => { out = `${out.trimEnd()}${p(.1) && spec.opts.includes('note') ? ' % n' : ''}\n${p(.07) ? '\n' : ''}${wide.repeat(depth)}${p(.03) ? ' ' : ''}`; };
+    for (const w of o) if (w === LAYOUT.In) { depth++; line(); } else if (w === LAYOUT.De) depth = Math.max(0, depth - 1); else if (w === LAYOUT.Nw) line(); else out += w + (p(.8) ? ' ' : p(.15) ? `\n${' '.repeat(Math.floor(r() * 4))}` : '');
+    return out.trimEnd();
+  };
+  const join = spec.opts.includes('indent') ? lines : plain;
+  if (spec.opts.includes('indent')) ws.push(LAYOUT.In, LAYOUT.De, LAYOUT.Nw);
+  // What a text of rule `from` has around a call of rule `to` in it.
+  const around = (from: string, to: string): [string[], string[]] | null => {
+    for (let i = 0; i < 20; i++) {
+      const o: string[] = [], arm = pick(spec.rules[from]!);
+      budget = 40; hole = to; arm.forEach((x) => go(x, from, 3, o)); hole = undefined;
+      const at = o.indexOf(HOLE);
+      if (at >= 0 && o.length > 1 && o.length <= 9) return [o.slice(0, at), o.slice(at + 1)];
+    }
+    return null;
+  };
+  for (let i = 0; deep && i < n * 3 && out.size < n; i++) {
+    const to = pick(Object.keys(spec.rules)), once = around(to, to), all = to === entry ? [[], []] as [string[], string[]] : around(entry, to), o: string[] = [], k = 12 + Math.floor(r() * 5);
+    if (once === null || all === null) continue;
+    budget = 20; pick(spec.rules[to]!).forEach((x) => go(x, to, 0, o));
+    const text = [...all[0], ...Array<string[]>(k).fill(once[0]).flat(), ...o, ...Array<string[]>(k).fill(once[1]).flat(), ...all[1]];
+    if (p(.35)) text.pop();
+    out.add(join(text));
+  }
+  if (deep) return [...out];
   for (let i = 0; i < n * 3 && out.size < n; i++) {
     let o: string[] = [];
     if (i % 4 === 3) o = Array.from({ length: 1 + Math.floor(r() * 5) }, () => pick(ws));
-    else { budget = 60; go(['r', 'S'], 'S', 3 + Math.floor(r() * 4), o); if (i % 4 === 1 && o.length) { const at = Math.floor(r() * o.length); const k = r(); if (k < .35) o.splice(at, 1); else if (k < .7) o.splice(at, 0, pick(ws)); else o[at] = pick(ws); } }
+    else { budget = 60; go(['r', entry], entry, 3 + Math.floor(r() * 4), o); if (i % 4 === 1 && o.length) { const at = Math.floor(r() * o.length); const k = r(); if (k < .35) o.splice(at, 1); else if (k < .7) o.splice(at, 0, pick(ws)); else o[at] = pick(ws); } }
     if (o.length <= 40) out.add(join(o));
   }
   return [...out];

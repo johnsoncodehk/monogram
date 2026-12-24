@@ -252,6 +252,36 @@ export function literalsOf(grammar: Pick<Grammar, 'rules' | 'precs' | 'composeGt
   return [...new Set([...own, ...own.filter((l) => l.length > 1 && leads.includes(l[0]!)).flatMap((l) => [...l])])];
 }
 
+/** The rules a parse that begins at one of `from` can call: by a reference, or in the holes of a template it reads. */
+export function reachedRules(grammar: Pick<Grammar, 'rules'>, from: readonly string[]): Set<string> {
+  const bodies = new Map(grammar.rules.map((r) => [r.name, r.body])), out = new Set<string>();
+  const visit = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(visit);
+    if (x === null || typeof x !== 'object') return;
+    const e = x as { type?: string; name?: string; hole?: string };
+    if (e.type === 'ref') { reach(e.name!); if (e.hole !== undefined) reach(e.hole); }
+    for (const [k, v] of Object.entries(x)) if (k !== 'treeSitterRelaxed') visit(v);   // (only the tree-sitter grammar reads that one)
+  };
+  const reach = (name: string): void => { if (out.has(name) || !bodies.has(name)) return; out.add(name); visit(bodies.get(name)); };
+  from.forEach(reach);
+  return out;
+}
+
+/** Every literal the grammar writes, in a lookahead too, and its operators. */
+export function writtenLiterals(grammar: Pick<Grammar, 'rules' | 'precs'>): string[] {
+  const out = new Set(grammar.precs.flatMap((lv) => lv.operators.map((o) => o.value)));
+  const visit = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(visit);
+    if (x === null || typeof x !== 'object') return;
+    const e = x as { type?: string; value?: string; delimiter?: string };
+    if (e.type === 'literal') out.add(e.value!);
+    if (e.type === 'sep') out.add(e.delimiter!);
+    Object.values(x).forEach(visit);
+  };
+  grammar.rules.forEach((r) => visit(r.body));
+  return [...out];
+}
+
 /** Every literal inside a `not(...)` lookahead of a rule expression. */
 function lookaheadLiterals(expr: RuleExpr, out: Set<string>, inNot = false): void {
   switch (expr.type) {

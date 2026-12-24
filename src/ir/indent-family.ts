@@ -300,9 +300,10 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   const flowOpenLids = c.flowOpen.map(lid).filter((l) => l > 0), flowCloseLids = c.flowClose.map(lid).filter((l) => l > 0);
   const kv = c.keyValueSep, kvLid = lid(kv);
   const ts = c.tagScope;
-  // flowNl (a line break inside a flow, read when the flow closes) exists only where a flow can close:
+  // flowNl (a line break inside a flow, read when the flow closes) exists only where the lexer reads a closer (a grammar may name one
+  // that no rule has):
   // Go refuses a local that is set and never read.
-  const keepFlowNl = flowCloseLids.length > 0;
+  const keepFlowNl = c.flowClose.some((l) => ir.puncts.includes(l));
   const setFlowNl = (v: number): Stmt[] => (keepFlowNl ? [set('flowNl', I(v))] : []);
   // Likewise `lead` (no token yet on this line but structure) and `lineCol` (this line's column, or that of the level a compact indicator opened on it):
   // read by a compact indicator, by `?`, and by the `:` of a grammar that has `?`; a grammar with none of them keeps neither.

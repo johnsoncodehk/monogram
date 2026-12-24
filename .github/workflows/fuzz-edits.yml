@@ -35,8 +35,8 @@ name: fuzz edits
 # day's subset the same way.
 #
 # The job "random" (scheduled, on demand with the input `random`) is another fuzzer, of grammars instead of edits: test/random-run.ts draws
-# small random grammars, checks specs and typed shapes and holds what is generated for them against a reading that shares less with it.
-# Its log ends with what failed: the text and the grammar or spec cut down, both readings, and the command that does the case again.
+# small random grammars, checks specs and typed shapes and holds what is generated for them against a reading that shares less with it,
+# and builds the Go and Rust parsers of a hundred. Its log ends with what failed: the text and the grammar or spec cut down, both readings, and the command that does the case again.
 on:
   schedule:
     - cron: '30 3 * * *'
@@ -196,6 +196,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # (its part `native` builds Go and Rust parsers; the image has a Rust toolchain)
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
       - name: Random grammars, specs and shapes
         env:

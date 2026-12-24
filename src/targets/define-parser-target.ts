@@ -6,7 +6,7 @@
 // may omit the lowering; asking it for one is then an error.
 import type { Lowering } from '../ir/algo-ir.ts';
 import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
-import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasSomeSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, rulesNest, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
+import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasSomeSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, rulesNest, endsLoops, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, hasCut, cutEnds, LEX_CUT_FN, LEX_FLAGGED_FN, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, EL_CUT_FN, EL_CUT_AT_FN, EL_BLANKS_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, signLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
 import { FLAG_SPLICE_FN, META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexStays, metaLayout, type MetaLayout, relexCuts, CUT, relexAsksValue } from '../ir/relex-family.ts';
@@ -218,7 +218,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar, def.trail === true);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows, ir.elements?.signature != null, rt.ended, rulesNest(ir), hasSomeSteps(ir));
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows, ir.elements?.signature != null, rt.ended, rulesNest(ir), hasSomeSteps(ir), endsLoops(ir));
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

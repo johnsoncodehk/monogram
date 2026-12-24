@@ -22,7 +22,7 @@ const complain = (what: string): void => { if (++bad <= 12) console.error(`✗ $
 
 /** Both readings of a text; the one without sets. */
 const same = (name: string, [sets, none]: [Parser, Parser], src: string, goal?: string): string => {
-  const a = readBy(sets, src, goal), b = readBy(none, src, goal);
+  const a = readBy(sets, src, { goal }), b = readBy(none, src, { goal });
   inputs++;
   if (b[0] === '{') accepted++;
   if (a !== b) complain(`${name}${goal === undefined ? '' : ` (${goal})`}: ${JSON.stringify(src.slice(0, 120))}\n    with its sets: ${a.slice(0, 160)}\n    without:       ${b.slice(0, 160)}`);

@@ -1236,6 +1236,11 @@ export const jsTextmateScopes = {
   'punctuation.separator.comma.parameter': 'punctuation.separator.parameter',
   // (`export default`, `a as default`; the clause `default:` of a switch keeps the role's name)
   'keyword.control.switch': { 'keyword.control.switch': ['switch', 'case'], 'keyword.control.default': ['default'] },
+  // The words of the library are names like others there (`window.a` as `b.a`), and `module` and `exports` have a name of their own behind the role's.
+  'support.variable': {
+    '': ['console', 'window', 'document', 'process', 'global', 'globalThis'],
+    'support.variable support.type.object.module': ['module', 'exports'],
+  },
   // VS Code's name, and `meta.embedded` inside it: vscode-textmate (`_toStandardTokenType`) looks for that word anywhere in a scope and
   // takes the sign for code, not for a string, so that VS Code pairs `${` with `}` in an extension whose manifest has no `tokenTypes`.
   'meta.embedded.expression.sign': 'meta.template.expression.meta.embedded',

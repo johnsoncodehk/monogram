@@ -1265,7 +1265,7 @@ export const multiLineTests: MultiLineTest[] = [
       { line: 0, text: 'const', scope: 'storage.type' },
       { line: 0, text: 'req', scope: 'variable.other' },
       { line: 0, text: 'of', scope: 'keyword.operator.expression.of' },
-      { line: 1, text: 'console', scope: 'support.variable' },
+      { line: 1, text: 'console', scope: 'variable.other.object' },
     ],
   },
 

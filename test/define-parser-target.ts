@@ -23,7 +23,7 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { defineParserTarget, registeredTargets } from '../src/targets/define-parser-target.ts';
-import { buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasEntrySites, hasRebind, hasSites, hasUnaryNud, portableIR, recoveryTables, tplCookedKids } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, endsLoops, hasFollowSteps, hasNudCuts, hasEntrySites, hasRebind, hasSites, hasUnaryNud, portableIR, recoveryTables, tplCookedKids } from '../src/ir/parser-ir.ts';
 import { planShape } from '../src/shape/shape-plan.ts';
 import namedcalcShape from './fixtures/shape-namedcalc.ts';
 import { estreeExprShape } from './fixtures/shape-v2-estree-expr.ts';
@@ -381,7 +381,7 @@ for (const path of FIXTURES) {
   const ids = buildLexIdPlan(ir);
   const ar = buildArenaIdPlan(ir, ids);
   const rt = recoveryTables(ir, ids, ar);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), rejectFn(ir.slash !== undefined), ...(hasSites(ir) || hasEntrySites(ir) ? siteFamilyFns(ir, false) : []), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), rejectFn(ir.slash !== undefined), ...(hasSites(ir) || hasEntrySites(ir) ? siteFamilyFns(ir, false) : []), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, undefined, undefined, undefined, undefined, undefined, undefined, undefined, endsLoops(ir)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);

@@ -977,7 +977,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), and javascriptreact /
 // typescriptreact / tagtokdialect (a container whose names are a rule's: riEndName, with and without slash forms), and xml
 // (html's repairs with names compared exactly), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'emptyrepeat', 'failsempty', 'limits', 'indentframe', 'outline', 'menu', 'card', 'leaf', 'stage', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'typescriptreact', 'tagtokdialect', 'xml']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'emptyrepeat', 'failsempty', 'limits', 'unfinished', 'indentframe', 'outline', 'menu', 'card', 'leaf', 'stage', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'typescriptreact', 'tagtokdialect', 'xml']);
 for (const p of await prepareAll(selectedCases((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

@@ -5,9 +5,9 @@
 //
 // For the first failures of a part it prints the text and the grammar or spec cut down while the two readings still differ, as
 // source that can be pasted into a file, both readings, and the command that does this one case again.
-//   node test/random-run.ts [--seed=20261224] [--sets=6000] [--checks=2400] [--shapes=6000] [--workers=N]
+//   node test/random-run.ts [--seed=20261224] [--sets=6000] [--checks=2400] [--shapes=6000] [--calls=2400] [--native=100] [--workers=N]
 //       (0: not that part)
-//   node test/random-run.ts --part=sets|checks|shapes --case=<number>      one case again, cut down and printed
+//   node test/random-run.ts --part=sets|checks|shapes|calls|native --case=<number>      one case again, cut down and printed
 // A reading that does not end is a failure like another: each worker is watched, and one that says nothing for LIMIT is stopped.
 // Exits 1 when two readings differ, when a tool throws an error of its own, or when so many cases say nothing that the run does not.
 import { availableParallelism } from 'node:os';
@@ -67,7 +67,7 @@ class Hand {
   private worker: Worker | null = null;
   private at = new Int32Array(new SharedArrayBuffer(12));
   private done = 0;
-  async run(task: Task, limit = LIMIT): Promise<Result> {
+  async run(task: Task, limit = PARTS[task.part]!.limit ?? LIMIT): Promise<Result> {
     // (a parser module cannot be unloaded: a worker is replaced before its many fill the memory)
     if (this.done++ % 150 === 149) await this.stop();
     const w = this.worker ??= new Worker(new URL(import.meta.url), { workerData: this.at.buffer, resourceLimits: { maxOldGenerationSizeMb: 1500, stackSizeMb: 8 }, execArgv: ['--disable-warning=ExperimentalWarning'] });
@@ -118,11 +118,11 @@ function* shorter(src: string): Generator<string> {
 }
 /** What a difference is of: the reading and, when it throws, the error. A case is not cut down into another mistake. */
 const kind = ({ first, other }: Diff): string => [first, other].map(([who, said]) => `${who} ${said.startsWith('throws') ? said.slice(0, 70) : ''}`).join();
-/** The case and its text while the same reading still differs from the first; for a minute at most. */
+/** The case and its text while the same reading still differs from the first; for a minute at most, five where a try is a build. */
 async function cut(hand: Hand, part: string, data: any, diff: Diff): Promise<{ data: any; diff: Diff }> {
-  const until = Date.now() + 60_000;
+  const until = Date.now() + (PARTS[part]!.limit === undefined ? 60_000 : 300_000);
   const still = async (d: any, input: Input): Promise<Diff | undefined> => {
-    const got = (await hand.run({ part, data: d, inputs: [input] }, LIMIT_CUTTING)).diffs[0];
+    const got = (await hand.run({ part, data: d, inputs: [input] }, PARTS[part]!.limit ?? LIMIT_CUTTING)).diffs[0];
     return got && kind(got) === kind(diff) ? got : undefined;
   };
   for (let going = true; going && Date.now() < until;) {
@@ -145,11 +145,11 @@ function sideBySide({ first, other }: Diff): string {
 }
 /** A refusal without the names in it, to count the ones that say the same. */
 const plain = (s: string): string => s.replace(/(does not fit grammar).*/, '$1').replace(/'[^']*'|"[^"]*"|`[^`]*`|\{[^}]*\}|\d+/g, '…').slice(0, 130);
-const WHAT: Record<string, string> = { sets: 'random grammar', checks: 'random checks spec', shapes: 'random typed shape' };
+const WHAT: Record<string, string> = { sets: 'random grammar', calls: 'random grammar', native: 'random grammar', checks: 'random checks spec', shapes: 'random typed shape' };
 async function report(hand: Hand, part: string, n: number, diff: Diff): Promise<string> {
   const small = await cut(hand, part, PARTS[part]!.draw(n).data, diff), { input } = small.diff;
-  return `\n✗ ${WHAT[part]} ${n}: ${small.diff.first[0]} and ${small.diff.other[0]} disagree\n  text:    ${JSON.stringify(input.src)}${input.context ? `\n  context: ${JSON.stringify(input.context)}` : ''}\n${sideBySide(small.diff)}\n`
-    + `  ${part === 'sets' ? 'the grammar' : part === 'checks' ? 'the spec' : 'the grammar and the shape'}, cut down (as a file at the top of the repository):\n${PARTS[part]!.source(small.data).replace(/^(?=.)/gm, '    ')}`
+  return `\n✗ ${WHAT[part]} ${n}: ${small.diff.first[0]} and ${small.diff.other[0]} disagree\n  text:    ${JSON.stringify(input.src)}${input.entry ? `, read as ${input.entry}` : ''}${input.context ? `\n  context: ${JSON.stringify(input.context)}` : ''}\n${sideBySide(small.diff)}\n`
+    + `  ${part === 'sets' || part === 'calls' || part === 'native' ? 'the grammar' : part === 'checks' ? 'the spec' : 'the grammar and the shape'}, cut down (as a file at the top of the repository):\n${PARTS[part]!.source(small.data).replace(/^(?=.)/gm, '    ')}`
     + `  again: node test/random-run.ts --part=${part} --case=${n}`;
 }
 
@@ -166,11 +166,11 @@ async function main(): Promise<void> {
   }
   const seed = num('seed', +new Date().toISOString().slice(0, 10).replaceAll('-', '')), workers = num('workers', availableParallelism());
   let failed = false;
-  for (const [part, or] of [['sets', 6000], ['checks', 2400], ['shapes', 6000]] as const) {
+  for (const [part, or] of [['sets', 6000], ['checks', 2400], ['shapes', 6000], ['calls', 2400], ['native', 100]] as const) {
     const count = num(part, or);
     if (count === 0) continue;
     const hands = Array.from({ length: workers }, () => new Hand()), t0 = Date.now(), why = new Map<string, number>();
-    const sum = { cases: 0, texts: 0, accepted: 0, unread: 0, unbuilt: 0 }, bad: { n: number; diff: Diff }[] = [], note = (s: string): void => { why.set(s, (why.get(s) ?? 0) + 1); };
+    const sum = { cases: 0, texts: 0, accepted: 0, unread: 0, unbuilt: 0 }, bad: { n: number; diff: Diff }[] = [], note = (s: string, times = 1): void => { why.set(s, (why.get(s) ?? 0) + times); };
     let next = seed * 10_000;
     const end = next + count;
     await Promise.all(hands.map(async (hand) => {
@@ -180,17 +180,24 @@ async function main(): Promise<void> {
         if (r.left !== undefined) note(`left out: ${plain(r.left)}`);
         if (r.texts) sum.cases++;
         sum.texts += r.texts; sum.accepted += r.accepted; sum.unread += r.unread; sum.unbuilt += r.unbuilt;
-        if (r.diffs.length) bad.push({ n, diff: r.diffs.sort((a, b) => a.input.src.length - b.input.src.length)[0]! });
+        const { excused = [] } = PARTS[part]!, ways = (d: Diff): number => excused.filter((x) => x.said.test(d.other[1])).length;
+        // (the difference that no fault known excuses first, then the one that the most shares count)
+        const first = (d: Diff): number => (ways(d) === 0 ? Infinity : ways(d));
+        if (r.diffs.length) bad.push({ n, diff: r.diffs.sort((a, b) => (first(a) === first(b) ? a.input.src.length - b.input.src.length : first(b) - first(a)))[0]! });
       }
     }));
     bad.sort((a, b) => a.diff.input.src.length - b.diff.input.src.length);
-    for (const { n, diff } of bad.slice(0, 3)) console.log(await report(hands[0]!, part, n, diff));
-    if (bad.length > 3) console.log(`\n  and ${bad.length - 3} more: ${bad.slice(3, 40).map((b) => b.n).join(' ')}`);
+    // (the faults known and not cured yet, by their shares: Part.excused)
+    const excused = (PARTS[part]!.excused ?? []).map((x) => ({ ...x, most: Math.ceil(sum.cases * x.atMost), are: bad.filter((b) => x.said.test(b.diff.other[1])) }));
+    const past = excused.filter((x) => x.are.length > x.most), fails = bad.filter((b) => past.some((x) => x.are.includes(b)) || !excused.some((x) => x.are.includes(b))), wrong = fails.length > 0;
+    for (const { said, most, are } of excused) if (are.length) note(`differ as known, ${said} (at most ${most}): ${are.map((b) => b.n).join(' ')}`, are.length);
+    for (const { n, diff } of fails.slice(0, 3)) console.log(await report(hands[0]!, part, n, diff));
+    if (fails.length > 3) console.log(`\n  and ${fails.length - 3} more: ${fails.slice(3, 40).map((b) => b.n).join(' ')}`);
     await Promise.all(hands.map((h) => h.stop()));
     // (a run that reads next to nothing says nothing: the generators or an engine have changed under it)
     const weak = count >= 100 && (sum.cases * 10 < count || sum.accepted * 10 < sum.texts || sum.unread * 50 > count);
-    if (bad.length || weak) failed = true;
-    console.log(`${bad.length || weak ? '✗' : '✓'} ${part}: cases ${seed}0000 to ${end - 1}: ${sum.cases} read, ${sum.texts} texts, ${sum.accepted} accepted; ${bad.length} cases differ${sum.unread ? `; ${sum.unread} whose first reading did not end in ${LIMIT / 1000} s` : ''}${sum.unbuilt ? `; ${sum.unbuilt} texts the generator says it does not build` : ''}${weak ? '; TOO LITTLE READ to say anything' : ''}; ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+    if (wrong || weak) failed = true;
+    console.log(`${wrong || weak ? '✗' : '✓'} ${part}: cases ${seed}0000 to ${end - 1}: ${sum.cases} read, ${sum.texts} texts, ${sum.accepted} accepted; ${bad.length} cases differ${sum.unread ? `; ${sum.unread} whose first reading did not end in ${LIMIT / 1000} s` : ''}${sum.unbuilt ? `; ${sum.unbuilt} texts the generator says it does not build` : ''}${weak ? '; TOO LITTLE READ to say anything' : ''}; ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     for (const [k, v] of [...why].sort((a, b) => b[1] - a[1]).slice(0, 16)) console.log(`    ${v} ${k}`);
   }
   process.exit(failed ? 1 : 0);

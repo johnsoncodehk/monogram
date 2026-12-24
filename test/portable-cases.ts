@@ -1874,6 +1874,31 @@ export const CASES: Case[] = [
     reject: ['a = b > 3;', 'a = b > = 3;', '`x${b}y` = 1;', '`x` = 1;', 'a = [1 2];', 'a = [1,];', 'a = 1', 'a = [b];', '= 1;', 'a = 1 when b, c;', 'a = 1 when b and and c;', 'a = 1 and b;', 'a = b /c/;', 'a = /b;\n/;'],
   },
   {
+    // A failure kept in one state and met in another: a parser that leaves the context, or how the slashes before it were read,
+    // out of the key of its failure memo refuses the first text, or the second.
+    grammar: 'triedagain', path: './fixtures/triedagain.ts',
+    accept: ['((a b c d e f g h ?) a b c d e f g h ?).', '(a) / (a b c d e f g h) / ((a b c d e f g];', '((a b c d e f g h) a b c d e f g h);', '(a) / b / (b) !;', '(a) / (b) / (c).'],
+    reject: ['((a b c d e f g h ?) a b c d e f g h ?);', '(a) / (a b c d e f g h) / ((a b c d e f g);', '((a b c d e f g ?) a b c d e f g h ?).', '(a) / b /;', 'a.'],
+  },
+  {
+    // A language of lines without nesting (fixtures/flatlines.ts).
+    grammar: 'flatlines', path: './fixtures/flatlines.ts',
+    accept: ['', 'a = 1;', 'a.b = c.d; a.b.c = 2;', 'set my a 1 my b 2 c 3', 'a b c !', 'tags a', 'tags a b: c:, d, 1 - e a = 1;', 'set = my;'],
+    reject: ['a = ;', 'a.b = 1', 'a.b.c = d', 'a. = 1;', 'a b c', 'set my 1', 'tags', 'tags a, 1 e', 'a.b 1', '= 1;'],
+  },
+  {
+    // A grammar with a rule that nothing calls yet, and a line whose only list stands in a template's hole (fixtures/unfinished.ts).
+    grammar: 'unfinished', path: './fixtures/unfinished.ts',
+    accept: ['file a;', 'file a; 1 (2 (3) ())', 'file a; b = `x`; (1) c = `x${(1 (2))}y${3}`; 4'],
+    reject: ['file a', 'file a; b(`x`)', 'file a; b = `${c}`;', 'file a; b = `${(1}`;', 'file a; b = `x`', 'file a; (1', 'file a; b'],
+  },
+  {
+    // Brackets that `indent` names and the rules do not close (fixtures/openlist.ts).
+    grammar: 'openlist', path: './fixtures/openlist.ts',
+    accept: ['', 'a', 'a\n  b\n  c\ne', 'a ['],
+    reject: ['a b', 'a\n    b\n  c', '[', 'a ]', 'a [ ['],
+  },
+  {
     // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
     // empty entry node (the interpreter's rule: ParserIR.entryEmpty); with tokens, an alternative
     // must advance.
@@ -2085,6 +2110,12 @@ export const CASES: Case[] = [
     grammar: 'html', path: '../html.ts',
     accept: HTML_WELL_FORMED,
     reject: HTML_MALFORMED,
+  },
+  {
+    // An operator whose operand is not there ends every loop around it at once, but not `=`, which tests its left side (`a = b = !`).
+    grammar: 'operandonce', path: './fixtures/operandonce.ts',
+    accept: ['a = b;', 'a = b + !', 'a + b + !', '{ a + b } = { c + { d } };', '{ a = b + { c } } + !'],
+    reject: ['a = b = !', '{ a = b + ! }', 'a + b = c;', 'k = l + { k = l + { k = l + {', 'a = b + ;'],
   },
   {
     // html with exact element names: an end tag in another case is another element's, and a name in another case has no

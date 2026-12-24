@@ -27,7 +27,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { typeParameterLists, KIND, kindKey, kindOfKey, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, literalsOf, notCtxWords, notStaticBody, punctNotBeforeOf, tokenGates, type TokenGate, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, literalsOf, notCtxWords, notStaticBody, punctNotBeforeOf, reachedRules, tokenGates, type TokenGate, whenTest, writtenLiterals } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -941,11 +941,13 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // reuse tree's inner nodes: an element, not an attribute). A callee that holds none is re-parsed
   // with the node around it, reading only its own tokens; a row per such node would cost every
   // parse and save none of it.
-  const reach = (name: string, seen = new Set<string>()): Set<string> => { if (!seen.has(name)) { seen.add(name); for (const c of calls.get(name) ?? []) reach(c, seen); } return seen; };
+  const reach = (name: string, by = calls, seen = new Set<string>()): Set<string> => { if (!seen.has(name)) { seen.add(name); for (const c of by.get(name) ?? []) reach(c, by, seen); } return seen; };
+  // (not through a template's hole: it runs the plain form, so a list in one records nothing)
+  const recorded = new Map(rds.map((r) => { const out = new Set<string>(), walk = (s: Step): void => { if (s.t === 'rule') out.add(s.name); stepKids(s).forEach(walk); }; for (const a of r.alts) a.forEach(walk); return [r.name, out]; }));
   let kept = new Set(cands.map((c) => c.step.name));
   for (;;) {
     const holders = new Set(cands.filter((c) => kept.has(c.step.name)).map((c) => c.inRule));
-    const next = new Set([...kept].filter((n) => [...reach(n)].some((r) => holders.has(r))));
+    const next = new Set([...kept].filter((n) => [...reach(n, recorded)].some((r) => holders.has(r))));
     if (next.size === kept.size) break;
     kept = next;
   }
@@ -1006,6 +1008,7 @@ export type ParserIR = {
   entries?: string[];
   tokens: LexTok[];      // for the char scanner, tried in declaration order
   puncts: string[];      // punctuation literals the lexer scans, longest-first (maximal munch)
+  spareLits: string[];   // the literals of a grammar with a rule no parse reaches (reachedRules): the lexer knows them all, `rules` not
   /** A punctuation literal's declared lookahead (Grammar.punctNotBefore, punctNotBeforeOf): the ASCII
    *  units after which the lexer does not form it (it goes on to the shorter literals). */
   punctNotBefore: Record<string, [number, number][]>;
@@ -2134,7 +2137,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   if (derivesEmpty && (a.prattRules.has(entryDecl!.name) || a.leftRecSet.has(entryDecl!.name))) throw new Error(`portable: an entry rule that matches the empty input and is a Pratt or left-recursive rule (${entryDecl!.name}) is not supported`);
   const entryEmpty = derivesEmpty && entryDecl!.body.type === 'alt' && entryDecl!.body.items.length > 1;
   let retags = 0;
-  const rules: RuleIR[] = grammar.rules.map((r) => {
+  // Only the rules a parse can reach have a parser (one nothing calls yet is a normal state of a grammar being written): the steps, sets
+  // and lookaheads of the plan are then all of parsers that are printed. The lexer's literals are the whole grammar's (puncts, above).
+  const live = reachedRules(grammar, [findEntryRule(grammar), ...asked]);
+  const rules: RuleIR[] = grammar.rules.filter((r) => live.has(r.name)).map((r) => {
     // Pratt rules AND left-recursive non-Pratt rules (e.g. NewTarget, TS Type) both parse as
     // atom-then-continuation: buildPratt detects `startsSelf` and splits accordingly, so routing
     // left-recursive rules through it avoids the infinite left-recursion a plain rd rule would hit.
@@ -2713,10 +2719,17 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   if (facts.calleeFirstGuards) {
     // Whether a lookahead of the steps, or of the rule they begin with, can go on from a token the guard refuses.
     const looksPast = (steps: readonly Step[], guard: TokenSet, seen = new Set<string>()): boolean => {
+      const past = (f: TokenSet | null): boolean => f === null || !subsetTok(f, guard);
+      // A candidate at such a token: its own tests (Guard) read on, or its steps do.
+      const arm = (g: Guard, steps: readonly Step[]): boolean => past(g?.first ?? anyFirst([...steps])) && (!!(g?.second || g?.pairs?.length || g?.paths?.length) || looksPast(steps, guard, seen));
       for (const s of steps) {
-        if (s.t === 'look') { const f = anyFirst(lookaheads[s.id]!); if (f === null || f.lits.some((x) => !guard.lits.includes(x)) || f.toks.some((x) => !guard.toks.includes(x))) return true; }
-        else if (s.t === 'rule' && !seen.has(s.name)) { seen.add(s.name); const r = rules.find((x) => x.name === s.name); return r?.kind === 'rd' && r.alts.some((b, i) => (r.alts.length === 1 || (r.altGuard[i]?.first ?? null) === null) && looksPast(b, guard, seen)); }
-        else if (!zeroWidth(s)) return false;
+        if (s.t === 'look') { if (past(anyFirst(lookaheads[s.id]!))) return true; }
+        else if (s.t === 'rule' && !seen.has(s.name)) {
+          seen.add(s.name);
+          const r = rules.find((x) => x.name === s.name);
+          return r?.kind === 'rd' ? r.alts.some((b, i) => (r.alts.length > 1 ? arm(r.altGuard[i] ?? null, b) : looksPast(b, guard, seen)))
+            : r !== undefined && (r.nudSeqs.some((b, i) => arm(r.nudSeqGuard[i] ?? null, b)) || r.nudCapped.some((c, i) => arm(r.nudCappedGuard[i] ?? null, c.steps)));
+        } else if (!zeroWidth(s)) return false;
       }
       return false;
     };
@@ -2733,7 +2746,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     r.ledAlike.forEach((n, i) => { if (n > 0) { const a = ledBefore(r, i); r.leds[a] = { ...r.leds[a]!, steps: [...r.leds[a]!.steps.slice(0, n), { t: 'passed' }, ...r.leds[a]!.steps.slice(n)] }; } });
   }
   const gates = tokenGates(grammar);
-  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, kept, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
+  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, spareLits: rules.length < grammar.rules.length ? writtenLiterals(grammar) : [], punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, kept, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -5033,6 +5046,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   // lids universe: puncts + keyword/other lit texts from IR + regexCtx text sets + tpl delimiters
   const litTexts = new Set<string>();
   for (const p of ir.puncts) litTexts.add(p);
+  for (const x of ir.spareLits) litTexts.add(x);
   for (const r of ir.rules) {
     if (r.kind === 'rd') {
       for (const alt of r.alts) collectStepLitTexts(alt, litTexts);
@@ -5293,7 +5307,13 @@ export type PrattForms = {
   // the rule has an operandsAt operator (OP_ROW.opAt): the binary path tests both operands for FORM_SKIP
   // and a binary node's form takes the row's skip bit (FORM_NOT_TARGET | 2); without one, neither is printed
   opAt: boolean;
+  // an operator whose operand fails ends the loops around too (binaryForms `once`). Not with on-demand target contexts:
+  // their twins read the capped flag of an operand (target-ts.ts _dfix)
+  once: boolean;
 };
+/** Whether a loop of the grammar may end at an operator whose operand failed (binaryForms `once`): the parser that recovers then
+ *  notes when it does (`repairs`, a field of its state). */
+export const endsLoops = (ir: Pick<ParserIR, 'rules' | 'assignTargets'>): boolean => ir.assignTargets?.demand === undefined && ir.rules.some((r) => r.kind === 'pratt' && r.binary.length > 0);
 export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTargets'>, ids: LexIdPlan): PrattForms {
   const postTok = (kid: number) => {
     const j = r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid);
@@ -5308,21 +5328,31 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
     binLeaf: 1 | (r.binForm?.leaf ?? 0),
     lid: leftOps.length > 0 || dem.length > 0,
     opAt: r.binary.some((b) => b.operandsAt),
+    once: D === undefined,
   };
 }
 
 /** The binary operator's tests and its node's form, over how a target spells their parts: `refuse`, the left operand
- *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's. */
+ *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's.
+ *  `once` (null: never): an operator whose right operand failed is not tried again. The loop ends at it, and the loop around, whose
+ *  operand this node is, finds the same operator at the same token: it would read the same operand again and fail again, and so each
+ *  loop around that, twice the work with every level (`k = l > <S>{` in TSX, nested). So the node is left capped: as after an
+ *  assignment-level arrow, no loop around it takes an operator. Not at an operator that tests its left operand (or a postfix one):
+ *  there a loop around does not end, it fails (`a = b = ]`: the loop of `b` ends at the second `=`, and around it `a = b` is no target).
+ *  Nor while a broken text is recovered (`strict`): the interpreter's loop around tries the operand again with repairs. */
 export type OperandSpell = {
   is(flag: number): string;                      // the operator row's flag is set
+  clear(mask: number): string;                   // none of the row's bits in the mask is set
+  strict: string | null;                         // no recovery is under way (null: the parser has none)
   low(form: string): string; left: string; right: string;   // a form's low bits (FORM_LOW); the two operands' forms
   eq: string; ne: string;
   test: string;                                  // the left operand fails its context or demand (PrattForms.test 'left' / 'demand')
   keep: string; dem: string; skip: string;       // the node's pass bits from the left operand; a demand operator's form; the row's skip bit
 };
-export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string } => ({
+export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string; once: string | null } => ({
   refuse: `${E.is(OP_ROW.test)} && ${F.test === 'low' ? `${E.low(E.left)} ${E.ne} 0` : E.test} || ${E.is(OP_ROW.noUnary)} && ${E.low(E.left)} ${E.eq} ${FORM_UNARY}${F.opAt ? ` || ${E.is(OP_ROW.opAt)} && ${E.low(E.left)} ${E.eq} ${FORM_SKIP}` : ''}`,
   refuseRight: F.opAt ? `${E.is(OP_ROW.opAt)} && ${E.low(E.right)} ${E.eq} ${FORM_SKIP}` : null,
+  once: F.once ? `${E.clear(OP_ROW.test | OP_ROW.noUnary | OP_ROW.opAt | OP_ROW.bpMask << OP_ROW.postShift)}${E.strict === null ? '' : ` && ${E.strict}`}` : null,
   form: `${F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | ${E.keep}` : ''}` : F.bin === 'demand' ? E.dem : '1'}${F.opAt ? ` | ${E.skip}` : ''}`,
 });
 
