@@ -216,6 +216,7 @@ export const markup: MarkupFacts = {
   entity: {
     prefix: '&', terminator: ';', numericMarker: '#', hexMarker: 'x',
     names: references.names,
+    notice: 'html-character-names',
     rawText: ['textarea', 'title'],
     unterminated: { names: references.legacy, notBeforeInValue: oneOf('=', range('a', 'z'), range('A', 'Z'), range('0', '9')) },
     namedScope: 'constant.character.entity.named.html',

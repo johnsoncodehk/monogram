@@ -29,6 +29,7 @@ import type { HighlighterRefusal } from './define-highlighter.ts';
 import { beginsWithWord, joinMatchRules } from './join-match-rules.ts';
 import { type ContextualPattern, commentOpeners, getScope, isModifier, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, type ScopedWords, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 import { typeArgumentText } from './highlight-facts.ts';
+import { contributorsNote, type NoticeId } from './tm-header.ts';
 
 interface TmPattern {
   name?: string;
@@ -81,6 +82,8 @@ interface TmCapture {
 }
 
 interface TmGrammar {
+  /** What the file says about itself (tm-header.ts). */
+  information_for_contributors: string[];
   $schema: string;
   name: string;
   scopeName: string;
@@ -90,6 +93,7 @@ interface TmGrammar {
   patterns: (TmPattern | { include: string })[];
   repository: Record<string, TmPattern>;
 }
+type TmRules = Omit<TmGrammar, 'information_for_contributors'>;
 
 // ── Helpers ──
 
@@ -1956,7 +1960,7 @@ const patternKeyWord = (p: TokenPattern): string | undefined => {
   return undefined;
 };
 
-function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string): TmGrammar {
+function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string, notices: Set<NoticeId>): TmRules {
   const m = markupOf(grammar)!;
   const L = scopeLanguage(grammar);                        // scope suffix, e.g. 'html'
   const { scopeOverrides } = grammar;
@@ -2696,6 +2700,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // `top`, so they fire via injection, not the main parse.
   Object.assign(repository, generateInjections(grammar).repository);
 
+  if (m.entity?.notice) notices.add(m.entity.notice);
+
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」): same projection as the token-stream path —
   // markup grammars may also declare canonical names (none today), so the path is symmetric.
   applyCanonicalRepoNames(grammar, repository, top);
@@ -2760,11 +2766,12 @@ export function generateContributes(grammar: Grammar): ContributesSnippet {
 //  the same reason; its body is also just the base's rules — for us there is no `invalid`
 //  subset to strip, so a whole-grammar include is the faithful equivalent.)
 // ─────────────────────────────────────────────────────────────────────────────
-export function generateAliasGrammar(baseScopeName: string, aliasScope: string): { $schema: string; scopeName: string; patterns: ({ include: string })[] } {
+export function generateAliasGrammar(grammar: Grammar, aliasScope: string): { information_for_contributors: string[]; $schema: string; scopeName: string; patterns: ({ include: string })[] } {
   return {
+    information_for_contributors: contributorsNote(nameOf(grammar)),
     $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
     scopeName: aliasScope,
-    patterns: [{ include: baseScopeName }],
+    patterns: [{ include: grammar.scopeName ?? `source.${nameOf(grammar)}` }],
   };
 }
 
@@ -3120,8 +3127,14 @@ export function generateTmRules(grammar: Grammar): TmGrammar {
   return shareRepeatedRules(finishedRules(grammar));
 }
 
+// A grammar's rules under its header: whoever puts material of others into the rules says so in `notices`.
 function finishedRules(of: Grammar): TmGrammar {
-  const grammar = highlightedGrammar(of);
+  const notices = new Set<NoticeId>(), grammar = highlightedGrammar(of);
+  const rules = drawnRules(grammar, notices);
+  return { information_for_contributors: contributorsNote(nameOf(grammar), notices), ...rules };
+}
+
+function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
   // (typescript / …). Themes key on `keyword.control.ts`, not `…​.typescript`, so this
@@ -3136,7 +3149,7 @@ function finishedRules(of: Grammar): TmGrammar {
     const topComment = topCommentEntry(grammar);
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => e !== topComment && !e.within.every(r => lowered.has(r)))
       .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules and on a comment of the entry rule')));
-    return generateMarkupTm(grammar, grammarName, scopeName);
+    return generateMarkupTm(grammar, grammarName, scopeName, notices);
   }
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
@@ -3378,6 +3391,7 @@ function finishedRules(of: Grammar): TmGrammar {
   const regexInfo = facts.regexLiteral;
   if (regexInfo) {
     const rlPatterns = generateRegexLiteralPatterns(regexInfo, langName);
+    notices.add('typescript-tmlanguage');
     for (const [key, pattern] of Object.entries(rlPatterns)) {
       repository[key] = pattern;
     }
@@ -3661,6 +3675,7 @@ function finishedRules(of: Grammar): TmGrammar {
         // grammar (JS, TS, …) needn't know anything about the embedded language.
         if (tok.embed === 'jsdoc') {
           const jsdoc = generateJsdocPatterns(langName);
+          notices.add('typescript-tmlanguage');
           for (const [jk, jv] of Object.entries(jsdoc)) repository[jk] = jv;
           // The comment delimiters get the punctuation scope (official parity);
           // the `#docblock` sub-grammar then highlights tags / type-expressions.
@@ -8013,7 +8028,7 @@ function finishedRules(of: Grammar): TmGrammar {
     ];
   }
 
-  const tm: TmGrammar = {
+  const tm: TmRules = {
     $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
     name: grammar.displayName ?? grammarName,
     scopeName,

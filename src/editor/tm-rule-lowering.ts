@@ -48,6 +48,7 @@ import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-
 import { escapeRegex } from '../grammar/grammar-utils.ts';
 import { attributeAssignOf, markupOf } from '../grammar/markup-view.ts';
 import { quoteScope } from './highlight-roles.ts';
+import { contributorsNote } from './tm-header.ts';
 
 // What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
 type EmbedOf = ContentEmbed | AttributeEmbed;
@@ -62,6 +63,7 @@ interface TmRule {
   patterns?: TmRule[]; role?: string; patternsRole?: string;
 }
 export interface InjectionGrammar {
+  information_for_contributors: string[];
   $schema: string;
   scopeName: string;
   injectionSelector: string;
@@ -873,7 +875,7 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);
     repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
-    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own, ...inertOff]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
+    files.push({ information_for_contributors: contributorsNote(grammar.name), $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own, ...inertOff]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
   }
   return { files, repository };
 }

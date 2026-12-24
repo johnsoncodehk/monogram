@@ -602,6 +602,8 @@ export interface MarkupEntity {
   // The language's table of names: `prefix name terminator` is a reference only for a name listed here (HTML's
   // 2,231-entry table); any other `&word;` is text. Several references may share a prefix: a match is the longest.
   names: string[];
+  /** Set where `names` is a table of others whose licence goes with every copy: the notice the generated TextMate grammars carry. */
+  notice?: 'html-character-names';
   // Names that are references without the terminator too (HTML's 106 legacy names: `&amp`, `&not` in `&noti;`), the
   // longest such name at the prefix; in an attribute value not when the next text matches `notBeforeInValue` (HTML:
   // `=` or an ASCII alphanumeric, so `href="?a=1&copy=2"` keeps `&copy` as text). ABSENT → every reference ends with

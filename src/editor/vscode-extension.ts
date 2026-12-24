@@ -1,13 +1,30 @@
 // A VS Code extension folder for generated grammars (`node src/cli.ts <grammar.ts>… --vscode <dir>`):
 // package.json with `contributes`, the TextMate grammars and the language configurations. It is the
 // same files the repository root holds, plus the manifest that names them.
+import { readFileSync } from 'node:fs';
 import { textmate } from './highlighters.ts';
+import { NOTICES } from './tm-header.ts';
 import { highlighterInput, type HighlighterFile } from './define-highlighter.ts';
 import { generateContributes, type ContributesSnippet } from './gen-textmate.ts';
 import { generateLanguageConfig } from './gen-vscode-config.ts';
 import type { Grammar } from '../grammar/types.ts';
 
 const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
+
+// THIRD-PARTY-NOTICES.md for the folder: the sections of ours (it is part of the package) for the material the grammars
+// in it say they hold. No file where they hold none.
+function folderNotices(grammarFiles: Iterable<string>): HighlighterFile[] {
+  const lines = new Set([...grammarFiles].flatMap(content => (JSON.parse(content) as { information_for_contributors: string[] }).information_for_contributors));
+  const held = Object.values(NOTICES).filter(n => lines.has(n.line));
+  if (!held.length) return [];
+  const sections = readFileSync(new URL('../../THIRD-PARTY-NOTICES.md', import.meta.url), 'utf8').split(/^(?=## )/m);
+  const section = (heading: string) => {
+    const found = sections.find(s => s.startsWith(`## ${heading}\n`));
+    if (found === undefined) throw new Error(`THIRD-PARTY-NOTICES.md has no section "## ${heading}"`);
+    return `${found.trimEnd()}\n`;
+  };
+  return [{ path: 'THIRD-PARTY-NOTICES.md', content: ['# Third-party notices\n\nThe grammars in this folder contain the following material of others.\n', ...held.map(n => section(n.heading))].join('\n') }];
+}
 
 export interface ExtensionOptions {
   /** The extension's `name`: lower case letters, digits and `-`. */
@@ -46,5 +63,6 @@ export function vscodeExtension(grammars: readonly Grammar[], { name, publisher 
     generatedBy: 'monogram',
     contributes,
   };
-  return [{ path: 'package.json', content: json(manifest) }, ...[...files].map(([path, content]) => ({ path, content }))];
+  const notices = folderNotices([...files].filter(([path]) => path.endsWith('.tmLanguage.json')).map(([, content]) => content));
+  return [{ path: 'package.json', content: json(manifest) }, ...[...files].map(([path, content]) => ({ path, content })), ...notices];
 }

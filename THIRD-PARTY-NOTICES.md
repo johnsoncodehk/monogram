@@ -2,10 +2,10 @@
 
 Monogram is under the MIT License ([LICENSE](LICENSE)). It contains the following material of others.
 
-## Rules for JSDoc comments in the TextMate grammars
+## Patterns for JSDoc comments and regular expressions in the TextMate grammars
 
-About twenty patterns, nearly all for JSDoc comments, in `src/editor/gen-textmate.ts` and in every TextMate grammar generated with them (`typescript`, `typescriptreact`, `javascript`,
-`javascriptreact`, and a grammar of your own that embeds `jsdoc`) are those of [TypeScript-TmLanguage](https://github.com/microsoft/TypeScript-TmLanguage):
+The patterns for JSDoc comments, and a few for regular expression literals, in `src/editor/gen-textmate.ts` and in every TextMate grammar generated with them (`typescript`, `typescriptreact`,
+`javascript`, `javascriptreact`, and a grammar of your own that embeds `jsdoc` or has regular expression literals) are those of [TypeScript-TmLanguage](https://github.com/microsoft/TypeScript-TmLanguage):
 
 ```text
 Copyright (c) Microsoft Corporation

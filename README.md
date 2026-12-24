@@ -695,5 +695,6 @@ Every tool here has a real parser; none *derives the highlighter from the parser
 
 ## License
 
-[MIT](LICENSE). The rules for JSDoc comments in the TextMate grammars and the list of HTML's character names come from other
-projects; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has their licenses. If you publish a generated grammar that contains them, include that file.
+[MIT](LICENSE). The patterns for JSDoc comments and some for regular expressions in the TextMate grammars, and the list of HTML's
+character names, come from other projects; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has their licenses. A grammar that holds such
+material says so at its top. If you publish one, include that file (`--vscode` writes it into the extension folder).

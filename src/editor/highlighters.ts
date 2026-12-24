@@ -25,7 +25,7 @@ export const textmate = defineHighlighter({
     // Alias grammars: the grammar re-exposed under another scopeName.
     ...(grammar.aliasScopes ?? []).map(alias => ({
       path: `${alias.file}.tmLanguage.json`,
-      content: json(generateAliasGrammar(grammar.scopeName ?? `source.${name}`, alias.scope)),
+      content: json(generateAliasGrammar(grammar, alias.scope)),
     })),
     // The VS Code `contributes` snippet wiring the grammars above, when the grammar declares a manifest.
     ...grammar.manifest ? [{ path: `${name}.contributes.json`, content: json({ contributes: generateContributes(grammar) }) }] : [],
