@@ -579,6 +579,9 @@ const cases: Case[] = [
     ...drawn('members of a keyword', 'support.variable.property')(scope, ['x = new.target;', 'y(import.meta);', 'f(target, meta);', 'new b.target(c);'], ['0 target', '1 meta', '!2 target', '!2 meta', '!3 target']),
     // A `(` and a `{` that each have a line to themselves begin a function's parameters.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? params(scope, ['a = f(', '  (', '    {', '      b,', '    }: C,', '    d,', '  ) => e,', '  (', '    g', '  ).h,', ');', 'i(', '  {', '    j,', '  },', ');'], ['3 b', '5 d', '!6 e', '!8 g', '!13 j']) : []),
+    // The comma between two parameters is no comma of a list or a pattern, and `default` outside a switch no clause of one: themes colour them apart.
+    ...drawn('commas between parameters', 'punctuation.separator.parameter')(scope, ['function a(b, c) {}', '(d, e) => f(g, h);', 'a = [i, j];', 'a = { k({ l, m }) {} };'], ['0 ,', '1 ,', '!2 ,', '!3 ,']),
+    ...drawn('`default` of an export', 'keyword.control.default')(scope, ['export { a as default };', 'export default a;', 'switch (a) { default: b }'], ['0 default', '1 default', '!2 default']),
     // The brackets have the one name people's themes know them by: a second one beside it is a colour of its own in a theme that has a rule for it.
     ...drawn('brackets', 'meta.brace')(scope, ['a = b(c[0], { [d]: (e) });'], ['0 (', '0 [', '0 ]', '0 [', '0 ]', '0 (', '0 )']),
     ...drawn('no second name of the brackets', 'punctuation.bracket')(scope, ['a = b(c[0], [d], (e));'], ['!0 (', '!0 [', '!0 ]', '!0 )']),
@@ -701,8 +704,8 @@ const cases: Case[] = [
     ['interface A { new (a: B): { c: D } }', 'new keyword.operator.new', 'D entity.name.type'],
     ['interface A { new <B>(a: B): () => { c: D } }', 'new keyword.operator.new', 'D entity.name.type'],
     ["type A = import('b').T<import('c').U>;", 'import keyword.operator.expression.import', 'T entity.name.type', 'U entity.name.type'],
-    ['let a = b as const;', 'const storage.type'],
-    ['f([b] as const, c);', 'const storage.type', 'c variable.other'],
+    ['let a = b as const;', 'const storage.modifier'],
+    ['f([b] as const, c);', 'const storage.modifier', 'c variable.other'],
     ['type A = B.default | C;', 'default entity.name.type', 'C entity.name.type'],
     ['type A = { import: T; const?: U; default(): V };', 'import variable.object.property', 'const variable.object.property', 'default entity.name.function'],
     ['type A = [in: B, new: C, const?: D, ...import: E[]];', 'in entity.name.label', 'new entity.name.label', 'const entity.name.label', 'import entity.name.label', 'E entity.name.type'],
@@ -729,6 +732,9 @@ const cases: Case[] = [
     ['type A = readonly [] | B;', '[] meta.brace.square', 'B entity.name.type'],
     // (round ones have a second name: Catppuccin gives a type's region a colour)
     ['let a: (B | C);', '( punctuation.bracket.round', ') punctuation.bracket.round'],
+    ['function a<const B>() {}', 'const storage.modifier'],
+    ['type A = (b: C, d: E) => F;', ', punctuation.separator.parameter'],
+    ['type A<B, C> = D;', ', punctuation.separator.comma'],
     ['type A = B[C][];', '[ meta.brace.square', '] meta.brace.square', '[] meta.brace.square'],
     ['type A = (B | C)[] | D;', '[] meta.brace.square', 'D entity.name.type'],
     ['function f<A extends B[] = []>(c) {}', '[] meta.brace.square', 'c variable.parameter'],

@@ -873,7 +873,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   expression?: RuleRef;   // the rule that produces an EXPRESSION: parses the `${…}` holes of every bare template-token reference (see withHoles), and enables a derived `#expression` sub-grammar (expression-only embeds)
   aliasScopes?: { scope: string; file: string; language?: true }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative); `language`: the one an editor opens files with
   canonicalRepoNames?: Record<string, string | string[]>;  // official repo KEY NAME → structural key(s) for the SAME construct; gen-textmate RENAMES the structural key (or synthesises a union wrapper) to emit the official name natively (the 限制器; see Grammar.canonicalRepoNames)
-  textmateScopes?: Record<string, string>;  // role → the TextMate scope it is emitted under, where that is not the role itself (see Grammar.textmateScopes)
+  textmateScopes?: Record<string, string | Record<string, string[]>>;  // role → the TextMate scope it is emitted under, or its words by scope, where that is not the role itself (see Grammar.textmateScopes)
   manifest?: import('./grammar/types.ts').ContributesManifest;  // VS Code `contributes` packaging (emits a pasteable snippet)
   treeSitterConflicts?: string[][];  // tree-sitter GLR conflict tuples for THIS grammar (see Grammar.treeSitterConflicts)
   treeSitterContextualNames?: string[] | 'all';  // keywords the tree-sitter grammar also reads as names (see Grammar.treeSitterContextualNames)

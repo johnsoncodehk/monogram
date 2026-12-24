@@ -140,7 +140,7 @@
       "include": "#bigint-to-number"
     },
     {
-      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(?:instanceof)\\b)|(\\b(?:in)\\b)|(\\b(?:new)\\b)|(\\b(?:of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[])|(?=\\s*(?:$|[({\\[\"`/]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(?:typeof)\\b)|(\\b(?:void)\\b)|(\\b(?:delete)\\b)|(\\b(?:yield|await|return)\\b)|(\\b(?:import)\\b)|(\\b(?:if|else)\\b)|(\\b(?:for|while|do|break|continue)\\b)|(\\b(?:switch|case|default)\\b)|(\\b(?:throw|try|catch|finally)\\b)|(\\b(?:with)\\b)|(\\b(?:export)\\b)|(\\b(?:as)\\b)|(\\b(?:source)\\b(?<=\\bimport\\ssource))|(\\b(?:class)\\b)|(\\b(?:extends|async)\\b)|(\\b(?:static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function)\\b)|(\\b(?:get|set)\\b(?!\\s*$)(?<![!%&*+\\-.<=>?\\[\\^|~]\\w{3}|[!%&*+\\-.<=>?\\[\\^|~]\\s\\w{3}))|((?:\\b(?:var|let|const)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:debugger)\\b)",
+      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(?:instanceof)\\b)|(\\b(?:in)\\b)|(\\b(?:new)\\b)|(\\b(?:of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[])|(?=\\s*(?:$|[({\\[\"`/]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(?:typeof)\\b)|(\\b(?:void)\\b)|(\\b(?:delete)\\b)|(\\b(?:yield|await|return)\\b)|(\\b(?:import)\\b)|(\\b(?:if|else)\\b)|(\\b(?:for|while|do|break|continue)\\b)|(?:\\b(?:(switch|case)|(default))\\b)|(\\b(?:throw|try|catch|finally)\\b)|(\\b(?:with)\\b)|(\\b(?:export)\\b)|(\\b(?:as)\\b)|(\\b(?:source)\\b(?<=\\bimport\\ssource))|(\\b(?:class)\\b)|(\\b(?:extends|async)\\b)|(\\b(?:static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function)\\b)|(\\b(?:get|set)\\b(?!\\s*$)(?<![!%&*+\\-.<=>?\\[\\^|~]\\w{3}|[!%&*+\\-.<=>?\\[\\^|~]\\s\\w{3}))|((?:\\b(?:var|let|const)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:debugger)\\b)",
       "captures": {
         "1": {
           "name": "constant.numeric.decimal.js.jsx"
@@ -182,39 +182,42 @@
           "name": "keyword.control.switch.js.jsx"
         },
         "14": {
-          "name": "keyword.control.trycatch.js.jsx"
+          "name": "keyword.control.default.js.jsx"
         },
         "15": {
-          "name": "keyword.control.js.jsx"
+          "name": "keyword.control.trycatch.js.jsx"
         },
         "16": {
-          "name": "keyword.control.export.js.jsx"
+          "name": "keyword.control.js.jsx"
         },
         "17": {
-          "name": "keyword.control.as.js.jsx"
+          "name": "keyword.control.export.js.jsx"
         },
         "18": {
-          "name": "keyword.other.js.jsx"
+          "name": "keyword.control.as.js.jsx"
         },
         "19": {
-          "name": "storage.type.class.js.jsx"
+          "name": "keyword.other.js.jsx"
         },
         "20": {
-          "name": "storage.modifier.js.jsx"
+          "name": "storage.type.class.js.jsx"
         },
         "21": {
           "name": "storage.modifier.js.jsx"
         },
         "22": {
-          "name": "storage.type.function.js.jsx"
+          "name": "storage.modifier.js.jsx"
         },
         "23": {
-          "name": "storage.type.property.js.jsx"
+          "name": "storage.type.function.js.jsx"
         },
         "24": {
-          "name": "storage.type.js.jsx"
+          "name": "storage.type.property.js.jsx"
         },
         "25": {
+          "name": "storage.type.js.jsx"
+        },
+        "26": {
           "name": "keyword.other.debugger.js.jsx"
         }
       }
@@ -1556,6 +1559,10 @@
           "include": "#nested-brackets-curly"
         },
         {
+          "match": ",",
+          "name": "punctuation.separator.parameter.js.jsx"
+        },
+        {
           "include": "$self"
         }
       ]
@@ -2279,7 +2286,7 @@
               "name": "keyword.control.as.js.jsx"
             },
             "2": {
-              "name": "keyword.control.switch.js.jsx"
+              "name": "keyword.control.default.js.jsx"
             },
             "3": {
               "name": "variable.other.readwrite.alias.js.jsx"
@@ -2290,7 +2297,7 @@
           "match": "()(?:(default)\\b|((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++))(?:\\s+(as)\\b(?:\\s+(?:(default)\\b|((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)))?)?",
           "captures": {
             "2": {
-              "name": "keyword.control.switch.js.jsx"
+              "name": "keyword.control.default.js.jsx"
             },
             "3": {
               "name": "variable.other.readwrite.js.jsx"
@@ -2299,7 +2306,7 @@
               "name": "keyword.control.as.js.jsx"
             },
             "5": {
-              "name": "keyword.control.switch.js.jsx"
+              "name": "keyword.control.default.js.jsx"
             },
             "6": {
               "name": "variable.other.readwrite.alias.js.jsx"
@@ -3164,7 +3171,7 @@
           "include": "#bigint-to-number"
         },
         {
-          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(?:instanceof)\\b)|(\\b(?:in)\\b)|(\\b(?:new)\\b)|(\\b(?:typeof)\\b)|(\\b(?:void)\\b)|(\\b(?:delete)\\b)|(\\b(?:yield|await)\\b)|(\\b(?:import)\\b)|(\\b(?:source)\\b(?<=\\bimport\\ssource))|(\\b(?:class)\\b)|(\\b(?:extends|async)\\b)|(\\b(?:function)\\b)|((?:\\b(?:var|let|const)\\b|\\b(?:using)\\b(?!\\s*$)))",
+          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(?:instanceof)\\b)|(\\b(?:in)\\b)|(\\b(?:new)\\b)|(\\b(?:typeof)\\b)|(\\b(?:void)\\b)|(\\b(?:delete)\\b)|(\\b(?:yield|await)\\b)|(\\b(?:import)\\b)|(?:\\b(?:(switch|case)|(default))\\b)|(\\b(?:source)\\b(?<=\\bimport\\ssource))|(\\b(?:class)\\b)|(\\b(?:extends|async)\\b)|(\\b(?:function)\\b)|((?:\\b(?:var|let|const)\\b|\\b(?:using)\\b(?!\\s*$)))",
           "captures": {
             "1": {
               "name": "constant.numeric.decimal.js.jsx"
@@ -3194,18 +3201,24 @@
               "name": "keyword.control.import.js.jsx"
             },
             "10": {
-              "name": "keyword.other.js.jsx"
+              "name": "keyword.control.switch.js.jsx"
             },
             "11": {
-              "name": "storage.type.class.js.jsx"
+              "name": "keyword.control.default.js.jsx"
             },
             "12": {
-              "name": "storage.modifier.js.jsx"
+              "name": "keyword.other.js.jsx"
             },
             "13": {
-              "name": "storage.type.function.js.jsx"
+              "name": "storage.type.class.js.jsx"
             },
             "14": {
+              "name": "storage.modifier.js.jsx"
+            },
+            "15": {
+              "name": "storage.type.function.js.jsx"
+            },
+            "16": {
               "name": "storage.type.js.jsx"
             }
           }

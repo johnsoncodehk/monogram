@@ -96,7 +96,7 @@
       "include": "#bigint-to-number"
     },
     {
-      "match": "(\\b(?:keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:typeof)\\b)|(\\b(?:is)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:new)\\b)|(\\b(?:asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:void)\\b)|(\\b(?:unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:in)\\b)|(\\b(?:instanceof)\\b)|(\\b(?:of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-])|(?=\\s*(?:$|[({\\[\"`/\\-]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\bimplements\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdeclare\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(?:delete)\\b)|(\\b(?:import)\\b)|(\\b(?:as)\\b(?<![(\\[{=,?:&|\\^~%]as|[(\\[{=,?:&|\\^~%]\\sas|=>\\sas|[^.]\\binstanceof\\sas|[^.]\\bin\\sas|[^.]\\bnew\\sas|[^.]\\bextends\\sas|[^.]\\byield\\sas|[^.]\\bimplements\\sas|[^.]\\belse\\sas|[^.]\\bdo\\sas|[^.]\\breturn\\sas|[^.]\\bthrow\\sas|[^.]\\bof\\sas|[^.]\\bcase\\sas|[^.]\\bdeclare\\sas|[^.]\\bdefault\\sas|[^.]\\btypeof\\sas|[^.]\\bvoid\\sas|[^.]\\bdelete\\sas|[^.]\\bawait\\sas)(?!\\s*[,>\\])=.:}+;%\\^~]))|(\\b(?:export)\\b)|(\\b(?:default|switch|case)\\b)|(\\b(?:yield|await|return)\\b)|(\\b(?:satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:if|else)\\b)|(\\b(?:for|while|do|break|continue)\\b)|(\\b(?:throw|try|catch|finally)\\b)|(\\b(?:with)\\b)|(\\b(?:type)\\b(?!\\s*(?:\\.|\\?\\.|$))(?<![(\\[=?:&|]type|[(\\[=?:&|]\\stype|=>\\stype|[^.]\\binstanceof\\stype|[^.]\\bin\\stype|[^.]\\bnew\\stype|[^.]\\bextends\\stype|[^.]\\byield\\stype|[^.]\\bimplements\\stype|[^.]\\belse\\stype|[^.]\\bdo\\stype|[^.]\\breturn\\stype|[^.]\\bthrow\\stype|[^.]\\bof\\stype|[^.]\\bcase\\stype|[^.]\\bdeclare\\stype|[^.]\\bdefault\\stype|[^.]\\btypeof\\stype|[^.]\\bvoid\\stype|[^.]\\bdelete\\stype|[^.]\\bawait\\stype))|(\\b(?:extends|declare|async|implements)\\b)|(\\b(?:readonly|abstract|public|private|protected|override|accessor|out|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function|constructor)\\b)|(\\b(?:get|set)\\b(?!\\s*$))|((?:\\b(?:const|let|var)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:class)\\b)|(\\b(?:debugger)\\b)|(\\b(?:interface)\\b(?!\\s*(?:\\.|\\?\\.|$)))|(\\b(?:enum)\\b)|(\\b(?:module|namespace)\\b(?!\\s*(?:\\.|\\?\\.|$)))",
+      "match": "(\\b(?:keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:typeof)\\b)|(\\b(?:is)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:new)\\b)|(\\b(?:asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:void)\\b)|(\\b(?:unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:in)\\b)|(\\b(?:instanceof)\\b)|(\\b(?:of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-])|(?=\\s*(?:$|[({\\[\"`/\\-]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\bimplements\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdeclare\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(?:delete)\\b)|(\\b(?:import)\\b)|(\\b(?:as)\\b(?<![(\\[{=,?:&|\\^~%]as|[(\\[{=,?:&|\\^~%]\\sas|=>\\sas|[^.]\\binstanceof\\sas|[^.]\\bin\\sas|[^.]\\bnew\\sas|[^.]\\bextends\\sas|[^.]\\byield\\sas|[^.]\\bimplements\\sas|[^.]\\belse\\sas|[^.]\\bdo\\sas|[^.]\\breturn\\sas|[^.]\\bthrow\\sas|[^.]\\bof\\sas|[^.]\\bcase\\sas|[^.]\\bdeclare\\sas|[^.]\\bdefault\\sas|[^.]\\btypeof\\sas|[^.]\\bvoid\\sas|[^.]\\bdelete\\sas|[^.]\\bawait\\sas)(?!\\s*[,>\\])=.:}+;%\\^~]))|(\\b(?:export)\\b)|(?:\\b(?:(switch|case)|(default))\\b)|(\\b(?:yield|await|return)\\b)|(\\b(?:satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:if|else)\\b)|(\\b(?:for|while|do|break|continue)\\b)|(\\b(?:throw|try|catch|finally)\\b)|(\\b(?:with)\\b)|(\\b(?:type)\\b(?!\\s*(?:\\.|\\?\\.|$))(?<![(\\[=?:&|]type|[(\\[=?:&|]\\stype|=>\\stype|[^.]\\binstanceof\\stype|[^.]\\bin\\stype|[^.]\\bnew\\stype|[^.]\\bextends\\stype|[^.]\\byield\\stype|[^.]\\bimplements\\stype|[^.]\\belse\\stype|[^.]\\bdo\\stype|[^.]\\breturn\\stype|[^.]\\bthrow\\stype|[^.]\\bof\\stype|[^.]\\bcase\\stype|[^.]\\bdeclare\\stype|[^.]\\bdefault\\stype|[^.]\\btypeof\\stype|[^.]\\bvoid\\stype|[^.]\\bdelete\\stype|[^.]\\bawait\\stype))|(\\b(?:extends|declare|async|implements)\\b)|(\\b(?:readonly|abstract|public|private|protected|override|accessor|out|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function|constructor)\\b)|(\\b(?:get|set)\\b(?!\\s*$))|((?:\\b(?:const|let|var)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:class)\\b)|(\\b(?:debugger)\\b)|(\\b(?:interface)\\b(?!\\s*(?:\\.|\\?\\.|$)))|(\\b(?:enum)\\b)|(\\b(?:module|namespace)\\b(?!\\s*(?:\\.|\\?\\.|$)))",
       "captures": {
         "1": {
           "name": "keyword.operator.expression.keyof.tsx"
@@ -147,54 +147,57 @@
           "name": "keyword.control.switch.tsx"
         },
         "17": {
-          "name": "keyword.control.flow.tsx"
+          "name": "keyword.control.default.tsx"
         },
         "18": {
-          "name": "keyword.control.satisfies.tsx"
+          "name": "keyword.control.flow.tsx"
         },
         "19": {
-          "name": "keyword.control.conditional.tsx"
+          "name": "keyword.control.satisfies.tsx"
         },
         "20": {
-          "name": "keyword.control.loop.tsx"
+          "name": "keyword.control.conditional.tsx"
         },
         "21": {
-          "name": "keyword.control.trycatch.tsx"
+          "name": "keyword.control.loop.tsx"
         },
         "22": {
-          "name": "keyword.control.tsx"
+          "name": "keyword.control.trycatch.tsx"
         },
         "23": {
-          "name": "keyword.control.type.tsx"
+          "name": "keyword.control.tsx"
         },
         "24": {
-          "name": "storage.modifier.tsx"
+          "name": "keyword.control.type.tsx"
         },
         "25": {
           "name": "storage.modifier.tsx"
         },
         "26": {
-          "name": "storage.type.function.tsx"
+          "name": "storage.modifier.tsx"
         },
         "27": {
-          "name": "storage.type.property.tsx"
+          "name": "storage.type.function.tsx"
         },
         "28": {
-          "name": "storage.type.tsx"
+          "name": "storage.type.property.tsx"
         },
         "29": {
-          "name": "storage.type.class.tsx"
+          "name": "storage.type.tsx"
         },
         "30": {
-          "name": "keyword.other.debugger.tsx"
+          "name": "storage.type.class.tsx"
         },
         "31": {
-          "name": "storage.type.interface.tsx"
+          "name": "keyword.other.debugger.tsx"
         },
         "32": {
-          "name": "storage.type.enum.tsx"
+          "name": "storage.type.interface.tsx"
         },
         "33": {
+          "name": "storage.type.enum.tsx"
+        },
+        "34": {
           "name": "storage.type.namespace.tsx"
         }
       }
@@ -2067,6 +2070,10 @@
           "include": "#nested-brackets-curly"
         },
         {
+          "match": ",",
+          "name": "punctuation.separator.parameter.tsx"
+        },
+        {
           "include": "$self"
         }
       ]
@@ -3340,7 +3347,7 @@
               "name": "keyword.control.as.tsx"
             },
             "2": {
-              "name": "keyword.control.switch.tsx"
+              "name": "keyword.control.default.tsx"
             },
             "3": {
               "name": "variable.other.readwrite.alias.tsx"
@@ -3354,7 +3361,7 @@
               "name": "keyword.control.type.tsx"
             },
             "2": {
-              "name": "keyword.control.switch.tsx"
+              "name": "keyword.control.default.tsx"
             },
             "3": {
               "name": "variable.other.readwrite.tsx"
@@ -3363,7 +3370,7 @@
               "name": "keyword.control.as.tsx"
             },
             "5": {
-              "name": "keyword.control.switch.tsx"
+              "name": "keyword.control.default.tsx"
             },
             "6": {
               "name": "variable.other.readwrite.alias.tsx"
@@ -4685,7 +4692,7 @@
           "include": "#bigint-to-number"
         },
         {
-          "match": "(\\b(?:keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:typeof)\\b)|(\\b(?:is)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:new)\\b)|(\\b(?:asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:void)\\b)|(\\b(?:unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:in)\\b)|(\\b(?:instanceof)\\b)|(\\b(?:delete)\\b)|(\\b(?:import)\\b)|(\\b(?:as)\\b(?<![(\\[{=,?:&|\\^~%]as|[(\\[{=,?:&|\\^~%]\\sas|=>\\sas|[^.]\\binstanceof\\sas|[^.]\\bin\\sas|[^.]\\bnew\\sas|[^.]\\bextends\\sas|[^.]\\byield\\sas|[^.]\\bimplements\\sas|[^.]\\belse\\sas|[^.]\\bdo\\sas|[^.]\\breturn\\sas|[^.]\\bthrow\\sas|[^.]\\bof\\sas|[^.]\\bcase\\sas|[^.]\\bdeclare\\sas|[^.]\\bdefault\\sas|[^.]\\btypeof\\sas|[^.]\\bvoid\\sas|[^.]\\bdelete\\sas|[^.]\\bawait\\sas)(?!\\s*[,>\\])=.:}+;%\\^~]))|(\\b(?:export)\\b)|(\\b(?:default)\\b)|(\\b(?:yield|await)\\b)|(\\b(?:satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:extends|declare|async|implements)\\b)|(\\b(?:readonly|abstract|public|private|protected|override|accessor|out|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function|constructor)\\b)|((?:\\b(?:const|let|var)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:class)\\b)|(\\b(?:module)\\b(?!\\s*(?:\\.|\\?\\.|$)))",
+          "match": "(\\b(?:keyof)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:typeof)\\b)|(\\b(?:is)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:new)\\b)|(\\b(?:asserts)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:infer)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:void)\\b)|(\\b(?:unique)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:in)\\b)|(\\b(?:instanceof)\\b)|(\\b(?:delete)\\b)|(\\b(?:import)\\b)|(\\b(?:as)\\b(?<![(\\[{=,?:&|\\^~%]as|[(\\[{=,?:&|\\^~%]\\sas|=>\\sas|[^.]\\binstanceof\\sas|[^.]\\bin\\sas|[^.]\\bnew\\sas|[^.]\\bextends\\sas|[^.]\\byield\\sas|[^.]\\bimplements\\sas|[^.]\\belse\\sas|[^.]\\bdo\\sas|[^.]\\breturn\\sas|[^.]\\bthrow\\sas|[^.]\\bof\\sas|[^.]\\bcase\\sas|[^.]\\bdeclare\\sas|[^.]\\bdefault\\sas|[^.]\\btypeof\\sas|[^.]\\bvoid\\sas|[^.]\\bdelete\\sas|[^.]\\bawait\\sas)(?!\\s*[,>\\])=.:}+;%\\^~]))|(\\b(?:export)\\b)|(?:\\b(?:(switch|case)|(default))\\b)|(\\b(?:yield|await)\\b)|(\\b(?:satisfies)\\b(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[\\-]|\\s*$))|(\\b(?:extends|declare|async|implements)\\b)|(\\b(?:readonly|abstract|public|private|protected|override|accessor|out|static)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(?:function|constructor)\\b)|((?:\\b(?:const|let|var)\\b|\\b(?:using)\\b(?!\\s*$)))|(\\b(?:class)\\b)|(\\b(?:module)\\b(?!\\s*(?:\\.|\\?\\.|$)))",
           "captures": {
             "1": {
               "name": "keyword.operator.expression.keyof.tsx"
@@ -4733,27 +4740,30 @@
               "name": "keyword.control.switch.tsx"
             },
             "16": {
-              "name": "keyword.control.flow.tsx"
+              "name": "keyword.control.default.tsx"
             },
             "17": {
-              "name": "keyword.control.satisfies.tsx"
+              "name": "keyword.control.flow.tsx"
             },
             "18": {
-              "name": "storage.modifier.tsx"
+              "name": "keyword.control.satisfies.tsx"
             },
             "19": {
               "name": "storage.modifier.tsx"
             },
             "20": {
-              "name": "storage.type.function.tsx"
+              "name": "storage.modifier.tsx"
             },
             "21": {
-              "name": "storage.type.tsx"
+              "name": "storage.type.function.tsx"
             },
             "22": {
-              "name": "storage.type.class.tsx"
+              "name": "storage.type.tsx"
             },
             "23": {
+              "name": "storage.type.class.tsx"
+            },
+            "24": {
               "name": "storage.type.namespace.tsx"
             }
           }
@@ -4906,7 +4916,7 @@
               "name": "keyword.control.trycatch.tsx"
             },
             "17": {
-              "name": "storage.type.tsx"
+              "name": "storage.modifier.tsx"
             },
             "18": {
               "name": "keyword.other.debugger.tsx"
@@ -5438,7 +5448,7 @@
           "match": "(\\bconst\\b)|(\\bin\\b)|(\\bout\\b)|(\\bpublic\\b)|(\\bprivate\\b)|(\\bprotected\\b)|(\\breadonly\\b)|(\\bextends\\b)",
           "captures": {
             "1": {
-              "name": "storage.type.tsx"
+              "name": "storage.modifier.tsx"
             },
             "2": {
               "name": "keyword.operator.expression.in.tsx"

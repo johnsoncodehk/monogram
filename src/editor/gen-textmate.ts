@@ -5452,7 +5452,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       if (patternOpeners.includes(']')) paramsInnerPatterns.push({ include: '#param-bind-array' });
     }
     // what else opens a bracket here (a decorator's arguments) is an expression
-    paramsInnerPatterns.push(...nestedBracketsInValue(), { include: '$self' });
+    // (the comma between two parameters has a role of its own, `textmateScopes`; one inside a pattern or a value is in a region of its own)
+    paramsInnerPatterns.push(...nestedBracketsInValue(), ...getScope(scopeOverrides, ',') ? [{ match: ',', name: `${getScope(scopeOverrides, ',')}.parameter.${langName}` }] : [], { include: '$self' });
     // … and with regions for decorators, types and default values, a `(` straight in the list is a call being typed above
     // a parameter or a member. It would take the list's own `)`, and the list would then take the body and all below:
     // it ends at a line that begins with `) {`.
@@ -5548,7 +5549,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           // a word literal is `\b`-bounded; a punctuation literal (e.g. `&`) must NOT be — `\b&\b`
           // never matches. Pick the boundary by the literal's class.
           const m = isKeywordLiteral(kw) ? boundedKeyword(kw) : escapeRegex(kw);
-          tpInner.push({ match: m, name: `${scope}.${langName}` });
+          tpInner.push({ match: m, name: `${modifierRole(scope)}.${langName}` });
         }
       }
       tpInner.push({ include: '#type-inner' });
@@ -6422,7 +6423,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // the module's default export goes by its keyword (`default as a`)
     const defaults = facts.valueWords, name = `(?:${defaults.length ? `(${any(defaults)})\\b|` : '()'}(${aName}))`;
     const ofName = lists.ofName.length ? `(?:\\b(${any(lists.ofName)})\\s+(?=(?!${as}\\b)(?:[${nameChars}]|${quotes})|${as}\\s+${as}\\s+(?:[${nameChars}]|${quotes})|${as}\\s*${after}))?` : '()';
-    const renamed = `(${as})\\b(?:\\s+${name})?`, defaultScope = defaults.length ? scopeOf(defaults[0]) : bound;
+    const renamed = `(${as})\\b(?:\\s+${name})?`, defaultScope = defaults.length ? { name: suffixedNames(textmateNameOf(grammar, defaults[0], getScope(scopeOverrides, defaults[0]) ?? 'keyword.control'), langName) } : bound;
     // what an element of a list can be, by its line: `import a from "b"` is none. (A string may be one, but it is no sign of a list
     // unless it is renamed: `import {` typed above the strings of an array.)
     const renamedString = `${quotes}[^"']*${quotes}\\s+${as}\\b`;
@@ -7343,12 +7344,22 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           const signs = place?.symbols.filter(l => l.length === 1).map(escapeForCharClass).join('');
           return signs ? `(?<!${[...new Set(words.map(w => /^\w+$/.test(w) ? `\\w{${w.length}}` : escapeRegex(w)))].flatMap(w => [`[${signs}]${w}`, `[${signs}]\\s${w}`]).join('|')})` : '';
         };
+        // The words of a role that have several TextMate names (`textmateScopes`): a group for each name, in the order of the text.
+        const named = grammar.textmateScopes?.[scope], byName = typeof named === 'object' ? Object.entries(named) : undefined, captures: { name: string }[] = [];
+        const alternation = (words: string[]): string => {
+          if (!byName) return keywordAlternation(words);
+          const groups = byName.map(([name, some]) => ({ name: suffixedNames(name, langName), held: words.filter(w => some.includes(w)) })).filter(x => x.held.length);
+          const none = words.filter(w => !byName.some(([, some]) => some.includes(w)));
+          if (none.length) throw new Error(`textmateScopes['${scope}']: no name for ${none.join(', ')}`);
+          captures.push(...groups.map(x => ({ name: x.name })));
+          return `\\b(?:${groups.map(x => `(${x.held.map(escapeRegex).join('|')})`).join('|')})\\b`;
+        };
         const flatMatch = (words: string[]): string => {
           const last = alone(words), apart = (some: string[]): string => `(?:${[words.filter(w => !some.includes(w)), some].map(flatMatch).join('|')})`, placed = words.find(w => facts.wordsBehind.has(w));
           if (last && last.length < words.length) return apart(last);
           if (placed && words.length > 1) return apart([placed]);
           return !valueAbstain && constantAbstains(scope, kws) ? constantMatch([words])
-          : `${declared}${keywordAlternation(words)}${behind(words)}${valueAbstain || (otherName.length ? `(?!\\s*(?:${otherName.join('|')}))` : '')}${last ? '(?!\\s*$)' : ''}${infixGuard(words.filter(w => facts.infixWords.includes(w)))}${memberOnly(words)}`;
+          : `${declared}${alternation(words)}${behind(words)}${valueAbstain || (otherName.length ? `(?!\\s*(?:${otherName.join('|')}))` : '')}${last ? '(?!\\s*$)' : ''}${infixGuard(words.filter(w => facts.infixWords.includes(w)))}${memberOnly(words)}`;
         };
         // Literals the lexer gives another named token: one pattern per such token, ranked just
         // ahead of that token's pattern (see lexedByToken).
@@ -7362,7 +7373,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         if (flat.length > 0) {
           repository[key] = {
             match: flatMatch(flat),
-            name: `${scope}.${langName}`,
+            ...byName ? { captures: Object.fromEntries(captures.map((c, i) => [String(i + 1), c])) } : { name: `${scope}.${langName}` },
           };
           // A `support.type` word that no rule holds (`string`, `any`) is an identifier to the grammar: a type's
           // name in a type, whose contexts include the group, and any name elsewhere (`string.length`, `f(symbol)`).
@@ -7596,7 +7607,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       if (byScope.size) {
         repository['type-reserved-word'] = {
           match: `${nameStart}${noMember}(?:${[...byScope.values()].map(ws => `(${ws.map(escapeRegex).join('|')})`).join('|')})${nameEnd}`,
-          captures: Object.fromEntries([...byScope.keys()].map((scope, i) => [String(i + 1), { name: `${scope}.${langName}` }])),
+          captures: Object.fromEntries([...byScope.keys()].map((scope, i) => [String(i + 1), { name: `${modifierRole(scope)}.${langName}` }])),
         };
         typeRelatedIncludes.push({ include: '#type-reserved-word' });
       }
@@ -7824,7 +7835,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // `[<>]` and every value/property pattern so the inner type reaches type-inner.
     if (key === 'type-cast') return -0.5;
     const entry = repository[key];
-    const scope = entry?.name ?? '';
+    // (the words of a role with several names have them in captures: any of them says what the role's own name would)
+    const scope = entry?.name ?? (key.startsWith('scope-') ? entry?.captures?.['1']?.name : undefined) ?? '';
     if (scope.startsWith('comment.')) return 0;
     // An explicit mapping-key rule (`? key`) is the most specific scalar context — its indicator
     // pins the following scalar as a key — so it must be tried before the bare key/plain scalars.
@@ -8082,9 +8094,21 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     return entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')];
   }));
-  if (grammar.textmateScopes) nameScopes([finalPatterns, repository], new Map(Object.entries(grammar.textmateScopes).map(([role, scope]) => [`${role}.${langName}`, scope.split(' ').map(s => `${s}.${langName}`).join(' ')])));
+  if (grammar.textmateScopes) nameScopes([finalPatterns, repository], new Map(Object.entries(grammar.textmateScopes).flatMap(([role, scope]) => (typeof scope === 'string' ? [[`${role}.${langName}`, suffixedNames(scope, langName)]] : []))));
   return tm;
 }
+
+/** A word that begins a declaration elsewhere declares nothing inside a type (`as const`, `<const T>`): a role of its own there, `textmateScopes`. */
+const modifierRole = (role: string): string => (role === 'storage.type' ? `${role}.modifier` : role);
+
+/** The TextMate name of one word of a role whose words have several (`textmateScopes`), the role otherwise. */
+const textmateNameOf = (grammar: Pick<Grammar, 'textmateScopes'>, word: string, role: string): string => {
+  const names = grammar.textmateScopes?.[role];
+  return typeof names === 'object' ? Object.keys(names).find(name => names[name].includes(word)) ?? role : role;
+};
+
+/** The names of a `textmateScopes` entry, each with the language's suffix. */
+const suffixedNames = (names: string, langName: string): string => names.split(' ').map(s => `${s}.${langName}`).join(' ');
 
 /** Every scope of the grammar's `textmateScopes` under the name it has there, wherever a rule or a capture gives it. */
 function nameScopes(node: unknown, names: ReadonlyMap<string, string>): void {

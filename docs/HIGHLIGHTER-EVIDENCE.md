@@ -128,12 +128,12 @@ carries the records.
   | Theme | Before | Now | VS Code's grammars |
   |---|---:|---:|---:|
   | Dark+ (Light+ the same) | 14,493 | 4,999 | 13,259 |
-  | Monokai | 41,035 | 5,007 | 18,741 |
+  | Monokai | 41,035 | 3,266 | 18,765 |
   | Solarized Dark | 399,823 | 5,171 | 17,393 |
   | GitHub Dark (GitHub Light the same) | 46,006 | 9,977 | 33,926 |
   | One Dark Pro | 66,805 | 5,760 | 52,696 |
   | Dracula | 72,581 | 3,297 | 19,197 |
-  | Night Owl | 158,192 | 11,464 | 37,774 |
+  | Night Owl | 158,192 | 6,686 | 37,798 |
   | Catppuccin Mocha | 59,276 | 3,644 | 19,340 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
@@ -156,13 +156,13 @@ carries the records.
   | Theme | Tokens | The largest group |
   |---|---:|---|
   | Dark+ (Light+ 30,023) | 30,024 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
-  | Monokai | 37,199 | parameters, 4,058, VS Code's wrong in 3,955 |
+  | Monokai | 35,458 | parameters, 4,058, VS Code's wrong in 3,955 |
   | GitHub Dark (GitHub Light the same) | 82,407 | the `.` before a member, 12,936, VS Code's wrong in all |
   | Dracula | 145,618 | names of types, 80,293, VS Code's wrong in 80,244 |
   | Solarized Dark | 48,518 | `process`, `window` and the like before a `.`, 11,615, of which ours is wrong in 11,411 |
   | One Dark Pro | 639,125 | the name before a `.`, see above |
   | Catppuccin Mocha | 124,740 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
-  | Night Owl | 2,104,327 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
+  | Night Owl | 2,072,898 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
 
   *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
   as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.

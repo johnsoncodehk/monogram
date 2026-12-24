@@ -1521,6 +1521,8 @@ export default defineGrammar({
   // structural split, not a naming gap.)
   textmateScopes: {
     ...jsTextmateScopes,
+    // `as const` and `<const T>`
+    'storage.type.modifier': 'storage.modifier',
     // The brackets of a type keep the role's name behind VS Code's. Without it Catppuccin draws them in the colour it gives the whole
     // annotation (`a: (B | C)[]`), as it does with VS Code's grammar: 8,800 pairs on 14 million tokens of real code.
     'punctuation.bracket.round.type': 'meta.brace.round punctuation.bracket.round',
