@@ -1268,6 +1268,10 @@ export const jsBaseCanonical: Record<string, string | string[]> = {
 
 // ── Grammar ──
 
+/** What VS Code reads as code, not as part of the string or comment around it, so that suggestions open there while typing:
+ *  a module's path, and the names and types of a doc comment. */
+export const codeTokenTypes = { 'meta.import string.quoted': 'other', 'entity.name.type.instance.jsdoc': 'other', 'variable.other.jsdoc': 'other' } as const;
+
 const javascript = defineGrammar({
   name: 'javascript',
   scopeName: 'source.js',
@@ -1350,6 +1354,7 @@ const javascript = defineGrammar({
     extensions: ['.js', '.mjs', '.cjs'],
     embeddedLanguages: { 'meta.tag.js': 'jsx-tags', 'meta.tag.attributes.js': 'javascript', 'meta.embedded.expression.js': 'javascript' },
     unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
+    tokenTypes: codeTokenTypes,
   },
 });
 

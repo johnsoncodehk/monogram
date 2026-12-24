@@ -16,6 +16,11 @@
         "language": "typescript",
         "scopeName": "source.ts",
         "path": "./typescript.tmLanguage.json",
+        "tokenTypes": {
+          "meta.import string.quoted": "other",
+          "entity.name.type.instance.jsdoc": "other",
+          "variable.other.jsdoc": "other"
+        },
         "unbalancedBracketScopes": [
           "keyword.operator.relational",
           "storage.type.function.arrow",

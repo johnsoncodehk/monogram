@@ -178,6 +178,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -220,6 +221,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -254,6 +256,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -296,6 +299,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -330,6 +334,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -372,6 +377,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -463,7 +469,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#start-tag-rest-html"
+              "include": "#start-tag-attributes-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -495,7 +501,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#start-tag-rest-html"
+              "include": "#start-tag-attributes-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -579,6 +585,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -621,6 +628,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -756,6 +764,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -797,6 +806,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -912,6 +922,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -953,6 +964,7 @@
           "name": "entity.name.tag.html"
         },
         "3": {
+          "name": "meta.tag.html",
           "patterns": [
             {
               "include": "#attribute"
@@ -1926,20 +1938,6 @@
         },
         {
           "include": "source.css#rule-list-innards"
-        }
-      ]
-    },
-    "start-tag-rest-html": {
-      "begin": "\\G",
-      "end": "(>)",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.end.html"
-        }
-      },
-      "patterns": [
-        {
-          "include": "#attribute"
         }
       ]
     },

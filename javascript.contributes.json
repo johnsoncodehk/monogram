@@ -21,6 +21,11 @@
           "meta.tag.attributes.js": "javascript",
           "meta.embedded.expression.js": "javascript"
         },
+        "tokenTypes": {
+          "meta.import string.quoted": "other",
+          "entity.name.type.instance.jsdoc": "other",
+          "variable.other.jsdoc": "other"
+        },
         "unbalancedBracketScopes": [
           "keyword.operator.relational",
           "storage.type.function.arrow",

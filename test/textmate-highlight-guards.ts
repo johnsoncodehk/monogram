@@ -846,14 +846,39 @@ for (const c of cases) {
     // The language VS Code takes at the START of a line decides which comment Ctrl+/ writes: `//` between the attributes of a
     // tag over lines, `{/* */}` between its children (which is a syntax error between attributes).
     const IDS = ['', 'typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'jsx-tags'];
+    const TYPES = ['other', 'comment', 'string', 'regex'];
+    const load = (m: { scopeName: string; embeddedLanguages?: Record<string, string>; tokenTypes?: Record<string, string> }, id: number) => makeRegistry().loadGrammarWithConfiguration(m.scopeName, id, {
+      embeddedLanguages: Object.fromEntries(Object.entries(m.embeddedLanguages ?? {}).map(([s, l]) => [s, IDS.indexOf(l)])),
+      tokenTypes: Object.fromEntries(Object.entries(m.tokenTypes ?? {}).map(([s, t]) => [s, TYPES.indexOf(t)])),
+    });
     const tag = ['const a = <A', '    b={c}', '    d="e"', '    {...f}>', '    text', '    <i/>', '  </A>;'];
     for (const id of ['typescriptreact', 'javascript', 'javascriptreact']) {
       const m = contributes.grammars.find((g: { language?: string }) => g.language === id);
-      const g = (await makeRegistry().loadGrammarWithConfiguration(m.scopeName, IDS.indexOf(id), { embeddedLanguages: Object.fromEntries(Object.entries(m.embeddedLanguages as Record<string, string>).map(([s, l]) => [s, IDS.indexOf(l)])) }))!;
+      const g = (await load(m, IDS.indexOf(id)))!;
       let stack = INITIAL;
       const got = tag.map(l => { const r = g.tokenizeLine2(l, stack); stack = r.ruleStack; return IDS[r.tokens[1] & 255]; });
       const want = [id, id, id, id, 'jsx-tags', 'jsx-tags', 'jsx-tags'];
       if (got.join() === want.join()) passed++; else fail(`${id}: the lines of a tag are ${got.join(' ')}, expected ${want.join(' ')}`);
+    }
+    // … and the type it takes a token for decides whether suggestions open while typing: not in a string, but in the path of an
+    // import and in the attributes of any tag. `P` stands in each path, `S` in each string.
+    for (const [id, lines] of Object.entries({
+      typescript: ['import a from "P"', 'import "P"', "export { b } from /* c */ 'P';", 'import type c from "P', 'const d = "S", from = "S";', 'declare module "S" {}'],
+      javascriptreact: ['import a from "P"', 'const b = <i c="S"/>;'],
+      html: ['<script src="P">f("S")</script>', '<script src="P" type="module">', 'f("S")', '</script>', '<style media="P">', '</style>', '<textarea name="P">', '</textarea>', '<script', ' src="P">', 'f("S")', '</script>'],
+    })) {
+      const g = (await load(contributes.grammars.find((g: { language?: string }) => g.language === id), 1))!;
+      let stack = INITIAL;
+      for (const line of lines) {
+        const r = g.tokenizeLine2(line, stack);
+        stack = r.ruleStack;
+        for (const at of line.matchAll(/[PS]/g)) {
+          let i = 0;
+          while (i + 2 < r.tokens.length && r.tokens[i + 2] <= at.index) i += 2;
+          const got = TYPES[(r.tokens[i + 1] >>> 8) & 3], want = at[0] === 'P' ? 'other' : 'string';
+          if (got === want) passed++; else fail(`${id}: ${line}: ${at[0]} is taken for ${got}, expected ${want}`);
+        }
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

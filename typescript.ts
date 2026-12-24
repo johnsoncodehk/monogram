@@ -40,7 +40,7 @@ import {
   Number_, String_, Template, Regex_, Decorator, PrivateField,
   notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, ecmaPunctNotBefore, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
-  memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
+  memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex, codeTokenTypes,
   jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
 } from './javascript.ts';
 
@@ -1529,5 +1529,6 @@ export default defineGrammar({
   manifest: {
     extensions: ['.ts', '.cts', '.mts'],
     unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment'],
+    tokenTypes: codeTokenTypes,
   },
 });

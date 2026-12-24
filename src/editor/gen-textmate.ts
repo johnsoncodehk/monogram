@@ -2152,7 +2152,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const attrRun = `${attrUnit}*`;
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
-  const attrCap = { patterns: [{ include: '#attribute' }] };
+  // An element's of a page carry `meta.tag`, as the attributes of any other tag do (its body, of the element's own scope, does
+  // not). A root block's (Vue's `<script>`) do not: what a template's language injects into the tags of a page would stand there.
+  const attrCap = (R: RawSet, sfx: string) => ({ ...(R.region ? { name: `meta.tag.${sfx}` } : {}), patterns: [{ include: '#attribute' }] });
   // An attribute value that is one of `vals`, in every form the attribute syntax gives a value: quoted (the same quote both
   // sides) or unquoted (non-empty, ending at whitespace, the tag close or the line end); `langAttr`: a `lang` attribute's.
   // `alternation`: the values as one alternation whose values sharing a first character share its branch
@@ -2279,7 +2281,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
       beginCaptures: {
-        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
+        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap(R, sfx), '4': { name: sClose },
         '5': bodyCap, '6': { name: sOpen }, '7': { name: sName(7) },
       },
       end: `(${c})`, endCaptures: { '1': { name: sClose } },
@@ -2300,7 +2302,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     repository[key] = {
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
-      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap(R, sfx), '4': { name: sClose } },
       ...bodyBound(R, closeAhead, embed, forceClose, drawn),
     };
     R.out.push({ include: `#${key}` });
@@ -2360,7 +2362,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // the body raw (the default embed)
     const stop = [claimed, markup?.rawLang ?? ''].filter(Boolean).join('|');
     // the rest of a start tag from where a region began in it: its attributes up to its close
-    const startTagRest = (): TmPattern => ({ role: `start tag rest ${el.scopes.sfx}`, begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] });
+    const startTagRest = (): TmPattern => ({ role: `start tag rest ${el.scopes.sfx}`, ...(R.region ? { name: `meta.tag.${el.scopes.sfx}` } : {}), begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] });
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
       { role: `start tag attributes ${el.scopes.sfx}`, name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|${tagEnd}` : tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
@@ -2508,7 +2510,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     repository[key] = {
       name: rootBlockScope(tag, grammar),
       begin: `(${o})(${tagRe})${nameEnd}(?!${attrRun}${rawLang})(${attrRun})(?<!${slash})(${c})`,
-      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap(topSet, L), '4': { name: sClose } },
       end: `(?=${closeAhead})`,
       ...(embed?.language ? { contentName: embed.language } : {}),
       patterns: [{ include: `#${body}` }],
@@ -7340,6 +7342,7 @@ function finishedRules(of: Grammar): TmGrammar {
         topPatterns.push({ include: `#${dkey}` });
       }
       for (const kw of beforeStringKws) {
+        if (facts.moduleStringWords.includes(kw)) continue;   // drawn with its string, below
         const ckey = `${key}-${kw.replace(/[^a-z0-9]/gi, '')}`;
         repository[ckey] = {
           match: `${boundedKeyword(kw)}(?=${overComment}["'])`,
@@ -7361,6 +7364,21 @@ function finishedRules(of: Grammar): TmGrammar {
         topPatterns.push({ include: `#${ckey}` });
         if (contextualOps.has(kw)) operatorExprIncludeKeys.push(ckey);
       }
+    }
+
+    // The name of a module, with the word before it: `meta.import` says that this string is a path. An editor that offers no
+    // suggestions in strings (VS Code, through the manifest's `tokenTypes`) offers them there. The region ends behind the
+    // string, or where the next line begins.
+    if (facts.moduleStringWords.length) {
+      repository['module-string'] = {
+        begin: `(?:${facts.moduleStringWords.map(w => `(${boundedKeyword(w)})`).join('|')})(?=${overComment}["'])`,
+        beginCaptures: Object.fromEntries(facts.moduleStringWords.map((w, i) => [String(i + 1), { name: `${getScope(scopeOverrides, w)}.${langName}` }])),
+        end: `(?<=["'])|^`,
+        contentName: `meta.import.${langName}`,
+        // (what may stand on the line up to its end: a comment in brackets and the string; a doc comment is one too)
+        patterns: [...commentIncludeKeys, ...literalLiteralKeys].filter(k => /^(?:comment\.block(?!\.documentation)|string)\./.test(repository[k].name ?? '')).map(k => ({ include: `#${k}` })),
+      };
+      topPatterns.push({ include: '#module-string' });
     }
 
     if (constants.length) repository['constant-words'] = {
@@ -7840,6 +7858,8 @@ function finishedRules(of: Grammar): TmGrammar {
     // one token to the right, this rank wins the position-0 tie.
     if (key === 'module-list' || key === 'clause-expression' || key === 'clause-statement') return 1.99;
     if (key === 'import-default-binding') return 2;
+    // (beside the other regions that begin at a word, so that the join leaves the `match` rules behind them alone)
+    if (key === 'module-string') return 1.99;
     if (key.startsWith('placed-word-')) return 2;
     if (scope.includes('constant.numeric')) return 3; // stable sort preserves DSL token order
     if (scope.includes('keyword.operator') && key.startsWith('scope-')) return 4;

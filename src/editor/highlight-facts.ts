@@ -2417,6 +2417,13 @@ export function importStar(grammar: Grammar): { importExportKws: Set<string>; st
   return { importExportKws, starAllKws, phaseModsByKw };
 }
 
+/** The words of an import that the module's name, a string, stands right behind (`import "m"`, `… from "m"`). */
+export function moduleStringWords(grammar: Grammar): string[] {
+  const g = armGraph(grammar), string = grammar.tokens.find(t => t.string)?.name;
+  const isWord = (e: RuleExpr) => e.type === 'literal' && /^keyword\.control\.(?:import|from)(?:\.|$)/.test(getScope(grammar.scopeOverrides, e.value) ?? '');
+  return [...new Set(findWindows(g, [isWord, (e) => e.type === 'ref' && e.name === string]).map(([w]) => (g.node[w] as { value: string }).value))];
+}
+
 /** The lists of names a module imports and exports in braces (`import type a, { type b, c as d } from`), or null: the `heads`
  *  such a list stands behind, the `modifiers` that may stand between, whether a name of its own may (`named`), the modifiers of
  *  one name (`ofName`: no modifier but a name itself before the word that renames) and the word that `renames`. */
@@ -3473,6 +3480,7 @@ const FACTS = {
   typeAssertionWords: (g: Grammar) => typeAssertionWords(g),
   lexedByToken: (g: Grammar) => lexedByToken(g),
   alwaysBeforeString: (g: Grammar) => alwaysBeforeString(g),
+  moduleStringWords: (g: Grammar) => moduleStringWords(g),
   keywordFollowers: (g: Grammar) => keywordFollowers(g),
   keywordNameGroups: (g: Grammar) => keywordNameGroups(g),
   objectKeys: (g: Grammar) => objectKeys(g),

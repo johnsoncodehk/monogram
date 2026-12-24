@@ -117,7 +117,7 @@
       "include": "#bigint-to-number"
     },
     {
-      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[])|(?=\\s*(?:$|[({\\[\"`/]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(yield|await|return)\\b)|(\\b(import)\\b)|(\\b(if|else)\\b)|(\\b(for|while|do|break|continue)\\b)|(\\b(switch|case|default)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(with)\\b)|(\\b(export)\\b)|(\\bfrom\\b(?=\\s*(?:/\\*.*?\\*/\\s*)?[\"']))|(\\b(as)\\b)|(\\b(source)\\b(?<=\\bimport\\ssource))|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(function)\\b)|(\\b(get|set)\\b(?!\\s*$)(?<![!%&*+\\-.<=>?\\[\\^|~]\\w{3}|[!%&*+\\-.<=>?\\[\\^|~]\\s\\w{3}))|((?:\\b(var|let|const)\\b|\\b(using)\\b(?!\\s*$)))|(\\b(debugger)\\b)",
+      "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(of)\\b(?:(?=\\s+[[:alpha:][:digit:]_$\"'`({\\[])|(?=\\s*(?:$|[({\\[\"`/]))(?<=[)\\]}]of|[a-zA-Z0-9_$\\x{80}-\\x{10FFFF})\\]}]\\sof)(?<![^.]\\binstanceof\\sof|[^.]\\bin\\sof|[^.]\\bnew\\sof|[^.]\\bextends\\sof|[^.]\\byield\\sof|[^.]\\belse\\sof|[^.]\\bdo\\sof|[^.]\\breturn\\sof|[^.]\\bthrow\\sof|[^.]\\bof\\sof|[^.]\\bcase\\sof|[^.]\\bdefault\\sof|[^.]\\btypeof\\sof|[^.]\\bvoid\\sof|[^.]\\bdelete\\sof|[^.]\\bawait\\sof)))|(\\b(yield|await|return)\\b)|(\\b(import)\\b)|(\\b(if|else)\\b)|(\\b(for|while|do|break|continue)\\b)|(\\b(switch|case|default)\\b)|(\\b(throw|try|catch|finally)\\b)|(\\b(with)\\b)|(\\b(export)\\b)|(\\b(as)\\b)|(\\b(source)\\b(?<=\\bimport\\ssource))|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(static|accessor)\\b(?=\\s+(?:\\.\\.\\.|[[:alpha:]_$\\[*#@{\"'0-9])))|(\\b(function)\\b)|(\\b(get|set)\\b(?!\\s*$)(?<![!%&*+\\-.<=>?\\[\\^|~]\\w{3}|[!%&*+\\-.<=>?\\[\\^|~]\\s\\w{3}))|((?:\\b(var|let|const)\\b|\\b(using)\\b(?!\\s*$)))|(\\b(debugger)\\b)",
       "captures": {
         "1": {
           "name": "constant.numeric.decimal.js.jsx"
@@ -156,36 +156,33 @@
           "name": "keyword.control.export.js.jsx"
         },
         "24": {
-          "name": "keyword.control.from.js.jsx"
-        },
-        "25": {
           "name": "keyword.control.as.js.jsx"
         },
-        "27": {
+        "26": {
           "name": "keyword.other.js.jsx"
         },
-        "29": {
+        "28": {
           "name": "storage.type.class.js.jsx"
         },
-        "31": {
+        "30": {
           "name": "keyword.other.extends.js.jsx"
         },
-        "33": {
+        "32": {
           "name": "storage.modifier.js.jsx"
         },
-        "35": {
+        "34": {
           "name": "storage.modifier.js.jsx"
         },
-        "37": {
+        "36": {
           "name": "storage.type.function.js.jsx"
         },
-        "39": {
+        "38": {
           "name": "storage.type.property.js.jsx"
         },
-        "41": {
+        "40": {
           "name": "storage.type.js.jsx"
         },
-        "44": {
+        "43": {
           "name": "keyword.other.debugger.js.jsx"
         }
       }
@@ -2914,12 +2911,36 @@
         }
       ]
     },
+    "module-string": {
+      "begin": "(?:(\\bfrom\\b)|(\\bimport\\b))(?=\\s*(?:/\\*.*?\\*/\\s*)?[\"'])",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.from.js.jsx"
+        },
+        "2": {
+          "name": "keyword.control.import.js.jsx"
+        }
+      },
+      "end": "(?<=[\"'])|^",
+      "contentName": "meta.import.js.jsx",
+      "patterns": [
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "include": "#qstring-double"
+        },
+        {
+          "include": "#qstring-single"
+        }
+      ]
+    },
     "scope-storage-type-function-arrow": {
       "match": "=>",
       "name": "storage.type.function.arrow.js.jsx"
     },
     "word-regions": {
-      "begin": "(?=(?:\\b(export|import)\\s+()(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{))|(?:\\b(switch)\\b(?=\\s*(?:\\(|$|#!|//|/\\*)))|(?:\\b(function)(?:\\s*(\\*)\\s*|\\s+)((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))|(?:\\b(function)\\s*(\\*)?\\s*(?=[(]))|(?:\\b(class)\\s+(?!(?:extends)\\b)((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))|(?:(?<!\\.|\\?\\.)\\b(class)\\b(?=\\s*(?:[{]|(?:extends)\\b)))|(?:\\b(const|using)\\s+(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*=>|\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*(?:[=:;,]|$|in\\b|of\\b)))|(?:\\b(let|var)(?:(?<=\\blet|\\bvar)\\s*|\\s+)(?=[{\\[]))|(?:\\b(const|using)(?:(?<=\\bconst)\\s*|\\s+)(?=[{\\[])))",
+      "begin": "(?=(?:\\b(export|import)\\s+()(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)\\s*(,)\\s*)?(\\{))|(?:\\b(switch)\\b(?=\\s*(?:\\(|$|#!|//|/\\*)))|(?:(?:(\\bfrom\\b)|(\\bimport\\b))(?=\\s*(?:/\\*.*?\\*/\\s*)?[\"']))|(?:\\b(function)(?:\\s*(\\*)\\s*|\\s+)((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))|(?:\\b(function)\\s*(\\*)?\\s*(?=[(]))|(?:\\b(class)\\s+(?!(?:extends)\\b)((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))|(?:(?<!\\.|\\?\\.)\\b(class)\\b(?=\\s*(?:[{]|(?:extends)\\b)))|(?:\\b(const|using)\\s+(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*=>|\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*(?:[=:;,]|$|in\\b|of\\b)))|(?:\\b(let|var)(?:(?<=\\blet|\\bvar)\\s*|\\s+)(?=[{\\[]))|(?:\\b(const|using)(?:(?<=\\bconst)\\s*|\\s+)(?=[{\\[])))",
       "end": "(?!\\G)",
       "patterns": [
         {
@@ -2927,6 +2948,9 @@
         },
         {
           "include": "#clause-statement"
+        },
+        {
+          "include": "#module-string"
         },
         {
           "include": "#function-declaration"
@@ -3115,7 +3139,7 @@
           "include": "#bigint-to-number"
         },
         {
-          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(yield|await)\\b)|(\\b(import)\\b)|(\\bfrom\\b(?=\\s*(?:/\\*.*?\\*/\\s*)?[\"']))|(\\b(source)\\b(?<=\\bimport\\ssource))|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(function)\\b)|((?:\\b(var|let|const)\\b|\\b(using)\\b(?!\\s*$)))",
+          "match": "(0[0-7]*[89][0-9]*(?:\\.(?!_)[0-9]*(?:_[0-9]+)*|(?!\\.))(?:[eE][+\\-]?[0-9]+(?:_[0-9]+)*)?(?![0-9A-Za-z_$\\\\])|0[0-7]+(?![0-9A-Za-z_$\\\\]))|(\\b(instanceof|new|typeof|void|delete)\\b)|(\\b(in)\\b)|(\\b(yield|await)\\b)|(\\b(import)\\b)|(\\b(source)\\b(?<=\\bimport\\ssource))|(\\b(class)\\b)|(\\b(extends)\\b)|(\\b(async)\\b)|(\\b(function)\\b)|((?:\\b(var|let|const)\\b|\\b(using)\\b(?!\\s*$)))",
           "captures": {
             "1": {
               "name": "constant.numeric.decimal.js.jsx"
@@ -3133,24 +3157,21 @@
               "name": "keyword.control.import.js.jsx"
             },
             "10": {
-              "name": "keyword.control.from.js.jsx"
-            },
-            "11": {
               "name": "keyword.other.js.jsx"
             },
-            "13": {
+            "12": {
               "name": "storage.type.class.js.jsx"
             },
-            "15": {
+            "14": {
               "name": "keyword.other.extends.js.jsx"
             },
-            "17": {
+            "16": {
               "name": "storage.modifier.js.jsx"
             },
-            "19": {
+            "18": {
               "name": "storage.type.function.js.jsx"
             },
-            "21": {
+            "20": {
               "name": "storage.type.js.jsx"
             }
           }
