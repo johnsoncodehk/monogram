@@ -106,6 +106,7 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'bad-input', args: ['test/bad-input.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'alloc-work', args: ['test/alloc-work.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'builder-reuse', args: ['test/builder-reuse.ts'] },
+  { group: 'emit-parity', name: 'builder-throws', args: ['test/builder-throws.ts'] },
   { group: 'emit-parity', name: 'define-parser-target', args: ['test/define-parser-target.ts'], reads: ['src/emit.ts'] },
   { group: 'emit-parity', name: 'lex-family', args: ['test/lex-family.ts'], tier: 'ci' },
   // the typed Rust shape-building parser ≡ the evaluator (needs rustc: on the dev box through rustlink)

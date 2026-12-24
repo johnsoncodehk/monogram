@@ -22,6 +22,7 @@ import type { Checks } from '../shape/checks.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
+import { withFresh } from './ts-state.ts';
 
 const relexCuts = (ir: ParserIR): boolean => tsTarget.shared.relexCuts(ir);
 
@@ -44,7 +45,6 @@ const goalOptTs = (ir: ParserIR): string => (ir.goals ? ', opts?: { goal?: Goal 
 const parseOptTs = (ir: ParserIR): string => (ir.entries ? `, opts?: { ${ir.goals ? 'goal?: Goal; ' : ''}entry?: Entry }` : goalOptTs(ir));
 const parseCheckTs = (ir: ParserIR, fn: string): string => (ir.entries ? checkOptsTs(fn, [...goalNameTs(ir), 'entry']) : goalCheckTs(ir, fn));
 const entrySetTs = (ir: ParserIR): string => (ir.entries ? '  _entry = _entryOf(opts?.entry);\n' : '');
-const entryEndTs = (ir: ParserIR): string => (ir.entries ? ' _entry = undefined;' : '');
 const rootTs = (ir: ParserIR): string => (ir.entries ? 'parseRootW()' : `parse${ir.entry}W()`);
 function entriesTs(ir: ParserIR): string {
   const names = [ir.entry, ...ir.entries!];
@@ -2062,14 +2062,15 @@ function verdict<T>(root: T | null): T {
 /**
  * parseWith: the grammar's parser driven by \`builder\`.
  * Handles are opaque — the parser never reads offset/end/tok* from H.
- * Builder must be pure; backtracking drops handles without notifying the builder.
+ * Builder must be pure; backtracking drops handles without notifying the builder. What it throws is the caller's to catch, and the
+ * next parse starts afresh. A callback that calls a parse or a document of this module gets an error: one text at a time.
  */
 export function parseWith<H>(src: string, builder: Builder<H>${parseOptTs(ir)}): H {
-${parseCheckTs(ir, 'parseWith')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${parseCheckTs(ir, 'parseWith')}  return verdict(_door(${goalArgTs(ir, 'opts?.goal, ')}() => {
 ${entrySetTs(ir)}  _src = src;
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
-  return verdict(runW(builder));
-  } finally { _busy = false;${entryEndTs(ir)} }
+  return runW(builder);
+  }));
 }
 
 /** Parse with builder over a document's own tokens (the lexer's, kept across edits: relex-family.ts); the caller sets _src. */
@@ -2117,17 +2118,10 @@ ${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const b
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).${ir.slash ? `
   const bad = lexErr !== null;
-  _enter(${ir.goals ? 'goal' : ''}); try {
-  _lxBad = bad; _lxK = lexErr;
-  reparse(tk, 0, 0);
-  } finally { _busy = false; }
+  _door(${ir.goals ? 'goal, ' : ''}() => { _lxBad = bad; _lxK = lexErr; reparse(tk, 0, 0); });
   if (bad) { prevToks = []; tk = []; }` : `
   if (lexErr !== null) { prevToks = []; tk = []; }
-  else {
-    _enter(${ir.goals ? 'goal' : ''}); try {
-    reparse(tk, 0, 0);
-    } finally { _busy = false; }
-  }`}
+  else _door(${ir.goals ? 'goal, ' : ''}() => reparse(tk, 0, 0));`}
   return {
     text(): string { return text; },
     root(): H | null { return live ? root : null; },
@@ -2135,7 +2129,7 @@ ${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const b
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): ParseError | null { ${stop ? 'if (cutOff(lexErr)) lexErr = windowRelexStep(base, prevToks, tk, look, text, at, to, text.slice(at, to + text.length - base.length), false, 0, true' + gwTs(ir, '_goalWord(goal)') + ')[7]; ' : ''}return lexErr === null ? null : lexError(text, lexErr); },
     edit(edits: Edit[]): H | null {
-      _enter(${ir.goals ? 'goal' : ''}); try {
+      return _door(${ir.goals ? 'goal, ' : ''}() => {
 ${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || edits.length === 1) ? (live ? ${tsTarget.shared.cutTokens()} : ${-tsTarget.shared.cutTokens()}) : 0` : '0'};
       for (;;) {
 ` : ''}      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
@@ -2178,7 +2172,7 @@ ${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || ed
         align.treeEq = isCst ? checkTreeEq(text, (live ? root : null) as unknown as Node | null${ir.goals ? ', goal' : ''}) : null;
       }
       return live ? root : null;${stop ? '\n      }' : ''}
-      } finally { _busy = false; }
+      });
     },
   };
 }
@@ -2413,7 +2407,7 @@ const tsIdent = (n: string): string => (TS_RESERVED.has(n) ? `${n}_` : n);
 // The engine's names the module spells with a leading underscore: the parse's state words, and the recovery interpreter's.
 const TS_ENGINE_OWN = new Set(['bud', 'room', 'deepAt', 'conf', 'capped', 'form', 'tail', 'ctx', 'gw', 'mk', 'rec', 'tn', 'rb', 'rm', 'marks', 'opens', 'steps', 'scanned', 'finOff', 'deep', 'depReset', 'matchComp', 'rowsDown']);
 const tsLowering: Lowering = {
-  // the parser's state is the module's (one parse at a time: _enter)
+  // the parser's state is the module's (one parse at a time: _door)
   engine: (f) => (TS_ENGINE_OWN.has(f) ? `_${f}` : f),
   units: UNITS,
   ident: tsIdent,
@@ -2726,11 +2720,11 @@ export const tsTarget = defineParserTarget({
       if (opts.shape.source !== grammar) throw new Error('tsTarget: the shape was defined on another grammar object than the one emitted');
       const plan = shared.shapePlan(opts.shape, ir);
       SHAPE = plan;
-      try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
+      try { return withFresh(dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : ''))); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
     TRAIL_VERIFY = opts.recovery === 'verify';
-    try { return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '') + (opts.checks ? checksRegionTs(ir, shared, opts.checks, rec) : '')); } finally { TRAIL_VERIFY = false; }
+    try { return withFresh(dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '') + (opts.checks ? checksRegionTs(ir, shared, opts.checks, rec) : ''))); } finally { TRAIL_VERIFY = false; }
   },
 });
 
@@ -2844,13 +2838,15 @@ function _mkSame(): boolean { return mkNames(_mk, ${lidOf(ids, m.back.open)}, ${
 ` : ''}`;
 }
 
-// One parse at a time (the emitted `_busy` / `_enter`, uncommented there to keep every module
-// small): the parse state is the module's, so each public parse or document entry calls `_enter()`
-// first, which throws when a parse of the module is running (a builder callback calling back in),
-// and clears `_busy` in a `finally`. tokenize / tokenizeTotal touch no parse state: unguarded.
+// One door for every parse (the emitted `_door`, uncommented there to keep every module small): the parse state is the
+// module's, so a public parse or document entry runs its parse through `_door`, which throws when a parse of the module is
+// running (a builder callback calling back in), and, when an exception passes it (a builder that throws), gives every
+// variable of the module its first value again (`_fresh`, made from the module's own declarations: ts-state.ts). What a parse
+// refuses is said behind the door (verdict: the state of a parse that ended is still there), so a refused text costs no reset.
+// tokenize / tokenizeTotal touch no parse state: unguarded.
 // A validating Doc edit clears `_busy` once its parse is done, before checkTreeEq calls parse().
-// A total document's edit refuses first (`if (_busy) _enter();`), before it assigns its text and
-// tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
+// A total document's edit refuses first (`_idle()`), before it assigns its text and
+// tokens; its reparse takes the door (a refused nested edit leaves the document as it was).
 // The trail's run-time part (trail.algo.ts externs and the candidate hooks) in a grammar with slash forms.
 // The log `_lg` (offset * 2 + form; the lexer reads it, rxAt, sorted: `_so`, emptied where the log changes); the lexer's per-token states `_mt` and
 // long readers `_lk`, made at a parse's first demand (lgPush) over token lists of the parse's own: copies of the
@@ -3044,9 +3040,11 @@ ${goalsTs(ir)}` : ''}${ir.entries ? entriesTs(ir) : ''}
 let _src = '';
 let _busy = false;
 ${OPTS_TS}
-// (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
-// next parse's first rbLed opens a new memo epoch)
-function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${ir.slash ? ' _gm = null;' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
+function _idle(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); }
+function _door<T>(${ir.goals ? 'goal: Goal | undefined, ' : ''}run: () => T): T {
+  _idle();${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${ir.slash ? ' _gm = null;' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${recovery && ir.slash ? ' _tot = false;' : ''}
+  try { return run(); } catch (e) { _fresh(); throw e; } finally { _busy = false;${ir.entries ? ' _entry = undefined;' : ''} }
+}
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
@@ -3096,20 +3094,20 @@ export function tokenize(src: string): Token[] {
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's). It throws
 // a ParseError where the grammar does not derive the text, a ShapeMissing where the shape leaves out an arm it reads.
 export function parse(src: string${goalOptTs(ir)}): ShapeValue {
-${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parse')}  const root = verdict(_door(${goalArgTs(ir, 'opts?.goal, ')}() => {
   _src = src;
   _iv = _IV0.slice();${ir.noteEscapes ? '\n  _esc = false;' : ''}
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
-  const root = verdict(runW(_shapeBuilder));
+  return runW(_shapeBuilder);
+  }));
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
-  } finally { _busy = false; }
 }
 ${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${parseOptTs(ir)}): Node {
-${parseCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${parseCheckTs(ir, 'parse')}  return verdict(_door(${goalArgTs(ir, 'opts?.goal, ')}() => {
 ${entrySetTs(ir)}  _src = src;
-  return verdict(parseTokens(${ir.slash ? 'lexP' : 'lex'}(src))) as Node;
-  } finally { _busy = false;${entryEndTs(ir)} }
+  return parseTokens(${ir.slash ? 'lexP' : 'lex'}(src));
+  })) as Node;
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
 function parseTokens(tokens: Tok[]): Cst | null {
@@ -3231,7 +3229,7 @@ function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]
  * verdict on every input. \`steps\`: the interpreted steps it took.
  */
 export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: number): { root: H | null; steps: number } {
-  _enter(); try {
+  return _door(${ir.goals ? 'undefined, ' : ''}() => {
   _src = src;${ir.slash ? `
   // (with slash forms: on the tokens before a lex error, the log empty, as runW parses: the trail's hooks in its steps)
   toks = lexP(src);` : `
@@ -3257,7 +3255,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   if (_lxE !== null) return { root: null, steps: _steps };` : ''}
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
   return { root, steps: _steps };
-  } finally { _busy = false; }
+  });
 }`;
 }
 
@@ -3334,7 +3332,7 @@ export function tokenizeTotal(src: string): Token[] {
  * invalid escape in a template) gives no root and that error.
  */
 export function parseTotal<H = Node>(src: string, builder: Builder<H> = cstBuilder as Builder<any>${goalOptTs(ir)}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
-${goalCheckTs(ir, 'parseTotal')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parseTotal')}  return _door(${goalArgTs(ir, 'opts?.goal, ')}() => {
   _src = src;
   _rwork = [0, 0, 0, 0];
   const [ts, err] = lexAll(src${gwTs(ir, '_gw')}, true);
@@ -3345,7 +3343,7 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
   const strict = strictOf(src, builder);${ir.slash ? `
   if (!('message' in strict)) return { root: strict.root, errors: [] };` : ''}
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts, lexFlags(src, ts)), builder), strict };
-  } finally { _busy = false; }
+  });
 }
 // parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
 // (lexd, its diagnostics: an unterminated token, an invalid escape in an identifier; a character
@@ -3440,7 +3438,7 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(${ir.goals ? 'goal' : ''}); try {
+  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => _door(${ir.goals ? 'goal, ' : ''}() => {
     strictOfSoft = null;
     soft = false;${ir.slash || hasMend(ir) ? ' own = null;' : ''}
     if (err !== null) {${SITES ? `
@@ -3468,12 +3466,11 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
       return reused;
     }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
     return 0;
-    } finally { _busy = false; }
-  };
+  });
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
   const strict = (): Diagnostic | undefined => {
     if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
-    if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; } finally { _busy = false; } }
+    if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; });
     return strictOfSoft.d;
   };
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
@@ -3487,7 +3484,7 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
     strict,
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
-      if (_busy) _enter();
+      _idle();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
       const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', tkRead: 'ts', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate', goal: '_goalWord(goal)' })};
@@ -3628,8 +3625,8 @@ function _topR(i: number, x: any): any {
 // constant), and kept per slot (_sy) only for an attribute some arm reads off a child (slotSyn: the
 // default when the child's arm has no equation, _SYE).
 const _SYD: any[] = ${J(plan.syn.map((a) => a.dflt ?? null))};
-const _ys: any[] = _SYD.slice();
-const _sy: any[][] = _SYD.map(() => []);
+let _ys: any[] = _SYD.slice();
+let _sy: any[][] = _SYD.map(() => []);
 const _SYE: boolean[][] = ${J(plan.syn.map((a) => a.fns.map((f) => f !== null)))};
 function _syn1(f: (b: number, off: number, end: number) => any, b: number, off: number, end: number): any {
   try { return f(b, off, end); } catch (e) { if (!(e instanceof _Missing)) throw e; return e; }

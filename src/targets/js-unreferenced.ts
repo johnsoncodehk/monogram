@@ -1,6 +1,6 @@
 // The JavaScript / TypeScript syntax of the shared pass that keeps only the top-level declarations
 // something reaches (src/ir/unreferenced.ts): the roots are every statement that is not a
-// declaration and every `export`. Used by the TypeScript target (target-ts.ts).
+// declaration and every `export`. Used by the TypeScript target (target-ts.ts) and by its list of module state (ts-state.ts).
 //
 // The scanner knows the syntax the printers write: comments, strings, template literals (with
 // `${}` holes), regular-expression literals (a `/` where an operand starts), brackets. A top-level
@@ -18,11 +18,11 @@ const isId = (c: number): boolean => isIdStart(c) || (c >= 48 && c <= 57);
 // After one of these a `/` begins a regular expression, not a division.
 const REGEX_AFTER = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await']);
-const stripLead = (t: string): string => t.replace(/^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '');
+export const stripLead = (t: string): string => t.replace(/^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '');
 const DECL_HEAD = /^(?:export\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|type|interface|class|enum)\b/;
 const BLOCK_DECL = /^(?:export\s+)?(?:declare\s+)?(?:async\s+)?(?:function|class|interface|enum)\b/;
 
-function split(src: string): { text: string; refs: Set<string> }[] {
+export function split(src: string): { text: string; refs: Set<string> }[] {
   const out: { text: string; refs: Set<string> }[] = [];
   const n = src.length;
   let start = 0, depth = 0, i = 0;
@@ -101,7 +101,7 @@ function split(src: string): { text: string; refs: Set<string> }[] {
 }
 
 // The names a statement declares, and whether it is a root (not a declaration, or exported).
-function declared(text: string): { names: string[]; root: boolean } {
+export function declared(text: string): { names: string[]; root: boolean } {
   const body = stripLead(text);
   if (/^(?:export|declare)\b/.test(body)) return { names: [], root: true };
   const m = /^(?:async\s+)?function\*?\s*([A-Za-z_$][\w$]*)/.exec(body) ?? /^(?:type|interface|class|enum|const\s+enum)\s+([A-Za-z_$][\w$]*)/.exec(body);
