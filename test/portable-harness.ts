@@ -37,6 +37,7 @@ import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { slashFormsOf } from '../src/grammar/grammar-analysis.ts';
 import { tokenGates } from '../src/grammar/grammar-utils.ts';
 import { lexReadsGoal } from '../src/ir/parser-ir.ts';
+import { RI_LEVELS } from '../src/ir/recovery-family.ts';
 import { lexAsOf } from './recovery-contract.ts';
 import { emitParser, type EmitOptions, type Target } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
@@ -427,13 +428,16 @@ export function totalBatch(cmd: string, srcs: string[], goal?: string): Total[] 
   });
 }
 // One interpreted parse: its verdict, its tree (the CST JSON, as `batch` gives it), the steps it
-// interpreted, and (TS) the leaves the builder was offered by it and by the native parse.
+// interpreted, and (TS) the leaves the builder was offered by it and by the native parse. The recovery
+// interpreter tries every led; the native parse does not try one whose start failed in the led before it
+// (parser-ir.ts ledStarts), so `every`, the same parser with every led tried, offers the native leaves for a run interpreted at all levels.
 export type Interp = { ok: boolean; cst?: string; steps: number; leaves?: [number, number] };
-export function tsInterp(lib: TsLib, src: string, depth: number): Interp {
+export const everyLed = (src: string): string | null => { const s = src.replace(/(function cfmRetry\(m: number\): boolean \{)/, '$1 if (m >= -1) return true;'); return s === src ? null : s; };
+export function tsInterp(lib: TsLib, src: string, depth: number, every: TsLib = lib): Interp {
   let leaves = 0;
   const b = lib.cstBuilder as { leaf: (...a: unknown[]) => unknown; node: (...a: unknown[]) => unknown };
   const counting = { leaf: (...a: unknown[]) => { leaves++; return b.leaf(...a); }, node: (...a: unknown[]) => b.node(...a) };
-  try { lib.parseWith(src, counting); } catch { /* a lexer error: no parse, and parseInterpreted rejects it */ }
+  try { every.parseWith(src, counting); } catch { /* a lexer error: no parse, and parseInterpreted rejects it */ }
   const native = leaves;
   leaves = 0;
   try {
@@ -694,12 +698,15 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget, plain), rec: tsLibSrc }];
     writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS + lexAsOf(tsLibSrc));
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
+    const everySrc = everyLed(tsLibSrc);
+    if (everySrc !== null) writeFileSync(`${dir}/every.ts`, everySrc);
+    const every = everySrc === null ? tsLib : await import(`${dir}/every.ts`) as TsLib;
     const runners: Runner[] = [{
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs, goal, entry) => srcs.map((src) => tsRun(tsLib, src, goal, entry)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
       doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok),
       edit: (json, fast) => tsEditSession(tsLib, json, fast), deepEdit: (json, final) => tsDeepEdit(tsLib, json, final), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
       spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs, goal) => srcs.map((src) => tsTotal(tsLib, src, goal)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
-    interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
+    interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth, depth >= RI_LEVELS ? every : tsLib)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     lexTotal: (src, forms) => { try { return (forms && tsLib.__lexTotalAs ? tsLib.__lexTotalAs(src, forms) : (tsLib.tokenizeTotal ?? tsLib.tokenize)(src)).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];

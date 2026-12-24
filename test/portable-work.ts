@@ -25,6 +25,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
+import { portableIR } from '../src/ir/parser-ir.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
@@ -166,6 +167,13 @@ const MEMO_CHAINS: Record<string, (d: number) => string> = {
 };
 const TS_MEMO_CHAINS: Record<string, (d: number) => string> = {
   ...MEMO_CHAINS,
+  // Type arguments that MATCH and fail behind their last token, read by every reader of the `<` (two leds, the comparison; after `new` and
+  // `extends` also the tagged template's): 3 to 4 times per level where the leds are no sites (parser-ir.ts THE RULE: a rival).
+  'less-than before an object with a computed key': (d) => `x = ${wrap(d, '{ [a < ', ']: 1 }', 'q')};\n`,
+  'less-than before an accessor': (d) => `x = ${wrap(d, 'a < { get a() { ', ' } }', '')};\n`,
+  'less-than after new': (d) => `x = new ${wrap(d, 'a < { [new ', ']: 1 }', 'q')};\n`,
+  'less-than after typeof in type arguments': (d) => `x = ${wrap(d, 'a < typeof b < { [', ']: 1 } >', 'q')};\n`,
+  'type arguments of a base class': (d) => `x = ${wrap(d, 'class extends a<{ [', ']: 1 }> {}', 'q')};\n`,
   'less-than before a parenthesized array pattern': (d) => `x = ${wrap(d, 'a < ([a = ', '] = o)', 'a')};\n`,
 };
 const CHAIN_DEPTH = 4, CHAIN_GROWTH = 2.5;
@@ -461,6 +469,13 @@ const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string
   { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND, unclosed: TS_UNCLOSED },
   { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS, unclosed: UNCLOSED },
 ];
+// Which pairs of leds share their start: the second of such a pair is not tried where the first failed inside it. A pair that only looks
+// alike (another context word, another rule) must not be one: its texts are in test/portable-cases.ts, wrong there if it were.
+{
+  const r = portableIR((await import('./fixtures/ledstarts.ts')).default).rules.find((x) => x.name === 'Expr');
+  const got = r?.kind === 'pratt' ? r.leds.map((l, i) => `${l.first} ${r.ledAlike?.[i]}`).join(', ') : '';
+  check('ledstarts: the leds that share a start', got === 'in 0, < 0, < 3, [ 0, [ 0, { 0, { 0', got);
+}
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];

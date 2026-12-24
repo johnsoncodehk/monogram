@@ -50,7 +50,7 @@ type List = { n: number; ord: number; some: boolean; mark: number | null; at: Pl
 type Scope = { caps: Cap[]; lists: List[]; root: Group };
 export type Captured = { caps: Capture[]; scope: Scope; first: number };
 
-const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'mkTest', 'recode', 'retag']);
+const ZERO = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'adjacent', 'sameLine', 'when', 'follow', 'mkTest', 'recode', 'retag', 'passed']);
 const isLeaf = (s: Step): boolean => s.t === 'lit' || (s.t === 'tok' && s.hole === undefined);
 export const leafItems = (xs: Item[]): boolean => isLeaf(xs[0]!.step);
 

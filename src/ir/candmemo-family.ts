@@ -4,7 +4,7 @@
 // instantiates it.
 
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
-import { hasNudCuts, hasRebind, type ParserIR } from './parser-ir.ts';
+import { hasNudCuts, hasRebind, hasSharedStart, type ParserIR } from './parser-ir.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
 // The cells of a record (candmemo.algo.ts "Storage"): the last ones only where the grammar has a demand log or a register.
@@ -19,9 +19,9 @@ export const hasFailMemo = (ir: MemoIR): boolean => ir.failMemo.n > 0 || hasRebi
 // `recovery`: the parser that recovers (with a log, its extents put aside are held: trail.algo.ts HELD EXTENTS).
 export function candMemoFns(ir: MemoIR, recovery = false): Fn[] {
   const log = ir.slash !== undefined;
-  const G = { rebind: hasRebind(ir), log, mk: ir.container !== null, hold: log && recovery };
+  const G = { rebind: hasRebind(ir), log, mk: ir.container !== null, hold: log && recovery, start: hasSharedStart(ir) };
   // (the re-bind's cap: only where the grammar has a re-bind; a commit point's candidate, the log's states likewise)
-  return [CM.cfmOpen(G), CM.cfmDrop(G), CM.cfmIn(), CM.cfmHit(G), CM.cfmEnd(G), ...(hasNudCuts(ir) ? [CM.cfmEndCut(G)] : []), CM.cfmFail(), CM.cfmNo(G), CM.cfmFull(), CM.cfmNew(),
+  return [CM.cfmOpen(G), CM.cfmDrop(G), CM.cfmIn(), CM.cfmHit(G), CM.cfmEnd(G), ...(hasNudCuts(ir) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), CM.cfmFail(), CM.cfmNo(G), CM.cfmFull(), CM.cfmNew(),
     ...(log ? [CM.cfmLog(), CM.cfmCut(), CM.cfmRedo()] : []), ...(G.rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...(G.hold ? [CM.lgNow(), CM.lookMap()] : []), ...cfmExterns(ir)];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;

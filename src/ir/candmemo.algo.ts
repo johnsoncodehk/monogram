@@ -63,7 +63,7 @@
    state: its last demand, -1 minus the state before it, and the bucket's next)
    refilled from 0 by each run, and a hash of the first cell to its bucket's newest record (a power
    of two of buckets, the low bits; doubled, and the records rehashed, when the records reach
-   half of it). Records are rare (real code keeps a few hundred a megabyte), a parse that keeps none
+   half of it). Records are rare (most real files keep none: cfmFail), a parse that keeps none
    allocates nothing, and the buckets are cleared only after a run that kept one.
    The store has a FIXED MAXIMUM (cfmFull): full, it starts again from nothing. Dropping a record costs
    time, never a result: the attempt runs again. It does not bring the doubling back: an attempt is
@@ -74,11 +74,12 @@ import { type int, type idx, type bool } from './algo-ts-prelude.ts';
 /* Generation-time inputs. `rebind`: the grammar has a re-bind, whose capped operand runs on a
    prefix of the token list (rebind.algo.ts rbScanFrom): no record is read or written under one.
    `log`: it has slash forms (a demand log). `mk`: it has a markup container (an element-name register).
-   `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS). */
-declare const $: { rebind: bool; log: bool; mk: bool; hold: bool };
+   `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS).
+   `start`: two leds share a start (parser-ir.ts ledStarts). */
+declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool };
 
 /* The storage: the newest record in the bucket of first cell s (-1 none) and its replacement, the bucket count
-   (0 before the first record), the buckets doubled (at least 64, all -1), cell f of record r (written
+   (0 before the first record), the buckets doubled (at least 4, all -1: a file that keeps one or two pays for no more), cell f of record r (written
    past the end: grown). The context word in force (0 where the grammar has
    none); the element-name register. */
 // @method @reads
@@ -125,7 +126,7 @@ export declare function lookMap(m: int, e: int): int;
 
 /* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: one past
    the furthest start kept this run (no lookup at or past it), the furthest place a failed site stopped
-   this run, the records this run, and the re-bind
+   this run, one past the furthest start of one worth keeping (cfmFail), the furthest place a shared start ended this run (cfmPassed), the records this run, and the re-bind
    caps open; the log's state as last asked (cfmLog): the entries it counts and their state. cfmN lives with the store, not the engine, in a target that moves the store from engine
    to engine (Go, Rust): it is what tells the next run's cfmOpen that the buckets hold records (a store
    carried with a zero count kept stale buckets whose chains looped). */
@@ -134,6 +135,8 @@ declare let maxLook: idx;
 declare let peekEnd: idx;
 declare let cfmHi: int;
 declare let cfmFar: int;
+declare let cfmSeen: int;
+declare let cfmStart: int;
 declare let cfmN: int;
 declare let cfmOff: int;
 declare let cfmLn: int;
@@ -146,6 +149,8 @@ declare let cutHit: bool;
 export function cfmOpen(): void {
   cfmDrop();
   cfmFar = 0;
+  cfmSeen = 0;
+  if ($.start) cfmStart = 0;
   if ($.rebind) cfmOff = 0;
 }
 
@@ -233,6 +238,28 @@ export function cfmEnd(k: int, s: int, m: int, ml: int, ok: bool): bool {
   return ok;
 }
 
+/* A SHARED START (parser-ir.ts ledStarts: the condition): two leds begin with the same steps. cfmPassed stands
+   where those end in the first: true, and the place noted, the furthest this run. cfmRetry: whether the second is
+   tried, at the token both begin at. Not where the first was tried, stopped inside the shared steps and left the
+   log as it was: the second would do the same again, peek for peek, so the extent and the last peek are the first's.
+   m: the log's length before the first (0 without a log), -1 where a guard kept it from being tried.
+   A start that began at this token ended past it, and the note never goes back in a run, so it tells of every such
+   pass, of a kept failure's run too (cfmHit); a note from further on says "try", which costs time alone. */
+// @method
+export function cfmPassed(): bool {
+  if (pos > cfmStart) cfmStart = pos;
+  return true;
+}
+
+// @method
+export function cfmRetry(m: int): bool {
+  if (m < 0) return true;
+  if ($.log) {
+    if (lgLen() > m) return true;
+  }
+  return cfmStart > pos;
+}
+
 /* cfmEnd at a cut candidate (parser-ir.ts PrattRule.nudCut): a failure of an arm that reached its
    commit point (cutHit) is the choice's failure, not a candidate's: it is not kept, since a run that
    met it kept would skip the arm and try the others. */
@@ -257,13 +284,22 @@ export function cfmEndCut(k: int, s: int, m: int, ml: int, ok: bool): bool {
 }
 
 /* A failed attempt of site k from token s, stopped at the position: the far mark, and the record where
-   failed work reached eight tokens or more past s: one that read less is cheaper to run again than to
-   keep. The mark is not lowered when a site succeeds (that would be work on every success; measured, checker.ts
-   keeps 380 records in its 349,000 tokens), nor mapped by a re-lex: it decides cost alone. */
+   failed work reached eight tokens or more past s (one that read less is cheaper to run again than to keep) and
+   the parse has been past s before: an attempt further on failed already, inside this one or in a reading it went
+   back from. The first failure at the parse's furthest place is not kept, only its place (cfmSeen, which never goes
+   back in a run): a file read straight on keeps nothing (`new Map<string, () => void>()`: the type arguments of a
+   template's tag fail, and nobody asks again), and one read again is kept at its second failure, so an attempt runs
+   twice at most where it ran once, on a nest of any depth. (The far mark may be an
+   earlier branch's: in `for (let i = 0; i < n; i++)` the arms after the one that matched fail at `let` and are kept.
+   The attempt's own extent would tell, but only a document's parse has one in Rust.) The mark is not lowered when a site succeeds (that would be work on every success; measured, checker.ts
+   keeps 121 records in its 349,000 tokens), nor mapped by a re-lex: it decides cost alone. */
 // @rare @method
 export function cfmFail(k: int, s: int, m: int): void {
   if (pos > cfmFar) cfmFar = pos;
-  if (cfmFar - s >= 8) cfmNo(k, s, m);
+  if (cfmFar - s >= 8) {
+    if (s >= cfmSeen) cfmSeen = s + 1;
+    else cfmNo(k, s, m);
+  }
 }
 
 // @method

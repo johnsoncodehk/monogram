@@ -155,6 +155,7 @@ type StepOp =
   | { t: 'follow'; open: string; close: string; set: number }   // zero-width, before an `open` step: the token after its closing bracket is in tokenSets[set] (BRACKET CHECK)
   | { t: 'recode'; text: string; open: string; close: string }  // zero-width, always true, after a type-parameter list's tagClose: where the region's text token follows and can begin a signature, the lexer read an element at the list's tagOpen: code is demanded there (trail.algo.ts recode)
   | { t: 'retag'; open: string; sig: string }                   // zero-width, always true, after an element's start tag: where the signature's bracket `sig` follows the tag `<Name>`, the lexer read a type-parameter list there: an element is demanded at its tagOpen (trail.algo.ts retag)
+  | { t: 'passed' }                                              // zero-width, always true: here ends the start this led shares with the next (PrattRule.ledAlike; candmemo.algo.ts cfmPassed)
   | { t: 'cut'; test: Step; ahead: Step[] };                   // zero-width, always true: a COMMIT POINT (RuleExpr.cutAhead) of the arm it stands in; where `test` (the positive `ahead` / `look` step of `ahead`, the point's items: not run) holds, it marks the arm committed (the engine's cut flag, which the arm's cut candidate reads: prattShell)
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name, or its last token (the register is its index); always true.
@@ -627,6 +628,9 @@ export type PrattRule = {
   // only, and undoes itself when it fails. The L2 text when the led has the shape and L2 is
   // punctuation (a word L2 is no punctuation token, so it has no candidate), else null.
   ledRebind: Array<string | null>;
+  // parallel to leds: how many of its first steps are the ones the led before it (of the same first literal) begins with too,
+  // where they hold a rule call: the START the two share (ledStarts); 0: none.
+  ledAlike?: number[];
   ledClean: boolean[];                                // parallel to leds: its steps after the connector fail clean (Step.clean), so a failed attempt has built no node: its block undoes the position and the scratch list only, with no builder checkpoint
   postfixToks: string[];                              // LED: a postfix token `$ X` (e.g. a tagged template), tried like a mixfix led (also an access tail)
   postfixTokNames: string[];                          // parallel to postfixToks: each arm's name
@@ -886,7 +890,7 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
 // SitePlan.word); `name`: the element-name register; `steps`: nothing itself, the steps in it or of the rule it calls do. A new kind of
 // step has to be named here to compile, and one that is not is refused where a callee reaches it.
 export const SITE_READS: Record<StepOp['t'], 'tokens' | 'node' | 'word' | 'name' | 'steps'> = {
-  lit: 'tokens', tok: 'tokens', altlit: 'tokens', ahead: 'tokens', look: 'tokens', follow: 'tokens', sameLine: 'tokens', adjacent: 'tokens', recode: 'tokens', retag: 'tokens',
+  lit: 'tokens', tok: 'tokens', altlit: 'tokens', ahead: 'tokens', look: 'tokens', follow: 'tokens', sameLine: 'tokens', adjacent: 'tokens', recode: 'tokens', retag: 'tokens', passed: 'tokens',
   assignTarget: 'node', when: 'word', aheadCtx: 'word', mkTest: 'name',
   rule: 'steps', ruleBp: 'steps', star: 'steps', opt: 'steps', sep: 'steps', alt: 'steps', seq: 'steps', ctx: 'steps', mk: 'steps', cut: 'steps',
 };
@@ -2250,7 +2254,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
       case 'seq': return seqFirst(s.steps);
       case 'ctx': case 'mk': return seqFirst(s.steps);
       case 'sameLine': return seqFirst(steps.slice(1));   // a test of the gap before the token: what follows it begins the body where it holds
-      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'recode': case 'retag': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'recode': case 'retag': case 'passed': case 'cut': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -2370,7 +2374,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
-  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'follow' || s.t === 'recode' || s.t === 'retag' || s.t === 'cut';
+  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'passed' || s.t === 'follow' || s.t === 'recode' || s.t === 'retag' || s.t === 'cut';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
@@ -2712,6 +2716,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     };
     for (const b of [...rules, ...(assignTargets?.demand?.rd ?? [])].flatMap(ruleBodies)) b.forEach(settle);
     for (const b of [...(assignTargets?.demand?.twins ?? []).map((t) => t.steps), ...lookaheads, shared]) b.forEach(settle);
+  }
+  // The shared starts (ledStarts), marked in the first of the two leds: last, so that no plan above reads the mark as a step.
+  for (const r of rules) if (r.kind === 'pratt') {
+    r.ledAlike = ledStarts(r).map((n, i) => (failMemo.of.get(r.name)!.led[i] !== null ? n : 0));
+    r.ledAlike.forEach((n, i) => { if (n > 0) { const a = ledBefore(r, i); r.leds[a] = { ...r.leds[a]!, steps: [...r.leds[a]!.steps.slice(0, n), { t: 'passed' }, ...r.leds[a]!.steps.slice(n)] }; } });
   }
   const gates = tokenGates(grammar);
   return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
@@ -3068,6 +3077,7 @@ export type StepLowering = {
   follow(open: number, close: number, set: number): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
   recode(text: number, open: number, close: number): string;   // the trail's `recode(text, open, close)` (trail.algo.ts), spelled for this form's receiver
   retag(sig: number, open: number): string;    // the trail's `retag(sig, open)`
+  passed(): string;                            // the shared start of a led ends here (cfmPassed, candmemo.algo.ts): true
   cutAt(test: string): string;                 // a commit point (a `cut` step): the cursor's `cutAt(test)` (cursor.algo.ts), spelled for this form's receiver: true, and the cut flag set where test holds
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   goalWhen(mask: number, val: number): string;   // the goal word passes (word & mask) === val ("The goal word"; printed only for a grammar with a goal-only parameter)
@@ -3198,6 +3208,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'follow': return L.follow(lidOf(L.ids, s.open), lidOf(L.ids, s.close), s.set);
     case 'recode': return L.recode(kidOf(L.ids, s.text), lidOf(L.ids, s.open), lidOf(L.ids, s.close));
     case 'retag': return L.retag(lidOf(L.ids, s.sig), lidOf(L.ids, s.open));
+    case 'passed': return L.passed();
     case 'cut': return L.cutAt(stepExpr(s.test, L));
     case 'assignTarget':
       if (!L.builds) throw new Error('portable: an assignTarget() step in a recognized body');
@@ -3485,6 +3496,14 @@ export function shapeShares(r: RdRule, s: RdRule): RdRule {
 //       (`declare (Decl | Stmt)`: also where that choice is its end);
 //     a led, but not where an attempt that an operand ends with is a site and begins at its token: the arguments of
 //       `new C(…)` are read before a call's, `new a[…]` before `a[…]`. Never a re-bind led (rbLed keeps its own memo);
+//     a led with a RIVAL, another reader the loop goes on to at its token (a led or an operator of its rule, or of a
+//       Pratt rule whose operand its rule ends): the type arguments of `a<…>(…)`, of `a<…>` and the comparison
+//       `a < …`. An operand's own end does not cover it (only `new C` has one), and it is a site on ANY cycle, not
+//       only on one the kept attempts leave whole: a kept attempt ends a second reading only where it FAILED, and
+//       here the text inside matches (`{[a<q]:1}` is a type) and the led fails behind it, where the rival reads all
+//       of it again. Leds alone: the loop goes on to the rival whatever is around it. For the others the kept attempt
+//       still counts as the end of the cycle; where a rival reads a text again that they matched, that is wrong too
+//       (OWED: a for head's arms, `for (x[() => { for (…) }] in a)`);
 //     the body of `?`, of `*` and of a separated list, if what can follow it, in its rule or around it, may begin
 //       alike (`new C(`: a call's arguments);
 //     an ordered choice's branch, if a later one, or what follows it, may begin alike (past optional tokens: `a?`
@@ -3655,6 +3674,10 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
     return [r.name, into] as const;
   }));
   for (let grew = true; grew;) { grew = false; for (const e of loose.values()) for (const n of [...e]) for (const m of loose.get(n) ?? []) if (!e.has(m)) { e.add(m); grew = true; } }
+  // The same without regard to the kept attempts: what the steps can read at all.
+  const all = new Map(rules.map((r) => { const into = new Set<string>(r.kind === 'pratt' ? [r.name] : []); for (const b of ruleBodies(r)) calls(r.name, b, [], false, into); return [r.name, into] as const; }));
+  for (let grew = true; grew;) { grew = false; for (const e of all.values()) for (const n of [...e]) for (const m of all.get(n) ?? []) if (!e.has(m)) { e.add(m); grew = true; } }
+  const leadsBack = (owner: string, body: readonly Step[]): boolean => [...calls(owner, body, [], false, new Set())].some((c) => c === owner || all.get(c)?.has(owner));
   const cycles = (owner: string, body: readonly Step[]): boolean => [...calls(owner, body, [], false, new Set())].some((c) => c === owner || loose.get(c)?.has(owner));
   // First the places, then the steps: equal steps are one computation, and a shared one is printed once, so a step is
   // a site everywhere if it is one in any list.
@@ -3701,6 +3724,9 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
     }
     for (const b of ruleBodies(r)) want(r.name, b, []);
   }
+  // Whether the loop goes on to another reader at the token led i of r begins with (THE RULE: a rival).
+  const begins = (g: PrattRule, x: string, but = -1): boolean => g.leds.some((l, j) => j !== but && l.first === x) || g.binary.some((b) => b.op === x);
+  const rival = (r: PrattRule, i: number): boolean => begins(r, r.leds[i]!.first, i) || rules.some((g) => g.kind === 'pratt' && g !== r && ends.get(g.name)!.has(r.name) && begins(g, r.leds[i]!.first));
   // A led after what an operand of its rule can end with: the inner rules' first.
   const leds = (r: PrattRule, open: Set<string>): (number | null)[] => {
     const m = of.get(r.name)!;
@@ -3708,7 +3734,7 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
     const inner = rules.filter((g): g is PrattRule => g.kind === 'pratt' && g !== r && ends.get(r.name)!.has(g.name));
     const held = new Set([r, ...inner].flatMap((g) => [...endsWith.get(g.name)!]));
     for (const g of inner) leds(g, new Set([...open, r.name])).forEach((k, i) => { if (k !== null) held.add(g.leds[i]!.first); });
-    r.leds.forEach((b, i) => m.led.push(id((r.ledRebind[i] ?? null) === null && failsLate(b.steps) && !held.has(b.first) && cycles(r.name, b.steps))));
+    r.leds.forEach((b, i) => m.led.push(id((r.ledRebind[i] ?? null) === null && failsLate(b.steps) && (rival(r, i) ? leadsBack(r.name, b.steps) : !held.has(b.first) && cycles(r.name, b.steps)))));
     return m.led;
   };
   for (const r of rules) if (r.kind === 'pratt') leds(r, new Set());
@@ -3718,6 +3744,31 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
   }
   shared.forEach(mark);
   return { n, of, tpl: tpls };
+}
+/** A SHARED START: two leds one after the other in the loop that begin with the same steps, one of them a rule call (`a<…>(…)`
+ *  and `a<…>`): where the first fails inside that start, the second fails there too and is not tried (candmemo.algo.ts
+ *  cfmRetry). THE CONDITION, what makes the second run the same computation:
+ *  - the steps are the same by structure (stepKey): the same rules at the same levels, in the same context words (a `ctx`
+ *    step is part of the key: `<` inCtx(sep(T)) is another start than `<` sep(T)), the same literals, which decide how a
+ *    composite token is split (`>` of a `>>`), the same lookaheads;
+ *  - no step of it is a commit point (`cut`: its failure is the choice's) or reads or writes a declared target's state (its
+ *    accumulator is left changed by a failure), and neither led is a re-bind (rbLed runs its steps in another order);
+ *  - the state is the same at run time: the position, the context word and the element-name register are put back by the
+ *    steps that set them; the slash forms' demands are not (a led has no mark), so a first try that left one is
+ *    no answer for the second (cfmRetry compares the log's length).
+ *  Returned: per led the length of the start it shares with the led before it, the first of its literal (a third led is
+ *  tried: what the second, not tried, would have shared with it is not known). */
+const ledBefore = (r: PrattRule, i: number): number => r.leds.map((l, j) => (j < i && l.first === r.leds[i]!.first ? j : -1)).reduce((a, b) => Math.max(a, b), -1);
+export function ledStarts(r: PrattRule): number[] {
+  const never = (s: Step): boolean => s.t === 'cut' || s.t === 'assignTarget' || ((s.t === 'rule' || s.t === 'ruleBp') && (s.acc !== undefined || s.dfix !== undefined)) || ((s.t === 'lit' || s.t === 'sep') && s.accSep === true) || stepKids(s).some(never);
+  return r.leds.map((b, i) => {
+    const a = ledBefore(r, i);
+    if (a < 0 || ledBefore(r, a) >= 0 || (r.ledRebind[a] ?? null) !== null || (r.ledRebind[i] ?? null) !== null) return 0;
+    let n = commonPrefix([r.leds[a]!.steps, b.steps]);
+    const cut = b.steps.findIndex(never);
+    if (cut >= 0) n = Math.min(n, cut);
+    return b.steps.slice(0, n).some(callsRule) && n < r.leds[a]!.steps.length ? n : 0;
+  });
 }
 /** The suffixes of a group where no token begins two of them: the one the next token begins (its failure is the candidate's, which undoes it). */
 const suffixStep = (g: AltShare): Step => ({ t: 'alt', branches: g.rests, firsts: g.firsts!, predictive: true, clean: g.rests.map(() => true) });
@@ -3953,6 +4004,9 @@ export type PrattLowering = {
   dispatch: DispatchLowering;
   led: LedGuardLowering;
   ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: number | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
+  // Two leds with a shared start (PrattRule.ledAlike): what declares the log's length before the first (guarded: -1 until
+  // its guards let it run), what notes it where they do, and the test before the second (candmemo.algo.ts cfmRetry).
+  alike: { open(guarded: boolean): string; note: string; retry: string };
   // The call of a led's re-bind (PrattRule.ledRebind): the runtime's one led-with-re-bind function
   // (rebind-family.ts rbLed; its spelling per target, rebindBrackets its bracket ids), the led's
   // condition: the connector, then the call (`open && rbLed(...)`; the connector inline kept the
@@ -4080,7 +4134,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     }
   };
   const G = L.led;
-  const ledIf = (i: number) => {
+  const ledIf = (i: number, first?: string) => {
     const parts: string[] = [];
     if (r.ledAccessTail[i]) parts.push(G.tailOpen);
     const lbp = r.ledLbp[i]!;
@@ -4090,6 +4144,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     if (nll) parts.push(G.notLeftLeaf(nll));
     const gate = r.ledWhen[i];
     if (gate) parts.push(G.when(gate.mask, gate.val));
+    if (first !== undefined) parts.push(first);
     return G.ifAll(parts);
   };
   const exits = prattLedExits(r, ir, ids);
@@ -4113,8 +4168,11 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   const leds = !hasLeds ? '' : L.ledSwitch([...groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {
     const lid = g.key as number;
     const leaves = exits.has(lid) && ledIf(g.members[g.members.length - 1]!.index) === '';
-    return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) =>
-      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms.led[i] ?? null)}`) };
+    const second = g.members.findIndex(({ index: i }) => (r.ledAlike?.[i] ?? 0) > 0);   // the led that shares the start of the one before it
+    return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) => {
+      const arm = L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms.led[i] ?? null);
+      return j === second ? `${ledIf(i, L.alike.retry)}${arm} }` : second > 0 && j === second - 1 ? ledIf(i) === '' ? `{ ${L.alike.open(false)}${arm}` : `{ ${L.alike.open(true)}${ledIf(i)}{ ${L.alike.note}${arm} }` : `${ledIf(i)}${arm}`;
+    }) };
   }), ...(ledInSwitch ? [{ key: 0, idx: ledIdx.get(0)!, leaves: false, arms: [L.demand.led(ledKid!, true)] }] : [])]);
   const postToks = r.postfixToks.length === 0 ? ''
     : L.postfixToks(groupByPreserveOrder(r.postfixToks, (tok) => kidOf(ids, tok)).map((g) => g.key as number)) + (r.postfixTplHole !== undefined ? L.postfixTpl(r.postfixTplHole, ms.postTpl!) : '');
@@ -5056,6 +5114,8 @@ export const nudLowForm = (r: PrattRule, i: number): AssignForm => {
 export const hasUnaryNud = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && (r.nudBracketForm.some((f) => f !== FORM_TARGET) || r.nudSeqForm.some((f) => f !== FORM_TARGET)));
 /** Whether elements are entered from code (JSX), not the text's root (markup): recoveryTables' attribute lists, mend-family.ts. */
 export const hasElementRegion = (ir: Pick<ParserIR, 'elements'>): boolean => !!ir.elements && ir.elements.entry !== 'root';
+/** Whether two leds of a rule share a start (PrattRule.ledAlike). */
+export const hasSharedStart = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.ledAlike?.some((n) => n > 0) === true);
 export const hasRebind = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.ledRebind.some((x) => x !== null));
 /** The re-bind's brackets (the interpreter's matchMixfixLed counts `( [ {` against `) ] }`): the
  *  literal ids of those that are the grammar's literals (a text no literal has is no token's). */
@@ -5732,6 +5792,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
       case 'follow': return emit([REC_S_FOLLOW, lid(s.open), lid(s.close), s.set]);
       case 'recode': return emit([REC_S_RECODE, kidOf(ids, s.text), lid(s.open), lid(s.close)]);
       case 'retag': return emit([REC_S_RETAG, lid(s.sig), lid(s.open)]);
+      case 'passed': throw new Error('portable: the recovery interpreter tries every led');   // (pratt() below leaves the mark out)
       case 'cut': return emit([REC_S_CUT, ref(step(s.test))]);
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
@@ -5798,7 +5859,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
     const ops = prattOpTables(r, ids);
     const leds = r.leds.map((b, i): Cell[] => {
       const nll = r.ledNotLeftLeaf[i];
-      return [lid(b.first), ref(kept(ms.led[i], b.steps)), r.ledLbp[i] ?? -1, r.ledSameLine[i] ? 1 : 0, r.ledAccessTail[i] ? 1 : 0, r.ledClosesTail[i] ? 1 : 0, r.ledCapsFromTail[i] ? 1 : 0, r.ledForm[i]!,
+      return [lid(b.first), ref(kept(ms.led[i], b.steps.filter((s) => s.t !== 'passed'))), r.ledLbp[i] ?? -1, r.ledSameLine[i] ? 1 : 0, r.ledAccessTail[i] ? 1 : 0, r.ledClosesTail[i] ? 1 : 0, r.ledCapsFromTail[i] ? 1 : 0, r.ledForm[i]!,
         ref(nll ? emit([nll.length, ...nll.map(lid)]) : -1), r.ledRebind[i] ? lid(r.ledRebind[i]!) : -1, r.ledWhen[i]?.mask ?? 0, r.ledWhen[i]?.val ?? 0];
     });
     const sections: Cell[][] = [

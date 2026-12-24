@@ -1027,6 +1027,14 @@ export const CASES: Case[] = [
     reject: ['for (x y) z;', 'for x in y;', 'for (in y) z;', 'for (x in) z;', 'for (x in y; a) z;'],
   },
   {
+    // Two leds that begin with one literal: which pairs share their start (test/fixtures/ledstarts.ts). In `a[b in c]` and
+    // `a{b + c}` the first of the two fails inside a start that only looks like the second's.
+    grammar: 'ledstarts', path: './fixtures/ledstarts.ts',
+    accept: ['a<b>(c);', 'a<b, c>;;', 'a < b;', 'a < b > c;', 'a<{[b<c]}>(d);', 'a<{[b<c]} + d;', 'a<{[b<{[c]}>(d)]}>;;', 'a[b]!;', 'a[b];', 'a[b in c];', 'a[(b in c)]!;', 'a[b[c]!];',
+      'a{b}?;', 'a{b};', 'a{b + c};', 'a{b{c + d}}[e in f] < g;', 'a<b>(c)<d>(e);'],
+    reject: ['a<b>(c;', 'a[b in c]!;', 'a[b[c in d]!];', 'a{b + c}?;', 'a<b,>(c d);', 'a[b;', 'a{b'],
+  },
+  {
     // Longest match among a rule's alternatives, the earliest-declared on a tie
     // (fixtures/longestjs.ts): each pair declares the shorter alternative first, and a prefix
     // operator shares its word with a literal-led NUD. `this is 1;`, `let * a;` and

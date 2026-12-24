@@ -62,7 +62,7 @@ const ENV = ['A=1\nB=2\nC=3', 'A=fn(1,\n2)\nB=3\nC=4', 'A=1\n# note\nB=2\n\n\nC=
 const ENVTPL = ['A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s`\nC=1', 'A=1\nB=`z`\nC=`a${b}c${d}e`'];
 const REBINDS = ['a ? (b) : c => d;\nx;\ny;', 'a ? (b) : c => d ? (e) : f => g;\nx;\ny;', 'a ? (p = c ? (b) : d => e) : z;\nx;\ny;'];
 const GRAMMARS: { name: string; path: string; files?: () => string[] }[] = [
-  ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'postjs', 'seqjs', 'sljs', 'arrowjs', 'ledjs', 'noinjs', 'longestjs', 'guardjs', 'lookrec']
+  ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'postjs', 'seqjs', 'sljs', 'arrowjs', 'ledjs', 'noinjs', 'ledstarts', 'longestjs', 'guardjs', 'lookrec']
     .map((name) => ({ name, path: `./fixtures/${name}.ts`, files: name === 'envspec' ? () => ENV : name === 'envtpl' ? () => ENVTPL : undefined })),
   // (javascript: also real code with statements nested in functions, for its nested rows: the first
   // source files below, their types removed by Node's type stripping)

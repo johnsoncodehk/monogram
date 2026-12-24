@@ -10,7 +10,7 @@ import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
 import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -1031,6 +1031,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     follow: (open, close, set) => `follow(${open}, ${close}, ${set})`,
     retag: (sig, open) => `retag(${sig}, ${open})`,
     recode: (text, open, close) => `recode(${text}, ${open}, ${close})`,
+    passed: () => 'cfmPassed()',
     cutAt: (x) => `cutAt(${x})`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
     goalWhen: (mask, val) => `((_gw & ${mask}) === ${val})`,
@@ -1306,6 +1307,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       back(ledSave); _n = b + 1;${exit ? ' break ledLoop;' : ''}
     }`;
     },
+    alike: { open: (guarded) => (guarded ? 'let sl = -1; ' : `const sl = ${SLASH_TS ? '_lg.length' : '0'}; `), note: `sl = ${SLASH_TS ? '_lg.length' : '0'}; `, retry: 'cfmRetry(sl)' },
     rebind: (p) => `${p.open} && rbLed(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     opRow: `    const row = ${r.name}_ROW[t.lid]!;`,
     // on the row's dense led index (cases 1..k)
@@ -3076,16 +3078,16 @@ ${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (a po
 // in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
 // (never with the text) and kept for the next parse; opened per parse run (runW, parseInterpreted, the recovering parse
 // where it goes on over other tokens), not per re-lex: a record's key holds the demand log.
-let cfmHi = 0, cfmFar = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''}${ir.slash ? ', cfmLn = 0, cfmLs = 0' : ''};
+let cfmHi = 0, cfmFar = 0, cfmSeen = 0, cfmN = 0${hasSharedStart(ir) ? ', cfmStart = 0' : ''}${hasRebind(ir) ? ', cfmOff = 0' : ''}${ir.slash ? ', cfmLn = 0, cfmLs = 0' : ''};
 let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
 function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
 function cfmBPut(s: number, r: number): void { _cfb[s & (_cfb.length - 1)] = r; }
 function cfmBLen(): number { return _cfb.length; }
-function cfmBGrow(): void { _cfb = new Int32Array(Math.max(64, 2 * _cfb.length)).fill(-1); }
+function cfmBGrow(): void { _cfb = new Int32Array(Math.max(4, 2 * _cfb.length)).fill(-1); }
 function cfmRGet(r: number, f: number): number { return _cfr[${cfmCells(ir)} * r + f]!; }
 function cfmRPut(r: number, f: number, v: number): void {
   const at = ${cfmCells(ir)} * r + f;
-  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, ${cfmCells(ir)} * 32)); g.set(_cfr); _cfr = g; }
+  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, ${cfmCells(ir)} * 2)); g.set(_cfr); _cfr = g; }
   _cfr[at] = v;
 }
 function cfmCtx(): number { return _ctx; }
