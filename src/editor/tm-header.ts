@@ -8,6 +8,10 @@ export const NOTICES = {
     heading: 'Patterns for JSDoc comments and regular expressions in the TextMate grammars',
     line: 'Some patterns here are from Microsoft\'s TypeScript-TmLanguage, Copyright (c) Microsoft Corporation, MIT License: https://github.com/johnsoncodehk/monogram/blob/master/THIRD-PARTY-NOTICES.md',
   },
+  'yaml-syntax-highlighter': {
+    heading: 'Patterns for block scalars in the YAML TextMate grammar',
+    line: 'The patterns for the text of a block scalar here are from RedCMD\'s YAML-Syntax-Highlighter, Copyright 2024 RedCMD, MIT License: https://github.com/johnsoncodehk/monogram/blob/master/THIRD-PARTY-NOTICES.md',
+  },
   'html-character-names': {
     heading: 'Names of HTML\'s character references',
     line: 'The names of character references here are the HTML Standard\'s, Copyright (c) WHATWG, BSD 3-Clause License: https://github.com/johnsoncodehk/monogram/blob/master/THIRD-PARTY-NOTICES.md',

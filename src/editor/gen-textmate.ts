@@ -3966,6 +3966,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // also start there); on a same-start tie oniguruma picks the FIRST listed pattern, so these rules
     // are ranked ABOVE the key/scalar tokens in scopeOrder. Their lookahead requires a real
     // `[|>]…(#|$)` value-position header, so they never steal a non-block-scalar line.
+    notices.add('yaml-syntax-highlighter');
     const funkyBody = (content: string) => [
       {
         role: 'block scalar body',
