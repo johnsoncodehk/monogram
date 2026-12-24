@@ -3623,7 +3623,7 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
   // the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
-  let flags: number[] = ${shared.flagsFn(ir) ? `${shared.flagsFn(ir)}(src, meta, ts, [], -1, -1, ts.length)` : 'err === null ? lexFlags(src, ts) : []'};
+  let flags: number[] = ${shared.flagsFn(ir) ? `${shared.flagsFn(ir)}(src, meta, ts, [], -1, -1, ts.n)` : 'err === null ? lexFlags(src, ts) : []'};
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
