@@ -256,6 +256,7 @@ export type RdRule = {
   twinOf?: string;          // a demand twin (DemandIR.rd): `name` is its function's, twinOf the rule whose node it builds
   clean: boolean;           // every alternative fails clean (Step.clean): the PREDICTIVE / SINGLE form's entry takes no builder checkpoint and its failure undoes nothing
   pick?: PickPair[];        // the LONGEST form recognizes its candidates, then builds the winner, where one of these pairs is live (see markPicks); absent: never
+  pickArms?: number[];      // with pick: the candidates it recognizes: all that can begin at a token some pair is live at
 };
 // The candidates of a longest-match list, by what the first token must be, as sections a target
 // prints in order: a `lid` section switches on the token's literal and a `kid` section on its
@@ -2650,7 +2651,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
   });
   rules.forEach((r) => { if (r.kind === 'pratt') cutsFirst(r, kindsOf); });
-  const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)), keep);
+  const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)), (x, y) => !disjoint(x, y), keep);
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
@@ -3824,11 +3825,9 @@ function pickFrame(r: RdRule, ir: ArmFacts, L: RuleLowering, walk: string): stri
     stmt: L.cand({ ...altArm(r, ir, L, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)), ties: false, marks: false, last: true }, keepForm(r, L, i)) }));
   return L.pick.frame(cases, walk);
 }
-// The candidates a live pair leaves in the frame: those whose guard admits a token of some pair's
-// `first` set (where a pair has none, every candidate).
+// The candidates a live pair leaves in the frame (RdRule.pickArms).
 function pickDispatch(r: RdRule): Dispatch {
-  const live = r.pick!.every((p) => p.first !== null) ? new Set(r.pick!.flatMap((p) => [...p.first!.lits.map((l) => `l${l}`), ...p.first!.toks.map((k) => `k${k}`)])) : null;
-  const admits = (i: number): boolean => { const f = r.altGuard[i]?.first; return live === null || !f || [...f.lits.map((l) => `l${l}`), ...f.toks.map((k) => `k${k}`)].some((x) => live.has(x)); };
+  const admits = (i: number): boolean => r.pickArms!.includes(i);
   const sections = r.altDispatch.sections.flatMap((sec): DispatchSection[] => {
     if (sec.by === 'rest') { const arms = sec.arms.filter(admits); return arms.length ? [{ by: 'rest', arms }] : []; }
     const groups = sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter(admits) })).filter((g) => g.arms.length > 0);
@@ -4224,7 +4223,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
 // moves back (a peek first), so a kept end replays the run's look extent exactly: what the run
 // folded and its last peek, nothing of the caller's.
 export type PickPair = { i: number; j: number; first: GuardSet | null };
-function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: Iterable<string>) => GuardSet, keep: Keep): Kept<string>[] {
+function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: Iterable<string>) => GuardSet, together: (a: GuardSet, b: GuardSet) => boolean, keep: Keep): Kept<string>[] {
   const byName = new Map(rules.map((r) => [r.name, r]));
   // The rules that reach a Pratt rule (a template hole or a call at a binding power is one), a fixed point.
   const pratt = new Set(rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
@@ -4250,7 +4249,12 @@ function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: 
     at.set(k, { i: site.i, j: site.j, first: had === undefined ? (site.first && new Set(site.first)) : had.first === null || site.first === null ? null : new Set([...had.first, ...site.first]) });
     pairs.set(r, at);
   }
-  for (const [r, at] of pairs) r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf(p.first) }));
+  for (const [r, at] of pairs) {
+    r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf(p.first) }));
+    // By the token, not by the keys' names: `if` is an identifier too where a rule asks for one, so a pair live at an identifier is live
+    // at it, and the candidate that begins with the word `if` is one of the frame's.
+    r.pickArms = r.alts.flatMap((_, i) => { const f = r.altGuard[i]?.first; return !f || r.pick!.some((p) => p.first === null || together(f, p.first)) ? [i] : []; });
+  }
   return rules.filter((r) => memo.has(r.name)).map((r) => keep('picks', r.name, callOf(r.name)));
 }
 

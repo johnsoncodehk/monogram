@@ -114,7 +114,7 @@ type Fields<R> = { [F in keyof Required<R>]: ((r: R, m: Mode, c: Scan) => void) 
 const RD_READS: Fields<RdRule> = {
   alts: (r, m, c) => { const via = c.via; r.alts.forEach((a, i) => { c.via = `${via}.${r.altNames[i]}`; c.list(a, m); }); c.via = via; },
   kind: null, name: null, altNames: null, altFirst: null, emptyAlt: null, predictive: null, altGuard: null, altDispatch: null, altCommit: null, shares: null,
-  altForm: (r, m, c) => forms(r.altForm, m, c), twinOf: null, clean: null, pick: null,
+  altForm: (r, m, c) => forms(r.altForm, m, c), twinOf: null, clean: null, pick: null, pickArms: null,
 };
 // The entries a Pratt rule lists, field by field. A left operand's form can refuse an operator, or go into its node's.
 type Entry = 'prefix' | 'binary' | 'postfix' | 'leds' | 'nudCapped';

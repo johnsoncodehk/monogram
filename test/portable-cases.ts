@@ -1889,6 +1889,13 @@ export const CASES: Case[] = [
     reject: ['<|a|}', '<|[a.|}', '{|a.|', '(', '<|[a]:.|}', '<||=b}'],
     },
     {
+    // Two alternatives that begin with one rule at an identifier, and one that begins with a word (fixtures/pickword.ts): `if (a) b = c` is
+    // the third, not a call of `if` with an assignment after it.
+    grammar: 'pickword', path: './fixtures/pickword.ts',
+    accept: ['', 'a', 'a = b', 'a.b(c) = d', 'if (a) b = c', 'if (a) b', 'if (a) if (b) c.d(e) = f', 'if (a = b) c d', 'if = a', 'if (a) = b', 'a(if (b) c = d)'],
+    reject: ['if (a', '(a)', 'a =', 'if (a) = '],
+  },
+    {
     // A comment prefix beyond ASCII (portable-edits.ts WIDE_EDITS).
     grammar: 'widecomment', path: './fixtures/widecomment.ts',
     accept: ['', 'a;', '//※※ x', 'a //※※ ※/\nb', '//※;', '/ / ※※'],
