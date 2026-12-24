@@ -4590,7 +4590,7 @@ func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, 
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
 func (rv *${RV}) enMoFree() { rv.mo = nil }
-${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enFin(r, sb, off, tok int) {
+${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\nfunc (rv *${RV}) enMoKind(i, k int) {}\nfunc (rv *${RV}) enMoHit(i int) {}\n` : ''}func (rv *${RV}) enFin(r, sb, off, tok int) {
 	n := rv.p.${E ? 'finish(uint16(r), sb, tok)' : 'finishW(uint16(r), sb, off, tok)'}
 	${E ? `rv.p.scratch = append(rv.p.scratch, n)
 	if nd := &rv.p.nodes[n]; nd.KidCount == 0 { nd.KidStart = uint32(off) }

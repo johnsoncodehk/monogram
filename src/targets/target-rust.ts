@@ -5664,7 +5664,7 @@ ${REC_ROWS_RS ? `${iterBody === '' ? '' : `    fn en_iter_site(&mut self) -> boo
     fn en_mo_len(&self) -> isize { self.mo.len() as isize }
     fn en_mo_cut(&mut self, n: isize) { self.mo.truncate(n as usize); }
     fn en_mo_free(&mut self) { self.mo = Vec::new(); }
-${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n' : ''}    fn en_fin(&mut self, r: isize, sb: isize, off: isize, tok: isize) {
+${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n    fn en_mo_kind(&mut self, _i: isize, _k: isize) {}\n    fn en_mo_hit(&mut self, _i: isize) {}\n' : ''}    fn en_fin(&mut self, r: isize, sb: isize, off: isize, tok: isize) {
         let n = self.p.finish(r as u16, sb as usize, off as usize, tok as usize);
         if n.present { self.p.scratch.push(n.h); }
         self.fin_off = if n.present { self.p.b.span_of(n.h, &self.p.toks).0 as isize } else { off };

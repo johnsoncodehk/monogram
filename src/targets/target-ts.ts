@@ -3173,7 +3173,7 @@ function enMoSet(i: number, v: number): void { _mo[i] = v; if (i >= _moN) _moN =
 function enMoLen(): number { return _moN; }
 function enMoCut(n: number): void { _moN = n; }
 function enMoFree(): void { _mo.length = _moN = 0; }
-${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function litText(x: number): string { return _LIDS[x]!; }
+${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\nconst _moK = new Map<number, number>();\nexport const memoKinds = { stored: [] as number[], hit: [] as number[] };\nfunction enMoKind(i: number, k: number): void { _moK.set(i, k); memoKinds.stored[k] = (memoKinds.stored[k] ?? 0) + 1; }\nfunction enMoHit(i: number): void { const k = _moK.get(i)!; memoKinds.hit[k] = (memoKinds.hit[k] ?? 0) + 1; }\n" : ''}function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.

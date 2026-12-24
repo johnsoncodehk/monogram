@@ -4,7 +4,7 @@ import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, FARTHEST_HINT, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
 import { checkContract, damage, slashLexOf, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
-import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
+import { MEMO_KINDS, RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
 import { DEPTH_LIMIT, buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
@@ -467,12 +467,17 @@ const OPERATOR_STATE: Record<string, string[]> = {
   javascriptreact: ['if (x { y(); }\n'.repeat(32)],
   typescriptreact: ['enum <=aa { <= aa , , <<aa , << aa } function <<=aa ( this ) { }', 'enum <=aa { <= aa , <<aa , , << aa } function <<=aa ( this ) { }'],
 };
+// A native call asked again at a token under another context word: `yield` and `await` read as in the body of a function of
+// their kind, then as in a plain block, by attempts of one scope. An answer remembered without the context is wrong there.
+const NATIVE_CONTEXT = ['async m() { await (1, 2, 3, 4, 5, 6, 7, 8, 9 0; yield /a/g + (1, 2, 3, 4, 5, 6, 7, 8, 9 1; [ } ', 'async { 2 , 3 , 4 , 5 , 6 , 7 , yield /', 'async { ; yield 1 , 2 , 3 , 4 , 5 , 6 ,'];
+// A class with ten good methods and twelve that each leave a call open: thirteen attempts of one scope, which read the good ones from what was kept.
+const KEPT_KINDS = [`class A { ${'m() { return a; } '.repeat(10)}${'m() { foo( ; } '.repeat(12)}}`];
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
-  const lib = await import(file) as { parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
+  const lib = await import(file) as { memoKinds: { stored: number[]; hit: number[] }; parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
   const bad: string[] = [];
-  const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? [])];
+  const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? []), ...(ECMASCRIPT.has(c.grammar) ? [...NATIVE_CONTEXT, ...KEPT_KINDS] : [])];
   for (const src of texts) {
     try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }
@@ -490,6 +495,16 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
   for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again, or a kept token list from the text's — ${b}`);
   console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${texts.length} inputs`);
   gate.failures += bad.length;
+  if (ECMASCRIPT.has(c.grammar)) memoKindsRead(c.grammar, lib.memoKinds);
+}
+// A kind of outcome that is stored and never read back costs its storing and gives nothing, and no comparison can see it, for the trees are right:
+// what a native call matched was stored under a level nothing looked up, 295 methods of one class at each of 26 attempts.
+// (Counted in the grammars that have KEPT_KINDS below: the texts of another one need not read back every kind.)
+function memoKindsRead(name: string, m: { stored: number[]; hit: number[] }): void {
+  const dead = MEMO_KINDS.filter((_, k) => (m.stored[k] ?? 0) > 0 && !m.hit[k]);
+  console.log(`  ${name}/typescript: rule memo, outcomes stored / read back by kind: ${MEMO_KINDS.map((x, k) => `${x} ${m.stored[k] ?? 0} / ${m.hit[k] ?? 0}`).join('; ')}`);
+  for (const x of dead) console.log(`      rule memo: a kind of outcome is stored and never read back: ${x}`);
+  gate.failures += dead.length;
 }
 
 // ── The strict interpreter (recovery-family.ts, stage 2) ≡ the native parse ──
