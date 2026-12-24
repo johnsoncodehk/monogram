@@ -9,7 +9,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
-import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1642,7 +1642,7 @@ ${SITES ? `// ── Reuse sites (parser-ir.ts SitePlan): the row table (reuse-f
 let _rec = false;
 let _tn = 0;
 const _NOROWS: Int32Array = new Int32Array(0);
-let _tb = _NOROWS;                   // the table of the parse running, ${SITE_W} ints per row
+let _tb = _NOROWS;                   // the table of the parse running, ${SPAN_ROW_W} ints per row
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
@@ -1666,10 +1666,10 @@ ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old 
 // adopted (the final table is counted once, after the parse).
 let _rcv = false, _obRec = false;
 ` : ''}` : ''}function siteRoom(rows: number): void {
-  const need = rows * ${SITE_W};
+  const need = rows * ${SPAN_ROW_W};
   if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
 }
-${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
+${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SPAN_ROW_W}, (from + rows) * ${SPAN_ROW_W}), at * ${SPAN_ROW_W}); }
 ` : ''}${FLAT_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
 // (a longest match drops the beaten candidate's slots; the table stays the rows of the live slots).
 function _rowsDown(lo: number, mid: number): void {
@@ -1693,11 +1693,11 @@ function _adopt(r: number, rid: number): void {
   if (s + count * _SW > _sp.length) { const a = new Int32Array(Math.max(s + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   // (the tables as locals: one loop over the run, no call in it but the builder's shift)
   const tb = _tb, sp = _sp, hs = _hs, th = _th, oh = _oh;
-  for (let i = tn, q = tn * ${SITE_W}, o = r; i < end; i++, q += ${SITE_W}, o++${ENTRY_MULTI ? '' : ', s += _SW'}) {
-    const kind = tb[q + 9]! & 3;${ENTRY_MULTI ? `
+  for (let i = tn, q = tn * ${SPAN_ROW_W}, o = r; i < end; i++, q += ${SPAN_ROW_W}, o++${ENTRY_MULTI ? '' : ', s += _SW'}) {
+    const kind = tb[q + 5]! & 3;${ENTRY_MULTI ? `
     if (tb[q + 2]! > look) look = tb[q + 2]!;
     // (a head row: its slots are the slot rows before it; a slot row is no node of the count)
-    if (tb[q + 8] !== 0) ra++;
+    if (tb[q + 4] !== 0) ra++;
     if (kind === 3) { th[i] = null; continue; }` : ''}
     let h = oh[o];
     // (the stack's top published first: the CST builder's shift walks on the child stack above it)
@@ -1705,15 +1705,15 @@ function _adopt(r: number, rid: number): void {
     th[i] = h;${ENTRY_MULTI ? '' : `
     if (tb[q + 2]! > look) look = tb[q + 2]!;`}
     hs[n++] = h;
-    sp[s] = tb[q + 4]!; sp[s + 1] = tb[q + 5]!; sp[s + 2] = tb[q]!; sp[s + 3] = tb[q + 6]!; sp[s + 4] = tb[q + 7]!; sp[s + 5] = kind;${ENTRY_MULTI ? `
+    sp[s] = tb[q + 6]!; sp[s + 1] = tb[q + 7]!; sp[s + 2] = tb[q]!; sp[s + 3] = tb[q + 8]!; sp[s + 4] = tb[q + 9]!; sp[s + 5] = kind;${ENTRY_MULTI ? `
     s += _SW;` : ''}
   }
   _n = n;
   maxLook = look;
   _tn = end; _ra ${ENTRY_MULTI ? '= ra' : '+= count'};
-  pos = _tb[end * ${SITE_W} - ${SITE_W - 1}]!;
+  pos = _tb[end * ${SPAN_ROW_W} - ${SPAN_ROW_W - 1}]!;
 }
-` : `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
+` : `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SPAN_ROW_W}, (from + rows) * ${SPAN_ROW_W}), at * ${SPAN_ROW_W}); }
 // Old row r taken as the node at the position, and with it (run: the site is a repetition's whole
 // body) the rows of the iterations after it for as long as the site would adopt each: the next row
 // (pre-order: the row after r's sub-rows) starts where the one before ends, has the site's key and
@@ -1739,10 +1739,10 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   // bound is compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
   const rq = (_bud + _room) >> ${DEPTH_ROW_SHIFT};
   let e = r, end = 0, hm = 0;
-  ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}${entryRid('rid')} === ${ENTRY_GID} && !suf) { do e += ob[e * ${SITE_W} + 3]!; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
-    const o = e * ${SITE_W};
-    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
-    const hq = ob[o + 9]! & ${DEPTH_ROW_MASK};
+  ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}${entryRid('rid')} === ${ENTRY_GID} && !suf) { do e += ob[e * ${SPAN_ROW_W} + 3]!; while (e < rows && ob[e * ${SPAN_ROW_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
+    const o = e * ${SPAN_ROW_W};
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 4] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
+    const hq = ob[o + 5]! & ${DEPTH_ROW_MASK};
     if (hq > rq) break;
     if (hq > hm) hm = hq;${REC_ROWS ? `
     // (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the
@@ -1755,7 +1755,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
     if (moved) {
       const how = siteShift(e);
       if (how < 0) break;
-      const kind = ob[o + 9]! & 3;
+      const kind = ob[o + 5]! & 3;
       if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
       if (how > 0 && e + ob[o + 3]! > _rMarked) _rMarked = e + ob[o + 3]!;` : ''}
     }
@@ -1764,7 +1764,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   }
   if (e === r) return false;
   if ((hm <<= ${DEPTH_ROW_SHIFT}) > _bud) { _room -= hm - _bud; _bud = hm; }
-  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
+  const tn = _tn, count = e - r, tb0 = tn * ${SPAN_ROW_W};
   siteTakeRows(r, tn, count);
   siteAdopted(tn, count);
   // (the tables as locals; the handles copied, a slot for each row that is not a sub-row)
@@ -1774,14 +1774,14 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
   for (let k = 0; k < count; k++) th[tn + k] = oh[r + k];
-  for (let i = tn, q = tb0; i < tn + count; q = i * ${SITE_W}) {
-    const kind = tb[q + 9]! & 3;
+  for (let i = tn, q = tb0; i < tn + count; q = i * ${SPAN_ROW_W}) {
+    const kind = tb[q + 5]! & 3;
     let h = th[i];${ENTRY_SITES ? `
     // (the stack's top published first: the CST builder's shift walks on the child stack above it)
     if (shiftTop && kind !== 0) { _n = n; oh[r + i - tn] = th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }` : ''}
     if (tb[q + 2]! + dt > look) look = tb[q + 2]! + dt;
     hs[n++] = h;
-    sp[sl] = tb[q + 4]! + db; sp[sl + 1] = tb[q + 5]! + db; sp[sl + 2] = tb[q]! + dt; sp[sl + 3] = tb[q + 6]! + db; sp[sl + 4] = tb[q + 7]! + db; sp[sl + 5] = kind;
+    sp[sl] = tb[q + 6]! + db; sp[sl + 1] = tb[q + 7]! + db; sp[sl + 2] = tb[q]! + dt; sp[sl + 3] = tb[q + 8]! + db; sp[sl + 4] = tb[q + 9]! + db; sp[sl + 5] = kind;
     sl += _SW;
     last = tb[q + 1]! + dt;
     i += tb[q + 3]!;
@@ -1819,8 +1819,8 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   // the token count))
   // (z >> 31 is -1 for a relative start, 0 for an absolute one: no branch on the zone)
   let z = 0;
-  const dup = tn0 > 0 && (z = _tb[(tn0 - 1) * ${SITE_W}]!) + (_rSd & (z >> 31)) === s0;
-  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
+  const dup = tn0 > 0 && (z = _tb[(tn0 - 1) * ${SPAN_ROW_W}]!) + (_rSd & (z >> 31)) === s0;
+  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SPAN_ROW_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
   let hq = 0;
   if (_deepAt < 0) { const h = _bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; const nb = b0 > h ? b0 : h; _bud = nb; _room = R - nb; }
@@ -2026,7 +2026,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 function siteHold(st: SiteDoc): boolean {
   if (st.tb === null || _rEnd) { siteEnd(st, false); return false; }${FLAT_SITES ? '' : `
   for (let i = 0; i < _sIvN; i += 2) {
-    const e = _sIv[i]!, kind = st.tb[e * ${SITE_W} + 9]! & 3;
+    const e = _sIv[i]!, kind = st.tb[e * ${SPAN_ROW_W} + 5]! & 3;
     if (kind !== 0) st.th[e] = kind === 1 ? _builder.shift!(st.th[e], -_rBd, -_rTd) : (st.th[e] as any[]).map((x) => _builder.shift!(x, -_rBd, -_rTd));
   }`}
   st.spare = _tb;
@@ -2213,11 +2213,11 @@ ${SITES && !FLAT_SITES && (REC_ROWS || ENTRY_SITES) ? `// rowsAbs: a copy of a t
 // start is negative holds its positions relative to the end, n tokens and ln bytes). It checks that the
 // absolute rows come before the relative ones (siteSeek's unsigned search relies on it).
 function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Array {
-  const out = tb.slice(0, rows * ${SITE_W});
+  const out = tb.slice(0, rows * ${SPAN_ROW_W});
   let rel = false;
-  for (let o = 0; o < out.length; o += ${SITE_W}) {
-    if (out[o]! >= 0) { if (rel) throw new Error(\`row \${o / ${SITE_W}}: an absolute row after a relative one\`); continue; }
-    rel = true; out[o] += n; out[o + 1] += n; out[o + 2] += n; for (let f = 4; f < 8; f++) out[o + f] += ln;
+  for (let o = 0; o < out.length; o += ${SPAN_ROW_W}) {
+    if (out[o]! >= 0) { if (rel) throw new Error(\`row \${o / ${SPAN_ROW_W}}: an absolute row after a relative one\`); continue; }
+    rel = true; out[o] += n; out[o + 1] += n; out[o + 2] += n; for (let f = 6; f < 10; f++) out[o + f] += ln;
   }
   return out;
 }
@@ -2262,20 +2262,20 @@ function assertRows(st: SiteDoc, root: Node): void {
   while (stack.length > 0) { const x = stack.pop()!; inTree.add(x); if ('children' in x) for (const c of x.children) stack.push(c); }
   const seen = new Map<unknown, number>(), open: number[] = [];
   let prevEnd = 0;
-  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
-    const kind = tb[o + 9]! & 3, size = tb[o + 3]!;
-    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SITE_W} + 3]!) open.pop();
+  for (let i = 0, o = 0; i < rows; i++, o += ${SPAN_ROW_W}) {
+    const kind = tb[o + 5]! & 3, size = tb[o + 3]!;
+    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SPAN_ROW_W} + 3]!) open.pop();
     if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]!) throw new Error('tokens row ' + i);
     if (size < 1 || i + size > rows || (kind !== 1 && size !== 1)) throw new Error('size row ' + i);
     if (kind === 1) {
       const nd = st.th[i] as Node;
       if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree');
-      if (tb[o + 4] !== nd.offset || tb[o + 5] !== nd.end) throw new Error('span row ' + i);
+      if (tb[o + 6] !== nd.offset || tb[o + 7] !== nd.end) throw new Error('span row ' + i);
       if (seen.has(nd) && !open.includes(seen.get(nd)!)) throw new Error('row ' + i + ': its node has a row already, not around it');
       seen.set(nd, i);
     }
     if (open.length > 0) {
-      const q = open[open.length - 1]!, qo = q * ${SITE_W};
+      const q = open[open.length - 1]!, qo = q * ${SPAN_ROW_W};
       if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]!) throw new Error('sub-row ' + i + ' outside row ' + q);
     } else { if (tb[o]! < prevEnd) throw new Error('top row ' + i + ' before the end of the one before it'); prevEnd = tb[o + 1]!; }
     open.push(i);
@@ -2291,17 +2291,17 @@ function assertRowsVsNodes(st: SiteDoc, oldRoot: Node): void {
   let kid = 0, prevEnd = 0;
   // (the open rows: a row's sub-rows are the size - 1 rows after it)
   const open: number[] = [];
-  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
-    const kind = tb[o + 9]! & 3, size = tb[o + 3]!;
-    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SITE_W} + 3]!) open.pop();
+  for (let i = 0, o = 0; i < rows; i++, o += ${SPAN_ROW_W}) {
+    const kind = tb[o + 5]! & 3, size = tb[o + 3]!;
+    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SPAN_ROW_W} + 3]!) open.pop();
     if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]!) throw new Error('tok span row ' + i);
     if (size < 1 || i + size > rows || (kind !== 1 && size !== 1)) throw new Error('size row ' + i);
-    if (kind === 1) { const nd = st.th[i] as Node; if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree'); if (tb[o + 4] !== nd.offset || tb[o + 5] !== nd.end) throw new Error('span row ' + i); }
+    if (kind === 1) { const nd = st.th[i] as Node; if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree'); if (tb[o + 6] !== nd.offset || tb[o + 7] !== nd.end) throw new Error('span row ' + i); }
     if (open.length > 0) {
-      const q = open[open.length - 1]!, qo = q * ${SITE_W};
-      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]! || ${entryRid('tb[o + 8]')} === ${ENTRY_GID}) throw new Error('sub-row ' + i + ' outside row ' + q);
+      const q = open[open.length - 1]!, qo = q * ${SPAN_ROW_W};
+      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]! || ${entryRid('tb[o + 4]')} === ${ENTRY_GID}) throw new Error('sub-row ' + i + ' outside row ' + q);
     } else {
-      if (${entryRid('tb[o + 8]')} !== ${ENTRY_GID} || tb[o] !== prevEnd || kind !== 1 || st.th[i] !== oldKids[kid]) throw new Error('entry row ' + i + ' vs root kid ' + kid);
+      if (${entryRid('tb[o + 4]')} !== ${ENTRY_GID} || tb[o] !== prevEnd || kind !== 1 || st.th[i] !== oldKids[kid]) throw new Error('entry row ' + i + ' vs root kid ' + kid);
       prevEnd = tb[o + 1]!; kid++;
     }
     open.push(i);
@@ -2315,27 +2315,27 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
   // (head rows and slot rows: the root's children are the slots' handles in order; each head's
   // tokens follow the one before, its slot rows end where it ends, its size counts them)
   let kid = 0, prevEnd = 0, sub = 0;
-  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
-    const kind = tb[o + 9]! & 3, head = tb[o + 8] !== 0;
+  for (let i = 0, o = 0; i < rows; i++, o += ${SPAN_ROW_W}) {
+    const kind = tb[o + 5]! & 3, head = tb[o + 4] !== 0;
     if (head) {
       if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]! || (i > 0 && tb[o] !== prevEnd)) throw new Error('tok span entry ' + i);
       if (tb[o + 3] !== (kind === 3 ? sub + 1 : 1) || (kind !== 3 && sub !== 0)) throw new Error('size entry ' + i);
-      for (let q = o - sub * ${SITE_W}; q < o; q += ${SITE_W}) if (tb[q + 1] !== tb[o + 1] || tb[q + 2] !== tb[o + 2] || tb[q]! < tb[o]!) throw new Error('slot row of entry ' + i);
+      for (let q = o - sub * ${SPAN_ROW_W}; q < o; q += ${SPAN_ROW_W}) if (tb[q + 1] !== tb[o + 1] || tb[q + 2] !== tb[o + 2] || tb[q]! < tb[o]!) throw new Error('slot row of entry ' + i);
       prevEnd = tb[o + 1]!; sub = 0;
       if (kind === 3) { if (st.th[i] !== null) throw new Error('head entry ' + i); continue; }
     } else { if (kind === 3) throw new Error('slot entry ' + i); sub++; }
     const hs = kind === 0 ? [] : kind === 1 ? [st.th[i]] : st.th[i] as any[];
     for (const h of hs) { if (oldKids[kid] !== h) throw new Error('slot entry ' + i); kid++; }
-    if (kind === 1 && (tb[o + 4] !== (st.th[i] as Node).offset || tb[o + 5] !== (st.th[i] as Node).end)) throw new Error('span entry ' + i);
+    if (kind === 1 && (tb[o + 6] !== (st.th[i] as Node).offset || tb[o + 7] !== (st.th[i] as Node).end)) throw new Error('span entry ' + i);
   }
   if (sub !== 0 || kid !== oldKids.length) throw new Error('entry count vs root kids: ' + kid + ' vs ' + oldKids.length);` : `
   if (rows !== oldKids.length) throw new Error('entry count vs root kids: ' + rows + ' vs ' + oldKids.length);
-  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
+  for (let i = 0, o = 0; i < rows; i++, o += ${SPAN_ROW_W}) {
     const nd = oldKids[i]!;
-    if (tb[o]! > tb[o + 1]! || tb[o + 2]! < tb[o + 1]! || (i > 0 && tb[o - ${SITE_W} + 1] !== tb[o])) throw new Error('tok span entry ' + i);
-    if (tb[o + 3] !== 1 || (tb[o + 9]! & 3) !== 1 || st.th[i] !== nd) throw new Error('slot entry ' + i);
-    if (tb[o + 4] !== nd.offset) throw new Error('off entry ' + i);
-    if (tb[o + 5] !== nd.end) throw new Error('end entry ' + i);
+    if (tb[o]! > tb[o + 1]! || tb[o + 2]! < tb[o + 1]! || (i > 0 && tb[o - ${SPAN_ROW_W} + 1] !== tb[o])) throw new Error('tok span entry ' + i);
+    if (tb[o + 3] !== 1 || (tb[o + 5]! & 3) !== 1 || st.th[i] !== nd) throw new Error('slot entry ' + i);
+    if (tb[o + 6] !== nd.offset) throw new Error('off entry ' + i);
+    if (tb[o + 7] !== nd.end) throw new Error('end entry ' + i);
   }`}
 }
 ` : ''}`;
@@ -2437,6 +2437,7 @@ const TS_ENGINE_OWN = new Set(['bud', 'room', 'deepAt', 'conf', 'capped', 'form'
 const tsLowering: Lowering = {
   // the parser's state is the module's (one parse at a time: _door)
   engine: (f) => (TS_ENGINE_OWN.has(f) ? `_${f}` : f),
+  rowSpans: true,
   units: UNITS,
   ident: tsIdent,
   num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', byte: 'number' },
@@ -3515,9 +3516,9 @@ ${STAY ? `  // A broken text's tree that an edit may keep whole (none of its par
     strictOfSoft = null;`}
     if (d !== 0) {
       const tb = st.tb!, rows = st.th.length;
-      for (let o = 0; o < rows * ${SITE_W}; o += ${SITE_W}) {
+      for (let o = 0; o < rows * ${SPAN_ROW_W}; o += ${SPAN_ROW_W}) {
         const w = tb[o]! < 0 ? st.ln : 0, z = tb[o]! < 0 ? text.length : 0;
-        for (let f = 4; f < 8; f++) tb[o + f] = at(tb[o + f]! + w) - z;
+        for (let f = 6; f < 10; f++) tb[o + f] = at(tb[o + f]! + w) - z;
       }
       st.ln = text.length;
       const todo: Cst[] = [tree.root!];

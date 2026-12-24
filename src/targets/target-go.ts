@@ -2668,7 +2668,7 @@ func (p *engine) fwdOpen(n int) { p.cfwd = make([]int32, n) }
 func (p *engine) fwdAt(i int) int { return int(p.cfwd[i]) }
 func (p *engine) fwdSet(i, x int) { p.cfwd[i] = int32(x) }
 func (p *engine) rowCount() int { return len(p.oh) }
-func (p *engine) rowKind(r int) int { return int(p.ob[r*${SITE_W}+9]) & 3 }
+func (p *engine) rowKind(r int) int { return int(p.ob[r*${SITE_W}+5]) & 3 }
 func (p *engine) rowNode(r int) int { return int(p.oh[r]) }
 func (p *engine) rowNodeSet(r, x int) { p.oh[r] = int32(x) }
 func (p *engine) arCheck(ok bool, what int) { if !ok { panic("arena compaction: " + [...]string{"", "a kid above its parent", "kid ranges out of order", "a row's node is not in the tree"}[what]) } }
@@ -2730,7 +2730,7 @@ ${siteGrowGo(W)}
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
-${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
+${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
@@ -2747,7 +2747,7 @@ func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, b
 	t.rSufTok, t.rSd, t.rSb, t.iv = 1<<30, newN, newLen, t.iv[:0]
 	if t.ob != nil {
 		rows, oldN := len(t.oh), newN-tokDelta
-		t.siteZone(rows, prefix, sufStart-tokDelta, oldN, newLen-byteDelta)
+		t.siteZone(rows, prefix, sufStart-tokDelta, oldN)
 		t.rGa, t.rSufTok = t.siteAt(rows, prefix, oldN), sufStart
 	}`}${REC_ROWS_GO ? `
 	t.rcv, t.obRec, t.rb = false, t.held && st.rec, 0` : ''}
@@ -2807,22 +2807,18 @@ func (p *engine) siteIter(F func() bool, rid int) bool {
 				id = 0
 				if h < 0 { ti, _ := decodeLeaf(h); ts = int(ti) } else { ts = int(p.nodes[h].TokStart) }
 			}
-			off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
-			p.siteRow(tn+j, ts, p.pos, ext, 1, int(off), int(end), 0, 0, id, 1)
+			p.siteRow(tn+j, ts, p.pos, ext, 1, id, 1)
 			p.th[tn+j] = h
 		}
 		if k != 1 {
-			off, end := 0, 0 // (no span without a child: nothing reads a head row's span)
-			if k > 0 { o, _ := cstKidOffEnd(p.nodes, p.kids, p.toks, p.scratch[sb]); _, e := cstKidOffEnd(p.nodes, p.kids, p.toks, p.scratch[sb+k-1]); off, end = int(o), int(e) }
-			p.siteRow(tn+k, s0, p.pos, ext, k+1, off, end, 0, 0, rid, 3)
+			p.siteRow(tn+k, s0, p.pos, ext, k+1, rid, 3)
 			p.th[tn+k] = 0
 			k++
 		}
 		p.tn = tn + k` : `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
-		off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
-		p.siteRow(p.tn, s0, p.pos, ext, 1, int(off), int(end), 0, 0, rid, 1)
+		p.siteRow(p.tn, s0, p.pos, ext, 1, rid, 1)
 		p.th[p.tn] = h
 		p.tn++`}
 	}
@@ -2840,7 +2836,7 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	tn, td, bd := p.tn, 0, 0
 	if p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
 	if td != 0 || bd != 0 { p.rEnd = true }
-	p.siteTakeRun(r, tn, count, td, bd)
+	p.siteTakeRun(r, tn, count, td)
 	hs := p.th[tn : tn+count]
 	copy(hs, p.oh[r:r+count])${ENTRY_MULTI ? `
 	// (a head row's children are the slot rows before it; a slot row is no node of the count; a
@@ -2848,8 +2844,8 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	look := p.maxLook
 	for i, q := 0, tn*${W}; i < count; i, q = i+1, q+${W} {
 		if e := int(p.tb[q+2]); e > look { look = e }
-		if p.tb[q+8] != 0 { p.ra++ }
-		if p.tb[q+9]&3 == 3 { continue }
+		if p.tb[q+4] != 0 { p.ra++ }
+		if p.tb[q+5]&3 == 3 { continue }
 		if td != 0 || bd != 0 { hs[i] = p.shift(&p.scratch, hs[i], bd, td) }
 		p.scratch = append(p.scratch, hs[i])
 	}
@@ -2873,8 +2869,8 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 	// follow the one before, its slot rows end where it ends, its size counts them)
 	tb, kid, prevEnd, sub := st.tb, uint32(0), int32(0), 0
 	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
-		kind := tb[o+9] & 3
-		if tb[o+8] != 0 {
+		kind := tb[o+5] & 3
+		if tb[o+4] != 0 {
 			if tb[o] >= tb[o+1] || tb[o+2] < tb[o+1] || (i > 0 && tb[o] != prevEnd) { panic("tok span entry " + fmt.Sprint(i)) }
 			if (kind == 3 && int(tb[o+3]) != sub+1) || (kind != 3 && (tb[o+3] != 1 || sub != 0)) { panic("size entry " + fmt.Sprint(i)) }
 			for q := o - sub*${W}; q < o; q += ${W} { if tb[q+1] != tb[o+1] || tb[q+2] != tb[o+2] || tb[q] < tb[o] { panic("slot row of entry " + fmt.Sprint(i)) } }
@@ -2890,7 +2886,7 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		if st.th[i] != h { panic("slot entry " + fmt.Sprint(i)) }
 		// (a leaf's token index is checked)
 		ts := uint32(0)
-		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else if off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h); uint32(tb[o+4]) != off || uint32(tb[o+5]) != end { panic("span entry " + fmt.Sprint(i)) } else { ts = p.nodes[h].TokStart }
+		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else { ts = p.nodes[h].TokStart }
 		if uint32(tb[o]) != ts { panic("tokens entry " + fmt.Sprint(i)) }
 	}
 	if sub != 0 || kid != old.KidCount { panic("entry count vs root kids: " + fmt.Sprint(kid) + " vs " + fmt.Sprint(old.KidCount)) }` : `
@@ -2899,11 +2895,8 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		h := p.kids[old.KidStart+uint32(i)]
 		tb := st.tb
 		if tb[o] > tb[o+1] || tb[o+2] < tb[o+1] || (i > 0 && tb[o-${W}+1] != tb[o]) { panic("tok span entry " + fmt.Sprint(i)) }
-		if tb[o+3] != 1 || tb[o+9]&3 != 1 || st.th[i] != h || h < 0 { panic("slot entry " + fmt.Sprint(i)) }
+		if tb[o+3] != 1 || tb[o+5]&3 != 1 || st.th[i] != h || h < 0 { panic("slot entry " + fmt.Sprint(i)) }
 		nd := &p.nodes[h]
-		off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h)
-		if uint32(tb[o+4]) != off { panic("off entry " + fmt.Sprint(i)) }
-		if uint32(tb[o+5]) != end { panic("end entry " + fmt.Sprint(i)) }
 		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("tokens entry " + fmt.Sprint(i)) }
 	}`}
 }
@@ -2947,8 +2940,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	if dup { if !(ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''}) { p.tn = tn0 } } else if ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''} {
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
-		off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
-		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(off), int(end), 0, 0, rid, 1|hq<<2)
+		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, rid, 1|hq<<2)
 		p.th[tn0] = h
 	} else { p.tn = tn0 }
 	if svP > svM { svM = svP }${HOLD_GO ? '\n\tif len(p.lg) > sm { svM = p.lookMap(sm, svM) }' : ''}
@@ -3015,8 +3007,8 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		// (the blocks' first rows visited, a row as a subslice: one bounds check for its fields)
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
-			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }
-			hq := row[9] & ${DEPTH_ROW_MASK}
+			if e != r && (row[0] != end || int(row[4]) != rid || (!suf && int(row[2]) > prefix)) { break }
+			hq := row[5] & ${DEPTH_ROW_MASK}
 			if hq > rq { break }
 			if hq > hm { hm = hq }${REC_ROWS_GO ? `
 			// (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the bar
@@ -3061,9 +3053,9 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 // The entry group's rows (row id ${ENTRY_GID}): one per root child, in order, partitioning the tokens.` : `
 // The outermost rows: in token order.`}
 // rowsAbs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row
-// whose start is negative holds its positions relative to the end, n tokens and ln bytes). It checks
+// whose start is negative holds its positions relative to the end, n tokens). It checks
 // that the absolute rows come before the relative ones (siteSeek's unsigned search relies on it).
-func rowsAbs(tb []int32, rows, n, ln int) []int32 {
+func rowsAbs(tb []int32, rows, n int) []int32 {
 	out := append([]int32(nil), tb[:rows*${W}]...)
 	rel := false
 	for o := 0; o < len(out); o += ${W} {
@@ -3071,13 +3063,12 @@ func rowsAbs(tb []int32, rows, n, ln int) []int32 {
 		if out[o] < 0 {
 			rel = true
 			out[o], out[o+1], out[o+2] = out[o]+int32(n), out[o+1]+int32(n), out[o+2]+int32(n)
-			for f := 4; f < 8; f++ { out[o+f] += int32(ln) }
 		}
 	}
 	return out
 }
 func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
-	tb, rows := rowsAbs(st.tb, len(st.th), st.n, st.ln), len(st.th)
+	tb, rows := rowsAbs(st.tb, len(st.th), st.n), len(st.th)
 	in := make([]bool, len(p.nodes))
 	stack := []int32{oldRoot}
 	for len(stack) > 0 {
@@ -3095,18 +3086,17 @@ func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
 		size := int(tb[o+3])
 		for len(open) > 0 && i >= open[len(open)-1]+int(tb[open[len(open)-1]*${W}+3]) { open = open[:len(open)-1] }
 		if tb[o] >= tb[o+1] || tb[o+2] < tb[o+1] { panic("tok span row " + fmt.Sprint(i)) }
-		if size < 1 || i+size > rows || tb[o+9]&3 != 1 { panic("size row " + fmt.Sprint(i)) }
+		if size < 1 || i+size > rows || tb[o+5]&3 != 1 { panic("size row " + fmt.Sprint(i)) }
 		h := st.th[i]
 		if h < 0 || int(h) >= len(in) || !in[h] { panic("row " + fmt.Sprint(i) + ": its node is not in the tree") }
 		nd := &p.nodes[h]
-		off, end := cstKidOffEnd(p.nodes, p.kids, p.vtk, h)
-		if uint32(tb[o+4]) != off || uint32(tb[o+5]) != end || uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
+		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
 		if len(open) > 0 {
 			q := open[len(open)-1]
 			qo := q * ${W}
-			if tb[o] < tb[qo] || tb[o+1] > tb[qo+1] || tb[o+2] > tb[qo+2] || i+size > q+int(tb[qo+3])${ENTRY_SITES ? ` || tb[o+8]&${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID}` : ''} { panic("sub-row " + fmt.Sprint(i) + " outside row " + fmt.Sprint(q)) }
+			if tb[o] < tb[qo] || tb[o+1] > tb[qo+1] || tb[o+2] > tb[qo+2] || i+size > q+int(tb[qo+3])${ENTRY_SITES ? ` || tb[o+4]&${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID}` : ''} { panic("sub-row " + fmt.Sprint(i) + " outside row " + fmt.Sprint(q)) }
 		} else {${ENTRY_SITES ? `
-			if tb[o+8]&${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID} || tb[o] != prevEnd || kid >= old.KidCount || h != p.kids[old.KidStart+kid] { panic("entry row " + fmt.Sprint(i) + " vs root kid " + fmt.Sprint(kid)) }
+			if tb[o+4]&${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID} || tb[o] != prevEnd || kid >= old.KidCount || h != p.kids[old.KidStart+kid] { panic("entry row " + fmt.Sprint(i) + " vs root kid " + fmt.Sprint(kid)) }
 			kid++` : `
 			if tb[o] < prevEnd { panic("row " + fmt.Sprint(i) + " before the row ahead of it") }`}
 			prevEnd = tb[o+1]
@@ -3480,22 +3470,21 @@ func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 \text := p.pos
 \tif l := p.lookEnd(); l > ext { ext = l }
 \tif ok && p.pos > s0 {
-\t\th, kind, off, end${ENTRY_MULTI ? ', size' : ''} := int32(0), 0, p.toks[s0].Off, p.toks[p.pos-1].End${ENTRY_MULTI ? ', 1' : ''}
+\t\th, kind${ENTRY_MULTI ? ', size' : ''} := int32(0), 0${ENTRY_MULTI ? ', 1' : ''}
 \t\tswitch len(p.scratch) - sb {
 \t\tcase 0:
-\t\tcase 1: h, kind = p.scratch[sb], 1; off, end = p.b.SpanOf(h, p.toks)
+\t\tcase 1: h, kind = p.scratch[sb], 1
 \t\tdefault:${ENTRY_MULTI ? `
 \t\t\t// k slot rows (row id 0; the builder's handles are opaque: a slot row starts where its head
 \t\t\t// does), then the iteration's head row (kind 3, size k + 1)
 \t\t\tfor j := sb; j < len(p.scratch); j++ {
-\t\t\t\to, e := p.b.SpanOf(p.scratch[j], p.toks)
-\t\t\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, int(o), int(e), 0, 0, 0, 1)
+\t\t\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, 0, 1)
 \t\t\t\tp.th[p.tn] = p.scratch[j]
 \t\t\t\tp.tn++
 \t\t\t}
 \t\t\th, kind, size = 0, 3, len(p.scratch)-sb+1` : ` panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one")`}
 \t\t}
-\t\tp.siteRow(p.tn, s0, p.pos, ext, ${ENTRY_MULTI ? 'size' : '1'}, int(off), int(end), 0, 0, rid, kind)
+\t\tp.siteRow(p.tn, s0, p.pos, ext, ${ENTRY_MULTI ? 'size' : '1'}, rid, kind)
 \t\tp.th[p.tn] = h
 \t\tp.tn++
 \t}
@@ -3511,7 +3500,7 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tcount := p.siteRun(len(p.oh), r, p.pos, rid, p.rPrefix)
 \ttn, td, bd := p.tn, 0, 0
 \tif p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
-\tp.siteTakeRun(r, tn, count, td, bd)` : `
+\tp.siteTakeRun(r, tn, count, td)` : `
 \t// (the table is in pre-order, but this engine records the entry group's rows only: rows of one
 \t// slot each, none below another; the run: rows that start where the one before ends, with the key,
 \t// before the edit read nothing past it)
@@ -3520,7 +3509,7 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tob, rows, suf, sd := p.ob, p.rGa, p.pos >= p.rSuf, 0
 \tif suf { rows, sd = len(p.oh), p.rSd }
 \te, end := r, int32(0)
-\tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+8]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
+\tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+4]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
 \tcount, tn, td, bd := e-r, p.tn, 0, 0
 \tif suf { td, bd = p.rTd, p.rBd }
 \tp.siteTakeRows(r, tn, count)
@@ -3532,9 +3521,9 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
 \t\tif e := int(p.tb[q+2])${FLAT_SITES ? '' : ' + sd'}; e > look { look = e }${ENTRY_MULTI ? `
-\t\tif p.tb[q+8] != 0 { p.ra++ } // (an iteration of several slots counts once, its head row; a multi-slot group has a flat table)
-\t\tif k := p.tb[q+9] & 3; k == 0 || k == 3 { continue }` : `
-\t\tif p.tb[q+9]&3 == 0 { continue }`}
+\t\tif p.tb[q+4] != 0 { p.ra++ } // (an iteration of several slots counts once, its head row; a multi-slot group has a flat table)
+\t\tif k := p.tb[q+5] & 3; k == 0 || k == 3 { continue }` : `
+\t\tif p.tb[q+5]&3 == 0 { continue }`}
 \t\tif sh != nil { hs[i] = sh.Shift(hs[i], bd, td) }
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
@@ -4748,7 +4737,7 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []int, []Diagno
 // row's span and tokens, and a node under one row only unless the
 // other row is open around it.
 func (p *engine) assertRows(st *siteDoc, root int32) {
-	tb, th := rowsAbs(st.tb, len(st.th), st.n, st.ln), st.th
+	tb, th := rowsAbs(st.tb, len(st.th), st.n), st.th
 	in := make([]bool, len(p.nodes))
 	stack := []int32{root}
 	for len(stack) > 0 {
@@ -4763,7 +4752,7 @@ func (p *engine) assertRows(st *siteDoc, root int32) {
 	prevEnd := int32(0)
 	for i := range th {
 		t := tb[i*${SITE_W} : i*${SITE_W}+${SITE_W}]
-		kind, size := t[9]&3, int(t[3])
+		kind, size := t[5]&3, int(t[3])
 		for len(open) > 0 && i >= open[len(open)-1]+int(tb[open[len(open)-1]*${SITE_W}+3]) { open = open[:len(open)-1] }
 		if t[0] >= t[1] || t[2] < t[1] { panic("tokens row " + fmt.Sprint(i)) }
 		if size < 1 || i+size > len(th) || (kind != 1 && size != 1) { panic("size row " + fmt.Sprint(i)) }
@@ -4771,8 +4760,7 @@ func (p *engine) assertRows(st *siteDoc, root int32) {
 			h := th[i]
 			if h < 0 || int(h) >= len(in) || !in[h] { panic("row " + fmt.Sprint(i) + ": its node is not in the tree") }
 			nd := &p.nodes[h]
-			off, end := cstKidOffEnd(p.nodes, p.kids, p.toks, h)
-			if uint32(t[4]) != off || uint32(t[5]) != end || uint32(t[0]) != nd.TokStart || uint32(t[1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
+			if uint32(t[0]) != nd.TokStart || uint32(t[1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
 			if j, ok := seen[h]; ok {
 				around := false
 				for _, q := range open { if q == j { around = true } }
@@ -5066,7 +5054,7 @@ func (d *TotalDoc) strictOfDoc(adopt bool, prefix, sufStart, tokDelta, byteDelta
 	}
 }
 ` : ''}${STAY_GO ? `// move: the edit left the tokens as the parse reads them (relexHeld: every token's end at or before a stays, the others move by delta):
-// the tree stays (a node names its tokens, one without a child its place), its rows and its diagnostics move; -1: the lexer's errors are others, the mending lex is wanted, or the text parses.
+// the tree stays (a node names its tokens, one without a child its place), its rows too, its diagnostics move; -1: the lexer's errors are others, the mending lex is wanted, or the text parses.
 func (d *TotalDoc) move(a, b, delta, prefix, suffix int) int {
 	at := func(p int) int { if p >= b { return p + delta }; return p }
 	lx := lexDiags(d.text, d.tk, d.flags)
@@ -5079,12 +5067,6 @@ ${ir.slash ? `	if d.soft {
 ` : ''}	p := &d.e
 	p.toks = d.tk
 	if delta != 0 {
-		tb := d.st.tb
-		for o := 0; o < len(d.st.th)*${SITE_W}; o += ${SITE_W} {
-			was, is := 0, 0
-			if tb[o] < 0 { was, is = d.st.ln, len(d.text) }
-			for f := o + 4; f < o+8; f++ { tb[f] = int32(at(int(tb[f])+was) - is) }
-		}
 		d.st.ln = len(d.text)
 		if !d.found {
 			d.found, d.voids = true, d.voids[:0]

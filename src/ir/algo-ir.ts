@@ -364,6 +364,9 @@ export interface Lowering {
   // The lexer of a grammar with elements inside code does not record the states of a document's tokens itself: a step for each token does
   // (relex-family.ts records, where the reason stands).
   stepsElements?: true;
+  // The rows of the reuse sites hold their nodes' byte positions (reuse-family.ts): the parser pushes an adopted node with them. TypeScript
+  // does; the others read a node's span from the node, and would only store, copy and shift the four numbers.
+  rowSpans?: true;
   // A document's lists of states and of rows, full, get the room the rest of the text asks for (room.algo.ts), as its tokens and nodes do in
   // every target; without it they double, or grow by half. Go takes it: opening a document allocates 30 to 47% less (six of nine large
   // files) and a parse pays nothing. Rust does not: a document held 4 to 21% less there, but opening checker.ts took 0.7 to 0.9% more

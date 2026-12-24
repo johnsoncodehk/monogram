@@ -107,7 +107,7 @@ const sitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => (FLAT
 // parse adopted counted (ra). The table a parse fills (tb / th) and the one it reads (ob / oh) are
 // two buffers: begin swaps them, so the table being filled is never the table being read.
 const entrySitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/// Reuse sites of the entry group: each iteration of the entry repetition that consumed has a row
-/// (${SITE_W} ints: its tokens, the tokens its parse read, its span, its slot) and its handle, made only by
+/// (${SITE_W} ints: its tokens, the tokens its parse read, its slot) and its handle, made only by
 /// the entry rule's recording form (sparse_${ir.entry}: a document's parse, begin .. end); the rows
 /// partition the tokens in order. Between parses tb / th are the document's table (ok: its text has a
 /// tree); during a parse ob / oh are the table before the edit (adopt: nodes may be taken from it),
@@ -160,25 +160,24 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
         self.ra
     }
 ${HOLD_FN_RS()}
-    /// The document's rows as the entries Builder::validate_entries checks against the tree.
-    fn entry_metas(&self) -> Vec<EntryMeta> {${ENTRY_MULTI_RS ? `
+    /// The document's rows as the entries Builder::validate_entries checks against the tree (their spans are the nodes').
+    fn entry_metas<B: Builder<H = H>>(&self, b: &B, toks: &[Tok]) -> Vec<EntryMeta> {${ENTRY_MULTI_RS ? `
         // One per site row: a head row (kind 3) with its slot rows' count and span (first to last).
         let (mut out, mut sub) = (Vec::new(), 0usize);
         for i in 0..self.th.len() {
             let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}];
-            if t[8] == 0 { assert!(t[9] & 3 == 1 && t[3] == 1, "slot row {}", i); sub += 1; continue; }
-            let (kids, off, end) = if t[9] & 3 == 3 {
+            if t[4] == 0 { assert!(t[5] & 3 == 1 && t[3] == 1, "slot row {}", i); sub += 1; continue; }
+            let (kids, off, end) = if t[5] & 3 == 3 {
                 assert!(t[3] as usize == sub + 1, "size of head row {}", i);
-                let (a, b) = ((i - sub) * ${SITE_W}, (i - 1) * ${SITE_W});
-                for q in (a..o).step_by(${SITE_W}) { assert!(self.tb[q + 1] == t[1] && self.tb[q + 2] == t[2], "slot row of head row {}", i); }
-                if sub == 0 { (0, 0, 0) } else { (sub as u32, self.tb[a + 4] as u32, self.tb[b + 5] as u32) }
-            } else { assert!(sub == 0, "slot rows before row {}", i); ((t[9] & 3) as u32, t[4] as u32, t[5] as u32) };
+                for q in ((i - sub) * ${SITE_W}..o).step_by(${SITE_W}) { assert!(self.tb[q + 1] == t[1] && self.tb[q + 2] == t[2], "slot row of head row {}", i); }
+                if sub == 0 { (0, 0, 0) } else { (sub as u32, b.span_of(self.th[i - sub], toks).0, b.span_of(self.th[i - 1], toks).1) }
+            } else { assert!(sub == 0, "slot rows before row {}", i); let (off, end) = if t[5] & 3 == 1 { b.span_of(self.th[i], toks) } else { (0, 0) }; ((t[5] & 3) as u32, off, end) };
             out.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off, end, kid_count: kids });
             sub = 0;
         }
         assert!(sub == 0, "slot rows after the last head row");
         out` : `
-        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 } }).collect()`}
+        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; let (off, end) = if t[5] & 3 == 1 { b.span_of(self.th[i], toks) } else { (0, 0) }; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off, end, kid_count: (t[5] & 3) as u32 } }).collect()`}
     }
 }
 `;
@@ -240,7 +239,6 @@ impl<H: Copy> Sites<H> {
     ${RS_INLINE}
     fn site_sd(&self) -> isize { self.r_sd }
     ${RS_INLINE}
-    fn site_sb(&self) -> isize { self.r_sb }
     ${RS_INLINE}
     fn site_iv_len(&self) -> isize { (self.iv.len() >> 1) as isize }
     ${RS_INLINE}
@@ -283,7 +281,7 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.iv.clear();
         if self.adopt {
             let (rows, old_n, old_suf) = (self.oh.len() as isize, new_n as isize - td, suf as isize - td);
-            self.site_zone(rows, prefix as isize, old_suf, old_n, new_len as isize - bd);
+            self.site_zone(rows, prefix as isize, old_suf, old_n);
             self.r_ga = self.site_at(rows, prefix as isize, old_n); self.r_suf_tok = suf as isize;
         }
         self.tn = 0; self.r_hint = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
@@ -308,20 +306,20 @@ ${HOLD_FN_RS()}
 /// group's (row id ${ENTRY_GID}), partitioning the tokens in order, handed to the builder as the entry
 /// list (Builder::validate_entries: CstBuilder checks them against the root's children).` : 'in token order.'}
 /// rows_abs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
-/// start is negative holds its positions relative to the end, n tokens and ln bytes). It checks that the
+/// start is negative holds its positions relative to the end, n tokens). It checks that the
 /// absolute rows come before the relative ones (site_seek's unsigned search relies on it).
-fn rows_abs(tb: &[i32], rows: usize, n: isize, ln: isize) -> Vec<i32> {
+fn rows_abs(tb: &[i32], rows: usize, n: isize) -> Vec<i32> {
     let mut out = tb[..rows * ${SITE_W}].to_vec();
     let mut rel = false;
     for o in (0..out.len()).step_by(${SITE_W}) {
-        if out[o] < 0 { rel = true; for f in 0..3 { out[o + f] += n as i32; } for f in 4..8 { out[o + f] += ln as i32; } }
+        if out[o] < 0 { rel = true; for f in 0..3 { out[o + f] += n as i32; } }
         else { assert!(!rel, "row {}: an absolute row after a relative one", o / ${SITE_W}); }
     }
     out
 }
-fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H], n: isize, ln: isize${ENTRY_SITES_RS ? ', root: B::H' : ''}) {
+fn assert_rows_vs_nodes<B: Builder>(b: &B, ${ENTRY_SITES_RS ? 'toks: &[Tok], ' : ''}tb: &[i32], th: &[B::H], n: isize${ENTRY_SITES_RS ? ', root: B::H' : ''}) {
     let rows = th.len();
-    let tb = &rows_abs(tb, rows, n, ln)[..];
+    let tb = &rows_abs(tb, rows, n)[..];
     let mut open: Vec<usize> = Vec::new();
     let mut prev_end = 0i32;${ENTRY_SITES_RS ? `
     // (not named entries: test/bench-rust-profile/patch-count.ts reads that name as the old Parser field)
@@ -332,18 +330,18 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
         let size = t[3] as usize;
         while let Some(&q) = open.last() { if i >= q + tb[q * ${SITE_W} + 3] as usize { open.pop(); } else { break; } }
         assert!(t[0] < t[1] && t[2] >= t[1], "tok span row {}", i);
-        assert!(size >= 1 && i + size <= rows && t[9] & 3 <= 1 && (t[9] & 3 == 1 || size == 1), "size row {}", i);
-        if t[9] & 3 == 1 {
+        assert!(size >= 1 && i + size <= rows && t[5] & 3 <= 1 && (t[5] & 3 == 1 || size == 1), "size row {}", i);
+        if t[5] & 3 == 1 {
             let (ts, te) = b.tok_range(th[i]);
-            let (off, end) = b.span_of(th[i], toks);
-            assert!(ts as i32 == t[0] && te as i32 == t[1] && off as i32 == t[4] && end as i32 == t[5], "span row {}", i);
+            assert!(ts as i32 == t[0] && te as i32 == t[1], "span row {}", i);
         }
         if let Some(&q) = open.last() {
             let p = &tb[q * ${SITE_W}..q * ${SITE_W} + ${SITE_W}];
-            assert!(t[0] >= p[0] && t[1] <= p[1] && t[2] <= p[2] && i + size <= q + p[3] as usize${ENTRY_SITES_RS ? ` && t[8] & ${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID}` : ''}, "sub-row {} outside row {}", i, q);
+            assert!(t[0] >= p[0] && t[1] <= p[1] && t[2] <= p[2] && i + size <= q + p[3] as usize${ENTRY_SITES_RS ? ` && t[4] & ${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID}` : ''}, "sub-row {} outside row {}", i, q);
         } else {${ENTRY_SITES_RS ? `
-            assert!(t[8] & ${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID} && t[0] == prev_end, "entry row {}", i);
-            ents.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 });` : `
+            assert!(t[4] & ${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID} && t[0] == prev_end, "entry row {}", i);
+            let (off, end) = if t[5] & 3 == 1 { b.span_of(th[i], toks) } else { (0, 0) };
+            ents.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off, end, kid_count: (t[5] & 3) as u32 });` : `
             assert!(t[0] >= prev_end, "row {} before the row ahead of it", i);`}
             prev_end = t[1];
         }
@@ -355,9 +353,9 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
 // validate: the document's rows against its tree before an edit's parse (a flat entry table: its
 // entries, Builder::validate_entries; nested rows: assert_rows_vs_nodes).
 // (they are checked over the tokens before the edit, `old_tk`: the relex has taken the document's; rowToksRs)
-const rowCheckRs = (b: string, toks = '&old_tk'): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r, ${toks});` : `assert_rows_vs_nodes(&${b}, ${toks}, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
-// Whether rowCheckRs reads old_tk: a copy of the tokens before the edit, made only with validation.
-const rowToksRs = (): boolean => sitesRs();
+const rowCheckRs = (b: string, toks = '&old_tk'): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(&${b}, ${toks}), r, ${toks});` : `assert_rows_vs_nodes(&${b}, ${ENTRY_SITES_RS ? `${toks}, ` : ''}&self.st.tb, &self.st.th, self.st.n${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
+// Whether rowCheckRs reads old_tk, for the byte span of an entry's node: a copy of the tokens before the edit, made only with validation.
+const rowToksRs = (): boolean => sitesRs() && (FLAT_RS || ENTRY_SITES_RS);
 // The parser's side: a site's call of a rule (from a recording form), or an entry group's iteration.
 const siteFnsRs = (): string => (FLAT_RS ? entrySiteFnsRs() : preSiteFnsRs());
 // A row's slot is what the iteration left on the child list: one handle (kind 1), or none when the
@@ -380,24 +378,24 @@ const entrySiteFnsRs = (): string => `
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }
         if ok && self.pos > s0 {
-            let (h, kind, off, end) = match self.scratch.len() - sb {
-                0 => (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end),
-                1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
+            let (h, kind) = match self.scratch.len() - sb {
+                0 => (B::dummy_h(), 0),
+                1 => (self.scratch[sb], 1),
 ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's handles are opaque: a slot row starts where its
                 // head does), then the iteration's head row (kind 3, size n + 1)
                 n => {
                     for j in sb..sb + n {
-                        let h = self.scratch[j]; let (off, end) = self.b.span_of(h, &self.toks);
+                        let h = self.scratch[j];
                         let at = self.st.tn;
-                        self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, off as isize, end as isize, 0, 0, 0, 1);
+                        self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, 0, 1);
                         self.st.th.truncate(at); self.st.th.push(h);
                         self.st.tn = at + 1;
                     }
-                    (B::dummy_h(), 3, 0, 0)
+                    (B::dummy_h(), 3)
                 }` : `                n => panic!("reuse site: an iteration of the entry repetition left {} children, not one", n),`}
             };
             let at = self.st.tn;
-            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, ${ENTRY_MULTI_RS ? `if kind == 3 { (self.scratch.len() - sb + 1) as isize } else { 1 }` : '1'}, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, ${ENTRY_MULTI_RS ? `if kind == 3 { (self.scratch.len() - sb + 1) as isize } else { 1 }` : '1'}, rid, kind);
             self.st.th.truncate(at); self.st.th.push(h);
             self.st.tn = at + 1;
         }
@@ -415,7 +413,7 @@ ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's hand
         let tn = self.st.tn;
         let (td, bd) = if self.pos as isize >= prefix { (self.st.td, self.st.bd) } else { (0, 0) };
         if td != 0 || bd != 0 { self.st.r_end = true; }
-        self.st.site_take_run(r, tn as isize, count as isize, td, bd);
+        self.st.site_take_run(r, tn as isize, count as isize, td);
         self.st.th.truncate(tn);
         let mut look = self.max_look;
         for i in 0..count {
@@ -423,9 +421,9 @@ ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's hand
             let e = self.st.tb[q + 2] as usize; if e > look { look = e; }
             let mut h = self.st.oh[r as usize + i];${ENTRY_MULTI_RS ? `
             // (a head row's children are the slot rows before it; a slot row is no node of the count)
-            if self.st.tb[q + 8] != 0 { self.st.ra += 1; }
-            if self.st.tb[q + 9] & 3 == 1 {` : `
-            if self.st.tb[q + 9] & 3 != 0 {`}
+            if self.st.tb[q + 4] != 0 { self.st.ra += 1; }
+            if self.st.tb[q + 5] & 3 == 1 {` : `
+            if self.st.tb[q + 5] & 3 != 0 {`}
                 if td != 0 || bd != 0 { h = self.b.shift(h, bd, td); }
                 self.scratch.push(h);
             }
@@ -484,13 +482,13 @@ ${HOLD_RS ? '        let sm = self.tr.lg.len();\n' : ''}        self.look_reset(
         if dup {
             if !(ok && self.pos > s0${SITE_TF_RS ? ' && (self.tf < s0 as isize || self.tf + 1 < ext as isize)' : ''} && self.scratch.len() - sb == 1) { self.st.tn = tn0; self.st.th.truncate(tn0); }
         } else if ok && self.pos > s0${SITE_TF_RS ? ' && (self.tf < s0 as isize || self.tf + 1 < ext as isize)' : ''} {
-            let (h, kind, off, end) = match self.scratch.len() - sb {
-                0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end) }
-                1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
+            let (h, kind) = match self.scratch.len() - sb {
+                0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0) }
+                1 => (self.scratch[sb], 1),
                 n => panic!("reuse site: the call left {} children, not one node", n),
             };
             let size = self.st.tn - tn0;
-            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind | hq << 2);
+            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, rid, kind | hq << 2);
             self.st.th[tn0] = h;
         } else { self.st.tn = tn0; }
 ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, sv as isize) as _; }\n' : ''}        self.max_look = if ext > sv { ext } else { sv };
@@ -536,7 +534,7 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
-                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
+                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 5]);
                 if e != r && x as isize > prefix { break; }
                 if x > ext { ext = x; }
                 if f & 3 == 1 { self.scratch.push(self.st.oh[e]); }
@@ -548,7 +546,7 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
             if moved { self.st.r_end = true; let at = self.st.site_iv_len(); self.st.site_iv_ins(at, r as isize, rows as isize); self.st.r_marked = rows; }
             while e < rows {
                 let o = e * ${SITE_W};
-                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
+                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 5]);
                 if x > ext { ext = x; }
                 if f & 3 == 1 {
                     let h = if moved { let h = self.b.shift(self.st.oh[e], bd, td); self.st.oh[e] = h; h } else { self.st.oh[e] };
@@ -560,9 +558,9 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
         } else ` : ''}{
             while e < rows {
                 let o = e * ${SITE_W};
-                let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 8]);
+                let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 4]);
                 if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }
-                let hq = (self.st.ob[o + 9] >> 2 & 31) as isize;
+                let hq = (self.st.ob[o + 5] >> 2 & 31) as isize;
                 if hq * ${DEPTH_QUANT} > rr { break; }
                 if hq > hm { hm = hq; }${REC_ROWS_RS ? `
                 // (a block run of the recovering parse, en_run: the row's look ends more than 2 tokens before the
@@ -580,12 +578,12 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
                     let how = self.st.site_shift(e as isize);
                     if how < 0 { break; }
                     if how > 0 {
-                        if self.st.ob[o + 9] & 3 == 1 { let h = self.b.shift(self.st.oh[e], bd, td); self.st.oh[e] = h; }${ENTRY_SITES_RS ? `
+                        if self.st.ob[o + 5] & 3 == 1 { let h = self.b.shift(self.st.oh[e], bd, td); self.st.oh[e] = h; }${ENTRY_SITES_RS ? `
                         if e + size as usize > self.st.r_marked { self.st.r_marked = e + size as usize; }` : ''}
                     }
                 }
                 if x > ext { ext = x; }
-                if self.st.ob[o + 9] & 3 == 1 { self.scratch.push(self.st.oh[e]); }
+                if self.st.ob[o + 5] & 3 == 1 { self.scratch.push(self.st.oh[e]); }
                 end = en;
                 e += size as usize;
                 if !run { break; }
@@ -3438,7 +3436,7 @@ ${VOIDS_RS ? `    ${RS_INLINE} fn ar_voids_set(&mut self, on: bool) { *self.void
     ${RS_INLINE} fn fwd_at(&self, i: isize) -> isize { self.fwd[i as usize] as isize }
     ${RS_INLINE} fn fwd_set(&mut self, i: isize, x: isize) { self.fwd[i as usize] = x as i32; }
     ${RS_INLINE} fn row_count(&self) -> isize { self.th.len() as isize }
-    ${RS_INLINE} fn row_kind(&self, r: isize) -> isize { (self.tb[r as usize * ${SITE_W} + 9] & 3) as isize }
+    ${RS_INLINE} fn row_kind(&self, r: isize) -> isize { (self.tb[r as usize * ${SITE_W} + 5] & 3) as isize }
     ${RS_INLINE} fn row_node(&self, r: isize) -> isize { self.th[r as usize] as isize }
     ${RS_INLINE} fn row_node_set(&mut self, r: isize, x: isize) { self.th[r as usize] = x as i32; }
     fn ar_check(&self, ok: bool, what: isize) { if !ok { panic!("arena compaction: {}", ["", "a kid above its parent", "kid ranges out of order", "a row's node is not in the tree"][what as usize]); } }
@@ -3546,7 +3544,7 @@ ${sitesRs() ? `        let (mut reused, mut live_ok) = (0usize, true);
         } else {
 ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv.len()).step_by(2) {
                 let e = p.st.iv[i] as usize;
-                if p.st.ob[e * ${SITE_W} + 9] & 3 == 1 { let h = p.b.shift(p.st.oh[e], -p.st.bd, -p.st.td); p.st.oh[e] = h; }
+                if p.st.ob[e * ${SITE_W} + 5] & 3 == 1 { let h = p.b.shift(p.st.oh[e], -p.st.bd, -p.st.td); p.st.oh[e] = h; }
             } }
 `}            if p.st.hold() { p.b.restore(mark); } else { self.root = None; }
         }
@@ -5839,9 +5837,8 @@ ${REC_ROWS_RS ? `/// validate, any table of a total document (a recovered tree's
 /// end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the tree with
 /// the row's span, and a node under one row only unless the other
 /// row is open around it.
-fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32, n: isize, ln: isize) {
-    let tb = &rows_abs(tb, th.len(), n, ln)[..];
-    let toks: &[Tok] = match b.toks() { Some(t) => t, None => &[] };
+fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32, n: isize) {
+    let tb = &rows_abs(tb, th.len(), n)[..];
     let mut in_tree = vec![false; b.nodes.len()];
     let mut stack = vec![root];
     while let Some(x) = stack.pop() {
@@ -5856,15 +5853,13 @@ fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32, n: isize, ln: 
     for i in 0..th.len() {
         let o = i * ${SITE_W};
         let t = &tb[o..o + ${SITE_W}];
-        let (kind, size) = (t[9] & 3, t[3] as usize);
+        let (kind, size) = (t[5] & 3, t[3] as usize);
         while let Some(&q) = open.last() { if i >= q + tb[q * ${SITE_W} + 3] as usize { open.pop(); } else { break; } }
         assert!(t[0] < t[1] && t[2] >= t[1], "tokens row {}", i);
         assert!(size >= 1 && i + size <= th.len() && (kind == 1 || size == 1), "size row {}", i);
         if kind == 1 {
             let h = th[i];
             if h >= 0 { assert!(in_tree[h as usize], "row {}: its node is not in the tree", i); }
-            let (off, end) = b.span_of(h, toks);
-            assert!(off as i32 == t[4] && end as i32 == t[5], "span row {}", i);
             if let Some(&j) = seen.get(&h) { assert!(open.contains(&j), "row {}: its node has a row already, not around it", i); }
             seen.insert(h, i);
         }
@@ -6073,7 +6068,7 @@ ${REC_ROWS_RS && ir.slash ? `            if self.soft {
             }
 ` : ''}            ${STAY_RS ? `if let (Some(mut kept), Some((a, b)), Some((_, _, _, bd)), Some(r)) = (kept, held, edit, old_root) {
                 // The edit left the tokens as the parse reads them (every token's end at or before a stays, the others move by bd): the tree stays
-                // (a node names its tokens, one without a child its place), its rows and its diagnostics move, where the lexer's errors are the same too.
+                // (a node names its tokens, one without a child its place), its rows too, its diagnostics move, where the lexer's errors are the same too.
                 let _ = a;
                 let at = |p: isize| if p >= b { p + bd } else { p };
                 let lx = lex_diags(&self.text, &p.toks, &self.flags);
@@ -6081,12 +6076,7 @@ ${REC_ROWS_RS && ir.slash ? `            if self.soft {
                     && (kept.rep.is_empty() || !mend_ask(&self.text, &p.toks.v))   // (a text that parses was not asked)
                 ` : ' '}{
                     if bd != 0 {
-                        let (was, is) = (p.st.ln, self.text.len() as isize);
-                        for row in p.st.tb.chunks_exact_mut(${SITE_W}).take(p.st.th.len()) {
-                            let (w, z) = if row[0] < 0 { (was, is) } else { (0, 0) };
-                            for x in &mut row[4..8] { *x = (at(*x as isize + w) - z) as i32; }
-                        }
-                        p.st.ln = is;
+                        p.st.ln = self.text.len() as isize;
                         // (the nodes without a child, which alone hold a place in the text: found at the first edit the tree is kept over)
                         let nodes = &mut p.b.nodes;
                         for i in kept.voids.get_or_insert_with(|| (0..nodes.len() as u32).filter(|i| nodes[*i as usize].kid_count == 0).collect()) {
@@ -6106,7 +6096,7 @@ ${REC_ROWS_RS && ir.slash ? `            if self.soft {
                     std::mem::swap(&mut p.st, &mut self.st);
                     self.rtree = Some(r); self.stay = Some(kept);
                     self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
-                    if self.validate { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); }
+                    if self.validate { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n); }
                     return n;
                 }
             }
@@ -6137,7 +6127,7 @@ ${REC_ROWS_RS && ir.slash ? `            if self.soft {
                 if edit.is_none() { self.baseline = p.b.arena_len(); }
                 self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
 ${STAY_RS ? `${ir.elements?.signature ? '                self.tr.sig |= sig;\n' : ''}                if self.st.ok${mend ? ' && !ask' : ''}${ir.elements?.signature ? ' && !self.tr.sig' : ''} { self.stay = Some(Stay { rep, lx: lex_diags(&self.text, &self.b.toks, &self.flags), no, voids: None }); }
-` : ''}                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
+` : ''}                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n); } }
                 return n;
             }` : ''}
             if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
@@ -6148,7 +6138,7 @@ ${REC_ROWS_RS ? `${mend ? '            if root.is_some() {\n' : ''}            /
             if edit.is_none() { self.baseline = p.b.arena_len(); }
             self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
 ${STAY_RS ? `            if self.st.ok && !self.errs.is_empty()${ir.elements?.signature ? ' && !self.tr.sig' : ''} { self.stay = Some(Stay { rep: Vec::new(), lx: lex_diags(&self.text, &self.b.toks, &self.flags), no: None, voids: None }); }
-` : ''}            if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
+` : ''}            if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n); } }
             return n;
 ${mend ? `            }
             self.st.rec_tree = false;

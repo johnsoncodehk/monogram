@@ -36,7 +36,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
-import { ENTRY_GID, ENTRY_HEAD_GID, SITE_W, SITE_WORD_SHIFT } from '../src/ir/parser-ir.ts';
+import { ENTRY_GID, ENTRY_HEAD_GID, SITE_W, SITE_WORD_SHIFT, SPAN_ROW_W } from '../src/ir/parser-ir.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
@@ -251,10 +251,10 @@ function tsProbeSource(lib: string): string {
   const hook = '    align(): Align | null { return align; },';
   const n = lib.split(hook).length - 1;
   if (n !== 1) throw new Error(`probe: expected the Doc object (1 hook), found ${n}`);
-  const id = (o: string) => `(st.tb[${o} + 8]! & ${(1 << SITE_WORD_SHIFT) - 1})`;
+  const id = (o: string) => `(st.tb[${o} + 4]! & ${(1 << SITE_WORD_SHIFT) - 1})`;
   return lib.split(hook).join(`${hook}
-    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} === ${ENTRY_GID} || ${id('o')} === ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z]); } return out; },
-    __nested(w: boolean): [number, number, number, number, string][] { const out: [number, number, number, number, string][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} !== 0 && ${id('o')} !== ${ENTRY_GID} && ${id('o')} !== ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z, st.tb[o + 8]!, w ? '' : JSON.stringify(st.th[r])]); } return out; },`) + TS_PROBE_ROWS;
+    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SPAN_ROW_W}) if (${id('o')} === ${ENTRY_GID} || ${id('o')} === ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z]); } return out; },
+    __nested(w: boolean): [number, number, number, number, string][] { const out: [number, number, number, number, string][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SPAN_ROW_W}) if (${id('o')} !== 0 && ${id('o')} !== ${ENTRY_GID} && ${id('o')} !== ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z, st.tb[o + 4]!, w ? '' : JSON.stringify(st.th[r])]); } return out; },`) + TS_PROBE_ROWS;
 }
 const GO_PROBE = `package main
 
@@ -312,13 +312,13 @@ func main() {
 }
 `;
 // The Go document's table (siteDoc; reuse-family.ts: tokStart, tokEnd, ext are a row's first three ints,
-// the key its ninth: row id | word << ${SITE_WORD_SHIFT}). The entry group's rows (ids ENTRY_GID, ENTRY_HEAD_GID)
+// the key its fifth: row id | word << ${SITE_WORD_SHIFT}). The entry group's rows (ids ENTRY_GID, ENTRY_HEAD_GID)
 // are the entry list, the builder Doc's too (wrapCst shifts, so it records; its engine records the entry
 // group only); the rows below it (nested sites: pre-order, the direct engine's) come apart, each with
 // its key and its node as CST JSON (fields separated by US, rows by RS).
 const goProbe = (src: string): string => {
   if (!src.includes('\nfunc (p *engine) siteIter(') && !src.includes('\nfunc (p *engine) site(')) throw new Error('probe: the Go parser has no reuse site (siteIter / site)');
-  const id = (o: string) => `(st.tb[${o}+8] & ${(1 << SITE_WORD_SHIFT) - 1})`;
+  const id = (o: string) => `(st.tb[${o}+4] & ${(1 << SITE_WORD_SHIFT) - 1})`;
   return GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")').replace('NESTED_D', 'nested = nestedOf(d)') + `
 func rowsOf(st *siteDoc, ok bool) string {
 	if !ok { return "-" }
@@ -330,7 +330,7 @@ func nestedOf(d *Doc) string {
 	st := &d.st
 	if d.Root() < 0 || !st.ok { return "" }
 	parts := []string{}
-	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} { z := int32(0); if st.tb[o] < 0 { z = int32(st.n) }; parts = append(parts, fmt.Sprintf("%d,%d,%d,%d\\x1f%s", st.tb[o]+z, st.tb[o+1]+z, st.tb[o+2]+z, st.tb[o+8], CstJSONWith(d.b, st.th[r]))) } }
+	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} { z := int32(0); if st.tb[o] < 0 { z = int32(st.n) }; parts = append(parts, fmt.Sprintf("%d,%d,%d,%d\\x1f%s", st.tb[o]+z, st.tb[o+1]+z, st.tb[o+2]+z, st.tb[o+4], CstJSONWith(d.b, st.th[r]))) } }
 	return strings.Join(parts, "\\x1e")
 }
 `;
@@ -369,7 +369,7 @@ fn main() {
 // separated, as Go's). The two lists come from two runs of the session (a lexer error panics: "-").
 const rustProbe = (src: string): string => {
   if (!src.includes('\n    fn site_iter(') && !src.includes('\n    fn site(')) throw new Error('probe: the Rust parser has no reuse site (site_iter / site)');
-  const id = (o: string) => `(st.tb[${o} + 8] & ${(1 << SITE_WORD_SHIFT) - 1})`;
+  const id = (o: string) => `(st.tb[${o} + 4] & ${(1 << SITE_WORD_SHIFT) - 1})`;
   // (a row after its edit holds its positions relative to the end, the table's n tokens: reuse-family.ts;
   // a flat table, \`fn site_iter(\`, keeps absolute ones and has no n)
   const zn = src.includes('\n    fn site_iter(') ? '0' : 'st.n as i32';
@@ -386,7 +386,7 @@ fn nested_of(d: &Doc<CstBuilder>) -> String {
         let z = if st.tb[o] < 0 { ${zn} } else { 0 };
         let mut j = String::new();
         write_json_arena(&d.b.nodes, &d.b.kids, &d.b.toks, st.th[r], &mut j);
-        format!("{},{},{},{}\\x1f{}", st.tb[o] + z, st.tb[o + 1] + z, st.tb[o + 2] + z, st.tb[o + 8], j)
+        format!("{},{},{},{}\\x1f{}", st.tb[o] + z, st.tb[o + 1] + z, st.tb[o + 2] + z, st.tb[o + 4], j)
     }).collect::<Vec<_>>().join("\\x1e")
 }
 `;

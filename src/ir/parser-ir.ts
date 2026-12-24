@@ -975,8 +975,9 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   if ((plan.word || entry !== null) && last >= 1 << SITE_WORD_SHIFT) throw new Error(`portable: ${last} kinds of nodes that a document keeps for reuse: a key holds ${(1 << SITE_WORD_SHIFT) - 1} (rules called in a repetition that hold such calls themselves: ${plan.rules.slice(0, 3).join(', ')}, ...)`);
   return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }
-/** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it). */
-export const SITE_W = 10;
+/** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it): SPAN_ROW_W with the
+ * node's byte positions, for a target whose parser reads them there (Lowering.rowSpans), else SITE_W. */
+export const SITE_W = 6, SPAN_ROW_W = 10;
 /** Whether the grammar has reuse sites (SitePlan with at least one rule). */
 export const hasSites = (ir: ParserIR): boolean => ir.sites !== null && ir.sites.rules.length > 0;
 /** Whether the grammar has an entry group (SitePlan.entry): its reuse sites are the iterations of the entry repetition. */
