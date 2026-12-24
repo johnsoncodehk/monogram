@@ -182,6 +182,13 @@ Whether a close tag that fits nowhere belongs to an outer element is judged by t
 close an outer element, or leave an unfinished tag open, where a later element has the same name, where the code behind has a `>` of its
 own, or where it stands inside the braces of a `{…}` child; the code behind is then read wrongly.
 
+## Known limit: a conditional with an arrow function at the nesting limit
+
+A generated parser refuses a text nested deeper than 145 levels ([TARGETS.md](TARGETS.md)). With arrow functions in a conditional
+(`a ? (b) => c : d`) a text at that limit may be read one level past it, or its syntax error named instead of the depth: what the parser
+keeps of the part between `?` and `:` does not say how many levels it took. Seen in the TypeScript parser; the JavaScript parser keeps the
+same. An edited document and a fresh parse still agree. **Trigger:** a text a person wrote that comes near the limit.
+
 ## The engines' mechanisms, one by one
 
 Every engine runs the same plan: try a rule's alternatives, take the longest match, and on a tie take

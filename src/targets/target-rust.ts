@@ -20,6 +20,7 @@ import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUAN
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
@@ -2385,12 +2386,13 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
   // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memo_at).
   const kept = k < 0 ? '' : `    fn rec_${r.name}(&mut self) -> bool {
         let at = self.memo_at(${k});
-        if at == usize::MAX { return self.rec_${r.name}_run(); }
-        if self.mm[at] == self.pk_epoch${hasCtxSteps(ir) ? ' && self.mm[at + 4] == self.ctx as i32' : ''} { return self.memo_hit(at); }
-        let ml = self.look_max();
+        if at < 0 { return self.rec_${r.name}_run(); }
+        let h = self.pick_hit(at);
+        if h >= 0 { return h > 0; }
+        let (ml, b) = (self.look_max(), self.pick_lend());
         self.set_max_look(0);
         let ok = self.rec_${r.name}_run();
-        self.memo_put(at, ok, ml);
+        self.pick_keep(at, ok, ml, b);
         ok
     }
 `;
@@ -2418,49 +2420,32 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
 // A rule of the target closure (RdRule.altForm) leaves its winning arm's form in self.form: an arm
 // that is not a unit arm sets it (a unit arm's call left it); a longest match keeps the best's in bfm.
 const setFormRs = (form: string | null) => (form === null ? '' : `self.form = ${form}; `);
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
-// and its last peek, and the context word (where the parse has one). An epoch is one outermost
-// live frame (pick_in; pk_depth): no end outlives the call it was found in, and none is read over
-// another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the cells of the kept ends of the rules in ParserIR.memo
+// (pick.algo.ts), the token list they were found over, the epoch and the live frames' depth (pick_in).
 function memoMethodsRs(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const w = hasCtxSteps(ir) ? 5 : 4;
+  const w = pickCells(ir);
   return `    fn mm_same(&self) -> bool { self.mm_toks == (self.toks.as_ptr() as usize, self.toks.len()) }
     /// A live frame begins; the outermost one (or one over another token list) begins an epoch.
     fn pick_in(&mut self) {
         if self.pk_depth == 0 || !self.mm_same() {
             self.mm_toks = (self.toks.as_ptr() as usize, self.toks.len());
+            if self.pk_epoch == ${pickEpochEnd(ir)} { self.mm.fill(0); self.pk_epoch = 0; }
             self.pk_epoch += 1;
-            if self.pk_epoch == i32::MAX { self.mm.fill(0); self.pk_epoch = 1; }
         }
         self.pk_depth += 1;
     }
-    /// The cell of kept rule k at the position, or usize::MAX where nothing is kept.
-    fn memo_at(&mut self, k: usize) -> usize {
-        if self.pk_depth == 0 || !self.mm_same() { return usize::MAX; }
+    /// The cell of kept rule k at the position, or -1 where nothing is kept.
+    fn memo_at(&mut self, k: usize) -> isize {
+        if self.pk_depth == 0 || !self.mm_same() { return -1; }
         let at = (self.pos * ${n} + k) * ${w};
         if at >= self.mm.len() { self.mm.resize((self.toks.len() + 1) * ${n * w}, 0); }
-        at
+        at as isize
     }
-    /// The kept end at cell at, as its run left the position and the look extent.
-    fn memo_hit(&mut self, at: usize) -> bool {
-        let l = self.mm[at + 2] as usize;
-        self.saw(l);
-        self.set_peek_end(self.mm[at + 3] as usize);
-        if self.mm[at + 1] < 0 { return false; }
-        self.pos = self.mm[at + 1] as usize;
-        true
-    }
-    /// Keep the run just made at cell at (ml: the extent folded before it).
-    fn memo_put(&mut self, at: usize, ok: bool, ml: usize) {
-        self.mm[at] = self.pk_epoch;
-        self.mm[at + 1] = if ok { self.pos as i32 } else { -1 };
-        self.mm[at + 2] = self.look_max() as i32;
-        self.mm[at + 3] = self.peek_last() as i32;${w === 5 ? '\n        self.mm[at + 4] = self.ctx as i32;' : ''}
-        self.saw(ml);
-    }
+    fn mm_get(&self, at: isize) -> isize { self.mm[at as usize] as isize }
+    fn mm_put(&mut self, at: isize, v: isize) { self.mm[at as usize] = v as i32; }${hasCtxSteps(ir) ? '\n    fn mm_ctx(&self) -> isize { self.ctx as isize }' : ''}
+${emitPickFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // The frame around a rule's pick function (parser-ir.ts PickLowering).
@@ -4325,7 +4310,7 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// they were found over (address, length), the epoch and the live frames' depth (pick_in).
     mm: Vec<i32>,
     mm_toks: (usize, usize),
-    pk_epoch: i32,
+    pk_epoch: isize,
     pk_depth: i32,` : ''}${rsNeed('rbm') ? `
     /// rb_led's memo (rebind-family.ts): 5 per (token, site); its calls open, the epoch of the
     /// outermost, the capped operands open.
@@ -4362,7 +4347,7 @@ impl<${rsLt()}B: Builder, const X: bool> Parser<${rsLt()}B, X> {
     #[inline(never)]
     #[allow(dead_code)]
     fn deep(&mut self, w: isize) -> bool {
-        if self.bud + self.room >= 0 { let k = if self.room > ${DEPTH_QUANT} { ${DEPTH_QUANT} } else { self.room }; self.bud += k; self.room -= k; return true; }
+        if self.bud + self.room >= 0 { let k = if self.room > ${deepQuant(ir)} { ${deepQuant(ir)} } else { self.room }; self.bud += k; self.room -= k; return true; }
         self.bud += w;
         if self.deep_at < 0 { self.deep_at = self.pos as isize; self.bud -= ${DEPTH_STICKY}; }
         false

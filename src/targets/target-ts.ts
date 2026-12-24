@@ -16,6 +16,7 @@ import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Checks } from '../shape/checks.ts';
@@ -1116,35 +1117,29 @@ function pickTs(r: RdRule, ids: LexIdPlan): string {
     close: '  return pi;',
   });
 }
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look
-// extent and its last peek, and the context word (where the parse has one). An epoch is one
-// outermost live frame (_pickIn / _pickOut): no end outlives the call it was found in, and none
-// is read over another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the cells of the kept ends of the rules in ParserIR.memo
+// (pick.algo.ts), the token list they were found over, the epoch and the live frames' depth (_pickIn).
 function memoRuntimeTs(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const ctx = hasCtxSteps(ir), w = ctx ? 5 : 4;
+  const w = pickCells(ir);
   return `let _mm = new Int32Array(0);
 let _mmToks: Tok[] = toks;
-let _pkEpoch = 0, _pkDepth = 0;
-function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (++_pkEpoch === 0x7fffffff) { _mm.fill(0); _pkEpoch = 1; } } }
+let pkEpoch = 0, _pkDepth = 0;
+function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (pkEpoch === ${pickEpochEnd(ir)}) { _mm.fill(0); pkEpoch = 0; } pkEpoch++; } }
+function mmGet(at: number): number { return _mm[at]!; }
+function mmPut(at: number, v: number): void { _mm[at] = v; }${hasCtxSteps(ir) ? '\nfunction mmCtx(): number { return _ctx; }' : ''}
+${emitPickFamily(tsLowering, ir)}
 function _memo(k: number, run: () => boolean): boolean {
   if (_pkDepth === 0 || _mmToks !== toks) return run();
   const at = (pos * ${n} + k) * ${w};
   if (at >= _mm.length) { const g = new Int32Array((toks.length + 1) * ${n * w}); g.set(_mm); _mm = g; }
-  if (_mm[at] === _pkEpoch${ctx ? ` && _mm[at + 4] === _ctx` : ''}) {
-    if (_mm[at + 2]! > maxLook) maxLook = _mm[at + 2]!;
-    peekEnd = _mm[at + 3]!;
-    if (_mm[at + 1]! < 0) return false;
-    pos = _mm[at + 1]!;
-    return true;
-  }
-  const ml = maxLook;
+  const h = pickHit(at);
+  if (h >= 0) return h > 0;
+  const ml = maxLook, b = pickLend();
   maxLook = 0;
   const ok = run();
-  _mm[at] = _pkEpoch; _mm[at + 1] = ok ? pos : -1; _mm[at + 2] = maxLook; _mm[at + 3] = peekEnd;${ctx ? ' _mm[at + 4] = _ctx;' : ''}
-  if (ml > maxLook) maxLook = ml;
+  pickKeep(at, ok, ml, b);
   return ok;
 }
 `;
@@ -1511,7 +1506,7 @@ function _lv(r: boolean): boolean { _bud++; return r; }
 // The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
 // site), true. Past it: nothing entered, the token noted, false (and every later entry fails).
 function _deep(w: number): boolean {
-  if (_bud + _room >= 0) { const k = _room < ${DEPTH_QUANT} ? _room : ${DEPTH_QUANT}; _bud += k; _room -= k; return true; }
+  if (_bud + _room >= 0) { const k = _room < ${deepQuant(ir)} ? _room : ${deepQuant(ir)}; _bud += k; _room -= k; return true; }
   _bud += w;
   if (_deepAt < 0) { _deepAt = pos; _bud -= ${DEPTH_STICKY}; }
   return false;

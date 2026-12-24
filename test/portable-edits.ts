@@ -221,6 +221,14 @@ const DEPTH_EDIT: Record<string, { init: string; batches: EditBatch[] }> = Objec
   const ins = 'if (a) if (a) ';
   return [g, { init: '{ '.repeat(n) + 'x;' + ' }'.repeat(n), batches: [[[0, 0, ins]], [[0, ins.length, '']]] as EditBatch[] }];
 }));
+// The levels a kept end stands for (fixtures/picklevels.ts, src/ir/pick.algo.ts): a row made under a live pick frame, then `<`
+// becomes `(`s and `{`, which takes the frame away and puts the row deeper. What fails here: an end served from the memo that
+// counts no levels gives the row too small a reach, and the document has a tree (44 of these 174 edits, strict and total) where a
+// fresh parse refuses the text for its nesting.
+const LEVEL_EDITS: Record<string, { init: string; batches: EditBatch[] }[]> = {
+  picklevels: [10, 20, 31, 40, 60, 100].flatMap((n) => Array.from({ length: 29 }, (_, i) => ({
+    init: `<|[a]?${'['.repeat(n)}a${']'.repeat(n)}.|}`, batches: [[[0, 1, '('.repeat(5 * i) + '{']]] as EditBatch[] }))),
+};
 // Edits after characters beyond ASCII (fixtures/widecomment.ts), the offsets in UTF-16 units: a Go or Rust document takes them as
 // bytes. What fails here: a read before the edit counted in UTF-16 units there (`//※` kept, and with it no comment).
 const WIDE_EDITS: Record<string, { init: string; batches: EditBatch[] }[]> = {
@@ -1090,7 +1098,7 @@ const GOAL_EDIT_SESSIONS: { goal: string; only?: string; name: string; init: str
 ];
 // The class runs every grammar that a table above names, and each name is a portable case: the grammars were once
 // chosen by three of the tables, and a row of another one, or under a name that is no case, would not run and nothing would say so.
-const EDIT_TABLES: Record<string, object> = { FRAME_EDIT_DOCS, ADOPT_BREAK, BROKEN_REUSE, EDIT_SCENARIOS, DEPTH_EDIT, WIDE_EDITS, HOLE_EDIT_GRAMMARS: Object.fromEntries([...HOLE_EDIT_GRAMMARS].map((g) => [g, true])) };
+const EDIT_TABLES: Record<string, object> = { FRAME_EDIT_DOCS, ADOPT_BREAK, BROKEN_REUSE, EDIT_SCENARIOS, DEPTH_EDIT, LEVEL_EDITS, WIDE_EDITS, HOLE_EDIT_GRAMMARS: Object.fromEntries([...HOLE_EDIT_GRAMMARS].map((g) => [g, true])) };
 const noCase = Object.entries(EDIT_TABLES).flatMap(([table, rows]) => Object.keys(rows).filter((g) => !CASES.some((c) => c.grammar === g)).map((g) => `${table}.${g}`));
 if (noCase.length) { console.error(`rows of test/portable-edits.ts that never run (no such grammar in test/portable-cases.ts): ${noCase.join(', ')}`); process.exit(1); }
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => Object.values(EDIT_TABLES).some((rows) => c.grammar in rows)))) {
@@ -1244,6 +1252,21 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       });
       totalStates.push({ label: r.label, kind: 'breaking edits after adopted nodes', states: got, name: (i) => `breaking edit, session ${i}` });
       console.log(`  ${c.grammar}/${r.label}: total document: ${adoptBreaks.length} sessions that break a text after nodes the strict run adopts, type on and undo the break: strict error, tree and diagnostics ≡ parseTotal${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
+      for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
+      gate.failures += tb.length;
+    }
+
+    const levelEdits = LEVEL_EDITS[c.grammar];
+    if (levelEdits) {
+      const tb: string[] = [], texts = levelEdits.map((e) => applyEdits(e.init, e.batches)), fresh = r.batch(texts);
+      const states = totalCheck(r, levelEdits, tb, (i) => `levels of a kept end, edit ${i}`, slash);
+      r.editBatch(levelEdits.map((e) => JSON.stringify(e)), false).forEach((e, i) => {
+        if (e.ok !== fresh[i]!.ok || e.cst !== fresh[i]!.cst) tb.push(`levels of a kept end, strict Doc, edit ${i}: ${e.ok ? 'accepted' : 'rejected'}, a fresh parse ${fresh[i]!.ok ? 'accepts' : 'rejects'}`);
+      });
+      const over = fresh.filter((f) => !f.ok).length;
+      if (over === 0 || over === fresh.length) tb.push('levels of a kept end: the edits do not cross the nesting limit');
+      totalStates.push({ label: r.label, kind: 'levels of a kept end', states, name: (i) => `edit ${i}` });
+      console.log(`  ${c.grammar}/${r.label}: ${levelEdits.length} edits that put a row with a kept end deeper (${over} past the nesting limit), strict and total ≡ fresh${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
       for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += tb.length;
     }

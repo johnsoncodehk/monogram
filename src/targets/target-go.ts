@@ -17,6 +17,7 @@ import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInA
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
@@ -578,11 +579,11 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR)
   const kept = k < 0 ? '' : `func (p *${e.recv}) rec${r.name}() bool {
 \tat := p.memoAt(${k})
 \tif at < 0 { return p.rec${r.name}Run() }
-\tif p.mm[at] == p.pkEpoch${hasCtxSteps(ir) ? ' && p.mm[at+4] == int32(p.ctx)' : ''} { return p.memoHit(at) }
-\tml := p.maxLook
+\tif h := p.pickHit(at); h >= 0 { return h > 0 }
+\tml, b := p.maxLook, p.pickLend()
 \tp.maxLook = 0
 \tok := p.rec${r.name}Run()
-\tp.memoPut(at, ok, ml)
+\tp.pickKeep(at, ok, ml, b)
 \treturn ok
 }
 `;
@@ -1815,7 +1816,7 @@ func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1
 // Never inlined: cold, and a site's cost to Go's inliner is then the call's, not this body's.
 //go:noinline
 func (p *cursor) deep(w int) bool {
-\tif p.bud+p.room >= 0 { k := p.room; if k > ${DEPTH_QUANT} { k = ${DEPTH_QUANT} }; p.bud += k; p.room -= k; return true }
+\tif p.bud+p.room >= 0 { k := p.room; if k > ${deepQuant(ir)} { k = ${deepQuant(ir)} }; p.bud += k; p.room -= k; return true }
 \tp.bud += w
 \tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
 \treturn false
@@ -2061,26 +2062,23 @@ ${compLeadLids(ids).length > 0 ? '' : `\tif e := p.pos + n + 1; e > p.maxLook { 
 }
 `)}${recognizeHelpersGo('cursor')}${own}`;
 }
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
-// and its last peek, and the context word (where the parse has one). An epoch is one outermost
-// live frame (pickIn; pkDepth): no end outlives the call it was found in, and none is read over
-// another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the cells of the kept ends of the rules in ParserIR.memo
+// (pick.algo.ts), the token list they were found over, the epoch and the live frames' depth (pickIn).
 function memoFieldsGo(ir: ParserIR): string {
   if (!ir.memo?.length) return '';
-  return '\tmm []int32 // the kept ends (see memoAt)\n\tmmToks []Tok // the token list they were found over\n\tpkEpoch, pkDepth int32\n';
+  return '\tmm []int32 // the kept ends (see memoAt)\n\tmmToks []Tok // the token list they were found over\n\tpkEpoch, pkDepth int\n';
 }
 function memoHelpersGo(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const w = hasCtxSteps(ir) ? 5 : 4;
+  const w = pickCells(ir);
   return `func (p *cursor) mmSame() bool { return len(p.mmToks) == len(p.toks) && (len(p.toks) == 0 || &p.mmToks[0] == &p.toks[0]) }
 // pickIn: a live frame begins; the outermost one (or one over another token list) begins an epoch.
 func (p *cursor) pickIn() {
 \tif p.pkDepth == 0 || !p.mmSame() {
 \t\tp.mmToks = p.toks
+\t\tif p.pkEpoch == ${pickEpochEnd(ir)} { clear(p.mm); p.pkEpoch = 0 }
 \t\tp.pkEpoch++
-\t\tif p.pkEpoch == 0x7fffffff { clear(p.mm); p.pkEpoch = 1 }
 \t}
 \tp.pkDepth++
 }
@@ -2091,21 +2089,9 @@ func (p *cursor) memoAt(k int) int {
 \tif at >= len(p.mm) { g := make([]int32, (len(p.toks)+1)*${n * w}); copy(g, p.mm); p.mm = g }
 \treturn at
 }
-// memoHit: the kept end at cell at, as its run left the position and the look extent.
-func (p *cursor) memoHit(at int) bool {
-\tif l := int(p.mm[at+2]); l > p.maxLook { p.maxLook = l }
-\tp.peekEnd = int(p.mm[at+3])
-\tif p.mm[at+1] < 0 { return false }
-\tp.pos = int(p.mm[at+1])
-\treturn true
-}
-// memoPut: keep the run just made at cell at (ml: the extent folded before it).
-func (p *cursor) memoPut(at int, ok bool, ml int) {
-\te := int32(-1)
-\tif ok { e = int32(p.pos) }
-\tp.mm[at] = p.pkEpoch; p.mm[at+1] = e; p.mm[at+2] = int32(p.maxLook); p.mm[at+3] = int32(p.peekEnd)${w === 5 ? '; p.mm[at+4] = int32(p.ctx)' : ''}
-\tif ml > p.maxLook { p.maxLook = ml }
-}
+func (p *cursor) mmGet(at int) int { return int(p.mm[at]) }
+func (p *cursor) mmPut(at, v int) { p.mm[at] = int32(v) }${hasCtxSteps(ir) ? '\nfunc (p *cursor) mmCtx() int { return int(p.ctx) }' : ''}
+${emitPickFamily(goLoweringFor('p', 'cursor'), ir)}
 `;
 }
 // The frame of a building engine around a rule's pick function (parser-ir.ts PickLowering).

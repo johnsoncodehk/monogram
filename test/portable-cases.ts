@@ -1870,6 +1870,12 @@ export const CASES: Case[] = [
     reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
   },
   {
+    // A kept end inside a reuse row that used more levels than its frame's winner does (portable-edits.ts LEVEL_EDITS).
+    grammar: 'picklevels', path: './fixtures/picklevels.ts',
+    accept: ['', '{||}', '<||}', '<|a.|}', '((<|[a].b.|}', '<|[[a]]?[[a]].|}', '<|[a]:b.|:c}', '<|{|a.|}|=b:c}'],
+    reject: ['<|a|}', '<|[a.|}', '{|a.|', '(', '<|[a]:.|}', '<||=b}'],
+    },
+    {
     // A comment prefix beyond ASCII (portable-edits.ts WIDE_EDITS).
     grammar: 'widecomment', path: './fixtures/widecomment.ts',
     accept: ['', 'a;', '//※※ x', 'a //※※ ※/\nb', '//※;', '/ / ※※'],
