@@ -161,6 +161,7 @@ jobs:
           cache: false
 
       - if: steps.same.outputs.same != 'true'
+        timeout-minutes: 6   # (it hung for half an hour once: a red run says so, a hanging one holds the queue)
         run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
 
       # The oxc crates (full scope only): the registry and their target directory, keyed on the

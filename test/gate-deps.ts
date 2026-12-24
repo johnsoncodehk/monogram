@@ -124,7 +124,8 @@ export function candidates(literal: string, fromDir: string): string[] {
   const bases = anyDir || literal.startsWith('${') ? [''] : [fromDir, ''];
   for (const base of bases) {
     const p = relative(ROOT, resolve(ROOT, base, text)).split(sep).join('/');
-    if (p.startsWith('..') || p === '') continue;
+    // (`.git/HEAD` of another repository's checkout is written the same way: git's own folder is no file of this one)
+    if (p.startsWith('..') || p === '' || p === '.git' || p.startsWith('.git/')) continue;
     if (p.includes('*') || anyDir) {
       if (!/\.[A-Za-z0-9]+$/.test(p)) continue;
       const re = anyDir ? new RegExp('(^|/)' + globRe(p).source.slice(1)) : globRe(p);
