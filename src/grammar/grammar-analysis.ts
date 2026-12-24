@@ -362,6 +362,7 @@ export interface MarkupContainer {
   closeStart: number;       // index where the end tag begins (its tagOpen)
   closeNameIdx: number;     // index of the end tag's name (a token ref)
   nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name); empty where a rule does
+  nameLits: string[];       // the literals such a rule's name may hold (`<a.b>`)
   closeTag: string | null;  // a region entered from code: the token that opens an end tag, the name being a RULE's tokens; null: a root region's
   tagOpen: string; closeMarker: string;   // the root region's delimiters the container's tests read
   ignoreCase: boolean;                    // names are compared lowercased (ElementRegion.ignoreNameCase)
@@ -398,7 +399,7 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
       if (!isLit(items[contentIdx - 1], close)) continue;   // the start tag's `>` precedes content
       return {
         arm: alt, items, openNameIdx: 1, contentIdx, closeStart: n - 4, closeNameIdx: n - 2,
-        nameTokens: new Set([openName.name, closeName.name]), closeTag: null, ignoreCase, optionalEnd, tagOpen: open, closeMarker: cm,
+        nameTokens: new Set([openName.name, closeName.name]), nameLits: [], closeTag: null, ignoreCase, optionalEnd, tagOpen: open, closeMarker: cm,
       };
     }
   }
@@ -427,7 +428,7 @@ function ruleNamedContainer(grammar: Grammar, el: ElementRegion, name: string): 
     const items = arm.items, n = items.length, contentIdx = n - 4, content = items[contentIdx];
     if (n < 7 || !isLit(items[0], el.tagOpen) || !isRef(items[1], name) || !isLit(items[contentIdx - 1], el.tagClose)) continue;
     if (content?.type !== 'quantifier' || content.kind !== '*' || !isRef(items[n - 3], el.closeTag!) || !isRef(items[n - 2], name) || !isLit(items[n - 1], el.tagClose)) continue;
-    found.push({ arm, items, openNameIdx: 1, contentIdx, closeStart: n - 3, closeNameIdx: n - 2, nameTokens: new Set(), closeTag: el.closeTag!, ignoreCase: false, optionalEnd: new Map(), tagOpen: el.tagOpen, closeMarker: el.closeMarker });
+    found.push({ arm, items, openNameIdx: 1, contentIdx, closeStart: n - 3, closeNameIdx: n - 2, nameTokens: new Set(), nameLits: [...new Set([...seen].flatMap((n) => (rules.has(n) ? collectLiterals(rules.get(n)!) : [])))], closeTag: el.closeTag!, ignoreCase: false, optionalEnd: new Map(), tagOpen: el.tagOpen, closeMarker: el.closeMarker });
   }
   if (found.length !== 1) no(`${found.length === 0 ? 'no arm is' : `${found.length} arms are`} \`${el.tagOpen} ${name} … ${el.tagClose} content* ${el.closeTag} ${name} ${el.tagClose}\`: exactly one compares its names`);
   return found[0]!;

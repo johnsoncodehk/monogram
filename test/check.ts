@@ -40,7 +40,7 @@ interface Gate { group: string; name: string; args: string[]; tier?: 'ci'; reads
 // recovery yaml 42, typescript 37, javascript 34, the rest 43; wide javascript 75, typescript 21
 // (warm cache; its shard builds its grammars' parsers too where no other gate of its job does).
 const PORTABLE_SHARDS = {
-  edits: ['typescriptreact', 'typescript', 'javascript,javascriptreact', 'elementdialect,tagtokdialect,textdialect-tagstart,textdialect-text,textdialect,textdialect-dir'],
+  edits: ['typescriptreact', 'typescript', 'javascript,javascriptreact', 'elementdialect,tagdialect,attrdialect,tagtokdialect,textdialect-tagstart,textdialect-text,textdialect,textdialect-dir'],
   corpus: ['typescript,typescriptreact,javascript,javascriptreact,yaml'],
   recovery: ['typescript,yaml', 'typescriptreact,javascriptreact,xml'],
   wide: ['javascript'],
@@ -83,6 +83,7 @@ const GATES: Gate[] = [
   // edits, corpus and recovery classes are sharded by grammar (PORTABLE_SHARDS). The Go / Rust builds are shared through the
   // harness's build cache, so the shards build each grammar once between them.
   { group: 'emit-parity', name: 'portable-targets/lists', args: ['test/portable-lists.ts'], targets: true },
+  { group: 'emit-parity', name: 'text-reads', args: ['test/text-reads.ts'] },
   ...sharded('edits', undefined),
   // the grammars of no shard: their edit sessions (calc, envspec, html, yaml, …)
   { group: 'emit-parity', name: 'portable-targets/edits-small', args: ['test/portable-edits.ts', `--grammars-except=${PORTABLE_SHARDS.edits.join(',')}`], targets: true },

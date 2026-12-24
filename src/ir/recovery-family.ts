@@ -57,6 +57,9 @@ export const RECOVERY_KINDS = {
   DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9, DK_DEEP: 10, DK_FORM: -1,
   RK_WIN: 11, RK_SET: 12, RK_SETCTX: 13,
 } as const;
+/** Whether a repair (kind, at, arg) names a token by its index in `at` (repairDiag reads it so: the skipped tokens up to arg - 1, or the
+ * wrong name of an end tag, arg below 0); else `at` is a place in the text. As an expression of a target (eq, ne: its operators). */
+export const repairAtToken = (kind: string, arg: string, eq = '==', ne = '!='): string => `(${kind} ${eq} ${RECOVERY_KINDS.DK_SKIP} || ${kind} ${eq} ${RECOVERY_KINDS.DK_DEEP}) && ${arg} ${ne} 0`;
 export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, DK_DEEP, DK_FORM, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
 // Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
 // kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.

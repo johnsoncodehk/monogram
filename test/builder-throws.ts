@@ -6,7 +6,8 @@
 // one inside a total parse a sound text ended in an error of the parser's own (the lexer error of the text before stayed).
 //
 // Each builder call of each text below throws in turn, in every way a builder is handed over (parseWith, parseTotal, a new
-// document, an edit), and the stack runs out at each depth a caller can call from; after each throw every probe text is read through every
+// document, an edit), and the stack runs out at each depth a caller can call from (in a parse, and in
+// an edit that keeps a broken text's tree and moves it in place); after each throw every probe text is read through every
 // entry and must give what a module gives that parsed nothing before. A document whose edit threw has the new text: what it is asked next
 // (its tree, or another edit) must be that text's, never the tree of the text before (caught on the same day: 272 of 272 throws). The
 // variables that are given back are read from the emitted module (src/targets/ts-state.ts): one
@@ -45,6 +46,13 @@ const only = process.argv.find((a) => a.startsWith('--grammars='))?.slice(11).sp
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean, detail = ''): void => { if (cond) ok++; else if (++fail <= 40) console.log(`  ✗ ${label}${detail ? ` — ${detail}` : ''}`); };
+// A broken text and a place inside one of its tokens, with a tree behind it that a key there moves.
+const TAIL = 'f(a, [b, { c: [d, (e)] }]);\ng(() => { h(1); return [[[1]]]; });\n';
+const KEPT_TREE: Record<string, [string, number]> = {
+  typescript: [`x = "ab\n${TAIL}`, 7], typescriptreact: [`x = "ab\n${TAIL}`, 7], javascriptreact: [`x = "ab\n${TAIL}`, 7],
+  yaml: ['a: "bb"\nc: [d\ne: {f: [g, [h]]}\n', 5], html: ['<p>abc</b><ul><li>a<li><b>c</b></ul><p>e', 5],
+};
+
 const json = (f: () => unknown): string => { try { return JSON.stringify(f()) ?? 'undefined'; } catch (e) { return `! ${(e as Error).message}`; } };
 type Parser = Record<string, (...args: unknown[]) => any> & { cstBuilder: Record<string, (...args: unknown[]) => unknown> };
 
@@ -121,6 +129,27 @@ for (const [name, { thrown, probes }] of Object.entries(CASES)) {
   }
   check(`${name}: the stack ran out`, spent > 20, `${spent} times`);
   console.log(`  ${name}: ${throws} throws, the stack ran out ${spent} times`);
+
+  // The stack runs out inside an edit of a total document that keeps its tree: a key inside one token of a broken text moves the tree, its rows and
+  // its messages in place, and one that stops half-way leaves them half moved. (No builder of a caller runs there.) What the document says
+  // next, and after another key, is its text's.
+  const [keptText, keptAt] = KEPT_TREE[name]!;
+  let cut = 0;
+  for (let up = 0, done = false; !done; up++) {
+    const d = m.createTotalDoc!(keptText);
+    let left = up, e: unknown = null;
+    const down = (): void => { try { down(); } catch { /* the deepest call */ } if (left-- === 0) try { d.edit([{ start: keptAt, end: keptAt, text: 'c' }]); done = true; } catch (x) { e = x; } };
+    down();
+    if (!done && !(e instanceof RangeError)) { check(`${name}: the stack ran out in an edit ${up} calls from the end`, false, String(e)); break; }
+    if (!done) cut++;
+    const read = (x: any): string => json(() => [x.text(), x.root(), x.errors(), x.strict(), x.tokens(), x.lexDiagnostics()]);
+    for (const then of ['', 'd']) {
+      if (then) d.edit([{ start: keptAt, end: keptAt, text: then }]);
+      const g = read(d), w = read(first.createTotalDoc!(d.text()));
+      check(`${name}: a kept tree, its edit out of stack ${up} calls from the end${then && ', then a key'}`, g === w, `${g.slice(0, 160)} instead of ${w.slice(0, 160)}`);
+    }
+  }
+  check(`${name}: the stack ran out in an edit of a kept tree`, cut > 10, `${cut} times`);
 
   // A builder that parses with the same module: refused, and the parse it is called from goes on as if it had not asked.
   const plain = json(() => m.parseTotal!(thrown[0]!, c));

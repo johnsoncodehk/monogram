@@ -1715,6 +1715,8 @@ export const lexReadsGoal = (ir: Pick<ParserIR, 'gates'>): boolean => Object.val
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
+/** The kinds of a template's pieces: the whole one's, and those a hole parts. */
+export const tplPieceKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? [ir.tpl.token, '$templateHead', '$templateMiddle', '$templateTail'].map((k) => kidOf(ids, k)) : []);
 export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? [kidOf(ids, ir.tpl.token), kidOf(ids, '$templateTail')] : []);
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
@@ -1752,6 +1754,7 @@ export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.te
 // containerFns). Parser facts of a root region, apart from its lexer facts (ElementPlan).
 export type ContainerPlan = {
   nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens); none where a rule carries the name
+  nameLits: string[];                   // the literals a name that is a rule's tokens may hold
   // A name that is a rule's tokens (MarkupContainer.closeTag): the literal before the start tag's name and the token kind
   // before the end tag's, where `same` walking back over the two names stops (cursor.algo.ts mkNames). null: one token each.
   back: { open: string; close: string } | null;
@@ -2223,7 +2226,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
   const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
   if (markupArm && markupArm.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup container: an operator in the container arm');
-  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], back: markupArm.closeTag === null ? null : { open: markupArm.tagOpen, close: markupArm.closeTag }, ignoreCase: markupArm.ignoreCase, optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
+  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], nameLits: markupArm.nameLits, back: markupArm.closeTag === null ? null : { open: markupArm.tagOpen, close: markupArm.closeTag }, ignoreCase: markupArm.ignoreCase, optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),

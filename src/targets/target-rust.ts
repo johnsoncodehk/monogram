@@ -23,7 +23,7 @@ import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
-import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
@@ -186,8 +186,7 @@ const HOLD_FN_RS = (): string => `    /// After a strict document's rejected par
         if !self.held || self.r_end { self.end(false); return false; }
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
-        self.adopt = false; self.ok = true;${REC_ROWS_RS ? `
-        self.rec = false; self.rec_tree = false;` : ''}
+        self.adopt = false; self.ok = true;${REC_ROWS_RS ? ' self.rec = false;' : ''}
         true
     }`;
 // Nested sites (rows in PRE-order, reuse-family.ts SITE_FNS), with or without an
@@ -669,6 +668,8 @@ let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(
 // recovery build of a grammar with nested sites (not a multi-slot entry group: its flat table records nothing
 // while recovering, owed there as in the TypeScript target).
 let REC_ROWS_RS = false;
+// A total document keeps a broken text's whole tree over an edit that leaves its tokens as they were (relex-family.ts relexHeld).
+let STAY_RS = false;
 // (target-ts.ts HOLD)
 let HOLD_RS = false;
 // The entry repetition's iteration body (entryStepsRs), which the recovering parse's en_iter runs through site.
@@ -1164,7 +1165,7 @@ fn cut_off(e: &Option<LexErr>) -> bool { matches!(e, Some(e) if e.kind == ${E_CU
 struct Win { step: Option<WinStep>, gm: Vec<AlignMeta>, gl: Vec<isize>, mt: Vec<AlignMeta>, ml: Vec<isize> }
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool, win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool, went: Vec<isize>' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
+struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool,${STAY_RS && ir.elements?.signature ? ' sig: bool,' : ''} win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool, went: Vec<isize>' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, so: t.so, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -2646,7 +2647,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): strin
 ${relexCuts(ir) ? `    fn cut_end(&self) -> bool { cut_off(&self.tr.lx_e) }` : '    fn cut_end(&self) -> bool { false }'}
     fn lg_push(&mut self, v: isize) { ${relexCuts(ir) ? 'if self.cut_end() { self.tr.cut_ask = true; return self.tr.lg.push(v); } ' : ''}self.tr.any = true;${sitesRs() ? ' self.st.adopt = false;' : ''}${recovery ? ' self.tr.gid += 1; self.tr.lgi.truncate(self.tr.lg.len()); self.tr.lgi.push(self.tr.gid);' : ''} self.tr.lg.push(v); }
     fn lg_cut(&mut self, n: isize) { self.tr.lg.truncate(n as usize); }
-${ir.elements?.signature ? `    fn lg_sig(&mut self, o: isize) -> isize { let (v, re) = ${guessFn}(self.src, o); let k = self.pos + self.toks[self.pos..].iter().take_while(|t| (t.off as isize) < re).count(); self.saw(k + 1); v }\n` : ''}    #[cold] #[inline(never)]
+${ir.elements?.signature ? `    fn lg_sig(&mut self, o: isize) -> isize { let (v, re) = ${guessFn}(self.src, o); let k = self.pos + self.toks[self.pos..].iter().take_while(|t| (t.off as isize) < re).count(); self.saw(k + 1);${STAY_RS ? ' self.tr.sig = true;' : ''} v }\n` : ''}    #[cold] #[inline(never)]
     fn relex_win(&mut self, o: isize) -> (usize, usize) {
 ${relexCuts(ir) ? '        if self.cut_end() { return (self.toks.len(), 0); }\n' : ''}${recovery ? `        let (dpo${tf ? ', tfo' : ''}) = (self.en_off(self.deep_at)${tf ? ', self.en_off(self.tf)' : ''}); // (token indices: mapped by offset)
 ` : ''}${rb ? `        let c = self.tr.cc;
@@ -3340,7 +3341,12 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, ba
     let lim = baseline.max(n);
     nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * k
 }
-// Room in the arena for an edit that keeps it, made before its parse: for what the arena takes until it is compacted
+${REC_ROWS_RS ? `// Whether at least half of the arena's nodes are no longer in the tree at root.
+fn half_garbage(nodes: &[Node], kids: &[i32], live: &Live, root: i32) -> bool {
+    let n = if live.of == root + 1 { live.n } else { ArenaRead::new(nodes, kids, &mut Vec::new(), &mut []).ar_live(root as isize, 0).0 as usize };
+    nodes.len() > 2 * n
+}
+` : ''}// Room in the arena for an edit that keeps it, made before its parse: for what the arena takes until it is compacted
 // (room.algo.ts editRoomFor), and one edit beyond (the Go target's editRoom).
 fn edit_room_arena(nodes: &mut Vec<Node>, kids: &mut Vec<i32>, live: &mut Live, root: i32, baseline: usize) {
     let (n, k) = (nodes.len(), kids.len());
@@ -5436,7 +5442,7 @@ export const rustTarget = defineParserTarget({
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
-    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined;
+    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined; STAY_RS = REC_ROWS_RS && shared.relexStays(ir);
     ENTRY_ITER_RS = '';
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
@@ -5816,7 +5822,7 @@ fn rule_text(x: isize) -> &'static str { RULE_NAMES[x as usize] }
 ${shared.recoveryFamily(ir, false, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
-${shared.relexTotal(ir)}
+${shared.relexTotal(ir, STAY_RS)}
 ${mend ? `${shared.mendFamily(ir)}
 type Mended = ${ir.slash ? '(Vec<Tok>, Vec<isize>)' : 'Vec<Tok>'};
 fn mended_of(src: &str, toks: &[Tok]${lexReadsGoal(ir) ? ', gw: isize' : ''}) -> Option<Mended> {
@@ -5915,11 +5921,18 @@ pub struct TotalDoc {
     mo: Vec<isize>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked${ir.slash ? `; so is
     // that of a text whose strict run demanded a slash form` : ''}${/* (its rows' extents are indices of a token list that is gone) */ ''}
-    soft: bool, soft_strict: Option<Diagnostic>,${sitesRs() ? `
+    soft: bool, soft_strict: Option<Diagnostic>,${REC_ROWS_RS && ir.slash ? `
+    // soft_strict is the parse's: the strict lex was not read to its end
+    soft_more: bool,` : ''}${sitesRs() ? `
     // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
-    live_ok: bool,` : ''}
+    live_ok: bool,` : ''}${STAY_RS ? `
+    // the tree is a broken text's that an edit may keep whole (Stay), and the edit before reparse left its tokens as the parse reads them (relex_held)
+    stay: Option<Stay>, held: Option<(isize, isize)>,` : ''}
 }
-impl TotalDoc {
+${STAY_RS ? `/// A broken text's tree none of whose parses demanded a slash form: its repairs (three ints each: repair_diag's), its lexer diagnostics
+/// (lex_diags), and where the strict parse stopped (None: a soft text's, looked for at each edit).
+struct Stay { rep: Vec<isize>, lx: Vec<isize>, no: Option<Diag>, voids: Option<Vec<u32>> }
+` : ''}impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {${G(` TotalDoc::new_goal(text, None) }
     /// new whose every parse, edits included, begins in \`goal\`.
     pub fn new_goal(text: String, goal: Option<Goal>) -> TotalDoc {`)}
@@ -5927,7 +5940,7 @@ impl TotalDoc {
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false,${G(' gw: goal_word(goal),')} b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${ir.slash ? ` tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'},` : mend ? ' own: None,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks,${STAY_RS ? ' stay: None, held: None,' : ''}${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false,${G(' gw: goal_word(goal),')} b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${ir.slash ? ` tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'},` : mend ? ' own: None,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${REC_ROWS_RS && ir.slash ? ', soft_more: false' : ''}${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -5955,7 +5968,12 @@ impl TotalDoc {
             let mut cb = CstBuilder::default();
             let mut g = parse_begin::<_, true>(${rsLt() ? '&text, ' : ''}&mut cb${G(', self.gw')});
             ${ir.slash ? 'self.soft_strict = strict_in(&mut g.p, &mut g.lex, &text).err();' : 'let d = strict_in(&mut g.p, &mut g.lex, &text);\n            self.soft_strict = Some(d);'}
-        }
+        }${REC_ROWS_RS && ir.slash ? `
+        if self.soft_more {
+            // (the strict lex did not end: a lexer error after what the parse read is parse()'s error)
+            self.soft_more = false;
+            if let Some(e) = relex_strict(&self.text, &self.toks, ${totTkRs}, self.flags.first().map_or(self.toks.len() as isize, |k| *k), self.text.len() as isize + 1${gwRs(ir, 'self.gw')}).3 { self.soft_strict = Some(lex_diag(&self.text, e)); }
+        }` : ''}
         self.soft_strict.as_ref()
     }
     pub fn edit(&mut self, edits: &[Edit]) {
@@ -5964,7 +5982,7 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         check_edits(&self.text, edits);
 ` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
         let old_tk: Vec<Tok> = if self.validate { ${totTkRs}.clone() } else { Vec::new() };
-` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, { ...RS_RELEX_ARGS, tk: ownRs ? `match ${gsRs}.take() { Some(t) => t, None => std::mem::take(&mut self.b.toks) }` : 'std::mem::take(&mut self.b.toks)', tkRead: ownRs ? totTkRs : '&self.b.toks', flags: 'std::mem::take(&mut self.flags)' })};
+` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err${STAY_RS ? ', held' : ''}) = ${shared.relexEditsTotal(ir, { ...(STAY_RS ? { stay: 'self.stay.is_some() && edits.len() == 1' } : {}), ...RS_RELEX_ARGS, tk: ownRs ? `match ${gsRs}.take() { Some(t) => t, None => std::mem::take(&mut self.b.toks) }` : 'std::mem::take(&mut self.b.toks)', tkRead: ownRs ? totTkRs : '&self.b.toks', flags: 'std::mem::take(&mut self.flags)' })};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&self.text, edits) } else { text };
         self.toks = if err.is_some() { Vec::new() } else { toks };
@@ -5975,16 +5993,17 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         self.lex_err = err.map(|e| lex_error(&self.text, e));
         self.hard = err;
         let relexed = if err.is_some() { 0 } else { n as usize };
-        let reused = self.reparse(Some((&old_text, ${rowToksRs() ? '&old_tk, ' : ''}old_n, prefix, suffix)));
+${STAY_RS ? `        self.held = if held.is_empty() { None } else { Some((held[0], held[1])) };
+` : ''}        let reused = self.reparse(Some((&old_text, ${rowToksRs() ? '&old_tk, ' : ''}old_n, prefix, suffix)));
         let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text${gwRs(ir, 'self.gw')}).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, ${ownRs ? totTkRs : `&${totTkRs}`}${gwRs(ir, 'self.gw')})
             // (align_ok also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
             && self.soft == (${totTkRs}.iter().any(|t| t.kid == 0 && t.lid == 0) || !lex_diagnostics(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`}, &lex_flags(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`})).is_empty())) };
 ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh parse_total's: tree, diagnostics, and the strict error
-        // of a text that is not soft: a soft text's is computed when asked, from the text alone)
+        // ${ir.slash ? 'too)' : "of a text that is not soft: a soft text's is computed when asked, from the text alone)"}
         let tree_eq = if !self.validate || self.lex_err.is_some() { None } else {
             let mut fb = CstBuilder::default();
             let (fh, ferrs, fstrict${G(', _')}) = ${G('parse_total_in(&self.text, &mut fb, self.gw)', 'parse_total(&self.text, &mut fb)')};
-            Some(fh.map(|h| cst_json_with(&fb, h)) == self.cst_json() && ferrs == self.errs && (self.soft || ${ir.slash ? 'fstrict.as_ref() == self.strict()' : 'fstrict == self.strict'}))
+            Some(fh.map(|h| cst_json_with(&fb, h)) == self.cst_json() && ferrs == self.errs && ${ir.slash ? 'fstrict.as_ref() == self.strict()' : '(self.soft || fstrict == self.strict)'})
         };
 ` : ''}        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq, tree_eq${REC_ROWS_RS ? '' : ': None'} });
     }
@@ -6001,32 +6020,32 @@ ${ir.slash ? `    fn reparse(&mut self, old: Option<(&str, ${rowToksRs() ? '&[To
 ` : ''}    /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
     /// and at its end) changed into its text: the top-level entries it reused.
     fn ${ir.slash ? 'reparse_run' : 'reparse'}(&mut self, ${sitesRs() ? 'old' : '_old'}: Option<(&str, ${rowToksRs() ? '&[Tok], ' : ''}usize, usize, usize)>) -> usize {
-        ${sitesRs() ? `let old_root = self.root.take();${REC_ROWS_RS ? `
+        ${STAY_RS ? `let (kept, held) = (self.stay.take(), self.held.take());${ir.elements?.signature ? ' let was_sig = self.tr.sig;' : ''}\n        ` : ''}${sitesRs() ? `let old_root = self.root.take();${REC_ROWS_RS ? `
         // (or the recovered tree, whose table the document keeps: its rows are native parses of their tokens)
         let old_root = if old_root.is_none() && self.st.rec_tree { self.rtree } else { old_root };` : ''}${ir.slash ? `
         // (a demand left the table no rows: a parse afresh)
         let old_root = if self.st.ok { old_root } else { None };` : ''}
         self.live_ok = true;` : 'self.root = None;'}
-        self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
+        self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;${REC_ROWS_RS && ir.slash ? ' self.soft_more = false;' : ''}
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)${REC_ROWS_RS ? `
             self.st.ok = false; self.st.rec_tree = false;` : ''}
             self.errs = hard_errs(&self.text, e${ir.slash || lexReadsGoal(ir) ? G(', self.gw') : ''});
             return 0;
         }
-        let mut toks = std::mem::take(&mut self.b.toks);${mend ? `${REC_ROWS_RS ? '\n        let mut mts = None;' : ''}${own ? '\n        let mut own: Option<Vec<Tok>> = None;' : ''}` : ''}
+        let mut toks = std::mem::take(&mut self.b.toks);${mend ? `${REC_ROWS_RS ? '\n        let (mut mts, mut ask) = (None, false);   // (ask: asked for the mending lex; an edit may make it another)' : ''}${own ? '\n        let mut own: Option<Vec<Tok>> = None;' : ''}` : ''}
         let lexd = lex_diagnostics(&self.text, &toks, &self.flags);
-        self.soft = !self.flags.is_empty() || !lexd.is_empty();${REC_ROWS_RS ? `
-        // (a soft text's tree keeps no table)
-        if self.soft { self.st.ok = false; self.st.rec_tree = false; }` : ''}
-        if !self.soft {
+        self.soft = !self.flags.is_empty() || !lexd.is_empty();
+        ${REC_ROWS_RS ? '{' : 'if !self.soft {'}
             // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
             // (an arena due for a reclaim is compacted first, its tree and table kept: Doc::edit's)
             let mut old_root = old_root;
             let mut edit: Option<(usize, usize, isize, isize)> = None;
             if let (Some(r), Some((old_text, ${rowToksRs() ? '_, ' : ''}old_n, prefix, suffix))) = (old_root, old) {
-                let keep = if self.b.should_reclaim(r, self.baseline) {
+${REC_ROWS_RS ? `                // (a broken text's tree is often a small part of the accepted one's before it: compacted at half garbage, so that the text's
+                // repair finds room instead of a larger arena)
+` : ''}                let keep = if self.b.should_reclaim(r, self.baseline)${REC_ROWS_RS ? ` || self.st.rec_tree${STAY_RS ? ' && held.is_none()' : ''} && half_garbage(&self.b.nodes, &self.b.kids, &self.b.live, r)` : ''} {
                     let th: &mut [i32] = if self.st.ok { &mut self.st.th } else { &mut [] };
                     match self.b.compact(r, &self.st.tb, th) { Some(nr) => { old_root = Some(nr); self.baseline = self.b.arena_len(); true } None => false }
                 } else { true };
@@ -6041,43 +6060,123 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             if let (Some(_), Some(o)) = (edit, old_root) { p.b.edit_room(o, self.baseline); }
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
-            match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd, p.toks.len(), self.text.len()), None => p.st.begin(false, 0, 0, 0, 0, p.toks.len(), self.text.len()) }${REC_ROWS_RS ? `
+${REC_ROWS_RS && ir.slash ? `            if self.soft {
+                // parse()'s verdict first, as parse_total's: with slash forms it may accept; the text then keeps parse()'s tree, no strict error
+                let tk = p.toks.take();
+                match strict_of_doc(&mut p, &self.text, &self.toks, self.flags.first().map_or(tk.len(), |k| *k as usize), &tk, edit) {
+                    Some((d, more)) => { self.soft_strict = Some(d); self.soft_more = more; }
+                    None => {
+                        let mut cb = CstBuilder::default();
+                        let mut g = parse_begin::<_, true>(${rsLt() ? '&self.text, ' : ''}&mut cb${G(', self.gw')});
+                        match strict_in(&mut g.p, &mut g.lex, &self.text) {
+                            Ok(h) => {
+                                let (toks, tr) = (g.p.toks.take(), std::mem::take(&mut g.p.tr));
+                                drop(g);
+                                std::mem::swap(&mut p.st, &mut self.st);
+                                self.st.ok = false; self.st.rec_tree = false;
+                                self.rtree = Some(h);${docBackRs()}
+                                self.b = cb; self.b.toks = toks;
+                                self.tr = tr; self.tr.gs = Some(tk);
+                                return 0;
+                            }
+                            Err(d) => self.soft_strict = Some(d),
+                        }
+                    }
+                }
+                p.toks = Toks::new(tk); p.tr = p.tr.open(); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+                p.tr.tot = true;   // (total tokens: a demand lexes totally again)
+            }
+` : ''}            ${STAY_RS ? `if let (Some(mut kept), Some((a, b)), Some((_, _, _, bd)), Some(r)) = (kept, held, edit, old_root) {
+                // The edit left the tokens as the parse reads them (every token's end at or before a stays, the others move by bd): the tree stays
+                // (a node names its tokens, one without a child its place), its rows and its diagnostics move, where the lexer's errors are the same too.
+                let _ = a;
+                let at = |p: isize| if p >= b { p + bd } else { p };
+                let lx = lex_diags(&self.text, &p.toks, &self.flags);
+                if p.st.ok && lx.len() == kept.lx.len() && lx.chunks(4).zip(kept.lx.chunks(4)).all(|(x, y)| x[0] == at(y[0]) && x[2] == y[2] && x[3] == y[3])${mend ? `
+                    && (kept.rep.is_empty() || !mend_ask(&self.text, &p.toks.v))   // (a text that parses was not asked)
+                ` : ' '}{
+                    if bd != 0 {
+                        let (was, is) = (p.st.ln, self.text.len() as isize);
+                        for row in p.st.tb.chunks_exact_mut(${SITE_W}).take(p.st.th.len()) {
+                            let (w, z) = if row[0] < 0 { (was, is) } else { (0, 0) };
+                            for x in &mut row[4..8] { *x = (at(*x as isize + w) - z) as i32; }
+                        }
+                        p.st.ln = is;
+                        // (the nodes without a child, which alone hold a place in the text: found at the first edit the tree is kept over)
+                        let nodes = &mut p.b.nodes;
+                        for i in kept.voids.get_or_insert_with(|| (0..nodes.len() as u32).filter(|i| nodes[*i as usize].kid_count == 0).collect()) {
+                            let nd = &mut nodes[*i as usize];
+                            nd.kid_start = at(nd.kid_start as isize) as u32;
+                        }
+                    }
+                    for x in kept.rep.chunks_exact_mut(3) { if !(${repairAtToken('x[0]', 'x[2]')}) { x[1] = at(x[1]); } }
+                    self.errs = total_errs(&self.text, &p.toks, &kept.rep, lexd);
+                    if let Some(no) = &mut kept.no {
+                        no.off = at(no.off); no.end = at(no.end);
+                        if no.rel_off >= 0 { no.rel_off = at(no.rel_off); no.rel_end = at(no.rel_end); }
+                        self.strict = Some(diagnostic_of(&self.text, *no));
+                    }
+                    kept.lx = lx;
+                    let n = p.st.th.len();
+                    std::mem::swap(&mut p.st, &mut self.st);
+                    self.rtree = Some(r); self.stay = Some(kept);
+                    self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
+                    if self.validate { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); }
+                    return n;
+                }
+            }
+            ` : ''}match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd, p.toks.len(), self.text.len()), None => p.st.begin(false, 0, 0, 0, 0, p.toks.len(), self.text.len()) }${REC_ROWS_RS ? `
             let ck = p.b.checkpoint();` : ''}
-            ${hasSlashSkips(ir) ? 'p.tr.sl_ok = old.is_none();   // (the opening lex records its slash tokens; an edit keeps no list)\n            ' : ''}let fr = p.sparse_${ir.entry}();${ir.slash ? '\n            let lexes = p.lex_end();' : ''}
+            ${hasSlashSkips(ir) ? `p.tr.sl_ok = old.is_none()${REC_ROWS_RS ? ' && !self.soft' : ''};   // (the opening lex records its slash tokens; an edit keeps no list${REC_ROWS_RS ? ", nor does a soft text's strict run" : ''})\n            ` : ''}${STAY_RS && ir.elements?.signature ? 'p.tr.sig = was_sig && edit.is_some();   // (a row adopted may be of a parse that asked)\n            ' : ''}let fr = p.sparse_${ir.entry}();${ir.slash ? '\n            let lexes = p.lex_end();' : ''}
             let entry_ok = fr.is_some();
             let root = match fr { Some(fr) if ${ir.slash ? 'lexes && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };${REC_ROWS_RS ? `${mend ? `
-            if root.is_none() { mts = mended_of(&self.text, ${ir.slash ? 'p.tr.gs.as_ref().unwrap_or(&p.toks.v)' : '&p.toks.v'}${gwRs(ir, 'p.gw')}); }` : ''}
+            if root.is_none() {
+                let t = ${ir.slash ? 'p.tr.gs.as_ref().unwrap_or(&p.toks.v)' : '&p.toks.v'};
+                ask = mend_ask(&self.text, t);
+                if ask { mts = mended_of(&self.text, t${gwRs(ir, 'p.gw')}); }
+            }` : ''}
             if root.is_none()${mend ? ' && mts.is_none()' : ''} {
                 // The recovering parse records and adopts too, in this parser (its builder holds the old tree an
                 // adopted row's node is in): its table starts again (the strict run's rows are not the tree's).
-                let strict = ${ir.slash ? 'if p.tr.any { None } else { Some(rejected(&p, &self.text, entry_ok)) }' : 'rejected(&p, &self.text, entry_ok)'};
+                let strict = if ${ir.slash ? 'p.tr.any || ' : ''}self.soft { None } else { Some(rejected(&p, &self.text, entry_ok)) };${STAY_RS ? '\n                let no = if self.soft { None } else { Some(rejected_at(&p, entry_ok)) };' : ''}${STAY_RS && ir.elements?.signature ? '\n                let sig = p.tr.sig;' : ''}
                 p.b.restore(ck);
                 p.st.tn = 0; p.st.r_hint = 0; p.st.rb = 0; p.st.rcv = true;
-                let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo${mend ? `, false, None${own ? ', &mut own' : ''}` : ''});
+                let (h, errs, ${STAY_RS ? 'rep' : '_'}, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo${mend ? `, false, None${own ? ', &mut own' : ''}` : ''});
                 // (the table is the rows of the tree; no row was counted where it was adopted: end counts them)
                 p.st.rcv = false;
                 if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
                 let n = p.st.end(true);
                 ${ir.slash ? 'if p.tr.any { p.st.ok = false; p.st.th.clear(); } p.st.rec_tree = p.st.ok;' : 'p.st.rec_tree = true;'}
                 std::mem::swap(&mut p.st, &mut self.st);
-                self.strict = ${ir.slash ? 'strict' : 'Some(strict)'}; self.rtree = h; self.errs = errs;
+                self.strict = strict; self.rtree = h; self.errs = errs;
                 if edit.is_none() { self.baseline = p.b.arena_len(); }
                 self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
-                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
+${STAY_RS ? `${ir.elements?.signature ? '                self.tr.sig |= sig;\n' : ''}                if self.st.ok${mend ? ' && !ask' : ''}${ir.elements?.signature ? ' && !self.tr.sig' : ''} { self.stay = Some(Stay { rep, lx: lex_diags(&self.text, &self.b.toks, &self.flags), no, voids: None }); }
+` : ''}                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
                 return n;
             }` : ''}
             if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
             let n = p.st.end(root.is_some());${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}
             std::mem::swap(&mut p.st, &mut self.st);
-            if root.is_some() {
+${REC_ROWS_RS ? `${mend ? '            if root.is_some() {\n' : ''}            // (a text with lexer diagnostics only: the tree is held as a recovered one)
+            ${ir.slash ? 'let lexd = if self.soft && p.tr.any { lex_diagnostics(&self.text, &p.toks, &lex_flags(&self.text, &p.toks)) } else { lexd };\n            ' : ''}if lexd.is_empty() { self.root = root; } else { self.rtree = root; self.errs = lexd; self.st.rec_tree = self.st.ok; }
+            if edit.is_none() { self.baseline = p.b.arena_len(); }
+            self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
+${STAY_RS ? `            if self.st.ok && !self.errs.is_empty()${ir.elements?.signature ? ' && !self.tr.sig' : ''} { self.stay = Some(Stay { rep: Vec::new(), lx: lex_diags(&self.text, &self.b.toks, &self.flags), no: None, voids: None }); }
+` : ''}            if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
+            return n;
+${mend ? `            }
+            self.st.rec_tree = false;
+            if !(${ir.slash ? 'p.tr.any || ' : ''}self.soft) { self.strict = Some(rejected(&p, &self.text, entry_ok)); }
+            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
+` : ''}` : `            if root.is_some() {
                 self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); }
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;${REC_ROWS_RS ? `
-                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }` : ''}
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;
                 return n;
             }
-            ${REC_ROWS_RS && mend ? 'self.st.rec_tree = false;\n            ' : ''}${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
+            ${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
             ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
-` : `            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+`}` : `            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             ${hasSlashSkips(ir) ? 'p.tr.sl_ok = _old.is_none();   // (the opening lex records its slash tokens; an edit keeps no list)\n            ' : ''}let fr = p.parse_${ir.entry}();${ir.slash ? '\n            let lexes = p.lex_end();' : ''}
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if ${ir.slash ? 'lexes && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 {
@@ -6088,9 +6187,9 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             ${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
             ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
 `}        }
-        // the recovery (a soft text's strict run is here: it may accept)
+${REC_ROWS_RS && !mend ? '' : `        // the recovery (${REC_ROWS_RS ? 'over the mended tokens' : "a soft text's strict run is here: it may accept"})
         let mut p = Parser::<_, true> { toks: Toks::new(toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
-${ir.slash ? `        if self.soft {
+${REC_ROWS_RS ? '' : `${ir.slash ? `        if self.soft {
             // parse()'s verdict first, as parse_total's: a soft text it accepts keeps its tree, no strict error
             let tk = p.toks.take();
             match strict_in(&mut p, &mut LexStacks::default(), &self.text) {
@@ -6103,13 +6202,55 @@ ${ir.slash ? `        if self.soft {
                 Err(d) => { self.soft_strict = Some(d); p.toks.set(tk); p.tr = p.tr.open(); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''} }
             }
         }
-` : ''}        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo${own ? ', &mut own' : ''}); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo${mend ? `, true, ${REC_ROWS_RS ? 'mts' : 'None'}${own ? ', &mut own' : ''}` : ''}); (h, errs) };
+` : ''}`}        let (h, errs) = ${REC_ROWS_RS ? `{ let (h, errs, _, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo, true, mts${own ? ', &mut own' : ''}); (h, errs) }` : `if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo${own ? ', &mut own' : ''}); (h, errs) } else { let (h, errs, _, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo${mend ? `, true, None${own ? ', &mut own' : ''}` : ''}); (h, errs) }`};
         self.rtree = h; self.errs = errs;
         self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} self.b.toks = p.toks.v;${own ? ' self.own = own;' : ''}
         0
+`}    }
+}
+${REC_ROWS_RS && ir.slash ? `/// A lexer error as parse()'s diagnostic.
+fn lex_diag(src: &str, e: LexErr) -> Diagnostic {
+    let le = lex_error(src, e);
+    Diagnostic { offset: le.offset, end: std::cmp::max(e.end as usize, le.offset), message: le.message, related: None }
+}
+/// parse()'s error of a document's text, of which its total lex found an error, and whether a lexer error after what was read would stand
+/// before it; None: ask over the whole text (the parse demanded a slash form). Before the first token with an error (k) the total lex's
+/// tokens (tk) are the strict one's: the strict lexer goes on from there only as far as the parse examines (relex_strict), and the parse
+/// adopts the document's rows before k (edit: where it reuses the tree in p's builder), none after the edit. p's nodes and table are put back.
+fn strict_of_doc<'a>(p: &mut Parser<'a, CstBuilder>, src: &str, metas: &[AlignMeta], k: usize, tk: &[Tok], edit: Option<(usize, usize, isize, isize)>) -> Option<(Diagnostic, bool)> {
+    let ck = p.b.checkpoint();
+    let mut n = 64isize;
+    loop {
+        let (w, at, all, se) = relex_strict(src, metas, tk, k as isize, n${gwRs(ir, 'p.gw')});
+        let mut toks = Vec::with_capacity(at as usize + w.len());
+        toks.extend_from_slice(&tk[..at as usize]); toks.extend(w);
+        let len = toks.len();
+        p.toks = Toks::new(toks); p.tr = p.tr.open(); p.toks_new();${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+        p.dep_reset();
+${tplCookedUsed(ir) ? '        p.tf = -1;\n' : ''}        match edit {
+            Some((prefix, suf, td, bd)) => { p.st.begin(true, prefix, suf, td, bd, tk.len(), src.len()); p.st.prefix = prefix.min(k) as isize; p.st.suf = 1 << 30; }
+            None => p.st.begin(false, 0, 0, 0, 0, tk.len(), src.len()),
+        }
+        let fr = p.sparse_${ir.entry}();
+        let far = p.look_end() as usize;
+        p.lex_end();
+        let any = p.tr.any;
+        let accepted = fr.is_some() && p.pos == p.toks.len() && p.deep_at < 0;
+        let d = match se { Some(e) => lex_diag(src, e), None => rejected(p, src, fr.is_some()) };
+        p.b.restore(ck);
+        p.st.hold();
+        p.scratch.clear();
+        p.pos = 0;
+        p.look_reset();
+        p.dep_reset();
+${tplCookedUsed(ir) ? '        p.tf = -1;\n' : ''}        p.capped = false; p.form = 0; p.tail = false; p.ctx = ${G(`p.gw & ${GOAL_CTX_RS}`, '0')};
+        if any { return None; }
+        if !all && far >= len { n *= 4; continue; }
+        if accepted && se.is_none() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
+        return Some((d, !all));
     }
 }
-
+` : ''}
 /// parse_with that also parses a rejected text: an accepted text gives parse_with's root and no
 /// errors; a rejected one gives a tree all the same, with its repairs (recovery-family.ts):
 /// \`$missing\` nodes (zero-width, no children) where a literal or token the parse required is
@@ -6131,8 +6272,11 @@ ${ir.slash ? `    if let Some(e) = p.tr.lx_e {   // (the text's lex error in the
         let le = lex_error(src, e);
         return Diagnostic { offset: le.offset, end: std::cmp::max(e.end as usize, le.offset), message: le.message, related: None };
     }
-` : ''}    let look = p.look_end();
-    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}, p.deep_at${ir.slash ? ', p.tr.conf' : ''}))
+` : ''}    diagnostic_of(src, rejected_at(p, entry_ok))
+}
+fn rejected_at<'a, B: Builder>(p: &Parser<'a, B>, entry_ok: bool) -> Diag {
+    let look = p.look_end();
+    reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}, p.deep_at${ir.slash ? ', p.tr.conf' : ''})
 }
 /// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
 /// over its tokens (a strict parse that accepts would be a total lex that changed a valid text's
@@ -6217,17 +6361,24 @@ ${ir.slash ? `    if !soft && p.tr.any {
         p.capped = false; p.form = 0; p.tail = false; p.ctx = ${G(`p.gw & ${GOAL_CTX_RS}`, '0')};
         let d = match strict_in(p, &mut LexStacks::default(), src) { Ok(h) => return (Some(h), Vec::new(), None, (0, 0, 0, 0)), Err(d) => d };
         p.tr.gs = Some(t);
-        let (h, errs, w) = recover_toks(p, src, lexd, mo${ownNone});
+        let (h, errs, _, w) = recover_toks(p, src, lexd, mo${ownNone});
         return (h, errs, Some(d), w);
     }
 ` : ''}    let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
-    let (h, errs, w) = recover_toks(p, src, lexd, mo${ownNone});
+    let (h, errs, _, w) = recover_toks(p, src, lexd, mo${ownNone});
     (h, errs, strict, w)
+}
+/// A recovering parse's diagnostics: its repairs (rep, three ints each: repair_diag's) and the lexer's (lexd), in offset order, the lexer's first
+/// where both begin at one offset.
+fn total_errs(src: &str, toks: &[Tok], rep: &[isize], lexd: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut errs: Vec<Diagnostic> = rep.chunks_exact(3).map(|x| diagnostic_of(src, repair_diag(toks, x[0], x[1] as usize, x[2]))).collect();
+    for d in lexd { let k = errs.iter().position(|x| x.offset >= d.offset).unwrap_or(errs.len()); errs.insert(k, d); }
+    errs
 }
 /// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
 /// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>${mend ? `, mend: bool, mts: Option<Mended>${ownPar}` : ''}) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>${mend ? `, mend: bool, mts: Option<Mended>${ownPar}` : ''}) -> (Option<B::H>, Vec<Diagnostic>, Vec<isize>, (usize, usize, usize, usize)) {
 ${mend ? `    if mend {
         let ts = ${ir.slash ? 'p.tr.gs.take().unwrap_or_else(|| p.toks.take())' : 'p.toks.take()'};
         if let Some(${ir.slash ? '(t, went)' : 't'}) = mts.or_else(|| mended_of(src, &ts${gwRs(ir, 'p.gw')})) {
@@ -6258,12 +6409,9 @@ ${mend ? `    if mend {
     rv.p.kp_end(); rv.p.tr.lg.clear();
     rv.p.tr.lim = too_many(&rv.p.toks);
     if rv.p.tr.any { lexd = lex_diagnostics(src, &rv.p.toks, &lex_flags(src, &rv.p.toks)); }` : ''}
-    let mut errs = Vec::new();
-    let mut i = ${RM_DIAGS};
-    while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2]))); i += 3; }
-    // in offset order, the lexer's first where both begin at one offset
-    for d in lexd { let k = errs.iter().position(|x| x.offset >= d.offset).unwrap_or(errs.len()); errs.insert(k, d); }
-    (Some(root), errs, (rv.steps as usize, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize, rv.scanned as usize))
+    let rep = rv.rm[${RM_DIAGS}..].to_vec();
+    let errs = total_errs(src, &rv.p.toks, &rep, lexd);
+    (Some(root), errs, rep, (rv.steps as usize, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize, rv.scanned as usize))
 }
 `;
 }

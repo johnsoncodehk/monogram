@@ -11,7 +11,7 @@ import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
 import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
-import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -941,6 +941,8 @@ let SITE_TF = false;
 // build of a grammar with nested sites. (A grammar with an entry group alone keeps a flat table: its recovering parse
 // records nothing, as before: owed there.)
 let REC_ROWS = false;
+// A total document keeps a broken text's whole tree over an edit that leaves its tokens as they were (relex-family.ts relexHeld).
+let STAY = false;
 // The recording forms of a grammar with slash forms, whose sites take the extent they put aside back
 // (trail.algo.ts HELD EXTENTS). The parser that has them reads the log's length in place (as SITE_CELL_TS): every frame that
 // measures reads it twice.
@@ -2969,7 +2971,7 @@ function soLen(): number { return _so.length; }
 function soAt(k: number): number { return _so[k]!; }
 function soSet(k: number, v: number): void { _so[k] = v; }
 function soPush(v: number): void { _so.push(v); }${ir.elements?.signature ? `
-function lgSig(o: number): number { ${tsTake(['v', 're'], guessFn, '_src, o')} let k = pos; while (k < toks.length && toks[k]!.off < re) k++; if (k >= maxLook) maxLook = k + 1; return v; }` : ''}
+function lgSig(o: number): number { ${tsTake(['v', 're'], guessFn, '_src, o')} let k = pos; while (k < toks.length && toks[k]!.off < re) k++; if (k >= maxLook) maxLook = k + 1;${STAY ? ' _sigAsk = true;' : ''} return v; }${STAY ? '\nlet _sigAsk = false;   // lgSig answered from the text: an edit inside a token may change the answer (createTotalDoc `stay`)' : ''}` : ''}
 let relexWin_r1 = 0;
 function relexWin(o: number): number {${relexCuts(ir) ? '\n  if (cutOff(_lxK)) { relexWin_r1 = 0; return toks.length; }' : ''}${recovery ? `
   // (the failure registers are token indices: mapped by the offset they stood at)
@@ -3025,7 +3027,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     SLASH_TS = ir.slash !== undefined;
     GOALS = ir.goals !== undefined;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
-    REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI; HOLD = REC_ROWS && ir.slash !== undefined;
+    REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI; HOLD = REC_ROWS && ir.slash !== undefined; STAY = REC_ROWS && shared.relexStays(ir);
     ENTRY_ITER = '';
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
@@ -3297,10 +3299,10 @@ type BestCand = { pos: number; off: number; won: number; form: number; tail: boo
 ${shared.recoveryFamily(ir, undefined, verify, recRowsTs(ir))}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
-${shared.relexTotal(ir)}
+${shared.relexTotal(ir, STAY)}
 ${hasMend(ir) ? `${shared.mendFamily(ir)}
-// _md: the recovering parse reads the mended lex; _mdd: it did.
-let _md = false, _mdd = false;${ir.slash ? '\nlet _went: number[] = [];   // where the mending lex goes back in the text of that parse' : ''}
+// _md: the recovering parse reads the mended lex; _mdd: it did; _mda: mendAsk asked for one (what it mends is read from the text, strings and comments too: an edit that leaves the tokens may change it, so no \`stay\`).
+let _md = false, _mdd = false, _mda = false;${ir.slash ? '\nlet _went: number[] = [];   // where the mending lex goes back in the text of that parse' : ''}
 function lexT(): Tok[] { return _md ? mendToks(_src${gwTs(ir, '_gw')}${ir.slash ? ', false, _went)[0]' : ')'} : lexAll(_src${gwTs(ir, '_gw')}, true)[0]; }
 ` : ''}${recoveryEngineTs(ir, verify)}
 /** A diagnostic: a span of the source, its message, and a related location (relOff >= 0). */
@@ -3322,7 +3324,30 @@ function rejectOf(): Diag {
 let _rwork = [0, 0, 0, 0];
 /** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
-// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
+${ir.slash ? `// strictOf of a document's text, of which its total lex found an error: parse()'s root where it accepts (with slash forms it may), else its error.
+// k: the first token with an error; the tokens before it are the strict lex's too. The strict lexer goes on from there only as far as the
+// parse examines (relexStrict), and the parse adopts the document's rows before k (adopt: siteBegin's arguments; none after the edit; its table is
+// dropped). A parse that demands a slash form is made again over the whole text.
+// more: the parse rejects, but the strict lex did not end; a lexer error after what was read would be parse()'s error: strict() looks for it when asked.
+function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): { root: H } | { d: Diagnostic; more: boolean } {
+  _src = src;
+  const begin = (): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ts.length, src.length); if (k < _rPrefix) _rPrefix = k; _rSuf = 1 << 30;` : ''} };
+  const end = (): void => {${SITES ? ` if (_rec) siteHold(st);` : ''} };
+  for (let n = 64; ; n *= 4) {
+    const [w, at, all, se] = relexStrict(src, meta, ts, k, n${gwTs(ir, '_gw')});
+    toks = ts.slice(0, at); for (const t of w) toks.push(t);
+    toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; begin();
+    const r = runW(builder), far = lookEnd(); end();
+    if (_mt !== null) break;
+    if (!all && far >= toks.length) continue;
+    if (r !== null && se === null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
+    return { d: se !== null ? lexDiag(src, se) : diagnosticOf(src, rejectOf()), more: !all };
+  }
+  const [sts, se] = lexAll(src${gwTs(ir, '_gw')}); begin();
+  const s = strictRun(src, sts, se, builder); end();
+  return 'message' in s ? { d: s, more: false } : s;
+}
+` : ''}// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
 // parse). A strict parse that accepts it would be a total lex that
 // changed a valid text's tokens: loud.${ir.slash ? `
@@ -3331,6 +3356,9 @@ export function lastTotalWork(): { steps: number; attempts: number; maxAttempts:
 // guess lexes but a total lex finds its error (a regex guessed over a template's end) and the parse demanded.` : ''}
 function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   const [st, se] = lexAll(src${gwTs(ir, '_gw')});
+  return strictRun(src, st, se, builder);
+}
+function strictRun<H>(src: string, st: Tok[], se: LexErr | null, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   ${ir.slash ? '_lxBad = se !== null; _lxK = se;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
   toks = st;
   ${ir.slash ? `const r = runW(builder);
@@ -3380,22 +3408,25 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 // the caller's: it needs a strict lex.${ir.slash ? `
 // A run that demanded a slash form began with the total lex's tokens and went on with the strict lex's. For some texts (an element that does
 // not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start (strictOf).` : ''}
-function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>${hasMend(ir) ? ', mend = true' : ''}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
-  _src = src;${hasMend(ir) ? ' _md = _mdd = false;' : ''}
+${STAY ? `// What the last parseTotalToks found, in tokens: its repairs (three ints each, repairDiag's) and where the strict parse stopped (null: it was not
+// asked, or a lexer error).
+let _rep: number[] = [], _no: Diag | null = null;
+` : ''}function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>${hasMend(ir) ? ', mend = true' : ''}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _src = src;${hasMend(ir) ? ' _md = _mdd = false; if (mend) _mda = false;' : ''}
   _rwork = [0, 0, 0, 0];
   toks = ts;${ir.slash ? ` _tot = soft; kpEnd();
   // The lexer diagnostics of the stream the parse ended on: lexd, or where it demanded slash forms its own.
   const lexdOf = (): Diagnostic[] => _mt === null ? lexd : lexDiagnostics(src, toks, lexFlags(src, toks));` : ''}
-  const root = runW(builder);${SITES && !REC_ROWS ? `
+  ${STAY ? '_rep = []; _no = null;\n  ' : ''}const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
 ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${ir.slash ? 'lexdOf()' : 'lexd'} };
-  const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_mt !== null ? strictOf(src, builder) : _lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());${ir.slash ? `
+${STAY ? '  let no: Diag | null = null;\n' : ''}  const strict = soft${ir.slash && REC_ROWS && ENTRY_SITES ? ' || _rec && _mt !== null' : ''} ? undefined : ${ir.slash ? '_mt !== null ? strictOf(src, builder) : _lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, ${STAY ? 'no = rejectOf()' : 'rejectOf()'});${ir.slash ? `
   if (strict !== undefined && 'root' in strict) return { root: strict.root, errors: [] };
   // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
   if (toks !== ts) { toks = ts; toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} } _tot = true; kpEnd();
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}
-${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
-  if (mend && mendAsk(src, ts)) {
+${STAY ? '  _no = no;\n' : ''}${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
+  if (mend && (_mda = mendAsk(src, ts))) {
     ${ir.slash ? `const [mts, did, went] = mendToks(src${gwTs(ir, '_gw')}, true, []);` : `const mts = mendToks(src${gwTs(ir, '_gw')}), did = mendToks_r1;`}
     if (did) { ts = toks = mts;${ir.slash ? ' _went = went; toksNew();' : `${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
   }
@@ -3418,7 +3449,8 @@ ${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
   if (!sole) throw new Error('the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)');
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
-  _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
+${STAY ? `  _rep = _rm.slice(${RM_DIAGS});
+` : ''}  _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
   ${ir.slash ? 'kpEnd(); _lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
 ${hasMend(ir) ? `  // (a rejected text whose mended tokens need no repair: its own tokens say what is wrong)
   if (_mdd && all.length === 0) { toks = ts0;${ir.slash ? ' toksNew();' : `${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} return parseTotalToks(src, ts0, soft, lexd0, builder, false); }
@@ -3463,13 +3495,59 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   let soft = false, torn = false;   // torn: as createDoc's${ir.slash || hasMend(ir) ? `
   // The list the tree's leaves are of, where its parse read another than ts, the list an edit relexes (a demanded slash form, the mending lex).
   let own: Tok[] | null = null;` : ''}
-  let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
+  let strictOfSoft: { d: Diagnostic${ir.slash ? '; more: boolean' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
-  // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
+${STAY ? `  // A broken text's tree that an edit may keep whole (none of its parses demanded a slash form): its repairs, its lexer diagnostics, and where the
+  // strict parse stopped (null: a lexer error, or a strict error looked for at each edit).
+  let stay: { rep: number[]; lx: number[]; no: Diag | null } | null = null;${ir.elements?.signature ? `
+  // Whether a parse whose rows the table may still hold asked lgSig (an edit inside a token may change its answer): cleared with the table.
+  let sigAsked = false;` : ''}
+  // The edit left the tokens as the parse reads them (relexHeld: every token's end at or before a stays, the others move by d): the tree, its rows and
+  // its diagnostics moved, the rows kept; -1: the lexer's errors are others, or the text parses.
+  const move = (kept: NonNullable<typeof stay>, a: number, b: number, d: number${ir.slash ? ', prefix: number, suffix: number' : ''}): number => { const reused = _door(${ir.goals ? 'goal, ' : ''}() => {
+    stay = null; torn = true;   // (until all of it is moved)
+    const at = (p: number): number => p <= a ? p : p + d;
+    const lx = lexDiags(text, ts, flags), was = kept.lx;
+    if (lx.length !== was.length) return -1;
+    for (let i = 0; i < lx.length; i += 4) if (lx[i] !== at(was[i]!) || lx[i + 2] !== was[i + 2] || lx[i + 3] !== was[i + 3]) return -1;${hasMend(ir) ? `
+    if (kept.rep.length > 0 && mendAsk(text, ts)) return -1;   // (a text that parses was not asked)` : ''}${ir.slash ? `
+    if (soft) {
+      const s = strictOfDoc(text, meta, ts, flags.length > 0 ? flags[0]! : ts.length, cstBuilder, st, [prefix, ts.length - suffix, 0, d]);
+      if ('root' in s) return -1;
+      strictOfSoft = s;
+    }` : `
+    strictOfSoft = null;`}
+    if (d !== 0) {
+      const tb = st.tb!, rows = st.th.length;
+      for (let o = 0; o < rows * ${SITE_W}; o += ${SITE_W}) {
+        const w = tb[o]! < 0 ? st.ln : 0, z = tb[o]! < 0 ? text.length : 0;
+        for (let f = 4; f < 8; f++) tb[o + f] = at(tb[o + f]! + w) - z;
+      }
+      st.ln = text.length;
+      const todo: Cst[] = [tree.root!];
+      for (let n; (n = todo.pop()) !== undefined;) {
+        n.offset = at(n.offset); n.end = at(n.end);
+        if ('children' in n) for (const c of n.children) { if (c.offset >= b) shiftSubtree(c, d, 0); else if (c.end > a) todo.push(c); }
+      }
+    }
+    const rep = kept.rep, errors: Diagnostic[] = lexDiagnostics(text, ts, flags), first = errors.length;
+    for (let i = 0; i + 2 < rep.length; i += 3) {
+      if (!(${repairAtToken('rep[i]', 'rep[i + 2]', '===', '!==')})) rep[i + 1] = at(rep[i + 1]!);
+      errors.push(diagnosticOf(text, repairDiag(ts, rep[i]!, rep[i + 1]!, rep[i + 2]!)));
+    }
+    if (first > 0) errors.sort((x, y) => x.offset - y.offset);
+    const no = kept.no;
+    if (no !== null) { no.off = at(no.off); no.end = at(no.end); if (no.relOff >= 0) { no.relOff = at(no.relOff); no.relEnd = at(no.relEnd); } }
+    tree = no === null ? { root: tree.root, errors } : { root: tree.root, errors, strict: diagnosticOf(text, no) };
+    kept.lx = lx; stay = kept;
+    if (validate) assertRows(st, tree.root as Node);
+    return st.th.length;
+  }); torn = false; return reused; };
+` : ''}  // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { const reused = _door(${ir.goals ? 'goal, ' : ''}() => {
     ${SITES ? 'if (torn) { st.tb = null; st.th = []; } ' : ''}torn = true;
-    strictOfSoft = null;
+    strictOfSoft = null;${STAY ? ' stay = null;' : ''}${STAY && ir.elements?.signature ? ' _sigAsk = sigAsked && oldText !== null && st.tb !== null;' : ''}
     soft = false;${ir.slash || hasMend(ir) ? ' own = null;' : ''}
     if (err !== null) {${SITES ? `
       st.tb = null; st.th = [];` : ''}
@@ -3481,28 +3559,34 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
     const lexd = lexDiagnostics(text, ts, flags);
     soft = flags.length > 0 || lexd.length > 0;${ir.slash ? `
     // parse()'s verdict first (strictOf): a soft text it accepts (with slash forms only) keeps its tree, no strict error
-    if (soft) { _src = text; const s = strictOf(text, cstBuilder); if (!('message' in s)) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; } strictOfSoft = { d: s }; }` : ''}
-    ${SITES ? `if (soft) { st.tb = null; st.th = []; }
-    else if (st.tb !== null && oldText !== null) {
+    if (soft) {
+      const s = strictOfDoc(text, meta, ts, flags.length > 0 ? flags[0]! : ts.length, cstBuilder${SITES ? ', st, st.tb !== null && oldText !== null ? [prefix, ts.length - suffix, ts.length - oldN, text.length - oldText.length] : null' : ''});
+      if ('root' in s) { own = toks; tree = { root: s.root, errors: [] };${SITES ? ' st.tb = null; st.th = [];' : ''} return 0; }
+      strictOfSoft = s;
+    }` : ''}
+    ${SITES ? `${REC_ROWS ? '' : `if (soft) { st.tb = null; st.th = []; }
+    else `}if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
     } else siteBegin(st, false, 0, 0, 0, 0, ts.length, text.length);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.slash ? ` if (_mt !== null${hasMend(ir) ? ' || _mdd' : ''}) own = toks;` : hasMend(ir) ? ' if (_mdd) own = toks;' : ''}${SITES ? `
-    ${hasMend(ir) ? 'if (_mdd) { if (!soft) siteEnd(st, false); return 0; }\n    ' : ''}${REC_ROWS ? `if (!soft) {
-      // (a recovered tree's table is kept too: its rows are native parses of their tokens)
-      const reused = siteEnd(st, true);${ENTRY_SITES ? `
-      st.rec = ${ir.slash ? 'tree.errors.length > 0' : 'tree.strict !== undefined'};` : ''}
-      if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
-      return reused;
-    }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
-    return 0;
+    ${hasMend(ir) ? `// (the mended text's tree is of other tokens than ts: no table)
+    if (_mdd) { siteEnd(st, false); return 0; }
+    ` : ''}${REC_ROWS ? `// (a recovered tree's table is kept too: its rows are native parses of their tokens)
+    const reused = siteEnd(st, true);${STAY ? `
+${STAY && ir.elements?.signature ? '    sigAsked = _sigAsk;\n' : ''}    if (tree.errors.length > 0 && st.tb !== null && tree.root !== null && (soft || _no !== null)${hasMend(ir) ? ' && !_mda' : ''}${ir.elements?.signature ? ' && !_sigAsk' : ''}) stay = { rep: _rep, lx: lexDiags(text, ts, flags), no: _no };` : ''}${ENTRY_SITES ? `
+    st.rec = tree.errors.length > 0;` : ''}
+    if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
+    return reused;` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}${SITES && REC_ROWS ? '' : `
+    return 0;`}
   }); torn = false; return reused; };
   const now = (): void => { if (torn) reparse(${SITES ? 'null, 0, 0, 0' : ''}); };
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
   const strict = (): Diagnostic | undefined => {
     now();
     if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
-    if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; });
+${ir.slash ? `if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder) as Diagnostic, more: false }; });
+    if (strictOfSoft.more) { const e = relexStrict(text, meta, ts, flags.length > 0 ? flags[0]! : meta.length, text.length + 1${gwTs(ir, '_goalWord(goal)')})[3]; strictOfSoft = { d: e !== null ? lexDiag(text, e) : strictOfSoft.d, more: false }; }` : `if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder) }; });`}
     return strictOfSoft.d;
   };
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
@@ -3518,8 +3602,9 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
     edit(edits: Edit[]): void {
       _idle();
       const oldText = text, oldN = meta.length;
-      // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', tkRead: 'ts', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate', goal: '_goalWord(goal)' })};
+${STAY ? `      const kept = edits.length === 1 ? stay : null;
+` : ''}      // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
+      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr${STAY ? ', held' : ''}] = ${shared.relexEditsTotal(ir, { ...(STAY ? { stay: 'kept !== null' } : {}), text: 'oldText', toks: 'meta', tkRead: 'ts', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate', goal: '_goalWord(goal)' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
@@ -3528,8 +3613,10 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
       flags = nextErr === null ? nextFlags : [];
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
-      const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
-      align = { oldN, newN: meta.length, relexed, reused };
+${STAY ? `      let reused = held.length > 0 ? move(kept!, held[0]!, held[1]!, text.length - oldText.length${ir.slash ? ', prefix, suffix' : ''}) : -1;
+      if (reused < 0) reused = reparse(oldText, oldN, prefix, suffix);
+` : `      const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
+`}      align = { oldN, newN: meta.length, relexed, reused };
       // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
       if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text${gwTs(ir, '_gw')})[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts${gwTs(ir, '_gw')}) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)

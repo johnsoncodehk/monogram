@@ -212,7 +212,7 @@ Go targets.
 
 ### Edit sessions
 
-Seven fixed typing sessions ([`test/bench-targets/edit-sessions.ts`](../test/bench-targets/edit-sessions.ts)),
+Ten fixed typing sessions ([`test/bench-targets/edit-sessions.ts`](../test/bench-targets/edit-sessions.ts)),
 each replayed by the three targets through their public documents (strict: `createDoc` / `NewDoc` /
 `Doc::new`; total: `createTotalDoc` / `NewTotalDoc` / `TotalDoc::new`) of parsers emitted with total
 parsing: a string typed one character per edit at one place past the middle of the text and deleted
@@ -223,6 +223,9 @@ again one character per edit.
 | `ts-strict` | `typescript.ts` (75 KB), after a statement's `;` | strict | `helloWorldFoo`, 10 rounds | 260 | 1 (169) |
 | `ts-broken` | the same place | total | ` if (ok) { foo(a.b); }`, 1 round | 44 | 2 (23, 36) |
 | `ts-slash` | the same place (each `/` after `}` in brackets is lexed again as a division) | total | ` y = (({} / 1) / 2);`, 1 round | 40 | not counted |
+| `ts-string` | the same place | total | ` x = "abcdefgh";`, 1 round | 32 | not counted |
+| `ts-comment` | the same place | total | ` /* abcdefgh */`, 1 round | 30 | not counted |
+| `ts-template` | the same place | total | `` x = `abcdefgh`; ``, 1 round | 32 | not counted |
 | `html-strict` | `html-text.html` (374 KB), inside a word of element text | strict | `hello world`, 16 rounds | 352 | 1 (249) |
 | `html-broken` | the same place | total | `<p>hi</p>`, 1 round | 18 | 3 (7, 11, 17) |
 | `tsx-strict` | `jsx-corpus.tsx` (169 KB), inside an element's text; refused while the typed tag is unfinished | strict | `<i a="b">(c)</i> d`, 1 round | 36 | not counted |

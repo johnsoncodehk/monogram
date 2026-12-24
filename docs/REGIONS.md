@@ -810,6 +810,26 @@ keystroke in a text that parses does. What makes that equal to a fresh `parseTot
   iterations as one block (`enRun`), each row under the test `riNat` would apply to it (one comparison
   against the least bar from the position) and the repetition's own guard set.
 
+A text the total lexer found an error in (an unknown character, an open string, comment or template) keeps its table too.
+Its strict verdict, which stands before the recovery because a text with a demanded slash form may parse, is bounded
+(`strictOfDoc`): before the first token with an error the total lex's tokens are the strict lexer's, so the strict lexer
+goes on from the last token of depth 0 there (`relexStrict`, `src/ir/relex-family.ts`), 64 tokens and then four times
+as many while the parse examines the last one, and the parse adopts the document's rows before that token. The rows and
+nodes this run makes are dropped. A parse that rejects before the strict lexer ended leaves one question open, whether a
+lexer error stands further on (`parse()` reports that one first): `strict()` lexes the rest when it is asked. A demanded
+slash form sends the verdict back to the whole text.
+
+An edit inside one token of a broken text, or inside the blanks and comments between two tokens that do not touch, parses nothing:
+the document keeps the whole tree. An open comment is the common case (it is no token: typing in it changes none), then an open
+template or string and a word beside the damage. `relexHeld` (`src/ir/relex-family.ts`) decides it from the tokens alone: as many as
+before, and each with its kind, literal, line break and touching neighbour, so the parse would take the same steps. The recovering
+parse reads the TEXT of a token in two places only, and those rule the token out: a template piece's escapes, and an element's name
+(two names are compared). The lexer's errors must be the same ones, moved. Then every place at or after the edit moves by its length
+(the nodes, the rows' byte positions), the repairs, which the document keeps in tokens (`repairDiag`'s three ints), are worded again
+(`unexpected 'x'` and `expected '</x>'` quote the text), and the strict error is found as in every broken text. No tree is kept over a
+text whose parse demanded a slash form: its leaves are of a token list the edit does not relex (every TSX text with `<i>` typed before a
+closing tag is one). Nor is it where a blank is typed between two tokens that touch: a zero-width node there may belong to either.
+
 With validation the document checks the table it keeps (`assertRows`: pre-order, sub-rows inside their
 row, each node in the tree once, no mark left) and compares its tree, diagnostics and strict error with a
 fresh `parseTotal` (`align().treeEq`; Rust: `assert_rows`, `TotalAlign::tree_eq`, which the runner's
@@ -1031,7 +1051,9 @@ compaction renumbers the same way.
   keystroke where the entry walk ranks first (a flat text of many small statements).
   (6) the re-bind's own marks carrying the table length, and adoption refused past a cap, instead of no
   recording form under a re-bind. Trigger: a measured keystroke inside a ternary's operand.
-  (7) soft texts (a lexer diagnostic or an unknown character) keep no table, as before.
+  (7) an edit inside an open comment or an open template: the tokens around it do not change, but the statement the open
+  token cuts is recovered again at every keystroke. Exit: an edit that changes no token's kind keeps the recovered tree.
+  (8) a parse that demands a slash form keeps no table, so the keystroke after it parses the whole text.
 - Go: NESTED reuse sites (markup, and statements in code grammars) are in the direct engine only
   (`NewDoc`, `NewDocWith(*CstBuilder)`, the total document's strict parse). `DocWith` over another
   `Builder` (the `parserW` engine) adopts nothing in a markup grammar and parses afresh on every

@@ -250,7 +250,7 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
               ])] : [set('end', T)]),
             ]),
             if_(and('end', gt('backs', I(0))), [
-              ...(e.tagOpenInTag ? [if_(and(eq('sb', I(1)), gt('args', I(0))), [set('back', 'args'), set('pos', tok('args', 'off')), set('i', I(-1)), set('slash', F)])] : []),
+              ...(e.tagOpenInTag ? [if_(and(eq('sb', I(1)), gt('args', I(0))), [set('back', 'args'), set('pos', tok('args', 'off')), set('i', I(-1)), ...(m.regex ? [set('slash', F)] : [])])] : []),
               if_(ge('i', I(0)), [
                 // (the outermost hole inside that element that may still end with its line)
                 let_('j', 'int', len('holes')), set('j', sub('j', I(4))),

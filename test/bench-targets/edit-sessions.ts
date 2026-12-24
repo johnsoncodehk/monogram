@@ -31,6 +31,10 @@ export const SESSIONS: Session[] = [
   { name: 'ts-broken', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' if (ok) { foo(a.b); }', rounds: 1, open: 11 },
   // (each `/` after `}` is read again as a division inside brackets: how much of the text a keystroke lexes, and how often)
   { name: 'ts-slash', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' y = (({} / 1) / 2);', rounds: 1, open: 12 },
+  // (a token that is open on almost every keystroke: the total lexer's error, not only the parser's)
+  { name: 'ts-string', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' x = "abcdefgh";', rounds: 1, open: 8 },
+  { name: 'ts-comment', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' /* abcdefgh */', rounds: 1, open: 8 },
+  { name: 'ts-template', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' x = `abcdefgh`;', rounds: 1, open: 8 },
   { name: 'html-strict', grammar: 'html', input: 'html-text.html', kind: 'doc', typed: 'hello world', rounds: 16, open: 5 },
   { name: 'html-broken', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<p>hi</p>', rounds: 1, open: 7 },
   // A tag, an attribute, a text that begins with `(` and a close tag typed into an element's text. The strict document refuses the text

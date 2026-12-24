@@ -12,6 +12,7 @@ import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { CASES } from './portable-cases.ts';
 import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 import { hasMend } from '../src/ir/mend-family.ts';
@@ -441,6 +442,12 @@ const TOTAL_FLAG_SESSIONS: { name: string; init: string; batches: EditBatch[] }[
   { name: 'template typed and deleted', init: 'x = 1;\ny = 2;\nz;', batches: [[[4, 4, '`']], [[4, 5, '']]] },
   { name: 'edits after, before and between unknown characters', init: 'a # b;\nc;\nd # e;\nf;', batches: [[[17, 17, 'x']], [[0, 0, 'y;\n']], [[10, 10, 'zz;\n']], [[10, 14, '']]] },
   { name: 'edits after and before an unterminated string', init: 'let a = "1;\nf(a);\ng();\nh();', batches: [[[20, 20, 'q']], [[0, 0, 'v;\n']], [[0, 3, '']], [[19, 22, '']]] },
+  // (a document that keeps its rows over a lexer error, two panics: the strict error where the error is behind the last token and the
+  // strict parse stopped before the strict lexer did; Go's check of the rows, over the root of the state before)
+  { name: 'before many tokens, block comment typed and deleted', init: 'a b' + ', a'.repeat(40), batches: [[[1, 1, '/*']], [[1, 3, '']]] },
+  { name: 'behind a demanded slash, open template closed', init: "import{}from''\n/ /\nclass h extends l{r(){`}}", batches: [[[41, 41, '`']]] },
+  // (edits that leave every token as the parse reads it: the whole tree is kept, its places and the errors that quote a token moved)
+  { name: 'inside an open comment, before it and in a skipped word', init: 'x = [1 bcd];\ng( ;\nh; /* i', batches: [[[25, 25, 'x']], [[8, 8, 'yy']], [[15, 15, ' ']], [[7, 9, '']], [[21, 21, '\n']], [[26, 27, '']]] },
 ];
 
 // The typing trace: a 60-character statement (a newline, then a line with a string, a template with
@@ -591,7 +598,35 @@ const codeKeys = (stmt: number, block: number): BrokenReuse[] => [
   typedAndBack('a block typed in a function and deleted', codeKeysInit, codeKeysAt, '  if (ok) { while (n) { n--; } } else { h(); }\n', block),
 ];
 const htmlKeysInit = '<div class="a" id=\'x\'><p hidden>some text</p><img src="a.png"><ul><li>one<li>two</ul></div>\n'.repeat(12);
+// (Go compacted an old tree whose rows a demanded slash had dropped, after the bounded strict run had taken its arena: "kid ranges out of order")
+const UNSOUND_JSX: BrokenReuse[] = [
+  { name: 'edited after a demanded slash', init: 'import r from""\nimport e from""\nimport e from"\nfunction e,t}{<m<`/', batches: [[[58, 58, '`']], [[45, 45, '=>']]] },
+];
+// An edit inside a token ahead of an end tag of another name: the tree is kept, and with it an error that quotes the start tag's name.
+// Two edits inside a token whose text the parse reads (relex-family.ts relexHeld): a kept tree is not the fresh parse's.
+// An element left open: the recovering parse reads the text from another token list (mend-family.ts), and after the first and the fourth edit from
+// the document's own. A tree of the one keeps no rows for a parse of the other. The mending lex reads the text of strings too (mendStray): an edit in one
+// that leaves every token as it was may make it mend, or not.
+// (Rust's relex counted one down from the length of an empty token list: a panic in a debug build, found by the fuzz)
+const FROM_EMPTY: BrokenReuse = { name: 'typed into an empty document', init: '', batches: [[[0, 0, '<b']], [[2, 2, '>']], [[0, 3, '']], [[0, 0, '(']]] };
+const ELEMENT_KEYS: BrokenReuse[] = [
+  FROM_EMPTY,
+  { name: 'before an end tag of another name', init: 'y = "ab";\nx = <b>c</d>;\n', batches: [[[6, 6, 'q']], [[7, 7, 'r']], [[0, 1, 'zz']]] },
+  { name: 'a digit in the start of a part of a name', init: '<a-1b></a-1b', batches: [[[3, 3, '3']], [[3, 4, '']], [[12, 12, 'o']], [[12, 13, '']]] },
+  { name: 'a text that a type parameter list may stand before', init: 'new<T>(1o</', batches: [[[7, 8, '']], [[7, 7, '1']]] },
+  { name: 'a `<` in a string behind an open element', init: 'x = <p>\n  <"ab"<i c="ab"/> ', batches: [[[12, 12, '<']], [[12, 13, '']]] },
+  // (every token as it was, but the value's second quote now stands behind `=`: mend-family.ts mendQuote takes the value for one left open)
+  { name: 'an `=` typed at the end of a value over two lines', init: 'x = <i a="b\nc"{...d}>f</i>;\ny = [1 2];\n', batches: [[[13, 13, '=']], [[13, 14, '']], [[13, 13, 'd']]] },
+  { name: 'an element left open and not, in turns', init: 'x = <p>\n  <i>\n  <b c="d">e</b>\n  f(a);\n</p>;\ny = [1, 2];\nz = 3;\n', batches: [[[12, 12, '/']], [[12, 13, '']], [[1, 1, 'x']], [[17, 18, '']], [[17, 17, 'b']], [[16, 16, ' ']]] },
+];
+// An edit that keeps a token's kind and makes it begin with `/` (no literal of these grammars): the recovering parse then reads the text from another
+// token list (mend-family.ts mendAsk), and a kept tree is not the fresh parse's.
+const MEND_BY_EDIT: BrokenReuse = { name: 'an unknown character that becomes the mark of an end tag', init: '<b><b<#', batches: [[[6, 7, '/']], [[6, 7, '#']], [[6, 7, '/']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
+  elementdialect: [MEND_BY_EDIT],
+  tagdialect: [MEND_BY_EDIT],
+  attrdialect: [{ ...MEND_BY_EDIT, init: '=  =<b><<~b>', batches: [[[9, 10, '/']], [[9, 10, '~']], [[9, 10, '/']]] }],
+  javascriptreact: [...UNSOUND_JSX, ...ELEMENT_KEYS],
   // typescript 1982 -> 2048 and 2280 -> 2312, javascript 1982 -> 1976 and 2212 -> 2234, html 11511 -> 11503
   // (land/recovery-bar-at-failure: the first repair point where the strict parse failed): the broken states are
   // repaired differently, so other rows lie where the next keystroke can adopt them (every state still ≡ parseTotal).
@@ -604,15 +639,17 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // `.then((` and `.then((r)`, typed and deleted) 25 rows -> 19. There a `(` is not closed, so the bracket check before a
   // parenthesized candidate reads to the end of the text for its close, and the reads are in the entry's extent: the
   // rows that read was over are no longer adoptable at the next keystroke (states ≡ parseTotal at every keystroke).
-  typescript: [...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2312)],
-  javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2234)],
+  // typescript 2312 -> 2342, html 11503 -> 11851, javascript 2234 -> 2246 (land/recovery-kept-rows): where a key leaves the tokens as the parse reads
+  // them, the whole broken tree is kept, and every row of its table counts.
+  typescript: [FROM_EMPTY, ...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2342)],
+  javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2246)],
   // (Go's parseTotal, not the edit: the strict parse reads the text after the last `>` in the form it needs, the recovery skips all of
   // it, and the tree named the strict parse's tokens: it ended a byte early. The document of the same text was right.)
-  typescriptreact: [{ name: 'a text the recovery skips past the nesting limit', init: `${'<i>'.repeat(DEPTH_LIMIT + 1)}${'</i>'.repeat(DEPTH_LIMIT + 1)}\ninterface I{<>()`, batches: [[[3 * (DEPTH_LIMIT + 1), 3 * (DEPTH_LIMIT + 1), '{}']]] }],
+  typescriptreact: [{ name: 'a text the recovery skips past the nesting limit', init: `${'<i>'.repeat(DEPTH_LIMIT + 1)}${'</i>'.repeat(DEPTH_LIMIT + 1)}\ninterface I{<>()`, batches: [[[3 * (DEPTH_LIMIT + 1), 3 * (DEPTH_LIMIT + 1), '{}']]] }, ...ELEMENT_KEYS],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
-  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11503)],
+  html: [FROM_EMPTY, typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11851)],
 };
 // The same sessions in two targets: equal states (totalCheck gives the offsets in UTF-16 units). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).
@@ -1038,7 +1075,12 @@ const GOAL_EDIT_SESSIONS: { goal: string; only?: string; name: string; init: str
   { goal: 'script', only: 'javascript', name: 'an edit before a `-->` comment', init: 'a;\nb;\n--> c d\n', batches: [[[2, 3, ' ']]] },
   { goal: 'module', name: 'a module edited three times', init: 'a;\n', batches: [[[3, 3, 'return;']], [[3, 10, '']], [[3, 3, 'var await;']]] },
 ];
-for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || c.grammar in FRAME_EDIT_DOCS || c.grammar in EDIT_SCENARIOS))) {
+// The class runs every grammar that a table above names, and each name is a portable case: the grammars were once
+// chosen by three of the tables, and a row of another one, or under a name that is no case, would not run and nothing would say so.
+const EDIT_TABLES: Record<string, object> = { FRAME_EDIT_DOCS, ADOPT_BREAK, BROKEN_REUSE, EDIT_SCENARIOS, DEPTH_EDIT, HOLE_EDIT_GRAMMARS: Object.fromEntries([...HOLE_EDIT_GRAMMARS].map((g) => [g, true])) };
+const noCase = Object.entries(EDIT_TABLES).flatMap(([table, rows]) => Object.keys(rows).filter((g) => !CASES.some((c) => c.grammar === g)).map((g) => `${table}.${g}`));
+if (noCase.length) { console.error(`rows of test/portable-edits.ts that never run (no such grammar in test/portable-cases.ts): ${noCase.join(', ')}`); process.exit(1); }
+for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => Object.values(EDIT_TABLES).some((rows) => c.grammar in rows)))) {
   const slash = slashFormsOf(grammar) !== null;
   const mends = hasMend(portableIR(grammar));
   // The strict lex accepts the text and the total lex adds nothing to it (the tail of a hole open at the end).
@@ -1145,9 +1187,9 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         const fresh = r.batch(texts.slice(1));
         edited.forEach((e, k) => { if (e.ok !== fresh[k]!.ok || e.cst !== fresh[k]!.cst || e.ok !== !want[k + 1]) tb.push(`nesting limit, strict Doc, edit ${k + 1}: ${e.ok ? 'accepted' : 'rejected'}, a fresh parse ${fresh[k]!.ok ? 'accepts' : 'rejects'}${e.ok && fresh[k]!.ok ? ' (another tree)' : ''}`); });
       }
-      // each session's edits leave a flagged token, and the typed-and-deleted ones end with none
+      // each session's edits leave a flagged token, and the ones typed and deleted, or closed, end with none
       TOTAL_FLAG_SESSIONS.forEach((f, i) => fl[i]!.slice(1).forEach((st, k) => {
-        const open = st.d.length > 0 || unknownChar(st), want = !(f.name.endsWith('deleted') && k === f.batches.length - 1);
+        const open = st.d.length > 0 || unknownChar(st), want = !(/(deleted|closed)$/.test(f.name) && k === f.batches.length - 1);
         if (open !== want) tb.push(`${f.name}, edit ${k + 1}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
       }));
       totalStates.push({ label: r.label, kind: 'sessions over flagged tokens', states: fl, name: (i) => TOTAL_FLAG_SESSIONS[i]!.name });

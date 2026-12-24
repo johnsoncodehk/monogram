@@ -65,7 +65,7 @@ const REPLAY = arg('replay');
 // and EDIT_SCENARIOS): the grammars whose incremental documents are meant to be exercised.
 const EDIT_GATE_GRAMMARS = ['javascript', 'typescript', 'typescriptreact', 'javascriptreact', 'html', 'vuetpl', 'vuesfc', 'sfc',
   'yaml', 'indententries', 'outline', 'menu', 'card', 'leaf', 'stage', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
-  'tagtokdialect', 'elementdialect', 'textdialect', 'textdialect-tagstart', 'textdialect-text', 'textdialect-dir'];
+  'tagtokdialect', 'elementdialect', 'tagdialect', 'attrdialect', 'textdialect', 'textdialect-tagstart', 'textdialect-text', 'textdialect-dir'];
 const NATIVE = (arg('targets') ?? '').split(',').filter((t) => t === 'go' || t === 'rust');
 // the harness builds the Go / Rust runners only for the targets named here
 process.env.PORTABLE_TARGETS = NATIVE.length ? NATIVE.join(',') : 'none';

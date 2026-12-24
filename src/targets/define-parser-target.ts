@@ -9,7 +9,7 @@ import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, signLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
-import { META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, metaLayout, type MetaLayout, relexCuts, CUT } from '../ir/relex-family.ts';
+import { META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexStays, metaLayout, type MetaLayout, relexCuts, CUT } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { emitMendFamily } from '../ir/mend-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
@@ -37,12 +37,14 @@ export interface SharedAlgorithms {
   // Whether that document's relex may stop after cutTokens() tokens (relex-family.ts THE CUT).
   relexCuts(ir: ParserIR): boolean;
   cutTokens(): number;
+  // Whether a total document may keep a broken text's tree over an edit (relex-family.ts relexHeld).
+  relexStays(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
   // of its relexEdits (arguments as relexEdits').
-  relexTotal(ir: ParserIR): string;
+  relexTotal(ir: ParserIR, stays: boolean): string;
   // The mending lex of a total parse (src/ir/mend-family.ts; '' without one), printed after relexTotal.
   mendFamily(ir: ParserIR): string;
-  relexEditsTotal(ir: ParserIR, a: Omit<RelexArgs, 'lim'> & { flags: string }): string;
+  relexEditsTotal(ir: ParserIR, a: Omit<RelexArgs, 'lim'> & { flags: string; stay?: string }): string;
   // The row table of a grammar with reuse sites (parser-ir.ts SitePlan), as methods of the engine L names.
   siteFamily(ir: ParserIR, L?: Lowering, omit?: string[]): string;
   // Total parsing's diagnostics and their one formatter (src/ir/recovery-family.ts), for the emit
@@ -189,8 +191,9 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexHolds, metaLayout,
     relexCuts,
     cutTokens: () => CUT.tokens,
+    relexStays,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
-    relexTotal: (ir) => emitRelexTotal(ir, lowering()),
+    relexTotal: (ir, stays) => emitRelexTotal(ir, lowering(), stays),
     mendFamily: (ir) => emitMendFamily(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),

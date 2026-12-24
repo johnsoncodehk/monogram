@@ -1752,6 +1752,18 @@ export const CASES: Case[] = [
     reject: ['component C() { /> }', 'component C() { </a> }', 'component C() { <a> }', 'component C() { <STYLE>x</STYLE> }', 'component C() { <style>x }'],
   },
   {
+    // two element dialects with a mending lex and no literal `/`: a tag's mark is part of the tokens `</` and `/>` alone
+    // (test/fixtures/tagdialect.ts: names no other dialect has; test/fixtures/attrdialect.ts: what a tag holds)
+    grammar: 'tagdialect', path: './fixtures/tagdialect.ts',
+    accept: ['const a = <@then b="c">d {e} <f-g/></@then>;', 'const a = <:head.row></:head.row>;\nconst b = <$ref><slot/>t</$ref>;', 'const a = <b/* c */ {d} e/>;'],
+    reject: ['const a = <b></b;', 'const a = <b;', 'const a = </b>;', 'const a = <@/>;'],
+  },
+  {
+    grammar: 'attrdialect', path: './fixtures/attrdialect.ts',
+    accept: ['<a (x, y) @key.up #ref $slot b:=1 c=p.q d=[1, x]>t {u}</a b=1>;', 'const a = <b bind:value={v} x as T ...rest on|click=<c/>/> + 1;', '<{f({r: 1})}>x</{f({r: 1})}>;'],
+    reject: ['<a></a;', '<a b=>;', '<a', 'const a = <{b}/>;'],
+  },
+  {
     // a tag token that fails where the ordinary scan then lexes (`'` with no closing quote on its
     // line): its failed read is a read past the next tokens' ends (test/fixtures/tagtokdialect.ts)
     grammar: 'tagtokdialect', path: './fixtures/tagtokdialect.ts',
