@@ -843,14 +843,6 @@ function renderExpr(expr: RuleExpr, ctx: GrammarJsContext, wordGuard?: WordGuard
  * the member/call/`<>` continuations) are emitted as ordinary choices, each
  * given a baseline precedence so atoms don't fight with operators.
  */
-// The shared analysis once per grammar (buildPrattRule runs for every Pratt rule and its copies).
-const bindingPowerCache = new WeakMap<Grammar, ReturnType<typeof analyzeGrammar>>();
-function bindingPowers(g: Grammar): ReturnType<typeof analyzeGrammar> {
-  let a = bindingPowerCache.get(g);
-  if (!a) bindingPowerCache.set(g, a = analyzeGrammar(g));
-  return a;
-}
-
 function buildPrattRule(rule: RuleDecl, ctx: GrammarJsContext): string {
   const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
   const branches: string[] = [];
@@ -861,7 +853,7 @@ function buildPrattRule(rule: RuleDecl, ctx: GrammarJsContext): string {
   // does (a higher number binds tighter, a tie goes by associativity).
   const levels = ctx.grammar.precs;
   const nLevels = levels.length;
-  const bp = bindingPowers(ctx.grammar).grammarLadder;   // a rule rendered here has operator markers: the grammar's ladder
+  const bp = analyzeGrammar(ctx.grammar).grammarLadder;   // a rule rendered here has operator markers: the grammar's ladder
   const levelNum = (lvl: Grammar['precs'][number], position: 'infix' | 'prefix' | 'postfix'): number => {
     const v = lvl.operators.find(o => o.position === position)!.value;
     const n = position === 'prefix' ? bp.prefixOps.get(v)?.rbp : bp.opTable.get(v)?.lbp;
@@ -1010,7 +1002,7 @@ function overlapOrder(rule: RuleDecl, alts: RuleExpr[], continuation: boolean[],
   const { firstOf } = ctx.terminalSets;
   const consuming = (alt: RuleExpr) => (alt.type === 'seq' ? alt.items : [alt]).filter(x => !ASSERTION_KINDS.has(treeSitterView(x).type));
   const last = (alt: RuleExpr) => { const items = alt.type === 'seq' ? alt.items : [alt]; return treeSitterView(items[items.length - 1]); };
-  const infix = new Set([...bindingPowers(ctx.grammar).grammarLadder.opTable].filter(([, o]) => o.position === 'infix').map(([v]) => v));
+  const infix = new Set([...analyzeGrammar(ctx.grammar).grammarLadder.opTable].filter(([, o]) => o.position === 'infix').map(([v]) => v));
   const keys = alts.map(a => consuming(a).map(x => renderExpr(x, ctx)));
   const out: OverlapOrder = { yields: new Set(), dynamic: new Map(), suffixWeight: 0, connectorFirst: new Set() };
   for (const [j, alt] of alts.entries()) {

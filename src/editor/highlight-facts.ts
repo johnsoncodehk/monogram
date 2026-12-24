@@ -3098,7 +3098,7 @@ export function typeContexts(grammar: Grammar): TypeContexts {
   });
   const ledOf = new Map<RuleExpr, RuleExpr[]>();
   for (const { leds } of an.prattClassified.values()) for (const l of leds) ledOf.set(l.expr, l.items);
-  const lbpOfOps = (ops: Map<string, OpInfo>, pos: string, admit: (o: OpInfo) => boolean) =>
+  const lbpOfOps = (ops: ReadonlyMap<string, OpInfo>, pos: string, admit: (o: OpInfo) => boolean) =>
     Math.max(-Infinity, ...[...ops.values()].filter(o => o.position === pos && admit(o)).map(o => o.lbp));
   // what a call site s admits of a read that ends with `bound`, and the bound of the read s's arm
   // then ends (null: s does not admit it)

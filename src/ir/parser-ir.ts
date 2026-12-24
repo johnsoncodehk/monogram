@@ -321,7 +321,7 @@ function dispatchFrom(sections: DispatchSection[]): Dispatch {
 // parse the whole construct, and a construct nested in itself costs 2^depth parses.
 // `earlier` are the candidates declared before `e` that are tried wherever they can match; a
 // step's FIRST comes from `first` (null: not known, so nothing is concluded).
-export function sameAsEarlierOutside(e: RuleExpr, earlier: readonly RuleExpr[], first: (e: RuleExpr) => Set<string> | null): Set<string> | null {
+export function sameAsEarlierOutside(e: RuleExpr, earlier: readonly RuleExpr[], first: (e: RuleExpr) => ReadonlySet<string> | null): ReadonlySet<string> | null {
   const itemsOf = (x: RuleExpr): RuleExpr[] => (x.type === 'seq' ? x.items : [x]);
   const written = new Set(earlier.map((x) => syntaxKey(itemsOf(x))));
   const items = itemsOf(e);

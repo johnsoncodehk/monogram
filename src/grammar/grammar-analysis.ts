@@ -439,24 +439,24 @@ const refNames = (e: unknown): string[] => (e === null || typeof e !== 'object' 
 /** A precedence ladder resolved to binding powers: what the Pratt core of a rule reads. Levels are
  *  spaced 2 apart (level i has bp 2*(i+1)), so `below` (lbp-1) sits between two levels. */
 export interface Ladder {
-  opTable: Map<string, OpInfo>;          // infix and postfix MARKER operators (`[$, op, $]`, `[$, postfix]`)
-  prefixOps: Map<string, OpInfo>;        // prefix marker operators (`[prefix, $]`)
-  noUnaryLhsOps: Set<string>;            // infix ops whose left operand may not be a bare unary-prefix expression (`**`)
+  opTable: ReadonlyMap<string, OpInfo>;          // infix and postfix MARKER operators (`[$, op, $]`, `[$, postfix]`)
+  prefixOps: ReadonlyMap<string, OpInfo>;        // prefix marker operators (`[prefix, $]`)
+  noUnaryLhsOps: ReadonlySet<string>;            // infix ops whose left operand may not be a bare unary-prefix expression (`**`)
   // An operandsAt declaration (PrecOperator.operandsAt): the infix ops whose operands are read at a
   // tighter level, and the ops of the levels between theirs and that one: a node a skipped op builds
   // is no operand of an operandsAt op (`a ?? b || c`). Empty without one.
-  operandsAtOps: Set<string>;
-  skipOps: Set<string>;
-  postfixOpValues: Set<string>;
-  requireAssignTargetOps: Set<string>;   // ops whose operand must be an assignment target (PrecOperator.requireAssignTarget)
+  operandsAtOps: ReadonlySet<string>;
+  skipOps: ReadonlySet<string>;
+  postfixOpValues: ReadonlySet<string>;
+  requireAssignTargetOps: ReadonlySet<string>;   // ops whose operand must be an assignment target (PrecOperator.requireAssignTarget)
   // Alternative-form LEDs (`[$, connector, …]`): the led binds only where lbp > minBp; a non-null
   // rhsBp reads its trailing self operand at that bp (else as a full parse of the rule).
-  ledPrecByConnector: Map<string, { lbp: number; rhsBp: number | null }>;
+  ledPrecByConnector: ReadonlyMap<string, { lbp: number; rhsBp: number | null }>;
   // Alternative-form NUDs of a rule ladder (`[connector, …, $]`): the trailing self operand is read
   // at this bp, as a prefix operator's operand is read at its rbp.
-  nudOperandBp: Map<string, number>;
+  nudOperandBp: ReadonlyMap<string, number>;
   // A node whose MIDDLE child is one of these is a binary form, not an assignment target (`a in b = c`).
-  binaryConnectors: Set<string>;
+  binaryConnectors: ReadonlySet<string>;
   connectorLbp: (connector: string) => number;
   nudCapOf: (nud: RuleExpr) => number | null;
   maxBp: number;                         // above every level: the bp no operand is read at
@@ -568,8 +568,8 @@ function operandsAtOf(grammar: Grammar, ledPrecs: Ladder['ledPrecByConnector']):
  *  connector must begin some arm, or the grammar is refused here. */
 function buildRuleLadder(rule: RuleDecl): Ladder {
   if (hasMarker(rule.body)) throw new Error(`rule ${rule.name}: a rule with its own ladder spells its operators as connectors; its op / prefix / postfix markers read the grammar's ladder`);
-  const ledPrecByConnector: Ladder['ledPrecByConnector'] = new Map();
-  const nudOperandBp: Ladder['nudOperandBp'] = new Map();
+  const ledPrecByConnector = new Map<string, { lbp: number; rhsBp: number | null }>();
+  const nudOperandBp = new Map<string, number>();
   const levels = rule.prec!;
   const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
   const isSelf = (e: RuleExpr | undefined): boolean => e?.type === 'ref' && e.name === rule.name;
@@ -598,7 +598,18 @@ function buildRuleLadder(rule: RuleDecl): Ladder {
   return finishLadder(levels.length, new Map(), new Map(), new Set(), new Set(), new Set(), ledPrecByConnector, nudOperandBp);
 }
 
-export function analyzeGrammar(grammar: Grammar) {
+type Kept<T> = T extends (...a: infer A) => infer R ? (...a: A) => Kept<R>
+  : T extends Map<infer K, infer V> ? ReadonlyMap<K, Kept<V>> : T extends Set<infer K> ? ReadonlySet<K> : T;
+/** What `analyzeGrammar` derives. One per grammar, read by every engine and generator: nobody writes to it. */
+export type GrammarAnalysis = { readonly [K in keyof ReturnType<typeof analyze>]: Kept<ReturnType<typeof analyze>[K]> };
+const analyses = new WeakMap<Grammar, GrammarAnalysis>();
+/** The analysis of a grammar, made at the first question. */
+export function analyzeGrammar(grammar: Grammar): GrammarAnalysis {
+  let known = analyses.get(grammar);
+  if (known === undefined) analyses.set(grammar, known = analyze(grammar));
+  return known;
+}
+function analyze(grammar: Grammar) {
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
 
   // ── Precedence ladders ──
