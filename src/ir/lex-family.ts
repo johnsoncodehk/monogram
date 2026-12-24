@@ -2325,7 +2325,7 @@ export const LEX_DIAG_OF_FN = 'lexDiagOf';
 export const LEX_FLAGGED_FN = 'lexFlagged';
 // (a cut raw body, lexElCut) whether the raw body at token i was cut. The body is flagged: in a root region its diagnostic is an
 // unterminated token's. In a region entered from code the parser says what the close tag lacks, and the body may be empty
-// (`<style></sty`): a document alone lists it, with the frames it keeps (relex-family.ts relexFlagged).
+// (`<style></sty`): a document alone lists it, with the frames it keeps (relex-family.ts relexCutBody).
 export const LEX_CUT_FN = 'lexCutBody';
 export const LEX_CUT_TAG_FN = 'lexCutTag';
 function cutBodyFns(ir: ParserIR): Fn[] {
@@ -2426,7 +2426,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ]),
   ];
   // (a grammar with nothing to diagnose (no unterminated token, template or escape) has no lexDiagOf and reads no text)
-  const checked = checks.length > 0, cuts = cutEnds(ir);   // (a cut body where elements begin in code has no lexer diagnostic: relexFlagged)
+  const checked = checks.length > 0, cuts = cutEnds(ir);   // (a cut body where elements begin in code has no lexer diagnostic: relexCutBody)
   // a flagged raw body was cut (lexFlagged): in a root region an unterminated token
   const cutKinds = cutEnds(ir) ? rawKinds(ir).map((n) => kidOf(ids, n)) : [];
   const diagOf: Fn = {
@@ -2439,10 +2439,10 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     name: LEX_FLAGGED_FN, doc: 'Whether token i of s, lexed totally as toks, is flagged: a character no token begins with, or a token with a diagnostic (lexDiagOf).',
     params: [{ name: checked || cuts ? 's' : '_s', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
     body: [
-      ...(cuts ? [
+      ...(hasCut(ir) ? [
         // (asked of every token: a literal has no diagnostic)
         if_(eq(tok('i', 'kid'), I(0)), [ret(eq(tok('i', 'lid'), I(0)))]),
-        if_(and(any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n))))), call4(LEX_CUT_FN, 's', 'toks', 'i')), [ret(T)]),
+        ...(!cuts ? [] : [if_(and(any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n))))), call4(LEX_CUT_FN, 's', 'toks', 'i')), [ret(T)])]),
       ] : [if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)])]),
       ...(checked ? [
         { k: 'letCall', names: ['ld_d', '_'], call: call4(LEX_DIAG_OF_FN, 's', tok('i', 'off'), tok('i', 'end'), tok('i', 'kid')) } as Stmt,

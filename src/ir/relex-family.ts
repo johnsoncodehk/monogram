@@ -110,7 +110,7 @@ export interface RelexMode {
   again?: boolean;
   /** A total lex ends a raw body at an unfinished close tag (lex-family.ts hasCut). */
   cuts?: boolean;
-  /** ... in a region entered from code, where the body may be cut to nothing (relexFlagged). */
+  /** ... in a region entered from code, where the body may be cut to nothing (relexCutBody). */
   cutNone?: boolean;
   // The step takes the log of the parse that calls it (a slash demanded in another form: the text's lexing in the forms of the
   // log, trail.algo.ts relexWin), as the target's lexer does (Lowering.logParam); the document's relex passes none.
@@ -1305,7 +1305,7 @@ const readsAnchorFn = (m: RelexMode): Fn => ({
 //   unterminated form, or the scan whose match had the invalid escape; the total relex's plan (lexLookPlan(ir, true))
 //   checks every read that decided the token, these too, so anchor rule (ii) proves none reached the edit;
 // - the window's tokens are asked.
-const flagSpliceFn = (m: RelexMode): Fn => ({
+const flagSpliceFn = (ir: ParserIR, m: RelexMode): Fn => ({
   name: FLAG_SPLICE_FN,
   doc: 'A total relex step\'s change of the flagged tokens, after relexSplice replaced the old tokens (rb, oIdx] by the window\'s wn:\nthe listed ones up to the anchor kept, the window\'s asked on the new text, the entries after them moved by the token delta.',
   params: [{ name: 'text', ty: 'str' }, ...(m.cutNone ? [{ name: 'toks', ty: 'metas' as const }] : []), { name: 'tk', ty: 'toks' }, { name: 'flags', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'oIdx', ty: 'int' }, { name: 'wn', ty: 'int' }],
@@ -1317,7 +1317,7 @@ const flagSpliceFn = (m: RelexMode): Fn => ({
     let_('j', 'int', 'k'),
     while_(and(lt('j', 'n'), le(at('flags', 'j'), 'oIdx')), [set('j', add('j', I(1)))]),
     let_('nw', 'ints', newList('ints')),
-    for_('w', add('rb', I(1)), add(add('rb', 'wn'), I(1)), [if_(m.cutNone ? call(FLAGGED_FN, 'text', 'toks', 'tk', 'w') : call(LEX_FLAGGED_FN, 'text', 'tk', 'w'), [push('nw', 'w')])]),
+    for_('w', add('rb', I(1)), add(add('rb', 'wn'), I(1)), [if_(m.cutNone ? flaggedTok(ir, 'w') : call(LEX_FLAGGED_FN, 'text', 'tk', 'w'), [push('nw', 'w')])]),
     let_('nn', 'int', len('nw')),
     { k: 'spliceIn', list: 'flags', a: x('k'), b: x('j'), from: x('nw'), n: x('nn') },
     let_('td', 'int', sub(add('rb', 'wn'), 'oIdx')),
@@ -1334,24 +1334,26 @@ const flagSpliceFn = (m: RelexMode): Fn => ({
 // tokens before it. So the frames decide: a tag's tokens all have one open, and the relex starts, and joins the old tokens, only
 // after one that has none. So the walk of a kept token reads kept tokens only; and an edit in the close tag's name, all that is
 // read behind the tagClose, relexes the element: a frame is open up to its end.
-const FLAGGED_FN = 'relexFlagged';
+const CUT_BODY_FN = 'relexCutBody';
 /** Makes the flagged tokens of a total document anew, of (text, metas, tokens, an empty list, -1, -1, the number of tokens): a window of them all. */
 export const FLAG_SPLICE_FN = 'relexFlagSplice';
-const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!, isRaw = (t: Ex): Expr => rawKinds(ir).map((n) => eq(ti(t, 'kid'), I(kidOf(ids, n)))).reduce((a, b) => or(a, b))): Fn[] => [{
-  name: FLAGGED_FN,
-  doc: 'lexFlagged, or whether token i is a cut raw body (lexElCut), or the tagClose before an empty one.',
+const isRawTok = (ir: ParserIR, ids: ReturnType<typeof buildLexIdPlan>, t: Ex): Expr => rawKinds(ir).map((n) => eq(ti(t, 'kid'), I(kidOf(ids, n)))).reduce((a, b) => or(a, b));
+// (asked of every token of a text: the call only of a raw body or a tagClose)
+const flaggedTok = (ir: ParserIR, w: Ex, ids = buildLexIdPlan(ir), t = at('tk', w)): Expr => or(call(LEX_FLAGGED_FN, 'text', 'tk', w),
+  and(or(eq(ti(t, 'lid'), I(lidOf(ids, ir.elements!.tagClose))), isRawTok(ir, ids, t)), call(CUT_BODY_FN, 'text', 'toks', 'tk', w)));
+const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!): Fn[] => [{
+  name: CUT_BODY_FN,
+  doc: 'Whether the raw body or tagClose i is a cut raw body (lexElCut), or the tagClose before an empty one.',
   params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'i', ty: 'int' }],
   ret: ['bool'],
   body: [
     let_('t', 'tok', at('tk', 'i')),
     let_('e', 'int', ti('t', 'end')),
-    { k: 'let', name: 'none', ty: 'bool', init: { k: 'not', e: isRaw('t') } },
+    { k: 'let', name: 'none', ty: 'bool', init: { k: 'not', e: isRawTok(ir, ids, 't') } },
     if_('none', [
-      // (asked of every token of a text)
-      if_(ne(ti('t', 'lid'), I(lidOf(ids, e.tagClose))), [ret(call(LEX_FLAGGED_FN, 'text', 'tk', 'i'))]),
       if_({ k: 'not', e: { k: 'hasAt', s: x('text'), i: x('e'), lit: e.tagOpen + e.closeMarker } }, [ret(F)]),
       // (a body that is a token: the question is that token's)
-      if_(lt(add('i', I(1)), len('tk')), [if_(isRaw(at('tk', add('i', I(1)))), [ret(F)])]),
+      if_(lt(add('i', I(1)), len('tk')), [if_(isRawTok(ir, ids, at('tk', add('i', I(1)))), [ret(F)])]),
     ]),
     let_('n', 'int', call(LEX_CUT_TAG_FN, 'tk', 'i')),
     if_(lt('n', I(0)), [ret(F)]),
@@ -2098,7 +2100,7 @@ export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean, strict
     lookFns.push(...(triesRx(t) && !triesRx(m) ? [valueExtern(), rxTriedFn(t)] : []), isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
-  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [...(t.cutNone ? cutNoneFns(ir) : []), flagSpliceFn(t), flagsOkFn(t), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(strictPart ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
+  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [...(t.cutNone ? cutNoneFns(ir) : []), flagSpliceFn(ir, t), flagsOkFn(t), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(strictPart ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
 const lexFlagExterns = (cuts: boolean): Fn[] => [

@@ -793,7 +793,7 @@ the token delta. A kept token keeps its flag: its diagnostic's re-match is a rea
 (an unflagged one's own match; a flagged one's failed scan of its kind before the unterminated form, or the scan whose
 match had the invalid escape), and the anchor rule proves none of them reached the edit. One flag is of another kind:
 where elements begin inside code, the tagClose before a raw body cut to nothing (`<style></sty`) is listed too
-(`relexFlagged`). Its tokens alone do not tell it from an operator (`T<style></s` is two comparisons), so the frames
+(`relexCutBody`). Its tokens alone do not tell it from an operator (`T<style></s` is two comparisons), so the frames
 decide: every token from the tag's `<` on has one open. The relex starts, and joins the old tokens, only after a token
 with none open, so what a kept flag was computed from is kept with it. With validation on, the list
 is compared with a fresh count and the soft flag with the walks over every token (`hasUnknownTok`, the lexer
