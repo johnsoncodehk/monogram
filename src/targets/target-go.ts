@@ -903,7 +903,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if total { e = -2 - e; err = &lexErr{Kind: 1, Off: pos, End: e}; ${ext}${push}pos = e; continue }; ` : '';
-  const escErr = identLike.has(name) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
+  const escErr = shared.readsEscapes(ir, t) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
   const scan = ['{', ...goBlock([...body, `if e >= 0 { ${ext}${slashRecGo(ir, name)}${push}pos = e; continue }`, ...escErr]), '}'];
   // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt),
   const g = shared.tokenAsks(ir, t);

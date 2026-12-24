@@ -938,7 +938,9 @@ const LINE_TERMS = [10, 13, 0x2028, 0x2029];
 // records no newline for it, without reading its text. A lexer reads a skipped token's text for a
 // line terminator only where this is true. (An identifier's non-ASCII extension adds ID_Continue
 // characters only, none of them a line terminator.)
-export function mayHoldLineTerm(t: LexTok): boolean {
+export const mayHoldLineTerm = (t: LexTok): boolean => mayHold(t, LINE_TERMS);
+// Whether a token of `t` may hold one of the units.
+function mayHold(t: LexTok, units: number[]): boolean {
   const chars = ((): CSet => {
     switch (t.kind) {
       case 'run': return union(t.first, t.cont);
@@ -948,8 +950,12 @@ export function mayHoldLineTerm(t: LexTok): boolean {
       case 'string': case 'block': return ALL;
     }
   })();
-  return intersect(chars, LINE_TERMS.map((c): [number, number] => [c, c])).length > 0;
+  return intersect(chars, units.map((c): [number, number] => [c, c])).length > 0;
 }
+// Whether t's scanner reads the escapes of an identifier (LexScan.escScan), and so may refuse one (the lexer error -2 - e): an identifier whose
+// pattern can hold a backslash; a prefixed one always (the prefix before a Unicode name is its scanner's too).
+export const readsEscapes = (ir: Pick<ParserIR, 'identLike' | 'identPrefix'>, t: LexTok): boolean =>
+  ir.identLike.includes(t.name) && (!!ir.identPrefix[t.name] || mayHold(t, [92]));
 // Whether a lexer of ir reads some skipped text for a line terminator, so that it prints the read:
 // a scanned skip token that may hold one (its unterminated form, a block's, too), a skipped text
 // token of an element region (a comment in text) or a tag's whitespace (ElementPlan.tagBlank).
@@ -1991,7 +1997,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     // #[cold] hint left typescript.js +0.4%.)
     for (const t of scannedTokens(ir)) {
       const hot = !ir.indent && !t.skip;
-      b.fns.push({ ...b.scanner(t, ir.identLike.includes(t.name) ? ir.identPrefix[t.name] ?? '' : null), inline: hot, ...(!ir.indent && t.skip ? { cold: true } : {}) });
+      b.fns.push({ ...b.scanner(t, readsEscapes(ir, t) ? ir.identPrefix[t.name] ?? '' : null), inline: hot, ...(!ir.indent && t.skip ? { cold: true } : {}) });
     }
     // Only a scanner that checks an escape (escScan) calls the escape check, and only it the class.
     if (b.escCalled) {
