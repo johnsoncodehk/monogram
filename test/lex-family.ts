@@ -24,12 +24,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { token, rule, defineGrammar, many, seq, plus, star, oneOf, noneOf, range, repeat, altPattern, anyChar, notFollowedBy } from '../src/api.ts';
+import { token, rule, defineGrammar, many, seq, plus, star, oneOf, noneOf, range, repeat, altPattern, anyChar, notFollowedBy, notPrecededBy, never, alt } from '../src/api.ts';
 import { buildLexDispatchPlan, buildLexIdPlan, lexTokFirstBytes, portableIR, punctFirstBytes, type ParserIR } from '../src/ir/parser-ir.ts';
 // The literal lookup a word-set test calls (the TS target's lid_of; lex-family.ts wordSetBody), over the
 // grammar's literal table, for a module of the scanners alone.
 const lidStub = (ir: ParserIR): string => (tsTarget.shared.scanLids(ir) ? `const LIDS: string[] = ${JSON.stringify(buildLexIdPlan(ir).lids)};\nfunction lid_of(t: string): number { return Math.max(0, LIDS.indexOf(t)); }\n` : '');
 import { info } from '../src/grammar/lex-match-plan.ts';
+import { createParser } from '../src/interpreter/interpreter.ts';
 import { emitParser, type Target } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
@@ -570,6 +571,35 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     }
   }
   console.log(`  ${dropped} candidates left out of a non-ASCII fallback (${kept} kept), none can begin with a non-ASCII character`);
+}
+
+// ── 9b. every character a token can begin with reaches its scanner ──
+// The dispatch (and an indent grammar's test before each token) holds the first characters of a pattern: those behind parts
+// that can be empty, at whatever depth, behind a look behind it, and beyond ASCII. One left out is a text the parser refuses.
+{
+  const Opt = token(seq(seq(star('a'), star('b')), 'c')), Arm = token(seq(altPattern(star('x'), 'y'), 'z'));
+  const Behind = token(seq(notPrecededBy('q'), star(altPattern('é', '\ufeff')), 'k')), Wide = token(seq(star('日'), 'w'));
+  const WS = token(plus(oneOf(' ', '\t')), { skip: true }), INDENT = token(never()), DEDENT = token(never()), NEWLINE = token(never());
+  const toks = { Opt, Arm, Behind, Wide };
+  const texts = ['abc', 'bc', 'c', 'xz', 'yz', 'z', 'ék', '\ufeffk', 'k', '日w', 'w', 'c z k w', 'd', 'a', 'é', '日'];
+  const Flat = rule(() => [[many(alt(Opt, Arm, Behind, Wide))]]), Lines = rule(() => [[many(alt(Opt, Arm, Behind, Wide, NEWLINE))]]);
+  for (const g of [
+    defineGrammar({ name: 'firstflat', tokens: { WS, ...toks }, rules: { Flat }, entry: Flat }),
+    defineGrammar({ name: 'firstindent', tokens: { WS, INDENT, DEDENT, NEWLINE, ...toks }, rules: { Lines }, entry: Lines,
+      indent: { indentToken: 'INDENT', dedentToken: 'DEDENT', newlineToken: 'NEWLINE', flowOpen: ['('], flowClose: [')'] } }),
+  ]) {
+    const file = join(dir, `${g.name}.ts`);
+    writeFileSync(file, emitParser(g, tsTarget));
+    const emitted = await import(pathToFileURL(file).href) as { parse(src: string): unknown }, interpreter = createParser(g);
+    const reads = (f: () => unknown): boolean => { try { f(); return true; } catch { return false; } };
+    let read = 0;
+    for (const t of texts) {
+      const want = reads(() => interpreter.parse(t));
+      if (want) read++;
+      if (reads(() => emitted.parse(t)) !== want) fail(`${g.name}: ${JSON.stringify(t)} is ${want ? 'refused' : 'read'} by the emitted parser, not by the interpreter`);
+    }
+    if (read !== 12) fail(`${g.name}: the interpreter reads ${read} of the texts, want 12`);
+  }
 }
 
 // ── 10. what a token's decision reads past its end (the relex anchor rule's plan) ──

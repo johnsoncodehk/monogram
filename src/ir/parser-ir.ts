@@ -5435,71 +5435,6 @@ function rangesToFirstBytes(ranges: CharRange[]): LexFirstBytes {
   return { bytes: [...bytes].sort((a, b) => a - b), nonAscii };
 }
 
-function patternNullable(p: TokenPattern): boolean {
-  if (typeof p === 'string') return false;
-  switch (p.type) {
-    case 'repeat': return p.min === 0;
-    case 'lookahead': case 'lookbehind': case 'anchor': case 'never': return true;
-    default: return false;
-  }
-}
-
-function patternFirst(p: TokenPattern): LexFirstBytes | null {
-  if (typeof p === 'string') {
-    const c = p.charCodeAt(0);
-    if (c >= 128) return { bytes: [], nonAscii: true };
-    return { bytes: [c], nonAscii: false };
-  }
-  switch (p.type) {
-    case 'seq': {
-      const bytes = new Set<number>();
-      let nonAscii = false;
-      for (const item of p.items) {
-        const fb = patternFirst(item);
-        if (fb === null) return null;
-        fb.bytes.forEach((b) => bytes.add(b));
-        nonAscii = nonAscii || fb.nonAscii;
-        if (!patternNullable(item)) break;
-      }
-      return { bytes: [...bytes].sort((a, b) => a - b), nonAscii };
-    }
-    case 'alt': {
-      const bytes = new Set<number>();
-      let nonAscii = false;
-      for (const item of p.items) {
-        const fb = patternFirst(item);
-        if (fb === null) return null;
-        fb.bytes.forEach((b) => bytes.add(b));
-        nonAscii = nonAscii || fb.nonAscii;
-      }
-      return { bytes: [...bytes].sort((a, b) => a - b), nonAscii };
-    }
-    case 'charClass': {
-      if (p.negate) {
-        const bytes = new Set<number>();
-        for (let c = 0; c <= 127; c++) bytes.add(c);
-        return { bytes: [...bytes], nonAscii: true };
-      }
-      const bytes = new Set<number>();
-      let nonAscii = false;
-      for (const item of p.items) {
-        if (item.type === 'char') {
-          const c = item.value.charCodeAt(0);
-          if (c <= 127) bytes.add(c); else nonAscii = true;
-        } else {
-          nonAscii = expandRangeToAscii(item.from.charCodeAt(0), item.to.charCodeAt(0), bytes) || nonAscii;
-        }
-      }
-      return { bytes: [...bytes].sort((a, b) => a - b), nonAscii };
-    }
-    case 'repeat': return patternFirst(p.body);
-    case 'anyChar': return null;
-    case 'lookahead': case 'lookbehind': case 'anchor': case 'never':
-      return { bytes: [], nonAscii: false };
-    default: return null;
-  }
-}
-
 /** Which ASCII bytes (0..127) may start this token matcher; nonAscii ⇒ also in fallback. null ⇒ all bytes + nonAscii. */
 export function lexTokFirstBytes(t: LexTok): LexFirstBytes | null {
   switch (t.kind) {
@@ -5519,7 +5454,8 @@ export function lexTokFirstBytes(t: LexTok): LexFirstBytes | null {
     case 'string': return punctFirstBytes(t.delim);
     case 'line': return punctFirstBytes(t.prefix);
     case 'block': return punctFirstBytes(t.open);
-    case 'pattern': return patternFirst(t.pattern);
+    // the characters a match can begin with, whatever the pattern may skip or look at first (lex-match-plan)
+    case 'pattern': return rangesToFirstBytes(info(t.pattern).first);
   }
 }
 

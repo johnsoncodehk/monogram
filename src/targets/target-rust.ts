@@ -1293,8 +1293,10 @@ function buildLexCandidates(
 /** Shared first-byte dispatch for all lexFrom variants in this target. */
 // `armHead`: code that runs first in the arm of one ASCII byte (and nowhere else), for a test that
 // only that byte can pass.
-function renderLexByteDispatchRust(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, specialAsciiArms: string, nonAsciiWsCheck: string, armHead: { byte: number; code: string } | null = null, moreHeads: Map<number, string> = new Map()): string {
-  const { arms, fallbackIndices } = buildLexDispatchPlan(firsts);
+// `taken`: the bytes specialAsciiArms take whole, no matter which token could begin with one (rustc refuses a label no byte can reach).
+function renderLexByteDispatchRust(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, specialAsciiArms: string, taken: number[], nonAsciiWsCheck: string, armHead: { byte: number; code: string } | null = null, moreHeads: Map<number, string> = new Map()): string {
+  const { arms: all, fallbackIndices } = buildLexDispatchPlan(firsts);
+  const arms = all.map((a) => ({ ...a, bytes: a.bytes.filter((b) => !taken.includes(b)) })).filter((a) => a.bytes.length);
   const fallback = fallbackIndices.map((i) => codes[i]).join('\n');
   let matchArms = specialAsciiArms;
   // A byte no candidate starts with gets an arm of its own for the head code.
@@ -1320,7 +1322,7 @@ ${indent}        }`;
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop and the token push.
 function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
-  head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; nonAscii: string;
+  head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; takenBytes: number[]; nonAscii: string;
   tplCloseTest: string; tplOpenPreCheck: string; closeByte: number | null; uniIdentOrPanic: string; pavHot: string; lexStacks: string; takeStk: (f: string) => string; tplEof: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
@@ -1409,7 +1411,7 @@ ${enter}            }
   if (!root) { place(el.tagOpen, entry); place(el.holeClose, holeClose); }
   for (const u of shared.elementInner(ir)) place(String.fromCharCode(u), inner);
   if (tpl) { if (p.closeByte !== null) place(tpl.interpClose, p.tplCloseTest); else pre += p.tplCloseTest; pre += p.tplOpenPreCheck; }
-  const cascade = renderLexByteDispatchRust(p.lexCodes, p.lexFirsts, '        ', p.specialArms, p.nonAscii, null, heads);
+  const cascade = renderLexByteDispatchRust(p.lexCodes, p.lexFirsts, '        ', p.specialArms, p.takenBytes, p.nonAscii, null, heads);
   // The text step: the frame of `<Name>` goes where its text is code, since its three tokens are the same in both readings;
   // a text a parameter list can begin in is recorded with the slash tokens (the parser may read it as code).
   // (a unit the frame has nothing for is the ordinary scan's at once)
@@ -1683,6 +1685,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   // is asked; the round's own checks (the loop bound, the template `}` test, the byte match) run
   // once per run. A run after a line break also takes further breaks: the flag is already set; it
   // is mostly indentation, so its spaces are read eight at a time (ws_run).
+  const wsNlBytes = nlRs ? [] : [9, 10, 11, 12, 13, 32];
   const wsNlArms = nlRs ? '' : `        9 | 11 | 12 | 32 => { pos += 1; while pos < n && matches!(b[pos], 9 | 11 | 12 | 32) { pos += 1; } continue; }
         10 | 13 => { ${nlVar} = true; pos = ws_run(b, pos + 1); continue; }
 `;
@@ -1732,14 +1735,11 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `(pos + ${tlen(p)}) as isize`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
     `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${sigRecRs(ir, p)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
-  const { codes: lexCodes, firsts: allFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
-  // wsNlArms take every whitespace byte before a candidate is asked: an arm of a skip token of them would be an unreachable pattern,
-  // which rustc says to whoever compiles the file.
-  const lexFirsts = nlRs ? allFirsts : allFirsts.map((f) => f && { ...f, bytes: f.bytes.filter((b) => b !== 32 && (b < 9 || b > 13)) });
+  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
   const nonAsciiCold = !nlRs && !!ir.identToken && buildLexDispatchPlan(lexFirsts).fallbackIndices.length === 0;
-  const cascade = renderLexByteDispatchRust(lexCodes, lexFirsts, '        ', `${wsNlArms}${tplOpenArm}`, nonAsciiCold ? nonAsciiColdCall : nonAsciiWsCheck,
+  const cascade = renderLexByteDispatchRust(lexCodes, lexFirsts, '        ', `${wsNlArms}${tplOpenArm}`, wsNlBytes, nonAsciiCold ? nonAsciiColdCall : nonAsciiWsCheck,
     closeByte !== null ? { byte: closeByte, code: tplCloseTest } : null);
   // Struct fields / emit hooks / init are assembled per-feature so a grammar can have regex,
   // templates, or both share one LexState. Rx bookkeeping is fully integerized (lid/kid bit tables).
@@ -1965,7 +1965,7 @@ ${uniIdentOrPanic}`;
   if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${lexUtf8Helpers}`, recovery, shared.relexTakes(ir));
   if (el) {
     return elementLexerRust(ir, ids, shared, {
-      head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`,
+      head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`, takenBytes: wsNlBytes,
       nonAscii: nonAsciiCold ? nonAsciiColdCall : nonAsciiWsCheck, tplCloseTest, tplOpenPreCheck, closeByte, uniIdentOrPanic, pavHot, lexStacks, takeStk, tplEof,
     });
   }

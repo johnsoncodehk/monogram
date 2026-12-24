@@ -91,6 +91,7 @@ const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepA
   BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen', CH_WIDTH = 'lexIndCharWidth';
 const A = (i: Ex): Expr => call(AT, 's', i);   // the unit at i, or -1 outside s (the interpreter's charCodeAt giving NaN)
 const WS = [32, 9], EOL = [10, 13];
+const MAX_RANGES = 4;   // of the first units a token's scan is tested for (canBegin)
 
 export type IndentHost = {
   // A scanner Fn of a token pattern under a name of its own (pushed by the caller's family).
@@ -529,6 +530,21 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ]),
   ]);
 
+  // The test of the unit at the position (cc) before a token's scans: whether one of them can begin with it. None where that takes more
+  // comparisons than a scan that fails at its first unit (a plain scalar's).
+  const canBegin = (...forms: LexTok[]): Expr[] => {
+    const firsts = forms.map(lexTokFirstBytes);
+    if (firsts.some((f) => f === null)) return [];
+    const ranges: [number, number][] = [];
+    for (const b of [...new Set(firsts.flatMap((f) => f!.bytes)), ...(firsts.some((f) => f!.nonAscii) ? [128] : [])].sort((a, b) => a - b)) {
+      const last = ranges[ranges.length - 1];
+      if (last !== undefined && last[1] === b - 1) last[1] = b; else ranges.push([b, b]);
+    }
+    if (ranges.length > MAX_RANGES) return [];
+    // (128 stands for every unit from there on)
+    return [any(...ranges.map(([lo, hi]) => (lo === hi && lo < 128 ? eq('cc', I(lo)) : hi === 128 ? ge('cc', I(lo)) : all(ge('cc', I(lo)), le('cc', I(hi))))))];
+  };
+
   // ── the token matchers, in declaration order: the block pattern outside flow, the plain one inside ──
   const matchers = (): Stmt[] => toks.flatMap((t): Stmt[] => {
     const v = c.variants[t.name] ?? {};
@@ -536,6 +552,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     let block = plain;
     if (v.blockPattern !== undefined) { const f = host.scanner(`${t.name}_block`, v.blockPattern, t.skip); fns.push(f); block = f.name; }
     const r = u('r');
+    const forms: LexTok[] = [...(v.blockOnly && v.blockPattern !== undefined ? [] : [t]), ...(v.blockPattern !== undefined ? [{ kind: 'pattern', name: t.name, pattern: v.blockPattern, skip: t.skip } as LexTok] : [])];
     const scan: Stmt[] = v.blockPattern !== undefined || v.blockOnly
       ? [if_(eq('flow', I(0)), [set(r, call(block, 's', 'pos'))], v.blockOnly ? [] : [set(r, call(plain, 's', 'pos'))])]
       : [set(r, call(plain, 's', 'pos'))];
@@ -572,7 +589,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     const take: Stmt[] = t.skip
       ? [if_(call(HAS_LT, 's', 'pos', r), [set('pNl', I(1))]), ...(c.comment !== null ? [if_(has('pos', c.comment), [set('pCmt', I(1))])] : []), set('pos', r), set('h', I(1))]
       : [...tok(k, lidFor(lits, 'pos', r), 'pos', r), set('pos', r), set('h', I(1))];
-    return [if_(all(eq('h', I(0)), eq('mstop', I(0))), [
+    return [if_(all(eq('h', I(0)), eq('mstop', I(0)), ...canBegin(...forms)), [
       let_(r, I(-1)), ...scan,
       if_(ge(r, I(0)), [...quoted, ...glued, if_(all(eq('h', I(0)), eq('mstop', I(0))), take)]),
     ])];
