@@ -6,6 +6,7 @@
   "exports": {
     "./api": "./src/api.ts",
     "./emit": "./src/emit.ts",
+    "./interpreter": "./src/interpreter.ts",
     "./shape": "./src/shape.ts",
     "./textmate": "./src/editor/gen-textmate.ts",
     "./language-configuration": "./src/editor/gen-vscode-config.ts",

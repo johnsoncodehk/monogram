@@ -74,6 +74,8 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'emit-reject-messages', args: ['test/emit-reject-messages.ts'] },
   { group: 'emit-parity', name: 'lexer-verify', args: ['test/lexer-verify.ts'] },
   { group: 'emit-parity', name: 'emit-standalone', args: ['test/emit-standalone.ts'] },
+  // `monogram/interpreter` where there is no Node, and options that are checked (docs/PARSER.md)
+  { group: 'emit-parity', name: 'parser-entry', args: ['--stack-size=7000', 'test/parser-entry.ts'] },
   { group: 'emit-parity', name: 'parser-ir-library', args: ['test/parser-ir-library.ts'] },
   { group: 'emit-parity', name: 'parser-ir-split', args: ['test/parser-ir-split.ts'] },
   // The portable targets ≡ the interpreter, one gate per class (test/portable-harness.ts); the

@@ -99,9 +99,9 @@ npm install github:johnsoncodehk/monogram
 ```
 
 The installed package gives you the grammar files: `monogram/grammars/<name>.tmLanguage.json` and the language
-configurations. Its code (the combinators, the generators, the parser emitters, `defineShape`) is TypeScript, which Node
-does not run from inside `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`): for that, use a clone of this
-repository.
+configurations. Its code (the combinators, the generators, the parsers, `defineShape`) is TypeScript: bundlers, bun and tsx run
+it from the installed package, Node alone does not (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). With Node, depend on a clone
+of this repository ([how](docs/PARSER.md#getting-it)).
 
 The grammars are `monogram/grammars/<name>.tmLanguage.json` (or copy the files of the same
 name from the root of this repository). With [Shiki](https://shiki.style):
@@ -216,23 +216,26 @@ The parsers (`npm run gen` regenerates the committed artifacts of every grammar 
 
 ```ts
 import { writeFileSync } from 'node:fs';
-import { createParser } from './src/interpreter/interpreter.ts';
+import { createParser } from './src/interpreter.ts';
 import { emitParser, tsTarget, goTarget, rustTarget } from './src/emit.ts';
 import grammar from './mini.ts';
 
 const { parse } = createParser(grammar);        // the interpreter: the reference parser
-const cst = parse('f(a, b.c) + 1 * 2');          // a CST; throws on a syntax error
+const cst = parse('f(a, b.c) + 1 * 2');          // a CST; throws on a syntax error (its `offset`, its `message`)
 
 writeFileSync('parser.ts', emitParser(grammar, tsTarget));    // one self-contained file each,
 writeFileSync('parser.go', emitParser(grammar, goTarget));    // with its own lexer, no imports
 writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 ```
 
+To use them in a program of your own, whose language this is: [docs/PARSER.md](docs/PARSER.md) (which of the two, how to depend on
+Monogram, types, an error with its line and column, and what to change when you come from an older commit).
+
 ## What you get
 
 | Output | How | Status |
 |---|---|---|
-| Interpreter parser (CST) | `createParser(grammar)`, [`src/interpreter/interpreter.ts`](src/interpreter/interpreter.ts) | The reference. Every other parser is gated against it. All six grammars. |
+| Interpreter parser (CST) | `createParser(grammar)` of `monogram/interpreter` ([use it](docs/PARSER.md)) | The reference. Every other parser is gated against it. All six grammars. |
 | Portable parsers: TypeScript, Go, Rust | `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects. Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
 | Incremental `Doc` | TS `createDoc`, Go `NewDoc`, Rust `Doc` | Every edited re-parse equals a fresh parse, gated. |
 | Total parsing with diagnostics | `emitParser(grammar, target, { recovery: true })`: TS `parseTotal` / `createTotalDoc`, and the Go / Rust equivalents: a tree plus diagnostics for every text, also after an edit | All six grammars ([TARGETS](docs/TARGETS.md)). |
@@ -240,7 +243,7 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | TextMate grammar + VS Code language configuration | `node src/cli.ts` | All six grammars; compared with the official grammars below. |
 | tree-sitter grammar + highlight queries | `node src/cli.ts` | Builds to wasm in CI; TypeScript query accuracy gated. |
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
-| Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`, in a clone: the installed package's code does not run under Node) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
+| Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
 
 Every incremental document takes edits the same way, and total parsing gives a tree for any text:
 [examples for the three targets](docs/TARGETS.md#documents-and-total-parsing-from-outside).

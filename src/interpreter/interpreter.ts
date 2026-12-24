@@ -41,6 +41,27 @@ export const tooDeep = (offset: number, cause: unknown): TooDeepError =>
 /** Whether `e` is the engine's own stack overflow. */
 export const isOverflow = (e: unknown): boolean => e instanceof RangeError && e.message === 'Maximum call stack size exceeded';
 
+/** What `parse` takes beside the text. */
+export interface ParseOptions {
+  /** The rule the text is parsed as (left out: the grammar's entry rule). */
+  entry?: string;
+  /** One of the grammar's goals (Grammar.goals), the word the parse begins in (left out: the entry word, 0). */
+  goal?: string;
+  /** Record on every node the arm that built it (CstNode.arm); off, the tree is unchanged. */
+  arms?: boolean;
+}
+// Every option's name (the type says when one is missing), with the ones `parseTotal` takes.
+const PARSE_OPTIONS: Record<keyof ParseOptions, true> = { entry: true, goal: true, arms: true }, TOTAL_OPTIONS = { goal: true };
+// Node runs a program without checking its types: an argument that is not read would parse the text as something else.
+function checkOptions(fn: string, opts: unknown, known: object): void {
+  if (opts === undefined || opts === null) return;
+  if (typeof opts !== 'object') throw new TypeError(`${fn}: the second argument is an object of options${typeof opts === 'string' && 'entry' in known ? `; to parse the text as a rule: ${fn}(text, { entry: ${JSON.stringify(opts)} })` : ''}`);
+  for (const key of Object.keys(opts)) if (!Object.hasOwn(known, key)) throw new TypeError(`${fn}: unknown option '${key}' (known: ${Object.keys(known).join(', ')})`);
+}
+
+// The settings of a diagnostic run; a browser has no `process`.
+const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string } } }).process?.env;
+
 // ── Precedence info ──
 
 // ── Parser ──
@@ -139,11 +160,11 @@ export function createParser(grammar: Grammar) {
     return armNames;
   };
 
-  const PROF = !!process.env.PROF;   // per-rule call profiling (diagnostic)
+  const PROF = !!env?.PROF;   // per-rule call profiling (diagnostic)
   // The packrat memo's soundness, as a witness (docs/CORRECTNESS.md, the memo row): with
   // MONOGRAM_MEMO_VERIFY=1 every memo hit is parsed again and must give the recorded end, cap and
   // tree, or the parse throws. Off: the hit is returned.
-  const MEMO_VERIFY = process.env.MONOGRAM_MEMO_VERIFY === '1';
+  const MEMO_VERIFY = env?.MONOGRAM_MEMO_VERIFY === '1';
   const sameCst = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
     if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -454,10 +475,8 @@ export function createParser(grammar: Grammar) {
   // ── Parser core ──
 
   const profCounts = new Map<string, number>();
-  // opts.goal: one of the grammar's goals (Grammar.goals), the word the parse begins in (none: the entry word,
-  // 0); opts.entry: the rule the text is parsed as (none: the grammar's entry rule).
-  // opts.arms: record on every node the arm that built it (CstNode.arm); off, the tree is unchanged.
-  function parse(source: string, opts?: { goal?: string; entry?: string; arms?: boolean }): CstNode {
+  function parse(source: string, opts?: ParseOptions): CstNode {
+    if (opts) checkOptions('parse', opts, PARSE_OPTIONS);
     const startWord = goalWord(grammar, opts?.goal);
     // Node finish: the assign-target walk's record, and the arm when asked for.
     const names = opts?.arms ? armNamesOf() : null;
@@ -1724,6 +1743,7 @@ export function createParser(grammar: Grammar) {
   // zero-width $error root plus the strict diagnostic.
   type Cst = { rule: string; children: unknown[]; offset: number; end: number; errors?: { offset: number; end: number; message: string }[] };
   const parseTotal = (source: string, opts?: { goal?: string }): Cst => {
+    if (opts) { checkOptions('parseTotal', opts, TOTAL_OPTIONS); goalWord(grammar, opts.goal); }   // a mistake in the call is no error of the text
     try {
       const t = parse(source, opts) as Cst;
       t.errors = [];

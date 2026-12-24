@@ -39,6 +39,14 @@ function _goalWord(goal: Goal | undefined): number {
 }`;
 }
 const goalOptTs = (ir: ParserIR): string => (ir.goals ? ', opts?: { goal?: Goal }' : '');
+// An entry's options, read by name: another name, or no object at all, is an error (types do not hold a caller in JavaScript).
+const checkOptsTs = (fn: string, known: readonly string[]): string => `  if (opts) _opts('${fn}', opts, [${known.map((k) => `'${k}'`).join(', ')}]);\n`;
+const goalCheckTs = (ir: ParserIR, fn: string): string => (ir.goals ? checkOptsTs(fn, ['goal']) : '');
+const goalNameTs = (ir: ParserIR): string[] => (ir.goals ? ['goal'] : []);
+const OPTS_TS = `function _opts(fn: string, opts: object, known: string[]): void {
+  if (typeof opts !== 'object') throw new TypeError(\`\${fn}: the options are an object (known: \${known.join(', ')})\`);
+  for (const k of Object.keys(opts)) if (!known.includes(k)) throw new TypeError(\`\${fn}: unknown option '\${k}' (known: \${known.join(', ')})\`);
+}`;
 const goalArgTs = (ir: ParserIR, goal: string): string => (ir.goals ? goal : '');
 // TS strings are indexed by UTF-16 code unit: every offset and length printed here is in those units.
 const UNITS: TextUnits = 'utf16';
@@ -2019,7 +2027,7 @@ function verdict<T>(root: T | null): T {
  * Builder must be pure; backtracking drops handles without notifying the builder.
  */
 export function parseWith<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): H {
-  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parseWith')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
   return verdict(runW(builder));
@@ -2038,7 +2046,7 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H>${ir.goals ? '; goal?: Goal' : ''} }): { text(): string; root(): H | null; align(): Align | null; lexError(): ParseError | null; edit(edits: Edit[]): H | null } {
-  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
+${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
   const validate = opts?.validate === true;${ir.goals ? `
   const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}${sites ? `
@@ -2997,6 +3005,7 @@ let _ctx = 0;${ir.goals ? `
 ${goalsTs(ir)}` : ''}
 let _src = '';
 let _busy = false;
+${OPTS_TS}
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
 function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${ir.slash ? ' _gm = null;' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ` rbmDepth = 0; rbmCap = 0;${ir.slash ? ' _cc = -1;' : ''}` : ''}${recovery && ir.slash ? ' _tot = false;' : ''} }
@@ -3049,7 +3058,7 @@ export function tokenize(src: string): Token[] {
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's). It throws
 // a ParseError where the grammar does not derive the text, a ShapeMissing where the shape leaves out an arm it reads.
 export function parse(src: string${goalOptTs(ir)}): ShapeValue {
-  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _iv = _IV0.slice();${ir.noteEscapes ? '\n  _esc = false;' : ''}
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
@@ -3059,7 +3068,7 @@ export function parse(src: string${goalOptTs(ir)}): ShapeValue {
   } finally { _busy = false; }
 }
 ${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Cst {
-  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   return verdict(parseTokens(${ir.slash ? 'lexP' : 'lex'}(src)));
   } finally { _busy = false; }
@@ -3287,7 +3296,7 @@ export function tokenizeTotal(src: string): Token[] {
  * invalid escape in a template) gives no root and that error.
  */
 export function parseTotal<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
-  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${goalCheckTs(ir, 'parseTotal')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _rwork = [0, 0, 0, 0];
   const [ts, err] = lexAll(src${gwTs(ir, '_gw')}, true);
@@ -3373,7 +3382,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goals ? '; goal?: Goal' : ''} }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): ParseError | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
-  const validate = opts?.validate === true;${ir.goals ? `
+${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validate = opts?.validate === true;${ir.goals ? `
   const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}
   let text = src;
   // as in createDoc: the total lex's tokens (ts) and the lexer state after each (meta)

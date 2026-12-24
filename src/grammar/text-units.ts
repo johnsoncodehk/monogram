@@ -12,14 +12,17 @@
 export type TextUnits = 'utf8' | 'utf16';
 export const TEXT_UNITS: readonly TextUnits[] = ['utf8', 'utf16'];
 
+// (named through globalThis: a program that type-checks this source may have neither Node's types nor a page's, and a page has no Buffer)
+const utf8 = (text: string): Uint8Array => new (globalThis as unknown as { TextEncoder: new () => { encode(text: string): Uint8Array } }).TextEncoder().encode(text);
+
 /** The length of `text` in `units`. */
 export function unitLen(text: string, units: TextUnits): number {
-  return units === 'utf16' ? text.length : Buffer.byteLength(text, 'utf8');
+  return units === 'utf16' ? text.length : utf8(text).length;
 }
 
 /** The first unit of a non-empty `text` in `units`: its first UTF-16 code unit or UTF-8 byte. */
 export function firstUnit(text: string, units: TextUnits): number {
-  return units === 'utf16' ? text.charCodeAt(0) : Buffer.from(text, 'utf8')[0]!;
+  return units === 'utf16' ? text.charCodeAt(0) : utf8(text)[0]!;
 }
 
 /** Whether `text` is exactly one unit in every target's units (one ASCII character). */
@@ -29,5 +32,5 @@ export function oneUnit(text: string): boolean {
 
 /** The UTF-8 bytes of `text`. */
 export function utf8Of(text: string): number[] {
-  return [...Buffer.from(text, 'utf8')];
+  return [...utf8(text)];
 }
