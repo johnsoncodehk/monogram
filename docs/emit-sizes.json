@@ -17,19 +17,19 @@
  },
  "typescriptreact": {
   "ts": 443186,
-  "ts+recovery": 612888,
+  "ts+recovery": 613051,
   "go": 679245,
-  "go+recovery": 904760,
+  "go+recovery": 904901,
   "rust": 583852,
-  "rust+recovery": 820475
+  "rust+recovery": 820681
  },
  "javascriptreact": {
   "ts": 325474,
-  "ts+recovery": 487844,
+  "ts+recovery": 488007,
   "go": 488470,
-  "go+recovery": 702125,
+  "go+recovery": 702266,
   "rust": 455010,
-  "rust+recovery": 684146
+  "rust+recovery": 684352
  },
  "textdialect": {
   "ts": 142046,

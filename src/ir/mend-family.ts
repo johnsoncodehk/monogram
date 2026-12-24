@@ -114,12 +114,18 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
   const upTo = (z: string, end: Ex, ...cs: string[]): Stmt => while_(and(lt(z, end), ...cs.map((c) => ne(code(z), c0(c)))), [set(z, add(z, I(1)))]);
   const nameEnds = [...new Set([e.tagOpen, e.tagClose, e.closeMarker, e.holeOpen].filter(Boolean).map((l) => l.charCodeAt(0)))];
   const askQuote = (i: Ex, kid: string): Stmt => ({ k: 'letCall', names: ['z', kid], call: { k: 'call', fn: MEND_QUOTE, args: [x('src'), x('toks'), x(i)] } });
+  const badQuote = (i: Ex): Stmt[] => [askQuote(i, '_'), if_(ge('z', I(0)), [ret(T)])];
   return [{
     name: MEND_ASK, doc: '',   // whether toks show an element left open
     params: [{ name: 'src', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['bool'],
     body: [
       { k: 'for', v: 'i', from: I(1), to: len('toks'), body: [if_(or(and(eq(tok(sub('i', I(1)), 'lid'), I(open)), eq(tok(sub('i', I(1)), 'end'), tok('i', 'off')), hasAt(tok('i', 'off'), e.closeMarker)), selfClosed('i')), [ret(T)])] },   // (not `x </* c */ y`)
-      ...(quotes.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [askQuote('i', '_'), if_(ge('z', I(0)), [ret(T)])] } as Stmt] : []),
+      // (every token of a rejected text is asked: mendQuote is called only of those it can say something of; a loop of its own, which a text whose
+      // tags say yes never enters)
+      ...(quotes.length ? [
+        if_(gt(len('toks'), I(0)), badQuote(I(0))),
+        { k: 'for', v: 'i', from: I(1), to: len('toks'), body: [if_([...quoteKids.map((k) => eq(tok('i', 'kid'), I(k))), eq(tok(sub('i', I(1)), 'lid'), I(assign))].reduce(or), badQuote('i'))] } as Stmt,
+      ] : []),
       ret(e.text ? and(gt(len('toks'), I(0)), eq(lastTok('kid'), I(kidOf(ids, e.text)))) : F),
     ],
   }, {
