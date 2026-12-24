@@ -1226,11 +1226,16 @@ export const jsScopes = {
   'support.variable.property': ['.length', '.prototype', '.constructor'],
 };
 
-/** The scopes VS Code's JavaScript and TypeScript grammars give a call's, a group's and a list's brackets. (A theme that colours
- *  `punctuation` and not `meta.brace`, as Catppuccin does, would draw every one of them in another colour than people know.) */
+/** The scopes VS Code's JavaScript and TypeScript grammars give the brackets of a call, a group and a list, and a template with the
+ *  `${` and `}` of its holes. (A theme that colours `punctuation` and not `meta.brace`, as Catppuccin does, would draw every bracket
+ *  in another colour than people know.) */
 export const jsTextmateScopes = {
   'punctuation.bracket.round': 'meta.brace.round',
   'punctuation.bracket.square': 'meta.brace.square',
+  'string.quoted.other.template': 'string.template',
+  // VS Code's name, and `meta.embedded` inside it: vscode-textmate (`_toStandardTokenType`) looks for that word anywhere in a scope and
+  // takes the sign for code, not for a string, so that VS Code pairs `${` with `}` in an extension whose manifest has no `tokenTypes`.
+  'meta.embedded.expression.sign': 'meta.template.expression.meta.embedded',
 };
 
 // Repository-key NAMING CONSTRAINT (官方命名「限制器」) — the SHARED ECMAScript half. For Monogram's

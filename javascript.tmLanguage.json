@@ -1274,37 +1274,37 @@
       "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
         "1": {
-          "name": "string.quoted.other.template.js punctuation.definition.string.template.begin.js"
+          "name": "string.template.js punctuation.definition.string.template.begin.js"
         },
         "2": {
-          "name": "string.quoted.other.template.js"
+          "name": "string.template.js"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "string.quoted.other.template.js punctuation.definition.string.template.end.js"
+          "name": "string.template.js punctuation.definition.string.template.end.js"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "string.quoted.other.template.js constant.character.escape.js"
+          "name": "string.template.js constant.character.escape.js"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.begin.js"
+              "name": "string.template.js meta.template.expression.meta.embedded.js punctuation.definition.template-expression.begin.js"
             }
           },
           "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
             "1": {
-              "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.end.js"
+              "name": "string.template.js meta.template.expression.meta.embedded.js punctuation.definition.template-expression.end.js"
             },
             "2": {
-              "name": "string.quoted.other.template.js"
+              "name": "string.template.js"
             }
           },
           "contentName": "meta.embedded.expression.js",
@@ -1319,12 +1319,12 @@
         },
         {
           "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
-          "name": "string.quoted.other.template.js"
+          "name": "string.template.js"
         },
         {
           "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
           "end": "(?=`|\\$\\{)",
-          "name": "string.quoted.other.template.js",
+          "name": "string.template.js",
           "patterns": [
             {
               "include": "#string-character-escape"
@@ -3362,13 +3362,13 @@
       "begin": "\\$\\{",
       "beginCaptures": {
         "0": {
-          "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.begin.js"
+          "name": "string.template.js meta.template.expression.meta.embedded.js punctuation.definition.template-expression.begin.js"
         }
       },
       "end": "\\}",
       "endCaptures": {
         "0": {
-          "name": "string.quoted.other.template.js meta.embedded.expression.js punctuation.definition.template-expression.end.js"
+          "name": "string.template.js meta.template.expression.meta.embedded.js punctuation.definition.template-expression.end.js"
         }
       },
       "contentName": "meta.embedded.expression.js",

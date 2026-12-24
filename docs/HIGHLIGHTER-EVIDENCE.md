@@ -159,10 +159,10 @@ carries the records.
   | Monokai | 37,199 | parameters, 4,058, VS Code's wrong in 3,955 |
   | GitHub Dark (GitHub Light the same) | 82,407 | the `.` before a member, 12,936, VS Code's wrong in all |
   | Dracula | 145,618 | names of types, 80,293, VS Code's wrong in 80,244 |
-  | Solarized Dark | 105,134 | the `${` and `}` of a template, 28,308 each: the region around them |
+  | Solarized Dark | 48,518 | `process`, `window` and the like before a `.`, 11,615, of which ours is wrong in 11,411 |
   | One Dark Pro | 639,125 | the name before a `.`, see above |
   | Catppuccin Mocha | 124,740 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
-  | Night Owl | 2,200,253 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
+  | Night Owl | 2,104,327 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
 
   *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
   as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.

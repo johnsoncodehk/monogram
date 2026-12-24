@@ -583,7 +583,7 @@ const cases: Case[] = [
     ...drawn('brackets', 'meta.brace')(scope, ['a = b(c[0], { [d]: (e) });'], ['0 (', '0 [', '0 ]', '0 [', '0 ]', '0 (', '0 )']),
     ...drawn('no second name of the brackets', 'punctuation.bracket')(scope, ['a = b(c[0], [d], (e));'], ['!0 (', '!0 [', '!0 ]', '!0 )']),
     // A template's hole is code and stands in no string: the string's scope is on the text, its quotes and the hole's signs.
-    ...drawn('texts', 'string.quoted.other.template')(scope, ['a = `b $c \\q ${d.e(`f${g}h`)} i', 'j` + k;', 'l = `m${{ n: 1 }}`;'], ['0 `', '0 b $c ', '0 q ', '0 ${', '!0 d', '!0 .', '!0 e', '!0 (', '0 f', '!0 g', '0 h', '!0 )', '0  i', '1 j', '!1 k', '!2 {', '!2 n', '0 }']),
+    ...drawn('texts', 'string.template')(scope, ['a = `b $c \\q ${d.e(`f${g}h`)} i', 'j` + k;', 'l = `m${{ n: 1 }}`;'], ['0 `', '0 b $c ', '0 q ', '0 ${', '!0 d', '!0 .', '!0 e', '!0 (', '0 f', '!0 g', '0 h', '!0 )', '0  i', '1 j', '!1 k', '!2 {', '!2 n', '0 }']),
     // (and by its type: a variable's, a parameter's, a member's)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
       ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),
@@ -1013,6 +1013,16 @@ for (const c of cases) {
           if (got === want) passed++; else fail(`${id}: ${line}: ${at[0]} is taken for ${got}, expected ${want}`);
         }
       }
+    }
+    // VS Code pairs brackets in tokens of the type `other` alone. The signs of a template's hole and the brackets in it have that type
+    // from their names, without a line in a manifest: people take the grammar file into an extension of their own.
+    for (const scopeName of ['source.ts', 'source.tsx', 'source.js', 'source.js.jsx']) {
+      const g = (await load({ scopeName }, 1))!, line = 'a = `(${b(c)}{${{ d }}`;', r = g.tokenizeLine2(line, INITIAL), got = [...line].map((c, at) => {
+        let i = 0;
+        while (i + 2 < r.tokens.length && r.tokens[i + 2]! <= at) i += 2;
+        return /[^\w\s=;]/.test(c) ? TYPES[(r.tokens[i + 1]! >>> 8) & 3]![0] : c;
+      }).join('');
+      if (got === 'a = ssoobocoosooo d oos;') passed++; else fail(`${scopeName}: the brackets of ${line} have the types ${got}`);
     }
     // Enter and words as the language configurations give them. A configuration replaces VS Code's own key by key, so a rule that
     // is missing here is one the reader loses. Enter: `<line above>⏎<line>|<behind the cursor>` and what the new line does.

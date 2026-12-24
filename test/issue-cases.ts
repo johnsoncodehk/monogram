@@ -1330,7 +1330,7 @@ export const multiLineTests: MultiLineTest[] = [
     checks: [
       { line: 0, text: 'const', scope: 'storage.type' },
       { line: 0, text: 'msg', scope: 'variable.other' },
-      { line: 0, text: '`', scope: 'string.quoted.other.template' },
+      { line: 0, text: '`', scope: 'string.template' },
       { line: 0, text: 'name', scope: 'variable.other' },
     ],
   },

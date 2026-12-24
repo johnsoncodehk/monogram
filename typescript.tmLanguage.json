@@ -1105,37 +1105,37 @@
       "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
         "1": {
-          "name": "string.quoted.other.template.ts punctuation.definition.string.template.begin.ts"
+          "name": "string.template.ts punctuation.definition.string.template.begin.ts"
         },
         "2": {
-          "name": "string.quoted.other.template.ts"
+          "name": "string.template.ts"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "string.quoted.other.template.ts punctuation.definition.string.template.end.ts"
+          "name": "string.template.ts punctuation.definition.string.template.end.ts"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "string.quoted.other.template.ts constant.character.escape.ts"
+          "name": "string.template.ts constant.character.escape.ts"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.begin.ts"
+              "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.begin.ts"
             }
           },
           "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
             "1": {
-              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.end.ts"
+              "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.end.ts"
             },
             "2": {
-              "name": "string.quoted.other.template.ts"
+              "name": "string.template.ts"
             }
           },
           "contentName": "meta.embedded.expression.ts",
@@ -1150,7 +1150,7 @@
         },
         {
           "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
-          "name": "string.quoted.other.template.ts"
+          "name": "string.template.ts"
         },
         {
           "include": "#template-body"
@@ -1286,37 +1286,37 @@
       "begin": "(`)((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
       "beginCaptures": {
         "1": {
-          "name": "string.quoted.other.template.ts punctuation.definition.string.template.begin.ts"
+          "name": "string.template.ts punctuation.definition.string.template.begin.ts"
         },
         "2": {
-          "name": "string.quoted.other.template.ts"
+          "name": "string.template.ts"
         }
       },
       "end": "`",
       "endCaptures": {
         "0": {
-          "name": "string.quoted.other.template.ts punctuation.definition.string.template.end.ts"
+          "name": "string.template.ts punctuation.definition.string.template.end.ts"
         }
       },
       "patterns": [
         {
           "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "string.quoted.other.template.ts constant.character.escape.ts"
+          "name": "string.template.ts constant.character.escape.ts"
         },
         {
           "begin": "\\$\\{",
           "beginCaptures": {
             "0": {
-              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.begin.ts"
+              "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.begin.ts"
             }
           },
           "end": "(\\})((?:[^`\\\\$]++|(?!\\$\\{)\\$)++)?+",
           "endCaptures": {
             "1": {
-              "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.end.ts"
+              "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.end.ts"
             },
             "2": {
-              "name": "string.quoted.other.template.ts"
+              "name": "string.template.ts"
             }
           },
           "contentName": "meta.embedded.expression.ts",
@@ -1328,7 +1328,7 @@
         },
         {
           "match": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++(?=[`\\\\$])|\\\\",
-          "name": "string.quoted.other.template.ts"
+          "name": "string.template.ts"
         },
         {
           "include": "#template-body"
@@ -4849,13 +4849,13 @@
       "begin": "\\$\\{",
       "beginCaptures": {
         "0": {
-          "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.begin.ts"
+          "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.begin.ts"
         }
       },
       "end": "\\}",
       "endCaptures": {
         "0": {
-          "name": "string.quoted.other.template.ts meta.embedded.expression.ts punctuation.definition.template-expression.end.ts"
+          "name": "string.template.ts meta.template.expression.meta.embedded.ts punctuation.definition.template-expression.end.ts"
         }
       },
       "contentName": "meta.embedded.expression.ts",
@@ -5409,7 +5409,7 @@
     "template-body": {
       "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
       "end": "(?=`|\\$\\{)",
-      "name": "string.quoted.other.template.ts",
+      "name": "string.template.ts",
       "patterns": [
         {
           "include": "#string-character-escape"

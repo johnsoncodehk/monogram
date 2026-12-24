@@ -388,7 +388,7 @@ a generator, which was drawn as a multiplication, and the `a` of `import * as a`
 VS Code's default theme, TypeScript has 2,960 (VS Code's grammar 9,524), TSX 1,070 (2,291), JavaScript 866 (1,270) and JSX 103 (174). The files are the ones the grammars were improved on, all four sets by now.
 
 The count passes over a token when neither colour is wrong for what it is, though VS Code's own grammar gives another one. The largest such differences: in One Dark Pro the name before a `.` (`a` in `a.b`),
-about 483,000 tokens, and the `b` of `a.b.c` (115,700). Night Owl colours by the region around a token, and 2,200,253 tokens differ there in all.
+about 483,000 tokens, and the `b` of `a.b.c` (115,700). Night Owl colours by the region around a token, and 2,104,327 tokens differ there in all.
 [Theme by theme](docs/HIGHLIGHTER-EVIDENCE.md#other-colours).
 
 **While code is being typed** it is not finished, and a grammar that reads line by line may take the lines below for a part of it. An unfinished

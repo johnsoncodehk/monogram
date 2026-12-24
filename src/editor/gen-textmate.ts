@@ -3494,9 +3494,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ];
       if (tok.template) {
         // A hole is code: it stands in no string, so the string's scope is on each piece of the text (the quotes, the
-        // escapes and the hole's own signs with it) and not on the region. (A theme that gives `string` a colour and
+        // escapes and the hole's own signs with it) and not on the region. (The signs have a region name of their own, which a
+        // grammar may name as its readers' themes know it: `textmateScopes`.) (A theme that gives `string` a colour and
         // `meta.embedded` none would draw the hole's signs as text.)
-        const { interpOpen, interpClose } = tok.template, text = `${scope}.${langName}`, code = `meta.embedded.expression.${langName}`;
+        const { interpOpen, interpClose } = tok.template, text = `${scope}.${langName}`, code = `meta.embedded.expression.${langName}`, sign = `meta.embedded.expression.sign.${langName}`;
         const opener = escapeRegex(interpOpen), stops = [...new Set([tok.template.open[0], '\\', interpOpen[0]])].map(escapeForCharClass).join('');
         const run = `(?:[^${stops}]++|(?!${opener})${escapeRegex(interpOpen[0])})++`, escape: TmPattern = { match: tmplEscape, name: `constant.character.escape.${langName}` };
         repository[key] = {
@@ -3509,9 +3510,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
             { match: tmplEscape, name: `${text} constant.character.escape.${langName}` },
             {
               begin: opener,
-              beginCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.begin.${langName}` } },
+              beginCaptures: { '0': { name: `${text} ${sign} punctuation.definition.template-expression.begin.${langName}` } },
               end: `(${escapeRegex(interpClose)})(${run})?+`,
-              endCaptures: { '1': { name: `${text} ${code} punctuation.definition.template-expression.end.${langName}` }, '2': { name: text } },
+              endCaptures: { '1': { name: `${text} ${sign} punctuation.definition.template-expression.end.${langName}` }, '2': { name: text } },
               contentName: code,
               patterns: [...nestedBracket(interpClose), { include: '$self' }],
             },
@@ -3527,8 +3528,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         // text is the other grammar's.
         const named = new Set(Object.values(grammar.canonicalRepoNames ?? {}).flat());
         if (named.has(`${key}-hole`)) repository[`${key}-hole`] = {
-          begin: opener, beginCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.begin.${langName}` } },
-          end: escapeRegex(interpClose), endCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.end.${langName}` } },
+          begin: opener, beginCaptures: { '0': { name: `${text} ${sign} punctuation.definition.template-expression.begin.${langName}` } },
+          end: escapeRegex(interpClose), endCaptures: { '0': { name: `${text} ${sign} punctuation.definition.template-expression.end.${langName}` } },
           contentName: code, patterns: [...nestedBracket(interpClose), { include: '$self' }],
         };
         if (named.has(`${key}-escape`)) repository[`${key}-escape`] = escape;
