@@ -268,6 +268,10 @@ function takenApart(rule: Node): Node[] {
       });
     }
   }
+  // A group that gives no scope says nothing of the text, and a joined rule has none: here it is `(?:` in both grammars.
+  let n = 0, kept = 0;
+  const caps: Node = {}, match = /\\[1-9]/.test(re.replace(/\\\\/g, '  ')) ? undefined : re.replace(/\\.|\[(?:[^\]\\[]|\\.|\[:\w+:\])*\]|\((?!\?)/gs, x => (x !== '(' ? x : inner[++n] ? (caps[++kept] = inner[n], x) : '(?:'));
+  if (match !== undefined) return [{ ...rest, match, name, captures: { ...caps, ...(captures[0]?.patterns ? { 0: { patterns: captures[0].patterns } } : {}) } }];
   return [{ ...rest, name, captures: { ...inner, ...(captures[0]?.patterns ? { 0: { patterns: captures[0].patterns } } : {}) } }];
 }
 /** Where the two grammars differ once joined rules are taken apart and includes written out; undefined: nowhere. */

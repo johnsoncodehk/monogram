@@ -17,7 +17,7 @@ import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../gra
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
 import { compileTokenizer, lexSpecOf } from '../interpreter/lexer.ts';
-import { tokenRole, UNCLASSIFIED_ROLE } from './highlight-roles.ts';
+import { isWordOperator, tokenRole, UNCLASSIFIED_ROLE } from './highlight-roles.ts';
 import { continuesAt, info as patternInfo, type CSet } from '../grammar/lex-match-plan.ts';
 import { tokenPatternBlockDelimiterSources, tokenPatternBlockDelimiters, tokenPatternEqualsPattern, tokenPatternIsNever, tokenPatternLeadingSource, tokenPatternLiteralPrefix, tokenPatternNodeContainsLiteral, tokenPatternPrefixBeforeTrailingLookahead, tokenPatternQuoteDelimAndEscape, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
@@ -36,6 +36,14 @@ export function getScope(overrides: Map<string, string[]>, key: string): string 
   return overrides.get(key)?.[0];
 }
 
+/** A word that lists bases (`extends`): one of its scopes ends in `.extends`. */
+const listsBases = (scopes: readonly string[] | undefined): boolean => !!scopes?.some(s => /(^|\.)extends$/.test(s));
+/** A word that modifies what stands behind it (`static`, `readonly`): `storage.modifier`, but for one that lists bases, which VS Code names the same. */
+export function isModifier(overrides: Map<string, string[]>, word: string): boolean {
+  const scopes = overrides.get(word);
+  return isKeywordLiteral(word) && !!scopes?.some(s => s.startsWith('storage.modifier')) && !listsBases(scopes);
+}
+
 // TextMate-convention remaps from a `storage.type.<kind>` declaration keyword to
 // the leaf of the `entity.name.type.<leaf>` it introduces. Most kinds keep their
 // own name (`class`→`class`, `interface`→`interface`, `enum`→`enum`); two follow
@@ -50,6 +58,8 @@ const INHERITED = 'entity.other.inherited-class';
 export function inferIdentScope(keyword: string, scopeOverrides: Map<string, string[]>): string | null {
   const scope = getScope(scopeOverrides, keyword);
   if (!scope) return null;
+  // The name behind a word that lists bases (`extends`) is one of them: by the ending of a scope, no word is asked for.
+  if (listsBases(scopeOverrides.get(keyword))) return INHERITED;
   if (scope.startsWith('storage.type.function')) return 'entity.name.function';
   if (scope.startsWith('storage.type.') && scope !== 'storage.type') {
     // Refine to `entity.name.type.<kind>` so themes keying on the full path color
@@ -58,12 +68,6 @@ export function inferIdentScope(keyword: string, scopeOverrides: Map<string, str
     const leaf = TYPE_NAME_LEAF[kind] ?? kind;
     return leaf ? `entity.name.type.${leaf}` : 'entity.name.type';
   }
-  // Heritage keyword (TextMate convention `*.extends`, e.g. `keyword.other.extends`
-  // / `storage.modifier.extends`): the identifier it introduces names a superclass.
-  // Scope-convention driven (like the storage.type.* mappings above), not keyed on
-  // any specific word — a grammar that scopes its inheritance keyword `*.extends`
-  // gets `entity.other.inherited-class` for the following identifier automatically.
-  if (/(^|\.)extends$/.test(scope)) return INHERITED;
   return null;
 }
 
@@ -420,7 +424,7 @@ export function findTypeKeywordPatterns(
   // A word that elsewhere stands right before an expression (`k in o`, beside `[K in T]`) tells no type.
   const g = armGraph(grammar), expressions = operatorRules(grammar);
   const beforeExpression = new Set(findWindows(g, [isKeywordItem, (e) => e.type === 'ref' && expressions.has(e.name)]).map(([k]) => wordAt(g, k)));
-  return keywords.filter(k => !beforeExpression.has(k) && !getScope(grammar.scopeOverrides, k)?.startsWith('storage.modifier'));
+  return keywords.filter(k => !beforeExpression.has(k) && !isModifier(grammar.scopeOverrides, k));
 }
 
 // ── Contextual operator keyword detection ──
@@ -543,10 +547,7 @@ export function loopConnectorKeywords(grammar: Grammar): Set<string> {
 export function findContextualAccessibilityModifiers(grammar: Grammar): Set<string> {
   const reserved = collectReservedWords(grammar);
   const modKws = new Set<string>();
-  for (const [lit, scopes] of grammar.scopeOverrides) {
-    if (!isKeywordLiteral(lit) || reserved.has(lit)) continue;
-    if (scopes.some(s => s.startsWith('storage.modifier'))) modKws.add(lit);
-  }
+  for (const lit of grammar.scopeOverrides.keys()) if (!reserved.has(lit) && isModifier(grammar.scopeOverrides, lit)) modKws.add(lit);
   if (modKws.size === 0) return modKws;
 
   const ruleByName = new Map(grammar.rules.map(r => [r.name, r]));
@@ -1926,8 +1927,7 @@ export function statementStartKeywords(grammar: Grammar): Set<string> {
     if (typeContextKeywords.has(kw) || !first.has(kw)) continue;
     if (scopes.some(s =>
       s.startsWith('storage.type') ||
-      s.startsWith('keyword.control') || s.startsWith('keyword.other') ||
-      s.startsWith('storage.modifier'))) {
+      s.startsWith('keyword.control') || s.startsWith('keyword.other')) || isModifier(scopeOverrides, kw)) {
       stmtStartKeywords.add(kw);
     }
   }
@@ -2128,7 +2128,7 @@ export function declarationHeads(grammar: Grammar): Map<string, string[]> {
   const declares = (e: RuleExpr): boolean => e.type === 'literal' && varDeclarationKeywords.has(e.value);
   for (const [p, q] of findWindows(g, [isKeywordItem, (e) => e.type === 'sameLine'])) for (const d of reachable(g, q, (e) => isZeroWidthMarker(e.type), declares)) {
     const word = (g.node[p] as { value: string }).value;
-    if (grammar.scopeOverrides.get(word)?.some(s => s.startsWith('storage.modifier'))) continue;
+    if (isModifier(grammar.scopeOverrides, word)) continue;
     out.set(word, (out.get(word) ?? new Set()).add((g.node[d] as { value: string }).value));
   }
   return new Map([...out].map(([w, ds]) => [w, [...ds]]));
@@ -2171,7 +2171,7 @@ export function parameterModifiers(grammar: Grammar): string[] {
   const words = new Set<string>();
   for (const w of arrowParamWindows(grammar, isAnyLit, (e) => e.type === 'sep', isAnyLit))
     for (const t of first((node[w[1]] as { element: RuleExpr }).element) ?? [])
-      if (isKeywordLiteral(t) && getScope(grammar.scopeOverrides, t)?.startsWith('storage.modifier')) words.add(t);
+      if (isModifier(grammar.scopeOverrides, t)) words.add(t);
   return [...words];
 }
 
@@ -2291,7 +2291,7 @@ export function directParamKeywords(grammar: Grammar): { keyword: string; keywor
   return inArmOrder(g, met).map(keyword => ({ keyword, keywordScope: getScope(grammar.scopeOverrides, keyword)! }));
 }
 
-/** Constructor-call keywords (`new NewTarget (…)`): a keyword scoped keyword.operator.expression,
+/** Constructor-call keywords (`new NewTarget (…)`): an operator that is a word (`isWordOperator`),
  *  directly followed by a rule reference (the callee) with a `(` later in the arm; each with the
  *  reserved words that can stand right after it (`new this.a()`, `new class { … }`), in the order a
  *  rule-body arm scan meets them. Rule bodies only. */
@@ -2307,7 +2307,7 @@ export function constructorKeywords(grammar: Grammar): { kw: string; words: stri
   };
   const met: { value: string; window: number[]; gapFree: boolean[] }[] = [];
   for (const [k, b] of findWindows(g, kwThenRule, ruleRoots(g))) {
-    if (!getScope(grammar.scopeOverrides, value(k))?.startsWith('keyword.operator.expression')) continue;
+    if (!isWordOperator(getScope(grammar.scopeOverrides, value(k)))) continue;
     for (const p of reachable(g, b, () => true, isLit('('))) met.push({ value: value(k), window: [k, b, p], gapFree: [false, true] });
   }
   return inArmOrder(g, met).map(kw => ({ kw, words: wordsAfter(kw) }));
@@ -2498,7 +2498,7 @@ export function statementBodyWords(grammar: Grammar): string[] {
 export function blockMemberWords(grammar: Grammar): string[] {
   const g = armGraph(grammar), { prattRules } = analyzeGrammar(grammar);
   const block = (e: RuleExpr) => e.type === 'ref' && !prattRules.has(e.name) && ruleBeginsWith(grammar, e.name, isLit('{'));
-  return [...new Set(findWindows(g, [isKeywordItem, block]).map(([w]) => wordAt(g, w)))].filter(w => getScope(grammar.scopeOverrides, w)?.startsWith('storage.modifier'));
+  return [...new Set(findWindows(g, [isKeywordItem, block]).map(([w]) => wordAt(g, w)))].filter(w => isModifier(grammar.scopeOverrides, w));
 }
 
 /** The words that stand between an operand and what follows (`a as T`): one that is no reserved word is a name where no
@@ -3539,7 +3539,7 @@ const FACTS = {
   valueWords: (g: Grammar) => {
     const graph = armGraph(g), { prattRules } = analyzeGrammar(g), isWord = (e: RuleExpr) => e.type === 'literal' && isKeywordLiteral(e.value);
     return [...new Set(findWindows(graph, [isWord, isWord, e => e.type === 'ref' && prattRules.has(e.name)]).map(([, w]) => (graph.node[w] as { value: string }).value))]
-      .filter(w => highlightFacts(g).reservedWords.has(w) && !getScope(g.scopeOverrides, w)?.startsWith('storage.modifier'));
+      .filter(w => highlightFacts(g).reservedWords.has(w) && !isModifier(g.scopeOverrides, w));
   },
   /** The words with a `variable.language` scope that no rule writes (`arguments`): names like any other to
    *  the parser, before a `:` a key and before a `(` a method. */

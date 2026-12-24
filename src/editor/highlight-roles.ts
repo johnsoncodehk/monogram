@@ -122,6 +122,9 @@ export function propertyOverrideName(key: string): string | null {
   return key.length > 1 && key[0] === '.' && isKeywordLiteral(key.slice(1)) ? key.slice(1) : null;
 }
 
+/** The scope of an operator that is a word: `typeof`, `in`, and `new`, which VS Code names apart. */
+export const isWordOperator = (scope: string | undefined): boolean => /^keyword\.operator\.(?:expression|new)(?:\.|$)/.test(scope ?? '');
+
 // ── Monarch ──
 
 // ── TextMate-scope → Monarch-token mapping ──
@@ -151,7 +154,7 @@ export function scopeToMonarch(scope: string): string {
   if (scope.startsWith('constant')) return 'constant';
   if (scope.startsWith('storage.type.function.arrow')) return 'operator';
   if (scope.startsWith('storage')) return 'keyword';
-  if (scope.startsWith('keyword.operator.expression')) return 'keyword';   // an operator that is a word (`typeof`, `in`): Monaco's themes have no colour for `operator`
+  if (isWordOperator(scope)) return 'keyword';   // Monaco's themes have no colour for `operator`
   if (scope.startsWith('keyword.operator')) return 'operator';
   if (scope.startsWith('keyword')) return 'keyword';
   if (scope.startsWith('entity.other.document')) return 'delimiter';  // YAML --- / ... markers
@@ -235,6 +238,7 @@ export function scopeToCapture(scope: string): string | null {
     ['keyword.operator.ternary', '@keyword.conditional.ternary'],
     ['punctuation.definition.typeparameters', '@punctuation.bracket'],
     ['keyword.operator.expression', '@keyword.operator'],
+    ['keyword.operator.new', '@keyword.operator'],
     ['keyword.operator', '@operator'],
     ['keyword.other', '@keyword'],
     ['keyword', '@keyword'],

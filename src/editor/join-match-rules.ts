@@ -17,16 +17,16 @@ interface Capture { name?: string; patterns?: unknown[] }
 interface Rule { match?: string; name?: string; captures?: Record<string, Capture>; include?: string; patterns?: Rule[] }
 interface Rules { patterns: unknown[]; repository: Record<string, unknown> }
 
-// What joining reads of an Oniguruma pattern. `groups`: its capture groups in order, true for one inside a lookaround.
+// What joining reads of an Oniguruma pattern. `groups`: its capture groups in order, where each opens and whether it is inside a lookaround.
 // `starts`: the kinds of character a match can start with, `w` a word character (also `$` and all beyond ASCII), `o`
 // another; `ow` when it can be empty. It decides cost, never what is matched.
-interface Pattern { groups: boolean[]; starts: string }
+interface Pattern { groups: { at: number; look: boolean }[]; starts: string }
 
 // undefined: the pattern has something that means another thing inside a larger pattern (a group called by its number or
 // name, an anchor to the last match, `\K`, a free-spacing pattern, whose comment would run over what follows it).
 function read(re: string): Pattern | undefined {
   if (/\\[1-9GAzZKkg]|\(\?(?:<[^=!]|'|[a-z-]*x)/.test(re.replace(/\\\\/g, '  '))) return undefined;
-  const groups: boolean[] = [], other = 'o', word = 'w', either = 'ow';
+  const groups: Pattern['groups'] = [], other = 'o', word = 'w', either = 'ow';
   const kind = (c: string) => (/[\w$]/.test(c) || c > '\x7f' ? word : other);
   let i = 0;
   // after a `\`: the kinds of the escape
@@ -59,7 +59,7 @@ function read(re: string): Pattern | undefined {
         let s = '', none = false;
         if (c === '(') {
           const open = /^\?(?:<?[=!]|[:>~]|[a-z-]*:?)/.exec(re.slice(i))?.[0] ?? '', around = /[=!]$/.test(open);
-          if (!open) groups.push(look);
+          if (!open) groups.push({ at: i - 1, look });
           i += open.length;
           const inner = alternatives(look || around);
           i++;
@@ -95,7 +95,7 @@ function joinable(rule: Rule | undefined): Pattern | undefined {
   if (rule?.match === undefined || rule.match === '(?!)' || Object.keys(rule).some(k => !FIELDS.has(k))) return undefined;
   if (JSON.stringify([rule.name, Object.values(rule.captures ?? {}).map(c => c.name)]).includes('$')) return undefined;
   const pattern = read(rule.match);
-  return pattern === undefined || Object.keys(rule.captures ?? {}).some(n => pattern.groups[+n - 1]) ? undefined : pattern;
+  return pattern === undefined || Object.keys(rule.captures ?? {}).some(n => pattern.groups[+n - 1]?.look) ? undefined : pattern;
 }
 
 function joined(run: { rule: Rule; pattern: Pattern }[]): Rule {
@@ -103,13 +103,18 @@ function joined(run: { rule: Rule; pattern: Pattern }[]): Rule {
   const matches: string[] = [];
   let at = 0;
   for (const { rule, pattern } of run) {
-    const { 0: whole, ...inner } = rule.captures ?? {}, name = [rule.name, whole?.name].filter(n => n !== undefined).join(' ');
-    // a group of its own only for a rule that names its whole text: every group of the pattern costs at each match
-    const held = !!(name || whole?.patterns), own = held ? ++at : at;
-    if (held) captures[own] = { ...(name ? { name } : {}), ...(whole?.patterns ? { patterns: whole.patterns } : {}) };
-    for (const [n, c] of Object.entries(inner)) captures[own + +n] = c;
-    at += pattern.groups.length;
-    matches.push(`(${held ? '' : '?:'}${rule.match})`);
+    const { 0: whole, ...inner }: Record<string, Capture | undefined> = rule.captures ?? {}, name = [rule.name, whole?.name].filter(n => n !== undefined).join(' ');
+    // Every capture group of the pattern costs at each match, so there is one for the text of a rule only when the rule names all of it,
+    // and a group of the rule that gives no scope captures nothing here (`read` refuses a pattern that refers to one).
+    const held = !!(name || whole?.patterns);
+    if (held) captures[++at] = { ...(name ? { name } : {}), ...(whole?.patterns ? { patterns: whole.patterns } : {}) };
+    let text = '', from = 0;
+    pattern.groups.forEach((g, i) => {
+      const c = inner[i + 1];
+      if (c) captures[++at] = c;
+      else { text += `${rule.match!.slice(from, g.at + 1)}?:`; from = g.at + 1; }
+    });
+    matches.push(`(${held ? '' : '?:'}${text}${rule.match!.slice(from)})`);
   }
   return { match: matches.join('|'), captures };
 }

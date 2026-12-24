@@ -24,7 +24,7 @@ export const tests: TestCase[] = [
     label: '#1050: typeof y < string is a relational operator not generic (cascade victim intact)',
     input: `x = typeof y < 'z'; if (x) {} else {}`,
     checks: [
-      { text: 'typeof', scope: 'keyword.operator.expression' },
+      { text: 'typeof', scope: 'keyword.operator.expression.typeof' },
       { text: 'y', scope: 'variable.other' },
       // `<` is a bare operator here (not a type-parameter bracket); the official
       // grammar scopes `< > <= >=` `keyword.operator.relational` (vs `comparison`
@@ -42,7 +42,7 @@ export const tests: TestCase[] = [
     label: '#978: typeof x < string then function (cascade victim intact)',
     input: `typeof x < ''; function f() {}`,
     checks: [
-      { text: 'typeof', scope: 'keyword.operator.expression' },
+      { text: 'typeof', scope: 'keyword.operator.expression.typeof' },
       { text: '<', scope: 'keyword.operator.relational' },
       // the post-`<` function declaration survives (keyword + name correctly scoped)
       { text: 'function', scope: 'storage.type.function' },
@@ -66,7 +66,7 @@ export const tests: TestCase[] = [
     label: '#1020: new Map<number, number>; (no parens)',
     input: 'let m = new Map<number, number>;',
     checks: [
-      { text: 'new', scope: 'keyword.operator.expression' },
+      { text: 'new', scope: 'keyword.operator.new' },
       { text: 'Map', scope: 'entity.name.function' },
     ],
   },
@@ -76,7 +76,7 @@ export const tests: TestCase[] = [
     label: '#855: new Map</* comment */string, IArgs>()',
     input: 'new Map</* comment */string, IArgs>()',
     checks: [
-      { text: 'new', scope: 'keyword.operator.expression' },
+      { text: 'new', scope: 'keyword.operator.new' },
       { text: 'Map', scope: 'entity.name.function' },
       { text: '/*', scope: 'comment.block' },
     ],
@@ -95,7 +95,7 @@ export const tests: TestCase[] = [
     label: '#853: void /foo/ is regex',
     input: 'void /foo/;',
     checks: [
-      { text: 'void', scope: 'keyword.operator.expression' },
+      { text: 'void', scope: 'keyword.operator.expression.void' },
       { text: 'foo', scope: 'string.regexp' },
     ],
   },
@@ -103,7 +103,7 @@ export const tests: TestCase[] = [
     label: '#853: typeof /foo/ is regex',
     input: 'typeof /foo/;',
     checks: [
-      { text: 'typeof', scope: 'keyword.operator.expression' },
+      { text: 'typeof', scope: 'keyword.operator.expression.typeof' },
       { text: 'foo', scope: 'string.regexp' },
     ],
   },
@@ -477,7 +477,7 @@ export const tests: TestCase[] = [
     input: 'type Elem = T extends Array<infer U> ? U : T;',
     checks: [
       { text: 'type', scope: 'storage.type.type' },
-      { text: 'infer', scope: 'keyword.operator.expression' },
+      { text: 'infer', scope: 'keyword.operator.expression.infer' },
     ],
   },
   {
@@ -485,7 +485,7 @@ export const tests: TestCase[] = [
     input: 'function assert(x: any): asserts x {}',
     checks: [
       { text: 'function', scope: 'storage.type.function' },
-      { text: 'asserts', scope: 'keyword.operator.expression' },
+      { text: 'asserts', scope: 'keyword.operator.expression.asserts' },
     ],
   },
   {
@@ -905,7 +905,7 @@ export const multiLineTests: MultiLineTest[] = [
     ],
     checks: [
       { line: 1, text: 'readonly', scope: 'storage.modifier' },
-      { line: 2, text: 'new', scope: 'keyword.operator.expression' },
+      { line: 2, text: 'new', scope: 'keyword.operator.new' },
       { line: 2, text: 'Map', scope: 'entity.name.function' },
       { line: 3, text: 'Type1', scope: 'entity.name.type' },
       { line: 5, text: 'function', scope: 'entity.name.function' },  // victim method name survives
@@ -989,7 +989,7 @@ export const multiLineTests: MultiLineTest[] = [
     ],
     checks: [
       { line: 0, text: 'async', scope: 'storage.modifier' },
-      { line: 0, text: 'extends', scope: 'keyword.other.extends' },
+      { line: 0, text: 'extends', scope: 'storage.modifier' },
       { line: 3, text: '=>', scope: 'storage.type.function.arrow' },
     ],
   },
@@ -1042,7 +1042,7 @@ export const multiLineTests: MultiLineTest[] = [
     checks: [
       { line: 1, text: 'on', scope: 'entity.name.function' },
       { line: 1, text: 'Key', scope: 'entity.name.type' },
-      { line: 1, text: 'extends', scope: 'keyword.other.extends' },
+      { line: 1, text: 'extends', scope: 'storage.modifier' },
       { line: 1, text: 'string', scope: 'support.type.primitive' },
       { line: 2, text: 'eventName', scope: 'variable.parameter' },
       { line: 2, text: 'void', scope: 'support.type.primitive' },
@@ -1123,7 +1123,7 @@ export const multiLineTests: MultiLineTest[] = [
     checks: [
       { line: 1, text: 'a', scope: 'entity.name.function' },
       { line: 1, text: 'A', scope: 'entity.name.type' },
-      { line: 1, text: 'extends', scope: 'keyword.other.extends' },
+      { line: 1, text: 'extends', scope: 'storage.modifier' },
       { line: 2, text: 'number', scope: 'support.type.primitive' },
       { line: 3, text: 'value', scope: 'variable.parameter' },
       { line: 3, text: 'boolean', scope: 'support.type.primitive' },

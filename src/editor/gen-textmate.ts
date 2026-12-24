@@ -27,7 +27,7 @@ import {
 import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { beginsWithWord, joinMatchRules } from './join-match-rules.ts';
-import { type ContextualPattern, commentOpeners, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, type ScopedWords, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
+import { type ContextualPattern, commentOpeners, getScope, isModifier, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, type ScopedWords, highlightedGrammar, highlightFacts } from './highlight-facts.ts';
 import { typeArgumentText } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -5171,7 +5171,7 @@ function finishedRules(of: Grammar): TmGrammar {
     // content is an expression (`[Symbol.iterator](): T`). A bracket that ends its line is one of the
     // first two: a computed name is seldom broken there.
     if (repository['type-object-type']) {
-      const before = ['[{;,]', ...commentCloses, ...[...scopeOverrides].filter(([w, scopes]) => isKeywordLiteral(w) && scopes.some(s => s.startsWith('storage.modifier'))).map(([w]) => `\\b${escapeRegex(w)}\\s`)];
+      const before = ['[{;,]', ...commentCloses, ...[...scopeOverrides.keys()].filter(w => isModifier(scopeOverrides, w)).map(w => `\\b${escapeRegex(w)}\\s`)];
       const memberKey = `(?:^|(?<=${before.join('|')}))\\s*(\\[)`;
       const heads = [`\\s*:`, ...mappedTypeHeads.length ? [`\\s+(?:${[...mappedTypeConnectors].map(escapeRegex).join('|')})\\b`] : []];
       const { begin: _, beginCaptures, ...bracket } = repository['type-bracket'];
@@ -6566,7 +6566,7 @@ function finishedRules(of: Grammar): TmGrammar {
     const k = keys.listWords.length ? 3 : 0, colonAt = k + 5 + 4 * computed.length, m = colonAt + (named ? 1 : 0);
     // Such a line (`b?: C;`) is drawn as the member it is in its own body, so that a type or a class whose head is
     // unfinished keeps its colours. No value can be read into it: nothing is called or assigned there.
-    const modifier = `(?:${[...scopeOverrides].filter(([k, ss]) => isKeywordLiteral(k) && ss.some(x => x.startsWith('storage.modifier'))).map(([k]) => escapeRegex(k)).join('|') || '(?!)'})`;
+    const modifier = `(?:${[...scopeOverrides.keys()].filter(w => isModifier(scopeOverrides, w)).map(escapeRegex).join('|') || '(?!)'})`;
     const noName = `(?:${[...clause.map(escapeRegex), ...keys.noValue].join('|') || '(?!)'})(?![${nameChars}])`;
     const group = (o: string, c: string) => `${o}(?:[^${o}${c}]|${o}[^${o}${c}]*${c})*${c}`;
     const typeText = `(?:[^(){}=;/${quotes.map(escapeForCharClass).join('')}]${strings}|=>|(?<![${nameChars}])${group('\\(', '\\)')}|${group('\\{', '\\}')})*+`;
@@ -7030,8 +7030,7 @@ function finishedRules(of: Grammar): TmGrammar {
       // A word that lists bases is that in a declaration's head; one that no type has is nothing else.
       if (inHeads.has(kw) && !declarations.some(d => d.typeParamKeywords.includes(kw))) continue;
       const key = `${kw}-typekw`;
-      const baseScope = getScope(scopeOverrides,kw) ?? 'keyword.other';
-      const kwScope = baseScope.endsWith(`.${kw}`) ? baseScope : `${baseScope}.${kw}`;
+      const kwScope = getScope(scopeOverrides, kw) ?? `keyword.other.${kw}`;
       // A contextual operator keyword (e.g. `as`/`keyof`/`is`/`satisfies`) opens
       // this type scope ONLY in operator position — followed by an operand. The
       // guard keeps `const as = 1` / `as()` / `as.x` from being mis-scoped as a
@@ -7176,10 +7175,9 @@ function finishedRules(of: Grammar): TmGrammar {
     const constants: { scope: string; words: string[] }[] = [];   // the constants that may be a member's name: one rule
     const typeOperatorGroup = (kws: string[]) => kws.some(k => facts.typeBody?.valueAfter.includes(k));
     for (const [scope, kws] of keywordGroups) {
-      // `*.const` is a binding MARKER subtype (drives the const-binding rule), not a
-      // keyword color — the keyword is already emitted by its primary scope group, so
-      // skip a dead duplicate pattern here.
-      if (/(^|\.)const$/.test(scope)) continue;
+      // `storage.type.const` and `storage.modifier.extends` are MARKERS (a constant's binding, a list of
+      // bases) beside the word's own scope, which draws it: a pattern for them would never match.
+      if (/(^|\.)(?:const|extends)$/.test(scope) && kws.every(w => getScope(scopeOverrides, w) !== scope)) continue;
       const key = `scope-${scope.replace(/\./g, '-')}`;
       const isOperatorExpr = typeOperatorGroup(kws);
       // Words always placed immediately before the string token (`from`) → string lookahead.
@@ -7475,7 +7473,7 @@ function finishedRules(of: Grammar): TmGrammar {
       const typeStorageMods = new Map<string, string[]>();
       for (const [scope, kws] of keywordGroups) {
         if (!scope.startsWith('storage.modifier')) continue;
-        const inType = kws.filter(kw => typeContextKeywords.has(kw));
+        const inType = kws.filter(kw => typeContextKeywords.has(kw) && isModifier(scopeOverrides, kw));
         if (inType.length > 0) typeStorageMods.set(scope, inType);
       }
       const typeStorageModIncludes: { include: string }[] = [];

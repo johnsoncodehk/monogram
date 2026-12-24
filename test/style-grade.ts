@@ -28,7 +28,7 @@ const require = createRequire(import.meta.url);
 const wasm = readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm'));
 await onig.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer);
 
-const LANGS: Record<Lang, { scope: string; suffix: string; generated: string; official: string }> = {
+export const LANGS: Record<Lang, { scope: string; suffix: string; generated: string; official: string }> = {
   ts: { scope: 'source.ts', suffix: '.ts', generated: 'typescript.tmLanguage.json', official: 'TypeScript' },
   tsx: { scope: 'source.tsx', suffix: '.tsx', generated: 'typescriptreact.tmLanguage.json', official: 'TypeScriptReact' },
   js: { scope: 'source.js', suffix: '.js', generated: 'javascript.tmLanguage.json', official: 'JavaScript' },
@@ -56,7 +56,7 @@ async function loadGrammar(scope: string, path: string): Promise<vsctm.IGrammar>
 }
 
 /** VS Code's default dark and light colours, then eight widely installed themes. */
-const THEMES = ['dark-plus', 'light-plus', 'monokai', 'solarized-dark', 'github-dark', 'github-light', 'one-dark-pro', 'dracula', 'night-owl', 'catppuccin-mocha'];
+export const THEMES = ['dark-plus', 'light-plus', 'monokai', 'solarized-dark', 'github-dark', 'github-light', 'one-dark-pro', 'dracula', 'night-owl', 'catppuccin-mocha'];
 const DEFAULTS = 0b11, MANY = 4;
 const bits = (x: number): number => { let n = 0; for (; x; x &= x - 1) n++; return n; };
 export const seen = (wrongIn: number): boolean => (wrongIn & DEFAULTS) !== 0 || bits(wrongIn) >= MANY;
@@ -80,7 +80,7 @@ export function loadThemes(): void {
     matchers.push((registry as unknown as { _syncRegistry: { _theme: Matcher } })._syncRegistry._theme);
   }
 }
-function style(theme: number, chain: readonly string[]): number {
+export function style(theme: number, chain: readonly string[]): number {
   const key = chain.join(' ');
   let s = styles[theme]!.get(key);
   if (s === undefined) {
@@ -137,10 +137,9 @@ export class Drawing {
     });
   }
   chain(id: number): string[] { return id < 0 ? [this.root] : this.chains[id]!; }
-  private stylesOf(role: string): Set<number>[] {
+  private stylesOf(role: string, scopes = STATES[role]): Set<number>[] {
     let a = this.accepted.get(role);
     if (!a) {
-      const scopes = STATES[role];
       if (!scopes) throw new Error(`role ${role} has no row in STATES`);
       const styleOf = (theme: number, s: string) => style(theme, s ? [this.root, s + this.suffix] : [this.root]);
       this.accepted.set(role, (a = THEMES.map((_, k) => {
@@ -151,7 +150,8 @@ export class Drawing {
     }
     return a;
   }
-  wrongIn(id: number, role: string): number {
+  /** `scopes`: for a role that has no row in STATES. */
+  wrongIn(id: number, role: string, scopes?: string[]): number {
     const key = `${id} ${role}`;
     let wrong = this.memo.get(key);
     if (wrong !== undefined) return wrong;
@@ -164,18 +164,18 @@ export class Drawing {
         // outside the region, or reset to plain text inside one that has a colour
         if (i < 0 || (REGIONS[role] && /^(meta|source)\./.test(chain[chain.length - 1]!) && style(k, chain.slice(0, i + 1)) !== plain && style(k, chain) === plain)) wrong! |= 1 << k;
       });
-    } else this.stylesOf(role).forEach((ok, k) => { if (!ok.has(style(k, chain))) wrong! |= 1 << k; });
+    } else this.stylesOf(role, scopes).forEach((ok, k) => { if (!ok.has(style(k, chain))) wrong! |= 1 << k; });
     this.memo.set(key, wrong);
     return wrong;
   }
 }
 
-interface Group { n: number; files: Set<string>; example: string }
+export interface Group { n: number; files: Set<string>; example: string }
 interface Side { drawing: Drawing; wrong: number; files: number; wrongs: Map<string, Group>; /** rules that stayed open after the code they stand for */ leaks: number; leaked: Map<string, Group> }
 export interface Grade { files: number; rejected: number; tokens: number; /** places the open rules are asked at: statements and members that start a line */ places: number; sides: Side[] }
 
-const short = (chain: string[]): string => chain.slice(1).map((s) => s.replace(/\.(tsx?|js\.jsx|jsx?|html|yaml|basic)$/, '')).pop() ?? 'plain';
-function note(groups: Map<string, Group>, key: string, file: CodeFile, at: number): void {
+export const short = (chain: string[]): string => chain.slice(1).map((s) => s.replace(/\.(tsx?|js\.jsx|jsx?|html|yaml|basic)$/, '')).pop() ?? 'plain';
+export function note(groups: Map<string, Group>, key: string, file: CodeFile, at: number): void {
   let g = groups.get(key);
   if (!g) {
     const a = file.text.lastIndexOf('\n', at - 1) + 1, e = file.text.indexOf('\n', at);

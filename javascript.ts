@@ -1180,11 +1180,17 @@ export const jsScopes = {
   'storage.type.const': ['const', 'using'],
   'storage.type.function': ['function', 'constructor'],
   'storage.type.class': ['class'],
-  'storage.modifier': ['static', 'async', 'accessor'],
+  'storage.modifier': ['static', 'async', 'accessor', 'extends'],
+  // a marker as `storage.type.const` is: the name behind such a word is a base (`isModifier` in src/editor/highlight-facts.ts)
+  'storage.modifier.extends': ['extends'],
   'storage.type.property': ['get', 'set'],
-  'keyword.other.extends': ['extends'],
   'keyword.control.as': ['as'],
-  'keyword.operator.expression': ['instanceof', 'new', 'delete', 'void', 'typeof'],
+  // an entry of its own for each word that is an operator, with the name VS Code gives it: themes colour these words one by one
+  'keyword.operator.expression.instanceof': ['instanceof'],
+  'keyword.operator.new': ['new'],
+  'keyword.operator.expression.delete': ['delete'],
+  'keyword.operator.expression.void': ['void'],
+  'keyword.operator.expression.typeof': ['typeof'],
   'keyword.operator.expression.in': ['in'],
   'keyword.operator.expression.of': ['of'],
   'keyword.operator.assignment': ['=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '??=', '||=', '&&='],
@@ -1192,7 +1198,8 @@ export const jsScopes = {
   'keyword.operator.relational': ['<', '>', '<=', '>='],
   'keyword.operator.logical': ['||', '&&', '??'],
   'keyword.operator.arithmetic': ['+', '-', '*', '/', '%', '**'],
-  'keyword.operator.increment-decrement': ['++', '--'],
+  'keyword.operator.increment': ['++'],
+  'keyword.operator.decrement': ['--'],
   'keyword.operator.logical.prefix': ['!', '~'],
   'keyword.operator.bitwise': ['|', '&', '^'],
   'keyword.operator.bitwise.shift': ['<<', '>>', '>>>'],
@@ -1208,7 +1215,8 @@ export const jsScopes = {
   'punctuation.separator.comma': [','],
   'constant.language.boolean.true': ['true'],
   'constant.language.boolean.false': ['false'],
-  'constant.language.null': ['null', 'undefined'],
+  'constant.language.null': ['null'],
+  'constant.language.undefined': ['undefined'],
   'constant.language.numeric': ['NaN', 'Infinity'],
   'variable.language.this': ['this'],
   'variable.language.super': ['super'],
@@ -1239,10 +1247,8 @@ export const jsScopes = {
 // type-object, return-type, …). Every entry here was verified 1:1 against the official JavaScript
 // grammar (same construct + same emitted scope) — see the per-construct audit. Official names that
 // ALREADY name a real Monogram key (`expression`, `template`) are omitted (gen-textmate never clobbers an
-// existing key). Deliberately NOT mapped: `null-literal`/`undefined-literal` (Monogram folds
-// `null`+`undefined` into ONE `constant.language.null` key — official splits them, so neither is a
-// clean 1:1) and `numericConstant-literal` (NaN/Infinity: one scope
-// here, two there).
+// existing key). Deliberately NOT mapped: `null-literal`, `undefined-literal` and
+// `numericConstant-literal`: official has a rule for each, and one rule reads all constants here.
 export const jsBaseCanonical: Record<string, string | string[]> = {
   // 1:1 — RENAME the structural key (and every reference) to the official name.
   type: 'type-inner',

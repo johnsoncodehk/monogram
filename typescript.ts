@@ -1396,9 +1396,9 @@ export default defineGrammar({
   // TypeScript EXTENDS the JS scope map (jsScopes, owned by javascript.ts) with the
   // type layer. The shared entries are reused by reference; the TS-specific ones are
   // inlined: four type-declaration keywords (storage.type.interface/type/enum/
-  // namespace), the type-operator keyword.operator.expression set (adds keyof/as/is/
-  // satisfies/asserts/infer over JS's), the widened storage.modifier (TS accessibility
-  // + readonly/abstract/override/declare) and keyword.other.extends (adds implements),
+  // namespace), the type operators (keyof/is/asserts/infer/unique, an entry each),
+  // the widened storage.modifier (TS accessibility + readonly/abstract/override/declare,
+  // and implements beside extends),
   // and support.type.primitive (TS's primitive type names). The keys are written in
   // jsScopes' original order — with the type-only keys interleaved at their TS
   // positions — so the emitted grammar is byte-identical to the prior inline map (a
@@ -1433,10 +1433,20 @@ export default defineGrammar({
     'storage.modifier': [
       'public', 'private', 'protected',
       'static', 'readonly', 'abstract', 'override', 'declare', 'async', 'accessor', 'out',
+      'extends', 'implements',
     ],
+    'storage.modifier.extends': ['extends', 'implements'],
     'storage.type.property': jsScopes['storage.type.property'],
-    'keyword.other.extends': ['extends', 'implements'],
-    'keyword.operator.expression': ['typeof', 'keyof', 'instanceof', 'new', 'delete', 'void', 'is', 'asserts', 'infer', 'unique'],
+    'keyword.operator.expression.typeof': jsScopes['keyword.operator.expression.typeof'],
+    'keyword.operator.expression.keyof': ['keyof'],
+    'keyword.operator.expression.instanceof': jsScopes['keyword.operator.expression.instanceof'],
+    'keyword.operator.new': jsScopes['keyword.operator.new'],
+    'keyword.operator.expression.delete': jsScopes['keyword.operator.expression.delete'],
+    'keyword.operator.expression.void': jsScopes['keyword.operator.expression.void'],
+    'keyword.operator.expression.is': ['is'],
+    'keyword.operator.expression.asserts': ['asserts'],
+    'keyword.operator.expression.infer': ['infer'],
+    'keyword.operator.expression.unique': ['unique'],
     'keyword.operator.expression.in': jsScopes['keyword.operator.expression.in'],
     'keyword.operator.expression.of': jsScopes['keyword.operator.expression.of'],
     'keyword.control.as': jsScopes['keyword.control.as'],
@@ -1446,7 +1456,8 @@ export default defineGrammar({
     'keyword.operator.relational': jsScopes['keyword.operator.relational'],
     'keyword.operator.logical': jsScopes['keyword.operator.logical'],
     'keyword.operator.arithmetic': jsScopes['keyword.operator.arithmetic'],
-    'keyword.operator.increment-decrement': jsScopes['keyword.operator.increment-decrement'],
+    'keyword.operator.increment': jsScopes['keyword.operator.increment'],
+    'keyword.operator.decrement': jsScopes['keyword.operator.decrement'],
     'keyword.operator.logical.prefix': jsScopes['keyword.operator.logical.prefix'],
     'keyword.operator.bitwise': jsScopes['keyword.operator.bitwise'],
     'keyword.operator.bitwise.shift': jsScopes['keyword.operator.bitwise.shift'],
@@ -1462,6 +1473,7 @@ export default defineGrammar({
     'constant.language.boolean.true': jsScopes['constant.language.boolean.true'],
     'constant.language.boolean.false': jsScopes['constant.language.boolean.false'],
     'constant.language.null': jsScopes['constant.language.null'],
+    'constant.language.undefined': jsScopes['constant.language.undefined'],
     'constant.language.numeric': jsScopes['constant.language.numeric'],
     'variable.language.this': jsScopes['variable.language.this'],
     'variable.language.super': jsScopes['variable.language.super'],

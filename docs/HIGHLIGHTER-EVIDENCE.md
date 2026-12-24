@@ -114,6 +114,38 @@ carries the records.
     That comes from the theme, and VS Code's own grammars get it as the generated ones do.
   - Not covered: the colours VS Code's language service adds later (semantic highlighting), and files
     the official parser rejects.
+- **Tokens a reader of one theme sees wrong** ([`test/style-kinds.ts`](../test/style-kinds.ts), `node test/style-kinds.ts ts`; TypeScript, TSX, JavaScript and JSX): the count
+  above is lenient. It passes over a token that is wrong in up to three themes other than Dark+ and Light+, and takes several scopes for one role. This one counts every token that is
+  wrong in at least one of the ten themes, in one of two ways:
+  - *lost*: the theme has a style for what the token is, the grammar does not reach it, and the other grammar does. `new` was in the colour of an operator in One Dark Pro, where it has one of its own.
+  - *two looks*: a grammar draws the same thing in two styles, by the form it is written in alone.
+
+  A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
+  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 32 places known to be right or wrong.
+
+  The table with the figures is in the [README](../README.md#conformance). By theme, the sum of the four languages over the four sets, on 2026-12-24:
+
+  | Theme | Before | Now | VS Code's grammars |
+  |---|---:|---:|---:|
+  | Dark+ (Light+ the same) | 14,447 | 14,447 | 13,215 |
+  | Monokai | 40,989 | 40,989 | 18,701 |
+  | Solarized Dark | 55,173 | 40,975 | 17,427 |
+  | GitHub Dark (GitHub Light the same) | 45,960 | 45,960 | 33,886 |
+  | One Dark Pro | 66,759 | 12,486 | 52,141 |
+  | Dracula | 72,535 | 39,279 | 19,157 |
+  | Night Owl | 101,015 | 66,786 | 37,754 |
+  | Catppuccin Mocha | 59,244 | 16,475 | 19,289 |
+
+  *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
+
+  | What | Tokens | Projects | Why |
+  |---|---:|---:|---|
+  | A constant or a field that holds a function, when only the lines below say so (`const f = (`) | 1,398 | 65 | A TextMate grammar reads a line without the ones that follow. |
+  | A name in capitals drawn as a plain variable, most of them in `f({ A, B })`, `[A, B]` and `={A}` | 2,175 | 83 | At the start of a line, and between `{` or `,` and `,` or `}`, the same text declares a name (`let { A, B } = c`), which is no constant. The line alone often does not tell. |
+  | A member whose type is a function in a union or in brackets (`a: (() => b) \| c`) | 555 | 40 | It holds a function or something else. |
+  | Many shapes of a few tokens each | 1,993 | 85 | None is worth a rule that every file pays for. |
+
+  The first two are looked at again when a report names one.
 - **Regions that did not end** ([`test/style-leaks.ts`](../test/style-leaks.ts)): a TextMate grammar opens a
   region for a string, a type or a function's head, and closes it by a pattern. At every statement, class,
   object, enum and type member, `case` and element child that starts a line, the regions still open are compared

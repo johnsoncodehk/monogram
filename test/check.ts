@@ -144,6 +144,8 @@ const GATES: Gate[] = [
   { group: 'highlighter', name: 'textmate-modifier-follow', args: ['test/textmate-modifier-follow.ts'] },
   // real files of every grammar: the tokens themes draw wrong, against test/style-record.json (~5 s)
   { group: 'highlighter', name: 'real-code-style', args: ['test/style-grade.ts', '--gate'] },
+  // the judge of the second measure (one theme at a time): known faults score badly, right places and matters of taste do not (~2 s)
+  { group: 'highlighter', name: 'kinds-judge', args: ['test/style-kinds.ts', '--cases'] },
   { group: 'highlighter', name: 'textmate-long-line', args: ['test/textmate-long-line.ts'] },
   { group: 'highlighter', name: 'textmate-dialect', args: ['test/textmate-dialect.ts'] },
   { group: 'highlighter', name: 'tree-sitter-assertions', args: ['test/tree-sitter-assertions.ts'] },

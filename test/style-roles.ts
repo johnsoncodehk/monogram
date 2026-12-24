@@ -19,7 +19,7 @@ import { oracle } from './oracle.ts';
 import { yamlOracle } from './yaml-oracle.ts';
 import type { Lang } from './real-code.ts';
 
-export interface RoleToken { start: number; end: number; role: string; parent: string }
+export interface RoleToken { start: number; end: number; role: string; parent: string; /** what tsc's parser made of it (TypeScript, JavaScript and their JSX forms) */ node?: ts.Node }
 
 const TYPE = ['entity.name.type', 'support.class', 'support.type'];
 const VARIABLE = ['variable.other.readwrite', 'variable.other.object', 'variable.other.constant'];
@@ -141,7 +141,7 @@ const SAME: Record<string, string> = {
   'lit.number': 'number', 'lit.bigint': 'number', 'lit.string': 'string', 'lit.regex': 'regex', 'lit.template': 'template',
   'op.compare': 'compare', op: 'operator', punct: 'punctuation', 'tag.name': 'tag.name', 'attr.name': 'attribute.name',
 };
-const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || (ts.isParenthesizedExpression(e) && isFunction(e.expression)));
+export const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || (ts.isParenthesizedExpression(e) && isFunction(e.expression)));
 const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFunctionTypeNode(t) || (ts.isUnionTypeNode(t) && t.types.some(isFunctionType)) || (ts.isParenthesizedTypeNode(t) && isFunctionType(t.type)));
 /** Whether the names of a declaration cannot be assigned again: `const`, `using` and `await using` (whose flags are 2, 4 and 6: the bit of `const` alone finds the first and the last). */
 const isConstant = (list: ts.Node): boolean => !!(list.flags & ts.NodeFlags.Constant);
@@ -267,7 +267,7 @@ function tsRoles(sf: ts.SourceFile, text: string, kind: ts.ScriptKind): RoleToke
     const n = leaf.get(t.start);
     if (!n) throw new Error(`no node for the token at ${t.start}`);
     comments(prev, t.start); prev = t.end;
-    const add = (start: number, end: number, role: string): void => { if (end > start) out.push({ start, end, role, parent: t.parentKind }); };
+    const add = (start: number, end: number, role: string): void => { if (end > start) out.push({ start, end, role, parent: t.parentKind, node: n }); };
     const base = SAME[t.role];
     if (base === undefined) throw new Error(`role ${t.role} has no row`);
     if (n.kind === K.JsxText || n.kind === K.JsxTextAllWhiteSpaces) withEntities(text, t.start, t.end, 'jsx.text', add);
