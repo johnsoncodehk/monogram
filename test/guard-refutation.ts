@@ -33,7 +33,7 @@ const paths = [
 const KIND_SAMPLES = ['zq', 'zq9', '$zq', '_zq', '#zq', '@zq', '1', '0x1', '1n', '"s"', "'s'", '`t`', '/r/'];
 const CONTINUATIONS = ['', ' zq', ' ;', ' (', ' )', ' {', ' }', ' 1', ' ,', ' =', ' .', ' zq ;', ' 1 ;', ' zq )', ' ( )', ' { }', ' zq }'];
 
-let failures = 0, probes = 0, refusals = 0;
+let failures = 0, probes = 0, refusals = 0, otherToken = 0;
 const t0 = Date.now();
 for (const path of paths) {
   const grammar: Grammar = (await import(path)).default;
@@ -108,6 +108,11 @@ for (const path of paths) {
         probes++;
         const end = endOf(c.probe, y.text + w);
         if (end === 0) continue;
+        // What follows can change the token a text begins with (a `:` alone is an indent grammar's raw block, before
+        // a word it is free text): the refusal is judged by the token that is there.
+        const head = lex(y.text + w)[0]!;
+        const there: Sym = head.text === y.text ? { ...y, kid: ids.kids.indexOf(head.type) } : { name: head.text, text: head.text, lid: Math.max(0, ids.lids.indexOf(head.text)), kid: ids.kids.indexOf(head.type) };
+        if (there.kid !== y.kid && admits(c.guard, there)) { otherToken++; continue; }
         // A refused candidate that matches is harmless only where it cannot win: an earlier
         // candidate the guards try there ends at least as far (a tie goes to the earlier one) —
         // how sameAsEarlierOutside narrows a candidate that repeats an earlier one.
@@ -121,5 +126,5 @@ for (const path of paths) {
   failures += bad;
   console.log(`  ${grammar.name}: ${guarded} guarded candidates, alphabet ${alphabet.length}, ${bad} unsound refusals`);
 }
-console.log(`guard-refutation: ${refusals} refusals probed with ${probes} inputs in ${((Date.now() - t0) / 1000).toFixed(1)}s, ${failures} unsound`);
+console.log(`guard-refutation: ${refusals} refusals probed with ${probes} inputs in ${((Date.now() - t0) / 1000).toFixed(1)}s, ${otherToken} of them begin with another token that the guard admits, ${failures} unsound`);
 if (failures) process.exit(1);

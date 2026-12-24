@@ -150,6 +150,9 @@ ones to show to a person. Without `--recovery` the file is smaller and has `pars
 - A generated parser reads texts nested up to 145 levels, and says so in its error beyond them. The grammar has two limits, the same for
   the three languages: 8 context parameters (`params`), and 253 rules that are repeated and hold such repeated rules themselves
   (a grammar with neither `params` nor a repeated main rule has no such limit). The command refuses a grammar over one of them and names it.
+- A larger grammar to copy from: [`test/fixtures/stage.ts`](../test/fixtures/stage.ts), a language whose blocks are made by indentation, with
+  names, strings, template strings with holes, raw blocks of another language, brackets over several lines and two kinds of comment. Every
+  generated parser is tested on it. In your project its import line reads `from 'monogram/api'`.
 - `emitParser(grammar, tsTarget, options)` of `monogram/emit` gives the same text to a script of yours, with a few more options
   ([TARGETS](TARGETS.md)).
 

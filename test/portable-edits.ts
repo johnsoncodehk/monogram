@@ -238,6 +238,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   menu: [{ doc: 'when cafe\n  e(b=$n): [o "x"]\n  entre 1\n\n    u\nz', ins: [' ', '\n', 'é', '\u0301', '𝒳', '😀', '$', '(', ']', '"', '#', 'a', '9'] }],
   // templates over lines: a backquote, a hole's ends and line breaks typed in and around them (fixtures/card.ts)
   card: [{ doc: 'a(b=`x${c}`)\n  d = `y ${ {e: 1} }\n z` + f\n  g\nh', ins: [' ', '\n', '`', '$', '{', '}', '${', '\\', '(', ')', 'x', '/'] }],
+  // names, templates, raw blocks, brackets and kept comments in one grammar (fixtures/stage.ts)
+  stage: [{ doc: 'Lamp%l(a=`x${b}`\n c="d")\n  e > f:md\n    g\n\n  ~h {i\n--! j\n| k -- l\nm', ins: [' ', '\n', '`', '${', '}', '(', ')', ':', '"', '%', '-', '!', 'é', 'x'] }],
   // raw blocks: what opens one and ends one, typed (fixtures/leaf.ts)
   leaf: [{ doc: 'a(b "c d"):md\n  x\n\n   y\nb\n  c:\n    z\n  d\ne', ins: [' ', '\n', '\t', ':', '-', '(', ')', '"', "'", '1', 'x', '\r'] }],
   // brackets that suspend the indentation, comments of which one form is a node, a string over lines (fixtures/outline.ts)

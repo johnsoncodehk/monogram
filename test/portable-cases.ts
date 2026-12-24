@@ -1944,6 +1944,20 @@ export const CASES: Case[] = [
     reject: ['a"x y":\n  z', "a'b c':\n  x", "a'b:\n  x", 'a:1\n  x', 'a::\n  x', 'a:b:c\n  x', '  :md\n  x', 'a!b:\n  x', 'a(b:\n c'],
   },
   {
+    // A whole small language: identifier tokens, templates, raw blocks, brackets, kept comments and entries together (fixtures/stage.ts).
+    grammar: 'stage', path: './fixtures/stage.ts',
+    accept: ['', 'Lamp%left+red', 'lamp(size=2 on)\n  bulb\n  Shade > cloth fine\nend', '%a+b > c > D the end', '| free (text) > here = `t`', '~when (a.b > 2 {c: "d"})\n  lamp\n~else\n  | dark',
+      '--! kept\nlamp -- silent\n-- gone\nb', '<#! a\n b #>\nlamp <# x\ny #> z', 'lamp:md\n  # Raw `${ {\n\n    deep\nb', 'lamp(a="x"):css\n  y { }\nend', ':md\n  x\nlamp\n:js\n  y',
+      'lamp(\n a=`x ${b} y`\n   on\n)\n  c', 'lamp(a=`x ${`in ${c}`} ${d\n}`)\n  e', "lamp(a='q\\'' b=\"\\\"\" c={d(e) {f}})", 'lampé Straße é𝒳', 'lamp(né=é1 on)', 'Été x', 'lamp (a)', 'lamp(a', 'a\r\n  b:md\r\n    c\r\n\r\nd',
+      'x(~click.stop="go" :b %c onTap$={() => 1})'],
+    // (the last two: Rust's parse_total recovered with what the strict parse had remembered over other tokens)
+    reject: ['lamp\n   b\n  c', 'lamp(a="b', 'a + `now', 'a `x ${b} y` c', '(`${{``}${d}`${()', '(`${``(``{}``)`${e'],
+    entries: {
+      Props: { accept: ['()', '(a=1 b)', '(a=`x${y}`\n b)'], reject: ['', '(a', 'a=1', '(a) b'] },
+      Speech: { accept: ['the end', '(a) > b'], reject: ['', 'a\nb', '~if:md\n  x'] },
+    },
+  },
+  {
     // A free text spelled as a punctuation literal is not that literal (fixtures/freetext.ts).
     grammar: 'freetext', path: './fixtures/freetext.ts',
     accept: ['', 'a(b=c d=`x ${e} y`)', 'if a', '= = ${', '=\n  if b\n  = `x`', '1 `x ${b}`'],
