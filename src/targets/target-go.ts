@@ -22,6 +22,7 @@ import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-f
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
+import { valueNames } from '../shape/checks-plan.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
@@ -5420,10 +5421,10 @@ function checksRegionGo(ir: ParserIR, shared: SharedAlgorithms, checks: Checks, 
   return `
 // ── Checks: ${checks.spec.name} ──
 ${fam.table}
-${strs.map((i) => `// Check${exported(i.name)} is what a CheckContext says of ${i.name}; 0: nothing (${i.values!.find((v) => v.id === Math.floor(plan.root / 2 ** i.shift) % (i.mask + 1))?.text}).
+${strs.map((i) => `// Check${exported(i.name)} is what a CheckContext says of ${i.name}; 0: nothing (${/^\w+$/.test(i.preset!.text) ? i.preset!.text : J(i.preset!.text)}).
 type Check${exported(i.name)} uint8
 const (
-${i.values!.map((v) => `\tCheck${exported(i.name)}${exported(v.text)} Check${exported(i.name)} = ${v.id}`).join('\n')}
+${[...valueNames(i.name, i.values!.map((v) => v.text)).values()].map((name, k) => `\tCheck${exported(i.name)}${name} Check${exported(i.name)} = ${i.values![k]!.id}`).join('\n')}
 )
 `).join('')}
 // CheckContext is what a caller knows of the text the tree is of; the zero value is ${checks.spec.name}'s default.
@@ -5558,7 +5559,7 @@ ${opts.goals ? '\t\t\tvar g Goal\n' : ''}			for _, kv := range strings.Fields(he
 				switch k + "=" + v {
 ${(opts.goals ?? []).map((g) => `				case "parse=${g}": g = goalNamed("${g}")\n`).join('')}${Object.entries(opts.checks.spec.inherited ?? {}).filter(([, d]) => 'copy' in d && d.copy && d.type !== 'names').map(([k, d]) => d.type === 'bool'
     ? `				case "${k}=true": ctx.${exported(k)} = true\n				case "${k}=false":\n`
-    : ((d as { values?: readonly string[] }).values ?? []).map((v) => `				case "${k}=${v}": ctx.${exported(k)} = Check${exported(k)}${exported(v)}\n`).join('')).join('')}				default: panic("batch-check: " + kv)
+    : [...valueNames(k, (d as { values?: readonly string[] }).values ?? [])].map(([v, name]) => `				case ${J(`${k}=${v}`)}: ctx.${exported(k)} = Check${exported(k)}${name}\n`).join('')).join('')}				default: panic("batch-check: " + kv)
 				}
 			}
 			cb := &CstBuilder{}

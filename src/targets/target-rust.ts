@@ -25,6 +25,7 @@ import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-f
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
+import { valueNames } from '../shape/checks-plan.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
@@ -5196,20 +5197,25 @@ function checksRegionRust(ir: ParserIR, shared: SharedAlgorithms, checks: Checks
   // (the table's length made a power of two: an index masked with it needs no test)
   const size = 2 ** Math.ceil(Math.log2(plan.table.length));
   const pascal = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
+  // (the value where the caller gives none is a variant too, also where it is none he may give: the default holds it)
+  const enums = plan.inputs.filter((i) => i.type === 'string').map((i) => {
+    const values = i.values!.some((v) => v.id === i.preset!.id) ? i.values! : [i.preset!, ...i.values!], names = valueNames(i.name, values.map((v) => v.text));
+    return { ...i, values, called: (v: { text: string }) => names.get(v.text)! };
+  });
   // (a method; unpack_ints, printed with them in a module that has no other table, is none)
   const at = fam.methods.indexOf('// The int table packed in s'), methods = at < 0 ? fam.methods : fam.methods.slice(0, at), free = at < 0 ? '' : fam.methods.slice(at);
   return `
 // ── Checks: ${checks.spec.name} ──
 ${fam.table}
 static TAB_CK_T: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
-${plan.inputs.filter((i) => i.type === 'string').map((i) => `/// What a CheckContext says of ${i.name}.
+${enums.map((i) => `/// What a CheckContext says of ${i.name}.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Check${pascal(i.name)} { ${i.values!.map((v) => `${pascal(v.text)} = ${v.id}`).join(', ')} }
+pub enum Check${pascal(i.name)} { ${i.values.map((v) => `${i.called(v)} = ${v.id}`).join(', ')} }
 `).join('')}/// What a caller knows of the text the tree is of; the default is ${checks.spec.name}'s.
 #[derive(Clone, Copy, Debug)]
 pub struct CheckContext { ${plan.inputs.map((i) => `pub ${rsIdent(snake(i.name))}: ${i.type === 'bool' ? 'bool' : `Check${pascal(i.name)}`}`).join(', ')} }
 impl Default for CheckContext {
-    fn default() -> Self { CheckContext { ${plan.inputs.map((i) => { const v = Math.floor(plan.root / 2 ** i.shift) % (i.mask + 1); return `${rsIdent(snake(i.name))}: ${i.type === 'bool' ? v === 1 : `Check${pascal(i.name)}::${pascal(i.values!.find((x) => x.id === v)!.text)}`}`; }).join(', ')} } }
+    fn default() -> Self { CheckContext { ${plan.inputs.map((i) => `${rsIdent(snake(i.name))}: ${i.type === 'bool' ? Math.floor(plan.root / 2 ** i.shift) % 2 === 1 : `Check${pascal(i.name)}::${enums.find((e) => e.name === i.name)!.called(i.preset!)}`}`).join(', ')} } }
 }
 /// One thing the grammar's rules cannot say: the check's id, its message and the span it names (UTF-8 bytes); related: the
 /// earlier place that makes this one an error.
@@ -5386,7 +5392,7 @@ ${opts.goals ? '            let mut g: Option<Goal> = None;\n' : ''}            
                 match kv {
 ${(opts.goals ?? []).map((g) => `                    "parse=${g}" => g = Some(Goal::${pascal(g)}),\n`).join('')}${Object.entries(opts.checks.spec.inherited ?? {}).filter(([, d]) => 'copy' in d && d.copy && d.type !== 'names').map(([k, d]) => d.type === 'bool'
     ? `                    "${k}=true" => ctx.${rsIdent(snake(k))} = true,\n                    "${k}=false" => ctx.${rsIdent(snake(k))} = false,\n`
-    : ((d as { values?: readonly string[] }).values ?? []).map((v) => `                    "${k}=${v}" => ctx.${rsIdent(snake(k))} = Check${pascal(k)}::${pascal(v)},\n`).join('')).join('')}                    _ => panic!("batch-check: {}", kv),
+    : [...valueNames(k, (d as { values?: readonly string[] }).values ?? [])].map(([v, name]) => `                    ${J(`${k}=${v}`)} => ctx.${rsIdent(snake(k))} = Check${pascal(k)}::${name},\n`).join('')).join('')}                    _ => panic!("batch-check: {}", kv),
                 }
             }
             let mut cb = CstBuilder::new();

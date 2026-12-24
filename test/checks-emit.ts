@@ -17,7 +17,8 @@ import { checkTree, type ChecksSpec, defineChecks, type Diagnostic, name, repeat
 import { defineGrammar, many, opt, plus, range, rule, sep, token } from '../src/api.ts';
 import type { Term } from '../src/shape/shape2-schema.ts';
 import { checksLeftOut } from '../src/shape/checks-plan.ts';
-import { emitParser, goTarget, rustTarget, tsTarget } from '../src/emit.ts';
+import { emitParser, type EmitOptions, goTarget, rustTarget, tsTarget } from '../src/emit.ts';
+import type { Grammar } from '../src/grammar/types.ts';
 import grammar from '../javascript.ts';
 import checks from '../javascript.checks.ts';
 import { isInputError } from './input-error.ts';
@@ -28,7 +29,7 @@ import { asGoMain } from './go-main.ts';
 import { HAS_GO, HAS_RUST, TARGETS_ONLY } from './portable-harness.ts';
 import { goBuild, scratchDir } from './scratch.ts';
 
-type Context = { goal?: 'script' | 'module' | 'commonjs'; strict?: boolean };
+type Context = { goal?: 'script' | 'module' | 'commonjs'; strict?: boolean; mode?: string };
 type Emitted = { parse(src: string, opts?: { goal?: string }): unknown; check(root: unknown, src: string, context?: Context): Diagnostic[]; cstBuilder?: unknown; parseTotal?(src: string, builder: unknown, opts?: { goal?: string }): { root: unknown } };
 const B = String.fromCharCode(92);
 // a text, what the check is told of it, and the goal it is parsed for (none: the grammar's own).
@@ -168,24 +169,48 @@ if (!test262) {
 
 // The native targets: offsets are UTF-8 bytes; a name with half a surrogate pair shows U+FFFD.
 const bytes = texts.map(([src], i) => want[i] === '!' ? '!' : JSON.stringify((JSON.parse(want[i]!) as [string, string, number, number, number | null, number | null][]).map(([id, message, ...at]) => [id, message.replace(/\p{Surrogate}/gu, '\ufffd'), ...at.map((x) => (x === null ? -1 : Buffer.byteLength(src.slice(0, x))))])));
-const runner = { ...opts, goals: Object.keys(grammar.goals!), slash: true };
 const input = texts.map(([src, c = {}, goal]) => `${goal ? `parse=${goal} ` : ''}${Object.entries(c).map(([k, v]) => `${k}=${v}`).join(' ')}\n${src}`).join('\0--\0');
 if (input.split('\0--\0').length !== texts.length) throw new Error('checks-emit: a text holds what separates the texts');
-const builds: [string, Build][] = [];
-const wanted = (t: string): boolean => !TARGETS_ONLY || TARGETS_ONLY.includes(t);
-if (HAS_GO && wanted('go')) {
-  const files: Record<string, string> = { 'parser.go': asGoMain(emitParser(grammar, goTarget, opts)), 'runner.go': goTarget.emitRunner!(runner), 'go.mod': 'module p\n\ngo 1.21\n' };
-  builds.push(['go', { key: buildKey('go', GO_VERSION, ...Object.entries(files).flat()), build: (out) => { for (const [f, text] of Object.entries(files)) writeFileSync(join(out, f), text); goBuild(['-o', join(out, 'p'), '.'], { cwd: out }); } }]);
-}
-if (HAS_RUST && wanted('rust')) {
-  const main = emitParser(grammar, rustTarget, opts) + rustTarget.emitRunner!(runner);
-  builds.push(['rust', { key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'checks', main), build: (out) => { writeFileSync(join(out, 'main.rs'), main); judgeEmittedRust(join(out, 'main.rs')); execFileSync('rustc', [...RUSTC_LINTS, join(out, 'main.rs'), '-o', join(out, 'p')], { stdio: ['ignore', 'ignore', 'inherit'] }); } }]);
-}
-buildAll(builds.map(([, b]) => b)).forEach((out, k) => {
-  const [target] = builds[k]!;
-  const lines = execFileSync(join(out, 'p'), ['batch-check'], { input, maxBuffer: 1 << 28 }).toString().split('\n');
+type Native = { of: Grammar; opts: EmitOptions; runner: EmitOptions; input: string; judge: (target: string, lines: string[]) => void };
+const natives: Native[] = [{ of: grammar, opts, runner: { ...opts, goals: Object.keys(grammar.goals!), slash: true }, input, judge: (target, lines) => {
   compare(target, (i) => (lines[i]!.startsWith('[') ? JSON.stringify(JSON.parse(lines[i]!)) : lines[i]!.startsWith('!') ? '!' : lines[i]!), bytes);
   ran.push(target);
+} }];
+
+// What a caller may say of a text, in words that are no names: Go and Rust give each a name of its own (checks-plan.ts valueNames), and
+// the value where the caller says nothing need not be one of them.
+if (!test262) {
+  const Id = token(plus(range('a', 'z')), { identifier: true }), Word = rule(() => [Id]), values = ['', 'a-b', '22', 'self', "it's", '"', '\\'];
+  const own = defineGrammar({ name: 'checkvalues', scopeName: 'source.checkvalues', tokens: { Id }, rules: { Word }, entry: Word });
+  const no: Term = { t: 'const', value: false }, table = defineChecks(own, { name: 'values', inherited: { mode: { type: 'string', default: 'unsaid', values, copy: true, rules: {} } },
+    checks: { Word: { id: [...values, 'unsaid'].map((v, i) => ({ id: `mode${i}`, message: 'said', when: { t: 'match', on: { t: 'inh', attr: 'mode' }, cases: { [v]: { t: 'const', value: true } }, else: no } })) } } });
+  const at = join(dir, 'values.ts'), contexts: Context[] = [...values.map((mode) => ({ mode })), {}], root = createParser(own).parse('a', { arms: true });
+  writeFileSync(at, emitParser(own, tsTarget, { checks: table }));
+  const p = (await import(pathToFileURL(at).href)) as Emitted;
+  const judge = (target: string, got: (i: number) => string): void => contexts.forEach((c, i) => {
+    const meant = checkTree(table, root, 'a', c).map((d) => d.id).join();
+    if (meant !== `mode${i}` || got(i) !== meant) fail(`${target}: said ${JSON.stringify(c)}: want mode${i}, the reference gives ${meant}, the parser ${got(i)}`);
+  });
+  judge('typescript', (i) => p.check(p.parse('a'), 'a', contexts[i]).map((d) => d.id).join());
+  natives.push({ of: own, opts: { checks: table }, runner: { checks: table }, input: contexts.map((c) => `${Object.entries(c).map(([k, v]) => `${k}=${v}`).join(' ')}\na`).join('\0--\0'),
+    judge: (target, lines) => judge(target, (i) => (JSON.parse(lines[i]!) as string[][]).map((d) => d[0]).join()) });
+}
+
+const builds: [string, Native, Build][] = [];
+const wanted = (t: string): boolean => !TARGETS_ONLY || TARGETS_ONLY.includes(t);
+for (const n of natives) {
+  if (HAS_GO && wanted('go')) {
+    const files: Record<string, string> = { 'parser.go': asGoMain(emitParser(n.of, goTarget, n.opts)), 'runner.go': goTarget.emitRunner!(n.runner), 'go.mod': 'module p\n\ngo 1.21\n' };
+    builds.push(['go', n, { key: buildKey('go', GO_VERSION, ...Object.entries(files).flat()), build: (out) => { for (const [f, text] of Object.entries(files)) writeFileSync(join(out, f), text); goBuild(['-o', join(out, 'p'), '.'], { cwd: out }); } }]);
+  }
+  if (HAS_RUST && wanted('rust')) {
+    const main = emitParser(n.of, rustTarget, n.opts) + rustTarget.emitRunner!(n.runner);
+    builds.push(['rust', n, { key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'checks', main), build: (out) => { writeFileSync(join(out, 'main.rs'), main); judgeEmittedRust(join(out, 'main.rs')); execFileSync('rustc', [...RUSTC_LINTS, join(out, 'main.rs'), '-o', join(out, 'p')], { stdio: ['ignore', 'ignore', 'inherit'] }); } }]);
+  }
+}
+buildAll(builds.map(([, , b]) => b)).forEach((out, k) => {
+  const [target, n] = builds[k]!;
+  n.judge(target, execFileSync(join(out, 'p'), ['batch-check'], { input: n.input, maxBuffer: 1 << 28 }).toString().split('\n'));
 });
 for (const t of ['go', 'rust']) if (!ran.includes(t)) console.log(`(checks-emit: ${t} not run: no toolchain, or not asked for)`);
 if (bad) { console.log(`✗ checks-emit: ${bad} differences`); process.exit(1); }

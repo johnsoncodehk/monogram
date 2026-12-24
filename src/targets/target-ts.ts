@@ -2740,7 +2740,7 @@ ${plan.inputs.map((i) => i.type === 'bool'
     ? `  if (context.${i.name} !== undefined) word = word & ~${i.mask * 2 ** i.shift} | (context.${i.name} ? ${2 ** i.shift} : 0);`
     : `  if (context.${i.name} !== undefined) {
     const v = ${i.values!.map((v) => `context.${i.name} === ${J(v.text)} ? ${v.id} : `).join('')}-1;
-    if (v < 0) throw new Error('check: ${i.name} is one of ${i.values!.map((v) => v.text).join(', ')}, not ' + JSON.stringify(context.${i.name}));
+    if (v < 0) throw new Error('check: ${i.name} is one of ${J(i.values!.map((v) => v.text).join(', ')).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}, not ' + JSON.stringify(context.${i.name}));
     word = word & ~${i.mask * 2 ** i.shift} | v << ${i.shift};
   }`).join('\n')}
   ckSrc = src; ckMo = 0; ckMs = 0; ckCa = -1; ckE0 = ckE1 = 0;

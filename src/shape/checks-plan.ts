@@ -62,8 +62,23 @@ export type ChecksPlan = {
   /** The context a caller may give at the root: each autocopy scalar attribute, where it is in the word, and its values. */
   /** The arms, by the offset of their block (a tool's: nothing emitted reads it). */
   armNames: Map<number, string>;
-  inputs: { name: string; type: 'bool' | 'string'; shift: number; mask: number; values?: { text: string; id: number }[] }[];
+  /** (`preset`: the value of a string attribute where the caller gives none; it need not be one he may give) */
+  inputs: { name: string; type: 'bool' | 'string'; shift: number; mask: number; values?: { text: string; id: number }[]; preset?: { text: string; id: number } }[];
 };
+/** What the values of a string attribute are called where a language gives each a name (Rust's enum, Go's constants): the value with a
+ * capital first, `Empty` for ''. A character no name can have there is U, its code in hexadecimal and _ (`AU2D_b` for `a-b`). Two values
+ * that would have one name (`strict` and `Strict`) are refused. */
+export function valueNames(attribute: string, values: readonly string[]): Map<string, string> {
+  const names = new Map<string, string>(), of = new Map<string, string>();
+  for (const v of values) {
+    const plain = v.slice(0, 1).toUpperCase() + v.slice(1);
+    const name = v === '' ? 'Empty' : plain === 'Self' ? 'Self_' : plain.replace(/[^A-Za-z0-9_]|^[0-9]/gu, (c) => `U${c.codePointAt(0)!.toString(16).toUpperCase()}_`);
+    const other = of.get(name);
+    if (other !== undefined && other !== v) throw new Error(`checks: the values ${JSON.stringify(other)} and ${JSON.stringify(v)} of ${attribute} would both be called ${name} in Go and Rust; spell one of them another way`);
+    of.set(name, v); names.set(v, name);
+  }
+  return names;
+}
 
 const list = (q: RuleExpr): boolean => q.type === 'sep' || (q.type === 'quantifier' && q.kind !== '?');
 const litSym = (v: string): string => (isKeywordLiteral(v) ? 'k ' : 'p ') + v;
@@ -1005,7 +1020,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
   };
   // (unpackInts adds 1 in 32 bits; one number past them would also make every read of the table in JavaScript a double's)
   if (table.some((x) => x < -1 || x > 2 ** 31 - 2)) throw new Error('checks: a number of the table is outside 32 bits');
-  const inputs = scalars.filter(([, d]) => d.copy).map(([k, d]) => ({ name: k, type: d.type as 'bool' | 'string', ...bits.get(k)!, ...(d.type === 'string' ? { values: [...(d.values ?? domains.get(k)!)].map((text) => ({ text, id: strId(text) })) } : {}) }));
+  const inputs = scalars.filter(([, d]) => d.copy).map(([k, d]) => ({ name: k, type: d.type as 'bool' | 'string', ...bits.get(k)!, ...(d.type === 'string' ? { values: [...(d.values ?? domains.get(k)!)].map((text) => ({ text, id: strId(text) })), preset: { text: String(d.default ?? ''), id: strId(String(d.default ?? '')) } } : {}) }));
   return { table, at, messages, inputs, armNames: new Map([...ways].map(([k, w]) => [w, k])) };
 }
 /** The ids of the checks no plan has: those of a text of another grammar (schema `EmbeddedCheck`), which need that grammar's
@@ -1017,7 +1032,7 @@ export function rootWord(checks: Checks, plan: ChecksPlan): number {
   let w = plan.at.init;
   for (const i of plan.inputs) {
     const d = (checks.spec.inherited as Record<string, { default: Scalar }>)[i.name]!.default;
-    w += (i.type === 'bool' ? (d === true ? 1 : 0) : i.values!.find((v) => v.text === d)?.id ?? 0) * 2 ** i.shift;
+    w += (i.type === 'bool' ? (d === true ? 1 : 0) : i.preset!.id) * 2 ** i.shift;
   }
   return w;
 }
