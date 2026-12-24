@@ -164,9 +164,21 @@ Monogram is not on npm and has no build step: the package is its TypeScript sour
   ```
 - **A generated parser needs neither** once it is written: Monogram is then a tool of your build, not of your program.
 
-`tsc` checks the source it imports with your settings. Under `strict` it passes. `noUncheckedIndexedAccess` and
-`exactOptionalPropertyTypes` report errors inside Monogram that you cannot switch off for it alone; a generated file reports
-none (it begins with `// @ts-nocheck`) and keeps its declared types.
+`tsc` checks the source it imports with your settings. Under `strict` it passes, with `allowImportingTsExtensions` on.
+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `noPropertyAccessFromIndexSignature` report errors inside Monogram that
+you cannot switch off for it alone. Then write its declarations into a folder of your project, again after each upgrade, and tell
+`tsc` to read those:
+
+```bash
+node node_modules/monogram/src/declarations.mjs types/monogram
+```
+
+```json
+{ "compilerOptions": { "paths": { "monogram/*": ["./types/monogram/*.d.ts"] } } }
+```
+
+They cover `monogram/api`, `monogram/interpreter` and `monogram/emit`. A generated parser needs none of this: it reports no errors
+(it begins with `// @ts-nocheck`) and keeps its declared types.
 
 ## Calling it
 
