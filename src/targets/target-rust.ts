@@ -690,8 +690,8 @@ const memoFrameRs = (site: number, n: number | string): { start: string; end: (o
 const candRs = (c: Cand, rid: number, more: string, rec = false, cond = memoCondRs(c.site, c.cond), sl = c.slash) =>
   `{ cand!(${rsMacro(`cand${c.last ? '_last' : ''}${rec ? '_s' : ''}`)}self, sb, ck, ${rec ? 't0, tn, ' : ''}save, best, best_pos, ${SHAPE_RS ? slotArmRs(rid) : rid}, ${sl ? `${rsMacro('sl')}!(self, best_pos, ${cond}${c.ties ? `, ${beats(c, 'self.pos', BEST_RS)}` : ''})` : `${cond} && ${beats(c, 'self.pos', BEST_RS)}`}, {${more}}); }`;
 // Whether a candidate just ended beats the best, with the trail's settle where it may read a slash; the end of one that failed.
-const beatsRs = (c: Cand) => (c.slash ? `self.won(${beats(c, 'self.pos', BEST_RS)}, best_pos, lm)` : beats(c, 'self.pos', BEST_RS));
-const endSlRs = (sl: boolean) => (sl ? 'self.ended(lm); ' : '');
+const beatsRs = (c: Cand) => (c.slash ? `self.${rsLib('won')}(${beats(c, 'self.pos', BEST_RS)}, best_pos, lm)` : beats(c, 'self.pos', BEST_RS));
+const endSlRs = (sl: boolean) => (sl ? `self.${rsLib('ended')}(lm); ` : '');
 let SLASH_RS = false;   // the grammar has slash forms
 // What a document takes back of its parser p beside the builder, the scratch and the tokens (rsParserInit's `self`).
 const docBackRs = (): string => `${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''}${SLASH_RS ? ' self.tr = p.tr;' : ''}`;
@@ -701,7 +701,8 @@ let rsMacroUses = new Set<string>();
 // Records the use of macro rule `form` and returns the call's form word (cand: none).
 // The `_s` forms: a recording form's frame (SITES_RS above).
 const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud' | 'cfm' | 'cfm_cut' | 'sl' | 'sl_arm'): string => {
-  if (form === 'sl_arm') { rsMacroUses.add(form); return 'sl'; }
+  if (form === 'sl_arm') { rsMacroUses.add(form); rsLib('ended'); return 'sl'; }
+  if (form === 'sl') rsLib('sl_end');
   if (form === 'cfm_cut') { rsMacroUses.add('cfm'); rsMacroUses.add(form); return 'cfm'; }
   rsMacroUses.add(form);
   if (form.startsWith('undo')) rsLib('mark');
@@ -720,6 +721,8 @@ const RS_LIB_DEPS: Record<string, string[]> = {
   pair_in: ['second_in'], nll_blocked: ['head_leaf_text'], head_leaf_text: ['src'], tpl_cooked: ['src'],
   // a markup container's tests (parser-ir.ts MkOp) read the register and the names' text
   mk_open: ['mk_reg'], mk_more: ['mk_reg', 'src'], mk_same: ['mk_reg', 'src'], mk_optional: ['mk_reg', 'src'],
+  // (an arm that may read a slash: trail.algo.ts)
+  won: ['won_of'], sl_end: ['won_of'],
   star: ['mark'], opt: ['mark'], opt_out: ['mark'], star_in: ['ahead', 'mark'], sep_by: ['mark', 'match_lit'], sep_by_out: ['mark', 'match_lit'],
   sep_by_c: ['match_lit'], sep_by_out_c: ['match_lit'], sep_by_l: ['match_lit'], sep_by_out_l: ['match_lit'], alt_lit: ['match_lit'],
   sep_by_r: ['match_lit_r'], sep_by_out_r: ['match_lit_r'], sep_by_c_r: ['match_lit_r'], sep_by_out_c_r: ['match_lit_r'], alt_lit_r: ['match_lit_r'],
@@ -1852,7 +1855,8 @@ ${emitHooks}
     }
 }
 ` : '';
-  const rxScanImpl = rxOnly ? `struct RxScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), paren_head: Vec<bool>, last_close: bool, last_bang: bool }
+  // (emits: a literal the lexer records changes its state, lex-family.ts stateLiterals)
+  const rxScanImpl = (emits: boolean): string => `struct RxScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), paren_head: Vec<bool>, last_close: bool, last_bang: bool }
 impl<'a> RxScan<'a> {
 ${inlAlways}    /// The previous token: (present, kid, lid). The tokens are their own record: the last one this
     /// lex recorded, else the one before it began (prev0).
@@ -1870,14 +1874,14 @@ ${inlAlways}    fn prev_is_value(&self) -> bool {
         if !has_prev { return false; }
         ${valueRs(shared, 'prev_kid', 'prev_lid', `{ let (has_prev2, bp_lid) = self.prev2(); has_prev2 && ${rsFlag('_MEM', 'bp_lid')} }`, 'self.last_close', 'self.last_bang')}
     }
-${inlAlways}${rsPush('self.acc', 'self.total')}${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
+${inlAlways}${rsPush('self.acc', 'self.total')}${emits ? `${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
         if lid == _LID_LPAREN { let (has_prev2, bp_lid) = self.prev2(); let (_, prev_kid, prev_lid) = self.prev(); let is_member = has_prev2 && ${rsFlag('_MEM', 'bp_lid')}; self.paren_head.push(!is_member && prev_kid == _KID_IDENT && ${rsFlag('_PHK', 'prev_lid')}); }
         else if lid == _LID_RPAREN { self.last_close = self.paren_head.pop().unwrap_or(false); }
         if ${pavHot} { self.last_bang = self.prev_is_value(); }
         self.push(off, end, kid, lid);
     }
-}
-` : '';
+` : ''}}
+`;
   const tplScanImpl = tplOnly ? `struct TplScan<'a> { acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, template_stack: Vec<i64> }
 impl<'a> TplScan<'a> {
 ${inlAlways}${rsPush('self.acc', 'self.total')}${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
@@ -1947,7 +1951,7 @@ ${uniIdentOrPanic}`;
     const rxLoopBody = `        let c = b[pos] as u32;
 ${nlWs}${cascade}
 ${uniIdentOrPanic}`;
-    return `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}${tplFn}${rxScanImpl}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, prev_lid: u16, prev_kid: u16, bp_lid: u16, has_prev: bool, has_prev2: bool, paren_head: Vec<bool>, last_close: bool, last_bang: bool, acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, u16, u16, u16, bool, bool, Vec<bool>, bool, bool, Option<LexErr>) {
+    return `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}${tplFn}${rxScanImpl(rxLoopBody.includes('st.emit('))}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, prev_lid: u16, prev_kid: u16, bp_lid: u16, has_prev: bool, has_prev2: bool, paren_head: Vec<bool>, last_close: bool, last_bang: bool, acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, u16, u16, u16, bool, bool, Vec<bool>, bool, bool, Option<LexErr>) {
     let b = src.as_bytes();
     let n = b.len();
     let base = acc.len();
@@ -2658,10 +2662,10 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
     fn lg_conflict(&mut self, o: isize) {
         if self.deep_at < 0 { self.deep_at = ${rb ? 'self.rb_at(o)' : 'self.toks.partition_point(|t| (t.off as isize) < o) as isize'}; self.bud -= ${DEPTH_STICKY}; self.tr.conf = 1; }
     }
-    // (sl!'s one test: won or ended)
+${rsNeed('sl_end') ? `    // (sl!'s one test: won or ended)
     #[cold] #[inline(never)]
     fn sl_end(&mut self, c: bool, b: bool, best: usize, t: isize) -> bool { if c { return self.won_of(b, best, t); } self.undo(t); false }
-    fn lex_end(&mut self) -> bool {
+` : ''}    fn lex_end(&mut self) -> bool {
         self.settle(0, 0);
 ${relexCuts(ir) ? '        if self.cut_end() { self.tr.cut_open = self.tr.cut_ask || self.pos.max(self.look_end()) >= self.toks.len(); }\n' : ''}${recovery ? '        self.kp_end();\n' : ''}        self.tr.lg.clear();
         // (a demand's lex may have more tokens than the text's first: the parse went on, with leaves that name others)
@@ -2669,7 +2673,7 @@ ${relexCuts(ir) ? '        if self.cut_end() { self.tr.cut_open = self.tr.cut_as
         if full.is_some() { self.tr.lx_e = full; }
         self.tr.lx_e.is_none()
     }
-${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => !LEXER_TRAIL(f), true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || rsNeed(snake(f))), true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
@@ -2969,8 +2973,8 @@ function typedPrattRs(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPla
         }`;
     },
     nudCut: (c) => `{ ${c.slash ? 'let lm = self.lg_len(); ' : ''}let pc = self.cut_hit; self.cut_hit = false; let ok = ${c.site === null ? c.cond : `${rsMacro('cfm_cut')}!(self, cut ${c.site}, ${c.cond})`}; let h = self.cut_hit; self.cut_hit = pc;
-            if h { if ok { ${c.slash ? 'self.won(true, best_pos, lm); ' : ''}self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`} return self.fin_v::<{ ${slotArmRs(id(`nud${c.i}`))} }>(sb, save); } ${endSlRs(c.slash)}self.back(save); ${lostRs} ${nudFailRs()} }
-            ${c.slash ? `let ok = ok && ${beatsRs(c)}; if !ok { self.ended(lm); }
+            if h { if ok { ${c.slash ? `self.${rsLib('won')}(true, best_pos, lm); ` : ''}self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`} return self.fin_v::<{ ${slotArmRs(id(`nud${c.i}`))} }>(sb, save); } ${endSlRs(c.slash)}self.back(save); ${lostRs} ${nudFailRs()} }
+            ${c.slash ? `let ok = ok && ${beatsRs(c)}; if !ok { self.${rsLib('ended')}(lm); }
             ` : ''}${candRs(c, id(`nud${c.i}`), `${bestMark(c)} bf = ${c.form}; bt = ${c.tail}; bc = ${c.capped};`, false, 'ok', false)} }`,
     prefix: (c, commit) => {
       const key = `nud${c.i}`, d = commit ? directRs(id(key), ids) : null, set = `self.form = ${c.form}; self.tail = ${c.tail}; self.capped = ${c.capped};`;
@@ -3140,8 +3144,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudSeq: (c) => candRs(c, aid(r.name, `nud${c.i}`, rid), state(c)),
     // (first at its key: its list is empty, `sb` its start, as a committed arm's; parser-ir.ts cutsFirst)
     nudCut: (c) => `{ ${c.slash ? 'let lm = self.lg_len(); ' : ''}let pc = self.cut_hit; self.cut_hit = false; let ok = ${c.site === null ? c.cond : `${rsMacro('cfm_cut')}!(self, cut ${c.site}, ${c.cond})`}; let h = self.cut_hit; self.cut_hit = pc;
-            if h { if ok { ${c.slash ? 'self.won(true, best_pos, lm); ' : ''}${rsAcceptRs(aid(r.name, `nud${c.i}`, rid), 'sb, self.off_at(save), save', `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`} `)} } ${endSlRs(c.slash)}self.back(save); ${lostRs} ${nudFailRs()} }
-            ${c.slash ? `let ok = ok && ${beatsRs(c)}; if !ok { self.ended(lm); }
+            if h { if ok { ${c.slash ? `self.${rsLib('won')}(true, best_pos, lm); ` : ''}${rsAcceptRs(aid(r.name, `nud${c.i}`, rid), 'sb, self.off_at(save), save', `self.form = ${c.form}; self.tail = ${c.tail};${c.capKept ? '' : ` self.capped = ${c.capped};`} `)} } ${endSlRs(c.slash)}self.back(save); ${lostRs} ${nudFailRs()} }
+            ${c.slash ? `let ok = ok && ${beatsRs(c)}; if !ok { self.${rsLib('ended')}(lm); }
             ` : ''}${candRs(c, aid(r.name, `nud${c.i}`, rid), state(c), false, 'ok', false)} }`,
     prefixForm: 'pform',
     prefix: (c, commit) => {
@@ -4315,7 +4319,7 @@ ${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parse
 ${rsNeed('match_lit_r') || rsNeed('match_tok_r') ? `    ${RS_INLINE}
     fn here(&self) -> Tok { self.toks.at(self.pos) }
 ` : ''}${rsCursorFns((f) => f === 'back')}
-${memoMethodsRs(ir)}${recovery || sitesRs() || relexCuts(ir) ? rsCursorFns((f) => f === 'lookEnd' || f === 'lookReset') : ''}${rsNeed('tpl_cooked') ? `
+${memoMethodsRs(ir)}${recovery || sitesRs() || relexCuts(ir) ? rsCursorFns((f) => f === 'lookEnd' || (f === 'lookReset' && (recovery || sitesRs()))) : ''}${rsNeed('tpl_cooked') ? `
     /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
     /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
     /// The offset of the first backslash in the piece's text from off + lead that begins no escape, or -1.

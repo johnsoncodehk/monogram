@@ -19,7 +19,7 @@
 // Offsets are in the target's native string units. A column is a count of leading spaces, and a
 // difference of two offsets is used as a column only across ASCII indicators and spaces.
 import { LIMIT_ERRORS } from './reject-family.ts';
-import { type IndentPlan, type LexIdPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lexTokFirstBytes, lidOf } from './parser-ir.ts';
+import { type IndentPlan, type LexIdPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lexTokFirstBytes, lidOf, lidsIn } from './parser-ir.ts';
 import { ALL, CHARS, type CSet, readsOnAfter, readsOnSecond, subset, union } from '../grammar/lex-match-plan.ts';
 import type { TokenPattern } from '../grammar/types.ts';
 import type { Expr, Fn, Stmt } from './algo-ir.ts';
@@ -351,7 +351,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       // entering the outermost flow right after a `:` / `-` block indicator arms the indent rule of a flow's lines
       if_(eq('flow', I(0)), [
         set('flowCol', I(-1)),
-        if_(all(ge(len('out'), I(8)), eq(shr(at('out', sub(len('out'), I(6))), I(3)), I(0)), isOne(at('out', sub(len('out'), I(5))), [kvLid, lid('-')].filter((l) => l > 0))), [set('flowCol', top)]),
+        if_(all(ge(len('out'), I(8)), eq(shr(at('out', sub(len('out'), I(6))), I(3)), I(0)), isOne(at('out', sub(len('out'), I(5))), lidsIn(ids, [kv, '-']))), [set('flowCol', top)]),
         ...setFlowNl(0),
       ]),
       inc('flow'),
@@ -889,7 +889,7 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
   ];
   const metaFn: Fn = {
     name: IND_META, doc: 'The meta of the tokens tk of text: fd the indent stack\'s height after a token, td 0 where the lexer can be restarted after it (src/ir/indent-family.ts).\nThe walk starts at height sp0: at the text\'s first token (before: 0), or after a td 0 token of the kind before.',
-    params: [{ name: qLid || far.length ? 'text' : '_text', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'sp0', ty: 'int' }, { name: qLid || fold ? 'before' : '_before', ty: 'int' }], ret: ['metas'],
+    params: [{ name: FAR ? 'text' : '_text', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'sp0', ty: 'int' }, { name: qLid || fold ? 'before' : '_before', ty: 'int' }], ret: ['metas'],
     body: [
       { k: 'let', name: 'meta', ty: 'metas', init: { k: 'newList', ty: 'metas', cap: len('tk') } },
       let_('sp', 'sp0'), ...(opens.length ? [let_('flow', I(0))] : []), ...(qLid ? [let_('kq', I(0))] : []), ...(ts ? [let_('hs', I(0)), let_('hp', I(0))] : []), ...(FAR ? [let_('far', I(0))] : []),

@@ -233,6 +233,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // Newline tokens at one offset), make and break comments (the comment flag), flows over lines (the
   // multi-line flow flag), quotes, block scalars, and a tab in indentation (a hard lexer error: no tree).
   indententries: [{ doc: 'x\na  \n  b\n  c\nd #\ne\n  f', ins: INDENT_INS }],
+  // brackets that suspend the indentation, comments of which one form is a node, a string over lines (fixtures/outline.ts)
+  outline: [{ doc: 'a.b(x="1"\n y) t\n  b\n  //! n\n  | c // q\nd', ins: [' ', '\n', '/', '!', '(', ')', '"', '|', '.', '=', 'x', '\t'] }],
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
   // name and of a top-level entry glued to the one before (test/fixtures/adjjs.ts).
   adjjs: [{ doc: 'a.b;.c;x;', ins: [' ', '.', 'a'] }],

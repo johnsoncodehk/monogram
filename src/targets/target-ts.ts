@@ -2090,7 +2090,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     lexError(): ParseError | null { ${stop ? 'if (cutOff(lexErr)) lexErr = windowRelexStep(base, prevToks, tk, look, text, at, to, text.slice(at, to + text.length - base.length), false, 0, true' + gwTs(ir, '_goalWord(goal)') + ')[7]; ' : ''}return lexErr === null ? null : lexError(text, lexErr); },
     edit(edits: Edit[]): H | null {
       _enter(${ir.goals ? 'goal' : ''}); try {
-${stop ? `      let lim = recording && st.tb !== null && (stuck || edits.length === 1) ? (live ? ${tsTarget.shared.cutTokens()} : ${-tsTarget.shared.cutTokens()}) : 0;
+${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || edits.length === 1) ? (live ? ${tsTarget.shared.cutTokens()} : ${-tsTarget.shared.cutTokens()}) : 0` : '0'};
       for (;;) {
 ` : ''}      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
       let todo = edits;

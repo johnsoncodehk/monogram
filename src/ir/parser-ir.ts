@@ -4903,6 +4903,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
     for (const x of ir.regexCtx.parenHeadKw) litTexts.add(x);
     for (const x of ir.regexCtx.memberAccess) litTexts.add(x);
     for (const x of ir.regexCtx.postfixAfterValue) litTexts.add(x);
+    for (const x of ['(', ')']) litTexts.add(x);   // the rule reads the brackets of a head (`if (x) /re/`), which a grammar need not have
   }
   if (ir.tpl) {
     litTexts.add(ir.tpl.open);

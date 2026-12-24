@@ -160,7 +160,7 @@ const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.
 // (sl: the arm may read a slash, slashReaders.arm: failing, it undoes the demands it made)
 const commitBodyGo = (recv: string, { cond, site, nullable }: Omit<CommitArm, 'slash'>, undo: GoUndo | null, fin: (sb: string, save: string) => string, ret: (n: string) => string, sl = false) => {
   const u = undo ?? { take: 'save := p.pos; sb := len(p.scratch)', undo: 'p.back(save)', sb: 'sb', save: 'save' };
-  return `{ ${lmGo(sl)}${u.take}; ${memoOpenGo(recv, site, cond, sl)}if ${memoCondGo(recv, site, cond, u.save, 'cfmEnd', sl)}${nullable ? ` && p.pos > ${u.save}` : ''} { ${ret(fin(u.sb, u.save))} }${sl ? '; p.ended(lm)' : ''}${undo !== null || sl ? `; ${u.undo}` : ''} }`;
+  return `{ ${lmGo(sl)}${u.take}; ${memoOpenGo(recv, site, cond, sl)}if ${memoCondGo(recv, site, cond, u.save, 'cfmEnd', sl)}${nullable ? ` && p.pos > ${u.save}` : ''} { ${ret(fin(u.sb, u.save))} }${sl ? `; p.${goLib('ended')}(lm)` : ''}${undo !== null || sl ? `; ${u.undo}` : ''} }`;
 };
 // A committed candidate's statement: `body` when conds hold, then `fail` (unless body always returns).
 // With no condition the body's block is the statement's own (blockBody).
@@ -234,9 +234,9 @@ const memoFnGo = (recv: string, site: number, cond: string, end = 'cfmEnd'): str
 const candGo = (recv: string, c: Cand, win: string, lost: string) =>
   `{ ${lmGo(c.slash)}${memoOpenGo(recv, c.site, c.cond, c.slash)}if ${memoCondGo(recv, c.site, c.cond, 'save', 'cfmEnd', c.slash)} && ${beatsGo(c)} { ${win} } else { ${lostSlGo(lost, c.slash)} }; p.back(save) }`;
 const lmGo = (sl: boolean) => (sl ? 'lm := len(p.lg); ' : '');
-const beatsGo = (c: Cand) => (c.slash ? `p.won(${beats(c, 'p.pos', BEST_GO)}, bestPos, lm)` : beats(c, 'p.pos', BEST_GO));
-const lostSlGo = (lost: string, sl: boolean) => (sl ? `${lost}; p.ended(lm)` : lost);
-const endSlGo = (sl: boolean) => (sl ? 'p.ended(lm); p.back(save)' : 'p.back(save)');
+const beatsGo = (c: Cand) => (c.slash ? `p.${goLib('won')}(${beats(c, 'p.pos', BEST_GO)}, bestPos, lm)` : beats(c, 'p.pos', BEST_GO));
+const lostSlGo = (lost: string, sl: boolean) => (sl ? `${lost}; p.${goLib('ended')}(lm)` : lost);
+const endSlGo = (sl: boolean) => (sl ? `p.${goLib('ended')}(lm); p.back(save)` : 'p.back(save)');
 // The lexer takes the parse's cursor (goSlashParam): a relex step passes none.
 let SLASH_LC_GO = false;
 // A commit point's arm (PrattLowering.nudCut), first at its key (so its list is empty: `sb` is its
@@ -245,7 +245,7 @@ let SLASH_LC_GO = false;
 // (with the trail: the committed arm that matched is settled and kept: won(true, ..))
 const cutCandGo = (recv: string, c: Cand, win: string, lost: string, ret: string, fail: string) =>
   `{ ${lmGo(c.slash)}pc := p.cutHit; p.cutHit = false; ${memoOpenGo(recv, c.site, c.cond, c.slash)}ok := ${memoCondGo(recv, c.site, c.cond, 'save', 'cfmEndCut', c.slash)}; h := p.cutHit; p.cutHit = pc
-\t\tif h { if ok { ${c.slash ? 'p.won(true, bestPos, lm); ' : ''}${ret} }; ${endSlGo(c.slash)}; ${lost}; ${fail} }
+\t\tif h { if ok { ${c.slash ? `p.${goLib('won')}(true, bestPos, lm); ` : ''}${ret} }; ${endSlGo(c.slash)}; ${lost}; ${fail} }
 \t\tif ok && ${beatsGo(c)} { ${win} } else { ${lostSlGo(lost, c.slash)} }; p.back(save) }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
@@ -1947,7 +1947,7 @@ func (p *cursor) show() { n := len(p.hid) - 1; *p.hid[n].at = p.hid[n].t; p.hid 
 \tp.peekEnd = p.pos + 1
 \treturn &p.te[p.pos]
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash, true)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash, true)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if t := &p.toks[i]; ${[`t.Kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.Lid == ${lidOf(ids, l)}`), ...sigToksGo(ir, ids, guessFn)].join(' || ')} { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || goNeed(f === 'wonOf' ? 'won' : f)), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { return inTokenSet(k, p.peek()) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; return inCtxWords(p.ctx, p.peek()) }
@@ -2248,7 +2248,7 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
     keep: `binKeep_${r.name}(infoTgt, opLid, form)`, dem: `binDem_${r.name}(infoTgt, opLid)`, skip: `uint8(row>>${OP_ROW.skipShift})&2`,
   });
   const won = (c: NudCand) => `${E.found}bestPos = p.pos;${bestMark(c)} bf, bt, bc = ${c.form}, ${c.tail}, ${c.capped}; ${E.ckptMove}`;
-  const lost = E.drop();
+  const lost = () => E.drop();   // (called by the forms this rule has)
   const fin = E.fin(rid, 'sb', E.off('left'), E.tokStart('left'));
   const preCap = prefixCapTest(r, 'minBp', 'pbp.rbp');
   const fail = () => `{ return p.${E.lib('nudNone')}() }`;
@@ -2299,19 +2299,19 @@ ${cases.map((c) => `\t\tcase ${c.idx}:\n${c.arms.map((a) => `\t\t\t${a}`).join('
     nudTpl: (c, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {${c.slash ? ' lm := len(p.lg)' : ''}
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
 `}${lvDeclGo(E.recv, r.lv?.nudTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${ck ? 'Ck' : ''}${E.w}_${hole}()`)}
-${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)} { ${E.push(nv)}; best = ${E.fin(rid, 'sb', E.off(nv), E.tokStart(nv))}; ${won(c)} } else { ${lostSlGo(lost, c.slash)} }
+${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)} { ${E.push(nv)}; best = ${E.fin(rid, 'sb', E.off(nv), E.tokStart(nv))}; ${won(c)} } else { ${lostSlGo(lost(), c.slash)} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (c) => candGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost),
-    nudCut: (c) => cutCandGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost, ok(c, E.fin(rid, 'sb', 'p.offAt(save)', 'save')), fail()),
+    nudSeq: (c) => candGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost()),
+    nudCut: (c) => cutCandGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost(), ok(c, E.fin(rid, 'sb', 'p.offAt(save)', 'save')), fail()),
     prefixForm: 'pbp.form',
     prefix: (c, commit) => `${commit ? '' : '\t'}if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCap && ` && ${preCap}`} {
 \t\t${lmGo(c.slash)}${commit ? `save := p.pos; sb := len(p.scratch); ${E.ckpt}\n\t\t` : ''}${E.leaf(op, 't')}; p.pos++
 ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn}(${a})`, 'pbp.rbp')}
-\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${endSlGo(c.slash)}; ${lost}; p.capped = false; return ${E.none} }
+\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${endSlGo(c.slash)}; ${lost()}; p.capped = false; return ${E.none} }
 \t\tif ${E.hit('operand', 'ook')}${commit ? '' : ` && ${beatsGo(c)}`} { ${E.push('operand')}; ${commit
-      ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${endSlGo(c.slash)}; ${lost}`
-      : `best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(c)} } else { ${lostSlGo(lost, c.slash)} }\n\t\tp.back(save)`}
+      ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${endSlGo(c.slash)}; ${lost()}`
+      : `best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(c)} } else { ${lostSlGo(lost(), c.slash)} }\n\t\tp.back(save)`}
 \t}`,
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${E.ckpt}`}
@@ -3535,13 +3535,13 @@ ${goLibFn('litW', `func (p *${recv}) litW(lid uint16) bool {
 \tp.peekEnd = i + 1
 \treturn uint(i) < uint(len(p.te)) && p.te[i].Kid == kid
 }
-`)}func (p *${recv}) takeW(tt uint16) bool {
+`)}${goNeed('litW') || goNeed('tokW') ? `func (p *${recv}) takeW(tt uint16) bool {
 \tif !p.drops[uint8(tt)] { p.offerW(tt) }
 \tp.pos++
 \treturn true
 }
 func (p *${recv}) offerW(tt uint16) { i := p.pos; t := &p.toks[i]; p.b.Leaf(&p.scratch, tt, uint32(i), t.Off, t.End) }
-// callRuleW pushes the node of a rule call that matched (the call's two results, as callRule takes
+` : ''}// callRuleW pushes the node of a rule call that matched (the call's two results, as callRule takes
 // the direct engine's: a direct call, not one through a method value).
 ${goLibFn('callRuleW', `func (p *${recv}) callRuleW(fr spanned, ok bool) bool {
 \tif !ok { return false }

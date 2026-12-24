@@ -1883,6 +1883,18 @@ export const CASES: Case[] = [
     reject: ['a #\n  b', '  a', 'a\n  b\n    c'],
   },
   {
+    // An indentation language with brackets and none of YAML's marks (fixtures/outline.ts).
+    grammar: 'outline', path: './fixtures/outline.ts',
+    accept: ['', 'a', 'a b c', 'a.b.c(x="1" y) t u', 'a(\n  x="1"\n y\n) t\nb', 'a\n  b\n    c\n  //! n\n  // q\nd', '| a.b', 'a(x="(")', 'a(\n x\n)\n  b(\nc)\n', 'a.b=c', '//! x\n//y\na', 'a(x="1\n 2") t', 'a(x = y.z // q\n)\n  |', 'a\n\n  b\n\nc\n'],
+    reject: ['a\n  b\n c', 'a(', 'a(x="1', '  a', 'a)', 'a (x)', 'a |', '"a"', 'a\n  |\n    b', 'a(\n'],
+  },
+  {
+    // A regular expression and no brackets (fixtures/filter.ts).
+    grammar: 'filter', path: './fixtures/filter.ts',
+    accept: ['a ~ /x y/', 'a / 2 > b / c', 'a ~ /b/ and c / d < 1', 'a ~ /x/ or b ~ /y/', 'a / b / c > 2', 'a', '/x/ ~ a', 'and ~ /x/'],
+    reject: ['', 'a ~ /x', 'a ~ /x/ and', 'a > / 2', '/ 2', 'a b'],
+  },
+  {
     // Indent mode (src/ir/indent-family.ts): INDENT / DEDENT / NEWLINE, block scalars, flow
     // collections, compact notation, the plain fold, the tag-handle scope. The parity corpus adds
     // every yaml input of the lexer goldens (portable-harness.ts parityCorpus).
