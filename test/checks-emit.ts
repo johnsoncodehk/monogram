@@ -6,19 +6,23 @@
 // something else than the reference means; js-checks sees only the reference.
 //
 // Run: node test/checks-emit.ts            # the texts above
+// (and test/random-checks.ts: random specs over a small grammar, `--specs=<n>` of them)
 //      node test/checks-emit.ts --test262  # every run of the pinned test262 corpus (CI: it is not on a dev box)
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import { checkTree, type Diagnostic } from '../src/checks.ts';
+import { checkTree, type ChecksSpec, defineChecks, type Diagnostic, name, repeated, union } from '../src/checks.ts';
+import { defineGrammar, many, opt, plus, range, rule, sep, token } from '../src/api.ts';
+import type { Term } from '../src/shape/shape2-schema.ts';
 import { checksLeftOut } from '../src/shape/checks-plan.ts';
 import { emitParser, goTarget, rustTarget, tsTarget } from '../src/emit.ts';
 import grammar from '../javascript.ts';
 import checks from '../javascript.checks.ts';
 import { isInputError } from './input-error.ts';
 import { cases, places } from './js-checks.ts';
+import * as random from './random-checks.ts';
 import { type Build, buildAll, buildKey, GO_VERSION, judgeEmittedRust, RUSTC_LINTS, RUSTC_PATH, RUSTC_VERSION } from './build-cache.ts';
 import { asGoMain } from './go-main.ts';
 import { HAS_GO, HAS_RUST, TARGETS_ONLY } from './portable-harness.ts';
@@ -103,6 +107,65 @@ compare('typescript', (i) => {
 });
 ran.push('typescript');
 
+// Shapes of a spec and a grammar that JavaScript's do not have, lowered by src/shape/checks-plan.ts for all targets alike:
+// an arm that has nothing to say where an optional part is left out, a list whose elements may be empty, names joined in
+// another order than they stand in, names or another value a child that is not there leaves out, and a spec without a string.
+if (!test262) {
+  const Id = token(plus(range('a', 'z')), { identifier: true });
+  const Bind = rule(() => [[Id, opt('=', Item)]]);
+  const Item: any = rule(() => [['let', Bind, ';'], ['[', sep(opt(Item), ','), ']'], ['two', Item, 'then', Item, opt('last', Item)], Id]);
+  const File = rule(() => [many(Item)]);
+  const small = defineGrammar({ name: 'checkshapes', scopeName: 'source.checkshapes', tokens: { Id }, rules: { File, Item, Bind }, entry: File });
+  const word = { word: { type: 'string', default: 'a', rules: {} } } as const;
+  const has = (child: string): Term => ({ t: 'present', name: child });
+  const names: Term = { t: 'syn', attr: 'names', name: 'item2' }, first: Term = { t: 'syn', attr: 'names', name: 'item' };
+  const specs: [string, ChecksSpec, string[]][] = [
+    ['an optional part', { name: 'optional', synthesized: word, checks: { Bind: { id: [{ id: 'value', when: has('item'), message: 'a value' }] } } }, ['let a;', 'let a = b;', 'let a; let b = c; let d;']],
+    ['empty elements', { name: 'empty', synthesized: word, checks: { Item: { bracket: [{ id: 'element', when: has('item'), message: 'an element' }] } } }, ['[]', '[a]', '[,a]', '[,,a,]', '[,]', '[[,],a]']],
+    ['the order of names', { name: 'order', synthesized: { ...word, names: { type: 'names', rules: { Item: { id: name('id') } } } }, checks: { Item: { two: [
+      { id: 'joined', each: union(names, first), message: '{name}' }, { id: 'twice', each: repeated(union(names, first, names)), message: 'twice {name}' }] } } }, ['two a then b', 'two a then a']],
+    ['names handed from a child that is not there', { name: 'nonames', synthesized: { ...word, names: { type: 'names', rules: { Item: { id: name('id') } } } },
+      inherited: { handed: { type: 'names', rules: { Item: { two: { item: { t: 'syn', attr: 'names', name: 'item3' } } } } } },
+      checks: { Item: { id: [{ id: 'handed', each: { t: 'orElse', of: { t: 'inh', attr: 'handed' }, else: name('id') }, message: '{name}' }] } } }, ['two a then b', 'two a then b last c']],
+    ['no value', { name: 'novalue', synthesized: { told: { type: 'string', default: 'x', rules: { Bind: { id: { t: 'syn', attr: 'told', name: 'item' } } } } }, checks: { Item: { let_: [
+      { id: 'told', when: { t: 'match', on: { t: 'orElse', of: { t: 'syn', attr: 'told', name: 'bind' }, else: { t: 'const', value: 'none' } }, cases: { none: { t: 'const', value: true } }, else: { t: 'const', value: false } }, message: 'none' }] } } }, ['let a;', 'let a = b;']],
+    ['no string', { name: 'nostring', checks: { Item: { bracket: [{ id: 'element', when: has('item'), message: 'an element' }] } } }, ['[]', '[a]']],
+  ];
+  for (const [what, spec, srcs] of specs) {
+    const own = defineChecks(small, spec), at = join(dir, `${spec.name}.ts`), read = createParser(small).parse;
+    try { writeFileSync(at, emitParser(small, tsTarget, { checks: own })); } catch (e) { fail(`${what}: ${(e as Error).message}`); continue; }
+    const p = (await import(pathToFileURL(at).href)) as Emitted;
+    for (const src of srcs) {
+      const said = show(p.check(p.parse(src), src)), meant = show(checkTree(own, read(src, { arms: true }), src));
+      if (said !== meant) fail(`${what}: ${JSON.stringify(src)}:\n  want ${meant}\n  got  ${said}`);
+    }
+  }
+}
+
+// Random specs (test/random-checks.ts; `--specs=<n>`, `--from=<seed>`), by the TypeScript target: the plan they try is the one all targets print.
+const flag = (name: string, or: number): number => +(process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? or);
+let specs = 0, raised = 0;
+if (!test262) {
+  const own = random.grammar, read = createParser(own).parse, from = flag('from', 1);
+  for (let seed = from; seed < from + flag('specs', 16); seed++, specs++) {
+    const spec = random.spec(seed), table = defineChecks(own, spec), at = join(dir, `random${seed}.ts`);
+    try { writeFileSync(at, emitParser(own, tsTarget, { checks: table })); } catch (e) { fail(`random spec ${seed}: ${(e as Error).message}`); continue; }
+    const p = (await import(pathToFileURL(at).href)) as Emitted;
+    for (const src of random.texts(seed, 40)) {
+      let root;
+      try { root = read(src, { arms: true }); } catch (e) { if (isInputError(e)) continue; throw e; }
+      for (const context of [{}, random.given(spec)]) {
+        const meant = checkTree(table, root, src, context);
+        let said: string;
+        try { said = show(p.check(p.parse(src), src, context)); } catch (e) { said = `threw ${(e as Error).message}`; }
+        raised += meant.length;
+        if (said !== show(meant)) fail(`random spec ${seed}: ${JSON.stringify(src)} ${JSON.stringify(context)}:\n  want ${show(meant).slice(0, 300)}\n  got  ${said.slice(0, 300)}`);
+      }
+    }
+  }
+  if (raised < 100 * specs) fail(`the random specs raise too little to compare: ${raised}`);
+}
+
 // The native targets: offsets are UTF-8 bytes; a name with half a surrogate pair shows U+FFFD.
 const bytes = texts.map(([src], i) => want[i] === '!' ? '!' : JSON.stringify((JSON.parse(want[i]!) as [string, string, number, number, number | null, number | null][]).map(([id, message, ...at]) => [id, message.replace(/\p{Surrogate}/gu, '\ufffd'), ...at.map((x) => (x === null ? -1 : Buffer.byteLength(src.slice(0, x))))])));
 const runner = { ...opts, goals: Object.keys(grammar.goals!), slash: true };
@@ -126,4 +189,4 @@ buildAll(builds.map(([, b]) => b)).forEach((out, k) => {
 });
 for (const t of ['go', 'rust']) if (!ran.includes(t)) console.log(`(checks-emit: ${t} not run: no toolchain, or not asked for)`);
 if (bad) { console.log(`✗ checks-emit: ${bad} differences`); process.exit(1); }
-console.log(`✓ checks-emit: ${texts.length} texts: check gives the reference's diagnostics in ${ran.join(', ')}`);
+console.log(`✓ checks-emit: ${texts.length} texts: check gives the reference's diagnostics in ${ran.join(', ')}${specs ? `; ${specs} random specs in typescript (${raised} diagnostics)` : ''}`);

@@ -108,7 +108,8 @@ function machineOf(g: GrammarView, a: ArmInfo): Machine {
         loop(e, from, x);
         const d = mk([litSym(e.delimiter)], e, cx);
         link(x.l, d.f); link(d.f, x.f);
-        return { n: true, f: x.f, l: [...x.l, ...d.l] };
+        if (x.n) link(d.l, d.f);   // (`[, , a]`: an element that is empty leaves its delimiter first, and after another)
+        return { n: true, f: x.n ? [...x.f, ...d.f] : x.f, l: [...x.l, ...d.l] };
       }
       default:
         if (ZERO_WIDTH_MARKERS.has(e.type)) return { n: true, f: [], l: [] };
@@ -187,7 +188,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     if (t.t === 'match') for (const k of Object.keys(t.cases)) strId(k);
   });
   for (const [, d] of syns) if (typeof d.default === 'string') strId(d.default);
-  const other = Math.max(...strings.values()) + 1;
+  const other = Math.max(1, ...strings.values()) + 1;
   const value = (v: Scalar): number => v === false ? 0 : v === true ? 1 : typeof v === 'string' ? strId(v) : refuse(`the constant ${JSON.stringify(v)}`);
   const known = (s: string): number => strings.get(s) ?? other;
 
@@ -752,11 +753,12 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
         return { k: all && i.at ? i.at : k, none: i.vals.size === 0, sure: all && !i.absent, vals: i.vals };
       };
       return {
-        // (the names of several children, each of them once and no other with a name: those of all)
+        // (the names of several children, each of them once, in the order they stand in, and no other with a name: those of all)
         union: (t) => {
           const xs = D.slice(t + 2, t + 2 + D[t + 1]!), a = D[xs[0]! + 1]!, of = (x: number): number[] => M.pos.map((_, p) => p).filter((p) => says(M, w.keys, D[x + 2]! >> 2, p) === 1);
           if (!xs.every((x) => (D[x] === OP.synAll || D[x] === OP.syn && of(x).length === 1 && !M.pos[of(x)[0]!]!.loops.length) && D[x + 1] === a && (D[x + 2]! & 3) === 1)) return null;
-          const ps = xs.flatMap(of);
+          const ps = xs.flatMap(of), after = (p: number): Set<number> => reach(M.follow[p]!, () => false);
+          if (xs.some((x, i) => i > 0 && of(x).some((p) => { const later = after(p); return xs.slice(0, i).some((y) => of(y).some((q) => later.has(q))); }))) return null;
           return new Set(ps).size === ps.length && M.pos.every((P, p) => ps.includes(p) || !P.syms.some((y) => y[0] === 'r' && having(a).has(y.slice(2)))) ? draft([OP.synAll, a, 2]) : null;
         },
         leaf: (t) => {
@@ -792,7 +794,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     if ([...w.syns.map((x) => x[1]), ...w.checks.map((x) => x[0])].some(asksNext)) M.follow.forEach((qs) => { for (const d of qs) if (M.pos[d]!.expr.type === 'sep') for (const q of qs) if (q !== d && M.pos[q]!.syms.some((y) => M.pos[d]!.syms.includes(y))) refuse(`${M.arm.where}: trailing, where what follows the list can be its delimiter`); });
     const all: Env = { avoid: new Set(), via: null }, special = (t: number): number => rewrite(t, within(all));
     const facts = (keys: Set<number>): number => { let need = 0; for (const k of keys) if (!(k & 2)) { need = 1; w.used.add(k >> 2); } return need; };
-    const syns = w.syns.map(([a, t]) => [a, special(t)] as const), stored = syns.filter(([, t]) => isConst(t) === null), consts = syns.filter(([a, t]) => isConst(t) !== null && !isDefault(a, isConst(t)));
+    const syns = w.syns.map(([a, t]) => [a, special(t)] as const), stored = syns.filter(([a, t]) => isConst(t) === null || (isConst(t)! < 0 && !isDefault(a, isConst(t)))), consts = syns.filter(([a, t]) => isConst(t) !== null && isConst(t)! >= 0 && !isDefault(a, isConst(t)));   // (an equation with no value is stored as one: a constant's place holds no such)
     const cs = w.checks.map(([t, at, m]): [number, number, number] => {
       if (at <= 1) return [special(t), at, m];
       const i = info(all, at >> 2);
@@ -857,7 +859,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
 
   /** The automaton of a rule's arms: its states added to the list, the first one's number. rest: the arms with nothing to do, which it has no state for. */
   function automaton(ms: Machine[], rest: Machine[], works: Map<ArmInfo, Work>, dry: boolean): number {
-    type State = { set: [number, number[]][]; facts: Map<number, number>; accept: number; next: Map<number, State>; at: number };
+    type State = { set: [number, number[]][]; facts: Map<number, number>; ends: boolean; accept: number; next: Map<number, State>; at: number };
     /** The facts of a child of arm m at one of the positions ps (which only what follows can tell apart); null when they contradict each other. */
     const factsOf = (m: number, ps: number[]): number | null => {
       if (dry) return none;
@@ -896,11 +898,12 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       const k = set.map(([m, ps]) => `${m}:${ps.join()}`).join('|');
       let s = states.get(k);
       if (s) return s;
-      s = { set, facts: new Map(), accept: 0, next: new Map(), at: 0 };
+      s = { set, facts: new Map(), ends: false, accept: 0, next: new Map(), at: 0 };
       states.set(k, s);
       order.push(s);
       const acc = set.filter(([m, ps]) => ps.some((p) => ms[m]!.last.has(p)));
       if (acc.length > 1) throw new Error(`checks: ${ms[0]!.arm.rule}: two arms accept the same children`);   // (excluded by the proof above)
+      s.ends = acc.length > 0;   // (an arm that has nothing to do where it ends here is 0, as no arm is)
       if (acc.length) s.accept = wayOf(ms[acc[0]![0]]!, acc[0]![1].filter((p) => ms[acc[0]![0]]!.last.has(p)), acc[0]![0] + 1);
       for (const [m, ps] of set) s.facts.set(m + 1, factsOf(m, ps) ?? refuse(`${ms[m]!.arm.where}: a child that is two things at once`));
       const by = new Map<string, Map<number, Set<number>>>();
@@ -917,7 +920,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       }
       return s;
     };
-    const root: State = { set: [], facts: new Map(), accept: 0, next: new Map(), at: 0 };
+    const root: State = { set: [], facts: new Map(), ends: ms.some((m) => m.nullable), accept: 0, next: new Map(), at: 0 };
     ms.forEach((m) => { if (m.nullable) root.accept = wayOf(m, [], ms.indexOf(m) + 1); });
     const firsts = new Map<string, Map<number, number[]>>();
     ms.forEach((m, i) => { for (const p of m.first) for (const y of m.pos[p]!.syms) { if (!firsts.has(y)) firsts.set(y, new Map()); const b = firsts.get(y)!; b.set(i, [...(b.get(i) ?? []), p]); } });
@@ -936,7 +939,8 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
       return { s, facts: one ? fs[0]?.[1] ?? none : block([fs.length, ...fs.flat()]), one };
     });
     // The arm of a state after which every way on ends in the same one.
-    const ends = new Map<State, Set<number>>(laid.map((l) => [l.s, new Set(l.s.accept || !l.s.next.size ? [l.s.accept] : [])]));
+    const stops = new Set(order.filter((s) => s.ends || !s.next.size).map((s) => cls.get(s)!));
+    const ends = new Map<State, Set<number>>(laid.map((l) => [l.s, new Set(stops.has(cls.get(l.s)!) ? [l.s.accept] : [])]));
     for (let more = true; more;) { more = false; for (const l of laid) for (const [, t] of l.s.next) for (const a of ends.get(reps.get(cls.get(t)!)!)!) if (!ends.get(l.s)!.has(a)) { ends.get(l.s)!.add(a); more = true; } }
     // (not while the node can still be one of the arms with nothing to do)
     const idle = new Map<State, Set<string>>([[root, new Set()]]), open: State[] = [root];

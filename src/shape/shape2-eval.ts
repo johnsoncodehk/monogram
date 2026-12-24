@@ -1164,7 +1164,8 @@ export function evaluator(loaded: Shape, root: CstNode, src: string, rootValues:
       }
       const eq = eqs[name];
       if (eq === undefined) continue;
-      own()[attr] = (eq.t === 'own' ? ev(eq.of, at && at.outer ? scopeAt(at, s) : s) : ev(eq as Term, s)) as Scalar | ShapeValue[];
+      const val = (eq.t === 'own' ? ev(eq.of, at && at.outer ? scopeAt(at, s) : s) : ev(eq as Term, s)) as Scalar | ShapeValue[];
+      own()[attr] = val === undefined && (d.type as string) === 'names' ? Bag.NO_NAMES as null : val;   // (as synValue)
     }
     return out;
   }
