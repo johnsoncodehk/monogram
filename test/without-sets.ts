@@ -11,7 +11,7 @@ export function withAndWithoutSets(g: Grammar): [Parser, Parser] {
   try { return [sets, createParser(g)]; } finally { delete process.env.MONOGRAM_START_SETS; }
 }
 /** A text's tree, or the error's text and offset without the "farthest" place: that says how far the arms tried came. */
-export const readBy = (p: Parser, src: string, goal?: string): string => {
-  try { return canon(p.parse(src, goal === undefined ? undefined : { goal })); }
+export const readBy = (p: Parser, src: string, options: { goal?: string; entry?: string } = {}): string => {
+  try { return canon(p.parse(src, options)); }
   catch (e) { return `${errText(e).replace(/ \[farthest: [\s\S]*\]$/, '')} @${(e as { offset?: number }).offset}`; }
 };

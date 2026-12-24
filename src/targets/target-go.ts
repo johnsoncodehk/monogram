@@ -656,7 +656,7 @@ const FRAMES_GO: GoFrames = {
 };
 const FRAMES_GO_W: GoFrames = {
   recv: 'parserW', f: 'W',
-  take: (n) => `sp${n} := p.pos; sb${n} := len(p.scratch); nb${n}, kb${n} := p.b.Checkpoint()`, undo: (n) => `p.back(sp${n}); ${dropGoW(`sb${n}`, `nb${n}`, `kb${n}`)}`,
+  take: (n) => `sp${n} := p.pos; sb${n} := len(p.scratch); nb${n}, kb${n} := p.b.Checkpoint()`, undo: (n) => `p.back(sp${n}); p.drop(sb${n}, nb${n}, kb${n})`,
   lit: (l) => `p.litW(${l}) && p.takeW(litTt(${l}))`,
   q: {
     markLines: true, delimParam: 'delim', trailNote: '',
@@ -1860,7 +1860,7 @@ func (p *cursor) deep(w int) bool {
 ${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo: \`(p.dec() || p.deep(1))\` then
 // the call, then leave; a Pratt rule's sites call lvOutGo's methods instead).
 func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
-`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values(), ...goCmFns.values(), ...goPathFns.values()].map((f) => f.text).join('')}`;
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
@@ -2037,7 +2037,7 @@ ${TOTAL_GO && endsLoops(ir) ? '\trepairs bool // a broken text is being recovere
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
 ${hasFailMemo(ir) ? `\tcfmStore // the failure memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n${goNeed('cfmTry') ? '\tcfmMl int // cfmTry\n' : ''}\tcfmHi, cfmFar, cfmSeen${hasSharedStart(ir) ? ', cfmStart' : ''}${hasRebind(ir) ? ', cfmOff' : ''}${ir.slash ? ', cfmLn, cfmLs' : ''} int // one past the furthest start kept this run, the furthest place a failed site stopped${hasRebind(ir) ? ', the re-bind caps open' : ''}${ir.slash ? ', the log\'s state as last asked' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
-${depthRuntimeGo(ir, recovery)}
+${depthRuntimeGo(ir, recovery)}${[...goLvFns.values(), ...goCmFns.values(), ...goPathFns.values()].map((f) => f.text).join('')}
 // endTok stands behind the last token of a parser's list (cursor-family.ts END_TOKEN): every test of it fails.
 func endTok() Tok { return Tok{Off: ${END_TOKEN.off}, End: ${END_TOKEN.end}, Kid: ${END_TOKEN.kid}, Lid: ${END_TOKEN.lid}, Nl: ${END_TOKEN.nl}${ir.indent ? `, Fl: ${END_TOKEN.fl}` : ''}} }
 // endRoom is t with room behind it for the end token (a document's list, so that a keystroke does not move it).
@@ -3605,6 +3605,8 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
   const tail = `${matchTemplateW}${lookFnsR(ir, ids, ENGINE_GO_W, false)}`;
   const tailR = `${sharedFnsR(ir, ids, ENGINE_GO_W, false)}${ruleFnsW}`;
   const subs = sharedFnsGo(ir, ids, ar, ENGINE_GO_W);
+  const frames = stepFramesGo(FRAMES_GO_W);
+  if (frames.includes('p.drop(')) goLib('drop');
   // The mark / NUD-state / target-context helpers after all that may call them.
   const runtime = `${engineMarkGo(recv)}${targetRuntimeGo(ir, recv, 'spanned')}${runtimeRest}`;
   return `type ${recv} struct {
@@ -3653,7 +3655,7 @@ ${goLibFn('callRuleW', `func (p *${recv}) callRuleW(fr spanned, ok bool) bool {
 \tif fr.present { p.scratch = append(p.scratch, fr.h) }
 \treturn true
 }
-`)}${stepFramesGo(FRAMES_GO_W)}
+`)}${frames}
 // found: whether a builder-engine parse matched (its node dropped: a recognize form).
 ${goLibFn('parsedW', `func parsedW(_ spanned, ok bool) bool { return ok }
 `)}
@@ -4663,7 +4665,7 @@ func newRecov${NT}(p *${PT}) *${RV} {
 	rm[${RM_FAIL}], rm[${RM_PROBE}], rm[${RM_SP}] = -1, -1, -1
 	return &${RV}{p: p, marks: make([]int, 0, 64), rm: rm, tabrt: tabrtDecoded()}
 }
-${hasRebind(ir) ? '' : markCellsGo(PT)}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.matchLit(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
+${hasRebind(ir) ? '' : markCellsGo(PT)}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.${goLib('matchLit')}(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
 func (rv *${RV}) enTok(k int) bool { return ${E ? `rv.p.matchTok(uint16(k))` : `rv.p.${goLib('tokW')}(uint16(k)) && rv.p.takeW(uint16(k))`} }
 func (rv *${RV}) enInSet(k, lid, kid int) bool { w := k >> 5; return (_tokenSets[lid][w]|_tokenSets[_tokenSetKid+kid][w])&(1<<(k&31)) != 0 }
 func (rv *${RV}) enLook(id int) bool {

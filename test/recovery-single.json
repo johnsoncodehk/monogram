@@ -1816,6 +1816,11 @@
   "x let = <a b=\"c\" d={e}>t {f} <g/> h</a>;",
   "x of = <C<`a${string}b`>>t</C>;"
  ],
+ "unfinished": [
+  "file ; a;",
+  "file a) ; 1 (2 (3) ())",
+  "file a; 1 (2 (3) ))"
+ ],
  "vuesfc": [
   "<docs>",
   "<template lang=\"\"><a></a></template",
