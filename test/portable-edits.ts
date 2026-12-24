@@ -236,6 +236,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // names beyond ASCII: a character typed after a name, inside one, one that begins none (fixtures/menu.ts; the doc itself is ASCII:
   // the native runners take these offsets as bytes)
   menu: [{ doc: 'when cafe\n  e(b=$n): [o "x"]\n  entre 1\n\n    u\nz', ins: [' ', '\n', 'é', '\u0301', '𝒳', '😀', '$', '(', ']', '"', '#', 'a', '9'] }],
+  // templates over lines: a backquote, a hole's ends and line breaks typed in and around them (fixtures/card.ts)
+  card: [{ doc: 'a(b=`x${c}`)\n  d = `y ${ {e: 1} }\n z` + f\n  g\nh', ins: [' ', '\n', '`', '$', '{', '}', '${', '\\', '(', ')', 'x', '/'] }],
   // brackets that suspend the indentation, comments of which one form is a node, a string over lines (fixtures/outline.ts)
   outline: [{ doc: 'a.b(x="1"\n y) t\n  b\n  //! n\n  | c // q\nd', ins: [' ', '\n', '/', '!', '(', ')', '"', '|', '.', '=', 'x', '\t'] }],
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
@@ -995,10 +997,21 @@ const TOTAL_FAILED_SCAN_SESSIONS: { name: string; init: string; batches: EditBat
 
 // The windowed relex of an indent grammar's total document (src/ir/indent-family.ts): a quote no token closes is a token of
 // no kind whose scan read to the end of the text, so no token after it is a restart point.
-const TOTAL_INDENT_SESSIONS: { name: string; init: string; batches: EditBatch[] }[] = [
+const YAML_INDENT_SESSIONS: { name: string; init: string; batches: EditBatch[] }[] = [
   { name: 'a closing quote deleted and typed again two lines later', init: 'a: "b"\nc: d\ne: f\n', batches: [[[5, 6, '']], [[15, 15, '"']]] },
   { name: 'an unknown character typed, then a line after it edited', init: 'a:\n  - b\n  - c\nd: e\nf: g\n', batches: [[[7, 7, '`']], [[21, 21, 'h']], [[7, 8, '']]] },
 ];
+// Templates open inside each other, more than 8 bits count (fixtures/card.ts), a line break in every hole so that the lines inside are places
+// a lexer could start again at: an edit after them all while they are open, in the innermost of closed ones, among the closers and in the
+// line after. A depth that came round to 0 restarts the lexer there with no template open: `}` is then no template's.
+const DEEP_HOLES: typeof YAML_INDENT_SESSIONS = [255, 256, 257, 512].flatMap((n) => {
+  const open = `a = ${'`x${\n'.repeat(n)}b +\nc +\nd`, shut = `${open}${'\n}y`'.repeat(n)}\nh\n`, end = open.length;
+  return [
+    { name: `${n} open templates, closed one by one at the end`, init: open, batches: [[[end, end, ' + e']], [[end + 4, end + 4, '\n}y`']], [[end + 8, end + 8, '\n}`']]] as EditBatch[] },
+    { name: `${n} closed templates, edited inside, among the closers and after them`, init: shut, batches: [[[end - 1, end, 'e + f']], [[end - 5, end - 5, '}']], [[end - 5, end - 4, '']], [[end + 4 + 4 * (n >> 1), end + 4 + 4 * (n >> 1), 'z']], [[shut.length + 5, shut.length + 5, '\n  k']]] as EditBatch[] },
+  ];
+});
+const TOTAL_INDENT_SESSIONS: Record<string, typeof YAML_INDENT_SESSIONS> = { yaml: YAML_INDENT_SESSIONS, card: DEEP_HOLES };
 
 // A document opened in a goal keeps it through its edits (JavaScript's goals, docs/GRAMMAR.md "Goals"). Each row's final
 // text is read differently under its goal than with none named (one rejects what the other accepts), so a document
@@ -1095,10 +1108,11 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       }
     }
 
-    if (c.grammar === 'yaml') {
+    const indentSessions = TOTAL_INDENT_SESSIONS[c.grammar];
+    if (indentSessions) {
       const tb: string[] = [];
-      const st = totalCheck(r, TOTAL_INDENT_SESSIONS, tb, (i, k) => `${TOTAL_INDENT_SESSIONS[i]!.name}, edit ${k}`, slash);
-      totalStates.push({ label: r.label, kind: 'windowed indent relex', states: st, name: (i) => TOTAL_INDENT_SESSIONS[i]!.name });
+      const st = totalCheck(r, indentSessions, tb, (i, k) => `${indentSessions[i]!.name}, edit ${k}`, slash);
+      totalStates.push({ label: r.label, kind: 'windowed indent relex', states: st, name: (i) => indentSessions[i]!.name });
       for (const m of tb) console.log(`  ${c.grammar}/${r.label}: ${m}`);
       gate.failures += tb.length;
     }

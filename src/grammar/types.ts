@@ -657,7 +657,8 @@ export interface ValueRegion {
  * emits INDENT / DEDENT / NEWLINE tokens by comparing the line's leading-space column to the
  * stack top (deeper → INDENT + push; shallower → DEDENT per popped level; equal → NEWLINE
  * sibling-separator). Indentation is SUSPENDED inside flow delimiters (`[ ] { }`) — newlines
- * there are insignificant — via a flow-depth counter. Blank lines and comment-only lines do
+ * there are insignificant — via a flow-depth counter. A template literal's hole (`${ … }`) suspends it too: a line break
+ * in it is white space (tokens marked `blockOnly` are read there as on the line the template stands on). Blank lines and comment-only lines do
  * not affect indentation. The three tokens are emitted by the engine (not matched by a
  * regex), exactly like markup's text token, so the grammar declares them with placeholder
  * patterns and names them here. ABSENT for token-stream languages → tokenization is

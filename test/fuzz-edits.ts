@@ -64,7 +64,7 @@ const REPLAY = arg('replay');
 // The grammars test/portable-edits.ts runs edit sessions on (its HOLE_EDIT_GRAMMARS, FRAME_EDIT_DOCS
 // and EDIT_SCENARIOS): the grammars whose incremental documents are meant to be exercised.
 const EDIT_GATE_GRAMMARS = ['javascript', 'typescript', 'typescriptreact', 'javascriptreact', 'html', 'vuetpl', 'vuesfc', 'sfc',
-  'yaml', 'indententries', 'outline', 'menu', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
+  'yaml', 'indententries', 'outline', 'menu', 'card', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
   'tagtokdialect', 'elementdialect', 'textdialect', 'textdialect-tagstart', 'textdialect-text', 'textdialect-dir'];
 const NATIVE = (arg('targets') ?? '').split(',').filter((t) => t === 'go' || t === 'rust');
 // the harness builds the Go / Rust runners only for the targets named here
@@ -367,7 +367,7 @@ function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
     // moves back) are those behind such a place in the same list
     const starts = toks.filter((t, i) => i === 0 || /[{};>\n]$/.test(text.slice(toks[i - 1]!.off, t.off).trimEnd() || '\n'));
     for (let c = 0; c < 8; c++) {
-      const t = toks.length ? pick(rnd, toks) : { off: rnd(text.length + 1), end: 0 };
+      const t = toks.length ? pick(rnd, toks) : { off: whole(text, rnd(text.length + 1)), end: 0 };
       const at = starts.length && rnd(2) === 0 ? pick(rnd, starts).off : -1;
       const e: Edit = at >= 0 ? [at, at, pick(rnd, BLOCKS)] : toks.length && rnd(3) === 0 ? [t.off, t.end, ''] : [t.off, t.off, rnd(4) ? pick(rnd, OPENS) : pick(rnd, P.ins)];
       if (freshOf(lib, cut(text, e)) !== null) continue;

@@ -140,7 +140,7 @@ export function relexMode(ir: ParserIR, leafToks?: number, stepsElements?: true)
     ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
     ...(lexReadsGoal(ir) ? { goal: true } : {}),
     ...(window && ir.slash !== undefined ? { again: true } : {}),
-    template: window && !!ir.tpl,
+    template: window && !ir.indent && !!ir.tpl,   // (an indent grammar's holes: indent-family.ts IndentRelex.holes)
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
     inert: window && !!ir.elements && elementInertAt(ir.elements) ? ir.elements.root!.inert!.prefix : '',

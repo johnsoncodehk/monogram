@@ -960,11 +960,11 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // a line comment that can end where a Newline token begins (P10's insertion point,
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
-// token before it), and indentframe / outline / menu / yaml (an indent lexer: zero-width layout tokens, token flags
+// token before it), and indentframe / outline / menu / card / yaml (an indent lexer: zero-width layout tokens, token flags
 // (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), and javascriptreact /
 // typescriptreact / tagtokdialect (a container whose names are a rule's: riEndName, with and without slash forms), and xml
 // (html's repairs with names compared exactly), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'outline', 'menu', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'typescriptreact', 'tagtokdialect', 'xml']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'outline', 'menu', 'card', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc', 'javascriptreact', 'typescriptreact', 'tagtokdialect', 'xml']);
 for (const p of await prepareAll(selectedCases((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

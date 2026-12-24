@@ -62,7 +62,8 @@ interface TokenOptions {
   // A template-literal token: the engine tokenizes its `interpOpen … interpClose` holes. The rule
   // that parses a hole belongs to each REFERENCE of the token, not to the token (TypeScript's
   // template-literal type and its template-literal expression share one token): a bare reference
-  // takes the grammar's `expression` rule, `withHoles(token, rule)` names another.
+  // takes the grammar's `expression` rule, `withHoles(token, rule)` names another. In a grammar with
+  // `indent`, a line break inside a hole is white space: no Indent, Dedent or Newline token stands in one.
   template?: { open: string; interpOpen: string; interpClose: string; holeCtx?: Readonly<Record<string, boolean>> };
   regexContext?: {
     divisionAfterTypes?: string[];

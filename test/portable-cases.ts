@@ -1917,6 +1917,21 @@ export const CASES: Case[] = [
     reject: ['\u0301a', 'a: \u0301', '$\u0301 = 1', 'a😀', '😀', '9é', '$', '$9 = 1', 'a\u00a0b: 1', 'entre\u0301e 1', '$a é', 'é\n   à\n  ü', 'when é', 'é: [à', 'é: [\nà]', 'é(à'],
   },
   {
+    // An indentation language with template literals (fixtures/card.ts): over lines, in brackets, one in another's hole, braces in a hole.
+    grammar: 'card', path: './fixtures/card.ts',
+    accept: ['', 'a = `x`', '``', 'a = `x ${b} y`\n  c', 'a = `x\n  y ${b}\nz`\nc', '`x`\n`${a}`', 'a(b=`x${c}` d)\n  e', 'a(\n b=`x${\n c\n}`\n)\nd', 'a = `${b + `y${c}`} ${d}`', 'a = `${ {b: `${ {c: 1} }` d: 2} }`',
+      'a = `\\`x\\${b}`', 'a = `\\\\${b}`', 'a = `${b}${c}${d}` + e', 'a\n  b = `x\ny`\n  c\nd', 'a = `$ {b} $`', 'a = `é${b}𝒳`\n  `ü`', 'a = {b: `}`}', 'a = `//`\nb', 'a = `x${b}\r\n${c}`\r\n  d', 'a = {b: 1} + `x`', 'a = `${b}}` // n\n\n  c',
+      // a line break in a hole is white space, whatever stands around the template
+      'a = `${\nb}`\nc', 'a = `${\n  b\n}`\n  c\nd', 'a\n  b = `${\nc // n\n\n   + d}`\n  e', 'a = `${b\n}`', 'a = `${b\r\n    }`\r\nc', '`${\n{\nb:\n1}}`\n`${`\n${\nc}`\n}`'],
+    reject: ['`', 'a = `x', 'a = `x${b', 'a = `x${b}', 'a = `x${b}y\n  c\nd', 'a\n  b = `x\n  c\nd', 'a = `${}`', 'a = `${b c}`', 'a = \\`x`', 'a = `x`y`', 'a = }`', 'a(`x`)', 'a = `${ {b: 1 }`', 'a(b=`${c)}`', 'a = `${`x}`', 'a = `\\', 'a = `${b\\}`', 'a = `x`// n\nb'],
+  },
+  {
+    // A free text spelled as a punctuation literal is not that literal (fixtures/freetext.ts).
+    grammar: 'freetext', path: './fixtures/freetext.ts',
+    accept: ['', 'a(b=c d=`x ${e} y`)', 'if a', '= = ${', '=\n  if b\n  = `x`', '1 `x ${b}`'],
+    reject: ['a = b', 'a = `x`', 'a =', 'if =', 'a(b= =)', 'a ${'],
+  },
+  {
     // Rules parsed on their own (fixtures/startrules.ts; EmitOptions.entries): with operators, one the entry does not reach.
     grammar: 'startrules', path: './fixtures/startrules.ts',
     accept: ['', 'a=1;', 'a=1; b=(2+a)*3;'], reject: ['a', 'a=? x;', 'where a'],

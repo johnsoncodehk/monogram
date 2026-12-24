@@ -1656,7 +1656,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   // The lexer's bracket-head and template-depth stacks, bounded by nesting depth: lexInto reuses
   // the capacity of the ones in stk (a reused builder's) and leaves them there.
   // (a root region's tag records too: its root frame holds one from the first token on)
-  const stkFields = [lexReadsGoal(ir) ? '\tgw uint8 // the goal of the lex\n' : '', rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n\tlv logView // the log as the running lex reads it\n' : ''].join('');
+  const stkFields = [lexReadsGoal(ir) ? '\tgw uint8 // the goal of the lex\n' : '', rx ? '\tparenHead []bool\n' : '', (tpl && !ir.indent) || el ? '\ttemplateStack []int\n' : '', el?.root && elementTagAt(el) ? '\ttagAt []int\n' : '', hasSlashSkips(ir) ? '\tsl []int32 // the last lex\'s slash tokens (cursor.algo.ts slAt)\n' : '', ir.slash ? '\tlg []int // the parse\'s log (rxLc)\n\tlv logView // the log as the running lex reads it\n' : ''].join('');
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goRoom(hasSites(ir) || hasEntrySites(ir))}${goLexErr()}`;

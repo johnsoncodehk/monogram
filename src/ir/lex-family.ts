@@ -2032,7 +2032,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       const n = t.kind === 'pattern' || t.kind === 'runBail' ? charsBefore(t.pattern, 0) : 0;
       if (n > 1) throw new Error(`lex-family: token ${t.name} reads ${n} characters before its start; an incremental document of this lexer mode keeps tokens after an edit that such a read could reach (one character is the limit)`);
     }
-    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }, open));
+    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)), mayBePunct: (t) => signLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)).length > 0 }, open));
     if (ir.elements?.root) b.fns.push(...rootFns(ir, ir.elements, b));
     if (ir.container) b.fns.push(...containerFns(ir.container));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string').map((c) => c.tok!)));
@@ -2201,7 +2201,8 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     }
   }
   // An identifier whose escapes spell no IdentifierName (its scanner's lexer error).
-  scannedTokens(ir).filter((t) => ir.identLike.includes(t.name)).forEach((t, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, t.name))), [
+  // (an indent grammar's names have no escapes: parser-ir.ts indentPlanOf)
+  if (!ir.indent) scannedTokens(ir).filter((t) => ir.identLike.includes(t.name)).forEach((t, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, t.name))), [
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_e${j}`, UNSET),
     if_(lt(`ld_e${j}`, I(-1)), [diag(dk.badEscape, 'ld_kid')]),
   ])));

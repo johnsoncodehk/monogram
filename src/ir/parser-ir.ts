@@ -4453,7 +4453,6 @@ function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): Inde
   if (grammar.elements) no('an element region');
   for (const t of grammar.tokens) {
     if ((t.identifier || t.identifierPrefix) && takesUnit(t.pattern, 0x5c)) no(`an identifier token whose pattern can take a backslash (${t.name}: the escapes in a name)`);
-    if (t.template) no(`a template token (${t.name})`);
     if (t.regexContext || t.flags.includes('regex')) no(`a regex token (${t.name})`);
   }
   if (gtComposites(grammar).length) no("composed '>' operators");

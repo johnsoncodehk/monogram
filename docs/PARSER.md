@@ -22,8 +22,8 @@ parser is 3.4 to 4.3 times faster.)
 Both give the same tree and stop at the same place. **Ship the generated parser** to your users. Take the interpreter while the
 grammar still changes from day to day, and for a grammar your program makes at run time.
 
-What a generated parser cannot do yet: in a grammar with `indent`, have a `template` token, `rawBlock`, or an `identifier` token whose pattern takes a backslash.
-`emitParser` refuses these three by name; the interpreter has them all.
+What a generated parser cannot do yet: in a grammar with `indent`, have `rawBlock`, or an `identifier` token whose pattern takes a backslash.
+`emitParser` refuses both by name; the interpreter has them.
 
 ## The whole way, for a small language
 

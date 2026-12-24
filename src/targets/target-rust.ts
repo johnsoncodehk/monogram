@@ -1970,7 +1970,7 @@ ${inlAlways}${rsPush('self.acc', 'self.total')}${inlAlways}    fn emit(&mut self
   // registers, which a by-reference field costs about 14 instructions per token (Callgrind, CI:
   // checker.ts lex 79.9M by value vs 84.7M by reference). A lexer error is returned, so they come
   // back after one too.
-  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', tpl || el ? 'template_stack: Vec<i64>' : '', el?.root && elementTagAt(el) ? 'tag_at: Vec<i64>' : '', ir.slash ? 'tr: Trail' : '', lexReadsGoal(ir) ? 'gw: u8' : ''].filter(Boolean);
+  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', (tpl && !ir.indent) || el ? 'template_stack: Vec<i64>' : '', el?.root && elementTagAt(el) ? 'tag_at: Vec<i64>' : '', ir.slash ? 'tr: Trail' : '', lexReadsGoal(ir) ? 'gw: u8' : ''].filter(Boolean);
   const lexStacks = `/// The lexer's transient stacks (bracket heads, template depths), kept across lexes by a reused builder.
 #[derive(Default)]
 struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
@@ -2619,7 +2619,8 @@ ${emitCandMemoFamily(rustLowering, ir, [], recovery).split('\n').map((l) => (l ?
 // cap_open / cap_close (rebindRuntimeRs): a cap at token i, and its end (c: the cap around it, found by its offset: a
 // demand under the inner one relexed the list).
 // Every cache by token index starts again.
-const rsToksNew = (ir: ParserIR, p: string): string => `${hasRebind(ir) ? ` ${p}.rbm_new();` : ''}${rsNeed('memo') ? ` ${p}.mm_toks = (0, 0);` : ''}${rsNeed('bm_at') ? ` ${p}.bm = bm_open(&mut ${p}.bm, &mut ${p}.bm_log); ${p}.bm_none = usize::MAX;` : ''}`;
+// (a re-bind's memo starts its next epoch by itself; only a re-lex in the middle of one, with slash forms, must: rbmNew)
+const rsToksNew = (ir: ParserIR, p: string): string => `${hasRebind(ir) && ir.slash ? ` ${p}.rbm_new();` : ''}${rsNeed('memo') ? ` ${p}.mm_toks = (0, 0);` : ''}${rsNeed('bm_at') ? ` ${p}.bm = bm_open(&mut ${p}.bm, &mut ${p}.bm_log); ${p}.bm_none = usize::MAX;` : ''}`;
 function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): string {
   const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir), mend = recovery && hasMend(ir);
   return `${mend ? `    fn lex_tot(&self, t: &mut Vec<Tok>, stk: &mut LexStacks) { if stk.tr.md { stk.tr.so.clear();${sk ? ' stk.tr.sl_ok = false;' : ''} let went = std::mem::take(&mut stk.tr.went); *t = mend_toks(self.src${gwRs(ir, 'self.gw')}, Some(&mut stk.tr), false, &went).0; stk.tr.went = went; } else { lex_into_t_all(self.src, t, stk); } }
@@ -6157,7 +6158,7 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==', true) === null ? '' : `    if let Som
         lexd = lex_diagnostics(src, &p.toks, &lex_flags(src, &p.toks));
         ${ir.slash ? `match strict_in(p, lex, src) { Ok(h) => return (Some(h), Vec::new(), None, (0, 0, 0, 0)), Err(d) => strict_lex = Some(d) }
         lex_tr(p, lex, src, true);` : `strict_lex = Some(strict_in(p, lex, src));
-        p.toks.edit(|t| lex_into_t(src, t, lex));`}
+        p.toks.edit(|t| lex_into_t(src, t, lex));${rsToksNew(ir, 'p')}${rsNeed('cfm') ? ' p.cfm_open();' : ''}`}
     }
     let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new()${own ? ', &mut None' : ''});${ir.slash ? `
     // (its tokens, in the forms this parse demanded, are more than a tree can name: no root, and parse()'s error)

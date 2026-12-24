@@ -3377,7 +3377,7 @@ ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${i
 ${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
   if (mend && mendAsk(src, ts)) {
     ${ir.slash ? `const [mts, did, went] = mendToks(src${gwTs(ir, '_gw')}, true, []);` : `const mts = mendToks(src${gwTs(ir, '_gw')}), did = mendToks_r1;`}
-    if (did) { ts = toks = mts;${ir.slash ? ' _went = went; toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
+    if (did) { ts = toks = mts;${ir.slash ? ' _went = went; toksNew();' : `${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
   }
 ` : ''}  if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
@@ -3401,7 +3401,7 @@ ${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
   _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
   ${ir.slash ? 'kpEnd(); _lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
 ${hasMend(ir) ? `  // (a rejected text whose mended tokens need no repair: its own tokens say what is wrong)
-  if (_mdd && all.length === 0) { toks = ts0;${ir.slash ? ' toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} return parseTotalToks(src, ts0, soft, lexd0, builder, false); }
+  if (_mdd && all.length === 0) { toks = ts0;${ir.slash ? ' toksNew();' : `${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} return parseTotalToks(src, ts0, soft, lexd0, builder, false); }
 ` : ''}  return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
 /** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */
