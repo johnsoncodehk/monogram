@@ -26,6 +26,8 @@ declare let cutHit: bool;
    Each engine entry that sets the token list sets both to 0, a stretch no range fits in. */
 declare let slLo: idx;
 declare let slHi: idx;
+/* How many tokens slashSeek has read looking for a slash itself, since slLo and slHi were last set to 0 (set to 0 with them). */
+declare let slRan: idx;
 
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 // @inline @method
@@ -259,6 +261,13 @@ export function closesBefore(open: lid, close: lid, end: idx): bool {
 export declare function slAt(k: int): idx;
 // @method @reads
 export declare function slLen(): int;
+/* Whether that list is there without making it: the lexer's, for the text's first parse. An edit's parse has none, nor has one after a
+   slash was lexed again. */
+// @method @reads
+export declare function slHas(): bool;
+// Whether token i is a slash token: one that the list has.
+// @method @reads
+export declare function slashTok(i: idx): bool;
 
 // Whether a slash token lies strictly between tokens a and b (no call while they fit the stretch).
 // @inline @method
@@ -267,12 +276,44 @@ export function slashIn(a: idx, b: idx): bool {
   return slashSeek(a, b);
 }
 
+/* The first slash token of tokens i to lim, or lim. What it reads is counted (slRan). */
+// @method
+export function slashFrom(i: idx, lim: idx): idx {
+  let j: idx = i;
+  while (j < lim && !slashTok(j)) j = j + 1;
+  slRan = slRan + j - i;
+  return j;
+}
+
 /* slashIn where the range leaves the stretch: the stretch around a (the first slash token past a, by
-   halving the list) becomes the cursor's. */
+   halving the list) becomes the cursor's. Without a list it reads on from a to the first slash token or to b, and over the
+   tokens of the stretch at once, so brackets inside each other are read once, whichever asks first: making the list reads every
+   token of the text, which was a quarter to two thirds of an edit. What it reads itself is counted, since a parse can still go
+   back to brackets it has left: past half of the tokens the next question makes the list. So all of it is at most that half, one
+   range and the list, whatever the order of the questions. */
 /* @rare: kept out of line so the bracket checks, which are inlined into the parse, stay their size
    (measured inlined: Rust's checker.ts +0.28% instructions, almost all in the callers' inlining). */
 // @method @rare
 export function slashSeek(a: idx, b: idx): bool {
+  if (slRan <= toks.length >> 1 && !slHas()) {
+    let lo: idx = slLo;
+    let i: idx = slHi;
+    if (a < lo || a >= slHi) {
+      slLo = a;
+      i = a + 1;
+      if (i <= lo && lo < b && lo < slHi) {
+        i = slashFrom(i, lo + 1);
+        if (i <= lo) {
+          slHi = i;
+          return true;
+        }
+        i = slHi;
+      }
+    }
+    if (i < b) i = slashFrom(i, b);
+    slHi = i;
+    return i < b;
+  }
   let l: int = 0;
   let h: int = slLen();
   while (l < h) {

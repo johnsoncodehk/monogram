@@ -112,8 +112,9 @@ const LENGTH_READ = /\b_te\b(?! = )/g;
 // candidate's end, which it examined: within the extent already, so they need no note; and the
 // token tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
-// (capCut finds the capped count again in a re-lexed list, by offset; slLen lists the slash tokens of the whole text.)
-const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx', 'capCut', 'slLen'];
+// (capCut finds the capped count again in a re-lexed list, by offset; slLen lists the slash tokens of the whole text; slashFrom
+// looks for one between a bracket and its close, which the bracket check has read.)
+const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx', 'capCut', 'slLen', 'slashFrom'];
 // The re-bind's scan under slash forms keeps its candidate and its end as text offsets (rebind.algo.ts
 // `relex`): rbOff(i), where token i begins, and rbAt(o), the first token at or past offset o, a binary
 // search. The tokens the search probes on its way may lie past the extent, but its answer r is a fact

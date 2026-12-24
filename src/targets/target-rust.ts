@@ -1166,7 +1166,7 @@ fn cut_off(e: &Option<LexErr>) -> bool { matches!(e, Some(e) if e.kind == ${E_CU
 struct Win { step: Option<WinStep>, gm: Vec<AlignMeta>, gl: Vec<isize>, mt: Vec<AlignMeta>, ml: Vec<isize> }
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool,${STAY_RS && ir.elements?.signature ? ' sig: bool,' : ''} win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool, went: Vec<isize>' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
+struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool,${STAY_RS && ir.elements?.signature ? ' sig: bool,' : ''} win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize, sl_ran: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool, went: Vec<isize>' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, so: t.so, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -2695,7 +2695,7 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         self.tr = stk.tr;${sk ? ' self.tr.sl_ok = false;' : ''}
         if t != self.toks { panic!("a kept token list is not what the text lexes to"); }
     }
-` : ''}` : ''}    fn toks_new(&mut self) {${rsToksNew(ir, 'self')}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0;' : ''} }
+` : ''}` : ''}    fn toks_new(&mut self) {${rsToksNew(ir, 'self')}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0; self.tr.sl_ran = 0;' : ''} }
     fn lg_conflict(&mut self, o: isize) {
         if self.deep_at < 0 { self.deep_at = ${rb ? 'self.rb_at(o)' : 'self.toks.partition_point(|t| (t.off as isize) < o) as isize'}; self.bud -= ${DEPTH_STICKY}; self.tr.conf = 1; }
     }
@@ -4731,7 +4731,7 @@ ${compLeadLids(ids).length > 0 ? '' : `        self.saw(self.pos + n + 1);
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && rsNeed(snake(f))) || ((f === 'slashIn' || f === 'slashSeek') && rsNeed('sl')), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
+${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && rsNeed(snake(f))) || ((f === 'slashIn' || f === 'slashFrom' || f === 'slashSeek') && rsNeed('sl')), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
     ${RS_INLINE}
     fn follow_in(&self, k: isize, i: usize) -> bool { in_token_set(k as usize, &self.toks[i]) }
 ` : ''}${rsNeed('bm_at') ? `    /// The bracket matches' cells (cursor.algo.ts bm_at); a document's parser is given its document's (bm_open).
@@ -4753,11 +4753,17 @@ ${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent
     fn bm_none_set(&mut self) { if self.toks.len() < self.bm_none { self.bm_none = self.toks.len(); } }
 ` : ''}${rsNeed('sl') ? `    ${RS_INLINE}
     fn sl_at(&self, k: isize) -> usize { self.tr.sl[k as usize] as usize }
+    fn sl_has(&self) -> bool { self.tr.sl_ok }
+    fn slash_tok(&self, i: usize) -> bool {
+        let toks = &self.toks;${hasRebind(ir) ? ' let cf = &self.tr.cf;' : ''}
+        let at = |k: usize| ${hasRebind(ir) ? 'if k < toks.len() { &toks[k] } else { &cf[k - toks.len()] }' : '&toks[k]'};
+        let t = at(i);
+        ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${shared.elementFn('guess')}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')}
+    }
     fn sl_len(&mut self) -> isize {
         if !self.tr.sl_ok {
             self.tr.sl.clear(); self.tr.sl_ok = true;
-${ir.elements?.signature ? `            let toks = &self.toks;${hasRebind(ir) ? ' let cf = &self.tr.cf;' : ''}
-            let at = |k: usize| ${hasRebind(ir) ? 'if k < toks.len() { &toks[k] } else { &cf[k - toks.len()] }' : '&toks[k]'};\n` : ''}            for (i, t) in self.toks.iter()${hasRebind(ir) ? '.chain(&self.tr.cf)' : ''}.enumerate() { if ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${shared.elementFn('guess')}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')} { self.tr.sl.push(i as u32); } }
+            for i in 0..self.toks.len()${hasRebind(ir) ? ' + self.tr.cf.len()' : ''} { if self.slash_tok(i) { self.tr.sl.push(i as u32); } }
         }
         self.tr.sl.len() as isize
     }
@@ -4944,7 +4950,7 @@ const rustLowering: Lowering = {
   // `parse`: the parse the recovery interpreter drives (`p`); the trail's fields and the row table's are structs of their own.
 // The look extent is kept where the parser's X says so (look_max); the recovery interpreter drives one that keeps it.
   engineSet: (f, parse, v) => (!parse && (f === 'max_look' || f === 'peek_end') ? [`if X { self.${f} = ${v}; }`] : null),
-  engine: (f, parse) => !parse && (f === 'max_look' || f === 'peek_end') ? `self.${f === 'max_look' ? 'look_max' : 'peek_last'}()` : `self.${parse ? 'p.' : ''}${f === 'cfm_n' ? 'cfm.n' : f === 'sl_lo' || f === 'sl_hi' || f === 'conf' ? `tr.${f}` : f === 'rec' || f === 'tn' || f === 'rb' ? `st.${f}` : f}`,
+  engine: (f, parse) => !parse && (f === 'max_look' || f === 'peek_end') ? `self.${f === 'max_look' ? 'look_max' : 'peek_last'}()` : `self.${parse ? 'p.' : ''}${f === 'cfm_n' ? 'cfm.n' : f === 'sl_lo' || f === 'sl_hi' || f === 'sl_ran' || f === 'conf' ? `tr.${f}` : f === 'rec' || f === 'tn' || f === 'rb' ? `st.${f}` : f}`,
   units: UNITS,
   ident: (n) => rsIdent(snake(n)),
   num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', byte: 'u8' },

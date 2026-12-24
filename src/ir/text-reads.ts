@@ -12,7 +12,7 @@ export const TEXT_READS: Record<string, readonly [reads: string, why: string]> =
   enPeekLines: ['1 2 1', 'a line feed typed or deleted inside a token, in a grammar with elements'],
   headLeafText: ['1 2 2', 'a token whose text becomes a literal, or stops being one'], opLid: ['1 0 0', 'the same; and a token of several characters of an operator is not edited inside'],
   // the document keeps no tree after a parse that asked (`stay`)
-  lgSig: ['1 1 1', 'sigAsk'], slLen: ['1 1 1', 'the slash tokens\' list, read only where a form is demanded (lgPush) or lgSig asked'],
+  lgSig: ['1 1 1', 'sigAsk'], slashTok: ['0 1 1', 'whether a token is a slash, read only where a form is demanded (lgPush) or lgSig asked'], slashFrom: ['1 0 0', 'slashTok, in the loop'],
   rxNone: ['1 1 1', 'a demand: lgPush drops the row table, and without one no tree is kept'], relexWin: ['3 1 0', 'as rxNone'], winLex: ['0 2 1', 'as rxNone'], kpLex: ['1 1 2', 'as rxNone'], kpOld: ['1 1 2', 'as rxNone'],
 };
 // Reads by the lexer (a text's tokens and errors, which the edit's relex compares) and by the writer of a message (written again after the edit).

@@ -2071,7 +2071,7 @@ function siteHold(st: SiteDoc): boolean {
 function runW<H>(builder: Builder<H>): H | null {
   pos = 0;${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
   lookReset();
-  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = slRan = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -2865,7 +2865,7 @@ function bmPut(i: number, v: number): void {
   _bm[i] = v;
 }
 function bmNoneOk(): boolean { return ${T.n()} <= _bmNone; }
-function bmNoneSet(): void { if (${T.n()} < _bmNone) _bmNone = ${T.n()}; }${hasSlashSkips(ir) ? `\nfunction slAt(k: number): number { return _sl[k]!; }\nfunction slLen(): number { if (toks !== _slOf) { _sl = []; for (let i = 0; i < ${T.n('toks')}; i++) { const t = ${T.at('i')}; if (${slashToksTs(ir, ids, guessFn)}) _sl.push(i); } _slOf = toks; } return _sl.length; }` : ''}
+function bmNoneSet(): void { if (${T.n()} < _bmNone) _bmNone = ${T.n()}; }${hasSlashSkips(ir) ? `\nfunction slAt(k: number): number { return _sl[k]!; }\nfunction slHas(): boolean { return toks === _slOf; }\n// cursor.algo.ts slashFrom, without a call for each token\nfunction slashFrom(i: number, lim: number): number { const ts = toks, a = i; for (; i < lim; i++) { const t = ${T.at('i', 'ts')}; if (${slashToksTs(ir, ids, guessFn)}) break; } slRan += i - a; return i; }\nfunction slLen(): number { if (!slHas()) { _sl = []; for (let i = slashFrom(0, ${T.n('toks')}); i < ${T.n('toks')}; i = slashFrom(i + 1, ${T.n('toks')})) _sl.push(i); _slOf = toks; } return _sl.length; }` : ''}
 ` : ''}// Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
@@ -3036,7 +3036,7 @@ function kpLex(): number { const u = toks; setToks(${lexT}); let q = 0; while (q
 function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i; while (q < ${T.n()} && q - i < t.length && tok_eq(${T.at('q')}, ${T.at('q - i', 't')})) q++; return q; }
 function kpNow(): void { _kl = _lg.slice(); _kg = enGen(); }
 function kpCut(): void { _kp.shift(); }
-${TRAIL_VERIFY ? "function kpCheck(): void { const t = " + lexT + "; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ` rbmNew();${(ir.memo?.length ?? 0) > 0 ? ' _mmN = -1;' : ''}` : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
+${TRAIL_VERIFY ? "function kpCheck(): void { const t = " + lexT + "; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ` rbmNew();${(ir.memo?.length ?? 0) > 0 ? ' _mmN = -1;' : ''}` : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = slRan = 0;' : ''} }
 ${relexCuts(ir) ? `let _cutAsk = false, _cutOpen = false;
 // Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
 function cutOff(e: LexErr | null): boolean { return e !== null && e.kind === ${E_CUT}; }
@@ -3091,7 +3091,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 let _capped = false;
-${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
+${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0, slRan = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn, slashSeek)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
@@ -3130,7 +3130,7 @@ function cfmBud(): number { return _bud; }
 function cfmLeft(): number { return _bud + _room; }
 function cfmTake(b: number): void { if (b > _bud) { _room -= b - _bud; _bud = b; } }${inKey(ir, 'failmemo', 'name') ? '\nfunction cfmMk(): number { return _mk; }' : ''}
 ${emitCandMemoFamily(tsLowering, ir, [], recovery)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash, false /* no END_TOKEN, unlike Rust and Go: V8 checks every element read against the array's length itself, and an end token measured no faster */)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)) && f !== 'slashFrom', !!ir.slash, false /* no END_TOKEN, unlike Rust and Go: V8 checks every element read against the array's length itself, and an end token measured no faster */)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -3301,7 +3301,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   setToks(ts);`}
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;${ir.slash ? '\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false; if (_ks.length + _kp.length > 0) kpEnd();' : ''}
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = slRan = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _marks = [];

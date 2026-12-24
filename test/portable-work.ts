@@ -649,7 +649,9 @@ const PAST_READS = 10, ARROW_READS = 6;
   const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
   const src = emitParser((await import('../javascript.ts')).default, tsTarget, { recovery: true });
   if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
-  writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+  const slashRun = 'slRan += i - a;';
+  if (!src.includes(slashRun)) throw new Error('portable-work: the TS parser\'s slashFrom() is not where the slash count expects it');
+  writeFileSync(file, `export const reads = { n: 0 }, slashes = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;').replace(slashRun, `${slashRun} slashes.n += Math.min(i + 1, lim) - a;`)}\nexport const slashAsk = (list: Tok[] | null, a: number, b: number): boolean => { if (list !== null) { setToks(list); toksNew(); } return slashIn(a, b); };\n`);
   const m = await import(file);
   const perToken = (s: string): [number, number] => { m.reads.n = 0; const t = m.parseTotal(s, m.cstBuilder); return [m.reads.n / m.tokenizeTotal(s).length, t.errors.length]; };
   const ladder = 'a || a && a | a ^ a & a == a < a << a + a * (';
@@ -670,6 +672,44 @@ const PAST_READS = 10, ARROW_READS = 6;
   const arrows = (d: number): string => (d === 0 ? 'h( (q1);' : `f({ a: 1, b: { c: () => { ${arrows(d - 1)} const z = { p: 1, q: 2 }; } } });`);
   const [a8] = perToken(arrows(DEEP)), [a16] = perToken(arrows(2 * DEEP));
   check(`javascript ts: a \`(\` left open in arrow blocks — total parsing remembers what failed around a block`, a16 / a8 <= ARROW_READS, `${a8.toFixed(2)} reads per token in ${DEEP} blocks, ${a16.toFixed(2)} in ${2 * DEEP} (×${(a16 / a8).toFixed(2)})`);
+  // Whether a slash stands between two tokens (cursor.algo.ts slashSeek), asked in any order, is what a plain search says. An answer that
+  // takes a token for read that was not (between the range asked and the stretch known) gave no other tree in 24,302 fuzzed edits and
+  // 1,301 texts made for it, so it is asked here.
+  {
+    const [name, division] = m.tokenize('a / b') as [unknown, unknown];
+    let at = 7, asked = 0, wrong = 0;
+    const rnd = (n: number): number => ((at = (at * 1103515245 + 12345) >>> 0) >>> 8) % n;
+    for (let r = 0; r < 500; r++) {
+      const n = 1 + rnd(60), one = 1 + rnd(12), list = Array.from({ length: n }, () => (rnd(one) === 0 ? division : name));
+      for (let q = 0; q < 40; q++) {
+        const a = rnd(n), b = a + rnd(n - a + 1);
+        asked++;
+        if (m.slashAsk(q === 0 ? list : null, a, b) !== list.slice(a + 1, b).includes(division)) wrong++;
+      }
+    }
+    check('javascript ts: a slash between two tokens — found in any order of questions', wrong === 0, `${wrong} of ${asked} answers wrong`);
+  }
+  // With elements a token is also asked by the tokens before it (a `(` behind `<T>`): the slashes found by index are those the lexer lists.
+  // A loop that tested one token and looked before another passed the edit fuzz of all four grammars with a slash.
+  {
+    const file = join(dir, 'typescriptreact-slashes.ts');
+    writeFileSync(file, `${emitParser((await import('../typescriptreact.ts')).default, tsTarget)}\nexport const slashLists = (s: string): number[][] => { const [, ts, , sl] = scanMetaToks(s); _src = s; setToks(ts); toksNew(); slLen(); return [sl, _sl]; };\n`);
+    const [lexer, found] = (await import(file)).slashLists('let a = b / 2, f = <T>(x: T) => x / 1; a /= (g<T>(a), h(a)); r = /[(]/; e = <p>(a) => b</p>; e = <p>(a / b)</p>; (c);'.repeat(3));
+    check('typescriptreact ts: the slashes found by index are those the lexer lists', lexer.length > 20 && lexer.join() === found.join(), `lexer ${lexer.join()}, found ${found.join()}`);
+  }
+  // The tokens a bracket check asks whether they are a slash (cursor.algo.ts slashSeek), in one key. After an edit it listed the slashes
+  // of the whole text, a quarter to two thirds of the key; and arrow heads in each other, which ask from the inside out, are read once,
+  // not once a level.
+  const slashes = (s: string): number => {
+    const d = m.createDoc(s), at = s.indexOf('abc') + 1;
+    d.edit([{ start: at, end: at, text: 'q' }]);
+    m.slashes.n = 0;
+    d.edit([{ start: at, end: at, text: 'q' }]);
+    return d.root() === null ? NaN : m.slashes.n;
+  };
+  const heads = (d: number, n: number): string => `x = ${'(p = '.repeat(d)}abc${') => 1'.repeat(d)};\n${'a = (b);\n'.repeat(n)}`;
+  const [short, long, twice] = [slashes(heads(20, 1000)), slashes(heads(20, 4000)), slashes(heads(40, 4000))];
+  check('javascript ts: a key in arrow heads — the tokens asked for a slash grow with the heads, not with the text', short > 0 && long === short && twice <= 2.2 * short, `${short} with 1,000 statements behind it, ${long} with 4,000, ${twice} in twice as many heads`);
   summary.push(`javascript ts total parsing past the nesting limit: ${Object.keys(PAST).length} shapes, largest ×${worst.toFixed(2)} the reads per token under the limit`);
 }
 // ── Total parsing of a text with one error (recovery-family.ts riIter) ──
