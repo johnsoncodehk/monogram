@@ -2335,16 +2335,31 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
   }`}
 }
 ` : ''}`;
+  // A state's count of brackets, which can be large, stands above its other fields: a number below 2^30 is not an object of its own in V8. With the
+  // open frames on top nearly every state of a YAML document was one, and a key took 3% longer.
   const code = `export type Edit = { start: number; end: number; text: string };
-// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): pd/fd/td are the
-// paren, flow and frame depths, flags lc/lb/hd. All constructions go through mk_align for V8 hidden-class monomorphism.
-type AlignMeta = { pd: number; fd: number; flags: number; td: number };
-function am_lc(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
-function am_lb(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
-function am_hd(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
-function mk_align(fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number): AlignMeta {
-  return { pd, fd, flags: (lc ? 1 : 0) | (lb ? 2 : 0) | (hd ? 4 : 0), td };
-}
+// A document's lexer state after a token, beside the token itself (its list of Toks, index for index), as one number, exact in every
+// field (relex-family.ts metaLayout).
+type AlignMeta = number;
+${{
+    brackets: `// flags (3 bits), the open frames (3), the open parens (29)
+function am_pd(m: AlignMeta): number { return m / 64 >>> 0; }
+function am_td(m: AlignMeta): number { return m >>> 3 & 7; }
+function am_lc(m: AlignMeta): boolean { return (m & 1) !== 0; }
+function am_lb(m: AlignMeta): boolean { return (m & 2) !== 0; }
+function am_hd(m: AlignMeta): boolean { return (m & 4) !== 0; }
+function mk_align(_fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number): AlignMeta {
+  return pd * 64 + td * 8 + (lc ? 1 : 0) + (lb ? 2 : 0) + (hd ? 4 : 0);
+}`,
+    flow: `// the open flow brackets
+function am_fd(m: AlignMeta): number { return m; }
+function mk_align(fd: number, _pd: number, _lc: boolean, _lb: boolean, _hd: boolean, _td: number): AlignMeta { return fd; }`,
+    word: `// whether a frame is open (1 bit), the low (16 bits) and the high half (15) of a word
+function am_fd(m: AlignMeta): number { return m >>> 1 & 0xffff; }
+function am_pd(m: AlignMeta): number { return m >>> 17; }
+function am_td(m: AlignMeta): number { return m & 1; }
+function mk_align(fd: number, pd: number, _lc: boolean, _lb: boolean, _hd: boolean, td: number): AlignMeta { return (td > 0 ? 1 : 0) + fd * 2 + pd * 0x20000; }`,
+  }[tsTarget.shared.metaLayout(ir)]}
 // A token moved by delta (mk_tok's field order: one object shape for every Tok).
 function shift_tok(t: Tok, delta: number): Tok { return { off: t.off + delta, end: t.end + delta, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }; }
 // list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
@@ -2535,7 +2550,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     index: 'number',
     expr: {
       index: (l, i) => ({ c: `${tsWrap(l, ATOM)}[${i.c}]`, prec: ATOM }),
-      metaInt: (cx, m, f) => cx.atom(`${tsWrap(m, ATOM)}.${f}`, 'int', 'number'),
+      metaInt: (cx, m, f) => cx.atom(`am_${f}(${m.c})`, 'int', 'number'),
       metaFlag: (cx, m, f) => cx.atom(`am_${f}(${m.c})`, 'bool', 'bool'),
       tokInt: (cx, t, f) => cx.atom(`${tsWrap(t, ATOM)}.${f}`, 'int', 'number'),
       tokNl: (cx, t) => cx.atom(`${tsWrap(t, ATOM)}.nl`, 'bool', 'bool'),
@@ -2547,10 +2562,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([, r]) => r.c).join(', ')})`, 'meta', 'meta'),
       shiftTok: (cx, t, d) => cx.atom(`shift_tok(${t.c}, ${d.c})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `tok_eq(${a.c}, ${b.c})`, ty: 'bool', nat: 'bool', prec: ATOM }),
-      metaEq: (_cx, a, b) => ({
-        c: ['pd', 'fd', 'flags', 'td'].map((f) => `${a.c}.${f} === ${b.c}.${f}`).join(' && '),
-        ty: 'bool', nat: 'bool', prec: TS_OPS.and[1],
-      }),
+      metaEq: (_cx, a, b) => ({ c: `${a.c} === ${b.c}`, ty: 'bool', nat: 'bool', prec: TS_OPS.eq[1] }),
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
       newList: (cx, ty) => cx.atom('[]', ty, ty, { owned: true }),
       noLog: () => { throw new Error('ts: the lexer reads the log from the module'); },
@@ -2565,7 +2577,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       // (a Tok is an object the list holds: moved where it is)
       shiftFrom: (_cx, l, from, d) => [`for (let j = ${from.c}; j < ${l}.length; j++) { ${l}[j].off += ${d.c}; ${l}[j].end += ${d.c}; }`],
       // (in a document's parse the list is a copy whose entries are the document's: the entry is copied first)
-      carryAt: (_cx, l, i, d, f) => [`${SLASH_TS ? `if (_gm !== null) ${l}[${i.c}] = { ...${l}[${i.c}] }; ` : ''}${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${f.c};`],
+      carryAt: (_cx, l, i, d, f) => [`${l}[${i.c}] += (${d.c}) * 64 + ((${l}[${i.c}] & 7 ^ ${f.c}) - (${l}[${i.c}] & 7));`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
       forEach: (v, l, body) => [`for (const ${v} of ${l}) {`, ...tsBlock(body), '}'],
       destructure: (_cx, s) => {

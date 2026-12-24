@@ -315,9 +315,12 @@ function metaOf(m: RelexMode, t: string): Expr {
 // config and a regex context or templates has no window (relexMode) and a root region with a regex context or a newline config is refused.
 //   brackets  lc, lb, hd; pd, the open parens; td, 3 bits (FRAMES_MAX)
 //   flow      fd, the open flow brackets, alone
-//   word      fd, 16 bits; pd, 15 bits, both only in a root region (its word is below 2^31 where td is 0) or fd alone in an indent grammar; td
+//   word      fd, 16 bits; pd, 15 bits, both only in a root region (its word is below 2^31 where td is 0) or fd alone in an indent grammar (the
+//             height of the indent stack, at most 65,535: past it lexing starts again nowhere); td
 // pd and fd count open brackets, each of them a token. Go and Rust refuse a text with more than LEAF_TOKS (2^25) tokens (E_FULL), and drop
-// the lists of one that has more also between two edits of a call (relexEdits `over`), so 26 bits hold either there. td counts the open frames and need not be exact: it is asked whether it is 0 (lexing starts again and joins the old
+// the lists of one that has more also between two edits of a call (relexEdits `over`), so 26 bits hold either there. TypeScript has no such
+// limit, but a string there has fewer than 2^29 characters (V8 refuses a longer one on every platform), so 29 bits do.
+// td counts the open frames and need not be exact: it is asked whether it is 0 (lexing starts again and joins the old
 // tokens only there), and the one place that compares two of them (windowRelexStep's `lim`, a grammar with slash forms: `brackets`) reads on
 // where they are equal, so two that stopped at FRAMES_MAX cost it reading and nothing else.
 export const FRAMES_MAX = 7;
