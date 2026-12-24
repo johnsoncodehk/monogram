@@ -75,6 +75,28 @@ carries the records.
     grammar draws both so. Its count falls from 2,915 to 2,894, from 7,870 to 7,854 and from 2,141 to 2,135 (TypeScript; first set, second set, third sample). The generated grammar's count
     on the first set falls by 2; its count of the second set at `2663b79b` was not repeated. `test/style-leaks.ts` took a rule that matches no character, and only
     holds the rule that begins at the same place, for a region that never ended.
+  - <a id="called-through-a-mark"></a>*A name called through `!`, 2026-12-24.* The `f` of `f!(x)` and the `b` of `a.b!(x)` were judged a variable and a property. `!` changes the type of what stands before it and
+    nothing else, so both are called, and `test/style-kinds.ts` already said so. VS Code's grammar draws them as it draws `f(x)`; the generated one did not when this was counted. Only `!` is
+    stepped through: the `f` of `(f)(x)` and `(f as A)(x)` is a value, as VS Code's grammar draws it too. Both counts now ask one function (`callOf` in `test/style-roles.ts`).
+    `new A!(x)` moved as well: two tokens that VS Code's grammar and ours draw as the called name were wrong for both, and are right. The same grammars, counted again:
+
+    | Tokens drawn wrong | Generated grammar | VS Code's grammar |
+    |---|---|---|
+    | TypeScript, first set | 28 -> 100 | 2,890 -> 2,814 |
+    | TypeScript, second set | 124 -> 230 | 7,852 -> 7,746 |
+    | TypeScript, second set at `2663b79b` | 1,027 -> 1,133 | the same |
+    | TypeScript, third sample | 153 -> 155 | 2,134 -> 2,132 |
+    | TypeScript, third sample, first count | 405 -> 407 | the same |
+    | TypeScript, fourth sample | 3 -> 8 | 1,032 -> 1,027 |
+    | TypeScript, fourth sample, first count | 18 -> 23 | the same |
+    | TSX, first set | 3 -> 25 | 2,412 -> 2,390 |
+    | TSX, second set | 19 -> 32 | 2,958 -> 2,945 |
+    | TSX, second set at `2663b79b` | 127 -> 140 | the same |
+    | TSX, third sample | 0 -> 1 | 439 -> 438 |
+    | TSX, third sample, first count | 5 -> 6 | the same |
+    | TSX, fourth sample, today and first count | 3 -> 4 | 888 -> 887 |
+
+    JavaScript and JSX did not move: they have no such `!`. The figures of the third and fourth samples further up in this list are the ones of their day.
   - *What is left, by cause* (counted on 2026-12-23 over the four samples, in TypeScript, TSX, JavaScript and JSX): 792 tokens drawn wrong.
 
     | What tells the right colour | Tokens | Projects | What they are |
@@ -121,7 +143,7 @@ carries the records.
   - *two looks*: a grammar draws the same thing in two styles, by the form it is written in alone.
 
   A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
-  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 56 places known to be right or wrong.
+  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 60 places known to be right or wrong.
 
   The table with the figures is in the [README](../README.md#conformance). By theme, the sum of the four languages over the four sets, on 2026-12-24:
 

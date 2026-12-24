@@ -159,6 +159,14 @@ function keywordRole(n: ts.Node): string {
 }
 const isTag = (n: ts.Node | undefined): boolean => !!n && (ts.isJsxOpeningElement(n) || ts.isJsxClosingElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningFragment(n) || ts.isJsxClosingFragment(n));
 
+/** What calls the name `n`, or the member `n` of `a.n`: a call, a `new` or a template. `!` changes the type of what stands before it and nothing else, so it is
+ *  stepped through (`through`), and nothing else is: the `f` of `(f)(a)` and of `(f as A)(a)` is a value here. test/style-kinds.ts asks this too. */
+export function callOf(n: ts.Node): { by: ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression; through: boolean } | undefined {
+  const callee: ts.Node = ts.isPropertyAccessExpression(n.parent) && n.parent.name === n ? n.parent : n;
+  let c = callee; while (ts.isNonNullExpression(c.parent)) c = c.parent;
+  const by = c.parent;
+  return ((ts.isCallExpression(by) || ts.isNewExpression(by)) && by.expression === c) || (ts.isTaggedTemplateExpression(by) && by.tag === c) ? { by, through: c !== callee } : undefined;
+}
 function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string {
   const p = n.parent, g = p.parent, text = n.text;
   // a tag name: `div`, `Foo`, `Foo.Bar`, `svg:rect`
@@ -199,11 +207,12 @@ function nameRole(n: ts.Identifier | ts.PrivateIdentifier, base: string): string
   if (ts.isPropertyAccessExpression(p) && p.name === n) {
     if (text === 'exports') return 'value.module';
     if (ts.isBinaryExpression(g) && g.left === p && isFunction(g.right)) return 'property.fn';
-    if (ts.isTaggedTemplateExpression(g) && g.tag === p) return 'method.call';
-    if (ts.isNewExpression(g) && g.expression === p) return 'class.new';
   }
+  const call = callOf(n);
+  // (a call that names its callee outright has its role from test/oracle.ts)
+  if (call && ts.isNewExpression(call.by) && (call.through || ts.isPropertyAccessExpression(p))) return 'class.new';
+  if (call && (ts.isTaggedTemplateExpression(call.by) || (call.through && ts.isCallExpression(call.by)))) return 'method.call';
   if (ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === K.EqualsToken && isFunction(p.right)) return 'variable.fn';
-  if (ts.isTaggedTemplateExpression(p) && p.tag === n) return 'method.call';
   let d: ts.Node = n; while (ts.isPropertyAccessExpression(d.parent) || (ts.isCallExpression(d.parent) && d.parent.expression === d)) d = d.parent;
   if (ts.isDecorator(d.parent)) return 'decorator';
   if (ts.isExternalModuleReference(p) || ts.isImportEqualsDeclaration(p) || ts.isExportAssignment(p) || ts.isNamespaceExportDeclaration(p)) return 'import.binding';

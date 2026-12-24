@@ -284,6 +284,18 @@ const PLACES: [lang: Lang, code: string, token: string, scopes: string, right: b
   ['ts', 'class A extends b.C {}', 'C', 'entity.other.inherited-class', true],
   ['ts', 'class A extends b.C {}', 'C', 'variable.other.property', false],                     // a base class, not a property
   ['ts', 'z.object({});', 'object', 'support.type.primitive', false],
+  ['ts', 'f!(x);', 'f', 'entity.name.function', true],                                        // `!` changes the type and nothing else: a call
+  ['ts', 'f!(x);', 'f', 'variable.other.readwrite', false],
+  ['ts', 'f!!(x);', 'f', 'entity.name.function', true],
+  ['ts', 'a.b!(x);', 'b', 'entity.name.function', true],
+  ['ts', 'a.b!(x);', 'b', 'variable.other.property', false],
+  ['ts', 'a!.b(x);', 'a', 'entity.name.function', false],                                      // the `b` of `a` is called, `a` is not
+  ['ts', 'f!<T>(x);', 'f', 'entity.name.function', true],
+  ['ts', 'new A!(x);', 'A', 'entity.name.function', true],
+  ['ts', 'new a.B!(x);', 'B', 'entity.name.function', true],
+  ['ts', 'f!`x`;', 'f', 'entity.name.function', true],
+  ['ts', '(f)(x);', 'f', 'entity.name.function', false],                                       // only `!` is stepped through: a value, as VS Code draws it
+  ['ts', '(f as B)(x);', 'f', 'entity.name.function', false],
   ['ts', 'x = /ab+/g;', '+', 'string.regexp keyword.operator.quantifier.regexp', true],
   ['ts', 'class A { @b.c() d }', 'c(', 'variable.other.property', true],
   ['ts', 'x = a < b;', '<', 'keyword.operator.relational', true],

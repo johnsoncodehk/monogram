@@ -16,7 +16,7 @@
 import ts from 'tsc-oracle';
 import { writeFileSync } from 'node:fs';
 import { Drawing, generated, LANGS, loadThemes, note, official, short, style, THEMES, type Group } from './style-grade.ts';
-import { isFunction, parseRoles, STATES, type RoleToken } from './style-roles.ts';
+import { callOf, isFunction, parseRoles, STATES, type RoleToken } from './style-roles.ts';
 import { corpus, refuseUnknown, sampleFiles, type CodeFile, type Lang } from './real-code.ts';
 
 const K = ts.SyntaxKind;
@@ -113,13 +113,8 @@ export function kindOf(t: RoleToken, text: string): Kind {
   if (role === 'type.decl') return as(`${role} [${t.parent}]`);
   if (role === 'import.binding' && (ts.isImportSpecifier(p) || ts.isExportSpecifier(p)) && p.propertyName) return as(p.name === n ? 'the name after `as`' : 'the name before `as`');
   if (role === 'const.fn' || role === 'variable.fn') return as(role, undefined, ts.isVariableDeclaration(p) ? (isFunction(p.initializer) ? functionForm(n) : 'the type of a function') : 'assigned');
-  if (role === 'method.call') return as(role, undefined, (ts.isCallExpression(p) ? p : p.parent as ts.CallExpression).typeArguments ? 'with type arguments' : '');
-  // `a.b!()` calls `b` as `a.b()` does
-  let callee: ts.Node = ts.isPropertyAccessExpression(p) && p.name === n ? p : n;
-  if (ts.isNonNullExpression(callee.parent)) {
-    while (ts.isNonNullExpression(callee.parent)) callee = callee.parent;
-    if (ts.isCallExpression(callee.parent) && callee.parent.expression === callee) return as('method.call', STATES['method.call'], 'called through `!`');
-  }
+  // (`a.b!()` calls `b` as `a.b()` does: `callOf` steps through the `!`, for both judges)
+  if (role === 'method.call') { const call = callOf(n); return as(role, undefined, call?.through ? 'called through `!`' : call?.by.typeArguments ? 'with type arguments' : ''); }
   if (role === 'property.access' && ts.isBindingElement(p)) return as('key of a pattern');
   if (role.startsWith('value.') || role === 'property.access' || role === 'type.qualifier' || role === 'class.heritage') {
     // two places a theme may tell apart (`a` alone, and the `a` of `a.b`), and the names their writer marked as constants
@@ -293,6 +288,10 @@ const ALIKE: [lang: Lang, a: string, tokenA: string, b: string, tokenB: string, 
   ['ts', 'class A { a: string }', 'a:', 'class A { a = 0 }', 'a ', true],
   ['ts', 'class A { a: string }', 'a:', 'x = { a: 0 };', 'a', false],
   ['ts', 'a.b!();', 'b', 'a.b();', 'b', true],
+  ['ts', 'a!.b();', 'a', 'a.b();', 'b', false],
+  ['ts', 'f!`a`;', 'f', 'f();', 'f', true],
+  ['ts', 'new A!();', 'A', 'new A();', 'A', true],
+  ['ts', '(f)();', 'f', 'f();', 'f', false],
   ['ts', 'let a: B.C;', '.', 'a = b.c;', '.', true],
   ['ts', 'f(a);', 'a', 'a.b;', 'a', false],                      // themes may tell an object from a plain variable
   // (a member is read from the call, the element, the bracket, the text; not from the name in it)
