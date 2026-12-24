@@ -320,6 +320,20 @@ const Str = token(seq('"', star(noneOf('"')), '"'), { string: true });
   for (const [src, want] of rows) { const got = kinds(src); check(`hole ${JSON.stringify(src)}: ${got}, want ${want}`, got === want); }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. `blockScalar` without `comment` (yaml.ts has both): the lexer leaves out the steps no declaration asks for, and each of the
+//    two alone asks for the look at a matched token. `comment` alone: the hand-written lists of the fixtures.
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  const Indent = token(never(), {}), Dedent = token(never(), {}), Newline = token(never(), {}), Pipe = token(never(), {});
+  const Item = rule(() => [Word, Str, Pipe, Newline, Indent, Dedent]), Doc = rule(() => [[many(Item)]]);
+  const g = defineGrammar({ name: 'tinyscalar', tokens: { Indent, Dedent, Newline, Pipe, Str, Word }, rules: { Item, Doc }, entry: Doc,
+    indent: { indentToken: 'Indent', dedentToken: 'Dedent', newlineToken: 'Newline', blockScalar: { token: 'Pipe', introducers: ['|'] } } });
+  let said = '';
+  try { lexed(g, 'a\n  b\n  "c\nd"'); } catch (e) { said = (e as Error).message; }
+  check('blockScalar without comment: a line of a quoted scalar that is not indented enough is refused', said === 'Multi-line quoted scalar continuation is not sufficiently indented at offset 11');
+}
+
 console.log(fail === 0
   ? `\n${ok}/${ok} indent-extension checks pass — commentExcept / rawBlock / flowSeparatorAfterTokens / foldTokens / keyValueSeparator / template holes behave as specified`
   : `\n${fail} FAILED`);
