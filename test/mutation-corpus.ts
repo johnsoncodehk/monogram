@@ -37,7 +37,7 @@ export function grammarLiterals(grammar: Grammar): string[] {
   return [...out].sort();
 }
 
-/** `perInput` mutants of each input the lexer accepts (an input it refuses gives none). */
+/** `perInput` mutants of each input the lexer accepts (an input it refuses gives none, and so does a grammar without literals). */
 export function mutationCorpus(grammar: Grammar, tokenize: (s: string) => { offset: number; text: string }[], inputs: string[], perInput: number, seed: number): string[] {
   return mutationEdits(grammar, tokenize, inputs, perInput, seed).map((m) => m.src);
 }
@@ -55,6 +55,7 @@ export function mutationEdits(grammar: Grammar, tokenize: (s: string) => { offse
     return lits[best]!;
   };
   const out: Mutant[] = [];
+  if (lits.length === 0) return out;
   for (const src of inputs) {
     let toks: { offset: number; text: string }[];
     try { toks = tokenize(src); } catch { continue; }

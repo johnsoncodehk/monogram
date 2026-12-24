@@ -60,7 +60,7 @@ function checkOptions(fn: string, opts: unknown, known: object): void {
 }
 
 // The settings of a diagnostic run; a browser has no `process`.
-const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string } } }).process?.env;
+const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string; MONOGRAM_KEEP_FROM?: string } } }).process?.env;
 
 // ── Precedence info ──
 
@@ -442,6 +442,77 @@ export function createParser(grammar: Grammar) {
     for (let i = 0; i < keys.length; i++) if (keyMatchesTok(keys[i], tok2)) return true;
     return false;
   }
+  // (a slash may be read in its other form, which moves what stands second)
+  const altCanStart = (alt: RuleExpr, tok: Token | null, tok2: Token | null): boolean => altMightStart(alt, tok) && (slashLead(tok) || altMightSecond(alt, tok2));
+
+  // ── What a kind of token can start, kept ──
+  // The tests above are asked of the same few kinds of token at every place. A parser that has read KEEP_FROM characters
+  // keeps their answers: from then on a loop over alternatives walks the list of those that can start with the tokens at
+  // hand, and a rule reference reads whether its rule can. Before that `lists` is null and the loops ask the tests: a
+  // parser made for a few short texts never pays for the lists. Both read every text alike. Decided at the start of a
+  // parse, for all of it.
+  // An answer is kept under everything the tests read, and they read nothing else (not the context word, the binding
+  // power, a line break before the token, nor where it stands: the tests that do stay in the loops):
+  //   • of the first token its type, and its text where that is one of the literals a test compares with;
+  //   • where an alternative of the list has a second set, the same of the second token, or that there is none (the
+  //     text's end, or the cap of a re-bind).
+  // (That there is no FIRST token has a kind of its own as well, 0, so that a kind has one answer. Without it no parse
+  // would change: every test says yes there, and a rule that cannot match empty fails where no token is left.)
+  // MONOGRAM_KEEP_FROM sets the number of characters (test/kept-starts.ts reads each text on both sides of it).
+  const KEEP_FROM = env?.MONOGRAM_KEEP_FROM === undefined ? 2400 : Number(env.MONOGRAM_KEEP_FROM);
+  let seen = 0, lists: ReturnType<typeof keepStarts> | null = null;
+  function keepStarts() {
+    const asked = new Map<string, number>();
+    for (const keys of [...altDispatch.values(), ...altSecondDispatch.values(), ...firstSets.values(), slashLit, [...ledFirst.values()].flatMap((f) => (f !== null && 'lit' in f ? [f.lit] : []))]) {
+      for (const k of keys ?? []) if (!asked.has(k)) asked.set(k, asked.size + 1);
+    }
+    // What the tests read of a token, as a number from 1 (0: no token), given out as the kinds are met. From the token's
+    // own type and text, as the tests read it, not from the lexer's ids: those give none to a literal's text where the
+    // lexer expects no literal.
+    const kinds = new Map<string, Map<number, number>>();
+    const PAIR = (tokenNames.size + 8) * (asked.size + 1) + 1;   // above every kind: a pair of kinds is one number
+    let kindN = 0;
+    function kindOf(tok: Token): number {
+      let ofType = kinds.get(tok.type);
+      if (ofType === undefined) kinds.set(tok.type, ofType = new Map());
+      const lit = asked.get(tok.text) ?? 0;
+      let kind = ofType.get(lit);
+      if (kind === undefined) {
+        if (++kindN >= PAIR) throw new Error('more kinds of token than the grammar has');
+        ofType.set(lit, kind = kindN);
+      }
+      return kind;
+    }
+    // Per list of alternatives: whether one of them has a second set, and the members by kind, or by pair of kinds.
+    interface Kept<A> { pairs: boolean; of: Map<number, readonly A[]> }
+    const altsOf = new Map<readonly RuleExpr[], Kept<RuleExpr>>(), ledsOf = new Map<readonly unknown[], Map<number, readonly unknown[]>>();
+    // (what is asked for the first time is answered in functions of their own: a closure in `alts` would cost every call)
+    const newList = (all: readonly RuleExpr[]): Kept<RuleExpr> => { const l = { pairs: all.some((alt) => altSecondDispatch.get(alt) != null), of: new Map() }; altsOf.set(all, l); return l; };
+    const keep = <A>(of: Map<number, readonly A[]>, key: number, all: readonly A[], can: (a: A) => boolean): readonly A[] => { const now = all.filter(can), l = now.length === all.length ? all : now; of.set(key, l); return l; };
+    const newAlts = (of: Map<number, readonly RuleExpr[]>, key: number, all: readonly RuleExpr[], tok: Token | null, tok2: Token | null) => keep(of, key, all, (alt) => altCanStart(alt, tok, tok2));
+    const newLeds = <L extends object>(all: readonly L[], tok: Token, kind: number): readonly L[] => {
+      let of = ledsOf.get(all) as Map<number, readonly L[]> | undefined;
+      if (of === undefined) ledsOf.set(all, of = new Map());
+      return keep(of, kind, all, (led) => canStart(ledFirst.get(led), tok));
+    };
+    // Whether each kind can start each rule: a row of rules per kind (0: not asked, 1: no, 2: yes).
+    const ruleNo = new Map([...ruleByName.keys()].map((name, i) => [name, i] as const));
+    let rows = new Uint8Array(ruleNo.size * 16);
+    return {
+      kindOf,
+      alts(all: readonly RuleExpr[], tok: Token | null, kind: number, tok2: Token | null, kind2: number): readonly RuleExpr[] {
+        const list = altsOf.get(all) ?? newList(all), key = list.pairs ? kind * PAIR + kind2 : kind;
+        return list.of.get(key) ?? newAlts(list.of, key, all, tok, tok2);
+      },
+      leds: <L extends object>(all: readonly L[], tok: Token, kind: number): readonly L[] => (ledsOf.get(all)?.get(kind) as readonly L[] | undefined) ?? newLeds(all, tok, kind),
+      rule(name: string, tok: Token | null, kind: number): boolean {
+        const at = kind * ruleNo.size + ruleNo.get(name)!;
+        if (at >= rows.length) { const more = new Uint8Array(at * 2); more.set(rows); rows = more; }
+        if (rows[at] === 0) rows[at] = ruleMightStart(name, tok) ? 2 : 1;
+        return rows[at] === 2;
+      },
+    };
+  }
 
   // ── Fast `not(alt-of-keywords)` ──
   // A negative lookahead over a literal / alternation of KEYWORD literals (e.g. an
@@ -471,6 +542,9 @@ export function createParser(grammar: Grammar) {
     notKwCache.set(notNode, result);
     return result;
   }
+
+  const NO_ARMS: readonly RuleExpr[] = [];
+  const armsOf = new Map(grammar.rules.map((r) => [r, r.body.type === 'alt' ? r.body.items : [r.body]] as const));
 
   // ── Parser core ──
 
@@ -544,6 +618,17 @@ export function createParser(grammar: Grammar) {
       if (parseLimit >= 0 && pos >= parseLimit) return null;
       return tokens[pos] ?? null;
     }
+    // With the lists: each token's kind (lists.kindOf), as the stream stands.
+    if (lists === null && (seen += source.length) > KEEP_FROM) lists = keepStarts();
+    let kinds: number[] = lists === null ? [] : tokens.map(lists.kindOf);
+    // The alternatives to try at token i: all, or with the lists those its token and the next can start.
+    function candidates(all: readonly RuleExpr[], i: number, tok: Token | null, tok2: Token | null): readonly RuleExpr[] {
+      return lists === null ? all : lists.alts(all, tok, tok === null ? 0 : kinds[i]!, tok2, tok2 === null ? 0 : kinds[i + 1]!);
+    }
+    function canBegin(name: string): boolean {
+      const tok = peek();
+      return lists === null ? ruleMightStart(name, tok) : lists.rule(name, tok, tok === null ? 0 : kinds[pos]!);
+    }
 
     // ── Slash forms: the parser's demand re-lexes a slash (tsc's reScanSlashToken) ──
     // The lexer's context rule guesses each slash's form from the token before it. Where the parser
@@ -596,6 +681,7 @@ export function createParser(grammar: Grammar) {
       if (parseLimit >= 0) parseLimit = map(parseLimit);
       pos = map(pos);
       tokens = nt;
+      if (lists !== null) kinds = nt.map(lists.kindOf);
       memo.clear();
       gen++;
       return true;
@@ -832,7 +918,7 @@ export function createParser(grammar: Grammar) {
 
     // Non-recursive rule: try alternatives, pick longest match
     function parseNonRec(rule: RuleDecl): CstNode | null {
-      const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
+      const alts = armsOf.get(rule)!;
       const saved = pos;
 
       let bestNode: CstNode | null = null;
@@ -841,9 +927,8 @@ export function createParser(grammar: Grammar) {
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
 
       const base0 = base; base = log.length; try {
-      for (const alt of alts) {
-        if (!altMightStart(alt, startTok)) continue;
-        if (!slashLead(startTok) && !altMightSecond(alt, startTok2)) continue;
+      for (const alt of candidates(alts, saved, startTok, startTok2)) {
+        if (lists === null && !altCanStart(alt, startTok, startTok2)) continue;
         pos = saved;
         if (tagArms.has(alt)) retag(saved);
         // The markup container arm (HTML element with children) is matched by a
@@ -904,9 +989,8 @@ export function createParser(grammar: Grammar) {
         return n;
       };
       const base0 = base; base = log.length; try {
-      for (const atom of atoms) {
-        if (!altMightStart(atom, startTok)) continue;
-        if (!slashLead(startTok) && !altMightSecond(atom, startTok2)) continue;
+      for (const atom of candidates(atoms, saved, startTok, startTok2)) {
+        if (lists === null && !altCanStart(atom, startTok, startTok2)) continue;
         const n = run(atom);
         if (n !== null) settle(saved, bestAtomPos);
         if (n !== null && pos > bestAtomPos) {
@@ -1063,10 +1147,10 @@ export function createParser(grammar: Grammar) {
       // The NUD candidates' loop opens here: a cut arm's run is a candidate not yet taken (its demands
       // are undone after it; a run so made stale by `gen` is run again where it is taken).
       const base0 = base, m0 = log.length; base = m0; try {
-      for (const nud of cutNuds.get(rule.name) ?? []) {
+      for (const nud of candidates(cutNuds.get(rule.name) ?? NO_ARMS, saved, startTok, startTok2)) {
         const capBp = armCap(nud);
         if (capBp !== null && minBp >= capBp) continue;
-        if (!altMightStart(nud, startTok) || (!slashLead(startTok) && !altMightSecond(nud, startTok2))) continue;
+        if (lists === null && !altCanStart(nud, startTok, startTok2)) continue;
         pos = saved;
         const ch = runCut(nud);
         ran.set(nud, [ch, pos, gen]);
@@ -1132,7 +1216,7 @@ export function createParser(grammar: Grammar) {
         return { node, closed: endsSelf || unary, capped: capBp !== null || (endsSelf && _prattCapped) };
       };
       pos = saved;
-      for (const nud of nuds) {
+      for (const nud of candidates(nuds, saved, startTok, startTok2)) {
         if (committed !== null && nud !== committed) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
         // of any tighter operator (so `a || () => {}` rejects — `||`'s rhs minBp >= cap); an arm
@@ -1141,8 +1225,7 @@ export function createParser(grammar: Grammar) {
         if (lvCap !== undefined && minBp >= lvCap) continue;
         const capBp = nudCapOf(nud);
         if (capBp !== null && minBp >= capBp) continue;
-        if (!altMightStart(nud, startTok)) continue;
-        if (!slashLead(startTok) && !altMightSecond(nud, startTok2)) continue;
+        if (lists === null && !altCanStart(nud, startTok, startTok2)) continue;
         const run = runNud(nud, capBp);
         if (run === 'fail') { undoTo(m0); return null; }
         if (run !== null) settle(saved, bestNudPos);
@@ -1177,7 +1260,7 @@ export function createParser(grammar: Grammar) {
         let matched = false;
 
         // Check non-op LED patterns first ($ '.' Ident, $ '<' ... '>' '(', etc.)
-        for (const led of leds) {
+        for (const led of lists === null ? leds : lists.leds(leds, tok, kinds[pos]!)) {
           if (led.items[0]?.type === 'op' || led.items[0]?.type === 'postfix') continue;
           if (tailClosed && accessTailLeds.has(led.items)) continue;   // no access tail after a postfix
           // A gated led (`in` under [~In]) exists only where the word passes its test.
@@ -1191,7 +1274,7 @@ export function createParser(grammar: Grammar) {
           // is in the arm's word set (e.g. `void`/`null`/`this` can't be `.`-qualified as a type).
           const nll = ledNotLeftLeaf.get(led);
           if (nll !== undefined && 'children' in lhs && nll.has(headLeafText(lhs))) continue;
-          if (!canStart(ledFirst.get(led), tok)) continue;   // first-token dispatch for LED continuations
+          if (lists === null && !canStart(ledFirst.get(led), tok)) continue;   // first-token dispatch for LED continuations
 
           pos = ledSaved;
           const from = list.length;
@@ -1344,7 +1427,7 @@ export function createParser(grammar: Grammar) {
       // Skip the rule entirely if the lookahead can't begin it (and it can't
       // match empty) — avoids speculatively parsing+failing rules like
       // DecoratorExpr/TypeParams at every position.
-      if (!ruleMightStart(expr.name, peek())) return false;
+      if (!canBegin(expr.name)) return false;
       const outerPrev = assignTargetPrev; assignTargetPrev = undefined;   // a rule's body starts with no node before it
       const rule = ruleNamed(expr.name);   // parseRule, without its frame
       const node = memoized.has(expr.name) ? parseMemo(rule) : parseNonRec(rule);
@@ -1399,7 +1482,7 @@ export function createParser(grammar: Grammar) {
           const lvl = atLevelBp(expr);
           if (lvl !== null) {
             const r = (expr.body as { name: string }).name;
-            if (!ruleMightStart(r, peek())) return false;
+            if (!canBegin(r)) return false;
             const outerPrev = assignTargetPrev; assignTargetPrev = undefined;
             const node = parsePratt(ruleByName.get(r)!, lvl);
             assignTargetPrev = outerPrev;

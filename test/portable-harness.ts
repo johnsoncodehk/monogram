@@ -767,7 +767,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
 
 // ── The parity corpus of a grammar: the inputs test/portable-corpus.ts and test/portable-recovery.ts run ──
 export type CorpusInput = { src: string; kind: string };
-export function parityCorpus(p: Prepared): CorpusInput[] {
+export function parityCorpus(p: Pick<Prepared, 'c' | 'grammar' | 'tokenize'>): CorpusInput[] {
   const c = p.c;
   return [...parityInputs(p.grammar, p.tokenize, { refusedOperands: ECMASCRIPT.has(c.grammar) }),
     ...(ECMASCRIPT.has(c.grammar) ? NON_ASCII_LEX.map((src) => ({ src, kind: 'non-ASCII lexing' })) : []),

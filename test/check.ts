@@ -65,6 +65,7 @@ const GATES: Gate[] = [
   { group: 'core', name: 'diagnostic-labels', args: ['test/diagnostic-labels.ts'] },
   { group: 'core', name: 'interpolation-metadata', args: ['test/interpolation-metadata.ts'] },
   { group: 'core', name: 'cst-text-invariant', args: ['test/cst-text-invariant.ts'] },
+  { group: 'core', name: 'kept-starts', args: ['test/kept-starts.ts'], tier: 'ci' },
   { group: 'conformance', name: 'ts-ast-structure', args: ['test/ts-ast-verify.ts'] },
   { group: 'conformance', name: 'shape-oracle', args: ['test/shape-oracle.ts'] },
   { group: 'conformance', name: 'shape2-oracle', args: ['--stack-size=7000', 'test/shape2-oracle.ts', '--check'], tier: 'ci' },
