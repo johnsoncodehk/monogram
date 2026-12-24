@@ -4786,9 +4786,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // `someName` before a `=>` or a `=`, where no other text can stand: cheaper to compile than the
   // identifier's own pattern, which these lookaheads would hold several times.
   const anyName = '[^\\s()\\[\\]{}<>,;:=]+';
+  // What stands before the name of a function or a member: a `*` there marks a generator, and is no operator.
+  const markScope = (l: string) => (l === '*' ? 'keyword.generator.asterisk' : getScope(scopeOverrides, l));
   // A name with the type of a function (`a: () => void`, `b?: <T>(c: T) => D`) is drawn as a function's. A
   // type that begins with one of these is that (`(A)` is a type in brackets), and so is one whose `(` ends its line.
-  const functionTypeAhead = hasTypeAnnotations && facts.parenArrowParams ? `\\s*:\\s*(?:<|\\(\\s*(?:\\)|\\.\\.\\.|${anyName}\\s*[:,]|$))` : null;
+  // (`(a: A) => B` in brackets of its own, `a: ((b: B) => C) | null`, but no array of them, `((b: B) => C)[]`,
+  // and nothing where the line ends behind the two brackets)
+  const functionTypeAhead = hasTypeAnnotations && facts.parenArrowParams ? `\\s*:\\s*(?:\\((?=\\(\\s*\\S)(?!.*\\)\\[))?(?:<|\\(\\s*(?:\\)|\\.\\.\\.|${anyName}\\s*[:,]|$))` : null;
   // A name (a member's with `mark`, for `#a`): in group `at` where `ahead` shows that it holds a function, else in the one after.
   const nameOrFunction = (mark: string, ahead: string | null, nameScope: string, at: number, name = `${mark}${identPattern}`) => ({
     source: ahead ? `(?:(${mark}(?![0-9])${wholeName})(?=${ahead})|(${name}))` : `()(${name})`,
@@ -5776,7 +5780,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         captures['1'] = { name: `${decl.keywordScope}.${langName}` };
         // capture 2 = mid literal (e.g., * for generator functions)
         if (decl.midLiterals.length === 1) {
-          const midScope = getScope(scopeOverrides, decl.midLiterals[0]);
+          const midScope = markScope(decl.midLiterals[0]);
           if (midScope) captures['2'] = { name: `${midScope}.${langName}` };
         }
         captures['3'] = { name: `${decl.nameScope}.${langName}` };
@@ -5844,7 +5848,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           const midAlt = decl.midLiterals.map(escapeRegex).join('|');
           anonBegin = `\\b(${escapeRegex(decl.keyword)})\\s*(${midAlt})?\\s*(?=[(${decl.hasTypeParams ? '<' : ''}])`;
           if (decl.midLiterals.length === 1) {
-            const midScope = getScope(scopeOverrides, decl.midLiterals[0]);
+            const midScope = markScope(decl.midLiterals[0]);
             if (midScope) anonCaptures['2'] = { name: `${midScope}.${langName}` };
           }
         } else {
@@ -5923,7 +5927,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const prefix = (members?.before ?? []).filter(l => getScope(scopeOverrides, l) && !/^(punctuation|meta)/.test(getScope(scopeOverrides, l)!));
   const prefixes = `(?>\\s*)((?:${prefix.length ? prefix.map(l => `${escapeRegex(l)}\\s${isKeywordLiteral(l) ? '+' : '*'}`).join('|') : '(?!)'})*)`;
   // (the space is not given back: each step would ask all of it again; one group for all of the words: a repeated group keeps its last text alone, `static` of `public static`)
-  const prefixCapture = { patterns: prefix.map(l => ({ match: isKeywordLiteral(l) ? boundedKeyword(l) : escapeRegex(l), name: `${getScope(scopeOverrides, l)}.${langName}` })) };
+  const prefixCapture = { patterns: prefix.map(l => ({ match: isKeywordLiteral(l) ? boundedKeyword(l) : escapeRegex(l), name: `${markScope(l)}.${langName}` })) };
 
   // ── 3d. Method signatures inside declaration bodies ──
   if (repository['declaration-body'] && repository['declaration-params']) {
@@ -6310,70 +6314,6 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     }
   }
 
-  // ── 4a. Import/export namespace `*` → constant.language.import-export-all ──
-  // A `*` directly after an import/export keyword (`import * as ns`, `export *`,
-  // `export * as ns`) names the whole module, not multiplication. Both the trigger
-  // keyword (scope `keyword.control.import`) and the `*` literal are read from the
-  // grammar/scope map; the rule fires only on the keyword→`*` adjacency that
-  // actually occurs in a rule, so an arithmetic `*` is never mis-scoped (import/
-  // export keywords are reserved and can never be a multiplication operand).
-  // A phase modifier is a keyword literal whose EVERY keyword occurrence in the
-  // grammar sits immediately before the namespace `*` (e.g. `defer`, only ever in
-  // `import defer * as ns`). Such a word is NOT reserved — it stays a valid binding
-  // identifier elsewhere (`const defer = 1`, `defer()`, `import defer from "m"`) — so
-  // it must be scoped POSITIONALLY (right before `*`, via #import-export-all below),
-  // never in the flat keyword match. Words used as keywords in OTHER positions too
-  // (`import`; `export`, before `*` AND in `export default …`) are NOT phase
-  // modifiers — they keep their normal flat scoping and may introduce the `*`.
-  const { starAllKws, phaseModsByKw } = facts.importStar;
-  // Collect the phase modifiers so the flat keyword match (section 5) can exclude
-  // them — they are scoped here, positionally, instead.
-  const phaseModifierKws = new Set<string>([...phaseModsByKw.values()].flat());
-  if (starAllKws.size > 0) {
-    // Keyword keeps the scope it carries elsewhere (read from the scope map), so
-    // the keyword capture is not hardcoded to a specific scope string.
-    const kwScope = getScope(scopeOverrides, [...starAllKws][0]) ?? 'keyword.control.import';
-    if (phaseModifierKws.size === 0) {
-      // No phase modifier in this language (e.g. JS, or TS without `import defer`):
-      // emit the original flat keyword→`*` match verbatim — byte-identical output.
-      repository['import-export-all'] = {
-        match: `\\b(${[...starAllKws].map(escapeRegex).join('|')})\\s+(\\*)`,
-        captures: {
-          '1': { name: `${kwScope}.${langName}` },
-          '2': { name: `constant.language.import-export-all.${langName}` },
-        },
-      };
-    } else {
-      // A phase modifier exists (`import defer * as ns`). One branch per
-      // star-introducing keyword: a keyword that admits a modifier emits
-      // `(import)\s+(?:(defer)\s+)?(\*)`; a bare one stays `(export)\s+(\*)`.
-      // Capture groups number across branches in open-paren order, assigned as the
-      // branches are built. The phase modifier is scoped from the map (a
-      // keyword.control.import subtype), never a hardcoded word.
-      const phaseScope = getScope(scopeOverrides, [...phaseModifierKws][0]) ?? kwScope;
-      const captures: Record<string, { name: string }> = {};
-      const branches: string[] = [];
-      let g = 0;
-      for (const kw of starAllKws) {
-        const mods = phaseModsByKw.get(kw) ?? [];
-        const kwG = ++g; captures[String(kwG)] = { name: `${getScope(scopeOverrides, kw) ?? kwScope}.${langName}` };
-        let branch = `(${escapeRegex(kw)})\\s+`;
-        if (mods.length) {
-          const modG = ++g; captures[String(modG)] = { name: `${phaseScope}.${langName}` };
-          branch += `(?:(${mods.map(escapeRegex).join('|')})\\s+)?`;
-        }
-        const starG = ++g; captures[String(starG)] = { name: `constant.language.import-export-all.${langName}` };
-        branch += `(\\*)`;
-        branches.push(branch);
-      }
-      repository['import-export-all'] = {
-        match: `\\b(?:${branches.join('|')})`,
-        captures,
-      };
-    }
-    topPatterns.push({ include: '#import-export-all' });
-  }
-
   // ── 4a-bis. Default-import binding name → variable.other.readwrite ──
   // The identifier directly after an import keyword that is immediately followed
   // by the module-source connector (`import X from "m"`) — or a `,` that begins a
@@ -6419,9 +6359,24 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     topPatterns.push({ include: '#import-default-binding' });
   }
 
+  // ── 4a. The `*` of a generator (`yield *a`, `async *m() {}`): behind these words it is no product ──
+  // (Before a member's name it is read with the member, §3d, and behind a function's keyword with the declaration. The rule
+  // begins with a word and stands beside the import's, which it is joined with: one more to look for by itself costs 3%.)
+  if (facts.generatorWords.length) {
+    const words = facts.generatorWords;
+    repository['generator-star'] = {
+      match: `\\b(?:${words.map(w => `(${escapeRegex(w)})`).join('|')})\\s*(\\*)(?!\\*)`,
+      captures: {
+        ...Object.fromEntries(words.map((w, i) => [i + 1, { name: `${getScope(scopeOverrides, w) ?? 'keyword.other'}.${langName}` }])),
+        [words.length + 1]: { name: `${markScope('*')}.${langName}` },
+      },
+    };
+    topPatterns.push({ include: '#generator-star' });
+  }
+
   // ── 4a-ter. The list of an import or an export (`import type a, { type b, c as d } from`: moduleLists) ──
   // Whatever word stands in it is a name (`as`, `let`, `document`), but for the modifier and the word that renames.
-  const lists = facts.moduleLists;
+  const lists = facts.moduleLists, phaseModifierKws = new Set([...facts.importStar.phaseModsByKw.values()].flat());
   if (lists && identToken) {
     const any = (ws: string[]) => ws.map(escapeRegex).join('|'), as = escapeRegex(lists.renames), aName = `(?![0-9])${wholeName}`;
     const bound = { name: `variable.other.readwrite.${langName}` }, alias = { name: `variable.other.readwrite.alias.${langName}` };
@@ -6446,10 +6401,11 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ...literalLiteralKeys.map(k => ({ include: `#${k}` })),
       { match: escapeRegex(comma), name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` },
     ] };
+    const head = { patterns: lists.heads.map(h => ({ match: escapeRegex(h), ...scopeOf(h) })) };
     repository['module-list'] = {
       begin: `\\b(${any(lists.heads)})\\s+${lists.modifiers.length ? `(?:(${any(lists.modifiers)})\\s+)?` : '()'}${lists.named ? `(?:(${aName})\\s*(${escapeRegex(comma)})\\s*)?` : '()()'}(\\{)`,
       beginCaptures: {
-        '1': { patterns: lists.heads.map(h => ({ match: escapeRegex(h), ...scopeOf(h) })) },
+        '1': head,
         ...lists.modifiers.length ? { '2': scopeOf(lists.modifiers[0]) } : {},
         ...lists.named ? { '3': bound, '4': { name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` } } : {},
         '5': { name: `${getScope(scopeOverrides, '{') ?? 'punctuation.bracket.curly'}.${langName}` },
@@ -6465,6 +6421,18 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ],
     };
     topPatterns.push({ include: '#module-list' });
+
+    // `import * as a`, `export *`: the `*` stands for the whole module and is no product. The words before it are the
+    // list's; one that has a meaning there alone (`import defer *`) is a name anywhere else, so no flat rule draws it.
+    const beforeStar = [...phaseModifierKws, ...lists.modifiers];
+    repository['import-export-all'] = {
+      match: `\\b(${any([...facts.importStar.starAllKws])})\\s+${beforeStar.length ? `(?:(${any(beforeStar)})\\s+)?` : '()'}(\\*)(?:\\s*(${as})\\s+((?!${defaults.map(w => `${escapeRegex(w)}\\b|`).join('')}${quotes})${anyName}))?`,
+      captures: {
+        '1': head, '2': { patterns: beforeStar.map(w => ({ match: escapeRegex(w), ...scopeOf(w) })) },
+        '3': { name: `constant.language.import-export-all.${langName}` }, '4': scopeOf(lists.renames), '5': alias,
+      },
+    };
+    topPatterns.push({ include: '#import-export-all' });
   }
 
   // A keyword whose place its followers tell (`import(`), ahead of its flat match (and beside the import's
@@ -7118,10 +7086,16 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // it would say so (`, b: U` alone is an object's key).
       const next = kinds.find(k => !k.scope.endsWith('.constant')), marks = mark ? `\\s*(?:${mark})?` : '', colon = `(${marks}\\s*:)`;
       const words = (kws: string[]) => `(${kws.map(escapeRegex).join('|')})\\s+`, declares = { name: `storage.type.${langName}` };
+      // `const a: B = (c) => d`: the value behind the type's `=` is a function. (The full look, functionValueAhead, would cost 1%
+      // more to load here, and the name's own pattern twice 0.5%: the look-ahead before it has asked for `anyName` already.)
+      const typedFunction = functionValueForms.length ? `\\s*:(?:[^=,;<]|=>|<[^=;]*>)*+=(?!>)\\s*${functionValuePrefix}(?:${[
+        ...facts.functionValueKeywords.map(w => `${escapeRegex(w)}\\b`), ...facts.bareArrowParam ? [`${anyName}\\s*=>`] : [],
+        ...facts.parenArrowParams ? ['\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^=]*)?=>', '\\(\\s*[{\\[]\\s*$'] : []].join('|')})` : '(?!)';
+      const declared = `${anyName.slice(0, -2)}${facts.annotatedNameMarks.map(escapeForCharClass).join('')}]++`;
       repository['type-annotation-var'] = {
         name: `meta.type.annotation.${langName}`,
         // (the `:` is asked for first: a declaration without one, as most are, is then read once)
-        begin: `\\b(?=(?:${usedVarDecls.map(escapeRegex).join('|')})\\s+${anyName}\\s*:)(?:${words(usedVarDecls)}((?![0-9])${wholeName})(?=${functionTypeAhead ? marks + functionTypeAhead : '(?!)'})|${kinds.map(k => `${words(k.kws)}(${identPattern})`).join('|')})${colon}`,
+        begin: `\\b(?=(?:${usedVarDecls.map(escapeRegex).join('|')})\\s+${anyName}\\s*:)(?:${words(usedVarDecls)}((?![0-9])${wholeName})(?=${marks}(?:${functionTypeAhead ?? '(?!)'}|${typedFunction}))|${kinds.map(k => `${words(k.kws)}(${declared})`).join('|')})${colon}`,
         beginCaptures: {
           '1': declares, '2': { name: `entity.name.function.${langName}` },
           ...Object.fromEntries(kinds.flatMap((k, i) => [[i * 2 + 3, declares], [i * 2 + 4, { name: `${k.scope}.${langName}` }]])),
@@ -7916,9 +7890,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     if (key === 'arrow-function-params-generic') return 1.95;
     if (key === 'ternary-expression') return 1.97;
     if (key.endsWith('-declaration') || key.endsWith('-definition') || key.endsWith('-typekw') || key.endsWith('-binding') || key.endsWith('-destructure')) return 2;
-    // import/export namespace `*` must beat both the import/export keyword group
-    // (which would consume the keyword alone) and the arithmetic-operator match.
-    if (key === 'import-export-all') return 2;
+    // The `*` of an import, read with the word before it, must beat that word alone and the operator, and so must a generator's.
+    if (key === 'import-export-all' || key === 'generator-star') return 2;
     // A default-import binding name (`import X from`, `import type from`) must beat
     // the flat import keyword group AND the `type <name>` declaration/storage match
     // for the contextual-keyword-as-binding case; leftmost-match handles the region

@@ -738,6 +738,29 @@ const cases: Case[] = [
     label: `${scope}: words of ${JSON.stringify(line)}`, scope, lines: [line!],
     checks: wants.map(w => ({ line: 0, text: w.slice(0, w.indexOf(' ')), scope: w.slice(w.indexOf(' ') + 1) })),
   }))),
+  // The `*` of a generator and of an import is no product, and the name behind `* as` no type.
+  ...(['source.ts', 'source.js'] as const).flatMap(scope => ([
+    ['function* a() {}', '* keyword.generator.asterisk'],
+    ['  yield* b;', '* keyword.generator.asterisk'],
+    ['let a = async function*() {};', '* keyword.generator.asterisk'],
+    ['a = { async *b() {} };', '* keyword.generator.asterisk', 'b entity.name.function'],
+    ['a = b.yield * c;', '* keyword.operator.arithmetic'],
+    ["import * as b from 'c';", '* constant.language.import-export-all', 'as keyword.control.as', 'b variable.other.readwrite.alias'],
+  ] as string[][]).map(([line, ...wants]) => ({
+    label: `${scope}: the \`*\` of ${JSON.stringify(line)}`, scope, lines: [line!],
+    checks: wants.map(w => ({ line: 0, text: w.slice(0, w.indexOf(' ')), scope: w.slice(w.indexOf(' ') + 1) })),
+  }))),
+  // A constant with a type is a function where its value on the line is one, and so is a member with such a type in brackets.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
+    ["const a: B<C>['d'] = (e) => f;", 'a entity.name.function'],
+    ['const a: B = async ({', 'a entity.name.function'],
+    ['const a: B = (c + d);', 'a variable.other.constant'],
+    ['const a: B = c, d = (e) => f;', 'a variable.other.constant'],
+    ['const a = (', 'a variable.other.constant'],
+    ['interface A { b?: ((c: D) => E) | F }', 'b entity.name.function'],
+    ['interface A { b: ((c: D) => E)[] }', 'b variable.object.property'],
+    ['interface A { b: ((', 'b variable.object.property'],
+  ] as const).map(([line, want]) => ({ label: `${scope}: does ${JSON.stringify(line)} hold a function`, scope, lines: [line], checks: [{ line: 0, text: want.split(' ')[0]!, scope: want.split(' ')[1]! }] }))),
   // … and these lines go on with the type: `T` is one.
   ...(['source.ts', 'source.tsx'] as const).flatMap(scope => ([
     ['a union', ['type A =', '  | B', '  | T']],

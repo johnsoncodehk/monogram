@@ -72,48 +72,66 @@
       "include": "#word-regions"
     },
     {
-      "match": "(?:\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)|(export)\\s+(\\*)))|(?:\\b(import)\\s+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:from)\\b|,)))|(\\bimport\\b(?=\\s*(?:\\()))|(\\bawait\\b(?=\\s+(?:using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*(?:[=:;,]|$)|\\s+in\\b|\\s+of\\b)))|(?:\\b(break|continue)[ \\t]+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
+      "match": "(?:\\b(import)\\s+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:from)\\b|,)))|(?:\\b(?:(yield)|(async))\\s*(\\*)(?!\\*))|(?:\\b(import|export)\\s+(?:(defer)\\s+)?(\\*)(?:\\s*(as)\\s+((?!default\\b|[\"'])[^\\s()\\[\\]{}<>,;:=]+))?)|(\\bimport\\b(?=\\s*(?:\\()))|(\\bawait\\b(?=\\s+(?:using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*(?:[=:;,]|$)|\\s+in\\b|\\s+of\\b)))|(?:\\b(break|continue)[ \\t]+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
       "captures": {
         "1": {
           "name": "keyword.control.import.js.jsx"
         },
         "2": {
-          "name": "keyword.control.import.phase.js.jsx"
-        },
-        "3": {
-          "name": "constant.language.import-export-all.js.jsx"
-        },
-        "4": {
-          "name": "keyword.control.export.js.jsx"
-        },
-        "5": {
-          "name": "constant.language.import-export-all.js.jsx"
-        },
-        "6": {
-          "name": "keyword.control.import.js.jsx"
-        },
-        "7": {
           "name": "variable.other.readwrite.js.jsx"
         },
+        "3": {
+          "name": "keyword.control.flow.js.jsx"
+        },
+        "4": {
+          "name": "storage.modifier.js.jsx"
+        },
+        "5": {
+          "name": "keyword.generator.asterisk.js.jsx"
+        },
+        "6": {
+          "patterns": [
+            {
+              "include": "#control-export-cknk"
+            }
+          ]
+        },
+        "7": {
+          "patterns": [
+            {
+              "match": "defer",
+              "name": "keyword.control.import.phase.js.jsx"
+            }
+          ]
+        },
         "8": {
-          "name": "keyword.operator.expression.import.js.jsx"
+          "name": "constant.language.import-export-all.js.jsx"
         },
         "9": {
-          "name": "storage.type.js.jsx"
+          "name": "keyword.control.as.js.jsx"
         },
         "10": {
-          "name": "keyword.control.loop.js.jsx"
+          "name": "variable.other.readwrite.alias.js.jsx"
         },
         "11": {
-          "name": "entity.name.label.js.jsx"
+          "name": "keyword.operator.expression.import.js.jsx"
         },
         "12": {
-          "name": "constant.numeric.hex.js.jsx"
+          "name": "storage.type.js.jsx"
         },
         "13": {
-          "name": "constant.numeric.octal.js.jsx"
+          "name": "keyword.control.loop.js.jsx"
         },
         "14": {
+          "name": "entity.name.label.js.jsx"
+        },
+        "15": {
+          "name": "constant.numeric.hex.js.jsx"
+        },
+        "16": {
+          "name": "constant.numeric.octal.js.jsx"
+        },
+        "17": {
           "name": "constant.numeric.binary.js.jsx"
         }
       }
@@ -1674,7 +1692,7 @@
           "name": "storage.type.function.js.jsx"
         },
         "2": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.generator.asterisk.js.jsx"
         },
         "3": {
           "name": "entity.name.function.js.jsx"
@@ -1695,7 +1713,7 @@
           "name": "storage.type.function.js.jsx"
         },
         "2": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.generator.asterisk.js.jsx"
         }
       },
       "end": "(?<=\\})",
@@ -1772,7 +1790,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#type-property-list-gpee"
+              "include": "#type-property-list-vyms"
             }
           ]
         },
@@ -1804,7 +1822,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#type-property-list-gpee"
+              "include": "#type-property-list-vyms"
             }
           ]
         },
@@ -2312,15 +2330,7 @@
         "1": {
           "patterns": [
             {
-              "match": "(export)|(import)",
-              "captures": {
-                "1": {
-                  "name": "keyword.control.export.js.jsx"
-                },
-                "2": {
-                  "name": "keyword.control.import.js.jsx"
-                }
-              }
+              "include": "#control-export-cknk"
             }
           ]
         },
@@ -3108,42 +3118,60 @@
           "include": "#word-regions"
         },
         {
-          "match": "(?:\\b(?:(import)\\s+(?:(defer)\\s+)?(\\*)|(export)\\s+(\\*)))|(?:\\b(import)\\s+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:from)\\b|,)))|(\\bimport\\b(?=\\s*(?:\\()))|(\\bawait\\b(?=\\s+(?:using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*(?:[=:;,]|$)|\\s+in\\b|\\s+of\\b)))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
+          "match": "(?:\\b(import)\\s+((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*(?:(?:from)\\b|,)))|(?:\\b(?:(yield)|(async))\\s*(\\*)(?!\\*))|(?:\\b(import|export)\\s+(?:(defer)\\s+)?(\\*)(?:\\s*(as)\\s+((?!default\\b|[\"'])[^\\s()\\[\\]{}<>,;:=]+))?)|(\\bimport\\b(?=\\s*(?:\\()))|(\\bawait\\b(?=\\s+(?:using)\\s+[^\\s()\\[\\]{}<>,;:=]+(?:\\s*(?:[=:;,]|$)|\\s+in\\b|\\s+of\\b)))|(0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[oO][0-7]+(?:_[0-7]+)*n?(?![0-9A-Za-z_$\\\\]))|(0[bB][01]+(?:_[01]+)*n?(?![0-9A-Za-z_$\\\\]))",
           "captures": {
             "1": {
               "name": "keyword.control.import.js.jsx"
             },
             "2": {
-              "name": "keyword.control.import.phase.js.jsx"
-            },
-            "3": {
-              "name": "constant.language.import-export-all.js.jsx"
-            },
-            "4": {
-              "name": "keyword.control.export.js.jsx"
-            },
-            "5": {
-              "name": "constant.language.import-export-all.js.jsx"
-            },
-            "6": {
-              "name": "keyword.control.import.js.jsx"
-            },
-            "7": {
               "name": "variable.other.readwrite.js.jsx"
             },
+            "3": {
+              "name": "keyword.control.flow.js.jsx"
+            },
+            "4": {
+              "name": "storage.modifier.js.jsx"
+            },
+            "5": {
+              "name": "keyword.generator.asterisk.js.jsx"
+            },
+            "6": {
+              "patterns": [
+                {
+                  "include": "#control-export-cknk"
+                }
+              ]
+            },
+            "7": {
+              "patterns": [
+                {
+                  "match": "defer",
+                  "name": "keyword.control.import.phase.js.jsx"
+                }
+              ]
+            },
             "8": {
-              "name": "keyword.operator.expression.import.js.jsx"
+              "name": "constant.language.import-export-all.js.jsx"
             },
             "9": {
-              "name": "storage.type.js.jsx"
+              "name": "keyword.control.as.js.jsx"
             },
             "10": {
-              "name": "constant.numeric.hex.js.jsx"
+              "name": "variable.other.readwrite.alias.js.jsx"
             },
             "11": {
-              "name": "constant.numeric.octal.js.jsx"
+              "name": "keyword.operator.expression.import.js.jsx"
             },
             "12": {
+              "name": "storage.type.js.jsx"
+            },
+            "13": {
+              "name": "constant.numeric.hex.js.jsx"
+            },
+            "14": {
+              "name": "constant.numeric.octal.js.jsx"
+            },
+            "15": {
               "name": "constant.numeric.binary.js.jsx"
             }
           }
@@ -3574,7 +3602,7 @@
         }
       ]
     },
-    "type-property-list-gpee": {
+    "type-property-list-vyms": {
       "patterns": [
         {
           "match": "(\\bget\\b)|(\\bset\\b)",
@@ -3589,7 +3617,7 @@
         },
         {
           "match": "\\*",
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.generator.asterisk.js.jsx"
         },
         {
           "match": "\\basync\\b",
@@ -3932,6 +3960,17 @@
         },
         "3": {
           "name": "constant.numeric.binary.js.jsx"
+        }
+      }
+    },
+    "control-export-cknk": {
+      "match": "(export)|(import)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.export.js.jsx"
+        },
+        "2": {
+          "name": "keyword.control.import.js.jsx"
         }
       }
     },

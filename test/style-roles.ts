@@ -141,8 +141,8 @@ const SAME: Record<string, string> = {
   'lit.number': 'number', 'lit.bigint': 'number', 'lit.string': 'string', 'lit.regex': 'regex', 'lit.template': 'template',
   'op.compare': 'compare', op: 'operator', punct: 'punctuation', 'tag.name': 'tag.name', 'attr.name': 'attribute.name',
 };
-export const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || (ts.isParenthesizedExpression(e) && isFunction(e.expression)));
-const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFunctionTypeNode(t) || (ts.isUnionTypeNode(t) && t.types.some(isFunctionType)) || (ts.isParenthesizedTypeNode(t) && isFunctionType(t.type)));
+export const isFunction = (e: ts.Node | undefined): boolean => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || ((ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e)) && isFunction(e.expression)));
+const isFunctionType = (t: ts.TypeNode | undefined): boolean => !!t && (ts.isFunctionTypeNode(t) || ((ts.isUnionTypeNode(t) || ts.isIntersectionTypeNode(t)) && t.types.some(isFunctionType)) || (ts.isParenthesizedTypeNode(t) && isFunctionType(t.type)));
 /** Whether the names of a declaration cannot be assigned again: `const`, `using` and `await using` (whose flags are 2, 4 and 6: the bit of `const` alone finds the first and the last). */
 const isConstant = (list: ts.Node): boolean => !!(list.flags & ts.NodeFlags.Constant);
 /** The words VS Code draws as control flow wherever they stand; the other keywords are operators, declarations and modifiers. */

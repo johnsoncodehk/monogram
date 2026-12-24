@@ -2837,6 +2837,17 @@ export function valueOnlyWords(grammar: Grammar): string[] {
   return [...words].filter(w => !ofType.has(w));
 }
 
+/** The words a `*` stands behind as the mark of a generator, and is no product: before what is yielded (`yield *a`), and
+ *  behind the word that also stands before an arrow function (`async *m() {}`). */
+export function generatorWords(grammar: Grammar): string[] {
+  const { arrowParamPrefixWords } = highlightFacts(grammar), { prattRules } = analyzeGrammar(grammar), g = armGraph(grammar), words = new Set<string>();
+  const isValue = (e: RuleExpr) => e.type === 'ref' && prattRules.has(e.name);
+  g.node.forEach((e, n) => {
+    if (isKeywordItem(e) && reachable(g, n, zeroWidthItem, isLit('*')).some(star => arrowParamPrefixWords.includes(e.value) || g.follow[star].some(p => isValue(g.node[p])))) words.add(e.value);
+  });
+  return [...words];
+}
+
 /** Words that are not reserved, and the operators written as a word that none of them can stand before where it is a
  *  keyword: the word is a name there (`type as T`, `target instanceof V`, `for (const type of …)`).
  *  An operand has to follow the operator (`type as = …` declares `as`). */
@@ -3475,6 +3486,7 @@ const FACTS = {
   bareArrowParam: (g: Grammar) => hasBareArrowParam(g),
   parenArrowParams: (g: Grammar) => hasParenArrowParams(g),
   arrowParamPrefixWords: (g: Grammar) => arrowParamPrefixWords(g),
+  generatorWords: (g: Grammar) => generatorWords(g),
   functionTypeWords: (g: Grammar) => functionTypeWords(g),
   annotatedNameMarks: (g: Grammar) => annotatedNameMarks(g),
   memberNameMarks: (g: Grammar) => memberNameMarks(g),

@@ -127,14 +127,14 @@ carries the records.
 
   | Theme | Before | Now | VS Code's grammars |
   |---|---:|---:|---:|
-  | Dark+ (Light+ the same) | 14,447 | 14,447 | 13,215 |
-  | Monokai | 40,989 | 9,122 | 18,701 |
-  | Solarized Dark | 55,173 | 9,108 | 17,427 |
-  | GitHub Dark (GitHub Light the same) | 45,960 | 14,093 | 33,886 |
-  | One Dark Pro | 66,759 | 12,486 | 52,141 |
-  | Dracula | 72,535 | 7,412 | 19,157 |
-  | Night Owl | 101,015 | 15,613 | 37,754 |
-  | Catppuccin Mocha | 59,244 | 12,146 | 19,289 |
+  | Dark+ (Light+ the same) | 14,447 | 4,999 | 13,259 |
+  | Monokai | 40,989 | 5,007 | 18,741 |
+  | Solarized Dark | 55,173 | 5,590 | 17,445 |
+  | GitHub Dark (GitHub Light the same) | 45,960 | 9,977 | 33,926 |
+  | One Dark Pro | 66,759 | 5,760 | 52,185 |
+  | Dracula | 72,535 | 3,297 | 19,197 |
+  | Night Owl | 101,015 | 11,493 | 37,765 |
+  | Catppuccin Mocha | 59,244 | 3,644 | 19,338 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
 
@@ -142,10 +142,12 @@ carries the records.
   |---|---:|---:|---|
   | A constant or a field that holds a function, when only the lines below say so (`const f = (`) | 1,398 | 65 | A TextMate grammar reads a line without the ones that follow. |
   | A name in capitals drawn as a plain variable, most of them in `f({ A, B })`, `[A, B]` and `={A}` | 2,175 | 83 | At the start of a line, and between `{` or `,` and `,` or `}`, the same text declares a name (`let { A, B } = c`), which is no constant. The line alone often does not tell. |
-  | A member whose type is a function in a union or in brackets (`a: (() => b) \| c`) | 555 | 40 | It holds a function or something else. |
   | Many shapes of a few tokens each | 1,993 | 85 | None is worth a rule that every file pays for. |
 
   The first two are looked at again when a report names one.
+
+  *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
+  as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.
 - **Regions that did not end** ([`test/style-leaks.ts`](../test/style-leaks.ts)): a TextMate grammar opens a
   region for a string, a type or a function's head, and closes it by a pattern. At every statement, class,
   object, enum and type member, `case` and element child that starts a line, the regions still open are compared
