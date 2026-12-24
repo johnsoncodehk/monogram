@@ -3,6 +3,8 @@
 // parser: an answer kept under a key that leaves out something the test reads would refuse a text whose tokens merely
 // look alike, but only in a parser that has read enough before it, and every parity gate would then ask the emitted
 // parsers for the same fault.
+// The same for the RESULT of a rule (MONOGRAM_MEMO): the first parser never keeps one but of an operator rule or a left-recursive one, the other
+// keeps every rule's from the start, which a parser does by itself only for a rule it reads again.
 //
 // Every grammar of test/portable-cases.ts, on its lists, its parity corpus (generated inputs, one-token mutants, token
 // edges), a seeded mutation corpus, and a stride of the tsc conformance corpus and test262 where they are present. One
@@ -68,7 +70,7 @@ let inputs = 0, accepted = 0, bad = 0;
 const cases: { name: string; grammar: Grammar; c?: Case }[] = [{ name: 'reread', grammar: reread.grammar }];
 for (const c of selectedCases()) cases.push({ name: c.grammar, grammar: c.parts ? (await import(c.path)).textDialect(c.parts) : (await import(c.path)).default, c });
 for (const { name, grammar, c } of cases) {
-  const made = (from: string) => { process.env.MONOGRAM_KEEP_FROM = from; try { return createParser(grammar); } finally { delete process.env.MONOGRAM_KEEP_FROM; } };
+  const made = (from: string) => { process.env.MONOGRAM_KEEP_FROM = from; process.env.MONOGRAM_MEMO = from === '0' ? 'all' : 'none'; try { return createParser(grammar); } finally { delete process.env.MONOGRAM_KEEP_FROM; delete process.env.MONOGRAM_MEMO; } };
   const never = made('Infinity'), always = made('0');
   const tokenize = compileTokenizer(lexSpecOf(grammar)) as (s: string) => Tok[];
   const runs = runsOf(grammar.tokens.map((t) => t.pattern));

@@ -740,12 +740,19 @@ const ONE_ERROR_READS = 3;
 }
 // ── The interpreter ──
 // The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
-// step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter),
-// per token, at depth 1 and DEEP. It keeps the result of a rule two candidates of one alternation
-// enter at one position (grammar-analysis.ts reenteredRules), so these constructs, each of which
-// doubled (or quadrupled) its rule entries per level without that, are linear.
-const INTERP_GROWTH = 1.5;
+// step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter). A grammar
+// that reads a rule twice at one place doubles them per level, unless the parse keeps what it reads again (interpreter.ts isKept).
+// So each construct, however deep, takes at most INTERP_MOST entries a token (the most today is 5.5, of Python's parenthesized
+// pattern); one that passes it is stopped there.
+const INTERP_MOST = 7, INTERP_DEPTHS = [1, DEEP, 32, 200];
 const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
+  'test/fixtures/readtwice': {
+    'a list of pairs or values': (d) => `${wrap(d, '[', ']', 'a')};`,
+    'an optional value before a value': (d) => `${wrap(d, '(', ')', 'a')};`,
+    'an assignment or its first half': (d) => `${wrap(d, '{', '}', 'a')};`,
+    'all three': (d) => `${wrap(d, '[({', '})]', 'a')};`,
+    'two alternatives that part behind a second value': (d) => `${wrap(d, '^', ':b', 'a')};`,
+  },
   yaml: YAML_CONSTRUCTS,
   // A `/` after the object is re-lexed as a division in each reading of the brackets (parameters, then a group): with the
   // memo emptied at a re-lex every level was read three times. One level more than the depth: the innermost reads nothing twice.
@@ -765,20 +772,20 @@ for (const [name, constructs] of Object.entries(INTERP_CONSTRUCTS)) {
   process.env.PROF = '1';   // read when the parser is created
   const parser = createParser(grammar);
   if (prof === undefined) delete process.env.PROF; else process.env.PROF = prof;
-  const entries = (): number => [...parser.profCounts.values()].reduce((a, b) => a + b, 0);
-  const perToken = (src: string): number | null => {
-    const before = entries();
-    try { parser.parse(src); } catch { return null; }
-    return (entries() - before) / parser.tokenize(src).length;
-  };
+  let left = 0;
+  const { profCounts } = parser, count = profCounts.set.bind(profCounts);
+  profCounts.set = (rule, n) => { if (--left < 0) throw new RangeError('past the bound'); return count(rule, n); };
   let worst = 0;
-  for (const [n, make] of Object.entries(constructs)) {
-    const flat = perToken(make(1)), deep = perToken(make(DEEP));
-    if (flat === null || deep === null) { check(`${name} interpreter: ${n} is accepted at depth 1 and ${DEEP}`, false, flat === null ? 'depth 1 rejected' : `depth ${DEEP} rejected`); continue; }
-    worst = Math.max(worst, deep / flat);
-    check(`${name} interpreter: ${n} — rule entries per token do not grow with depth`, deep / flat <= INTERP_GROWTH, `${flat.toFixed(2)} at depth 1, ${deep.toFixed(2)} at depth ${DEEP} (×${(deep / flat).toFixed(2)})`);
+  for (const [n, make] of Object.entries(constructs)) for (const d of INTERP_DEPTHS) {
+    const src = make(d), tokens = parser.tokenize(src).length, bound = INTERP_MOST * tokens;
+    left = bound;
+    let said = '';
+    try { parser.parse(src); } catch (e) { said = (e as Error).message; }
+    const most = (bound - Math.max(left, 0)) / tokens;
+    worst = Math.max(worst, most);
+    check(`${name} interpreter: ${n}, ${d} deep: at most ${INTERP_MOST} rule entries a token`, said === '', said || `${most.toFixed(2)}`);
   }
-  summary.push(`${name} interpreter: ${Object.keys(constructs).length} constructs, largest growth ×${worst.toFixed(2)}`);
+  summary.push(`${name} interpreter: ${Object.keys(constructs).length} constructs, at most ${worst.toFixed(2)} rule entries a token`);
 }
 console.log(`portable-work: depth 1 and ${DEEP}, targets ${targets.join(' / ')}\n  ${summary.join('\n  ')}`);
 console.log(`\n${ok} ok, ${fail} failed`);

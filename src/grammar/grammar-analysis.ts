@@ -133,23 +133,17 @@ export function computeNullableRules(grammar: Grammar): { nullableRules: Set<str
 // fails is the input's), and not every such place: a candidate that reaches N through a Pratt
 // rule's led, or after tokens that are not fixed, is not seen. Being a site's N claims nothing
 // about a rule but "worth keeping its result": an engine's memo must be sound for any rule.
+// (Read by the generated parsers' plan alone, parser-ir.ts markPicks. The interpreter needs no list: its parse sees that it reads again.)
 export type ReentrySite = { owner: string; alt: RuleExpr; i: number; j: number; rule: string; first: ReadonlySet<string> | null };
 const REENTRY_PREFIX = 2;
 const sitesOf = new WeakMap<Grammar, readonly ReentrySite[]>();
-const reentered = new WeakMap<Grammar, ReadonlySet<string>>();
-/** The N of every site (see ReentrySite). */
-export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
-  let known = reentered.get(grammar);
-  if (known === undefined) { known = new Set(reenteredSites(grammar).map((s) => s.rule)); reentered.set(grammar, known); }
-  return known;
-}
 export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
   const known = sitesOf.get(grammar);
   if (known !== undefined) return known;
   const { nullableRules, exprNullable } = computeNullableRules(grammar);
   const rules = new Map(grammar.rules.map((r) => [r.name, r]));
   const tokenNames = new Set(grammar.tokens.map((t) => t.name));
-  const { exprFirst } = analyzeGrammar(grammar);
+  const { exprFirst, prattClassified, leftRecClassified } = analyzeGrammar(grammar);
   const firstOf = (name: string): ReadonlySet<string> | null => exprFirst({ type: 'ref', name });
   // A state is "<the fixed tokens before here>" joined by '\u0001', and, after a one-token `not`,
   // '\u0002' and the tokens it refuses next joined by '\u0003'. An entry is "<tokens>|<rule>".
@@ -279,14 +273,13 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
     for (let prev = ''; ;) { const r = go(e, new Set()); const now = r === null ? 'null' : [...r].sort().join(' '); if (now === prev) return r; prev = now; }
   };
   const found: ReentrySite[] = [];
-  // A candidate that begins with its own rule is a continuation of a left-recursive / Pratt rule
-  // (a led): it does not start at the alternation's position.
-  const selfLed = (x: RuleExpr, owner: string): boolean =>
-    x.type === 'ref' ? x.name === owner : x.type === 'seq' ? x.items.length > 0 && selfLed(x.items[0]!, owner) : x.type === 'group' ? selfLed(x.body, owner) : false;
+  // A continuation of a left-recursive / Pratt rule (a led) does not start at the alternation's position. Only
+  // a rule's own alternatives are continuations: in an `alt` inside its body, a candidate that begins with the rule does start there.
+  const continuations = new Set<RuleExpr>([...[...prattClassified.values()].flatMap((c) => c.leds.map((l) => l.expr)), ...[...leftRecClassified.values()].flatMap((c) => c.contAlts)]);
   const visit = (owner: string, e: RuleExpr): void => {
     switch (e.type) {
       case 'alt': {
-        const entered = e.items.map((x) => { const d = new Set<string>(); if (!selfLed(x, owner)) walk(x, [''], d); return close(d); });
+        const entered = e.items.map((x) => { const d = new Set<string>(); if (!continuations.has(x)) walk(x, [''], d); return close(d); });
         for (let i = 0; i < entered.length; i++) for (let j = i + 1; j < entered.length; j++) {
           const both = [...entered[i]!].filter((entry) => entered[j]!.has(entry));
           // Of the entries both enter, the outermost: one entered only inside another of them is

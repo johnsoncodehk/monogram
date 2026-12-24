@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, kindOfKey, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, kindOfKey, ledConnector, markupContainerOf, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 import { nameRule } from '../grammar/grammar-names.ts';
@@ -60,7 +60,7 @@ function checkOptions(fn: string, opts: unknown, known: object): void {
 }
 
 // The settings of a diagnostic run; a browser has no `process`.
-const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string; MONOGRAM_KEEP_FROM?: string; MONOGRAM_START_SETS?: string } } }).process?.env;
+const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string; MONOGRAM_MEMO?: string; MONOGRAM_KEEP_FROM?: string; MONOGRAM_START_SETS?: string } } }).process?.env;
 
 // ── Precedence info ──
 
@@ -137,10 +137,6 @@ export function createParser(grammar: Grammar) {
     nullableRules, exprNullable, templateTokenName, templateTokenNames,
     firstSets, exprFirst, exprSecond, ctxObserve,
   } = analyzeGrammar(grammar);
-  const reentered = reenteredRules(grammar);
-  // A rule that is neither Pratt nor left-recursive is memoized only where two candidates of one alternation enter it at one
-  // position (grammar-analysis.ts reenteredRules): there the second would parse it again.
-  const memoized = new Set([...prattRules.keys(), ...leftRecSet, ...reentered]);
   // The NUD arms with a commit point, per Pratt rule, in declaration order (absent: none).
   const cutNuds = new Map<string, RuleExpr[]>();
   for (const [name, { nuds }] of prattClassified) { const c = nuds.filter((n) => n.cut !== undefined); if (c.length) cutNuds.set(name, c); }
@@ -165,6 +161,14 @@ export function createParser(grammar: Grammar) {
   // MONOGRAM_MEMO_VERIFY=1 every memo hit is parsed again and must give the recorded end, cap and
   // tree, or the parse throws. Off: the hit is returned.
   const MEMO_VERIFY = env?.MONOGRAM_MEMO_VERIFY === '1';
+  // Whether the results of a rule are kept: those of a Pratt or left-recursive rule always; those of another once the parse is seen to
+  // read it again (isKept). A grammar can read a rule twice at one place in many ways (two alternatives that begin with it, an optional
+  // part before the same rule, …), each time twice as often a level deeper, and no list of such shapes is whole. MONOGRAM_MEMO=all keeps
+  // every rule's from the start, =none no other's ever: the same trees and errors.
+  const MEMO = env?.MONOGRAM_MEMO;
+  /** A rule in the parse at hand. `last`: the token it was last entered at; `far`: the furthest one; `spare`: see isKept. */
+  type Entered = { rule: RuleDecl; always: boolean; kept: boolean; last: number; far: number; spare: number };
+  const entered = new Map<string, Entered>([...ruleByName].map(([name, rule]) => [name, { rule, always: MEMO === 'all' || prattRules.has(name) || leftRecSet.has(name), kept: false, last: -1, far: -1, spare: 0 }]));
   const MEMO_SPARE = 65_536;   // the entries kept for logs of slash demands not in force (memoNow)
   const sameCst = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
@@ -593,6 +597,7 @@ export function createParser(grammar: Grammar) {
       if (i > tplFailTok) { tplFailTok = i; tplFailQ = q; }
       return false;
     }
+    for (const r of entered.values()) { r.kept = r.always; r.last = r.far = -1; r.spare = 0; }
     // Cap-propagation flag (capExpr), mirrors the emitted engine: set true when a parsePratt
     // call returns a CAPPED assignment-level expression (an ArrowFunction). An enclosing
     // operator LED reads it right after parsing its RHS and refuses to continue (so the RHS of
@@ -600,9 +605,8 @@ export function createParser(grammar: Grammar) {
     let _prattCapped = false;
     // Set by a commit point the running arm reaches with its `ahead` next (prattCore reads it).
     let cutHit = false;
-    // Packrat memo for pratt/left-recursive rules (Expr, Type, …) and the rules two candidates of
-    // one alternation enter at one position (`reentered`: yaml's FlowSequence): cache the
-    // parse result + end position by start position, so backtracking doesn't
+    // Packrat memo for pratt/left-recursive rules (Expr, Type, …),
+    // and for a rule the parse reads again (isKept): cache the parse result + end position by start position, so backtracking doesn't
     // re-parse the same rule at the same spot. Sound because a rule's result is
     // a function of its start position and context word (the capped parses
     // that are not bypass the memo — see parseRule). The result includes the node's
@@ -918,12 +922,22 @@ export function createParser(grammar: Grammar) {
     }
 
     // Parse a rule by name
-    function ruleNamed(name: string): RuleDecl {
+    function enter(name: string): Entered {
       if (PROF) profCounts.set(name, (profCounts.get(name) ?? 0) + 1);
-      return ruleByName.get(name) ?? unknownRule(name);
+      return entered.get(name) ?? unknownRule(name);
     }
     const unknownRule = (name: string): never => { throw new Error(`Unknown rule: ${name}`); };
-    const parseRule = (name: string): CstNode | null => { const rule = ruleNamed(name); return memoized.has(name) ? parseMemo(rule) : parseNonRec(rule); };
+    const parseRule = (name: string): CstNode | null => { const r = enter(name); return isKept(r) ? parseMemo(r.rule) : parseNonRec(r.rule); };
+    // Asked at each entry. A rule entered at the token it was last entered at is read twice there. So is, somewhere, one entered at or
+    // before its furthest token more than twice as often as at a new one: without that, a grammar that enters the rule elsewhere between
+    // the two readings would go on doubling. Thus a rule is read at most three times a token before its results are kept, and once after.
+    function isKept(r: Entered): boolean {
+      if (r.kept || MEMO === 'none') return r.kept;
+      if (pos === r.last) return r.kept = true;
+      r.last = pos;
+      if (pos > r.far) { r.far = pos; r.spare += 2; return false; }
+      return r.kept = --r.spare < 0;
+    }
     function parseMemo(rule: RuleDecl): CstNode | null {
       const name = rule.name, isPratt = prattRules.has(name), isLeftRec = leftRecSet.has(name);
 
@@ -1483,8 +1497,8 @@ export function createParser(grammar: Grammar) {
       // DecoratorExpr/TypeParams at every position.
       if (!canBegin(expr.name)) return false;
       const outerPrev = assignTargetPrev; assignTargetPrev = undefined;   // a rule's body starts with no node before it
-      const rule = ruleNamed(expr.name);   // parseRule, without its frame
-      const node = memoized.has(expr.name) ? parseMemo(rule) : parseNonRec(rule);
+      const r = enter(expr.name);   // parseRule, without its frame
+      const node = isKept(r) ? parseMemo(r.rule) : parseNonRec(r.rule);
       assignTargetPrev = outerPrev;
       if (node && tw) { tw.produced(node, expr); nodeReach = maxPos; }
       return found(node);
