@@ -2568,6 +2568,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       lidOf: (cx, s) => cx.atom(`lid_of(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([, r]) => r.c).join(', ')})`, 'meta', 'meta'),
       shiftTok: (cx, t, d) => cx.atom(`shift_tok(${t.c}, ${d.c})`, 'tok', 'tok'),
+      retok: (cx, t, e, k) => cx.atom(`{ off: ${t.c}.off, end: ${e.c}, nl: ${t.c}.nl, kid: ${k.c}, lid: ${t.c}.lid }`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `tok_eq(${a.c}, ${b.c})`, ty: 'bool', nat: 'bool', prec: ATOM }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} === ${b.c}`, ty: 'bool', nat: 'bool', prec: TS_OPS.eq[1] }),
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),

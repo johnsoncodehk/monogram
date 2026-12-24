@@ -26,6 +26,7 @@ import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analys
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
+import { mendQuotes } from './mend-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
@@ -2189,6 +2190,11 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_m${j}`, UNSET),
     if_(ne(`ld_m${j}`, 'ld_b'), [diag(dk.unterm, 'ld_kid')]),
   ]));
+  // A tag's quoted token that the mending lex ended in front of its closing quote (mendQuote).
+  [...new Set(mendQuotes(ir).map((q) => q.token))].forEach((name, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, name))), [
+    ...inlineFn(fnOf(scannerName(name)), ['s', 'ld_a'], `ld_q${j}`, UNSET),
+    if_(ne(`ld_q${j}`, 'ld_b'), [diag(dk.unterm, 'ld_kid')]),
+  ])));
   // A template piece that ends the input without its closer (the whole template, or the tail after
   // a hole; a zero-width tail closes a hole still open at the end of input): its span has no end.
   // The diagnostic names the template ("unterminated Template"), whichever piece it is.
@@ -2224,7 +2230,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   const diagOf: Fn = {
     name: LEX_DIAG_OF_FN, doc: 'The lexer diagnostic of the token of kind ld_kid at [ld_a, ld_b) of s, lexed totally: (its diagnostic kind, the kind it names), (-1, 0) when it has none.',
     // (only an unterminated token's check reads its end)
-    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: openTokens(ir).some((t) => !t.skip) ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
+    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: openTokens(ir).some((t) => !t.skip) || mendQuotes(ir).length ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
     ret: ['int', 'int'], body: [...checks, { k: 'return', es: [I(-1), I(0)] }],
   };
   const flagged: Fn = {

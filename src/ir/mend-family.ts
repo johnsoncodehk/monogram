@@ -16,6 +16,12 @@
 //   - `/>` read as code in a tag's hole ends the hole too. A hole in a tag that is no attribute's value (it stands behind no `=`) and
 //     does not close ends right behind its holeOpen: the attributes behind it are the tag's, and a tag lexes what may begin in such a
 //     hole (a spread) as code does.
+//   - a quoted token of a tag (JSX's strings: a quote, a run of anything else, the quote) whose opening quote was only just typed takes
+//     the text up to the next quote, which opens the value of a later attribute. That second quote shows it: a name begins right behind
+//     it (`a="<b c="d">` is read as `a="<b c="` and `d`) that is no attribute (`a="b"c="d"` is sound), or `=` stands in front of it and
+//     what is behind it ends no attribute (`href="?q="` is sound). The string then ends at its first line break or tagOpen; without one,
+//     in front of the attribute name it took. A quote with no second one in the text is a value up to the first tagOpen or the line's
+//     end. All this reads the text alone, no other token: a demand cannot change it.
 // A hole and type arguments go back in the text, MEND_BACKS times at most: a token far behind decides there about tokens in front of it. The
 // parse then demands slash forms of these tokens and has them lexed again, and what a demand changes must begin at its slash
 // (trail.algo.ts). So the text alone, before any demand, says where the lex goes back, and every lex the parse reads is given those places
@@ -27,17 +33,39 @@
 // between two of them: the lexer knows nothing of it. A root region has no such texts: its lexer leaves every tag at the next tagClose
 // and counts no elements.
 import { type ParserIR, buildLexIdPlan, hasElementRegion, kidOf, lidOf } from './parser-ir.ts';
-import type { Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
+import type { CharSet, Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
 import { printFns } from './algo-ir.ts';
+import type { TokenPattern } from '../grammar/types.ts';
 import { LEX_ERR, type RelexMode, goalPar, lexStep, relexMode, softErr, stateLets } from './relex-family.ts';
 
-export const MEND_ASK = 'mendAsk', MEND_TOKS = 'mendToks', MEND_NAME = 'mendName', MEND_STRAY = 'mendStray', MEND_WENT = 'mendWent';
+export const MEND_ASK = 'mendAsk', MEND_TOKS = 'mendToks', MEND_NAME = 'mendName', MEND_STRAY = 'mendStray', MEND_WENT = 'mendWent', MEND_QUOTE = 'mendQuote';
 const MEND_BACKS = 8, MEND_NEAR = 64;
 // How many characters behind a close tag are read for the end of what it would close with it. In 7,693 real TSX files the next close tag of the
 // same name is nearer than this at 93 % of the line starts inside a `<div>` (1,024: 70 %).
 const MEND_AHEAD = 4096;
 /** Whether a grammar's recovering parse has a mending lex. */
 export const hasMend = (ir: ParserIR): boolean => hasElementRegion(ir) && relexMode(ir).window;
+/** The quoted tokens of a tag whose end the mending lex judges (a quote, a run of anything else, the quote), one row per quote. */
+export function mendQuotes(ir: ParserIR): { token: string; quote: string }[] {
+  if (!hasMend(ir)) return [];
+  return ir.elements!.tagTokens.flatMap((token) => {
+    const t = ir.tokens.find((d) => d.name === token), p = t?.kind === 'pattern' ? t.pattern : '';
+    const rows = (typeof p !== 'string' && p.type === 'alt' ? p.items : [p]).map((f) => {
+      if (typeof f === 'string' || f.type !== 'seq' || f.items.length !== 3) return null;
+      const [q, run, end] = f.items as [TokenPattern, TokenPattern, TokenPattern];
+      if (typeof q !== 'string' || q.length !== 1 || q !== end || typeof run === 'string' || run.type !== 'repeat' || run.min > 0 || run.max !== undefined) return null;
+      const u = run.body;
+      return typeof u !== 'string' && u.type === 'charClass' && u.negate && u.items.length === 1 && u.items[0]!.type === 'char' && u.items[0]!.value === q ? { token, quote: q } : null;
+    });
+    return rows.every((r) => r !== null) ? rows : [];
+  });
+}
+// What a name holds, and what an attribute's name does.
+const WORD = 'mendWord', ATTR = 'mendAttr';
+const MEND_SETS: CharSet[] = [
+  { name: WORD, cold: true, ranges: [[36, 36], [48, 57], [65, 90], [95, 95], [97, 122]] },
+  { name: ATTR, cold: true, ranges: [[36, 36], [45, 46], [48, 58], [65, 90], [95, 95], [97, 122]] },
+];
 
 type Ex = Expr | string;
 const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
@@ -80,12 +108,18 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
   const c0 = (lit: string): Expr => I(lit.charCodeAt(0)), names = (at: Ex, k: Ex): Expr => ({ k: 'call', fn: MEND_NAME, args: [x('src'), x(at), x('els'), x(k)] });
   const behind = (lit: string): Expr => add('g', litLen(lit));
   const noArgs = e.tagOpenInTag ? [set('args', I(0))] : [];
+  const quotes = mendQuotes(ir), quoteKids = [...new Set(quotes.map((q) => kidOf(ids, q.token)))];
+  const inSet = (set: string, i: Ex): Expr => ({ k: 'inSet', set, c: code(i) });
+  // (z on from a, over what stands before the first of the given characters)
+  const upTo = (z: string, end: Ex, ...cs: string[]): Stmt => while_(and(lt(z, end), ...cs.map((c) => ne(code(z), c0(c)))), [set(z, add(z, I(1)))]);
   const nameEnds = [...new Set([e.tagOpen, e.tagClose, e.closeMarker, e.holeOpen].filter(Boolean).map((l) => l.charCodeAt(0)))];
+  const askQuote = (i: Ex, kid: string): Stmt => ({ k: 'letCall', names: ['z', kid], call: { k: 'call', fn: MEND_QUOTE, args: [x('src'), x('toks'), x(i)] } });
   return [{
     name: MEND_ASK, doc: '',   // whether toks show an element left open
     params: [{ name: 'src', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['bool'],
     body: [
       { k: 'for', v: 'i', from: I(1), to: len('toks'), body: [if_(or(and(eq(tok(sub('i', I(1)), 'lid'), I(open)), eq(tok(sub('i', I(1)), 'end'), tok('i', 'off')), hasAt(tok('i', 'off'), e.closeMarker)), selfClosed('i')), [ret(T)])] },   // (not `x </* c */ y`)
+      ...(quotes.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [askQuote('i', '_'), if_(ge('z', I(0)), [ret(T)])] } as Stmt] : []),
       ret(e.text ? and(gt(len('toks'), I(0)), eq(lastTok('kid'), I(kidOf(ids, e.text)))) : F),
     ],
   }, {
@@ -119,7 +153,36 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
       ]),
       ret(F),
     ],
-  }, ...(again ? [{
+  }, ...(quotes.length ? [{
+    name: MEND_QUOTE, doc: '',   // where the string token i begins ends, and its kind, if the lexer ended it wrongly; else z -1
+    params: [{ name: 'src', ty: 'str' as const }, { name: 'toks', ty: 'toks' as const }, { name: 'i', ty: 'int' as const }], ret: ['int' as const, 'int' as const],
+    body: [
+      let_('a', 'int', tok('i', 'off')), let_('b', 'int', tok('i', 'end')), let_('kid', 'int', tok('i', 'kid')), let_('z', 'int', I(-1)),
+      if_(quoteKids.map((k) => eq('kid', I(k))).reduce(or), [
+        let_('n', 'int', 'b'), let_('open', 'bool', F), let_('assigned', 'bool', and(gt(sub('b', I(2)), 'a'), hasAt(sub('b', I(2)), '='))),
+        if_(lt('b', len('src')), [if_(inSet(WORD, 'b'), [
+          while_(and(lt('n', len('src')), inSet(ATTR, 'n')), [set('n', add('n', I(1)))]),
+          set('open', not(and(hasAt('n', '='), [...quotes.map((q) => q.quote), ...(e.holeOpen ? [e.holeOpen] : [])].map((v) => hasAt(add('n', I(1)), v)).reduce(or)))),
+        ], [set('open', and('assigned', gt(code('b'), I(32)), not(hasAt('b', e.tagClose)), not(hasAt('b', selfClose))))])]),
+        if_('open', [
+          set('z', 'a'), upTo('z', 'b', '\n', e.tagOpen),
+          if_(eq('z', 'b'), [
+            set('z', I(-1)), set('n', sub('b', I(2))),
+            if_('assigned', [
+              while_(and(gt(sub('n', I(1)), 'a'), inSet(ATTR, sub('n', I(1)))), [set('n', sub('n', I(1)))]),
+              if_(and(lt('n', sub('b', I(2))), gt(sub('n', I(1)), 'a'), le(code(sub('n', I(1))), I(32))), [set('z', 'n')]),
+            ]),
+          ]),
+        ]),
+      ], [if_(gt('i', I(0)), [if_(eq(tok(sub('i', I(1)), 'lid'), I(assign)), quotes.map(({ token, quote }) =>
+        if_(hasAt('a', quote), [
+          let_('n', 'int', add('a', I(1))), upTo('n', len('src'), quote),
+          if_(eq('n', len('src')), [set('z', 'a'), upTo('z', 'b', e.tagOpen), set('kid', I(kidOf(ids, token)))]),
+        ])))])]),
+      while_(and(gt('z', add('a', I(1))), le(code(sub('z', I(1))), I(32))), [set('z', sub('z', I(1)))]),
+      ret('z', 'kid'),
+    ],
+  }] : []), ...(again ? [{
     name: MEND_WENT, doc: '',   // whether the first lex went back to off
     params: [{ name: 'went', ty: 'ints' as const }, { name: 'off', ty: 'int' as const }], ret: ['bool' as const],
     body: [{ k: 'for', v: 'i', from: I(0), to: len('went'), body: [if_(eq(at('went', 'i'), 'off'), [ret(T)])] } as Stmt, ret(F)],
@@ -229,6 +292,9 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
           set('sb0', 'sb'), set('nf0', 'nf'), set('back', len('toks')),
           lexStep(m, 'src', 'pos', 'toks', undefined, m.log ? 'log' : undefined), ...softErr(m),
           if_(eq(len('toks'), 'back'), [{ k: 'break' }]),
+          ...(quotes.length ? [if_(gt('sb', I(0)), [askQuote('back', 'quoted'), if_(ge('z', I(0)), [
+            setAt('toks', 'back', { k: 'retok', t: at('toks', 'back'), end: x('z'), kid: x('quoted') }), set('pos', 'z'), set('did', T),
+          ])])] : []),
         ]),
       ]),
       ...(again ? [if_(and('first', gt(len('goes'), I(0))), [
@@ -243,5 +309,5 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
 export function emitMendFamily(ir: ParserIR, lowering: Lowering): string {
   if (!hasMend(ir)) return '';
   const m: RelexMode = { ...relexMode(ir, undefined, lowering.stepsElements), total: true, log: lowering.logParam === true && ir.slash !== undefined };
-  return printFns(lowering, mendFns(ir, m), [], [LEX_ERR]);
+  return printFns(lowering, mendFns(ir, m), mendQuotes(ir).length ? MEND_SETS : [], [LEX_ERR]);
 }

@@ -216,6 +216,7 @@ const sexpr: Lowering = {
       lidOf: (cx, s) => cx.atom(form('lid-of', s.c), 'lid', 'lid'),
       mkMeta: (cx, fs) => cx.atom(form('make-meta', ...fs.map(([f, r]) => `#:${f} ${r.c}`)), 'meta', 'meta'),
       shiftTok: (cx, t, d) => cx.atom(form('shift-tok', t.c, d.c), 'tok', 'tok'),
+      retok: (cx, t, e, k) => cx.atom(form('retok', t.c, e.c, k.c), 'tok', 'tok'),
       metaEq: (cx, a, b) => cx.atom(form('meta=?', a.c, b.c), 'bool', 'bool'),
       tokEq: (cx, a, b) => cx.atom(form('tok=?', a.c, b.c), 'bool', 'bool'),
       splice: (cx, s, a, b, ins) => cx.atom(form('string-splice', s.c, a.c, b.c, ins.c), 'str', 'str'),

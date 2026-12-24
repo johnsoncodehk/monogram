@@ -69,6 +69,7 @@ export type Expr =
   | { k: 'lidOf'; s: Expr }
   | ({ k: 'mkMeta' } & MkMeta)
   | { k: 'shiftTok'; t: Expr; delta: Expr }   // a token moved by delta (a new one; its other fields kept)
+  | { k: 'retok'; t: Expr; end: Expr; kid: Expr }   // a token that begins where t does, of another end and kind (a new one; not in an indent grammar)
   | { k: 'metaEq'; a: Expr; b: Expr }
   | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
@@ -515,6 +516,7 @@ export interface RelexLowering {
     lidOf(cx: Cx, s: R): R;
     mkMeta(cx: Cx, fields: [keyof MkMeta, R][]): R;
     shiftTok(cx: Cx, t: R, delta: R): R;
+    retok(cx: Cx, t: R, end: R, kid: R): R;
     metaEq(cx: Cx, a: R, b: R): R;
     tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
@@ -714,6 +716,7 @@ class Printer implements Cx {
       case 'lidOf': return RX().lidOf(this, this.expr(e.s));
       case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.map((f) => [f, this.expr(e[f])]));
       case 'shiftTok': return RX().shiftTok(this, this.expr(e.t), this.expr(e.delta));
+      case 'retok': return RX().retok(this, this.expr(e.t), this.expr(e.end), this.expr(e.kid));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
       case 'tokEq': return RX().tokEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {

@@ -5141,6 +5141,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       lidOf: (cx, s) => cx.atom(`lid_of(${cx.str(s)}.as_bytes())`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([f, r]) => cx.coerce(r, RS_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftTok: (cx, t, d) => cx.atom(`shift_tok(${cx.ref(t)}, ${cx.coerce(d, 'isize')})`, 'tok', 'tok'),
+      retok: (cx, t, e, k) => cx.atom(`Tok { end: ${cx.coerce(e, 'u32')}, kid: ${cx.coerce(k, 'u16')}, ..${t.c} }`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => cx.atom(`str_splice(${cx.str(s)}, ${cx.coerce(a, 'usize')}, ${cx.coerce(b, 'usize')}, ${cx.str(ins)})`, 'str', 'str', { owned: true }),

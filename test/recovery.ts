@@ -178,6 +178,14 @@ const OPEN: [string, string[], string?, string?][] = [
   ['{', ["1 expected '}'"]],
   ['{f(a', ["2 expected '=>'", "4 expected ')'", "4 expected '}'"]],
   ['{a && <i', ["8 expected '>'", "32 expected '</i>'", "35 expected '}'", "35 expected '</p>'"]],
+  // ... an attribute's quote just opened takes nothing of the lines, the tag or the attribute behind it, with a quote further on or with none,
+  ['<i a="', ["5 unterminated JSXString", "6 expected '>'", "30 expected '</i>'", "33 expected '</p>'"]],
+  ['<i a="x', ["5 unterminated JSXString", "7 expected '>'", "31 expected '</i>'", "34 expected '</p>'"]],
+  ['<i a="', ["5 unterminated JSXString", "6 expected '>'", "24 expected '</i>'", "27 expected '</p>'"], JSX_HEAD, '\n    <b>e</b>\n  </p>\n);\nconst z = 1;\n'],
+  ['x="', ["2 unterminated JSXString"], JSX_IN, JSX_ON],
+  // ... and a string that is whole stays whole beside another error: with `=` or `<` at its end, over a line, an attribute right behind it.
+  ['(', ["0 unexpected '('"], 'let v = <i href="?q=" title="a b=" d="<x=" ', '/>;\n'],
+  ['(', ["0 unexpected '('"], 'let v = <i a="x\n y"b="<z"c={1} ', '/>;\n'],
   // ... typed in front of a tag's attribute (JSX_IN, JSX_ON): the tag goes on behind it.
   ...([['foo() {', "3 unexpected '('"], ['foo({', "3 unexpected '('"], ['{', "0 unexpected '{'"], ['foo: {', "5 unexpected '{'"], ['{/* x */', "0 unexpected '{'"], ['{...x} (', "7 unexpected '('"]]
     .map(([t, d]): [string, string[], string, string] => [t!, [d!], JSX_IN, JSX_ON])),

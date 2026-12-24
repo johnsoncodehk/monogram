@@ -4390,6 +4390,7 @@ func tab${name}Decoded() []int {
       lidOf: (cx, s) => cx.atom(`lidOf(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mkAlign(${fs.map(([f, r]) => cx.coerce(r, GO_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftTok: (cx, t, d) => cx.atom(`${goLib('shiftTok')}(${t.c}, ${cx.coerce(d, 'int')})`, 'tok', 'tok'),
+      retok: (cx, t, e, k) => cx.atom(`Tok{${t.c}.Off, ${cx.coerce(e, 'uint32')}, ${cx.coerce(k, 'uint16')}, ${t.c}.Lid, ${t.c}.Nl}`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
