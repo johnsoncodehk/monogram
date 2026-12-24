@@ -653,12 +653,13 @@ const cutEdits = (name: string, a: string, body: string, b: string, end: string)
 const MANY_CUTS: BrokenReuse = { name: 'thirty raw elements without the end of their close tags', init: '<title>a</title <i>x</i>\n'.repeat(30), batches: [[[8, 8, 'b']], [[400, 400, '<']]] };
 // Two comparisons that read as a tag with a body cut to nothing: edits behind its `>`, in a name and far before the `>` (relex-family.ts relexCutBody).
 const NOT_CUT: BrokenReuse = { name: 'comparisons that read as a raw element cut to nothing', init: 'T<style a b c></s<b>', batches: [[[17, 17, 'Y']], [[17, 18, '']], [[6, 7, '']], [[6, 6, 'e']], [[17, 20, '']], [[17, 17, 'Y']]] };
+const CLOSE_NOT_CUT: BrokenReuse = { name: 'a close tag with a `<` in it that reads as a raw element cut to nothing', init: '<></<style></style ', batches: [[[18, 18, 'b']], [[18, 19, '']]] };
 // An edit in a close tag's name that makes the cut and takes it away: the tokens are the same, the strict lex is not (the document kept the strict
 // error of the text before).
 const CUT_IN_NAME: BrokenReuse = { name: 'a raw body cut to nothing by an edit in the close tag\'s name', init: 'component C() { <style></style x }', batches: [[[25, 25, 's']], [[25, 26, '']], [[30, 30, 'e']], [[30, 31, '']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME],
-  'textdialect-tagstart': [NOT_CUT],
+  'textdialect-tagstart': [NOT_CUT, CLOSE_NOT_CUT],
   tagdialect: [MEND_BY_EDIT],
   attrdialect: [{ ...MEND_BY_EDIT, init: '=  =<b><<~b>', batches: [[[9, 10, '/']], [[9, 10, '~']], [[9, 10, '/']]] }],
   javascriptreact: [...UNSOUND_JSX, ...ELEMENT_KEYS],

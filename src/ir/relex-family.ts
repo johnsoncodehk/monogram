@@ -1328,12 +1328,15 @@ const flagSpliceFn = (ir: ParserIR, m: RelexMode): Fn => ({
   ],
 });
 
-// Where elements begin in code, a cut raw body, or the tagClose before one cut to nothing, is flagged too (lex-family.ts
-// lexElCutAt), and that reads the tokens back to its tag's `<`. With the tokens alone an operator would pass for a tagClose
-// (`T<style></s`), and what it reads would be nobody's: no look end covers the text behind it, and the window may replace the
-// tokens before it. So the frames decide: a tag's tokens all have one open, and the relex starts, and joins the old tokens, only
-// after one that has none. So the walk of a kept token reads kept tokens only; and an edit in the close tag's name, all that is
-// read behind the tagClose, relexes the element: a frame is open up to its end.
+// Where elements begin in code, a cut raw body, or the tagClose before one cut to nothing, is flagged too (lexElCutAt). That reads
+// the tokens back to the tag's `<`, the next token, and the close tag's name in the text. With the tokens alone an operator
+// would pass for a tagClose (`T<style></s`), or the end of a close tag with a `<` in it (`</<style></s`), and what was read
+// would be nobody's: no look end covers the text behind it, and the window may replace the tokens before it. So the frames
+// decide: from the tag's `<` to the token behind the tagClose every token has one open, and the relex starts, and joins the old
+// tokens, only after one that has none. Then
+// - the walk of a kept token reads kept tokens only;
+// - the token behind is the close tag's `</`, whose frame is open up to its tagClose, and no name reads past that: an edit in what
+//   is read of the text relexes the tag.
 const CUT_BODY_FN = 'relexCutBody';
 /** Makes the flagged tokens of a total document anew, of (text, metas, tokens, an empty list, -1, -1, the number of tokens): a window of them all. */
 export const FLAG_SPLICE_FN = 'relexFlagSplice';
@@ -1350,11 +1353,9 @@ const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!): F
     let_('t', 'tok', at('tk', 'i')),
     let_('e', 'int', ti('t', 'end')),
     { k: 'let', name: 'none', ty: 'bool', init: { k: 'not', e: isRawTok(ir, ids, 't') } },
-    if_('none', [
-      if_({ k: 'not', e: { k: 'hasAt', s: x('text'), i: x('e'), lit: e.tagOpen + e.closeMarker } }, [ret(F)]),
+    if_(or(ge(add('i', I(1)), len('tk')), and('none', or({ k: 'not', e: { k: 'hasAt', s: x('text'), i: x('e'), lit: e.tagOpen + e.closeMarker } },
       // (a body that is a token: the question is that token's)
-      if_(lt(add('i', I(1)), len('tk')), [if_(isRawTok(ir, ids, at('tk', add('i', I(1)))), [ret(F)])]),
-    ]),
+      isRawTok(ir, ids, at('tk', add('i', I(1))))))), [ret(F)]),
     let_('n', 'int', call(LEX_CUT_TAG_FN, 'tk', 'i')),
     if_(lt('n', I(0)), [ret(F)]),
     let_('nt', 'tok', at('tk', 'n')),
@@ -1362,7 +1363,7 @@ const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!): F
       { k: 'letCall', names: ['_', 'rk', '_'], call: call(EL_RAW_FN, 'text', ti('nt', 'off'), ti('nt', 'end'), 'e', I(0)) },
       if_(eq('rk', I(0)), [ret(F)]),
     ]),
-    for_('j', sub('n', I(1)), add('i', I(1)), [if_(eq(mi(at('toks', 'j'), 'td'), I(0)), [ret(F)])]),
+    for_('j', sub('n', I(1)), add('i', I(2)), [if_(eq(mi(at('toks', 'j'), 'td'), I(0)), [ret(F)])]),
     ret(call(EL_CUT_AT_FN, 'text', ti('nt', 'off'), ti('nt', 'end'), 'e')),
   ],
 }];
