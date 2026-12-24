@@ -293,12 +293,19 @@ function metaOf(m: RelexMode, t: string): Expr {
     lc: m.regex ? x('lastClose') : F,
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
-    td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
+    td: m.elements ? tdOf(t, depthNow(m)) : m.template ? call('relexFrames', depthNow(m)) : I(0),
   };
 }
 
 // A token's depth under element regions, by the lexer state right after it (relexDepth).
 const tdOf = (t: Ex, n: Expr = len('templateStack')): Expr => call('relexDepth', n, 'elEnded', ti(t, 'off'), 'laEnd');
+const relexFramesFn = (): Fn => ({
+  name: 'relexFrames',
+  doc: 'A token\'s depth in a grammar without elements: the frames open after it; saturates at 255 (the state has 8 bits for it,\nand a depth that came round to 0 would be read as a place to start lexing at).',
+  params: [{ name: 'n', ty: 'int' }],
+  ret: ['int'],
+  body: [if_(gt('n', I(255)), [ret(I(255))]), ret('n')],
+});
 const relexDepthFn = (): Fn => ({
   name: 'relexDepth',
   doc: 'A token\'s depth: the frames open after it, one more when it ended an element (the next token\'s lexing reads that),\nand one more when it starts before the end of a lookahead read (an edit there can change how it was lexed); saturates at 255.',
@@ -1749,7 +1756,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const u = new UnitSets();
   if (m.indent) fns.push(...indentRelexFns(m.indent), indFromExtern(m));
   if (!perToken(m)) fns.push(toMetaFn());
-  if (m.elements) fns.push(relexDepthFn());
+  if (m.elements) fns.push(relexDepthFn()); else if (m.template) fns.push(relexFramesFn());
   if (m.root) fns.push(rootDepthFn());
   fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));
   if (m.window) {

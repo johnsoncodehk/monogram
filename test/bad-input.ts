@@ -29,7 +29,9 @@ const DEEP = (at: number): Said => `${at} Parse error at offset ${at}: unexpecte
 const COMMON: (string | Row)[] = ['', ' ', 'a;', '1 + 2 * 3;', 'a b', 'a + ;', '(', ')', 'a; #', '#', '\0', 'é; é é;', 'é; #', '𝒳', '😀', 'é; x😀', 'a; 𝒳𝒳; b b', '\ufeff',
   [x('('), DEEP(146)], [x('(', 146), DEEP(146)], x('(', 145), [`${x('(')}a${x(')')};`, DEEP(146)], `${x('(', 144)}a${x(')', 144)};`, [`${x('-')}a;`, DEEP(146)],
   [`${x('a + ')}a;`, 'ok'], [x('a;'), 'ok'], [`${x('a;')}a b`, `${2 * LONG} Parse error at offset ${2 * LONG}: unexpected 'a' after successful parse`]];
-const TEMPLATES: typeof COMMON = ['`', 'a; `x', 'é; `a${ b', '`a${ `b', '`a${b}`;', 'a; "x', '`${ b b }`;', 'é + `é${ #', [x('`${'), DEEP(435)], [`a${x('.b')};`, 'ok'], [`a${x('()')};`, 'ok']];
+// (its half has more templates open than the 8 bits a document's lexer state has for them)
+const DEEP_HALVES = `${x('`x${', 257)}q${x('}y`', 257)};`.padEnd(2 * 4 * 257);
+const TEMPLATES: typeof COMMON = [[DEEP_HALVES, DEEP(580)], '`', 'a; `x', 'é; `a${ b', '`a${ `b', '`a${b}`;', 'a; "x', '`${ b b }`;', 'é + `é${ #', [x('`${'), DEEP(435)], [`a${x('.b')};`, 'ok'], [`a${x('()')};`, 'ok']];
 
 const bytes = (src: string, at: number): number => Buffer.byteLength(src.slice(0, at));
 /** What each text must give, in UTF-16 units: the row's word, or the interpreter's primary error. */
@@ -198,7 +200,8 @@ func main() {
 		{"TotalDoc.Edit halves", func(s string) string {
 			m := len(s) / 2
 			for m < len(s) && !utf8.RuneStart(s[m]) { m++ }
-			d := parser.NewTotalDoc(s[:m]); d.Edit([]parser.Edit{{Start: m, End: m, Text: s[m:]}}); e := d.Strict()
+			d := parser.NewTotalDoc(s[:m]); d.SetValidate(true); d.Edit([]parser.Edit{{Start: m, End: m, Text: s[m:]}}); e := d.Strict()
+			if a := d.Align(); a == nil || a.StreamEq == nil || !*a.StreamEq || a.TreeEq != nil && !*a.TreeEq { return "the edited document is not a fresh one" }
 			if _, _, ok := d.Tree(); !ok && e == nil { e = &d.Errors()[0] }
 			said := strict(e)
 			d.Edit([]parser.Edit{{Start: 0, End: len(s), Text: "a;"}})
@@ -270,7 +273,8 @@ const RUST_FNS = `
         // (typed in two halves; then all of it taken out again)
         ("lex Doc::edit halves", |s| { let m = half(s); let mut d: Doc = Doc::new(s[..m].to_string()); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]); let r = said(d.lex_error());
             d.edit(&[Edit { start: 0, end: s.len(), text: "a;".to_string() }]); if d.lex_error().is_some() || d.root_handle().is_none() { return "no tree after the text is gone".to_string(); } r }),
-        ("TotalDoc::edit halves", |s| { let m = half(s); let mut d = TotalDoc::new(s[..m].to_string()); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]); let r = total_said(&mut d).as_ref().map_or("ok".to_string(), ${STRICT});
+        ("TotalDoc::edit halves", |s| { let m = half(s); let mut d = TotalDoc::new(s[..m].to_string()); d.set_validate(true); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]);
+            if !d.alignment().map_or(false, |a| a.stream_eq == Some(true) && a.tree_eq != Some(false)) { return "the edited document is not a fresh one".to_string(); } let r = total_said(&mut d).as_ref().map_or("ok".to_string(), ${STRICT});
             d.edit(&[Edit { start: 0, end: s.len(), text: "a;".to_string() }]); if !d.errors().is_empty() { return "errors after the text is gone".to_string(); } r }),
 `;
 const TOTAL_SAID = `
