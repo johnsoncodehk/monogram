@@ -80,7 +80,7 @@ function categories(t: VType): string[] {
 }
 
 // `kinds`: under a case of `onKind`, what the child of this name is.
-type SScope = { info: ScopeInfo; base: RuleExpr[]; outer?: SScope; vars: Map<string, VType>; kinds?: Map<string, VType> };
+type SScope = { info: ScopeInfo; base: RuleExpr[]; outer?: SScope; vars: Map<string, VType>; kinds?: Map<string, VType>; there?: Set<RuleExpr> };   // there: the optionals of the grammar that a test around this term found taken
 const startsWith = (a: RuleExpr[], p: RuleExpr[]): boolean => p.every((q, i) => a[i] === q);
 const isList = (q: RuleExpr): boolean => q.type === 'sep' || (q.type === 'quantifier' && q.kind !== '?');
 function resolve(s: SScope, name: string): { slot: Slot; card: Card; scope: SScope } | undefined {
@@ -141,6 +141,18 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
     const narrowed = lookupKinds(s, name), r = narrowed ? undefined : resolve(s, name);
     return narrowed ?? (r ? childTy(r.slot.rule, r.card) : of({ missing: true }));
   };
+  /** Whether the child `name` may not be there: what is read of it is then absent. */
+const maybe = (name: string | undefined, s: SScope): boolean => name !== undefined && resolve(s, name)?.card === 'opt' && !optionals(s, name).every((q) => isTaken(s, q));
+  const optionals = (s: SScope, name: string): RuleExpr[] => { const r = resolve(s, name); return r ? r.slot.quants.slice(r.scope.base.length) : []; };
+  const isTaken = (s: SScope, q: RuleExpr): boolean => s.there?.has(q) === true || (s.outer !== undefined && isTaken(s.outer, q));
+  /** s where the child `name` was found: what stands in the same optional is there too. */
+  const found = (s: SScope, name: string): SScope => (maybe(name, s) ? { ...s, there: new Set([...(s.there ?? []), ...optionals(s, name)]) } : s);
+  /** s where `cond` is `is`. */
+  const where = (s: SScope, cond: Term, is: boolean): SScope => {
+    if (cond.t === 'present') return is ? found(s, cond.name) : s;
+    if (cond.t === 'not') return where(s, cond.arg, !is);
+    return cond.t === (is ? 'and' : 'or') ? (cond as { args: Term[] }).args.reduce((o, x) => where(o, x, is), s) : s;
+  };
   function ty(t: Term, s: SScope, w: string, hint: string): VType {
     switch (t.t) {
       case 'name': case 'union': case 'repeated': case 'within': case 'without': case 'count': case 'less': case 'trailing': throw new Error(`\`${t.t}\` is an operator of a checks spec`);   // the loader refuses it in a shape
@@ -149,7 +161,7 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
       case 'child': return childOf(t.name, s);
       case 'onKind': {
         const c = childOf(t.name, s);
-        const under = (nodes: Iterable<string>, x: Term, at: string): VType => ty(x, { ...s, kinds: new Map([...(s.kinds ?? []), [t.name, of({ nodes: new Set(nodes) })]]) }, `${w} ${at}`, hint);
+        const under = (nodes: Iterable<string>, x: Term, at: string): VType => ty(x, { ...found(s, t.name), kinds: new Map([...(s.kinds ?? []), [t.name, of({ nodes: new Set(nodes) })]]) }, `${w} ${at}`, hint);
         const cs = Object.entries(t.cases).filter(([k]) => c.nodes.has(k)).map(([k, x]) => under([k], x, `case ${k}`));
         const rest = [...c.nodes].filter((k) => !(k in t.cases));
         if (t.else !== undefined) { if (rest.length) cs.push(under(rest, t.else, 'else')); } else if (rest.length) cs.push(of({ missing: true }));
@@ -175,11 +187,11 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
         for (const n of has) for (const [f, x] of fields) { const k = `${n}\0${f}`; restated.set(k, join(restated.get(k) ?? empty(), x)); }
         return of({ nodes: new Set(has), absent: c.absent, missing: c.missing || has.length < c.nodes.size });
       }
-      case 'text': return of({ str: true });
-      case 'cook': return of(COOK_TY[t.fn] ?? { str: true });
+      case 'text': return of({ str: true, absent: maybe(t.name, s) });
+      case 'cook': return join(of(COOK_TY[t.fn] ?? { str: true }), of({ absent: maybe(t.name, s) }));
       case 'present': return of({ bool: true });
-      case 'armOf': return of({ str: true });
-      case 'syn': return synTy(t.attr);
+      case 'armOf': return of({ str: true, absent: maybe(t.name, s) });
+      case 'syn': return join(synTy(t.attr), of({ absent: maybe(t.name, s) }));
       case 'inh': return inhTy(t.attr);
       case 'node': {
         const ks = kindsOf(t.type);
@@ -207,6 +219,7 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
           if (!f || f.n < k!.terms) out.absent = true;
         }
         if (rt?.missing) out.missing = true;
+        if (maybe(t.name, s)) out.absent = true;
         return out;
       }
       case 'list': {
@@ -223,7 +236,7 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
         const cs = Object.entries(t.cases).map(([k, x]) => ty(x, s, `${w} case ${JSON.stringify(k)}`, hint));
         return t.else ? join(...cs, ty(t.else, s, `${w} else`, hint)) : join(...cs, of({ missing: true }));
       }
-      case 'if': ty(t.cond, s, `${w} cond`, hint); return join(ty(t.then, s, `${w} then`, hint), ty(t.else, s, `${w} else`, hint));
+      case 'if': ty(t.cond, s, `${w} cond`, hint); return join(ty(t.then, where(s, t.cond, true), `${w} then`, hint), ty(t.else, where(s, t.cond, false), `${w} else`, hint));
       case 'and': case 'or': t.args.forEach((x, i) => ty(x, s, `${w}[${i}]`, hint)); return of({ bool: true });
       case 'not': ty(t.arg, s, w, hint); return of({ bool: true });
       case 'orElse': { const a = ty(t.of, s, `${w} of`, hint); return join({ ...a, absent: false }, ty(t.else, s, `${w} else`, hint)); }
@@ -233,9 +246,9 @@ export function shapeTypes(shape: Shape, missingArms: Set<string> = new Set()): 
         const cs: VType[] = [];
         for (const [bn, info] of r.slot.branches) {
           const x = t.cases[bn];
-          cs.push(x === undefined ? of({ missing: true }) : ty(x, { info, base: [], outer: s, vars: new Map() }, `${w} case ${bn}`, hint));
+          cs.push(x === undefined ? of({ missing: true }) : ty(x, { info, base: [], outer: found(s, t.name), vars: new Map() }, `${w} case ${bn}`, hint));
         }
-        return join(...cs);
+        return join(...cs, of({ absent: maybe(t.name, s) }));
       }
       case 'map': case 'fold': {
         const r = resolve(s, t.over);

@@ -130,6 +130,7 @@ export function groupByPreserveOrder<T>(
 export type ShapeInhVal = { c: string | number | boolean | null } | { copy: number };
 export type Step = StepOp & {
   field?: string; src?: RuleExpr; tag?: number; mark?: number; rec?: number; won?: number;
+  none?: true;   // an item of a repetition that can match no token
   fmemo?: Kept<number>;   // a star's / opt's / sep's attempts, or an interpolated template, are this failure-memo site (planFailMemo)
   inh?: { k: number; v: ShapeInhVal }[]; threadInit?: { k: number; v: ShapeInhVal }; thread?: { k: number; next: string };
 };
@@ -188,7 +189,7 @@ export const ctxWord = (keep: number, set: number, cur: string): string => (keep
 /** A step's (or step list's) structure as a string, without its names: the key under which two
  *  equal structures are one computation (a lookahead body, a shared step). */
 export function stepKey(s: Step | readonly Step[]): string {
-  return JSON.stringify(s, (k, v) => (k === 'field' || k === 'branchNames' || k === 'src' || k === 'fmemo' || k === 'fmemos' ? undefined : v));
+  return JSON.stringify(s, (k, v) => (k === 'field' || k === 'branchNames' || k === 'src' || k === 'none' || k === 'fmemo' || k === 'fmemos' ? undefined : v));
 }
 // The grammar's context parameters (Grammar.params; ECMAScript's [Await], [Yield], [In]): the
 // context a body is parsed in, as one word a parser holds (bit k set: parameter k differs from its
@@ -2530,7 +2531,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   };
   const nullableList = (steps: Step[]): boolean => steps.every(nullableStep);
   // A repetition of what can match no token (`many(opt(X))`): marked, so that only its loop asks whether an iteration took one.
-  const markEmpty = (steps: Step[]): void => { for (const s of steps) { if (s.t === 'star' && nullableStep(s.step)) s.empty = true; markEmpty(stepKids(s)); } };
+  const markEmpty = (steps: Step[]): void => { for (const s of steps) {
+    if (s.t === 'star' && nullableStep(s.step)) s.empty = s.step.none = true;
+    if (s.t === 'sep' && nullableStep(s.elem)) s.elem.none = true;
+    markEmpty(stepKids(s));
+  } };
   for (const r of rules) (r.kind === 'rd' ? r.alts : [...r.nudSeqs, ...r.nudCapped.map((c) => c.steps), ...r.nudBrackets.map((b) => b.steps), ...r.leds.map((b) => b.steps)]).forEach(markEmpty);
   lookaheads.forEach(markEmpty);
   // ── Committed choices (Commit): the candidates each token can admit, per dispatch key ──
@@ -4270,7 +4275,7 @@ export const hasBracketCells = (ir: ParserIR): boolean => hasFollowSteps(ir) || 
 export const hasSlashSkips = (ir: ParserIR): boolean => ir.slash !== undefined && hasBracketCells(ir);
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
-  return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
+  return (ir.tpl?.holeCtx ?? null) !== null || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
 
 /** The bits of the context word that some step sets for what it holds. Any other parameter has one value for the whole parse. */

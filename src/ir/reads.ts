@@ -97,7 +97,7 @@ type Common = Exclude<keyof Step, 't'>;
 type StepFields = { [T in Step['t']]: { [F in Exclude<keyof Extract<Step, { t: T }>, Common | 't'>]-?: 'read' | 'not' } } & { every: { [F in Common]-?: 'not' } };
 const BODY = { guard: 'not', clean: 'not', leaves: 'not', share: 'not' } as const;
 export const STEP_FIELDS: StepFields = {
-  every: { field: 'not', src: 'not', tag: 'not', mark: 'not', rec: 'not', won: 'not', fmemo: 'not', inh: 'not', threadInit: 'not', thread: 'not' },
+  every: { field: 'not', src: 'not', tag: 'not', mark: 'not', rec: 'not', won: 'not', none: 'not', fmemo: 'not', inh: 'not', threadInit: 'not', thread: 'not' },
   lit: { value: 'read', ttype: 'not', accSep: 'read' }, altlit: { opts: 'read' }, tok: { name: 'read', hole: 'read', tpl: 'not', lv: 'not' },
   rule: { name: 'read', acc: 'read', dfix: 'read', site: 'not', lv: 'not' }, ruleBp: { name: 'read', bp: 'not', acc: 'read', dfix: 'read', lv: 'not' },
   star: { step: 'read', empty: 'not', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'read', ...BODY }, seq: { steps: 'read', share: 'not' },

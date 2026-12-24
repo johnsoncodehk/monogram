@@ -16,7 +16,7 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
 import { absent, armOf, branch, c, child, cook, field as of, fold, iff, list, map, match, node, not as not_, onKind, or, orElse, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
 import type { Term } from '../src/shape/shape2-schema.ts';
-import { alt, token, rule, defineGrammar, many, many1, not, opt, plus, oneOf, range, sep, arm, field, left } from '../src/api.ts';
+import { alt, altPattern, anyChar, token, rule, defineGrammar, many, many1, noneOf, not, opt, plus, oneOf, range, sep, seq, star, arm, field, left, withHoles } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
 import { TYPED_TMP, typedRustLines, utf16Offsets } from './typed-rust-run.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -49,6 +49,19 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
     rows++; kinds.set(`${name} ${got.slice(0, 1)}`, (kinds.get(`${name} ${got.slice(0, 1)}`) ?? 0) + 1);
     if (got !== w) { failures++; if (quiet && failures > 20) return; console.error(`✗ ${name} ${JSON.stringify(src).slice(0, 200)}:\n    ${got[0] === 'A' && w[0] === 'A' ? firstDiff(JSON.parse(got.slice(2)), JSON.parse(w.slice(2))) : `rust ${line.slice(0, 300)}\n    eval ${w.slice(0, 300)}`}`); }
   });
+}
+
+/** The same rows for the TypeScript parser. */
+async function checkTs(name: string, shape: AnyShape, srcs: string[]): Promise<void> {
+  const file = join(TMP, `${name}.ts`);
+  writeFileSync(file, emitParser(shape.source, tsTarget, { shape }));
+  const ts = await import(pathToFileURL(file).href);
+  for (const src of srcs) {
+    let got: string;
+    try { got = `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(ts.parse(src)))))}`; } catch (e) { got = /Parse error|Unexpected/i.test(String(e)) ? 'R' : String(e); }
+    rows++;
+    if (got !== want(shape, src)) { failures++; console.error(`✗ ${name} in TypeScript ${JSON.stringify(src)}:\n    ${got}\n    ${want(shape, src)}`); }
+  }
 }
 
 // The doc example's calc shape (docs/SHAPE.md), on shape2-eval's rows for the TypeScript build.
@@ -159,15 +172,50 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
   } });
   const texts = ['[ | ];', '[ a | a, , * b ];', '[ ! | , ];', '(a, b); [ | , , ];', '< + a, b >;', '< + a, >;', '< + >; < - >;', 'give;', 'give a;', 'give * a;', '(a, b); give;', '(a, give);', '(a, (b, c), give);', '(a, b); give give;', '(a, b); give * give;', 'give *;'];
   check('optbranch', shape, texts);
-  const file = join(TMP, 'optbranch.ts');
-  writeFileSync(file, emitParser(g, tsTarget, { shape }));
-  const ts = await import(pathToFileURL(file).href);
-  for (const src of texts) {
-    let got: string;
-    try { got = `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(ts.parse(src)))))}`; } catch (e) { got = /Parse error|Unexpected/i.test(String(e)) ? 'R' : String(e); }
-    rows++;
-    if (got !== want(shape, src)) { failures++; console.error(`✗ optbranch in TypeScript ${JSON.stringify(src)}:\n    ${got}\n    ${want(shape, src)}`); }
-  }
+  await checkTs('optbranch', shape, texts);
+}
+
+// A list's item that took nothing has no part in its node's span: the node ends at the last thing before it (`[ a ,  ;`; it ended at offset 0),
+// and begins at the next token when it is the first (`{ , a | };`). The text of an alternation that took nothing is empty wherever it stands
+// (`- a ;`; it was absent), and absent only where the optional around it is (`@ ;`). In Rust a text, a cook and a branch of what may be absent
+// are optional (`? ;` gave a text of one NUL), an item may be made before its arm has ended, and a list of templates
+// leaves nothing behind (`&&`x`,`y`;`: the program began at the first template).
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const TPL = token(seq('`', star(altPattern(noneOf('`', '\\'), seq('\\', anyChar()))), '`'), { template: { open: '`', interpOpen: '${', interpClose: '}' } });
+  const el = (): any => field('el', alt(arm('hole', opt(field('x', ID))), arm('mark', '!')));
+  const First = rule(() => [arm('first', sep(el(), ','), '|')]);
+  const E: any = rule(() => [
+    arm('last', '[', sep(el(), ',')), arm('first', '{', field('f', First), '}'), arm('nest', '#', sep(field('row', alt(arm('r', sep(el(), ',')))), '&')),
+    arm('tail', '+', field('w', alt(arm('l', '=', sep(el(), ',')), arm('m', '*'))), opt(field('z', '^'))),
+    arm('float', '-', opt(field('y', ID)), field('w', alt(arm('none', opt(field('x', '!'))), arm('m', '*'))), opt(field('z', '^'))),
+    arm('inopt', '@', opt('=', field('w', alt(arm('none', opt(field('x', '!'))), arm('m', '*')))), opt(field('z', '^'))),
+    arm('maybe', '?', opt(field('word', ID)), opt(':', field('w', alt(arm('n', field('x', ID)), arm('m', '*'))))),
+    arm('inner', '%', many(field('w', alt(arm('n', '=', opt(field('x', ID))), arm('m', '*')))), opt('^')), arm('tpl', field('t', withHoles(TPL, E))), arm('tpls', '&&', sep(field('q', withHoles(TPL, E)), ',')),
+  ]);
+  const P = rule(() => [arm('program', many(field('item', E), ';'))]);
+  const g = defineGrammar({ name: 'emptyitem', tokens: { WS, ID, TPL }, rules: { First, E, P }, entry: P });
+  const els = (): Term => map('el', node('El', { is: armOf('el'), el: branch('el', { hole: node('Hole', { x: orElse(text('x'), c(null)) }), mark: node('Mark', {}) }) }));
+  const shape = defineShape(g, { name: 'emptyitem-ast', rules: {
+    First: { first: node('First', { els: els() }) },
+    E: {
+      last: node('Last', { els: els() }), first: node('Braces', { f: child('f') }), nest: node('Nest', { rows: map('row', node('Row', { r: branch('row', { r: node('R', { els: els() }) }) })) }),
+      tail: node('Tail', { w: text('w') }), float: node('Float', { w: text('w'), is: armOf('w') }), inopt: node('Inopt', { w: orElse(text('w'), c(null)), there: present('w') }),
+      maybe: node('Maybe', { word: text('word'), w: branch('w', { n: node('N', { x: text('x') }), m: node('M', {}) }) }),
+      inner: node('Inner', { of: map('w', node('Of', { x: branch('w', { n: orElse(text('x'), c(null)), m: c('*') }) })) }),
+      tpl: branch('t', { noSubstitution: node('Tpl', { of: list() }), substitution: node('Tpl', { of: child('expr') }) }), tpls: node('Tpls', { of: map('q', node('Q', {})) }),
+    },
+    P: { program: node('P', { body: child('item') }) },
+  } });
+  const lists = ['', 'a', ',', 'a ,', ', a', ', ,', 'a , , b', '! , !', ', !'];
+  const texts = lists.flatMap((l) => [`[ ${l} ;`, `[ ${l}  ; [ ;`, `{  ${l} | };`, `# ${l} & ${l} ;`, `+ = ${l} ^ ;`, `+ = ${l}  ;`])
+    .concat(['+ * ;', '- ;', '- a ;', '-  ^ ;', '- a ^ ;', '- a ! ;', '- a * ^ ;', '@ ;', '@ = ;', '@ =  ^ ;', '@ = ! ;', '@ = * ^ ;', '? ;', '? a ;', '? : b ;', '? a : * ;', '% ;', '% = * = a ^ ;', '`x`;', '`x${? a}y${`z`}`;', '&& ;', '? a ; && `x`, `y${? a}`;', '&&`x`,`y`; ? a ;', '[ a , ']);
+  check('emptyitem', shape, texts);
+  await checkTs('emptyitem', shape, texts);
+  // A template token that no rule reads with holes, in a grammar that remembers no failure: its parser must compile.
+  const T = rule(() => [arm('name', field('id', ID))]);
+  check('unusedtpl', defineShape(defineGrammar({ name: 'unusedtpl', tokens: { WS, ID, TPL }, rules: { T }, entry: T }), { name: 'unusedtpl-ast', rules: { T: { name: node('Name', { id: text('id') }) } } }), ['a', '`x`']);
 }
 
 // Lists whose elements have several forms, each with its own values (`^ …` and `_ …`), and a list inside such an element: read whole, or after

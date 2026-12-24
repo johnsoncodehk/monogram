@@ -101,8 +101,8 @@ export type ShapePlan = {
   direct: Map<number, DirectPlan>;
   /** The rules that may match no token (direct-plan.ts emptyRules). */
   emptyRules: Set<string>;
-  /** Slot-leaving steps with a grammar tag, and those that write it (a plan reads it). */
-  tagStats: { sites: number; tagged: number };
+  /** Slot-leaving steps with a grammar tag, and those that write it (a plan reads it); the marked items that may take no token. */
+  tagStats: { sites: number; tagged: number; none: number };
   /** How the plans' slot reads are compiled (FUSED positions; counted per compiled read site). */
   reads: ReadStats;
   /** Child reads checked for a missing value (kept) and those whose rule builds none (dropped). */
@@ -414,7 +414,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const synK = new Map(synDecls.map(([n], k) => [n, k]));
   const syn = synDecls.map(([name, d]) => ({ name, type: d.type, dflt: d.default, fns: [] as (string | null)[], slotRead: false }));
   const variantBit: number[] = [], variantDefault: boolean[] = [];
-  const tagStats = { sites: 0, tagged: 0 };
+  const tagStats = { sites: 0, tagged: 0, none: 0 };
   // The scalar inherited attributes each rule's arms read (in values and equations): a Pratt
   // rule's are its VARIANT attributes, an rd rule's the context its callers set.
   const kinds = new Map(ir.rules.map((r) => [r.name, r.kind]));
@@ -849,6 +849,24 @@ function lastSeps(e: RuleExpr): (RuleExpr & { type: 'sep' })[] {
     default: return [];
   }
 }
+/** The lists at an item's first (last) edge whose items can be empty: no tag shows such an item, its marker does (ArmCompiler.edgeMarks). */
+function emptyItemLists(e: RuleExpr, last: boolean): (RuleExpr & { type: 'sep' })[] {
+  switch (e.type) {
+    case 'sep': return [...(mayBeNothing(e.element) ? [e] : []), ...emptyItemLists(e.element, last)];
+    case 'group': case 'quantifier': return emptyItemLists(e.body, last);
+    case 'alt': return e.items.flatMap((x) => emptyItemLists(x, last));
+    case 'seq': { const out: (RuleExpr & { type: 'sep' })[] = []; for (const x of last ? [...e.items].reverse() : e.items) { out.push(...emptyItemLists(x, last)); if (!mayBeNothing(x)) break; } return out; }
+    default: return [];
+  }
+}
+/** The bodies of the repetitions in `e`. */
+function repeated(e: RuleExpr, out = new Set<RuleExpr>()): Set<RuleExpr> {
+  if (e.type === 'sep') { out.add(e.element); repeated(e.element, out); }
+  else if (e.type === 'quantifier') { out.add(e.body); repeated(e.body, out); }
+  else if (e.type === 'group') repeated(e.body, out);
+  else if (e.type === 'seq' || e.type === 'alt') e.items.forEach((x) => repeated(x, out));
+  return out;
+}
 function mayBeNothing(e: RuleExpr): boolean {
   switch (e.type) {
     case 'ref': case 'literal': return false;
@@ -915,7 +933,7 @@ const leafOf = (e: RuleExpr): RuleExpr => (e.type === 'group' ? leafOf(e.body) :
  * repetition body marked, every shared step printed in place; each call of an rd rule that
  * reads inherited attributes sets them (Step.inh), each threaded repetition threads its state
  * (Step.threadInit on the repetition, Step.thread on its marked body). */
-function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExpr, number>, sites: Map<string, ArmSites>, cx: AttrCx, tagStats: { sites: number; tagged: number }): RuleIR {
+function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExpr, number>, sites: Map<string, ArmSites>, cx: AttrCx, tagStats: { sites: number; tagged: number; none: number }): RuleIR {
   const clone = (num: Numbering, site: ArmSites | undefined) => {
     const attached = new Set<RuleExpr>(), written = new Set<number>();
     const bodyOf = new Map<RuleExpr, { k: number; next: string }>();
@@ -926,7 +944,7 @@ function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExp
       if (s.src && (s.t === 'lit' || s.t === 'tok' || s.t === 'rule' || s.t === 'ruleBp' || s.t === 'altlit')) { const t = num.tagOf.get(leafOf(s.src)); if (t !== undefined) { tagStats.sites++; if (site?.readsTag?.(t)) { o.tag = t; tagStats.tagged++; written.add(t); } } }
       const tpl = s.src && s.t === 'tok' ? site?.templates?.get(leafOf(s.src)) : undefined;
       if (tpl !== undefined) (o as { tpl?: number }).tpl = tpl;
-      if (s.src && marked.has(s.src)) o.mark = marked.get(s.src)!;
+      if (s.src && marked.has(s.src)) { o.mark = marked.get(s.src)!; if (s.none) tagStats.none++; }
       if (site && (s.t === 'rule' || s.t === 'ruleBp') && cx.ctxOf(s.name).length) {
         const kid = s.src ? site.childOf.get(leafOf(s.src)) : undefined;
         const inh: { k: number; v: ShapeInhVal }[] = [];
@@ -1180,10 +1198,10 @@ class ArmCompiler {
     return e;
   }
   /** Notes which slots `e` finds or reads (Claim), those numbered t0..t1 of the scope: held against every layout of the arm (slot-proof.ts). */
-  private claim(e: Expr, range: [number, number] | null, is: Claim['is'], scope?: { lo: string | Expr; hi: string | Expr }): Expr {
+  private claim(e: Expr, range: [number, number] | null, is: Claim['is'], scope?: { lo: string | Expr; hi: string | Expr }, bodies?: Set<RuleExpr>): Expr {
     if (range === null) return e;
     const [t0, t1] = range, x = (y: string | Expr): Expr => (typeof y === 'string' ? v(y) : y);
-    this.cx.claims.set(e, is === 'in' ? { is, t0, t1 } : { is, t0, t1, from: x(scope!.lo), to: x(scope!.hi) });
+    this.cx.claims.set(e, is === 'in' ? { is, t0, t1 } : { is, t0, t1, from: x(scope!.lo), to: x(scope!.hi), ...(bodies ? { bodies } : {}) });
     return e;
   }
   /** The slots a claim about a child covers: its scope's, and in the arm's own the children before the steps too (a led's left). */
@@ -1244,6 +1262,37 @@ class ArmCompiler {
     if (k !== undefined) out.hi = this.rec(k);
     return out;
   }
+  /** The marker number of the repetition body `body`, which is marked from here on. */
+  private mark(body: RuleExpr): number { if (!this.marked.has(body)) this.marked.set(body, -2 - this.marked.size); return this.marked.get(body)!; }
+  /** The first (last) slot in lo..hi of `node`, given the first (last) with a tag of it: a list it can begin (end) with may have empty
+   * items there, whose markers say where they are. */
+  private edgeMarks(node: RuleExpr, last: boolean, i: Expr, lo: Expr, hi: Expr, out: Stmt[]): Expr {
+    const marks = node.type === 'alt' ? emptyItemLists(node, last).map((s) => this.mark(s.element)) : [];
+    if (marks.length === 0) return i;
+    const name = this.bindInt(i, out), x = v(name);
+    for (const mt of marks) {
+      const m = v(this.bindInt(call(last ? 'slotFindLast' : 'slotFind', lo, hi, int(mt), int(mt)), out));
+      out.push({ k: 'if', c: last ? bin('gt', m, x) : bin('and', bin('ge', m, int(0)), bin('or', bin('lt', x, int(0)), bin('lt', m, x))), then: [{ k: 'set', name, e: m }] });
+    }
+    return x;
+  }
+  /** Whether the item `r` (an alternation that may have left no slot) is there: true, or where a slot of the optional it is in is, or a
+   * marker of the repetition it is in the body of. */
+  private isThere(r: { slot: Slot; rest: RuleExpr[]; scope: CScope }, out: Stmt[]): Expr | true {
+    const q = r.rest.at(-1);
+    if (q === undefined) return true;
+    const body = q.type === 'sep' ? q.element : (q as { body: RuleExpr }).body;
+    const w = this.bounds(r.scope, q);
+    this.reads.scan++;
+    if (isListQ(q)) { const mt = this.mark(body); return bin('ge', v(this.bindInt(this.claim(call('slotFind', w.lo, w.hi, int(mt), int(mt)), [mt, mt], 'first', r.scope), out)), int(0)); }
+    // An optional that took no token is not there, so one that is has a slot.
+    const tags: number[] = [], walk = (e: RuleExpr): void => { const t = this.num.tagOf.get(e); if (t !== undefined) tags.push(t); else if (e.type === 'group' || e.type === 'quantifier') walk(e.body); else if (e.type === 'sep') walk(e.element); else if (e.type === 'seq' || e.type === 'alt') e.items.forEach(walk); };
+    walk(body);
+    if (tags.length === 0) return { k: 'bool', v: false };
+    for (const t of tags) this.wants.tags.add(t);
+    const t0 = Math.min(...tags), t1 = Math.max(...tags);
+    return bin('ge', v(this.bindInt(this.claim(call('slotFind', w.lo, w.hi, int(t0), int(t1)), [t0, t1], 'first', r.scope), out)), int(0));
+  }
   /** The last slot of an alternation, given the last with a tag of it: the trailing separator of a list it may end with. */
   private separated(node: RuleExpr, i: Expr, hi: Expr): Expr {
     if (node.type !== 'alt') return i;
@@ -1265,15 +1314,16 @@ class ArmCompiler {
    * when there is one (a check of that one slot when the item may be absent), else a scan. */
   private find(r: { slot: Slot; rest: RuleExpr[]; scope: CScope }, out: Stmt[]): { idx: string; sure: boolean } {
     const f = this.fixedAt(r);
-    const nums = this.numbers(r.slot), says = (e: Expr): Expr => this.claim(e, nums, 'first', this.where(r));
+    const nums = this.numbers(r.slot), says = (e: Expr): Expr => this.claim(e, nums, 'first', this.where(r), r.slot.kind === 'branch' ? repeated(r.slot.node) : undefined);
     // (an alternation that is there may have taken a branch that left nothing: its first slot is looked for)
     if (f && f.sure && !this.mayBeNone(r.slot)) { this.reads.fixed++; return { idx: this.bindInt(says({ ...f.idx }), out), sure: true }; }
     const [t0, t1] = this.range(r.slot);
     this.want(r.slot, 'first');
     if (f && !startsMarked(r.slot.node)) { this.reads.checked++; return { idx: this.bindInt(says(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1))), out), sure: false }; }
     this.reads.scan++;
-    const w = this.bounds(r.scope, r.slot.node);
-    return { idx: this.bindInt(says(call('slotFind', f ? f.idx : w.lo, w.hi, int(t0), int(t1))), out), sure: false };
+    const w = this.bounds(r.scope, r.slot.node), lo = f ? f.idx : w.lo;
+    const e = this.edgeMarks(r.slot.node, false, call('slotFind', lo, w.hi, int(t0), int(t1)), lo, w.hi, out);
+    return { idx: this.bindInt(says({ ...e }), out), sure: false };
   }
   /** Whether `slot` is an alternation with a branch that can leave no slot. (A template's part has its own case: branchCase.) */
   private mayBeNone(slot: Slot): boolean { return slot.kind === 'branch' && !this.known.has(slot.node) && canBeEmpty(slot.node); }
@@ -1327,18 +1377,19 @@ class ArmCompiler {
     if (this.lookupVar(s, name)) no('present of a nodes variable');
     const r = this.resolve(s, name);
     if (this.mayBeNone(r.slot)) {
-      // No slot shows that such an alternation is there. At a fixed place it is; the item of a list is there where an iteration is.
-      if (this.fixedAt(r)?.sure) return { k: 'bool', v: true };
-      const q = r.rest.at(-1), body = q === undefined || !isListQ(q) || r.rest.filter(isListQ).length > 1 ? undefined : q.type === 'sep' ? q.element : (q as { body: RuleExpr }).body;
-      if (q !== undefined && body !== undefined && body === r.slot.node) {
-        if (!this.marked.has(body)) this.marked.set(body, -2 - this.marked.size);
-        const mt = this.marked.get(body)!, w = this.bounds(r.scope, q);
-        this.reads.scan++;
-        return bin('ge', v(this.bindInt(this.claim(call('slotFind', w.lo, w.hi, int(mt), int(mt)), [mt, mt], 'first', r.scope), out)), int(0));
-      }
+      // No slot shows that such an alternation is there.
+      const is = this.isThere(r, out);
+      return is === true ? { k: 'bool', v: true } : is;
     }
     const f = this.find(r, out);
     return f.sure ? { k: 'bool', v: true } : bin('ge', v(f.idx), int(0));
+  }
+  /** An alternation's text from its first slot to `end`. (Of one empty item alone there is none: its marker starts after the end before it.) */
+  private textTo(idx: string, slot: Slot, end: Expr, out: Stmt[]): Expr & { k: 'call' } {
+    if (!emptyItemLists(slot.node, true).length) return call('srcText', call('slotOff', v(idx)), end);
+    const a = this.bindInt(call('slotOff', v(idx)), out), b = this.bindInt(end, out);
+    out.push({ k: 'if', c: bin('lt', v(b), v(a)), then: [{ k: 'set', name: b, e: v(a) }] });
+    return call('srcText', v(a), v(b));
   }
   private text(idx: string, slot: Slot, scope: CScope, out: Stmt[]): Expr & { k: 'call' } {
     if (slot.kind === 'branch') {
@@ -1346,15 +1397,16 @@ class ArmCompiler {
       const p = this.at?.pos.get(slot.node);
       if (p && p.hi !== null && scope.hiOk && !slot.quants.slice(scope.base.length).some(isListQ)) {
         this.reads.fixed++;
-        return call('srcText', call('slotOff', v(idx)), this.claim(call('slotEnd', bin('sub', v(scope.hi), int(p.hi + 1))), this.range(slot), 'end', scope));
+        return this.textTo(idx, slot, this.claim(call('slotEnd', bin('sub', v(scope.hi), int(p.hi + 1))), this.range(slot), 'end', scope, repeated(slot.node)), out);
       }
       const [t0, t1] = this.range(slot);
       const end = slot.quants.slice(scope.base.length).some(isListQ) ? null : this.lastOf(slot, v(idx));
-      if (end) { this.reads.fixed++; return call('srcText', call('slotOff', v(idx)), this.claim(call('slotEnd', end), this.range(slot), 'end', scope)); }
+      if (end) { this.reads.fixed++; return this.textTo(idx, slot, this.claim(call('slotEnd', end), this.range(slot), 'end', scope, repeated(slot.node)), out); }
       this.reads.scan++;
       this.want(slot, 'last');
-      const hi = this.bounds(scope, slot.node).hi, last = this.bindInt(this.separated(slot.node, call('slotFindLast', v(idx), hi, int(t0), int(t1)), hi), out);
-      return call('srcText', call('slotOff', v(idx)), call('slotEnd', v(last)));
+      const hi = this.bounds(scope, slot.node).hi, e = this.edgeMarks(slot.node, true, call('slotFindLast', v(idx), hi, int(t0), int(t1)), v(idx), hi, out);
+      const last = this.bindInt(this.separated(slot.node, e, hi), out);
+      return this.textTo(idx, slot, call('slotEnd', v(last)), out);
     }
     return call('srcText', call('slotOff', v(idx)), call('slotEnd', v(idx)));
   }
@@ -1430,8 +1482,7 @@ class ArmCompiler {
     if (at < 0 || r.rest.slice(0, at).some(isListQ)) no(at < 0 ? `iterations of ${over}, which repeats in no list` : `iterations of a nested repetition (${over})`);
     const q = r.rest[at]!;
     const body = q.type === 'sep' ? q.element : (q as { body: RuleExpr }).body;
-    if (!this.marked.has(body)) this.marked.set(body, -2 - this.marked.size);
-    const mt = this.marked.get(body)!;
+    const mt = this.mark(body);
     const scope = (lo: string, hi: string): CScope => ({ info: r.scope.info, base: [...r.scope.base, ...r.rest.slice(0, at + 1)], lo, hi, outer: s, vars: new Map(), arm: false, origin: lo, hiOk: false, taken: new Set() });
     if (right) {
       // Each marker is searched for from the one after it (from the end: the last); an iteration ends where that one is.
@@ -1555,9 +1606,12 @@ class ArmCompiler {
       case 'text': {
         if (t.name === undefined) return call('textSpan', v('off'), v('end'));
         if (t.to !== undefined) return call('textSpan', this.spanEdge(s, t.name, 'start', out), this.spanEdge(s, t.to, 'end', out));
-        // (of an alternation at a fixed place that took a branch with no slot: the empty text)
-        const o = this.one(s, t.name, out), none = this.mayBeNone(o.slot) && this.fixedAt(this.resolve(s, t.name))?.sure === true;
-        return this.ifThere(o, (b) => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => (none ? call('textSpan', v('off'), v('off')) : { k: 'vAbsent' }), out);
+        const { name } = t, o = this.one(s, name, out), textOf = (b: Stmt[]): Expr => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args);
+        // (of an alternation that is there and took a branch with no slot: the empty text)
+        return this.ifThere(o, textOf, (b) => {
+          const is = this.mayBeNone(o.slot) ? this.isThere(this.resolve(s, name), b) : null, none = (): Expr => call('textSpan', v('off'), v('off'));
+          return is === null ? { k: 'vAbsent' } : is === true ? none() : this.choose(is, none, () => ({ k: 'vAbsent' }), b);
+        }, out);
       }
       case 'cook': {
         this.cooks.add(t.fn as CookFn);   // the loader refuses a shape the checks' own (CHECK_COOK_FNS)

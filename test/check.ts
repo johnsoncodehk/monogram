@@ -128,6 +128,7 @@ const GATES: Gate[] = [
   { group: 'conformance', name: 'test262', args: ['test/test262.ts'], tier: 'ci' },
   // the emit option `checks`: the emitted `check` ≡ the reference evaluator, on js-checks' texts and on test262 (needs go and rustc)
   { group: 'conformance', name: 'checks-emit', args: ['test/checks-emit.ts'] },
+  { group: 'conformance', name: 'random-shapes', args: ['--stack-size=7000', 'test/random-shapes.ts'] },
   { group: 'conformance', name: 'checks-emit/test262', args: ['test/checks-emit.ts', '--test262'], tier: 'ci' },
   // the interpreter's verdict against tsc / acorn on 30k inputs generated from the grammars' tables (~15 s)
   { group: 'conformance', name: 'verdict-scan', args: ['test/verdict-scan.ts'], tier: 'ci' },

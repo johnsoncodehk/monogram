@@ -3801,7 +3801,8 @@ function _tag(t: number): boolean { _tg[_n - 1] = t; return true; }
 // The records of the arm being accepted (set at its accept site, read by its plans: slotRec).
 ${[...new Set(plan.recs.flat())].sort((a, b) => a - b).map((k) => `let _Q${k} = 0;`).join(' ')}
 // One iteration of a marked body: when it matched, a zero-width marker (tag mt) goes before its
-// slots (with the span and head of the first of them).
+// slots (with the span and head of the first of them). One that took no token (an empty item of a list) has no part in its
+// arm's span: its marker starts where the next token does and ends where the slot before it ends.
 function _iter(mt: number, f: () => boolean): boolean {
   const c = _n;
   if (!f()) return false;
@@ -3809,7 +3810,7 @@ function _iter(mt: number, f: () => boolean): boolean {
   for (let i = _n - 1; i > c; i--) { _hs[i] = _hs[i - 1]; _tg[i] = _tg[i - 1]; _ar[i] = _ar[i - 1]; _h1[i] = _h1[i - 1]; _tb[i] = _tb[i - 1];${synKept(plan).map((k) => ` _sy[${k}]![i] = _sy[${k}]![i - 1];`).join('')} }
   _sp.copyWithin((c + 1) * _SW, c * _SW, (_n - 1) * _SW);
   const s = c * _SW;
-  if (_n - 1 > c) { _sp[s + 1] = _sp[s]!; } else { _sp[s] = 0; _sp[s + 1] = 0; _sp[s + 2] = pos; _sp[s + 3] = 0; _sp[s + 4] = 0; }
+  if (_n - 1 > c) { _sp[s + 1] = _sp[s]!; } else { const e = c > 0 ? _sp[s - _SW + 1]! : 0, more = pos < ${T.n()}; _sp[s] = more ? ${T.of('pos', 'off')} : e; _sp[s + 1] = e; _sp[s + 2] = pos; _sp[s + 3] = _sp[s]!; _sp[s + 4] = more ? ${T.of('pos', 'end')} : e; }
   _sp[s + 5] = 0;
   _hs[c] = null; _tg[c] = mt; _ar[c] = -1; _tb[c] = false;
   return true;

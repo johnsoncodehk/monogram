@@ -488,6 +488,8 @@ class Direct {
       this.el = p;
       try {
         const env1 = inner(), body = this.under(root, new Map(), () => [...this.body(head.slice(0, -1), env1), { k: 'return', es: [this.ex(push.e, env1)] } as Stmt]);
+        // (an item is made before its arm has ended)
+        if (/"k":"var","name":"(off|end)"/.test(JSON.stringify(body))) return slots('a list item that reads the arm\'s span');
         const elem = { fn: fnOf(`direct_elem${this.id}_${list.n}`, p.from, renamed(body), []), from: [...p.from.values()], miss: JSON.stringify(body).includes('"vNeed"') };
         if (was?.elem && JSON.stringify(was.elem) !== JSON.stringify(elem)) slots('two values of one list');
         this.el = outer;

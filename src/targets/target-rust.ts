@@ -2297,7 +2297,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       const rec = (x: string) => (s.rec !== undefined ? `(${x} && { q${s.rec} = ${recv}.scratch.len(); true })` : x);
       const won = (x: string) => (s.won !== undefined ? `(${x} && { ${recv}.won_arm = ${s.won}; true })` : x);
       if (s.mark === undefined) return won(rec(tagged));
-      return won(rec(`{ let c = ${recv}.scratch.len(); if ${tagged} { ${recv}.b.mark(&mut ${recv}.scratch, c, ${s.mark}); true } else { false } }`));
+      return won(rec(`{ let c = ${recv}.scratch.len(); if ${tagged} { ${s.none ? `let o = ${recv}.off_at(${recv}.pos) as u32; ${recv}.b.mark_at(&mut ${recv}.scratch, c, ${s.mark}, o)` : `${recv}.b.mark(&mut ${recv}.scratch, c, ${s.mark})`}; true } else { false } }`));
     },
     // Rust: a record is a local of the condition's own block (a body is a non-capturing closure,
     // so the block is the one frame both the step and the end of the condition are in); the
@@ -2793,7 +2793,7 @@ function directSiteRs(d: DirectPlan, id: number, o: DirectSiteRs): { list: boole
   const pratt = (name: string): RuleIR | undefined => o.ir.rules.find((x) => x.name === name);
   // A rule's value and flags (0: it did not match).
   const call = (s: Item['step']): string => {
-    if (s.t === 'tok') return `(if ${walkExpr({ ...s, tag: undefined }, o.steps)} { self.${rsLib('take_v')}() } else { (0, 0) })`;
+    if (s.t === 'tok') return `(if ${walkExpr({ ...s, tag: undefined, mark: undefined }, o.steps)} { self.${rsLib('take_v')}() } else { (0, 0) })`;
     if (s.t === 'lit') throw new Error('rust: a literal has no value');
     const r = pratt(s.name);
     if (r?.kind === 'pratt') return lvRs(s.lv, `self.${s.name}_v(${s.t === 'ruleBp' ? s.bp : prattTakesBp(r, o.ir) ? '0' : ''})`);
@@ -3842,11 +3842,12 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
     // (the grammar's expression rule, or the rule a withHoles reference names).${ck ? ' Each piece must\n    // have a cooked value (a `cooked` reference).' : ''}
     // k: the template's failure-memo site (parser-ir.ts tplSite).
     fn match_template${ck ? '_ck' : ''}(&mut self, k: isize, interp: fn(&mut Self) -> ${rsRuleTy()}${SHAPE_RS ? ', arm: u16' : ''}) -> ${rsRuleTy()} {
-        let cs = self.pos as isize; ${memoStartRs('k')}
+        ${hasFailMemo(ir) ? `let cs = self.pos as isize; ${memoStartRs('k')}
         if ml < 0 { return ${rsNo()}; }
         let n = self.template${ck ? '_ck' : ''}(interp${SHAPE_RS ? ', arm' : ''});
         ${memoEndRs('k', 'cs', SHAPE_RS ? 'n' : 'n.is_some()')};
-        n
+        n` : `let _ = k;
+        self.template${ck ? '_ck' : ''}(interp${SHAPE_RS ? ', arm' : ''})`}
     }
     fn template${ck ? '_ck' : ''}(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}${SHAPE_RS ? ', arm: u16' : ''}) -> ${rsRuleTy()} {
         ${rsPeekOrFail()}
@@ -3974,7 +3975,9 @@ ${api ? `    /// The entry group's rows against the tree and its tokens (CstBuil
     /// A shape's step: the slot just left gets grammar tag t (rust-shape.ts).
     ${RS_INLINE} fn tag(&mut self, _scratch: &mut Vec<Self::H>, _t: i32) {}
     /// A shape's marked iteration: a marker slot with tag mt goes before its slots (from c).
-    ${RS_INLINE} fn mark(&mut self, _scratch: &mut Vec<Self::H>, _c: usize, _mt: i32) {}
+    ${RS_INLINE} fn mark(&mut self, _scratch: &mut Vec<Self::H>, _c: usize, _mt: i32) {}${SHAPE_RS.plan.tagStats.none > 0 ? `
+    /// The same of one that may have taken no token; off: where the next token starts.
+    ${RS_INLINE} fn mark_at(&mut self, _scratch: &mut Vec<Self::H>, _c: usize, _mt: i32, _off: u32) {}` : ''}
     /// A shape's record k of the arm about to be finished: the child stack's length after one of
     /// its steps (shape-plan.ts: computed positions).
     ${RS_INLINE} fn rec(&mut self, _k: usize, _v: usize) {}

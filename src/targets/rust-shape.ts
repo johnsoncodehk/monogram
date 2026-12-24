@@ -901,7 +901,13 @@ ${st.plan.ir.noteEscapes ? '    fn lexed(&mut self) { self.esc = _ESC.with(|c| c
         let mut m = if scratch.len() > c { scratch[c] } else { Slot::default() };
         m.w = W_ABSENT; m.tag = mt; m.arm = -1; m.end = m.off; m.sy = SH_SYN0;
         scratch.insert(c, m);
-    }
+    }${plan.tagStats.none > 0 ? `
+    // One that took no token (an empty item of a list) has no part in its arm's span: its marker starts where the next token
+    // does (off; at the end of the text where the last one ended) and ends where the slot before it ends.
+    fn mark_at(&mut self, scratch: &mut Vec<Slot>, c: usize, mt: i32, off: u32) {
+        self.mark(scratch, c, mt);
+        if scratch.len() == c + 1 { let end = if c > 0 { scratch[c - 1].end } else { 0 }; scratch[c].off = off.max(end); scratch[c].end = end; }
+    }` : ''}
 }
 /// Why a text has no AST: the grammar does not derive it, or the value of its root is one the shape leaves out.
 #[derive(Clone, Debug, PartialEq, Eq)]

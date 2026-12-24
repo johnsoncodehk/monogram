@@ -863,5 +863,20 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   }
 }
 
+// A node is read by the arm the parser took: nothing is given back. `] =` is `two`: in `one` the first branch, which may be empty, is taken and
+// `]` is never tried. `( a )` is the second branch: in the first the optional takes the only name. (Read by a search, both were the earlier one.)
+{
+  const { alt, arm, defineGrammar, field, oneOf, opt, plus, range, rule, token } = await import('../src/api.ts');
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true }), WS = token(plus(oneOf(' ')), { skip: true });
+  const X = rule(() => [
+    arm('one', field('w', alt(arm('none', opt(field('n', ID))), arm('close', ']'))), '='), arm('two', ']', '='),
+    arm('paren', '(', field('w', alt(arm('last', opt(field('n', ID)), field('m', ID)), arm('all', field('m', ID)))), ')'),
+  ]);
+  const s = defineShape(defineGrammar({ name: 'taken', tokens: { WS, ID }, rules: { X }, entry: X }), { name: 'taken-ast', rules: { X: { one: c('one'), two: c('two'), paren: armOf('w') } } });
+  for (const [src, meant] of [['] =', 'two'], ['=', 'one'], ['a =', 'one'], ['( a )', 'all'], ['( a b )', 'last']] as const) {
+    for (const arms of [false, true]) { assert.equal(evaluateShape(s, createParser(s.source).parse(src, { arms }), src), meant, `the arm taken on ${src}`); passed++; }
+  }
+}
+
 console.log(`shape2-eval: ${passed} checks passed`);
 

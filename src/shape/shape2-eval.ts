@@ -1,7 +1,7 @@
 // The REFERENCE INTERPRETER of ShapeSpec v2 (src/shape/shape2-schema.ts): (spec, interpreter CST) ->
 // value. It is the executable definition printers will be checked against, so it is written to
-// be small and obviously correct, not fast: an arm is found by a backtracking match of the CST
-// node's children against the grammar's arms in declaration order (greedy repetitions, the
+// be small and obviously correct, not fast: an arm is found by a match of the CST node's children
+// against the grammar's arms in declaration order, as the parser matches (nothing is given back; the
 // first arm that consumes every child wins: the parser's own tie-break), and every name comes
 // from the one deriver (src/grammar/grammar-names.ts).
 //
@@ -266,6 +266,17 @@ function templateItem(v: TemplateView, c: CstChild): Item {
   return { k: 'branch', name: 'substitution', info: v.sub, frame, start: c.offset, end: c.end };
 }
 
+const tested = new WeakMap<RuleExpr, boolean>();
+/** Whether `e` holds a zero-width test. */
+function hasTest(e: RuleExpr): boolean {
+  let t = tested.get(e);
+  if (t === undefined) {
+    t = ZERO_WIDTH.has(e.type) || (e.type === 'seq' || e.type === 'alt' ? e.items.some(hasTest) : e.type === 'sep' ? hasTest(e.element) : e.type === 'group' || e.type === 'quantifier' ? hasTest(e.body) : false);
+    tested.set(e, t);
+  }
+  return t;
+}
+
 function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
   const all = g.arms.get(n.rule);
   if (!all) throw new Error(`shape2: no rule ${n.rule} in the grammar`);
@@ -293,10 +304,12 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
     const info = arms[0]!, frame = newFrame();
     if (info.items && greedySeq(info.items, 0, frame) === kids.length) return { info, frame };
   }
-  else for (const info of arms) {
+  // Not recorded: the first arm whose greedy path takes every child. An arm with a zero-width test (`not`, `sameLine`) is searched: the
+  // children do not say where the test ended a repetition. So is every arm when no greedy path does.
+  else for (const search of [false, true]) for (const info of arms) {
     if (!info.items) continue;
     const frame = newFrame();
-    if (seqM(info.items, 0, 0, frame, (i) => i === kids.length)) return { info, frame };
+    if (search || info.items.some(hasTest) ? seqM(info.items, 0, 0, frame, (i) => i === kids.length) : greedySeq(info.items, 0, frame) === kids.length) return { info, frame };
   }
   throw new Error(`shape2: ${n.arm !== undefined ? `the recorded arm ${n.arm} of ${n.rule} does not match` : `no arm of ${n.rule} matches`} the CST node at ${n.offset}..${n.end}`);
 
@@ -341,15 +354,15 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
       case 'quantifier': {
         const max = e.kind === '?' ? 1 : Infinity;
         const its: Frame[] = [];
-        let j = i;
+        let j = i, none = false;
         while (its.length < max) {
           const it = newFrame();
           const j2 = greedy(e.body, j, it);
-          if (j2 < 0 || j2 === j) break;   // no match, or a zero-width iteration: the repetition ends
+          if (j2 < 0 || j2 === j) { none = j2 === j; break; }   // no match, or a zero-width iteration, which is none: the repetition ends
           its.push(it);
           j = j2;
         }
-        if (e.kind === '+' && its.length === 0) return -1;
+        if (e.kind === '+' && its.length === 0 && !none) return -1;   // (one that can match nothing did: no iteration, and a match)
         f.iters.set(e, its);
         return j;
       }
@@ -439,11 +452,12 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
         const min = e.kind === '+' ? 1 : 0;
         const max = e.kind === '?' ? 1 : Infinity;
         const its: Frame[] = [];
+        let none = false;   // a `+` whose body can match nothing
         const loop = (j: number): boolean => {
           if (its.length < max) {
             const it = newFrame();
             const more = m(e.body, j, it, (j2) => {
-              if (j2 === j) return false;   // a zero-width iteration ends the repetition
+              if (j2 === j) { none = true; return false; }   // a zero-width iteration ends the repetition
               its.push(it);
               if (loop(j2)) return true;
               its.pop();
@@ -451,7 +465,7 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
             });
             if (more) return true;
           }
-          return its.length >= min && iterate(e, f, [...its], () => done(j));
+          return (its.length >= min || none) && iterate(e, f, [...its], () => done(j));
         };
         return loop(i);
       }

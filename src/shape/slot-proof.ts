@@ -15,32 +15,37 @@
 // items, whose steps are the same from each iteration to the next). The gates that compare with the evaluator read those.
 import type { Expr, Fn, Stmt } from '../ir/algo-ir.ts';
 import type { RuleIR, Step } from '../ir/parser-ir.ts';
+import type { RuleExpr } from '../grammar/types.ts';
 
 /** What the compiler says of an expression, of the slots of the grammar nodes numbered t0..t1: `first` / `last`: its value (a
  * slot read's: the index it reads) is the index of the first / last of them in from..to, -1 where there is none; `end`: the last
- * or the delimiter right after it (an alternation may end in a list, and that in a delimiter: the proof does not tell whose it is); `all`: the
+ * slot the child has, a delimiter and a marker of a repetition in it (`bodies`: the bodies of those) too; `first` with `bodies`:
+ * the first such slot, or the first of the nodes' own where only markers stand before it (they start where it does); `all`: the
  * list it closes has an item for each of them; `in`: the slot it reads is one of them. */
-export type Claim = { is: 'first' | 'last' | 'end' | 'all'; t0: number; t1: number; from: Expr; to: Expr } | { is: 'in'; t0: number; t1: number };
+export type Claim = { is: 'first' | 'last' | 'end' | 'all'; t0: number; t1: number; from: Expr; to: Expr; bodies?: Set<RuleExpr> } | { is: 'in'; t0: number; t1: number };
 
-/** The slots an arm's steps leave: each one's grammar node by number (a marker's is below -1) and the tag it carries (-1: the
- * step writes none), and the height at each record. */
-type Layout = { ids: number[]; tags: number[]; recs: Map<number, number> };
-const NONE: Layout = { ids: [], tags: [], recs: new Map() };
-const keyOf = (l: Layout): string => `${l.ids.join()}|${l.tags.join()}|${[...l.recs].join(';')}`;
+/** The slots an arm's steps leave: each one's grammar node by number (a marker's is below -1), the tag it carries (-1: the
+ * step writes none), of a delimiter and a marker the body of their repetition, whether it is the marker of an item that took
+ * nothing, and the height at each record. */
+type Layout = { ids: number[]; tags: number[]; own: (RuleExpr | undefined)[]; none: boolean[]; recs: Map<number, number> };
+const NONE: Layout = { ids: [], tags: [], own: [], none: [], recs: new Map() };
+const keyOf = (l: Layout): string => `${l.ids.join()}|${l.tags.join()}|${l.none.join()}|${[...l.recs].join(';')}`;
 const distinct = (ls: Layout[]): Layout[] => [...new Map(ls.map((l) => [keyOf(l), l])).values()];
 /** One after the other. */
 function joined(ls: Layout[]): Layout {
-  const ids: number[] = [], tags: number[] = [];
+  const ids: number[] = [], tags: number[] = [], own: (RuleExpr | undefined)[] = [], none: boolean[] = [];
   let recs = NONE.recs;
   for (const l of ls) {
     if (l.recs.size) { recs = new Map(recs); for (const [k, n] of l.recs) (recs as Map<number, number>).set(k, n + ids.length); }
-    ids.push(...l.ids); tags.push(...l.tags);
+    ids.push(...l.ids); tags.push(...l.tags); own.push(...l.own); none.push(...l.none);
   }
-  return { ids, tags, recs };
+  return { ids, tags, own, none, recs };
 }
 /** The id of a list's delimiter. */
 const DELIM = -1e9;
-const slot = (id: number, tag = id): Layout => ({ ids: [id], tags: [tag], recs: NONE.recs });
+const slot = (id: number, tag = id, own?: RuleExpr, none = false): Layout => ({ ids: [id], tags: [tag], own: [own], none: [none], recs: NONE.recs });
+/** Whether an iteration took a token (one that took none is no iteration: Step.empty). */
+const took = (l: Layout): boolean => l.none.some((x) => !x);
 
 /** What the layouts are made with: the literals a lexer may compose (they may leave no slot), and a step's grammar node (-1: none a plan names). */
 type Of = { gtComps: readonly string[]; id: (s: Step) => number; rest: (ls: Layout[]) => Layout };
@@ -77,12 +82,13 @@ function one(s: Step, of: Of): Layout[] {
       case 'opt': return [NONE, ...inTurn(s.steps, of)];
       case 'seq': case 'ctx': case 'mk': return inTurn(s.steps, of);
       case 'alt': return distinct(s.branches.flatMap((b) => inTurn(b, of)));
-      case 'star': { const x = one(s.step, of); return [NONE, ...x, ...twice(x, [])]; }
-      case 'sep': { const x = one(s.elem, of), d = slot(DELIM, -1); return [NONE, ...x, joined([short(x), d]), joined([long(x), d]), ...twice(x, [d]), joined([short(x), d, long(x), d])]; }
+      case 'star': { const x = one(s.step, of).filter((l) => !s.empty || took(l)); return x.length === 0 ? [NONE] : [NONE, ...x, ...twice(x, [])]; }
+      case 'sep': { const x = one(s.elem, of), d = slot(DELIM, -1, s.elem.src); return [NONE, ...x, joined([short(x), d]), joined([long(x), d]), ...twice(x, [d]), joined([short(x), d, long(x), d])]; }
       default: return [NONE];
     }
   })();
-  return s.mark === undefined ? own : own.map((l) => joined([slot(s.mark!), l]));
+  if (s.mark === undefined) return own;
+  return own.map((l) => joined([slot(s.mark!, s.mark, s.src, !took(l)), l]));
 }
 
 // ── A plan run over one layout ──
@@ -91,7 +97,7 @@ function one(s: Step, of: Of): Layout[] {
 /** A value: a known number or bool, else one only the text decides. */
 const TEXT = Symbol('the text decides it');
 type Val = number | boolean | typeof TEXT;
-type Run = { ids: number[]; tags: number[]; recs: Map<number, number>; n: number; env: Val[]; fault: string | null };
+type Run = { ids: number[]; tags: number[]; own: Layout['own']; recs: Map<number, number>; n: number; env: Val[]; fault: string | null };
 type Get = (r: Run) => Val;
 type Do = (r: Run) => void;
 const bad = (r: Run, why: string): void => { r.fault ??= why; };
@@ -168,7 +174,8 @@ function prover(f: Fn, claims: Map<Expr, Claim>): (l: Layout) => string | null {
   const ex = (e: Expr): Get | null => {
     const g = plain1(e), c = claims.get(e);
     if (c === undefined) return g;
-    const says = `(${c.t0}..${c.t1})`, named = (r: Run, i: number): boolean => r.ids[i]! >= c.t0 && r.ids[i]! <= c.t1;
+    const says = `(${c.t0}..${c.t1})`, bodies = c.is === 'in' ? undefined : c.bodies;
+    const named = (r: Run, i: number): boolean => r.ids[i]! >= c.t0 && r.ids[i]! <= c.t1, its = (r: Run, i: number): boolean => named(r, i) || (r.own[i] !== undefined && bodies?.has(r.own[i]!) === true);
     // What it is about: a slot read's index, else its value.
     const inner = e.k === 'vNeed' ? e.e : e, of = inner.k === 'call' && inner.fn in READS ? ex(inner.args[READS[inner.fn]!]!) : g;
     if (c.is === 'in') return (r) => { const x = g?.(r) ?? TEXT, i = of?.(r) ?? TEXT; if (r.fault === null && (typeof i !== 'number' || !named(r, i))) bad(r, `the child read at slot ${String(i)} is not the one named ${says}`); return x; };
@@ -178,11 +185,17 @@ function prover(f: Fn, claims: Map<Expr, Claim>): (l: Layout) => string | null {
       if (r.fault !== null) return x;
       const lo = num(r, from(r), 'a claim'), hi = num(r, to(r), 'a claim');
       range(r, 'a claim', lo, hi);
-      let first = -1, last = -1, k = 0;
-      for (let i = lo; i < hi && r.fault === null; i++) if (named(r, i)) { if (first < 0) first = i; last = i; k++; if (c.is === 'first') break; }
+      let first = -1, last = -1, k = 0, mark = -1;   // mark: the first of a repetition's own, before any of the nodes'
+      for (let i = lo; i < hi && r.fault === null; i++) {
+        if (!its(r, i)) continue;
+        if (c.is === 'first' && !named(r, i)) { if (mark < 0) mark = i; if (r.ids[i] === DELIM) break; continue; }
+        if (first < 0) first = i;
+        last = i; k++;
+        if (c.is === 'first') break;
+      }
       if (c.is === 'all') { if (r.env[list] !== k) bad(r, `a list has ${String(r.env[list])} of the ${k} items named ${says}`); return x; }
-      const want = c.is === 'first' ? first : last, got = of?.(r) ?? TEXT;
-      if (got !== want && !(c.is === 'end' && got === want + 1 && r.ids[want + 1] === DELIM)) bad(r, `the ${c.is} slot of the child named ${says} is ${want < 0 ? 'not there' : want}, the plan has ${got === -1 ? 'not there' : String(got)}`);
+      const want = c.is !== 'first' ? last : first < 0 ? mark : first, got = of?.(r) ?? TEXT;
+      if (got !== want && !(mark >= 0 && got === mark)) bad(r, `the ${c.is} slot of the child named ${says} is ${want < 0 ? 'not there' : want}, the plan has ${got === -1 ? 'not there' : String(got)}`);
       return x;
     };
   };
@@ -287,7 +300,7 @@ function prover(f: Fn, claims: Map<Expr, Claim>): (l: Layout) => string | null {
   const all = run(f.body), params = f.params.map((p) => [varOf(p.name), p.name] as const);
   if (all === null) return () => null;
   return (l) => {
-    const r: Run = { ids: l.ids, tags: l.tags, recs: l.recs, n: l.ids.length, env: Array<Val>(at.size).fill(TEXT), fault: null };
+    const r: Run = { ids: l.ids, tags: l.tags, own: l.own, recs: l.recs, n: l.ids.length, env: Array<Val>(at.size).fill(TEXT), fault: null };
     for (const [i, p] of params) r.env[i] = p === 'b' || p === 'lo' ? 0 : p === 'hi' ? r.n : TEXT;
     all(r);
     return r.fault;
@@ -330,7 +343,7 @@ export function slotFaults(arms: SlotArm[], claims: Map<Expr, Claim>, fnOf: (nam
     } }
   };
   for (const a of arms) {
-    const plain = (n: number): Layout => { const ids = Array.from({ length: n }, (_, i) => a.first.get(i) ?? -1); return { ids, tags: ids.map(() => -1), recs: NONE.recs }; };
+    const plain = (n: number): Layout => { const ids = Array.from({ length: n }, (_, i) => a.first.get(i) ?? -1); return { ids, tags: ids.map(() => -1), own: ids.map(() => undefined), none: ids.map(() => false), recs: NONE.recs }; };
     // A template with holes: its head, then each hole with the part after it.
     if (a.at === null) { check(a.where, a.fns, () => [plain(3), plain(5), plain(7)]); continue; }
     const { first, steps } = childrenOf(a.at.rule, a.at.key), of = { gtComps, id: (s: Step) => { const i = a.id(s); return named.has(i) ? i : -1; } };
