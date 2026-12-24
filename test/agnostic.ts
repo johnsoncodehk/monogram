@@ -2,7 +2,7 @@
 // named NOTHING like TypeScript's, with no template/regex/backtick at all, run
 // on the same engine. If the engine still hardcoded 'Ident'/'Template'/backtick,
 // these assertions would fail.
-import { token, rule, defineGrammar, alt, many, opt, sep, none, seq, plus, oneOf, range, anyChar, star, noneOf, left, op } from '../src/api.ts';
+import { token, rule, defineGrammar, alt, many, opt, sep, none, seq, plus, oneOf, range, anyChar, star, noneOf, left, op, altPattern } from '../src/api.ts';
 import { tokenPatternStartsWithDecimal } from '../src/grammar/token-pattern.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { generateLanguageConfig } from '../src/editor/gen-vscode-config.ts';
@@ -231,6 +231,24 @@ check('gen-textmate no-comma constraint keyword derived from type-param rule (su
   const ps = createParser(gs);
   check('slash forms: a slash read back in the best\'s form is no conflict', (() => { try { ps.parse('p / a /b ;'); return true; } catch (e) { console.log('   ', String(e)); return false; } })());
   check('slash forms: the regex reading still parses', (() => { try { ps.parse('p /a/ ! q ;'); return true; } catch { return false; } })());
+}
+
+// 9. Two different rules that claim one role do not merge: the first has the role for its key, the other has letters
+//    behind it. Two escapes, each of six string tokens so that it is shared, both "string escape sequence".
+{
+  const hex = oneOf(range('0', '9'), range('a', 'f'), range('A', 'F'));
+  const quoted = (q: string, esc: any) => seq(q, star(altPattern(noneOf(q, '\\'), esc)), q);
+  const long = (c: string) => seq(c, hex, hex, hex, hex, hex, hex, hex, hex);
+  const bytes = seq('\\', long('x')), points = seq('\\', long('u'));
+  const tokens: Record<string, ReturnType<typeof token>> = {};
+  for (const [i, open] of [...'abcdefghijkl'].entries()) {
+    const esc = i < 6 ? bytes : points;
+    tokens[`S${open}`] = token(seq(open, quoted("'", esc)), { string: true, escape: esc, scope: 'string.quoted' });
+  }
+  const EProg = rule(() => [many(alt(Word, ...Object.values(tokens)))]);
+  const ge = defineGrammar({ name: 'twoescapes', tokens: { Word, ...tokens }, rules: { EProg }, entry: EProg });
+  const keys = Object.keys(generateTmLanguage(ge).repository).filter((k) => k.startsWith('string-escape-sequence'));
+  check(`one role, two rules: two keys, one with letters (${keys.join(' ')})`, keys.length === 2 && keys.includes('string-escape-sequence') && keys.some((k) => /^string-escape-sequence-[a-z]{4}$/.test(k)));
 }
 
 console.log(fail === 0 ? `\n${ok}/${ok} agnosticism checks pass — engine has no TS-specific token assumptions` : `\n${fail} FAILED`);

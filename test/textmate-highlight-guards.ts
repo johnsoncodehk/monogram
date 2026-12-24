@@ -1047,5 +1047,18 @@ for (const c of cases) {
   }
 }
 
+// No repository key holds letters of a hash: another grammar and a reader name a rule by it, and such a name changes with
+// the rule's members. A shared rule's key is the role its producer declares in the generator, so every word of a key is a
+// word of the generator or of a grammar's definition.
+{
+  const sources = ['src/editor/gen-textmate.ts', 'src/editor/tm-rule-lowering.ts', 'src/editor/join-match-rules.ts', 'typescript.ts', 'javascript.ts', 'typescriptreact.ts', 'javascriptreact.ts', 'html.ts', 'yaml.ts', 'xml.ts', 'gitconfig.ts'];
+  // (a token's key is its name in lower case, a role's and a rule's the words of a name)
+  const words = new Set(sources.flatMap(f => { const t = readFileSync(f, 'utf-8'); return `${t} ${t.replace(/([a-z0-9])([A-Z])/g, '$1 $2')}`.toLowerCase().split(/[^a-z0-9]+/); }));
+  for (const id of ['typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'html', 'yaml', 'xml', 'gitconfig']) {
+    const lettered = Object.keys(JSON.parse(readFileSync(`${id}.tmLanguage.json`, 'utf-8')).repository).filter(k => k.split('-').some(w => !words.has(w.toLowerCase())));
+    if (lettered.length === 0) passed++; else { failed++; console.log(`FAIL [rule names] ${id}: ${lettered.join(' ')}`); }
+  }
+}
+
 console.log(`\nTM highlight guards: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

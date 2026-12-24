@@ -13,7 +13,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-obbv"
+          "include": "#document-content"
         }
       ]
     },
@@ -23,7 +23,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment-list-obbv"
+          "include": "#document-content"
         }
       ]
     }
@@ -144,37 +144,37 @@
       "while": "\\G(?:\\1(?:(?=[ \\t])|(?<!\\2)(?![\"'.\\-].|\\S+:\\s))|[\\t ]*+(?=$|[#\\]}]))",
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-bfjt"
+          "include": "#block-scalar-indent-1"
         },
         {
-          "include": "#control-flow-block-scalar-azfx"
+          "include": "#block-scalar-indent-2"
         },
         {
-          "include": "#control-flow-block-scalar-reld"
+          "include": "#block-scalar-indent-3"
         },
         {
-          "include": "#control-flow-block-scalar-knci"
+          "include": "#block-scalar-indent-4"
         },
         {
-          "include": "#control-flow-block-scalar-rxzm"
+          "include": "#block-scalar-indent-5"
         },
         {
-          "include": "#control-flow-block-scalar-ehyk"
+          "include": "#block-scalar-indent-6"
         },
         {
-          "include": "#control-flow-block-scalar-jkta"
+          "include": "#block-scalar-indent-7"
         },
         {
-          "include": "#control-flow-block-scalar-mmxl"
+          "include": "#block-scalar-indent-8"
         },
         {
-          "include": "#control-flow-block-scalar-xmge"
+          "include": "#block-scalar-indent-9"
         },
         {
-          "include": "#control-flow-block-scalar-rkqq"
+          "include": "#block-scalar-header-indented"
         },
         {
-          "include": "#flow-sequence-bejl"
+          "include": "#open-flow-collection-lines"
         },
         {
           "begin": "(?=\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$)",
@@ -225,34 +225,34 @@
       "while": "\\G(?!(?:---|\\.\\.\\.)(?=[\\t ]|$))",
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-bfjt"
+          "include": "#block-scalar-indent-1"
         },
         {
-          "include": "#control-flow-block-scalar-azfx"
+          "include": "#block-scalar-indent-2"
         },
         {
-          "include": "#control-flow-block-scalar-reld"
+          "include": "#block-scalar-indent-3"
         },
         {
-          "include": "#control-flow-block-scalar-knci"
+          "include": "#block-scalar-indent-4"
         },
         {
-          "include": "#control-flow-block-scalar-rxzm"
+          "include": "#block-scalar-indent-5"
         },
         {
-          "include": "#control-flow-block-scalar-ehyk"
+          "include": "#block-scalar-indent-6"
         },
         {
-          "include": "#control-flow-block-scalar-jkta"
+          "include": "#block-scalar-indent-7"
         },
         {
-          "include": "#control-flow-block-scalar-mmxl"
+          "include": "#block-scalar-indent-8"
         },
         {
-          "include": "#control-flow-block-scalar-xmge"
+          "include": "#block-scalar-indent-9"
         },
         {
-          "include": "#control-flow-block-scalar-gogl"
+          "include": "#block-scalar-header"
         },
         {
           "include": "#docstart-to-docend"
@@ -293,37 +293,37 @@
           "include": "#blockscalar-seq"
         },
         {
-          "include": "#control-flow-block-scalar-bfjt"
+          "include": "#block-scalar-indent-1"
         },
         {
-          "include": "#control-flow-block-scalar-azfx"
+          "include": "#block-scalar-indent-2"
         },
         {
-          "include": "#control-flow-block-scalar-reld"
+          "include": "#block-scalar-indent-3"
         },
         {
-          "include": "#control-flow-block-scalar-knci"
+          "include": "#block-scalar-indent-4"
         },
         {
-          "include": "#control-flow-block-scalar-rxzm"
+          "include": "#block-scalar-indent-5"
         },
         {
-          "include": "#control-flow-block-scalar-ehyk"
+          "include": "#block-scalar-indent-6"
         },
         {
-          "include": "#control-flow-block-scalar-jkta"
+          "include": "#block-scalar-indent-7"
         },
         {
-          "include": "#control-flow-block-scalar-mmxl"
+          "include": "#block-scalar-indent-8"
         },
         {
-          "include": "#control-flow-block-scalar-xmge"
+          "include": "#block-scalar-indent-9"
         },
         {
-          "include": "#control-flow-block-scalar-rkqq"
+          "include": "#block-scalar-header-indented"
         },
         {
-          "include": "#flow-sequence-bejl"
+          "include": "#open-flow-collection-lines"
         },
         {
           "begin": "(?=\"(?:\\\\.|[^\"\\\\\\n])*+\\\\?$|'(?:''|[^'\\n])*+$)",
@@ -413,7 +413,7 @@
           "while": "\\G(?> {0}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -434,7 +434,7 @@
           "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -455,7 +455,7 @@
           "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -476,7 +476,7 @@
           "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -497,7 +497,7 @@
           "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -518,7 +518,7 @@
           "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -539,7 +539,7 @@
           "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -560,7 +560,7 @@
           "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
@@ -581,12 +581,12 @@
           "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#unquoted-block-mizi"
+              "include": "#block-scalar-body-at-indent"
             }
           ]
         },
         {
-          "include": "#control-flow-block-scalar-gogl"
+          "include": "#block-scalar-header"
         },
         {
           "include": "#docstart-to-docend"
@@ -866,7 +866,7 @@
       "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-item-list-umdl"
+          "include": "#block-value-content"
         }
       ]
     },
@@ -887,7 +887,7 @@
       "while": "\\G(?>(?=[\\t ])|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-item-list-umdl"
+          "include": "#block-value-content"
         }
       ]
     },
@@ -909,7 +909,7 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "include": "#control-flow-block-scalar-gogl"
+          "include": "#block-scalar-header"
         },
         {
           "include": "#docstart-to-docend"
@@ -1113,14 +1113,14 @@
     "flow-sequence-map-key": {
       "patterns": [
         {
-          "include": "#punctuation-key-value-jdtd"
+          "include": "#flow-explicit-key"
         },
         {
           "begin": "(?=(?:\"(?:\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)|[^\"\\\\])*\"|'(?:''|[^'])*')[\\t ]*:)",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#comment-list-xoah"
+              "include": "#flow-quoted-key-content"
             }
           ]
         },
@@ -1180,14 +1180,14 @@
     "flow-mapping-map-key": {
       "patterns": [
         {
-          "include": "#punctuation-key-value-jdtd"
+          "include": "#flow-explicit-key"
         },
         {
           "begin": "(?=[\"'])",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#comment-list-xoah"
+              "include": "#flow-quoted-key-content"
             }
           ]
         },
@@ -1252,7 +1252,7 @@
         }
       }
     },
-    "unquoted-block-lanr": {
+    "block-scalar-body": {
       "begin": "$",
       "while": "\\G",
       "patterns": [
@@ -1283,7 +1283,7 @@
         }
       ]
     },
-    "blockscalar-item-list-umdl": {
+    "block-value-content": {
       "patterns": [
         {
           "include": "#blockscalar-item"
@@ -1362,12 +1362,12 @@
         }
       ]
     },
-    "unquoted-block-mizi": {
+    "block-scalar-body-at-indent": {
       "begin": "$",
       "while": "\\G",
       "contentName": "string.unquoted.block.yaml"
     },
-    "comment-list-obbv": {
+    "document-content": {
       "patterns": [
         {
           "include": "#comment"
@@ -1440,7 +1440,7 @@
         }
       ]
     },
-    "control-flow-block-scalar-bfjt": {
+    "block-scalar-indent-1": {
       "begin": "[\\t ]*([|>](?:1[-+]?|[-+]1))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1457,11 +1457,11 @@
       "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-azfx": {
+    "block-scalar-indent-2": {
       "begin": "[\\t ]*([|>](?:2[-+]?|[-+]2))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1478,11 +1478,11 @@
       "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-reld": {
+    "block-scalar-indent-3": {
       "begin": "[\\t ]*([|>](?:3[-+]?|[-+]3))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1499,11 +1499,11 @@
       "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-knci": {
+    "block-scalar-indent-4": {
       "begin": "[\\t ]*([|>](?:4[-+]?|[-+]4))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1520,11 +1520,11 @@
       "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-rxzm": {
+    "block-scalar-indent-5": {
       "begin": "[\\t ]*([|>](?:5[-+]?|[-+]5))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1541,11 +1541,11 @@
       "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-ehyk": {
+    "block-scalar-indent-6": {
       "begin": "[\\t ]*([|>](?:6[-+]?|[-+]6))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1562,11 +1562,11 @@
       "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-jkta": {
+    "block-scalar-indent-7": {
       "begin": "[\\t ]*([|>](?:7[-+]?|[-+]7))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1583,11 +1583,11 @@
       "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-mmxl": {
+    "block-scalar-indent-8": {
       "begin": "[\\t ]*([|>](?:8[-+]?|[-+]8))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1604,11 +1604,11 @@
       "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-xmge": {
+    "block-scalar-indent-9": {
       "begin": "[\\t ]*([|>](?:9[-+]?|[-+]9))(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1625,11 +1625,11 @@
       "while": "\\G(?> {9}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
       "patterns": [
         {
-          "include": "#unquoted-block-mizi"
+          "include": "#block-scalar-body-at-indent"
         }
       ]
     },
-    "control-flow-block-scalar-gogl": {
+    "block-scalar-header": {
       "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1646,11 +1646,11 @@
       "while": "\\G",
       "patterns": [
         {
-          "include": "#unquoted-block-lanr"
+          "include": "#block-scalar-body"
         }
       ]
     },
-    "punctuation-key-value-jdtd": {
+    "flow-explicit-key": {
       "begin": "\\?(?=[\\s\\[\\],{}]|$)",
       "beginCaptures": {
         "0": {
@@ -1673,7 +1673,7 @@
         }
       ]
     },
-    "control-flow-block-scalar-rkqq": {
+    "block-scalar-header-indented": {
       "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1690,11 +1690,11 @@
       "while": "\\G(?=[\\t ]|$)",
       "patterns": [
         {
-          "include": "#unquoted-block-lanr"
+          "include": "#block-scalar-body"
         }
       ]
     },
-    "flow-sequence-bejl": {
+    "open-flow-collection-lines": {
       "begin": "(?=[\\[{][^\\]}\\n]*$)",
       "while": "\\G(?=[\\t ]|$|[#\\]}])",
       "patterns": [
@@ -1709,7 +1709,7 @@
         }
       ]
     },
-    "comment-list-xoah": {
+    "flow-quoted-key-content": {
       "patterns": [
         {
           "include": "#comment"

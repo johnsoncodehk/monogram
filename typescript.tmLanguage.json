@@ -345,7 +345,7 @@
     },
     "regex-literal-prefix-ops": {
       "name": "string.regexp.ts",
-      "begin": "(?:(?<=[=|\\^&<>+\\-*%~,\\[(?:{.;@])|(?<=\\binstanceof)(?<!\\.instanceof|\\?\\.instanceof)|(?<=\\bin)(?<!\\.in|\\?\\.in)|(?<=\\bnew)(?<!\\.new|\\?\\.new)|(?<=\\bextends)(?<!\\.extends|\\?\\.extends)|(?<=\\byield)(?<!\\.yield|\\?\\.yield)|(?<=\\bimplements)(?<!\\.implements|\\?\\.implements)|(?<=\\belse)(?<!\\.else|\\?\\.else)|(?<=\\bdo)(?<!\\.do|\\?\\.do)|(?<=\\breturn)(?<!\\.return|\\?\\.return)|(?<=\\bthrow)(?<!\\.throw|\\?\\.throw)|(?<=\\bof)(?<!\\.of|\\?\\.of)|(?<=\\bcase)(?<!\\.case|\\?\\.case)|(?<=\\bdeclare)(?<!\\.declare|\\?\\.declare)|(?<=\\bdefault)(?<!\\.default|\\?\\.default)|(?<=\\btypeof)(?<!\\.typeof|\\?\\.typeof)|(?<=\\bvoid)(?<!\\.void|\\?\\.void)|(?<=\\bdelete)(?<!\\.delete|\\?\\.delete)|(?<=\\bawait)(?<!\\.await|\\?\\.await)|(?<=^))\\s*([!](?:\\s*[!])*)\\s*(?:((?:/\\*\\*(?!/)[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/)\\s*))?(?=/(?:[^/\\\\\\[*\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])(?:[^/\\\\\\[\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])*/(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(/)(?![*/])",
+      "begin": "(?:(?<=[=|\\^&<>+\\-*%~,\\[(?:{.;@])|(?<=\\binstanceof)(?<!\\.instanceof|\\?\\.instanceof)|(?<=\\bin)(?<!\\.in|\\?\\.in)|(?<=\\bnew)(?<!\\.new|\\?\\.new)|(?<=\\bextends)(?<!\\.extends|\\?\\.extends)|(?<=\\byield)(?<!\\.yield|\\?\\.yield)|(?<=\\bimplements)(?<!\\.implements|\\?\\.implements)|(?<=\\belse)(?<!\\.else|\\?\\.else)|(?<=\\bdo)(?<!\\.do|\\?\\.do)|(?<=\\breturn)(?<!\\.return|\\?\\.return)|(?<=\\bthrow)(?<!\\.throw|\\?\\.throw)|(?<=\\bof)(?<!\\.of|\\?\\.of)|(?<=\\bcase)(?<!\\.case|\\?\\.case)|(?<=\\bdeclare)(?<!\\.declare|\\?\\.declare)|(?<=\\bdefault)(?<!\\.default|\\?\\.default)|(?<=\\btypeof)(?<!\\.typeof|\\?\\.typeof)|(?<=\\bvoid)(?<!\\.void|\\?\\.void)|(?<=\\bdelete)(?<!\\.delete|\\?\\.delete)|(?<=\\bawait)(?<!\\.await|\\?\\.await)|(?<=^))\\s*([!](?:\\s*[!])*)\\s*(?:((?:/\\*\\*(?!/)[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/)\\s*))?(?=/(?:[^/\\\\\\[*\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}]|\\[(?:[^\\]\\\\\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}])*\\])(?:[^/\\\\\\[\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}]|\\[(?:[^\\]\\\\\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}])*\\])*/(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(/)(?![*/])",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.logical.prefix.ts"
@@ -530,7 +530,7 @@
     },
     "shebang": {
       "name": "comment.line.shebang.ts",
-      "match": "^#![^\\n\\r\\u2028\\u2029]*"
+      "match": "^#![^\\n\\r\\x{2028}\\x{2029}]*"
     },
     "docblock": {
       "patterns": [
@@ -1153,7 +1153,7 @@
           "name": "string.quoted.other.template.ts"
         },
         {
-          "include": "#quoted-template-uxuc"
+          "include": "#template-body"
         }
       ]
     },
@@ -1173,7 +1173,7 @@
       "end": "(?=(?!#!|//|/\\*)\\S)|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*\\??\\.\\s*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))|^(?=\\s*(?>(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s+)*(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\??:)",
       "patterns": [
         {
-          "include": "#shebang-list-ayuq"
+          "include": "#only-comments"
         }
       ]
     },
@@ -1331,7 +1331,7 @@
           "name": "string.quoted.other.template.ts"
         },
         {
-          "include": "#quoted-template-uxuc"
+          "include": "#template-body"
         }
       ]
     },
@@ -1419,7 +1419,7 @@
           "end": "(?==>)|(?=[{};,)\\]])|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
           "patterns": [
             {
-              "include": "#type-object-list-xxej"
+              "include": "#return-type-content"
             }
           ]
         },
@@ -1538,7 +1538,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-alone-list-krrp"
+          "include": "#expression-with-brackets"
         }
       ]
     },
@@ -1590,20 +1590,20 @@
       "end": "(?=[,}\\])])",
       "patterns": [
         {
-          "include": "#arrow-function-params-alone-list-krrp"
+          "include": "#expression-with-brackets"
         }
       ]
     },
     "param-bind-prop": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
-          "include": "#object-property-uvjw-to-punctuation-destructuring-sjui"
+          "include": "#binding-keys"
         },
         {
-          "include": "#punctuation-destructuring-ttib"
+          "include": "#computed-binding-key"
         },
         {
           "include": "#bind-default"
@@ -1632,7 +1632,7 @@
     "param-bind-elem": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
           "include": "#bind-default"
@@ -1887,7 +1887,7 @@
       "end": "(?=[{};,)\\]]|=>)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-object-list-xxej"
+          "include": "#return-type-content"
         }
       ]
     },
@@ -1927,7 +1927,7 @@
       },
       "patterns": [
         {
-          "include": "#storage-type-list-vrrz"
+          "include": "#type-parameter-items"
         }
       ]
     },
@@ -1963,7 +1963,7 @@
           "contentName": "meta.type.parameters.ts",
           "patterns": [
             {
-              "include": "#storage-type-list-vrrz"
+              "include": "#type-parameter-items"
             }
           ]
         }
@@ -2100,7 +2100,7 @@
       },
       "patterns": [
         {
-          "include": "#type-parameters-list-qbur"
+          "include": "#signature-and-body"
         }
       ],
       "end": "(?<=\\})|(?=;)|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)"
@@ -2119,7 +2119,7 @@
       "end": "(?<=\\})",
       "patterns": [
         {
-          "include": "#type-parameters-list-qbur"
+          "include": "#signature-and-body"
         }
       ]
     },
@@ -2136,7 +2136,7 @@
       },
       "patterns": [
         {
-          "include": "#extends-heritage-list-mrdv"
+          "include": "#heritage-and-body"
         }
       ],
       "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)"
@@ -2152,7 +2152,7 @@
       "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)",
       "patterns": [
         {
-          "include": "#extends-heritage-list-mrdv"
+          "include": "#heritage-and-body"
         }
       ]
     },
@@ -2169,7 +2169,7 @@
       },
       "patterns": [
         {
-          "include": "#extends-heritage-list-mrdv"
+          "include": "#heritage-and-body"
         }
       ],
       "end": "(?<=\\})|(?=[;)\\]}])|^(?=\\s*(?:export|import)\\s)"
@@ -2355,7 +2355,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#type-property-list-uycj"
+              "include": "#member-modifiers"
             }
           ]
         },
@@ -2371,7 +2371,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#string-list-eqct"
+              "include": "#quoted-or-computed-member-name"
             }
           ]
         }
@@ -2379,7 +2379,7 @@
       "end": "(?<=\\})|(?=[;,\\}])|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-parameters-list-qbur"
+          "include": "#signature-and-body"
         }
       ]
     },
@@ -2389,7 +2389,7 @@
       "end": "(?<=\\})|(?=[;,\\}])|^(?=\\s*(?!\\(|\\{|<(?![<=])|:|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-parameters-list-qbur"
+          "include": "#signature-and-body"
         }
       ]
     },
@@ -2400,7 +2400,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#type-property-list-uycj"
+              "include": "#member-modifiers"
             }
           ]
         },
@@ -2410,7 +2410,7 @@
         "3": {
           "patterns": [
             {
-              "include": "#string-list-eqct"
+              "include": "#quoted-or-computed-member-name"
             }
           ]
         }
@@ -2465,7 +2465,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#type-property-list-uycj"
+              "include": "#member-modifiers"
             }
           ]
         },
@@ -2618,13 +2618,13 @@
     "const-bind-prop": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
-          "include": "#object-property-uvjw-to-punctuation-destructuring-sjui"
+          "include": "#binding-keys"
         },
         {
-          "include": "#punctuation-destructuring-ttib"
+          "include": "#computed-binding-key"
         },
         {
           "include": "#bind-default"
@@ -2650,7 +2650,7 @@
     "const-bind-elem": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
           "include": "#bind-default"
@@ -2714,13 +2714,13 @@
     "mut-bind-prop": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
-          "include": "#object-property-uvjw-to-punctuation-destructuring-sjui"
+          "include": "#binding-keys"
         },
         {
-          "include": "#punctuation-destructuring-ttib"
+          "include": "#computed-binding-key"
         },
         {
           "include": "#bind-default"
@@ -2746,7 +2746,7 @@
     "mut-bind-elem": {
       "patterns": [
         {
-          "include": "#operator-rest-wnhl"
+          "include": "#rest-operator"
         },
         {
           "include": "#bind-default"
@@ -2825,15 +2825,15 @@
               "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
               "patterns": [
                 {
-                  "include": "#shebang-list-ayuq"
+                  "include": "#only-comments"
                 }
               ]
             },
             {
-              "include": "#separator-comma-gwis"
+              "include": "#assigned-binding-name"
             },
             {
-              "include": "#separator-comma-fkcs"
+              "include": "#binding-list-comma"
             },
             {
               "include": "#arrow-function-params-alone"
@@ -2868,7 +2868,7 @@
           "include": "#const-destructure"
         },
         {
-          "include": "#separator-comma-gwis"
+          "include": "#assigned-binding-name"
         },
         {
           "name": "meta.type.annotation.ts",
@@ -2904,7 +2904,7 @@
           ]
         },
         {
-          "include": "#separator-comma-fkcs"
+          "include": "#binding-list-comma"
         },
         {
           "include": "#arrow-function-params-alone"
@@ -2976,7 +2976,7 @@
           ]
         },
         {
-          "include": "#separator-comma-fkcs"
+          "include": "#binding-list-comma"
         },
         {
           "include": "#arrow-function-params-alone"
@@ -3127,7 +3127,7 @@
         "1": {
           "patterns": [
             {
-              "include": "#control-export-ukmf"
+              "include": "#module-list-head"
             }
           ]
         },
@@ -3199,7 +3199,7 @@
           "name": "meta.object-literal.key.ts",
           "patterns": [
             {
-              "include": "#hexnumber-list-aqql"
+              "include": "#number-literals"
             }
           ]
         },
@@ -3216,7 +3216,7 @@
         "10": {
           "patterns": [
             {
-              "include": "#arrow-function-params-alone-list-krrp"
+              "include": "#expression-with-brackets"
             }
           ]
         },
@@ -3555,14 +3555,14 @@
       },
       "patterns": [
         {
-          "include": "#parameters-arrow-arly"
+          "include": "#arrow-parameters-below"
         },
         {
           "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
           "end": "(?=\\))",
           "patterns": [
             {
-              "include": "#parameters-arrow-arly"
+              "include": "#arrow-parameters-below"
             },
             {
               "include": "#arrow-function-params-alone"
@@ -3616,14 +3616,14 @@
       },
       "patterns": [
         {
-          "include": "#parameters-arrow-ouyg"
+          "include": "#arrow-parameters-alone"
         },
         {
           "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
           "end": "(?=\\))",
           "patterns": [
             {
-              "include": "#parameters-arrow-ouyg"
+              "include": "#arrow-parameters-alone"
             },
             {
               "include": "#arrow-function-params-alone"
@@ -3766,7 +3766,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-alone-list-krrp"
+          "include": "#expression-with-brackets"
         }
       ]
     },
@@ -3787,7 +3787,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-head-list-yhrr"
+              "include": "#conditional-branch-content"
             }
           ]
         },
@@ -3806,7 +3806,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-head-list-yhrr"
+              "include": "#conditional-branch-content"
             }
           ]
         },
@@ -3825,7 +3825,7 @@
           },
           "patterns": [
             {
-              "include": "#arrow-function-head-list-yhrr"
+              "include": "#conditional-branch-content"
             }
           ]
         }
@@ -3872,7 +3872,7 @@
             "3": {
               "patterns": [
                 {
-                  "include": "#hexnumber-list-aqql"
+                  "include": "#number-literals"
                 }
               ]
             }
@@ -4028,7 +4028,7 @@
       "end": "(?=[{};,)\\]]|=)|^(?=\\s*(?!=>|&(?![=&])|\\.(?![.])|\\|(?![=|])|#!|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#type-object-list-xxej"
+          "include": "#return-type-content"
         }
       ]
     },
@@ -4174,7 +4174,7 @@
             "6": {
               "patterns": [
                 {
-                  "include": "#control-export-ukmf"
+                  "include": "#module-list-head"
                 }
               ]
             },
@@ -4524,7 +4524,7 @@
           "include": "#type-operand"
         },
         {
-          "match": "(?:(^#![^\\n\\r\\u2028\\u2029]*)\\n?)|(?:(///[ \\t]*<[^\\n\\r\\u2028\\u2029]*)\\n?)|(?:(//[^\\n\\r\\u2028\\u2029]*)\\n?)",
+          "match": "(?:(^#![^\\n\\r\\x{2028}\\x{2029}]*)\\n?)|(?:(///[ \\t]*<[^\\n\\r\\x{2028}\\x{2029}]*)\\n?)|(?:(//[^\\n\\r\\x{2028}\\x{2029}]*)\\n?)",
           "captures": {
             "1": {
               "name": "comment.line.shebang.ts"
@@ -4730,7 +4730,7 @@
       },
       "patterns": [
         {
-          "include": "#character-escape-tqnm"
+          "include": "#string-escape"
         }
       ]
     },
@@ -4750,7 +4750,7 @@
       },
       "patterns": [
         {
-          "include": "#character-escape-tqnm"
+          "include": "#string-escape"
         }
       ]
     },
@@ -4768,7 +4768,7 @@
     },
     "regex": {
       "name": "string.regexp.ts",
-      "begin": "(?:(?<=[=|\\^&<>+\\-*%~,\\[(?:{.;@])|(?<=\\binstanceof)(?<!\\.instanceof|\\?\\.instanceof)|(?<=\\bin)(?<!\\.in|\\?\\.in)|(?<=\\bnew)(?<!\\.new|\\?\\.new)|(?<=\\bextends)(?<!\\.extends|\\?\\.extends)|(?<=\\byield)(?<!\\.yield|\\?\\.yield)|(?<=\\bimplements)(?<!\\.implements|\\?\\.implements)|(?<=\\belse)(?<!\\.else|\\?\\.else)|(?<=\\bdo)(?<!\\.do|\\?\\.do)|(?<=\\breturn)(?<!\\.return|\\?\\.return)|(?<=\\bthrow)(?<!\\.throw|\\?\\.throw)|(?<=\\bof)(?<!\\.of|\\?\\.of)|(?<=\\bcase)(?<!\\.case|\\?\\.case)|(?<=\\bdeclare)(?<!\\.declare|\\?\\.declare)|(?<=\\bdefault)(?<!\\.default|\\?\\.default)|(?<=\\btypeof)(?<!\\.typeof|\\?\\.typeof)|(?<=\\bvoid)(?<!\\.void|\\?\\.void)|(?<=\\bdelete)(?<!\\.delete|\\?\\.delete)|(?<=\\bawait)(?<!\\.await|\\?\\.await)|(?<=^))\\s*(?:((?:/\\*\\*(?!/)[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/)\\s*))?(?=/(?:[^/\\\\\\[*\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])(?:[^/\\\\\\[\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|\\\\[^\\n\\r\\u2028\\u2029])*\\])*/(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(/)(?![*/])",
+      "begin": "(?:(?<=[=|\\^&<>+\\-*%~,\\[(?:{.;@])|(?<=\\binstanceof)(?<!\\.instanceof|\\?\\.instanceof)|(?<=\\bin)(?<!\\.in|\\?\\.in)|(?<=\\bnew)(?<!\\.new|\\?\\.new)|(?<=\\bextends)(?<!\\.extends|\\?\\.extends)|(?<=\\byield)(?<!\\.yield|\\?\\.yield)|(?<=\\bimplements)(?<!\\.implements|\\?\\.implements)|(?<=\\belse)(?<!\\.else|\\?\\.else)|(?<=\\bdo)(?<!\\.do|\\?\\.do)|(?<=\\breturn)(?<!\\.return|\\?\\.return)|(?<=\\bthrow)(?<!\\.throw|\\?\\.throw)|(?<=\\bof)(?<!\\.of|\\?\\.of)|(?<=\\bcase)(?<!\\.case|\\?\\.case)|(?<=\\bdeclare)(?<!\\.declare|\\?\\.declare)|(?<=\\bdefault)(?<!\\.default|\\?\\.default)|(?<=\\btypeof)(?<!\\.typeof|\\?\\.typeof)|(?<=\\bvoid)(?<!\\.void|\\?\\.void)|(?<=\\bdelete)(?<!\\.delete|\\?\\.delete)|(?<=\\bawait)(?<!\\.await|\\?\\.await)|(?<=^))\\s*(?:((?:/\\*\\*(?!/)[\\s\\S]*?\\*/|/\\*[\\s\\S]*?\\*/)\\s*))?(?=/(?:[^/\\\\\\[*\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}]|\\[(?:[^\\]\\\\\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}])*\\])(?:[^/\\\\\\[\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}]|\\[(?:[^\\]\\\\\\n\\r\\x{2028}\\x{2029}]|\\\\[^\\n\\r\\x{2028}\\x{2029}])*\\])*/(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(/)(?![*/])",
       "beginCaptures": {
         "1": {
           "name": "comment.block.ts"
@@ -4835,7 +4835,7 @@
     },
     "directives": {
       "name": "comment.line.triple-slash.ts",
-      "match": "///[ \\t]*<[^\\n\\r\\u2028\\u2029]*"
+      "match": "///[ \\t]*<[^\\n\\r\\x{2028}\\x{2029}]*"
     },
     "this-literal": {
       "match": "\\b(this)\\b",
@@ -4888,7 +4888,7 @@
       },
       "patterns": [
         {
-          "include": "#storage-type-list-vrrz"
+          "include": "#type-parameter-items"
         }
       ]
     },
@@ -5088,7 +5088,7 @@
     "numeric-literal": {
       "patterns": [
         {
-          "include": "#hexnumber-list-aqql"
+          "include": "#number-literals"
         }
       ]
     },
@@ -5102,7 +5102,7 @@
         }
       ]
     },
-    "type-property-list-uycj": {
+    "member-modifiers": {
       "patterns": [
         {
           "match": "(\\bget\\b)|(\\bset\\b)",
@@ -5171,7 +5171,7 @@
         }
       ]
     },
-    "storage-type-list-vrrz": {
+    "type-parameter-items": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -5221,7 +5221,7 @@
         }
       ]
     },
-    "arrow-function-params-alone-list-krrp": {
+    "expression-with-brackets": {
       "patterns": [
         {
           "include": "#arrow-function-params-alone"
@@ -5246,7 +5246,7 @@
         }
       ]
     },
-    "separator-comma-fkcs": {
+    "binding-list-comma": {
       "begin": "(,)(?=\\s*(?:$|#!|/\\*\\*|///|//|/\\*))",
       "beginCaptures": {
         "1": {
@@ -5256,11 +5256,11 @@
       "end": "(?:^|(?<=\\S))(?=\\s*(?!#!|/\\*\\*|///|//|/\\*)\\S)",
       "patterns": [
         {
-          "include": "#shebang-list-ayuq"
+          "include": "#only-comments"
         }
       ]
     },
-    "type-parameters-list-qbur": {
+    "signature-and-body": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -5279,7 +5279,7 @@
         }
       ]
     },
-    "hexnumber-list-aqql": {
+    "number-literals": {
       "patterns": [
         {
           "include": "#hexnumber-to-binarynumber"
@@ -5289,7 +5289,7 @@
         }
       ]
     },
-    "punctuation-destructuring-ttib": {
+    "computed-binding-key": {
       "begin": "(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)",
       "end": ":",
       "endCaptures": {
@@ -5306,7 +5306,7 @@
         }
       ]
     },
-    "type-object-list-xxej": {
+    "return-type-content": {
       "patterns": [
         {
           "begin": "(?<=[:|&]|=>|\\bkeyof|\\breadonly|\\bis|\\bextends|\\bunique|\\bin|\\bas)(?=\\s*\\{)",
@@ -5325,7 +5325,7 @@
         }
       ]
     },
-    "extends-heritage-list-mrdv": {
+    "heritage-and-body": {
       "patterns": [
         {
           "include": "#extends-heritage"
@@ -5344,7 +5344,7 @@
         }
       ]
     },
-    "shebang-list-ayuq": {
+    "only-comments": {
       "patterns": [
         {
           "include": "#shebang"
@@ -5360,23 +5360,7 @@
         }
       ]
     },
-    "string-list-eqct": {
-      "patterns": [
-        {
-          "include": "#string"
-        },
-        {
-          "include": "#hexnumber-to-binarynumber"
-        },
-        {
-          "include": "#bigint-to-number"
-        },
-        {
-          "include": "#nested-brackets-square"
-        }
-      ]
-    },
-    "arrow-function-head-list-yhrr": {
+    "conditional-branch-content": {
       "patterns": [
         {
           "include": "#arrow-function-head"
@@ -5392,7 +5376,23 @@
         }
       ]
     },
-    "separator-comma-gwis": {
+    "quoted-or-computed-member-name": {
+      "patterns": [
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#hexnumber-to-binarynumber"
+        },
+        {
+          "include": "#bigint-to-number"
+        },
+        {
+          "include": "#nested-brackets-square"
+        }
+      ]
+    },
+    "assigned-binding-name": {
       "match": "(?:^|(,))\\s*(?:((?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?=\\s*=\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){}\\[\\];,]|\\[(?:[^\\[\\]]|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])*\\]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$))|((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*))(?=\\s*=(?![=>]))",
       "captures": {
         "1": {
@@ -5406,7 +5406,7 @@
         }
       }
     },
-    "quoted-template-uxuc": {
+    "template-body": {
       "begin": "(?:[^`\\\\$]++|(?!\\$\\{)\\$)++",
       "end": "(?=`|\\$\\{)",
       "name": "string.quoted.other.template.ts",
@@ -5416,7 +5416,7 @@
         }
       ]
     },
-    "parameters-arrow-ouyg": {
+    "arrow-parameters-alone": {
       "begin": "^(?=\\s*(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))|(?=(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))",
       "end": "(?=\\))",
       "name": "meta.parameters.arrow.ts",
@@ -5426,7 +5426,7 @@
         }
       ]
     },
-    "parameters-arrow-arly": {
+    "arrow-parameters-below": {
       "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))|(?=(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))",
       "end": "(?=\\))",
       "name": "meta.parameters.arrow.ts",
@@ -5436,7 +5436,7 @@
         }
       ]
     },
-    "operator-rest-wnhl": {
+    "rest-operator": {
       "match": "(\\.\\.\\.)",
       "name": "keyword.operator.rest.ts"
     },
@@ -5596,7 +5596,7 @@
       }
     },
     "directives-to-linecomment": {
-      "match": "(///[ \\t]*<[^\\n\\r\\u2028\\u2029]*)|(//[^\\n\\r\\u2028\\u2029]*)",
+      "match": "(///[ \\t]*<[^\\n\\r\\x{2028}\\x{2029}]*)|(//[^\\n\\r\\x{2028}\\x{2029}]*)",
       "captures": {
         "1": {
           "name": "comment.line.triple-slash.ts"
@@ -5661,7 +5661,7 @@
         }
       }
     },
-    "object-property-uvjw-to-punctuation-destructuring-sjui": {
+    "binding-keys": {
       "match": "(?:((?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?:\\s*)(:))|(?:(?:(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')|((?=[0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++))(?:\\s*)(:))",
       "captures": {
         "1": {
@@ -5680,7 +5680,7 @@
         "4": {
           "patterns": [
             {
-              "include": "#hexnumber-list-aqql"
+              "include": "#number-literals"
             }
           ]
         },
@@ -5778,7 +5778,7 @@
         }
       }
     },
-    "control-export-ukmf": {
+    "module-list-head": {
       "match": "(export)|(import)",
       "captures": {
         "1": {
@@ -5789,7 +5789,7 @@
         }
       }
     },
-    "character-escape-tqnm": {
+    "string-escape": {
       "match": "(\\\\(?:[nrtbfv0'\"\\\\]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}))|(?:\\\\[\\\\\\n])",
       "captures": {
         "1": {

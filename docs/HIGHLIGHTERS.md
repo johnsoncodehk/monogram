@@ -61,6 +61,9 @@ A joined rule that several lists include has a key that names its ends:
 `#hexnumber-to-number` holds the rules from `hexnumber` to `number`, in the order in which they are
 tried. `generateTmRules(grammar)` (src/editor/gen-textmate.ts) gives the same grammar with every rule
 by itself under its own key; `test/textmate-completeness.ts` checks that both hold the same rules.
+A key that names its ends may change when the grammar changes: an extension should include one of the named rules instead.
+A rule or list that several places share is otherwise named by what it is for (`#member-modifiers`), and such a name stays
+when the rule's members change.
 
 ## Lines a TextMate grammar colours in more than linear time
 

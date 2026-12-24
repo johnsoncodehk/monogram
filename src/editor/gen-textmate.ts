@@ -48,6 +48,8 @@ interface TmPattern {
   // when `shareRepeatedRules` puts it in the repository. Never written out: that pass removes both.
   role?: string;
   patternsRole?: string;
+  // What a joined run of rules is, when each of them says the same (join-match-rules.ts): not written out either.
+  runRole?: string;
 }
 
 // A literal matched in any ASCII case, as an Oniguruma pattern: runs of it in `(?i:…)`, which is shorter than a class per
@@ -78,6 +80,7 @@ function caseFoldOnigSource(s: string): string {
 interface TmCapture {
   name?: string;
   patterns?: (TmPattern | { include: string })[];
+  patternsRole?: string;
   include?: string;
 }
 
@@ -877,6 +880,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
       beginCaptures: { '1': { name: literalScope(lit) } },
       end: [...element ? [`(?<=${c})`] : [], ...code ? [`(?!\\G)(?<=${identCont})(?!${[identCont, ...access.map(escapeRegex)].join('|')})`] : [], `${code ? `(?<!${identCont})` : ''}(?=\\s*(?!${[starts, ...commentOpeners(grammar).map(escapeRegex)].join('|')})\\S)`].join('|'),
       patterns: [...commentIncludes, ...element ? elementIncludes : [], ...code ? [{ include: '$self' }] : []],
+      ...element && !code ? { patternsRole: 'comments then element' } : {},
     });
   }
   // a keyword of the tag (`bind` in `bind:value`), where what follows it is what the rule has there: elsewhere it is a name
@@ -1010,7 +1014,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   result[K('element-in-expression')] = {
     begin: exprStartLA(elementBody),
     end: exprEndLA(elementBody),
-    patterns: [...commentIncludes, { include: `#${K('element')}` }],
+    patterns: [...commentIncludes, { include: `#${K('element')}` }], patternsRole: 'comments then element',
   };
 
   // ── <name>-raw-element: an element whose tag name a `rawText` declaration lists. Its open tag
@@ -2086,13 +2090,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         name: scoped('meta.internalsubset'), patterns: b.subset.tokens.map(heldInclude),
       }] : []),
       ...attrQuotes.map(q => ({
+        role: `declaration ${(quoteScope(q) ?? 'string.quoted.other').replace('string.quoted.', '')} quoted`,
         name: `${quoteScope(q) ?? 'string.quoted.other'}.${sfx}`, begin: escapeRegex(q), end: escapeRegex(q),
         beginCaptures: { '0': { name: `punctuation.definition.string.begin.${sfx}` } }, endCaptures: { '0': { name: `punctuation.definition.string.end.${sfx}` } },
-        ...(valueTokens ? { patterns: valueTokens } : {}),
+        ...(valueTokens ? { patterns: valueTokens, patternsRole: 'value references' } : {}),
       })),
       ...(b.tokens ?? []).map(heldInclude),
       ...[...words].map(([s, ws]) => ({ match: ws.map(w => `${escapeRegex(w)}${edge(w)}`).join('|'), name: scoped(s) })),
-      ...(b.names !== undefined ? [{ match: namePat, name: scoped(b.names) }] : []),
+      ...(b.names !== undefined ? [{ role: 'declaration name', match: namePat, name: scoped(b.names) }] : []),
     ];
   };
   const declarationRule = (d: NonNullable<MarkupConfig['declarations']>[number], sfx: string): TmPattern => d.body ? {
@@ -2105,7 +2110,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ...(d.body.names !== undefined ? { '3': { name: suffixed(d.body.names, sfx, grammar) } } : {}),
     },
     end: `(${escapeRegex(d.close)})`, endCaptures: { '1': { name: `${tagPunct}.end.${sfx}` } },
-    patterns: bodyPatterns(d, sfx),
+    patterns: bodyPatterns(d, sfx), ...d.body.attributes ? { patternsRole: 'declaration attributes' } : {},
   } : ({
     ...(d.scope !== undefined ? { name: suffixed(d.scope, sfx, grammar) } : {}),
     begin: `(${escapeRegex(d.open)})(${tokenPatternToRegex(d.name)})`,
@@ -2925,10 +2930,10 @@ function applyCanonicalRepoNames(
 // Each rule once: a rule, or a pattern list of two or more rules, that the grammar has in two or more places goes into
 // the repository once and every place includes it; a place equal to a repository entry includes that entry. Its key is
 // what the rule itself says and nothing else (`sharedKey`): the scope it gives, or the rule it includes, and letters for
-// its whole text, so that the key of a rule does not depend on which other rules the grammar has. An include of a repository rule is that rule in its place, so
+// its whole text where its producer named no role: a key with a role stays when its members change. An include of a repository rule is that rule in its place, so
 // tokenization is unchanged. Largest saving first, while a repeat's include makes the file smaller (in lines and in
 // bytes): a short rule stays written where it is when its include would be as long.
-function shareRepeatedRules(tm: TmGrammar): TmGrammar {
+function shareRepeatedRules(tm: TmGrammar, roles = new Map<string, string>()): TmGrammar {
   const out: TmGrammar = JSON.parse(JSON.stringify(tm));   // no list or rule is shared by reference between places
   const repo = out.repository;
   type Rule = TmPattern | { include: string };
@@ -2947,18 +2952,19 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
     }) : expand(v)]));
   };
   // The roles the producers gave (`role` on a rule, `patternsRole` on the holder of a pattern list), by the text of the
-  // rule or list without them, and taken out of the grammar: of several roles for one text, the first in order.
-  const roles = new Map<string, string>();
+  // rule or list without them, and taken out of the grammar: of several roles for one text, the first in order. `roles`:
+  // the ones an earlier pass took out.
   const takeRoles = (x: unknown): void => {
     if (Array.isArray(x)) { x.forEach(takeRoles); return; }
     if (!x || typeof x !== 'object') return;
-    const o = x as { role?: string; patternsRole?: string; patterns?: unknown };
+    const o = x as { role?: string; patternsRole?: string; runRole?: string; patterns?: unknown };
     Object.values(o).forEach(takeRoles);
-    const { role, patternsRole } = o;
-    delete o.role; delete o.patternsRole;
+    const { role, patternsRole, runRole } = o;
+    delete o.role; delete o.patternsRole; delete o.runRole;
     const say = (text: string, r: string | undefined) => { if (r !== undefined && (roles.get(text) ?? r) >= r) roles.set(text, r); };
     say(JSON.stringify(o), role);
     if (Array.isArray(o.patterns)) say(JSON.stringify(o.patterns), patternsRole);
+    say(`run ${JSON.stringify(o)}`, runRole);
   };
   takeRoles(out);
   const own = tm.scopeName.split('.');
@@ -3032,7 +3038,14 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
       consider(at.length * (lines(list) - lines(inc)) - lines(entry), at.length * (bytes(list) - bytes(inc)) - bytes(entry) - key.length - 3,
         () => { repo[key] = entry; whole.set(key, w as Rule[]); at.forEach(o => o.patterns = inc.map(x => ({ ...x }))); });
     }
-    if (!best) return out;
+    if (!best) {
+      // a rule that includes others is asked by this text for the run it belongs to (join-match-rules.ts)
+      for (const entry of Object.values(repo)) {
+        const run = roles.get(`run ${JSON.stringify(expand(entry))}`);
+        if (run !== undefined) roles.set(`run ${JSON.stringify(entry)}`, run);
+      }
+      return out;
+    }
     best.apply();
   }
 }
@@ -3130,8 +3143,8 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
 // The TextMate grammar: `generateTmRules`, with the match rules that stand together in its lists joined into one: every run
 // of a list where the grammar then is no larger, else the rules that stand together in every list.
 export function generateTmLanguage(grammar: Grammar): TmGrammar {
-  const rules = generateTmRules(grammar), exported = new Set(Object.keys(highlightedGrammar(grammar).canonicalRepoNames ?? {}));
-  const joined = (whole: boolean) => shareRepeatedRules(joinMatchRules(rules, exported, whole)), bytes = (tm: TmGrammar) => JSON.stringify(tm).length;
+  const roles = new Map<string, string>(), rules = shareRepeatedRules(finishedRules(grammar), roles), exported = new Set(Object.keys(highlightedGrammar(grammar).canonicalRepoNames ?? {}));
+  const joined = (whole: boolean) => shareRepeatedRules(joinMatchRules(rules, exported, whole, r => roles.get(`run ${JSON.stringify(r)}`)), roles), bytes = (tm: TmGrammar) => JSON.stringify(tm).length;
   const whole = joined(true);
   return bytes(whole) <= bytes(rules) ? whole : joined(false);
 }
@@ -3145,6 +3158,7 @@ export function generateTmRules(grammar: Grammar): TmGrammar {
 function finishedRules(of: Grammar): TmGrammar {
   const notices = new Set<NoticeId>(), grammar = highlightedGrammar(of);
   const rules = drawnRules(grammar, notices);
+  bracedLineSeparators(rules);
   return { information_for_contributors: contributorsNote(nameOf(grammar), notices), ...rules };
 }
 
@@ -3418,6 +3432,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // (a multiline generic arg list spans several lines) can re-include them —
   // the official grammar allows a comment anywhere a type may appear.
   const commentIncludeKeys = facts.commentRepoKeys;
+  const commentList = () => ({ patterns: commentIncludeKeys.map(k => ({ include: `#${k}` })), patternsRole: 'only comments' });
   // Repository keys of the grammar's STRING- and NUMBER-family literal tokens,
   // collected in declaration order as their repo entries are built below. These
   // are the leaf literals that can appear inside a TYPE expression (a literal
@@ -3503,7 +3518,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
             // (a text that ends in its line behind an escape, or a `\\` that begins none; one that goes on below is a region, so that no
             // line of it is asked for twice)
             { match: `${run}(?=[${stops}])|\\\\`, name: text },
-            { begin: run, end: `(?=${tmplDelimChar}|${opener})`, name: text, patterns: [escape] },
+            { role: 'template body', begin: run, end: `(?=${tmplDelimChar}|${opener})`, name: text, patterns: [escape] },
           ],
         };
         templateKeys.add(key);
@@ -3531,9 +3546,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // A value that runs to the end of its line and past it where a `\` takes the line break: a region, since a rule's
       // match ends with the line. The escape consumes the break, so the end (`before the break`) is not seen there.
       const { open, stops, escape, quotes } = tokenPatternLineRun(tok)!;
-      const escapes = (source: string): TmPattern[] => [
-        { match: source, name: `constant.character.escape.${langName}` },
-        { match: '\\\\.', name: `invalid.illegal.constant.character.escape.${langName}` },
+      const escapes = (source: string, run = 'string escape'): TmPattern[] => [
+        { role: `${run} sequence`, runRole: run, match: source, name: `constant.character.escape.${langName}` },
+        { role: `${run} invalid`, runRole: run, match: '\\\\.', name: `invalid.illegal.constant.character.escape.${langName}` },
       ];
       const lineEnd = '\\r?\\n';
       repository[key] = {
@@ -3547,14 +3562,14 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           beginCaptures: { '0': { name: `punctuation.definition.string.begin.${langName}` } },
           end: `${escapeRegex(q.delim)}|(?=${lineEnd})`,
           endCaptures: { '0': { name: `punctuation.definition.string.end.${langName}` } },
-          patterns: escapes(q.escape),
+          patterns: escapes(q.escape, 'quoted string escape'),
         }))],
       };
       topPatterns.push({ include: `#${key}` });
 
     } else if (tokenEscapePatternSource(tok) && scope.startsWith('string.')) {
       // String with escape sequences: generate begin/end for each delimiter
-      const escapePat: TmPattern = { match: tokenEscapePatternSource(tok)!, name: `constant.character.escape.${langName}` };
+      const escapePat: TmPattern = { role: 'string escape sequence', runRole: 'string escape', match: tokenEscapePatternSource(tok)!, name: `constant.character.escape.${langName}` };
       // Highlight-only interpolation regions (e.g. env-spec `${…}` / `$(…)`): each becomes a nested
       // begin/end region — the same shape a template literal's hole gets. `begin`/`end` are
       // author-supplied regex SOURCES (not literals), so they are NOT re-escaped here.
@@ -3568,7 +3583,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // A string left open ends with its line, but for one whose `\` may take the line break (`"a \`): a pattern takes both, and
       // two of them as a pair (`"a \\` ends with its line).
       const whole = new RegExp(`^(?:${tokenPatternSource(tok)})$`), goesOn = tokenPatternStringDelimiters(tok).some(q => whole.test(`${q}a\\\nb${q}`)), lineEnd = goesOn ? '(?<!\\n)$' : '$';
-      const stringPats: (TmPattern | { include: string })[] = [escapePat, ...interpPats, ...goesOn ? [{ match: '\\\\[\\\\\\n]' }] : []];
+      const stringPats: (TmPattern | { include: string })[] = [escapePat, ...interpPats, ...goesOn ? [{ role: 'string line continuation', runRole: 'string escape', match: '\\\\[\\\\\\n]' }] : []];
       const delimiters: [string, string][] = [];
       // Drive the delimiter scope off the EXTRACTED delimiter generically: `"`/`'` keep their
       // canonical scopes; any other delimiter (e.g. a backtick string) takes the token's own scope
@@ -3953,6 +3968,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // `[|>]…(#|$)` value-position header, so they never steal a non-block-scalar line.
     const funkyBody = (content: string) => [
       {
+        role: 'block scalar body',
         begin: '$',
         while: '\\G',
         patterns: [
@@ -3972,6 +3988,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // captures the `|`/`>` (+indicators) and the rest-of-line trailing comment, then runs the funky
     // body (its `begin: $` opens at the header-line EOL). `while: \G` keeps it alive across the body.
     const bsIntroRule = (indicatorScope: string, contentScope: string) => ({
+      role: 'block scalar header',
       begin: `[\\t ]*(${intro})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: indicatorScope }, '2': { patterns: commentIncs } },
       while: '\\G',
@@ -4028,11 +4045,12 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // (`bare`: in the region below that also holds the lines of the quote's own column. In a list's item the next key stands there.)
     const openLatches = (bare = false): TmPattern[] => [
       ...(openFlow ? [{
+        role: 'open flow collection lines',
         begin: `(?=${openFlow})`,
         while: `\\G(?=[\\t ]|$|[${cmtCc}${flowCc('close')}])`,
         patterns: [...flowPairs.map(c => ({ include: c.colon ? '#flow-mapping' : '#flow-sequence' })), ...commentIncs],
       }] : []),
-      ...(openQuote ? [{ begin: `(?=${openQuote})`, while: bare ? `\\G(?![${cmtCc}${flowCc('close')}])` : '\\G(?=[\\t ]|$)', patterns: [...quotedToks.map(({ include }) => ({ include })), ...commentIncs] }] : []),
+      ...(openQuote ? [{ role: 'open quoted scalar lines', begin: `(?=${openQuote})`, while: bare ? `\\G(?![${cmtCc}${flowCc('close')}])` : '\\G(?=[\\t ]|$)', patterns: [...quotedToks.map(({ include }) => ({ include })), ...commentIncs] }] : []),
     ];
     const bsVp = `(?:(?:${docAlt})[\\t ]+)?(?:${compactCls}[\\t ]+)*+(?:${keyHead}${kvSep}[\\t ]+)?${bsProp}`;
     // ── 2a⁗. COMPACT-NESTED block scalar — a column-CARRYING nested region (monogram#12 #14) ──
@@ -4086,16 +4104,18 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // is content), `[\t ]*$` keeps blanks, and a SHALLOWER line (a dedented comment/sibling) releases it.
     // The body is deeper than the entry's keys, whose column `\G` is at: a line at that column is a key.
     const seqLatchAuto = {
+      role: 'block scalar header indented',
       begin: `[\\t ]*(${intro})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
       while: '\\G(?=[\\t ]|$)',
       patterns: funkyBody(bsContent),
     };
     const seqLatchExplicit = (n: number, floor = n) => ({
+      role: `block scalar ${floor === n ? '' : 'item '}indent ${n}`,
       begin: `[\\t ]*(${introClass}${bsDigitAlt(n)})(?=[\\t ]*(?:#|$))([\\t ]*.*)`,
       beginCaptures: { '1': { name: bsIndicator }, '2': { patterns: commentIncs } },
       while: `\\G(?> {${floor}}(?=[\\t ]|[\\t ]*${cmtLit}?)|[\\t ]*$)`,
-      patterns: [{ begin: '$', while: '\\G', contentName: bsContent }],
+      patterns: [{ role: 'block scalar body at indent', begin: '$', while: '\\G', contentName: bsContent }],
     });
     // EVERY compact-sequence block-scalar level carries the FULL latch set, because a single `- ` entry's
     // mapping can mix indicators across its keys (`- aaa: |2` … `  bbb: |` — the §2a⁗ regression the
@@ -4187,7 +4207,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       begin: `\\G( *+)(${seqDashRe})(?=[\\t ]++${bsProp}${intro}[\\t ]*(?:#|$))`,
       beginCaptures: { '2': { name: `punctuation.${langName}` } },
       while: '\\G(?>\\1[\\t ]|[\\t ]*$)',
-      patterns: [...Array.from({ length: 9 }, (_, i) => seqLatchExplicit(i + 1, i)), { ...seqLatchAuto, while: '\\G' }, ...bsHeaderIncs, ...commentIncs],
+      patterns: [...Array.from({ length: 9 }, (_, i) => seqLatchExplicit(i + 1, i)), { ...seqLatchAuto, role: 'block scalar header', while: '\\G' }, ...bsHeaderIncs, ...commentIncs],
     };
 
     // ── 2a′. Multi-line PLAIN scalar continuation (monogram#12 §6/§7) ──
@@ -4707,6 +4727,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // boundary opens a key region. Derived from the explicit-key indicator when present.
     const qmark = explicitKey ? escapeRegex(explicitKey.indicator) : null;
     const explicitKeyEntry: TmPattern[] = qmark ? [{
+      role: 'flow explicit key',
       begin: `${qmark}(?=[\\s${closeCls}]|$)`, beginCaptures: { '0': { name: ekScope } }, end: beforeClose,
       patterns: [...commentIncs, { include: '#flow-mapping-map-key' }, { include: '#flow-map-value' }, { include: '#flow-node' }],
     }] : [];
@@ -4738,7 +4759,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
             ...explicitKeyEntry,
             ...(quoteIncludes.length ? [{
               begin: `(?=[${quoteCls}])`, end: beforeClose,
-              patterns: [...commentIncs, ...quoteIncludes, { include: '#flow-map-value-json' }, { include: '#flow-map-value' }],
+              patterns: [...commentIncs, ...quoteIncludes, { include: '#flow-map-value-json' }, { include: '#flow-map-value' }], patternsRole: 'flow quoted key content',
             }] : []),
             { begin: `(?=${start})`, end: beforeClose,
               patterns: [...commentIncs, { include: '#flow-key-plain' }, { include: '#flow-map-value' }] },
@@ -4760,7 +4781,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
             ...explicitKeyEntry,
             ...(quoteAlts.length ? [{
               begin: `(?=(?:${quoteAlts.join('|')})[\\t ]*${eColon})`, end: beforeClose,
-              patterns: [...commentIncs, ...quoteIncludes, { include: '#flow-map-value-json' }, { include: '#flow-map-value' }],
+              patterns: [...commentIncs, ...quoteIncludes, { include: '#flow-map-value-json' }, { include: '#flow-map-value' }], patternsRole: 'flow quoted key content',
             }] : []),
             { begin: `(?<=[\\t ${closeCls}]|^)${hasColonAhead}`, end: beforeClose,
               patterns: [...commentIncs, { include: '#flow-key-plain' }, { include: '#flow-map-value' }] },
@@ -4820,6 +4841,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // key): each pair in it is a region ahead of $self, after what opens with a bracket itself (an arrow's
   // parameter list), so that its separators and closers end nothing outside it.
   const nestedBracketsInValue = (): { include: string }[] => [...arrowParamIncludes, ...[')', ']', '}'].flatMap(nestedBracket)];
+  const bracketedExpression = () => ({ patterns: [...nestedBracketsInValue(), { include: '$self' }], patternsRole: 'expression with brackets' });
 
   // ── Where a type region ends ──
   // One test ends every region that holds a type and is closed by no bracket of its own: at a line
@@ -4876,7 +4898,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     repository['type-operand'] = {
       begin: `(?<=${typeLines.operandDue.map(word).join('|')})(?=\\s*${commentAhead.length ? `(?:(?:${commentAhead.join('|')}).*)?` : ''}$)`,
       end: `(?=${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}\\S)${callAtLine(callee)}${statementAtLine(false)}|^(?=\\s*(?>${identPattern}\\s+)*${identPattern}\\??:)`,
-      patterns: commentIncludeKeys.map(k => ({ include: `#${k}` })),
+      ...commentList(),
     };
   }
 
@@ -5129,6 +5151,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     ...repository['type-paren'] && typeLiterals.has('=>') ? [{ include: '#return-function-type' }] : [],
     { include: '#type-inner' },
   ];
+  const returnType = () => ({ patterns: returnTypePatterns, patternsRole: 'return type content' });
   // Where a return type begins with a parameter list, a `=>` right behind the list belongs to the type
   // (`f(): (a: A) => B {`), not to the function: the region holds that arrow, and what the type returns
   // is a return type again. Brackets with no `=>` behind them are a type in brackets: the region is over.
@@ -5145,7 +5168,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         {
           begin: '(?<=\\))\\s*(=>)', beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=>') ?? 'storage.type.function.arrow'}.${langName}` } },
           end: `(?==>)|${ends}`,
-          patterns: returnTypePatterns,
+          ...returnType(),
         },
         { include: '#type-inner' },
       ],
@@ -5241,7 +5264,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       repository['type-computed-key'] = {
         begin: memberKey, beginCaptures: { '1': beginCaptures!['0'] },
         end: `\\]|(?=[;)}])${statementAtLine()}`, endCaptures: bracket.endCaptures,
-        patterns: [...nestedBracketsInValue(), { include: '$self' }],
+        ...bracketedExpression(),
       };
     }
   }
@@ -5287,7 +5310,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const bindDefault = (): { include: string } => {
     repository['bind-default'] ??= {
       begin: '(=)(?!>)', beginCaptures: { '1': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` } },
-      end: '(?=[,}\\])])', patterns: [...nestedBracketsInValue(), { include: '$self' }],
+      end: '(?=[,}\\])])', ...bracketedExpression(),
     };
     return { include: '#bind-default' };
   };
@@ -5311,13 +5334,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ...after ? nestedBracket('}') : [],
       { include: '$self' },
     ];
-    const rest = { match: '(\\.\\.\\.)', name: `keyword.operator.rest.${langName}` };
+    const rest = { role: 'rest operator', match: '(\\.\\.\\.)', name: `keyword.operator.rest.${langName}` };
     repository[`${flavor}-bind-prop`] = { patterns: [
       rest,
-      { match: `(${identPattern})(\\s*)(:)`, captures: { '1': { name: `variable.object.property.${langName}` }, '3': { name: `punctuation.destructuring.${langName}` } } },
-      ...keys ? [{ match: `(?:(${keyString})|(${keyNumber}))(\\s*)(:)`, captures: { '1': { patterns: keyTokenRules(true) }, '2': { patterns: keyTokenRules(false) }, '4': { name: `punctuation.destructuring.${langName}` } } }] : [],
+      { role: 'binding property name', runRole: 'binding keys', match: `(${identPattern})(\\s*)(:)`, captures: { '1': { name: `variable.object.property.${langName}` }, '3': { name: `punctuation.destructuring.${langName}` } } },
+      ...keys ? [{ role: 'binding literal key', runRole: 'binding keys', match: `(?:(${keyString})|(${keyNumber}))(\\s*)(:)`, captures: { '1': { patterns: keyTokenRules(true) }, '2': { patterns: keyTokenRules(false), patternsRole: 'number literals' }, '4': { name: `punctuation.destructuring.${langName}` } } }] : [],
       // a computed key `[expr]:` is an expression, not an array pattern
-      { begin: `(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)`, end: ':', endCaptures: { '0': { name: `punctuation.destructuring.${langName}` } }, patterns: [...nestedBracket(']'), { include: '$self' }] },
+      { role: 'computed binding key', begin: `(?=\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]\\s*:)`, end: ':', endCaptures: { '0': { name: `punctuation.destructuring.${langName}` } }, patterns: [...nestedBracket(']'), { include: '$self' }] },
       ...elem,
     ] };
     repository[`${flavor}-bind-elem`] = { patterns: [rest, ...elem] };
@@ -5493,7 +5516,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
             '1': { name: `keyword.operator.type.annotation.${langName}` },
           },
           end: `(?=[{};,)\\]]|=>)${typeEndsAtLine()}`,
-          patterns: returnTypePatterns,
+          ...returnType(),
         };
       }
 
@@ -5548,7 +5571,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         beginCaptures: { '0': { name: `punctuation.definition.typeparameters.begin.${langName}` } },
         end: `>${typeParamsEnd}`,
         endCaptures: { '0': { name: `punctuation.definition.typeparameters.end.${langName}` } },
-        patterns: tpInner,
+        patterns: tpInner, patternsRole: 'type parameter items',
       };
 
       // Type parameters of a GENERIC ARROW in expression position, e.g.
@@ -5820,6 +5843,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         begin: beginRegex,
         beginCaptures: captures,
         patterns: innerPatterns,
+        ...decl.heritage.length ? { patternsRole: 'heritage and body' } : decl.hasParams && decl.hasBody ? { patternsRole: 'signature and body' } : {},
       };
       declPattern.end = end;
       repository[key] = declPattern;
@@ -5936,7 +5960,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const prefix = (members?.before ?? []).filter(l => getScope(scopeOverrides, l) && !/^(punctuation|meta)/.test(getScope(scopeOverrides, l)!));
   const prefixes = `(?>\\s*)((?:${prefix.length ? prefix.map(l => `${escapeRegex(l)}\\s${isKeywordLiteral(l) ? '+' : '*'}`).join('|') : '(?!)'})*)`;
   // (the space is not given back: each step would ask all of it again; one group for all of the words: a repeated group keeps its last text alone, `static` of `public static`)
-  const prefixCapture = { patterns: prefix.map(l => ({ match: isKeywordLiteral(l) ? boundedKeyword(l) : escapeRegex(l), name: `${markScope(l)}.${langName}` })) };
+  const prefixCapture = { patterns: prefix.map(l => ({ match: isKeywordLiteral(l) ? boundedKeyword(l) : escapeRegex(l), name: `${markScope(l)}.${langName}` })), patternsRole: 'member modifiers' };
 
   // ── 3d. Method signatures inside declaration bodies ──
   if (repository['declaration-body'] && repository['declaration-params']) {
@@ -5974,7 +5998,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         [String((members ? 2 : 1) + signatureName.size)]: { name: `keyword.operator.optional.${langName}` },
       },
       end: `(?<=\\})|(?=[;,\\}])${signatureEndsAtLine}`,
-      patterns: msInner,
+      patterns: msInner, patternsRole: 'signature and body',
     };
 
     const bodyPatterns = repository['declaration-body'].patterns!;
@@ -6010,7 +6034,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       if (numberNames.length) wraps.push(`[0-9][${nameChars}.]*+`);
       // (not after a name or a closer: there `[a](b)` is a member of what is before it)
       const wrappedName = wraps.length ? `|(?=[${[...new Set(members.wrapped.map(w => escapeForCharClass(w.open)))].join('')}${numberNames.length ? '0-9' : ''}])(?<![${nameChars})\\]${quotes}])(${wraps.join('|')})\\s*` : '';
-      const wrappedCapture = { patterns: [...[...new Set([...members.wrapped.flatMap(w => w.token ?? []), ...numberNames])].map(t => ({ include: `#${t.toLowerCase()}` })), ...members.wrapped.flatMap(w => w.token ? [] : nestedBracket(w.close))] };
+      const wrappedCapture = { patterns: [...[...new Set([...members.wrapped.flatMap(w => w.token ?? []), ...numberNames])].map(t => ({ include: `#${t.toLowerCase()}` })), ...members.wrapped.flatMap(w => w.token ? [] : nestedBracket(w.close))], patternsRole: 'quoted or computed member name' };
       const marks = members.before.filter(l => l.length === 1 && !isKeywordLiteral(l) && !prefix.includes(l)).map(escapeForCharClass).join('');
       repository['member-with-body'] = {
         ...repository['method-signature'],
@@ -6227,8 +6251,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const annotates = hasTypeAnnotations ? `\\s*(?:(?:${facts.annotatedNameMarks.map(escapeRegex).join('|') || '(?!)'})\\s*)?:` : '';
     const goesOn = (at: string, name: string): TmPattern => ({
       begin: `(${at})(?=${lineEnd})`, beginCaptures: { '1': { name } },
-      end: `(?:^|(?<=\\S))(?=\\s*${openers.length ? `(?!${openers.join('|')})` : ''}\\S)`, patterns: facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+      end: `(?:^|(?<=\\S))(?=\\s*${openers.length ? `(?!${openers.join('|')})` : ''}\\S)`, ...commentList(),
     });
+    const commaGoesOn = (): TmPattern => ({ ...goesOn(',', comma.name), role: 'binding list comma' });
     // (up to the first comma with `next` behind it that no bracket still open holds; in runs, as this is tried at every such word)
     const commaBefore = (next: string): string => `(?>(?:[^,;(){}\\[\\]]+|,(?!${next})|\\([^()]*\\)|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])*),`;
     const typedDeclarator = (scope: string): TmPattern[] => annotates ? [{
@@ -6264,10 +6289,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       const alone = words.filter(w => facts.reservedWords.has(w));
       const follow = [...new Set(words.flatMap(w => facts.bindingFollowWords(w)))].map(w => `|${escapeRegex(w)}\\b`).join('');
       const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`, constantScope, 2);
-      const below = alone.map(w => goesOn(`\\b${escapeRegex(w)}`, kw)), assigned = { match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
+      const below = alone.map(w => goesOn(`\\b${escapeRegex(w)}`, kw)), assigned = { role: 'assigned binding name', match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
       // (`{ a } = b,` on a line below)
       const patternBelow = { begin: '^\\s*(?=[{\\[])', end: '(?<=[}\\]])', patterns: [{ include: '#const-bind-object' }, { include: '#const-bind-array' }] };
-      const goesFurther = [goesOn(',', comma.name), ...nestedBracketsInValue(), { include: '$self' }];
+      const goesFurther = [commaGoesOn(), ...nestedBracketsInValue(), { include: '$self' }];
       // (`, b: B` on the line is a declarator only where no bracket opened before it: `(a: A, b: B) =>` is a list of its own)
       // (`[a, b] = c(d, e),` first: the line's last comma stands behind the pattern's value)
       const more = `\\s+(?:[{\\[][^;]*?[}\\]]${eq}[^;]*,${lineEnd}|${anyName}(?:${eq}[^;]*?,(?:\\s*${anyName}${eq}|${lineEnd})${annotates ? `|${annotates}${commaBefore(`${lineEnd}|\\s*${anyName}${annotates}`)}|${eq}${commaBefore(`\\s*${anyName}${annotates}`)}` : ''}))`;
@@ -6297,7 +6322,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           { include: '#type-annotation-var' },
           { match: `\\b(?:${words})\\b`, name: mutable.kw },
           ...typedDeclarator(readwriteScope),
-          goesOn(',', comma.name),
+          commaGoesOn(),
           ...nestedBracketsInValue(), { include: '$self' },
         ],
       };
@@ -6410,7 +6435,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ...literalLiteralKeys.map(k => ({ include: `#${k}` })),
       { match: escapeRegex(comma), name: `${getScope(scopeOverrides, comma) ?? 'punctuation.separator.comma'}.${langName}` },
     ] };
-    const head = { patterns: lists.heads.map(h => ({ match: escapeRegex(h), ...scopeOf(h) })) };
+    const head = { patterns: lists.heads.map(h => ({ runRole: 'module list head', match: escapeRegex(h), ...scopeOf(h) })) };
     repository['module-list'] = {
       begin: `\\b(${any(lists.heads)})\\s+${lists.modifiers.length ? `(?:(${any(lists.modifiers)})\\s+)?` : '()'}${lists.named ? `(?:(${aName})\\s*(${escapeRegex(comma)})\\s*)?` : '()()'}(\\{)`,
       beginCaptures: {
@@ -6601,7 +6626,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         [k + 2]: plainKey,
         [k + 3]: { name: keyScope, patterns: keyTokenRules(true) }, [k + 4]: { name: keyScope, patterns: keyTokenRules(false) },
         ...Object.fromEntries(keys.computed.flatMap(({ open, close }, i) => [
-          [k + 5 + 4 * i, bracket(open)], [k + 6 + 4 * i, { patterns: [{ include: '#names' }] }], [k + 7 + 4 * i, { patterns: [...nestedBracketsInValue(), { include: '$self' }] }], [k + 8 + 4 * i, bracket(close)]])),
+          [k + 5 + 4 * i, bracket(open)], [k + 6 + 4 * i, { patterns: [{ include: '#names' }] }], [k + 7 + 4 * i, { ...bracketedExpression() }], [k + 8 + 4 * i, bracket(close)]])),
         [colonAt]: keyColon, ...named ? { [m]: { name: `variable.other.readwrite.${langName}` } } : {},
         ...member ? {
           [m + 1]: { name: `storage.modifier.${langName}` }, ...memberKey.captures,
@@ -6875,8 +6900,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // (No operator has a function as its operand: `return (`, not `typeof (`.)
       const operates = new Set(grammar.precs.flatMap(l => l.operators.map(o => o.value))), returnWords = (facts.regexLiteral?.preceedingKeywords ?? []).filter(w => !operates.has(w));
       // (A pattern or an object the next line leaves open tells nothing yet: a line of its own behind it may, `}: A,` `b,`.)
-      const below = (begin: string, first: string, unclosed: boolean): TmPattern => {
-        const parameters: TmPattern = { begin: `^(?=\\s*${first})|(?=${first})`, end: '(?=\\))', name: arrowRegion.name, patterns: arrowRegion.patterns };
+      const below = (begin: string, first: string, unclosed: boolean, role: string): TmPattern => {
+        const parameters: TmPattern = { role, begin: `^(?=\\s*${first})|(?=${first})`, end: '(?=\\))', name: arrowRegion.name, patterns: arrowRegion.patterns };
         return {
           begin, beginCaptures: { '1': round.beginCaptures!['0'] },
           end: `\\)|^(?=\\s*\\S)(?!\\s*${closed.length ? `(?:(?:${closed.join('|')})\\s*)*` : ''}(?:$|${[...open, first].join('|')})${unclosed ? `|${openPattern}` : ''})|(?=\\S)(?!${[...commentAhead, first].join('|')})`, endCaptures: round.endCaptures,
@@ -6885,15 +6910,15 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           ],
         };
       };
-      repository['arrow-function-params-below'] = below(functionBracket('({\\[,=:', returnWords, '(?=\\s*$)'), either, true);
+      repository['arrow-function-params-below'] = below(functionBracket('({\\[,=:', returnWords, '(?=\\s*$)'), either, true, 'arrow parameters below');
       //  - or it has its line to itself, and so has the `{` below it (`forwardRef(`, `(`, `{`): that is a pattern, the
       //    parameters go on behind its `}`. (An object in brackets begins on the bracket's own line, `({`.)
-      repository['arrow-function-params-alone'] = below(`(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()`, `(?:${either}|\\{\\s*$)`, true);
+      repository['arrow-function-params-alone'] = below(`(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()`, `(?:${either}|\\{\\s*$)`, true, 'arrow parameters alone');
       //  - or it ends its line after a name or a type list, where a call can stand too and a method of an object
       //    (`object<T>(`): no argument begins with a name and a `:`. (A line `b: 'c',` or `b: 1,` is of the object around a
       //    call that is still being typed: as a type a text or a number stands there with others, `b: 'c' | 'd',`.)
       if (hasTypeAnnotations) repository['parameters-below'] = below(`(\\()(?=\\s*$)(?<=[${nameChars}>\\])"'\`]\\()`,
-        `(?:(?:\\.\\.\\.\\s*)?${wholeName}|${object}|${array})\\s*\\??\\s*:(?!\\s*[${quotesOf(grammar.tokens).map(escapeForCharClass).join('')}0-9\\-][^|]*$)`, false);
+        `(?:(?:\\.\\.\\.\\s*)?${wholeName}|${object}|${array})\\s*\\??\\s*:(?!\\s*[${quotesOf(grammar.tokens).map(escapeForCharClass).join('')}0-9\\-][^|]*$)`, false, 'parameters below a name');
       // One rule asks for the bracket, and what stands before it is asked behind that: a rule more on every line costs 2%.
       repository['bracket-at-line-end'] = {
         begin: '(?=\\(\\s*$)', end: '(?!\\G)',
@@ -6934,7 +6959,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const words = facts.valueClauseWords, colon = { name: `${getScope(scopeOverrides, ':') ?? 'punctuation.separator.colon'}.${langName}` };
     repository['clause-expression'] = {
       begin: `\\b(${words.map(escapeRegex).join('|')})\\b(?=[^;]*\\)\\s*:)`, beginCaptures: { '1': { name: `${getScope(scopeOverrides, words[0])}.${langName}` } },
-      end: '(:)|$', endCaptures: { '1': colon }, patterns: [...nestedBracketsInValue(), { include: '$self' }],
+      end: '(:)|$', endCaptures: { '1': colon }, ...bracketedExpression(),
     };
     topPatterns.push({ include: '#clause-expression' });
   }
@@ -6967,7 +6992,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       patterns: brackets.map(([open, close]) => ({
         begin: escapeRegex(open), end: escapeRegex(close),
         ...(getScope(scopeOverrides, open) ? { beginCaptures: { '0': { name: `${getScope(scopeOverrides, open)}.${langName}` } }, endCaptures: { '0': { name: `${getScope(scopeOverrides, close) ?? getScope(scopeOverrides, open)}.${langName}` } } } : {}),
-        patterns: branchPatterns,
+        patterns: branchPatterns, patternsRole: 'conditional branch content',
       })),
     };
     repository['ternary-expression'] = {
@@ -7132,7 +7157,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           '2': { name: `keyword.operator.type.annotation.${langName}` },
         },
         end: `(?=[{};,)\\]]|=)${typeEndsAtLine()}`,
-        patterns: returnTypePatterns,
+        ...returnType(),
       };
       topPatterns.push({ include: '#type-annotation-return' });
       // (in an object type too: a member that is only a list, `(a: B): C<D>`, whose `C` is no method's name)
@@ -7995,7 +8020,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // The value block RE-DISPATCHES its deeper nodes through the SAME body, with #block-fold REMOVED (a value
     // block's deeper lines are structural — a sequence item / mapping entry — not a plain-scalar fold). It
     // self-includes #block-value (a nested `key:`-EOL value) and #block-sequence (a deeper compact sequence).
-    for (const key of ['block-value', 'block-value-properties']) if (repository[key]) repository[key].patterns = seqBody.filter(p => p.include !== '#block-fold');
+    for (const key of ['block-value', 'block-value-properties']) if (repository[key]) Object.assign(repository[key], { patterns: seqBody.filter(p => p.include !== '#block-fold'), patternsRole: 'block value content' });
   }
   // An outer dash level of a compact nest (`- - a: |` … `    b: c`) goes on at a line its inner level
   // ended at, so it reads the values of such a line: every token rule, none of the line-spanning ones.
@@ -8031,8 +8056,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   let finalPatterns: ({ include: string } | TmPattern)[] = orderedPatterns;
   if (grammar.indent?.blockScalar) {
     finalPatterns = [
-      { begin: '^(?!\\G)', while: '^', name: `meta.stream.${langName}`, patterns: orderedPatterns },
-      { begin: '\\G(?!$)', while: '\\G', name: `meta.stream.${langName}`, patterns: orderedPatterns },
+      { begin: '^(?!\\G)', while: '^', name: `meta.stream.${langName}`, patterns: orderedPatterns, patternsRole: 'document content' },
+      { begin: '\\G(?!$)', while: '\\G', name: `meta.stream.${langName}`, patterns: orderedPatterns, patternsRole: 'document content' },
     ];
   }
 
@@ -8068,6 +8093,16 @@ function nameBracesAsVsCode(node: unknown): void {
   const rule = node as Record<string, unknown>;
   if (typeof rule.name === 'string') rule.name = rule.name.replace(/^punctuation\.bracket\.((?:round|square)(?:\..*)?)$/, 'meta.brace.$1 $&');
   Object.values(rule).forEach(nameBracesAsVsCode);
+}
+
+// The line separators U+2028 and U+2029 in a pattern as `\x{2028}`: the form of the other code points beyond ASCII
+// here, which Oniguruma reads and PCRE, which has no `\u`, reads too.
+function bracedLineSeparators(node: unknown): void {
+  if (Array.isArray(node)) { node.forEach(bracedLineSeparators); return; }
+  if (!node || typeof node !== 'object') return;
+  const rule = node as Record<string, unknown>;
+  for (const k of ['match', 'begin', 'end', 'while']) if (typeof rule[k] === 'string') rule[k] = (rule[k] as string).replace(/(?<!\\)((?:\\\\)*)\\u(202[89])/g, '$1\\x{$2}');
+  Object.values(rule).forEach(bracedLineSeparators);
 }
 
 // The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,

@@ -122,7 +122,9 @@ function joined(run: { rule: Rule; pattern: Pattern }[]): Rule {
 // `keep`: the repository keys another grammar may include by name. `whole`: every run of a list is joined, and the text of
 // a rule stands in as many joined rules as it has different neighbours; without it, only rules that have the same
 // neighbour in every list are, so that each text still stands once and the grammar only gets smaller.
-export function joinMatchRules<T extends Rules>(tm: T, keep: Set<string>, whole: boolean): T {
+// `runOf`: what a rule's producer says the joined run it stands in is. A joined rule whose parts all say the same is that;
+// else it is named by the keys of its first and last part.
+export function joinMatchRules<T extends Rules>(tm: T, keep: Set<string>, whole: boolean, runOf: (rule: Rule) => string | undefined): T {
   const out: T = JSON.parse(JSON.stringify(tm)), repo = out.repository as Record<string, Rule>;
   const lists: { patterns: Rule[] }[] = [];
   const visit = (x: unknown): void => {
@@ -154,9 +156,11 @@ export function joinMatchRules<T extends Rules>(tm: T, keep: Set<string>, whole:
     }
     list.patterns = runs.map(run => {
       if (run.length === 1) return run[0];
-      const parts = run.map(item => rules.get(idOf(item))!), first = parts[0].key, last = parts.at(-1)!.key;
+      const parts = run.map(item => rules.get(idOf(item))!);
+      const runs = new Set(parts.map(p => runOf(p.rule))), [common] = runs, first = parts[0].key, last = parts.at(-1)!.key;
       for (const { key } of parts) if (key !== undefined) freed.add(key);
-      return { ...joined(parts), ...(first !== undefined && last !== undefined ? { role: `${first}-to-${last}` } : {}) };
+      const role = (runs.size === 1 ? common : undefined) ?? (first !== undefined && last !== undefined ? `${first}-to-${last}` : undefined);
+      return { ...joined(parts), ...(role !== undefined ? { role } : {}) };
     });
   }
   // a rule that stood in joined runs only

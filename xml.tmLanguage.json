@@ -79,7 +79,7 @@
       },
       "patterns": [
         {
-          "include": "#entity-attribute-name-list-klbw"
+          "include": "#declaration-attributes"
         }
       ]
     },
@@ -102,7 +102,7 @@
       },
       "patterns": [
         {
-          "include": "#entity-attribute-name-list-klbw"
+          "include": "#declaration-attributes"
         }
       ]
     },
@@ -166,17 +166,17 @@
           ]
         },
         {
-          "include": "#quoted-double-drqt"
+          "include": "#declaration-double-quoted"
         },
         {
-          "include": "#quoted-single-kqyh"
+          "include": "#declaration-single-quoted"
         },
         {
           "match": "SYSTEM(?![\\w:.-])|PUBLIC(?![\\w:.-])",
           "name": "keyword.other.doctype.xml"
         },
         {
-          "include": "#variable-rnuw"
+          "include": "#declaration-name"
         }
       ]
     },
@@ -202,10 +202,10 @@
       },
       "patterns": [
         {
-          "include": "#quoted-double-drqt"
+          "include": "#declaration-double-quoted"
         },
         {
-          "include": "#quoted-single-kqyh"
+          "include": "#declaration-single-quoted"
         },
         {
           "include": "#text-token-pereference"
@@ -215,7 +215,7 @@
           "name": "storage.type.xml"
         },
         {
-          "include": "#variable-rnuw"
+          "include": "#declaration-name"
         }
       ]
     },
@@ -241,10 +241,10 @@
       },
       "patterns": [
         {
-          "include": "#quoted-double-drqt"
+          "include": "#declaration-double-quoted"
         },
         {
-          "include": "#quoted-single-kqyh"
+          "include": "#declaration-single-quoted"
         },
         {
           "include": "#text-token-pereference"
@@ -265,7 +265,7 @@
           }
         },
         {
-          "include": "#variable-rnuw"
+          "include": "#declaration-name"
         }
       ]
     },
@@ -291,10 +291,10 @@
       },
       "patterns": [
         {
-          "include": "#quoted-double-drqt"
+          "include": "#declaration-double-quoted"
         },
         {
-          "include": "#quoted-single-kqyh"
+          "include": "#declaration-single-quoted"
         },
         {
           "include": "#text-token-pereference"
@@ -308,7 +308,7 @@
           "name": "keyword.other.declaration.xml"
         },
         {
-          "include": "#variable-rnuw"
+          "include": "#declaration-name"
         }
       ]
     },
@@ -334,10 +334,10 @@
       },
       "patterns": [
         {
-          "include": "#quoted-double-drqt"
+          "include": "#declaration-double-quoted"
         },
         {
-          "include": "#quoted-single-kqyh"
+          "include": "#declaration-single-quoted"
         },
         {
           "include": "#text-token-pereference"
@@ -347,7 +347,7 @@
           "name": "keyword.other.doctype.xml"
         },
         {
-          "include": "#variable-rnuw"
+          "include": "#declaration-name"
         }
       ]
     },
@@ -430,7 +430,7 @@
                   "name": "string.quoted.double.xml",
                   "patterns": [
                     {
-                      "include": "#text-token-reference-list-mwlo"
+                      "include": "#value-references"
                     }
                   ]
                 },
@@ -447,7 +447,7 @@
                   "name": "string.quoted.single.xml",
                   "patterns": [
                     {
-                      "include": "#text-token-reference-list-mwlo"
+                      "include": "#value-references"
                     }
                   ]
                 },
@@ -481,7 +481,7 @@
               "contentName": "string.quoted.double.xml",
               "patterns": [
                 {
-                  "include": "#text-token-reference-list-mwlo"
+                  "include": "#value-references"
                 }
               ]
             },
@@ -510,7 +510,7 @@
               "contentName": "string.quoted.single.xml",
               "patterns": [
                 {
-                  "include": "#text-token-reference-list-mwlo"
+                  "include": "#value-references"
                 }
               ]
             },
@@ -536,7 +536,7 @@
                       "name": "string.quoted.double.xml",
                       "patterns": [
                         {
-                          "include": "#text-token-reference-list-mwlo"
+                          "include": "#value-references"
                         }
                       ]
                     },
@@ -553,7 +553,7 @@
                       "name": "string.quoted.single.xml",
                       "patterns": [
                         {
-                          "include": "#text-token-reference-list-mwlo"
+                          "include": "#value-references"
                         }
                       ]
                     },
@@ -584,7 +584,7 @@
                   "contentName": "string.quoted.double.xml",
                   "patterns": [
                     {
-                      "include": "#text-token-reference-list-mwlo"
+                      "include": "#value-references"
                     }
                   ]
                 },
@@ -610,7 +610,7 @@
                   "contentName": "string.quoted.single.xml",
                   "patterns": [
                     {
-                      "include": "#text-token-reference-list-mwlo"
+                      "include": "#value-references"
                     }
                   ]
                 }
@@ -620,7 +620,7 @@
         }
       ]
     },
-    "quoted-double-drqt": {
+    "declaration-double-quoted": {
       "name": "string.quoted.double.xml",
       "begin": "\"",
       "end": "\"",
@@ -636,11 +636,11 @@
       },
       "patterns": [
         {
-          "include": "#text-token-reference-list-mwlo"
+          "include": "#value-references"
         }
       ]
     },
-    "quoted-single-kqyh": {
+    "declaration-single-quoted": {
       "name": "string.quoted.single.xml",
       "begin": "'",
       "end": "'",
@@ -656,11 +656,11 @@
       },
       "patterns": [
         {
-          "include": "#text-token-reference-list-mwlo"
+          "include": "#value-references"
         }
       ]
     },
-    "entity-attribute-name-list-klbw": {
+    "declaration-attributes": {
       "patterns": [
         {
           "match": "(?<![^ \\t\\r\\n])[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*(?=\\s*(?:=|$))",
@@ -697,14 +697,14 @@
         }
       ]
     },
-    "text-token-reference-list-mwlo": {
+    "value-references": {
       "patterns": [
         {
           "include": "#text-token-reference-to-text-token-bare-ampersand"
         }
       ]
     },
-    "variable-rnuw": {
+    "declaration-name": {
       "match": "[^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿\\--.0-9·̀-ͯ‿-⁀][^\\x00-,/;-@\\[-^`{-¶¸-¿×÷; -​‎-‾⁁-⁯←-⯿⿰-　-﷐-﷯￾￿]*",
       "name": "variable.other.xml"
     },
