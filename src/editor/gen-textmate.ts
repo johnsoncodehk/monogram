@@ -5313,6 +5313,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   ];
   const functionValuePrefix = facts.arrowParamPrefixWords.length ? `(?:(?:${facts.arrowParamPrefixWords.map(escapeRegex).join('|')})\\b\\s*)?` : '';
   const functionValueAhead = functionValueForms.length ? `${functionValuePrefix}(?:${functionValueForms.join('|')})${facts.arrowParamPrefixWords.map(w => `|${escapeRegex(w)}\\s*\\(\\s*$`).join('')}` : null;
+  // At the end of a constant's line: `= <T>(` begins nothing but a function in real code (302 of 302), and of `= (` the grammar says what it mostly
+  // is. (For a constant alone: in every rule that reads `functionValueAhead` it would take 0.4% more to load.)
+  const typeParams = facts.parenArrowParams && angleBracket ? '<(?:[^<>]|<[^<>]*>)*>\\s*' : '';
+  const listBelow = typeParams || grammar.openParenIsFunction ? `|${typeParams ? functionValuePrefix : ''}${grammar.openParenIsFunction ? typeParams && `(?:${typeParams})?` : typeParams}\\(\\s*$` : '';
   // Given to a name by a `=`. A name the grammar gives a look of its own (`module.exports = function …`) keeps to it.
   const ownLooks = [...scopeOverrides].filter(([word, scopes]) => isKeywordLiteral(word) && scopes.some(x => /^support\.variable($|\.)/.test(x))).map(([word]) => escapeRegex(word));
   const functionGiven = functionValueAhead ? `(?=\\s*=\\s*(?:${functionValueAhead}))${ownLooks.length ? `(?<!${ownLooks.map(w => `\\b${w}`).join('|')})` : ''}` : null;
@@ -6320,7 +6324,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // A word that is a name elsewhere (`using`) declares nothing at the end of its line: its name stands beside it.
       const alone = words.filter(w => facts.reservedWords.has(w));
       const follow = [...new Set(words.flatMap(w => facts.bindingFollowWords(w)))].map(w => `|${escapeRegex(w)}\\b`).join('');
-      const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead})`, constantScope, 2);
+      const { source: name, captures: nameCaptures } = nameOrFunction('', functionValueAhead && `\\s*=\\s*(?:${functionValueAhead}${listBelow})`, constantScope, 2);
       const below = alone.map(w => goesOn(`\\b${escapeRegex(w)}`, kw)), assigned = { role: 'assigned binding name', match: `(?:^|(,))\\s*${name}(?=${eq})`, captures: { '1': comma, ...nameCaptures } };
       // (`{ a } = b,` on a line below)
       const patternBelow = { begin: '^\\s*(?=[{\\[])', end: '(?<=[}\\]])', patterns: [{ include: '#const-bind-object' }, { include: '#const-bind-array' }] };
@@ -6788,11 +6792,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const accessText = optional ? `(?:${escapeRegex(longer.slice(0, -access.length))})?${escapeRegex(access)}`.replace(/^\(\?:(\\?.)\)/, '$1') : `(?:${facts.memberAccessTexts.map(escapeRegex).join('|')})`;
     const beforeMember = spelledName && access ? `(?=${accessText}(?![0-9\\[(]))` : undefined;
     if (spelledName) {
-      // (what stands before a name that is listed or declared, with what follows it then)
+      // (what stands before a name that is declared, with what follows it then; one alone on its line, or in a list or braces, is nearly
+      // always a use of the constant, `f({ A }, [B, C])`, and what `const { A } = b` declares is one)
       const mutable = [...facts.varDeclarationKeywords].filter(w => !(scopeOverrides.get(w) ?? []).some(x => /(^|\.)const$/.test(x)));
       const elsewhere = [
-        [`^|^[ \\t]|[ \\t][ \\t]|[^$]\\{|[^$]\\{[ \\t]`, `[,}]|$`],
-        [`,|,[ \\t]`, `(?:,[${nameChars}, \\t]*+)?\\}`],
         [`[${nameChars}][ \\t]`, `=(?![=>])`],
         ...mutable.length ? [[`\\b(?:${mutable.map(escapeRegex).join('|')})[ \\t]`, `[,;]|$`]] : [],
       ].map(([before, after]) => `(?!(?<=${before})${spelling}\\s*(?:${after}))`).join('');
@@ -6811,9 +6814,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // (`{ type: … }`, `return out;`, `set('k', v)`, `accessor.get()`). Scoped as the name it is (a
     // callee as a function, else a plain variable); ranked before every keyword group.
     const kwNames = facts.keywordNameGroups;
-    // (The same name right before a `.` is an object, as any other is: `source.id`, `target?.value`. Asked only in the groups whose
-    // words are mostly not reserved: in every group it took 1.4% more to load.)
-    const namesObject = (words: string[], ahead: string): boolean => !!beforeMember && words.filter(w => facts.reservedWords.has(w)).length * 2 < words.length && new RegExp(`^(?:${ahead})`).test('.a');
+    // (The same name right before a `.` is an object, as any other is: `source.id`, `target?.value`. Asked only in the groups
+    // that hold a word that is not reserved, and that a `(` may follow: in every group it took 1.4% more to load. `require.resolve` is in none.)
+    const namesObject = (words: string[], ahead: string): boolean => !!beforeMember && words.some(w => !facts.reservedWords.has(w)) && new RegExp(`^(?:${ahead})`).test('.a');
     const kwNamePats: TmPattern[] = kwNames.map(({ words, always, ahead }) => always.includes('(') && words.every(w => /^\w+$/.test(w)) ? ((object: boolean) => ({
       match: `\\b(?=(?:${words.map(escapeRegex).join('|')})\\b)(?:(\\w++)(?=\\s*\\()|${object ? `(\\w++)${beforeMember}|` : ''}(\\w++)(?=\\s*${ahead}))`,
       captures: Object.fromEntries(['entity.name.function', ...object ? ['variable.other.object'] : [], 'variable.other.readwrite'].map((scope, i) => [String(i + 1), { name: `${scope}.${langName}` }])),
@@ -7178,7 +7181,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // more to load here, and the name's own pattern twice 0.5%: the look-ahead before it has asked for `anyName` already.)
       const typedFunction = functionValueForms.length ? `\\s*:(?:[^=,;<]|=>|<[^=;]*>)*+=(?!>)\\s*${functionValuePrefix}(?:${[
         ...facts.functionValueKeywords.map(w => `${escapeRegex(w)}\\b`), ...facts.bareArrowParam ? [`${anyName}\\s*=>`] : [],
-        ...facts.parenArrowParams ? ['\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^=]*)?=>', '\\(\\s*[{\\[]\\s*$'] : []].join('|')})` : '(?!)';
+        ...facts.parenArrowParams ? ['\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^=]*)?=>', grammar.openParenIsFunction ? '\\(\\s*[{\\[]?\\s*$' : '\\(\\s*[{\\[]\\s*$'] : []].join('|')})` : '(?!)';
       const declared = `${anyName.slice(0, -2)}${facts.annotatedNameMarks.map(escapeForCharClass).join('')}]++`;
       repository['type-annotation-var'] = {
         name: `meta.type.annotation.${langName}`,

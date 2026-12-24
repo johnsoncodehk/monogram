@@ -75,7 +75,7 @@ export function kindOf(t: RoleToken, text: string): Kind {
     if (word === 'const' && !ts.isVariableDeclarationList(p) && !ts.isEnumDeclaration(p)) return as('`const` of a type', ['storage.modifier']);
     if (word === 'extends' && ts.isConditionalTypeNode(p)) return as('`extends` of a condition');            // VS Code's grammar has two names for it, by where the condition stands
     if (word === 'in' && ts.isTypeParameterDeclaration(p) && !ts.isMappedTypeNode(p.parent)) return as('`in` of a type parameter');   // variance
-    if (role === 'keyword' && WORDS[word]) return as(`\`${word}\``, [WORDS[word]!]);
+    if (role === 'keyword' && Object.hasOwn(WORDS, word)) return as(`\`${word}\``, [WORDS[word]!]);
     if (word === 'default' && !ts.isDefaultClause(p)) return as('`default` of an export', ['keyword.control.default']);   // it is no `switch`
     return as(`${role} \`${word}\`${word === 'default' || word === 'await' ? ` [${t.parent}]` : ''}`);
   }
@@ -252,6 +252,7 @@ function summary(entries: Entry[], d: Drawing): Side {
 // code, the token, the scopes one grammar draws it with, those of the other, and the themes in which the first one has lost it. The
 // chains are written out, so a row tests the kinds and the count, never a grammar. No theme: the difference is no fault.
 const CASES: [lang: Lang, code: string, token: string, scopes: string, other: string, lostIn: string][] = [
+  ['ts', 'class A { constructor() {} }', 'constructor', 'entity.name.function', 'storage.type', 'dark-plus light-plus monokai solarized-dark github-dark github-light one-dark-pro dracula night-owl catppuccin-mocha'],
   ['ts', 'x = new A();', 'new', 'keyword.operator.expression', 'keyword.operator.new', 'one-dark-pro dracula catppuccin-mocha'],
   ['ts', 'x = typeof a;', 'typeof', 'keyword.operator.expression', 'keyword.operator.expression.typeof', 'one-dark-pro catppuccin-mocha'],
   ['ts', "import * as a from 'a';", 'a ', 'entity.name.type', 'variable.other.readwrite.alias', 'dark-plus light-plus monokai solarized-dark github-dark github-light dracula night-owl catppuccin-mocha'],

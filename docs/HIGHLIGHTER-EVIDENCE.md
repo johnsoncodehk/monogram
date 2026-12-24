@@ -139,41 +139,44 @@ carries the records.
     That comes from the theme, and VS Code's own grammars get it as the generated ones do.
   - Not covered: the colours VS Code's language service adds later (semantic highlighting), and files
     the official parser rejects.
-- **Tokens a reader of one theme sees wrong** ([`test/style-kinds.ts`](../test/style-kinds.ts), `node test/style-kinds.ts ts`; TypeScript, TSX, JavaScript and JSX): the count
-  above is lenient. It passes over a token that is wrong in up to three themes other than Dark+ and Light+, and takes several scopes for one role. This one counts every token that is
-  wrong in at least one of the ten themes, in one of two ways:
+- **Tokens that one grammar draws wrong and the other does not, theme by theme** ([`test/style-kinds.ts`](../test/style-kinds.ts), `node test/style-kinds.ts ts`; TypeScript, TSX, JavaScript and JSX): the count
+  above is lenient. It passes over a token that is wrong in up to three themes other than Dark+ and Light+, and takes several scopes for one role. This one compares the two grammars and counts
+  a token when that happens in at least one of the ten themes, in one of two ways:
   - *lost*: the theme has a style for what the token is, the grammar does not reach it, and the other grammar does. `new` was in the colour of an operator in One Dark Pro, where it has one of its own.
   - *two looks*: a grammar draws the same thing in two styles, by the form it is written in alone.
 
   A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
-  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 60 places known to be right or wrong.
+  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 61 places known to be right or wrong.
 
-  The table with the figures is in the [README](../README.md#conformance). By theme, the sum of the four languages over the four sets, on 2026-12-24:
+  The table with the figures is in the [README](../README.md#conformance). What both grammars draw wrong is in neither, and the README says how much that is. By theme, the sum of the four languages over the four sets, on 2026-12-24:
 
-  | Theme | Before | Now | VS Code's grammars |
+  | Theme | Wrong only here, or in two colours: before | Now | VS Code's grammars |
   |---|---:|---:|---:|
-  | Dark+ (Light+ the same) | 14,493 | 4,748 | 13,259 |
-  | Monokai | 41,035 | 2,992 | 18,765 |
+  | Dark+ (Light+ the same) | 14,493 | 1,878 | 13,196 |
+  | Monokai | 41,035 | 2,075 | 18,702 |
   | Solarized Dark | 399,823 | 1,092 | 17,393 |
-  | GitHub Dark (GitHub Light the same) | 46,006 | 5,657 | 33,926 |
-  | One Dark Pro | 66,805 | 7,941 | 23,927 |
-  | Dracula | 72,581 | 2,999 | 18,641 |
-  | Night Owl | 158,192 | 6,487 | 28,702 |
-  | Catppuccin Mocha | 59,276 | 3,372 | 18,870 |
+  | GitHub Dark (GitHub Light the same) | 46,006 | 2,787 | 33,863 |
+  | One Dark Pro | 66,805 | 4,972 | 23,864 |
+  | Dracula | 72,581 | 2,082 | 18,578 |
+  | Night Owl | 158,192 | 3,617 | 28,639 |
+  | Catppuccin Mocha | 59,276 | 1,875 | 18,808 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
 
   | What | Tokens | Projects | Why |
   |---|---:|---:|---|
-  | A constant or a field that holds a function, when only the lines below say so (`const f = (`) | 1,398 | 65 | A TextMate grammar reads a line without the ones that follow. |
-  | A name in capitals drawn as a plain variable, most of them in `f({ A, B })`, `[A, B]` and `={A}` | 2,175 | 83 | At the start of a line, and between `{` or `,` and `,` or `}`, the same text declares a name (`let { A, B } = c`), which is no constant. The line alone often does not tell. |
+  | A constant that holds a function, when only the lines below say so: `const f = (` in TSX, JavaScript and JSX | 212 | | At the end of a line this begins a function in 200 of 414 places in TSX (48%), 6 of 40 in JavaScript and 6 of 37 in JSX, so a constant is the better guess there. In TypeScript it is 661 of 724 (91%), and the name is a function's since 2026-12-24 (`openParenIsFunction` in typescript.ts). `const f = <T>(` was one in 302 of 302, in all four. |
+  | The same with the whole value on the next line (`const f =`) | 276 | | A TextMate grammar reads a line without the ones that follow. |
   | Many shapes of a few tokens each | 1,993 | 85 | None is worth a rule that every file pays for. |
 
   The first two are looked at again when a report names one.
 
+  *A name in capitals* (`MAX_SIZE`) is a constant wherever it is used, since 2026-12-24. Before, it was a plain variable in `f({ A, B })`, `[A, B]` and `={A}`, 2,175 tokens in Dark+. The rule is wrong for `let { A, B } = c`, which declares names that can change, and it draws the
+  `A` of a shorthand `{ A, B }` as a constant where VS Code's grammar draws it plain, 577 tokens.
+
   *The name before a `.`* (`a` in `a.b`) is `variable.other.object` since 2026-12-24, as in VS Code's grammar. In One Dark Pro 490,529 more tokens have the colour VS Code gives them. It was left out at first for its price, over
   the 1.0% (nine files together) and 1.8% (the dearest file) more instructions to colour that we allowed. For this one we allow 1.3% and 2.5%. It takes 0.46% and 2.13%, and 0.54% to load, where the usual bar is 0.3%: that is paid once for each file type opened.
-  A name whose `.` stands on the next line stays a plain variable, 2,241 tokens in One Dark Pro. And a variable called `as` or `constructor` before a `.` stays plain in One Dark Pro, as do `global` and `require` in TypeScript: with a few others 267 tokens.
+  A name whose `.` stands on the next line stays a plain variable, 2,241 tokens in One Dark Pro. And a variable called `as` or `constructor` before a `.` stays plain in One Dark Pro, as does `require` in TypeScript: with a few others about 180 tokens. The ways we found to tell those cost more to load than they are worth.
   A name in capitals before a `.` keeps the name of a constant. With VS Code's `variable.other.constant.object`, `FOO.bar` had a second look in Dracula and Catppuccin Mocha, 7,306 tokens each in TypeScript alone.
 
   <a id="other-colours"></a>
@@ -181,14 +184,14 @@ carries the records.
 
   | Theme | Tokens | The largest group |
   |---|---:|---|
-  | Dark+ (Light+ 27,462) | 27,463 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
-  | Monokai | 32,838 | parameters, 4,058, VS Code's wrong in 3,955 |
-  | GitHub Dark (GitHub Light the same) | 65,453 | the `.` before a member, 12,936, VS Code's wrong in all |
-  | Dracula | 130,286 | names of types, 80,293, VS Code's wrong in 80,244 |
+  | Dark+ (Light+ 25,150) | 25,151 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
+  | Monokai | 31,866 | parameters, 4,058, VS Code's wrong in 3,955 |
+  | GitHub Dark (GitHub Light the same) | 63,141 | the `.` before a member, 12,936, VS Code's wrong in all |
+  | Dracula | 129,314 | names of types, 80,293, VS Code's wrong in 80,244 |
   | Solarized Dark | 29,455 | parameters, 4,160, VS Code's wrong in 3,838 |
-  | One Dark Pro | 148,337 | the `b` of `a.b.c`, 116,445: `variable.other.property` here, `variable.other.object.property` there |
-  | Catppuccin Mocha | 122,098 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
-  | Night Owl | 1,899,433 | the `{` and `}` of blocks and objects, 221,872, then constants, commas and names; VS Code's grammar draws nearly all of these in the colour of the region around them, and the judge finds that wrong |
+  | One Dark Pro | 145,926 | the `b` of `a.b.c`, 116,445: `variable.other.property` here, `variable.other.object.property` there |
+  | Catppuccin Mocha | 120,507 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
+  | Night Owl | 1,897,371 | the `{` and `}` of blocks and objects, 221,872, then constants, commas and names; VS Code's grammar draws nearly all of these in the colour of the region around them, and the judge finds that wrong |
 
   *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
   as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.

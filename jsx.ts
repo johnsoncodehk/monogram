@@ -244,7 +244,8 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string; 
   // for the TS base) and add the JSX delta, so both the `.jsx` and `.tsx` dialects emit the official
   // names natively. Pure DATA merge — gen-textmate only looks them up, so the engine stays agnostic.
   return {
-    ...base, highlightAs: undefined, name: opts.name, scopeName: opts.scopeName, manifest: opts.manifest, rules, tokens,
+    // (`const a = (` at the end of a line is as often an element in brackets as a function)
+    ...base, highlightAs: undefined, openParenIsFunction: undefined, name: opts.name, scopeName: opts.scopeName, manifest: opts.manifest, rules, tokens,
     // `>` closes a JSX tag (`<a>>b</a>`), so `>`-led operators are composed from single `>` tokens.
     composeGt: true,
     elements: ELEMENTS(hasTypes),

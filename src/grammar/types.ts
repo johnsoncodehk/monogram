@@ -1102,6 +1102,9 @@ export interface Grammar<R extends string = string> {
   // those listed under '' have no name of their own in TextMate, and are drawn as any name is). A clause's word (`default:`)
   // keeps the role's own name: the list says what the word is everywhere else.
   textmateScopes?: Record<string, string | Record<string, string[]>>;
+  // `const f = (` with the rest on the lines below: is it an arrow function's list, or an expression in brackets? A TextMate
+  // grammar reads one line and has to guess. True: a function, for a language whose real code mostly means one. Else a constant.
+  openParenIsFunction?: boolean;
   // The tree-sitter `conflicts` tuples this grammar's GLR parse needs, as tree-sitter symbol names
   // (snake rule names, token names, or shared hidden treeSitterRelax rule names). The minimal set is an
   // LR(1)-table property, so it is tree-sitter's own analysis of THIS grammar (collected with
