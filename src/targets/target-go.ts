@@ -1874,7 +1874,7 @@ ${recovery ? `\tif p.deepAt >= 0 { p.deepAt = p.enAt(dpo) }${tf ? '; if p.tfEnd 
 func (p *cursor) winLex(o int) (t []Tok, q, r int) {
 \tif p.gm == nil { return }
 \tif p.mt == nil { p.mt, p.ml = append(p.mt, p.gm...), append(p.ml, p.gl...) }
-\tvar err *lexErr
+${TRAIL_VERIFY ? `\tif len(p.mt) != len(p.toks) { panic("the lexer states are not one per token") }\n` : ''}\tvar err *lexErr
 \tp.mt, t, p.ml, _, q, r, _, err, _ = windowRelexStep(p.tx, p.mt, append(make([]Tok, 0, max(len(p.toks)+8, len(p.te))), p.toks...), p.ml, p.tx, o, o+1, "/", false${relexCuts(ir) ? ', 0, false' : ''}, &logView{lg: p.lg}${gwGo(ir, 'p.goal')})
 \tif err != nil { p.gm = nil; return nil, 0, 0 }
 \treturn
@@ -2471,7 +2471,7 @@ const reparseCall = (ir: ParserIR, sites: boolean, toks: string, prefix: string,
 const goEditBody = (ir: ParserIR, shared: SharedAlgorithms, sites: boolean, cst: boolean): string => {
   const goal = cst ? 'd.e.goal' : 'd.goal';
   const takes = shared.relexTakes(ir), holds = shared.relexHolds(ir), slash = ir.slash !== undefined, stop = holds && slash;
-  const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate', lim: 'lim', goal: `int(goalWords[${goal}])` });
+  const relexCall = shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', tkRead: 'd.tk', tk: 'd.tk', look: 'd.look', edits: holds ? 'todo' : 'edits', check: 'd.validate', lim: 'lim', goal: `int(goalWords[${goal}])` });
   const drop = `d.root = -1${sites ? '; d.st.tb, d.st.th, d.st.ok = nil, nil, false' : ''}`;
   return `${holds ? GO_HOLD : ''}	text, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr${stop ? ', lexed, kept' : ''} := ${relexCall}
 	if lerr != nil { ${holds ? 'd.stuck, d.base, d.at, d.to, text = true, text, prefix, suffix, applyEdits(d.text, edits)' : 'text = applyEdits(oldText, edits)'} }${holds ? ' else if d.stuck { d.stuck, d.base = false, "" }' : ''}
@@ -3099,28 +3099,20 @@ func (p *engine) checkTreeEq(text string, root int32) bool {
 }
 `;
   return `type Edit struct { Start, End int; Text string }
-// Packed Doc-state token (~16B). kind → Kid+kindStr; text → src[Off:End];
-// Nl/Lc/Lb/Hd packed in Flags; Pd/Fd/Td are narrow depths (paren/flow/template).
-type alignMeta struct { Off, End int32; Kid, Pd, Fd uint16; Flags, Td uint8 }
-func amNl(m alignMeta) bool { return m.Flags&1 != 0 }
-${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&2 != 0 }
-`)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&4 != 0 }
-`)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&8 != 0 }
-`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32.
-${goLibFn('amCmt', `func amCmt(m alignMeta) bool { return m.Flags&16 != 0 }
-`)}${goLibFn('amFlw', `func amFlw(m alignMeta) bool { return m.Flags&32 != 0 }
-`)}` : ''}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
-func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8' : ''}) alignMeta {
-	${ir.indent ? 'flags := fl << 3' : 'var flags uint8'}
-	if nl { flags |= 1 }
-	if lc { flags |= 2 }
-	if lb { flags |= 4 }
-	if hd { flags |= 8 }
-	return alignMeta{Off: off, End: end, Kid: kid, Pd: pd, Fd: fd, Flags: flags, Td: td}
+// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): Pd/Fd/Td are the
+// paren, flow and frame depths, Flags Lc/Lb/Hd.
+type alignMeta struct { Pd, Fd uint16; Flags, Td uint8 }
+${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&1 != 0 }
+`)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&2 != 0 }
+`)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&4 != 0 }
+`)}func mkAlign(fd, pd uint16, lc, lb, hd bool, td uint8) alignMeta {
+	var flags uint8
+	if lc { flags |= 1 }
+	if lb { flags |= 2 }
+	if hd { flags |= 4 }
+	return alignMeta{Pd: pd, Fd: fd, Flags: flags, Td: td}
 }
-${goLibFn('shiftAlign', `func shiftAlign(m alignMeta, delta int) alignMeta {
-	return alignMeta{Off: m.Off + int32(delta), End: m.End + int32(delta), Kid: m.Kid, Pd: m.Pd, Fd: m.Fd, Flags: m.Flags, Td: m.Td}
-}
+${goLibFn('shiftTok', `func shiftTok(t Tok, delta int) Tok { t.Off += uint32(delta); t.End += uint32(delta); return t }
 `)}${goLibFn('listSplice', `// list with its elements [a, b) replaced by from: in place where its capacity allows (the elements after b move once).
 func listSplice[T any](list []T, a, b int, from []T) []T {
 	n := len(list) + len(from) - (b - a)
@@ -3158,8 +3150,8 @@ ${relexFamily}${reuseFamily}
 ${treeEqFn}${siteFns}
 // A Doc owns its tree: its engine (e) keeps the arena, parse stream and reuse metadata across
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
-// Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
-// parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
+// It keeps the lexer's tokens, which the parser reads (tk), and the lexer state after each (toks, one
+// meta per token), both made by the scan and by the relex of an edit (relex-family.ts).
 type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}
 	live bool // root is the text's tree (else the table's, kept: siteHold)${shared.relexHolds(ir) ? goHoldFields : ''}${relexCuts(ir) ? goCutFields : ''}
 }
@@ -4084,9 +4076,9 @@ const GO_TYPES: Record<Ty, string> = {
   int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
   metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', idxs: '[]int32', edits: '[]Edit',
 };
-const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
+const GO_META: Record<MetaInt, string> = { pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
-const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
+const GO_MK: Record<keyof MkMeta, string> = { fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   band: ['&', 0], bor: ['|', 0],
@@ -4304,11 +4296,11 @@ func tab${name}Decoded() []int {
       tokNl: (cx, t) => cx.atom(`${goWrap(t, ATOM)}.Nl`, 'bool', 'bool'),
       editInt: (cx, e, f) => cx.atom(`${e.c}.${exported(f)}`, 'int', 'int'),
       editText: (cx, e) => cx.atom(`${e.c}.Text`, 'str', 'str'),
-      metaText: (cx, t, m) => cx.atom(`amText(${t.c}, ${m.c})`, 'str', 'str'),
+      tokText: (cx, s, t) => cx.atom(`tokText(${s.c}, &${goWrap(t, ATOM)})`, 'str', 'str'),
       substr: (cx, s, a, b) => cx.atom(`${goWrap(s, ATOM)}[${cx.coerce(a, 'int')}:${cx.coerce(b, 'int')}]`, 'str', 'str'),
       lidOf: (cx, s) => cx.atom(`lidOf(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mkAlign(${fs.map(([f, r]) => cx.coerce(r, GO_MK[f])).join(', ')})`, 'meta', 'meta'),
-      shiftMeta: (cx, m, d) => cx.atom(`${goLib('shiftAlign')}(${m.c}, ${cx.coerce(d, 'int')})`, 'meta', 'meta'),
+      shiftTok: (cx, t, d) => cx.atom(`${goLib('shiftTok')}(${t.c}, ${cx.coerce(d, 'int')})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
@@ -4322,17 +4314,14 @@ func tab${name}Decoded() []int {
       push: (_cx, l, rs) => [`${l} = append(${l}, ${rs.map((r) => r.c).join(', ')})`],
       truncate: (cx, l, r) => [`${l} = ${l}[:${cx.coerce(r, 'int')}]`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
-      // (a meta's and a token's positions are stored in their own widths)
       // (four at a time: Go neither unrolls nor vectorizes, and the loop's own steps are more than the two additions)
-      shiftFrom: (cx, lists, from, d) => {
-        const T = (ty: string): string => (ty === 'metas' ? 'alignMeta' : 'Tok'), by = (at: string, ty: string): string => `${at}.Off += ${ty === 'metas' ? 'int32' : 'uint32'}(by); ${at}.End += ${ty === 'metas' ? 'int32' : 'uint32'}(by)`;
-        const [a, b] = [lists[0]!, lists[1]!], f = cx.coerce(from, 'int');
-        return ['{', `\ta, b, by := ${a.id}[${f}:], ${b.id}[${f}:], ${cx.coerce(d, 'int')}`,
-          '\tfor ; len(a) >= 4 && len(b) >= 4; a, b = a[4:], b[4:] {', `\t\tp, q := (*[4]${T(a.ty)})(a), (*[4]${T(b.ty)})(b)`,
-          ...[0, 1, 2, 3].map((i) => `\t\t${by(`p[${i}]`, a.ty)}; ${by(`q[${i}]`, b.ty)}`), '\t}',
-          `\tfor i := range a { ${by('a[i]', a.ty)}; ${by('b[i]', b.ty)} }`, '}'];
+      shiftFrom: (cx, l, from, d) => {
+        const by = (at: string): string => `${at}.Off += by; ${at}.End += by`;
+        return ['{', `\ta, by := ${l}[${cx.coerce(from, 'int')}:], uint32(${cx.coerce(d, 'int')})`,
+          '\tfor ; len(a) >= 4; a = a[4:] {', '\t\tp := (*[4]Tok)(a)', ...[0, 1, 2, 3].map((i) => `\t\t${by(`p[${i}]`)}`), '\t}',
+          `\tfor i := range a { ${by('a[i]')} }`, '}'];
       },
-      carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at}.Pd += uint16(${cx.coerce(d, 'int')})`, `${at}.Flags ^= uint8(${cx.coerce(f, 'int')} << 1)`]; },
+      carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at}.Pd += uint16(${cx.coerce(d, 'int')})`, `${at}.Flags ^= uint8(${cx.coerce(f, 'int')})`]; },
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
@@ -4825,7 +4814,7 @@ func hasUnknownTok(toks []Tok) bool {
 // totally. A total lex stops only at an invalid escape in a template: the document then holds no
 // tokens and no tree, that error (LexError), and the next edit relexes the whole text.
 type TotalDoc struct {
-	// the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
+	// as Doc's: the total lex's tokens (tk) and the lexer state after each (toks)
 	text string; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''}
 	// the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
 	flags []int
@@ -4899,7 +4888,7 @@ func (d *TotalDoc) Strict() *Diagnostic {
 }
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldN := d.text, len(d.toks)
-	text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', flags: 'd.flags', edits: 'edits', check: 'd.validate', goal: 'int(goalWords[d.e.goal])' })}
+	text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', tkRead: 'd.tk', tk: 'd.tk', look: 'd.look', flags: 'd.flags', edits: 'edits', check: 'd.validate', goal: 'int(goalWords[d.e.goal])' })}
 	// a malformed edit panics (checkEdits) before the document changes; the relex changes the lists in place
 	if err != nil { text = applyEdits(oldText, edits) }
 	d.text, d.toks, d.tk, d.flags, d.lexErr, d.hard = text, toks, tk, flags, nil, nil${shared.relexTakes(ir) ? '\n\td.look = look' : ''}

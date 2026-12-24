@@ -151,10 +151,8 @@ that each printer prints; a token's flags beyond its newline, a comment or a mul
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
 grammar the emit option `shape` is refused. Its documents (`createDoc`, `NewDoc` / `NewDocWith`,
 `Doc::new_with`, and the recovery emission's total documents) relex a window around an edit
-(the indent lexer is resumed after a token whose record says it can be; docs/REGIONS.md, "Relex") and keep each token's flags beyond its newline in the
-document's per-token record (`AlignMeta`, bits 16 / 32), with a bit (64) for a token the lexer gave
-no literal id (an unknown character's text can be a literal no punctuation scans: the indent plan's
-`:` in a grammar without one). The edit's alignment of the old and new streams compares those flags
+(the indent lexer is resumed after a token whose record says it can be; docs/REGIONS.md, "Relex") and each token carries its flags beyond its newline
+(`Tok.fl`: comment, multi-line flow). The edit's alignment of the old and new streams compares those flags
 (a comment that replaces white space of its length changes nothing else), so a grammar whose entry
 is a `many(...)` of items reuses the items the edit leaves alone (`test/fixtures/indententries.ts`).
 Total parsing (the emit option `recovery`) covers indent grammars; see below. An entry rule of several alternatives one of which matches nothing (YAML's

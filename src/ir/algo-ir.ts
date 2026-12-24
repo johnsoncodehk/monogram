@@ -25,8 +25,8 @@ export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'idxs' | '
 // `log`: a parse's slash log, or none (relex-family.ts RelexMode.log): only a parameter, handed on to the lexer's step. A target
 // whose lexer reads the log from the module has none (Lowering.logParam).
 export type Ty = Num | 'log' | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
-export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
-export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
+export type MetaInt = 'pd' | 'fd' | 'td';
+export type MetaFlag = 'lc' | 'lb' | 'hd';
 export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
 // ult: a < b with both read as unsigned ints of the target's width (a negative int above every
 // non-negative one; ints of 32 bits or less, as a row's are).
@@ -34,12 +34,11 @@ export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
 export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'band' | 'bor' | 'lt' | 'ult' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
 export const COMPARISON = new Set<BinOp>(['lt', 'ult', 'le', 'gt', 'ge', 'eq', 'ne']);
 
-// Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
-// nl (Tok.fl, indent-family.ts TOK_COMMENT / TOK_FLOW; its tokens are the only ones that carry them),
-// kept in flags' bits 16 / 32 and read back as the meta flags `cmt` / `flw`.
-export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr; fl?: Expr };
-// Argument order of the target runtime's meta constructor (a field not given is not passed).
-export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td', 'fl'];
+// A document's meta: the lexer state right after a token (its paren, flow and frame depths, and three flags of the regex rule).
+// What the token is (kind, span, flags) is the token list's beside it alone.
+export type MkMeta = { fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr };
+// Argument order of the target runtime's meta constructor.
+export const MK_META_ORDER: (keyof MkMeta)[] = ['fd', 'pd', 'lc', 'lb', 'hd', 'td'];
 
 export type Expr =
   | { k: 'int'; v: number }
@@ -56,7 +55,7 @@ export type Expr =
   | { k: 'tokNl'; t: Expr }
   | { k: 'editInt'; e: Expr; f: 'start' | 'end' }
   | { k: 'editText'; e: Expr }
-  | { k: 'metaText'; text: Expr; m: Expr }
+  | { k: 'tokText'; text: Expr; t: Expr }
   // A field of a record the family declares; a new record of it, every field given.
   | { k: 'field'; e: Expr; f: string }
   | { k: 'mkRec'; rec: string; fields: Record<string, Expr> }
@@ -69,7 +68,7 @@ export type Expr =
   | { k: 'substr'; s: Expr; a: Expr; b: Expr }
   | { k: 'lidOf'; s: Expr }
   | ({ k: 'mkMeta' } & MkMeta)
-  | { k: 'shiftMeta'; m: Expr; delta: Expr }
+  | { k: 'shiftTok'; t: Expr; delta: Expr }   // a token moved by delta (a new one; its other fields kept)
   | { k: 'metaEq'; a: Expr; b: Expr }
   | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
@@ -158,9 +157,9 @@ export type Stmt =
   // Every element of a list (of the same type) pushed onto a local list, in order.
   | { k: 'extend'; list: string; from: Expr }
   // A local list (metas or toks) changed in place: its elements [a, b) replaced by the first n of `from` (a list of the
-  // same type; the elements after b move). Two local lists of one length: their elements from `from` on moved by delta units (their off and end; their other fields kept).
+  // same type; the elements after b move). A local list of tokens: its elements from `from` on moved by delta units (their off and end; their other fields kept).
   | { k: 'spliceIn'; list: string; a: Expr; b: Expr; from: Expr; n: Expr }
-  | { k: 'shiftFrom'; lists: [string, string]; from: Expr; delta: Expr }
+  | { k: 'shiftFrom'; list: string; from: Expr; delta: Expr }
   // Meta i of a local list changed in place: its pd moved by dpd, its flags lc (flip's bit 0) and lb (bit 1) turned over.
   | { k: 'carryAt'; list: string; i: Expr; dpd: Expr; flip: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
@@ -507,11 +506,11 @@ export interface RelexLowering {
     tokNl(cx: Cx, t: R): R;
     editInt(cx: Cx, e: R, f: 'start' | 'end'): R;
     editText(cx: Cx, e: R): R;
-    metaText(cx: Cx, text: R, m: R): R;
+    tokText(cx: Cx, text: R, t: R): R;
     substr(cx: Cx, s: R, a: R, b: R): R;
     lidOf(cx: Cx, s: R): R;
     mkMeta(cx: Cx, fields: [keyof MkMeta, R][]): R;
-    shiftMeta(cx: Cx, m: R, delta: R): R;
+    shiftTok(cx: Cx, t: R, delta: R): R;
     metaEq(cx: Cx, a: R, b: R): R;
     tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
@@ -525,10 +524,10 @@ export interface RelexLowering {
     setAt(id: string, i: string, val: string): Lines;
     push(cx: Cx, list: string, rs: R[]): Lines;
     truncate(cx: Cx, list: string, n: R): Lines;
-    // list = list with [a, b) replaced by from[0, n) (in place where the target can); both lists' [from..] moved by delta, in ONE loop (it runs for every
-    // token after an edit, and memory is what it waits for: both are read at once).
+    // list = list with [a, b) replaced by from[0, n) (in place where the target can); a token list's [from..] moved by delta (it
+    // runs for every token after an edit).
     spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
-    shiftFrom(cx: Cx, lists: { id: string; ty: ListTy }[], from: R, delta: R): Lines;
+    shiftFrom(cx: Cx, list: string, from: R, delta: R): Lines;
     carryAt(cx: Cx, list: string, i: R, dpd: R, flip: R): Lines;
     for(cx: Cx, v: string, from: R, to: R, body: Lines): Lines;
     forEach(v: string, list: string, body: Lines): Lines;
@@ -673,7 +672,7 @@ class Printer implements Cx {
       case 'tokNl': return RX().tokNl(this, this.expr(e.t));
       case 'editInt': return RX().editInt(this, this.expr(e.e), e.f);
       case 'editText': return RX().editText(this, this.expr(e.e));
-      case 'metaText': return RX().metaText(this, this.expr(e.text), this.expr(e.m));
+      case 'tokText': return RX().tokText(this, this.expr(e.text), this.expr(e.t));
       case 'mkRec': {
         const d = this.recs.get(e.rec);
         if (!d) throw new Error(`algo-ir: undeclared record ${e.rec}`);
@@ -709,8 +708,8 @@ class Printer implements Cx {
       }
       case 'substr': return RX().substr(this, this.expr(e.s), this.expr(e.a), this.expr(e.b));
       case 'lidOf': return RX().lidOf(this, this.expr(e.s));
-      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
-      case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
+      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.map((f) => [f, this.expr(e[f])]));
+      case 'shiftTok': return RX().shiftTok(this, this.expr(e.t), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
       case 'tokEq': return RX().tokEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {
@@ -871,7 +870,7 @@ class Printer implements Cx {
         case 'setCall': for (const n of s.names) { mutable.add(n); reassigned.add(n); } break;
         case 'setAt': case 'push': case 'truncate': if (!s.eng) mutable.add(s.list); break;
         case 'extend': case 'carryAt': mutable.add(s.list); break;
-        case 'shiftFrom': for (const l of s.lists) mutable.add(l); break;
+        case 'shiftFrom': mutable.add(s.list); break;
         case 'spliceIn': mutable.add(s.list); reassigned.add(s.list); break;
         case 'setField': mutable.add(s.name); break;
         case 'run': {
@@ -965,12 +964,9 @@ class Printer implements Cx {
         return this.recL().extend(this, this.id(s.list), r);
       }
       case 'shiftFrom': {
-        const lists = s.lists.map((l) => {
-          const v = this.env.get(l);
-          if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks')) throw new Error(`algo-ir: shiftFrom of ${l}: an owned list of metas or toks`);
-          return { id: this.id(l), ty: v.ty };
-        });
-        return this.rx().stmt.shiftFrom(this, lists, this.expr(s.from), this.expr(s.delta));
+        const v = this.env.get(s.list);
+        if (!v || !v.owned || v.ty !== 'toks') throw new Error(`algo-ir: shiftFrom of ${s.list}: an owned list of toks`);
+        return this.rx().stmt.shiftFrom(this, this.id(s.list), this.expr(s.from), this.expr(s.delta));
       }
       case 'spliceIn': {
         const v = this.env.get(s.list);

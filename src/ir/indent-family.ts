@@ -804,7 +804,7 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
   const kIndent = kidOf(ids, c.indentToken), kDedent = kidOf(ids, c.dedentToken), kNewline = kidOf(ids, c.newlineToken);
   const structural = (k: Ex): Expr => isOne(k, [kIndent, kDedent, kNewline]);
   const metaAt = (i: Ex): Expr => ({ k: 'at', list: x('toks'), i: x(i) });
-  const mi = (m: Ex, f: 'off' | 'end' | 'kid' | 'fd'): Expr => ({ k: 'metaInt', m: x(m), f });
+  const mi = (m: Ex, f: 'fd'): Expr => ({ k: 'metaInt', m: x(m), f });
   const ti = (t: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: x(t), f });
   const unit = (i: Ex): Expr => ({ k: 'code', s: x('text'), i: x(i) });
   const inSet = (v: Ex, cs: CSet): Expr => (subset(CHARS, cs) ? T : any(...cs.map(([a, b]) => (a === b ? eq(v, I(Math.min(a, 0x10ffff))) : all(ge(v, I(Math.max(a, 0))), le(v, I(b)))))));
@@ -820,26 +820,27 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
   };
   const atFn: Fn = {
     name: IND_AT, doc: 'The resume record of the lexer after token b (a td 0 token): [its end, its offset, end and kind, its node\'s column, the indent stack...],\nthe stack read back from the INDENT tokens before it, each at its column. The node\'s column: the block\'s at the last `:`, `-` or `?`, or that of the level below the last\nline that opened no level (-1: none below).',
-    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'b', ty: 'int' }], ret: ['ints'],
+    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'b', ty: 'int' }], ret: ['ints'],
     body: [
       { k: 'let', name: 'out', ty: 'ints', init: { k: 'newList', ty: 'ints' } },
-      { k: 'let', name: 't', ty: 'meta', init: metaAt('b') },
-      push('out', mi('t', 'end')),
-      push('out', mi('t', 'off')), push('out', mi('t', 'end')), push('out', mi('t', 'kid')),
-      let_('need', sub(mi('t', 'fd'), I(1))),
+      { k: 'let', name: 't', ty: 'tok', init: { k: 'at', list: x('tk'), i: x('b') } },
+      push('out', ti('t', 'end')),
+      push('out', ti('t', 'off')), push('out', ti('t', 'end')), push('out', ti('t', 'kid')),
+      let_('need', sub(mi(metaAt('b'), 'fd'), I(1))),
       push('out', I(-1)), let_('nh', keepsNode(c) ? I(-1) : I(0)),
       { k: 'for', v: '_k', from: I(0), to: add('need', I(1)), body: [push('out', I(0))] },
       let_('i', 'b'),
       while_(all(any(gt('need', I(0)), lt('nh', I(0))), ge('i', I(0))), [
         { k: 'let', name: 'm', ty: 'meta', init: metaAt('i') },
+        { k: 'let', name: 'mt', ty: 'tok', init: { k: 'at', list: x('tk'), i: x('i') } },
         // the height of the level whose column is the node's (0: none)
         if_(lt('nh', I(0)), [
-          if_(isOne(mi('m', 'kid'), [kDedent, kNewline]), [set('nh', sub(mi('m', 'fd'), I(1)))]),
-          if_(all(eq(mi('m', 'kid'), I(0)), any(...[...new Set([c.keyValueSep, ...c.compactIndicators])].map((l) =>
-            all(eq(sub(mi('m', 'end'), mi('m', 'off')), litLen(l)), { k: 'hasAt', s: x('text'), i: mi('m', 'off'), lit: l })))), [set('nh', mi('m', 'fd'))]),
+          if_(isOne(ti('mt', 'kid'), [kDedent, kNewline]), [set('nh', sub(mi('m', 'fd'), I(1)))]),
+          if_(all(eq(ti('mt', 'kid'), I(0)), any(...[...new Set([c.keyValueSep, ...c.compactIndicators])].map((l) =>
+            all(eq(sub(ti('mt', 'end'), ti('mt', 'off')), litLen(l)), { k: 'hasAt', s: x('text'), i: ti('mt', 'off'), lit: l })))), [set('nh', mi('m', 'fd'))]),
         ]),
-        if_(all(eq(mi('m', 'kid'), I(kIndent)), eq(mi('m', 'fd'), add('need', I(1)))), [
-          setAt('out', add(I(AT_HEAD + 1), 'need'), call(IND_COL, 'text', mi('m', 'off'))),
+        if_(all(eq(ti('mt', 'kid'), I(kIndent)), eq(mi('m', 'fd'), add('need', I(1)))), [
+          setAt('out', add(I(AT_HEAD + 1), 'need'), call(IND_COL, 'text', ti('mt', 'off'))),
           set('need', sub('need', I(1))),
         ]),
         set('i', sub('i', I(1))),
@@ -917,7 +918,7 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
           ]),
         ]),
         let_('fd', 'sp'), if_(gt('fd', I(65535)), [set('fd', I(65535))]),
-        push('meta', { k: 'mkMeta', off: ti('t', 'off'), end: ti('t', 'end'), kid: x('k'), nl: { k: 'tokNl', t: x('t') }, fd: x('fd'), pd: I(0), lc: F, lb: F, hd: F, td: x('td'), fl: { k: 'tokInt', t: x('t'), f: 'fl' } } as Expr),
+        push('meta', { k: 'mkMeta', fd: x('fd'), pd: I(0), lc: F, lb: F, hd: F, td: x('td') }),
       ] },
       ret('meta'),
     ],

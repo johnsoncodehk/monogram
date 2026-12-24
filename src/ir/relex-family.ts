@@ -192,7 +192,7 @@ const mi = (m: Ex, f: MetaInt): Expr => ({ k: 'metaInt', m: x(m), f });
 const mf = (m: Ex, f: MetaFlag): Expr => ({ k: 'metaFlag', m: x(m), f });
 const ti = (t: Ex, f: TokInt): Expr => ({ k: 'tokInt', t: x(t), f });
 const tnl = (t: Ex): Expr => ({ k: 'tokNl', t: x(t) });
-const mtext = (text: Ex, m: Ex): Expr => ({ k: 'metaText', text: x(text), m: x(m) });
+const ttext = (text: Ex, t: Ex): Expr => ({ k: 'tokText', text: x(text), t: x(t) });
 const call = (fn: string, ...args: Ex[]): Expr & { k: 'call' } => ({ k: 'call', fn, args: args.map(x) });
 const newList = (ty: ListTy, cap?: Ex): Expr => ({ k: 'newList', ty, cap: cap === undefined ? undefined : x(cap) });
 
@@ -258,11 +258,12 @@ const softErr = (m: RelexMode): Stmt[] => (m.total
 // token and then a zero-width tail per template hole still open, each tail popping one: the lexer
 // state after the step is the last tail's, and a token's template depth is that plus the tails
 // after it (`rem`, counted down as they pass: metaOf), the depth right after it, as one step per
-// token would record. `each` runs per token, `t` its tok local.
-function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
-  if (!m.total) return [let_('t', 'tok', last(list)), ...each];
+// token would record. `each` runs per token, `t` its tok local (reads: each asks it).
+function stepToks(m: RelexMode, list: string, reads: boolean, each: Stmt[]): Stmt[] {
+  const tok = (e: Expr): Stmt[] => (reads ? [let_('t', 'tok', e)] : []);
+  if (!m.total) return [...tok(last(list)), ...each];
   const zeroTail = (t: Ex): Expr => and(eq(ti(t, 'off'), ti(t, 'end')), eq(ti(t, 'kid'), I(m.kidTpl[1]!)));
-  if (!m.kidTpl.length) return [for_('k', 'before', len(list), [let_('t', 'tok', at(list, 'k')), ...each])];
+  if (!m.kidTpl.length) return [for_(reads ? 'k' : '_k', 'before', len(list), [...tok(at(list, 'k')), ...each])];
   return [
     let_('rem', 'int', I(0)),
     for_('k', 'before', len(list), [if_(zeroTail(at(list, 'k')), [set('rem', add('rem', I(1)))])]),
@@ -282,18 +283,17 @@ const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('
 const rootWord = (): Expr => at('templateStack', I(0));
 const wordLo = (w: Ex): Expr => sub(w, shl(shr(w, I(16)), I(16)));
 
-// Meta for a freshly lexed token: the token plus the lexer state right after it.
+// Meta for a freshly lexed token: the lexer state right after it. What the token is stays in the token list beside the metas alone
+// (`tk` where a function takes both: meta i is token i's).
 function metaOf(m: RelexMode, t: string): Expr {
   return {
     k: 'mkMeta',
-    off: ti(t, 'off'), end: ti(t, 'end'), kid: ti(t, 'kid'), nl: tnl(t),
     fd: m.newline ? x('flowDepth') : m.root ? wordLo(rootWord()) : I(0),
     pd: m.regex ? len('parenHead') : m.root ? shr(rootWord(), I(16)) : I(0),
     lc: m.regex ? x('lastClose') : F,
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
-    ...(m.tokFl ? { fl: ti(t, 'fl') } : {}),
   };
 }
 
@@ -329,26 +329,26 @@ const rootDepthFn = (): Fn => ({
   ],
 });
 
-// Lexer state at the resume point, recovered from the anchor token `anchor` = oldToks[rb].
+// Lexer state at the resume point, recovered from the anchor token `anchorTk` = oldTk[rb] and its meta `anchor` = oldToks[rb].
 function restoreFromAnchor(m: RelexMode): Stmt[] {
-  const s: Stmt[] = [set('scanOff', mi('anchor', 'end'))];
-  if (m.newline) s.push(set('flowDepth', mi('anchor', 'fd')), set('pendingNl', eq(mi('anchor', 'kid'), I(m.kidNl))));
+  const s: Stmt[] = [set('scanOff', ti('anchorTk', 'end'))];
+  if (m.newline) s.push(set('flowDepth', mi('anchor', 'fd')), set('pendingNl', eq(ti('anchorTk', 'kid'), I(m.kidNl))));
   if (m.regex) {
     // a token's literal id from its text: none for a region token (regionKids)
     const lidOfTok = (name: string, t: Expr): Stmt[] => m.regionKids.length
-      ? [if_(inKids(mi(t, 'kid'), m.regionKids), [set(name, I(0))], [set(name, { k: 'lidOf', s: mtext('oldText', t) })])]
-      : [set(name, { k: 'lidOf', s: mtext('oldText', t) })];
+      ? [if_(inKids(ti(t, 'kid'), m.regionKids), [set(name, I(0))], [set(name, { k: 'lidOf', s: ttext('oldText', t) })])]
+      : [set(name, { k: 'lidOf', s: ttext('oldText', t) })];
     s.push(
-      ...lidOfTok('prevLid', x('anchor')),
-      set('prevKid', mi('anchor', 'kid')),
+      ...lidOfTok('prevLid', x('anchorTk')),
+      set('prevKid', ti('anchorTk', 'kid')),
       set('hasPrev', T),
       if_(ge('rb', I(1)), [
-        ...lidOfTok('bpLid', at('oldToks', sub('rb', I(1)))),
+        ...lidOfTok('bpLid', at('oldTk', sub('rb', I(1)))),
         set('hasPrev2', T),
       ]),
       set('lastClose', mf('anchor', 'lc')),
       set('lastBang', mf('anchor', 'lb')),
-      set('parenHead', call('reconstructParens', 'oldToks', 'oldText', 'rb')),
+      set('parenHead', call('reconstructParens', 'oldToks', 'oldTk', 'oldText', 'rb')),
     );
   }
   // Template depth is not restorable from meta: the anchor search only accepts td == 0. A root region's one frame
@@ -359,8 +359,8 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 
 // ---- functions ----
 
-function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, hold: false, stop: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, carry: { rparen: -1, postfix: [], units: [], heads: false }, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, rxTok: null, hard: [] };
+function toMetaFn(): Fn {
+  const zero: RelexMode = { window: false, hold: false, stop: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl: false, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, carry: { rparen: -1, postfix: [], units: [], heads: false }, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, rxTok: null, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -368,7 +368,7 @@ function toMetaFn(tokFl: boolean): Fn {
     ret: ['metas'],
     body: [
       let_('meta', 'metas', newList('metas', len('toks'))),
-      for_('i', I(0), len('toks'), [let_('t', 'tok', at('toks', 'i')), push('meta', metaOf(zero, 't'))]),
+      for_('_i', I(0), len('toks'), [push('meta', metaOf(zero, 't'))]),
       ret('meta'),
     ],
   };
@@ -426,7 +426,7 @@ function scanMetaToksFn(m: RelexMode): Fn {
         ...softErr(m),
         if_(failed('err'), [BREAK]),
         if_(eq(len('toks'), 'before'), [BREAK]),
-        ...stepToks(m, 'toks', [push('meta', metaOf(m, 't'))]),
+        ...stepToks(m, 'toks', m.regex || m.elements, [push('meta', metaOf(m, 't'))]),
       ]),
       // (no tokens then: a grammar with slash forms parses those before a lexer error)
       ...(m.leafToks !== undefined ? [
@@ -448,12 +448,11 @@ const checkStreamEqFn = (m: RelexMode): Fn => {
       let_('f', 'meta', at('fresh', 'i')),
       let_('g', 'meta', at('meta', 'i')),
       if_({ k: 'not', e: { k: 'metaEq', a: x('f'), b: x('g') } }, [ret(F)]),
-      if_(ne(mtext('text', 'f'), mtext('text', 'g')), [ret(F)]),
     ]),
   ];
   return {
     name: nm(m, 'checkStreamEq'),
-    doc: `A document's meta and tokens == a fresh scan's (every field of both, plus token text)${stop ? '; stop: up to that error' : ''}.`,
+    doc: `A document's meta and tokens == a fresh scan's (every field of both)${stop ? '; stop: up to that error' : ''}.`,
     params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }, ...(stop ? [{ name: 'stop', ty: ERR }] : []), ...goalPar(m)],
     ret: ['bool'],
     body: [
@@ -548,17 +547,17 @@ const joinEditsFn = (): Fn => ({
 const findTokAtOffKindFn = (): Fn => ({
   name: 'findTokAtOffKind',
   doc: 'Index of the first token at offset off with kind kid (tokens sorted by off), or -1.',
-  params: [{ name: 'toks', ty: 'metas' }, { name: 'off', ty: 'int' }, { name: 'kid', ty: 'int' }],
+  params: [{ name: 'tk', ty: 'toks' }, { name: 'off', ty: 'int' }, { name: 'kid', ty: 'int' }],
   ret: ['int'],
   body: [
     let_('lo', 'int', I(0)),
-    let_('hi', 'int', len('toks')),
+    let_('hi', 'int', len('tk')),
     while_(lt('lo', 'hi'), [
       let_('mid', 'int', shr(add('lo', 'hi'), I(1))),
-      if_(lt(mi(at('toks', 'mid'), 'off'), 'off'), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
+      if_(lt(ti(at('tk', 'mid'), 'off'), 'off'), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
     ]),
-    while_(and(lt('lo', len('toks')), eq(mi(at('toks', 'lo'), 'off'), 'off')), [
-      if_(eq(mi(at('toks', 'lo'), 'kid'), 'kid'), [ret('lo')]),
+    while_(and(lt('lo', len('tk')), eq(ti(at('tk', 'lo'), 'off'), 'off')), [
+      if_(eq(ti(at('tk', 'lo'), 'kid'), 'kid'), [ret('lo')]),
       set('lo', add('lo', I(1))),
     ]),
     ret(I(-1)),
@@ -568,7 +567,7 @@ const findTokAtOffKindFn = (): Fn => ({
 const reconstructParensFn = (): Fn => ({
   name: 'reconstructParens',
   doc: 'Open-paren head flags in effect after toks[b], rebuilt from pd/hd of earlier "(" tokens.',
-  params: [{ name: 'toks', ty: 'metas' }, { name: 'text', ty: 'str' }, { name: 'b', ty: 'int' }],
+  params: [{ name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'text', ty: 'str' }, { name: 'b', ty: 'int' }],
   ret: ['bools'],
   body: [
     let_('need', 'int', I(0)),
@@ -577,7 +576,7 @@ const reconstructParensFn = (): Fn => ({
     let_('i', 'int', 'b'),
     while_(and(ge('i', I(0)), gt('need', I(0))), [
       let_('t', 'meta', at('toks', 'i')),
-      if_(and(eq(mtext('text', 't'), S('(')), eq(mi('t', 'pd'), 'need')), [
+      if_(and(eq(mi('t', 'pd'), 'need'), eq(ttext('text', at('tk', 'i')), S('('))), [
         { k: 'setAt', list: 'out', i: sub('need', I(1)), e: mf('t', 'hd') },
         set('need', sub('need', I(1))),
       ]),
@@ -753,28 +752,32 @@ const ownCand = (m: RelexMode, c: { tok: string; open: boolean }): Expr => {
 // minified file the rest of the file, would lex from there. (In a tag, and after the token that ended an element, the lexer tries
 // none either, which the kept state does not say: taken for tried, as is a slash whose form the parse demanded.)
 const triesRx = (m: RelexMode): boolean => m.rxTok !== null && m.look.arms.some((a) => a.cands.some((c) => c.readEnd && c.tok === m.rxTok));
-const rxArgs = (m: RelexMode, toks: string, w: Ex): Ex[] => (triesRx(m) ? [toks, w] : []);
-const rxParams = (m: RelexMode): Fn['params'] => (triesRx(m) ? [{ name: 'toks', ty: 'metas' }, { name: 'w', ty: 'int' }] : []);
+const rxArgs = (m: RelexMode, toks: string, tk: string, w: Ex): Ex[] => (triesRx(m) ? [toks, tk, w] : []);
+const rxParams = (m: RelexMode): Fn['params'] => (triesRx(m) ? [{ name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'w', ty: 'int' }] : []);
+// The document's two lists where a function asks the tokens' reads: the metas for the regex rule alone.
+const readLists = (m: RelexMode, toks: string, tk: string): string[] => (triesRx(m) ? [toks, tk] : [tk]);
+const readParams = (m: RelexMode, toks: string, tk: string): Fn['params'] => [...(triesRx(m) ? [{ name: toks, ty: 'metas' as const }] : []), { name: tk, ty: 'toks' }];
 // (printed with the scanners: lex-family.ts valueFn)
 const valueExtern = (): Fn => ({ name: VALUE_FN, doc: '', params: [...['kid', 'lid', 'bp'].map((name) => ({ name, ty: 'int' as const })), { name: 'lc', ty: 'bool' }, { name: 'lb', ty: 'bool' }], ret: ['bool'], body: [], extern: true });
 const rxTriedFn = (m: RelexMode): Fn => {
   // a token's literal id from its text: none for a region token (regionKids)
   const lid = (name: string, t: string): Stmt[] => {
-    const read: Expr = { k: 'lidOf', s: mtext('text', x(t)) };
-    return m.regionKids.length ? [let_(name, 'int', I(0)), if_({ k: 'not', e: inKids(mi(t, 'kid'), m.regionKids) }, [set(name, read)])] : [let_(name, 'int', read)];
+    const read: Expr = { k: 'lidOf', s: ttext('text', x(t)) };
+    return m.regionKids.length ? [let_(name, 'int', I(0)), if_({ k: 'not', e: inKids(ti(t, 'kid'), m.regionKids) }, [set(name, read)])] : [let_(name, 'int', read)];
   };
   return {
     name: 'relexRxTried',
     doc: 'Whether the lexer tried the regex at token w: no value stood before it.',
-    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'w', ty: 'int' }],
+    params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'w', ty: 'int' }],
     ret: ['bool'],
     body: [
       if_(lt('w', I(1)), [ret(T)]),
-      let_('p', 'meta', at('toks', sub('w', I(1)))),
+      let_('p', 'tok', at('tk', sub('w', I(1)))),
+      let_('s', 'meta', at('toks', sub('w', I(1)))),
       ...lid('l', 'p'),
       let_('bp', 'int', I(0)),
-      if_(gt('w', I(1)), [let_('q', 'meta', at('toks', sub('w', I(2)))), ...lid('ql', 'q'), set('bp', 'ql')]),
-      ret({ k: 'not', e: call(VALUE_FN, mi('p', 'kid'), 'l', 'bp', mf('p', 'lc'), mf('p', 'lb')) }),
+      if_(gt('w', I(1)), [let_('q', 'tok', at('tk', sub('w', I(2)))), ...lid('ql', 'q'), set('bp', 'ql')]),
+      ret({ k: 'not', e: call(VALUE_FN, ti('p', 'kid'), 'l', 'bp', mf('s', 'lc'), mf('s', 'lb')) }),
     ],
   };
 };
@@ -790,7 +793,7 @@ const readsBeforeFn = (m: RelexMode): Fn => {
     arm.cands.forEach((c, k) => {
       if (c.tok !== null) steps.push(if_(ownCand(m, { tok: c.tok, open: c.open }), [ret('r')]));
       const read = typeof c.readEnd === 'number' ? [if_(gt(add('off', I(c.readEnd)), 'r'), [set('r', add('off', I(c.readEnd)))])] : c.readEnd ? [let_(`e${ai}_${k}`, 'int', call(c.readEnd, 'text', 'off')), if_(gt(`e${ai}_${k}`, 'r'), [set('r', `e${ai}_${k}`)])] : [];
-      steps.push(...(read.length && c.tok === m.rxTok ? [if_(call('relexRxTried', 'text', 'toks', 'w'), read)] : read));
+      steps.push(...(read.length && c.tok === m.rxTok ? [if_(call('relexRxTried', 'text', 'toks', 'tk', 'w'), read)] : read));
     });
     const test = arm.units === null ? ge('u', I(128)) : inUnits('u', unitRuns(arm.units));
     body.push(if_(test, [...steps, ret('r')]));
@@ -896,29 +899,29 @@ function inertStartFn(m: RelexMode): Fn {
 // an old token after the resync point moved by the edit's length change).
 const newAtFn = (): Fn => ({
   name: 'relexNewAt',
-  doc: 'Token i of the new stream: toks up to rb, then win, then toks[i - tokDelta] moved by delta.',
-  params: [{ name: 'toks', ty: 'metas' }, { name: 'win', ty: 'metas' }, { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'i', ty: 'int' }],
-  ret: ['meta'],
+  doc: 'Token i of the new stream: tk up to rb, then win, then tk[i - tokDelta] moved by delta.',
+  params: [{ name: 'tk', ty: 'toks' }, { name: 'win', ty: 'toks' }, { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'i', ty: 'int' }],
+  ret: ['tok'],
   body: [
-    if_(le('i', 'rb'), [ret(at('toks', 'i'))]),
+    if_(le('i', 'rb'), [ret(at('tk', 'i'))]),
     if_(le('i', add('rb', 'wn')), [ret(at('win', sub(sub('i', 'rb'), I(1))))]),
-    ret({ k: 'shiftMeta', m: at('toks', sub('i', 'tokDelta')), delta: x('delta') }),
+    ret({ k: 'shiftTok', t: at('tk', sub('i', 'tokDelta')), delta: x('delta') }),
   ],
 });
 function relexAlignFn(m: RelexMode): Fn {
-  const flagsNe: Expr = or(...(m.tokFl ? ['nl', 'cmt', 'flw'] as const : ['nl'] as const).map((fl) => ne(mf('o', fl), mf('m', fl))));
+  const flagsNe: Expr = or(ne(tnl('o'), tnl('m')), ...(m.tokFl ? [ne(ti('o', 'fl'), ti('m', 'fl'))] : []));
   const brk = (c: Expr): Stmt => if_(c, [BREAK]);
-  const newAt = (i: Ex): Expr => call('relexNewAt', 'toks', 'win', 'rb', 'wn', 'tokDelta', 'delta', i);
+  const newAt = (i: Ex): Expr => call('relexNewAt', 'tk', 'win', 'rb', 'wn', 'tokDelta', 'delta', i);
   return {
     name: 'relexAlign',
-    doc: 'The tokens of toks the new stream (relexNewAt) has at its start (pMax of them at most) and at its end, counted on from p0 and s0.',
+    doc: 'The tokens of tk the new stream (relexNewAt) has at its start (pMax of them at most) and at its end, counted on from p0 and s0.',
     params: [
-      { name: 'oldText', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'win', ty: 'metas' },
+      { name: 'oldText', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'newText', ty: 'str' }, { name: 'win', ty: 'toks' },
       { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'newN', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 's0', ty: 'int' }, { name: 'pMax', ty: 'int' },
     ],
     ret: ['int', 'int'],
     body: [
-      let_('oldN', 'int', len('toks')),
+      let_('oldN', 'int', len('tk')),
       let_('tokDelta', 'int', sub('newN', 'oldN')),
       let_('prefix', 'int', 'p0'),
       ...(m.again ? [
@@ -929,10 +932,10 @@ function relexAlignFn(m: RelexMode): Fn {
         if_(and(eq('delta', I(0)), eq('tokDelta', I(0)), lt(add('rb', 'wn'), 'ask')), [set('ask', add(add('rb', 'wn'), I(1)))]),
       ] : []),
       while_(m.again ? lt('prefix', 'ask') : and(lt('prefix', 'pMax'), lt('prefix', 'newN')), [
-        let_('o', 'meta', at('toks', 'prefix')),
-        let_('m', 'meta', newAt('prefix')),
-        brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), ne(mi('o', 'off'), mi('m', 'off')), ne(mi('o', 'end'), mi('m', 'end')), flagsNe)),
-        brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
+        let_('o', 'tok', at('tk', 'prefix')),
+        let_('m', 'tok', newAt('prefix')),
+        brk(or(ne(ti('o', 'kid'), ti('m', 'kid')), ne(ti('o', 'off'), ti('m', 'off')), ne(ti('o', 'end'), ti('m', 'end')), flagsNe)),
+        brk(ne(ttext('oldText', 'o'), ttext('newText', 'm'))),
         set('prefix', add('prefix', I(1))),
       ]),
       ...(m.again ? [if_(eq('prefix', 'ask'), [set('prefix', 'pEnd')])] : []),
@@ -947,18 +950,18 @@ function relexAlignFn(m: RelexMode): Fn {
       while_(lt(add('prefix', 'suffix'), 'minN'), [
         let_('oi', 'int', sub(sub('oldN', I(1)), 'suffix')),
         let_('ni', 'int', sub(sub('newN', I(1)), 'suffix')),
-        let_('o', 'meta', at('toks', 'oi')),
-        let_('m', 'meta', newAt('ni')),
-        brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), flagsNe)),
+        let_('o', 'tok', at('tk', 'oi')),
+        let_('m', 'tok', newAt('ni')),
+        brk(or(ne(ti('o', 'kid'), ti('m', 'kid')), flagsNe)),
         ...(m.adjacent ? [
           let_('og', 'bool', F),
-          if_(gt('oi', I(0)), [set('og', eq(mi('o', 'off'), mi(at('toks', sub('oi', I(1))), 'end')))]),
+          if_(gt('oi', I(0)), [set('og', eq(ti('o', 'off'), ti(at('tk', sub('oi', I(1))), 'end')))]),
           let_('ng', 'bool', F),
-          if_(gt('ni', I(0)), [let_('mp', 'meta', newAt(sub('ni', I(1)))), set('ng', eq(mi('m', 'off'), mi('mp', 'end')))]),
+          if_(gt('ni', I(0)), [let_('mp', 'tok', newAt(sub('ni', I(1)))), set('ng', eq(ti('m', 'off'), ti('mp', 'end')))]),
           brk(ne('og', 'ng')),
         ] : []),
-        brk(or(ne(mi('m', 'off'), add(mi('o', 'off'), 'lenDelta')), ne(mi('m', 'end'), add(mi('o', 'end'), 'lenDelta')))),
-        brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
+        brk(or(ne(ti('m', 'off'), add(ti('o', 'off'), 'lenDelta')), ne(ti('m', 'end'), add(ti('o', 'end'), 'lenDelta')))),
+        brk(ne(ttext('oldText', 'o'), ttext('newText', 'm'))),
         set('suffix', add('suffix', I(1))),
       ]),
       ret('prefix', 'suffix'),
@@ -972,7 +975,7 @@ const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex, pMax: Ex = 
   call('relexAlign', oldText, oldToks, newText, newToks, I(-1), len(newToks), len(newToks), I(0), I(0), I(0), pMax);
 
 // The end of a windowed step: the document's two lists changed IN PLACE (the old tokens (rb, oIdx]
-// replaced by the window's, every token after them moved by delta), and
+// replaced by the window's, every token after them moved by delta: a meta holds no position), and
 // the step's alignment, taken from the window instead of computed over the file: the tokens up to
 // rb are kept and the ones after oIdx are the old ones moved, so relexAlign starts there and goes
 // on over the window's own tokens (an edit that leaves a token of the window as it was). It runs
@@ -981,7 +984,7 @@ const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex, pMax: Ex = 
 function relexSpliceFn(): Fn {
   return {
     name: 'relexSplice',
-    doc: 'A relex step\'s end: the window replaces the old tokens (rb, oIdx] of both lists in place, the tokens after it move by delta.\nReturns the lists and the step\'s alignment.',
+    doc: 'A relex step\'s end: the window replaces the old tokens (rb, oIdx] of both lists in place, the tokens after it move by delta (a meta holds no position).\nReturns the lists and the step\'s alignment.',
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'newText', ty: 'str' },
       { name: 'win', ty: 'metas' }, { name: 'scratch', ty: 'toks' }, { name: 'rb', ty: 'int' }, { name: 'oIdx', ty: 'int' }, { name: 'delta', ty: 'int' },
@@ -991,11 +994,11 @@ function relexSpliceFn(): Fn {
       let_('oldN', 'int', len('toks')),
       let_('wn', 'int', len('win')),
       let_('newN', 'int', sub(add(add('rb', 'wn'), 'oldN'), 'oIdx')),
-      { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'toks', 'newText', 'win', 'rb', 'wn', 'newN', 'delta', add('rb', I(1)), sub(sub('oldN', 'oIdx'), I(1)), 'oldN') },
+      { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'tk', 'newText', 'scratch', 'rb', 'wn', 'newN', 'delta', add('rb', I(1)), sub(sub('oldN', 'oIdx'), I(1)), 'oldN') },
       { k: 'spliceIn', list: 'toks', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('win'), n: x('wn') },
       { k: 'spliceIn', list: 'tk', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('scratch'), n: x('wn') },
       if_(ne('delta', I(0)), [
-        { k: 'shiftFrom', lists: ['toks', 'tk'], from: add(add('rb', I(1)), 'wn'), delta: x('delta') },
+        { k: 'shiftFrom', list: 'tk', from: add(add('rb', I(1)), 'wn'), delta: x('delta') },
       ]),
       ret('toks', 'tk', 'prefix', 'suffix'),
     ],
@@ -1014,7 +1017,7 @@ function relexSpliceFn(): Fn {
 // A kept token's R and its next token are unchanged by an edit (R <= ST), so after the splice only the anchor and the
 // window's tokens are asked again, the entries after the window move by the token delta, and so does F.
 const readToFn = (m: RelexMode): Fn => {
-  const rb: Expr = call(nm(m, 'relexReadsBefore'), 'text', 'off', 'kid', ...(m.total ? ['fl'] : []), ...rxArgs(m, 'toks', 'w')), oe: Expr = call('relexOverEnd', 'text', 'end', 'kid');
+  const rb: Expr = call(nm(m, 'relexReadsBefore'), 'text', 'off', 'kid', ...(m.total ? ['fl'] : []), ...rxArgs(m, 'toks', 'tk', 'w')), oe: Expr = call('relexOverEnd', 'text', 'end', 'kid');
   // relexOverEnd exists only for a mode with a token whose match can read past its end + 1, relexReadsBefore only for one with a
   // noted failed attempt (a dispatch arm of the look plan)
   const body: Stmt[] = !m.look.arms.length ? [ret(oe)] : !m.look.over.length ? [ret(rb)]
@@ -1036,14 +1039,14 @@ const flOf = (m: RelexMode, how: 'list' | 'fresh', text: string, w: Ex, list = '
 const walkReadsFn = (m: RelexMode): Fn => ({
   name: nm(m, 'relexWalkReads'),
   doc: 'Anchor rule (ii) by its definition, for validation: every token in (z, rb] asked; the anchor before the first one whose read\npasses st (rb when none does).',
-  params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, ...(m.total ? [{ name: 'tk', ty: 'toks' as const }] : []), { name: 'rb', ty: 'int' }, { name: 'z', ty: 'int' }, { name: 'st', ty: 'int' }],
+  params: [{ name: 'text', ty: 'str' }, ...readParams(m, 'toks', 'tk'), { name: 'rb', ty: 'int' }, { name: 'z', ty: 'int' }, { name: 'st', ty: 'int' }],
   ret: ['int'],
   body: [
     let_('out', 'int', 'rb'),
     let_('w', 'int', 'rb'),
-    while_(and(ge('w', I(0)), gt(mi(at('toks', 'w'), 'off'), 'z')), [
-      let_('wt', 'meta', at('toks', 'w')),
-      if_(gt(call(nm(m, 'relexReadTo'), 'text', mi('wt', 'off'), mi('wt', 'end'), mi('wt', 'kid'), ...flOf(m, 'fresh', 'text', 'w'), ...rxArgs(m, 'toks', 'w')), 'st'), [set('out', sub('w', I(1)))]),
+    while_(and(ge('w', I(0)), gt(ti(at('tk', 'w'), 'off'), 'z')), [
+      let_('wt', 'tok', at('tk', 'w')),
+      if_(gt(call(nm(m, 'relexReadTo'), 'text', ti('wt', 'off'), ti('wt', 'end'), ti('wt', 'kid'), ...flOf(m, 'fresh', 'text', 'w'), ...rxArgs(m, 'toks', 'tk', 'w')), 'st'), [set('out', sub('w', I(1)))]),
       set('w', sub('w', I(1))),
     ]),
     ret('out'),
@@ -1051,19 +1054,19 @@ const walkReadsFn = (m: RelexMode): Fn => ({
 });
 
 // Whether token w of toks is a long reader; its entry's R - off when it is (-1 otherwise).
-const longOf = (m: RelexMode, how: 'list' | 'fresh', text: string, toks: string, w: Ex, out: string): Stmt[] => [
+const longOf = (m: RelexMode, how: 'list' | 'fresh', text: string, w: Ex, out: string): Stmt[] => [
   let_(out, 'int', I(-1)),
-  if_(lt(add(w, I(1)), len(toks)), [
-    let_(`${out}t`, 'meta', at(toks, w)),
-    let_(`${out}r`, 'int', call(nm(m, 'relexReadTo'), text, mi(`${out}t`, 'off'), mi(`${out}t`, 'end'), mi(`${out}t`, 'kid'), ...flOf(m, how, text, w), ...rxArgs(m, toks, w))),
-    if_(gt(`${out}r`, add(mi(at(toks, add(w, I(1))), 'end'), I(1))), [set(out, sub(`${out}r`, mi(`${out}t`, 'off')))]),
+  if_(lt(add(w, I(1)), len('tk')), [
+    let_(`${out}t`, 'tok', at('tk', w)),
+    let_(`${out}r`, 'int', call(nm(m, 'relexReadTo'), text, ti(`${out}t`, 'off'), ti(`${out}t`, 'end'), ti(`${out}t`, 'kid'), ...flOf(m, how, text, w), ...rxArgs(m, 'toks', 'tk', w))),
+    if_(gt(`${out}r`, add(ti(at('tk', add(w, I(1))), 'end'), I(1))), [set(out, sub(`${out}r`, ti(`${out}t`, 'off')))]),
   ]),
 ];
 
 const lookSpliceFn = (m: RelexMode): Fn => ({
   name: nm(m, 'relexLookSplice'),
   doc: 'A relex step\'s change of the long readers (relexReadTo), after relexSplice replaced the old tokens (rb, oIdx] by the window\'s wn:\nthe anchor\'s and the window\'s tokens asked on the new text, the entries after them moved by the token delta, and the frontier.' + (m.total ? '\nflags: the new text\'s flagged tokens.' : ''),
-  params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, ...(m.total ? [{ name: 'flags', ty: 'ints' as const }] : []), { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'oIdx', ty: 'int' }, { name: 'wn', ty: 'int' }],
+  params: [{ name: 'text', ty: 'str' }, ...readParams(m, 'toks', 'tk'), ...(m.total ? [{ name: 'flags', ty: 'ints' as const }] : []), { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'oIdx', ty: 'int' }, { name: 'wn', ty: 'int' }],
   ret: ['ints'],
   body: [
     let_('fr', 'int', at('look', I(0))),
@@ -1085,7 +1088,7 @@ const lookSpliceFn = (m: RelexMode): Fn => ({
     let_('nw', 'ints', newList('ints')),
     let_('wEnd', 'int', add(add('rb', 'wn'), I(1))),
     for_('w', 'a', 'wEnd', [
-      ...longOf(m, 'list', 'text', 'toks', 'w', 'lr'),
+      ...longOf(m, 'list', 'text', 'w', 'lr'),
       if_(ge('lr', I(0)), [push('nw', 'w'), push('nw', 'lr')]),
     ]),
     let_('nfr', 'int', add('fr', 'td')),
@@ -1107,15 +1110,15 @@ const lookSpliceFn = (m: RelexMode): Fn => ({
 const lookOkFn = (m: RelexMode): Fn => ({
   name: nm(m, 'relexLookOk'),
   doc: 'Whether a document\'s long readers are a fresh count\'s below its frontier (validation).',
-  params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, ...(m.total ? [{ name: 'tk', ty: 'toks' as const }] : []), { name: 'look', ty: 'ints' }],
+  params: [{ name: 'text', ty: 'str' }, ...readParams(m, 'toks', 'tk'), { name: 'look', ty: 'ints' }],
   ret: ['bool'],
   body: [
     if_(eq(len('look'), I(0)), [ret(T)]),
     let_('fr', 'int', at('look', I(0))),
-    if_(gt('fr', len('toks')), [ret(F)]),
+    if_(gt('fr', len('tk')), [ret(F)]),
     let_('k', 'int', I(1)),
     for_('w', I(0), 'fr', [
-      ...longOf(m, 'fresh', 'text', 'toks', 'w', 'lr'),
+      ...longOf(m, 'fresh', 'text', 'w', 'lr'),
       if_(ge('lr', I(0)), [
         if_(ge(add('k', I(1)), len('look')), [ret(F)]),
         if_(or(ne(at('look', 'k'), 'w'), ne(at('look', add('k', I(1))), 'lr')), [ret(F)]),
@@ -1129,7 +1132,7 @@ const lookOkFn = (m: RelexMode): Fn => ({
 const readsAnchorFn = (m: RelexMode): Fn => ({
   name: nm(m, 'relexReadsAnchor'),
   doc: 'Anchor rule (ii): the anchor before the first token in (z, rb] whose read passes st (rb if none): the first long reader listed\n(relexLookSplice) that does, or else the first asked of those the list does not cover (from its frontier F on: recorded) and of\nthose a short read can pass (next token ending at st or after: d on). Returns it, the list, and whether check found the walk\'s.',
-  params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, ...(m.total ? [{ name: 'tk', ty: 'toks' as const }, { name: 'flags', ty: 'ints' as const }] : []), { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'st', ty: 'int' }, { name: 'check', ty: 'bool' }],
+  params: [{ name: 'oldText', ty: 'str' }, ...readParams(m, 'oldToks', 'tk'), ...(m.total ? [{ name: 'flags', ty: 'ints' as const }] : []), { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'st', ty: 'int' }, { name: 'check', ty: 'bool' }],
   ret: ['int', 'ints', 'bool'],
   body: [
     let_('stepOk', 'bool', T),
@@ -1146,10 +1149,10 @@ const readsAnchorFn = (m: RelexMode): Fn => ({
       let_('lh', 'int', add('rb', I(1))),
       while_(lt('lo', 'lh'), [
         let_('lm', 'int', shr(add('lo', 'lh'), I(1))),
-        if_(gt(mi(at('oldToks', 'lm'), 'off'), 'z'), [set('lh', 'lm')], [set('lo', add('lm', I(1)))]),
+        if_(gt(ti(at('tk', 'lm'), 'off'), 'z'), [set('lh', 'lm')], [set('lo', add('lm', I(1)))]),
       ]),
       let_('d', 'int', 'rb'),
-      while_(and(gt('d', I(0)), ge(mi(at('oldToks', 'd'), 'end'), 'st')), [set('d', sub('d', I(1)))]),
+      while_(and(gt('d', I(0)), ge(ti(at('tk', 'd'), 'end'), 'st')), [set('d', sub('d', I(1)))]),
       let_('fr', 'int', at('look', I(0))),
       let_('e', 'int', 'fr'),
       if_(lt('d', 'e'), [set('e', 'd')]),
@@ -1164,7 +1167,7 @@ const readsAnchorFn = (m: RelexMode): Fn => ({
       ]),
       while_(and(lt('j', 'ne'), lt(at('look', add(shl('j', I(1)), I(1))), 'e')), [
         let_('wi', 'int', at('look', add(shl('j', I(1)), I(1)))),
-        if_(gt(add(mi(at('oldToks', 'wi'), 'off'), at('look', add(shl('j', I(1)), I(2)))), 'st'), [set('hit', 'wi'), BREAK]),
+        if_(gt(add(ti(at('tk', 'wi'), 'off'), at('look', add(shl('j', I(1)), I(2)))), 'st'), [set('hit', 'wi'), BREAK]),
         set('j', add('j', I(1))),
       ]),
       // the tokens from max(lo, e) to rb, asked; one at the frontier is recorded and moves it
@@ -1172,12 +1175,12 @@ const readsAnchorFn = (m: RelexMode): Fn => ({
         let_('w', 'int', 'e'),
         if_(lt('w', 'lo'), [set('w', 'lo')]),
         while_(le('w', 'rb'), [
-          let_('wt', 'meta', at('oldToks', 'w')),
-          let_('r', 'int', call(nm(m, 'relexReadTo'), 'oldText', mi('wt', 'off'), mi('wt', 'end'), mi('wt', 'kid'), ...flOf(m, 'list', 'oldText', 'w'), ...rxArgs(m, 'oldToks', 'w'))),
+          let_('wt', 'tok', at('tk', 'w')),
+          let_('r', 'int', call(nm(m, 'relexReadTo'), 'oldText', ti('wt', 'off'), ti('wt', 'end'), ti('wt', 'kid'), ...flOf(m, 'list', 'oldText', 'w'), ...rxArgs(m, 'oldToks', 'tk', 'w'))),
           if_(eq('w', 'fr'), [
-            if_(and(lt(add('w', I(1)), len('oldToks')), gt('r', add(mi(at('oldToks', add('w', I(1))), 'end'), I(1)))), [
+            if_(and(lt(add('w', I(1)), len('tk')), gt('r', add(ti(at('tk', add('w', I(1))), 'end'), I(1)))), [
               push('look', 'w'),
-              push('look', sub('r', mi('wt', 'off'))),
+              push('look', sub('r', ti('wt', 'off'))),
             ]),
             set('fr', add('w', I(1))),
           ]),
@@ -1189,7 +1192,7 @@ const readsAnchorFn = (m: RelexMode): Fn => ({
       let_('rbr', 'int', 'rb'),
       if_(ge('hit', I(0)), [set('rbr', sub('hit', I(1)))]),
       // with validation, the walk over every token in (z, rb] must find the same anchor
-      if_(and('check', ne(call(nm(m, 'relexWalkReads'), 'oldText', 'oldToks', ...(m.total ? ['tk'] : []), 'rb', 'z', 'st'), 'rbr')), [set('stepOk', F)]),
+      if_(and('check', ne(call(nm(m, 'relexWalkReads'), 'oldText', ...readLists(m, 'oldToks', 'tk'), 'rb', 'z', 'st'), 'rbr')), [set('stepOk', F)]),
       set('out', 'rbr'),
     ]),
     ret('out', 'look', 'stepOk'),
@@ -1279,7 +1282,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     let_('hi', 'int', len('oldToks')),
     while_(lt('lo', 'hi'), [
       let_('mid', 'int', shr(add('lo', 'hi'), I(1))),
-      if_(lt(mi(at('oldToks', 'mid'), 'end'), ST), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
+      if_(lt(ti(at('oldTk', 'mid'), 'end'), ST), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
     ]),
     let_('maxIdx', 'int', sub('lo', I(1))),
     let_('rb', 'int', I(-1)),
@@ -1294,14 +1297,14 @@ function windowRelexStepFn(m: RelexMode): Fn {
         for_('i', 'rb0', len('oldToks'), [
           // a token ending at the edit start was decided by reading the unit there (its end + 1),
           // unless it is a template piece (it ends at its delimiter)
-          if_(gt(mi(at('oldToks', 'i'), 'end'), ST), [BREAK]),
+          if_(gt(ti(at('oldTk', 'i'), 'end'), ST), [BREAK]),
           // (in a total lex a piece ending at the end of input may be unterminated, or a zero-width
           // tail: it read to the end, so it anchors no edit there)
           ...(m.kidTpl.length && m.total
-            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), ST), or(ge(ST, len('oldText')), and(...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))))), [BREAK])]
+            ? [if_(and(eq(ti(at('oldTk', 'i'), 'end'), ST), or(ge(ST, len('oldText')), and(...m.kidTpl.map((k) => ne(ti(at('oldTk', 'i'), 'kid'), I(k)))))), [BREAK])]
             : m.kidTpl.length
-            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), ST), ...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))), [BREAK])]
-            : [if_(eq(mi(at('oldToks', 'i'), 'end'), ST), [BREAK])]),
+            ? [if_(and(eq(ti(at('oldTk', 'i'), 'end'), ST), ...m.kidTpl.map((k) => ne(ti(at('oldTk', 'i'), 'kid'), I(k)))), [BREAK])]
+            : [if_(eq(ti(at('oldTk', 'i'), 'end'), ST), [BREAK])]),
           if_(eq(mi(at('oldToks', 'i'), 'td'), I(0)), [set('rb', 'i'), BREAK]),
         ]),
         // None of those is at depth 0 (the edit is inside an element or a template, or after a tag in a root region):
@@ -1316,7 +1319,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
   if (looks(m)) {
     anchorSearch.push(
       { k: 'comment', text: 'Anchor rule (ii): no token at or before the anchor read the edit (relexReadsAnchor).' },
-      { k: 'letCall', names: ['rbr', 'look1', 'anchorOk'], call: call(nm(m, 'relexReadsAnchor'), 'oldText', 'oldToks', ...(m.total ? ['oldTk', 'flags'] : []), 'look', 'rb', ST, 'check') },
+      { k: 'letCall', names: ['rbr', 'look1', 'anchorOk'], call: call(nm(m, 'relexReadsAnchor'), 'oldText', ...readLists(m, 'oldToks', 'oldTk'), ...(m.total ? ['flags'] : []), 'look', 'rb', ST, 'check') },
       set('rb', 'rbr'),
       let_('stepOk', 'bool', 'anchorOk'),
     );
@@ -1328,25 +1331,27 @@ function windowRelexStepFn(m: RelexMode): Fn {
     }
   }
 
-  // Old token o at the shifted offset is interchangeable with t when its lexical identity and
+  // Old token ot (its meta: o) at the shifted offset is interchangeable with t when its lexical identity and
   // the lexer state after it match; then the rest of the old stream is adopted shifted.
   const same: Expr[] = [
-    eq(mi('o', 'kid'), ti('t', 'kid')),
-    eq(mi('o', 'end'), sub(ti('t', 'end'), 'delta')),
-    eq(mf('o', 'nl'), tnl('t')),
-    eq(mtext('oldText', 'o'), { k: 'substr', s: x('newText'), a: ti('t', 'off'), b: ti('t', 'end') }),
+    eq(ti('ot', 'kid'), ti('t', 'kid')),
+    eq(ti('ot', 'end'), sub(ti('t', 'end'), 'delta')),
+    eq(tnl('ot'), tnl('t')),
+    eq(ttext('oldText', 'ot'), { k: 'substr', s: x('newText'), a: ti('t', 'off'), b: ti('t', 'end') }),
   ];
   if (m.newline) same.push(eq(mi('o', 'fd'), 'flowDepth'));
   if (m.root) same.push(eq(mi('o', 'fd'), wordLo(rootWord())), eq(mi('o', 'pd'), shr(rootWord(), I(16))));
   if (m.elements || m.template) same.push(eq(mi('o', 'td'), I(0)));   // (the new token's depth: asked before the search)
+  // (whether the resync asks the old token's meta)
+  const readsMeta = m.newline || m.root || m.elements || m.template || m.regex;
   const pre: Stmt[] = [];
   if (m.regex) {
     pre.push(
       let_('newPrev', 'str', S('')),
       // the new token before t: the window's, or the anchor (a kept token: its text is the same in both texts)
-      if_(gt(len('win'), I(1)), [set('newPrev', mtext('newText', at('win', sub(len('win'), I(2)))))], [if_(ge('rb', I(0)), [set('newPrev', mtext('newText', at('oldToks', 'rb')))])]),
+      if_(gt(len('win'), I(1)), [set('newPrev', ttext('newText', at('scratch', sub(len('win'), I(2)))))], [if_(ge('rb', I(0)), [set('newPrev', ttext('newText', at('oldTk', 'rb')))])]),
       let_('oldPrev', 'str', S('')),
-      if_(ge('oIdx', I(1)), [set('oldPrev', mtext('oldText', at('oldToks', sub('oIdx', I(1)))))]),
+      if_(ge('oIdx', I(1)), [set('oldPrev', ttext('oldText', at('oldTk', sub('oIdx', I(1)))))]),
     );
     same.push(eq('newPrev', 'oldPrev'));
   }
@@ -1361,8 +1366,8 @@ function windowRelexStepFn(m: RelexMode): Fn {
     ...(by ? [let_('newToks', 'metas', call('relexCarried', 'movedToks', by, sub(add('rb', len('win')), oIdx)))] : []),
     ...(m.total ? [let_('newFlags', 'ints', call('relexFlagSplice', 'newText', 'newTk', 'flags', 'rb', oIdx, len('win')))] : []),
     ...(L ? [
-      let_('newLook', 'ints', call(nm(m, 'relexLookSplice'), 'newText', 'newToks', ...(m.total ? ['newFlags'] : []), 'look1', 'rb', oIdx, len('win'))),
-      if_(and('check', { k: 'not', e: call(nm(m, 'relexLookOk'), 'newText', 'newToks', ...(m.total ? ['newTk'] : []), 'newLook') }), [set('stepOk', F)]),
+      let_('newLook', 'ints', call(nm(m, 'relexLookSplice'), 'newText', ...readLists(m, 'newToks', 'newTk'), ...(m.total ? ['newFlags'] : []), 'look1', 'rb', oIdx, len('win'))),
+      if_(and('check', { k: 'not', e: call(nm(m, 'relexLookOk'), 'newText', ...readLists(m, 'newToks', 'newTk'), 'newLook') }), [set('stepOk', F)]),
       ret('newToks', 'newTk', 'newLook', ...FL, 'relexed', 'prefix', 'suffix', 'stepOk', err, ...STOP),
     ] : [ret('newToks', 'newTk', ...FL, 'relexed', 'prefix', 'suffix', err, ...STOP)]),
   ];
@@ -1371,7 +1376,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
   // of them is not the new token, no token before it can end the window, nor one before the window is twice as long (so the walks and
   // the stacks rebuilt here stay within a constant of the text lexed).
   const adoptCarried: Stmt[] = [
-    let_('oldStack', 'bools', call('reconstructParens', 'oldToks', 'oldText', 'oIdx')),
+    let_('oldStack', 'bools', call('reconstructParens', 'oldToks', 'oldTk', 'oldText', 'oIdx')),
     let_('dc', 'bool', ne(mf('o', 'lc'), 'lastClose')),
     let_('db', 'bool', ne(mf('o', 'lb'), 'lastBang')),
     if_(and({ k: 'not', e: or('dc', 'db') }, call('parenStacksEq', 'oldStack', 'parenHead')), adopt),
@@ -1402,11 +1407,11 @@ function windowRelexStepFn(m: RelexMode): Fn {
       let_('editEnd', 'int', add('start', len('ins'))),
       ...(m.inert ? [let_('from', 'int', call('relexInertStart', 'oldText', 'newText', 'start', 'end', 'editEnd'))] : []),
       ...anchorSearch,
-      { k: 'comment', text: 'The window: the meta of the tokens lexed from the anchor on (the tokens themselves are in scratch).' },
+      { k: 'comment', text: 'The window: the metas of the tokens lexed from the anchor on (the tokens themselves are in scratch).' },
       let_('win', 'metas', newList('metas')),
       let_('scanOff', 'int', I(0)),
       ...stateLets(m),
-      if_(ge('rb', I(0)), [let_('anchor', 'meta', at('oldToks', 'rb')), ...restoreFromAnchor(m)]),
+      if_(ge('rb', I(0)), [let_('anchorTk', 'tok', at('oldTk', 'rb')), ...(m.newline || m.regex || m.root ? [let_('anchor', 'meta', at('oldToks', 'rb'))] : []), ...restoreFromAnchor(m)]),
       let_('scratch', 'toks', newList('toks')),
       ...(m.regex ? [let_('minOld', 'int', I(0))] : []),
       let_('relexed', 'int', I(0)),
@@ -1421,18 +1426,18 @@ function windowRelexStepFn(m: RelexMode): Fn {
           L ? ret('oldToks', 'oldTk', 'look1', ...(m.total ? ['flags'] : []), 'relexed', STOP.length ? 'kept' : I(0), I(0), 'stepOk', 'err', ...STOP) : ret('oldToks', 'oldTk', ...(m.total ? ['flags'] : []), 'relexed', STOP.length ? 'kept' : I(0), I(0), 'err', ...STOP),
         ]),
         if_(eq(len('scratch'), 'before'), [BREAK]),
-        ...stepToks(m, 'scratch', [
+        ...stepToks(m, 'scratch', true, [
           push('win', metaOf(m, 't')),
           set('relexed', add('relexed', I(1))),
           // (a token inside a frame is no resync: asked before the search, which every token of an open element would make)
           if_(and(ge(ti('t', 'off'), 'editEnd'), ...(m.elements || m.template ? [eq(m.elements ? mi(last('win'), 'td') : depthNow(m), I(0))] : [])), [
-            let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
-            if_(ge('oIdx', m.regex ? 'minOld' : I(0)), [let_('o', 'meta', at('oldToks', 'oIdx')), ...pre, ...onCandidate]),
+            let_('oIdx', 'int', call('findTokAtOffKind', 'oldTk', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
+            if_(ge('oIdx', m.regex ? 'minOld' : I(0)), [let_('ot', 'tok', at('oldTk', 'oIdx')), ...(readsMeta ? [let_('o', 'meta', at('oldToks', 'oIdx'))] : []), ...pre, ...onCandidate]),
           ]),
           ...(STOP.length ? [if_(and(gt('left', I(0)), ge(ti('t', 'off'), 'editEnd')), [
             set('left', sub('left', I(1))),
             if_(eq('left', I(0)), [
-              let_('was', 'int', call('findTokAtOffKind', 'oldToks', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
+              let_('was', 'int', call('findTokAtOffKind', 'oldTk', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
               if_(or(lt('lim', I(0)), lt('was', I(0)), ne(mi(at('oldToks', 'was'), 'td'), mi(last('win'), 'td')), ne(mi(at('oldToks', 'was'), 'pd'), mi(last('win'), 'pd'))), [
                 let_('till', 'int', add('rb', I(1))),
                 ret('oldToks', 'oldTk', 'look1', 'relexed', 'till', I(0), 'stepOk', { k: 'some', e: { k: 'mkRec', rec: 'LexErr', fields: { kind: I(E_CUT), off: ti('t', 'end'), end: ti('t', 'end') } } }, 'scratch'),
@@ -1493,15 +1498,15 @@ function indentRelexStepFn(m: RelexMode): Fn {
         let_('hi', 'int', len('oldToks')),
         while_(lt('lo', 'hi'), [
           let_('mid', 'int', shr(add('lo', 'hi'), I(1))),
-          if_(le(mi(at('oldToks', 'mid'), 'end'), 'q'), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
+          if_(le(ti(at('oldTk', 'mid'), 'end'), 'q'), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
         ]),
         set('rb', sub('lo', I(1))),
         while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
         if_(ge('rb', I(0)), [
-          set('rec', call(IND_AT, 'oldText', 'oldToks', 'rb')),
-          set('from', mi(at('oldToks', 'rb'), 'end')),
+          set('rec', call(IND_AT, 'oldText', 'oldToks', 'oldTk', 'rb')),
+          set('from', ti(at('oldTk', 'rb'), 'end')),
           set('sp0', mi(at('oldToks', 'rb'), 'fd')),
-          set('kb', mi(at('oldToks', 'rb'), 'kid')),
+          set('kb', ti(at('oldTk', 'rb'), 'kid')),
         ]),
       ]),
       let_('relexed', 'int', I(0)),
@@ -1520,12 +1525,13 @@ function indentRelexStepFn(m: RelexMode): Fn {
         set('win', call(IND_META, 'newText', 'lexed', 'sp0', 'kb')),
         set('relexed', add('relexed', len('win'))),
         if_(or(failed('err'), lt('lim', I(0)), ge(tail(IND_TAIL.pos), len('newText'))), [set('done', T)], [
-          let_('t', 'meta', last('win')),
-          let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(mi('t', 'off'), 'delta'), mi('t', 'kid'))),
+          let_('t', 'tok', at('lexed', sub(len('win'), I(1)))),
+          let_('m', 'meta', last('win')),
+          let_('oIdx', 'int', call('findTokAtOffKind', 'oldTk', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
           if_(ge('oIdx', I(0)), [
             let_('o', 'meta', at('oldToks', 'oIdx')),
-            if_(and(eq(mi('t', 'td'), I(0)), eq(mi('o', 'td'), I(0)), eq(mi('o', 'end'), sub(mi('t', 'end'), 'delta')), eq(mi('o', 'fd'), mi('t', 'fd'))), [
-              let_('was', 'ints', call(IND_AT, 'oldText', 'oldToks', 'oIdx')),
+            if_(and(eq(mi('m', 'td'), I(0)), eq(mi('o', 'td'), I(0)), eq(ti(at('oldTk', 'oIdx'), 'end'), sub(ti('t', 'end'), 'delta')), eq(mi('o', 'fd'), mi('m', 'fd'))), [
+              let_('was', 'ints', call(IND_AT, 'oldText', 'oldToks', 'oldTk', 'oIdx')),
               let_('same', 'bool', T),
               for_('j', I(IND_AT_HEAD), len('was'), [if_(ne(at('was', 'j'), at('tail', sub('j', I(IND_AT_HEAD)))), [set('same', F)])]),
               if_('same', splice('oIdx', NO_ERR)),
@@ -1545,14 +1551,14 @@ function indentRelexStepFn(m: RelexMode): Fn {
 /** The arguments of a relexEdits call. A windowed relex TAKES the document's two lists (`toks`, `tk`: spelled as the target
  * hands a list over; the document assigns the returned ones) and its list of long readers (`look`, relexLookSplice: empty
  * in a new document, and wherever the document drops its token lists; it stays empty in a mode without reads past a token) and is told whether to check its alignment (a document with
- * validation on); a mode without one only reads the old meta (`toksRead`: spelled as the target lends a list). `goal`: the document's
+ * validation on); a mode without one only reads the old tokens (`tkRead`: spelled as the target lends a list). `goal`: the document's
  * goal word, passed where the lexer reads it (ParserIR.gates). */
-export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; toksRead: string; tk: string; look: string; edits: string; check: string; lim: string; goal: string }): string[] =>
-  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.edits, a.check, ...(relexMode(ir).stop ? [a.lim] : [])] : [a.text, a.toksRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
+export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; tkRead: string; tk: string; look: string; edits: string; check: string; lim: string; goal: string }): string[] =>
+  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.edits, a.check, ...(relexMode(ir).stop ? [a.lim] : [])] : [a.text, a.tkRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
 /** The arguments of a relexEditsTotal call: relexEditsArgs's, and a windowed relex also TAKES the document's flagged tokens
  * (`flags`, relexFlagSplice; a mode without a window counts them afresh). */
 export const relexEditsTotalArgs = (ir: ParserIR, a: Omit<Parameters<typeof relexEditsArgs>[1], 'lim'> & { flags: string }): string[] =>
-  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, a.check] : [a.text, a.toksRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
+  [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, a.check] : [a.text, a.tkRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
 /** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
 export const relexTakes = (ir: ParserIR): boolean => relexMode(ir).window;
 
@@ -1601,8 +1607,8 @@ const checkEditsFn = (): Fn => ({
   ],
 });
 
-// A copy of a meta list (its entries too: a windowed step moves them in place), for the alignment check.
-const copyMetas = (name: string, from: string): Stmt[] => [for_('j', I(0), len(from), [push(name, { k: 'shiftMeta', m: at(from, 'j'), delta: I(0) })])];
+// A copy of a token list (its entries too: a windowed step moves them in place), for the alignment check.
+const copyToks = (name: string, from: string): Stmt[] => [for_('j', I(0), len(from), [push(name, { k: 'shiftTok', t: at(from, 'j'), delta: I(0) })])];
 
 function relexEditsFn(m: RelexMode): Fn {
   const doc = m.total
@@ -1614,11 +1620,11 @@ function relexEditsFn(m: RelexMode): Fn {
   const retTy: Ty[] = ['str', 'metas', 'toks', 'ints', ...(m.total ? ['ints' as const] : []), 'int', 'idx', 'idx', 'bool', ERR, ...(m.stop && !m.total ? ['toks' as const, 'idx' as const] : [])];
   const STOP = m.stop && !m.total, stops = (toks: Ex, kept: Ex): Ex[] => (STOP ? [toks, kept] : []), stepStop = STOP ? ['stepLexed'] : [];
   if (!m.window) {
-    // every token is lexed again and the alignment is the computed one: the old meta is only read (relexEditsArgs);
+    // every token is lexed again and the alignment is the computed one: the old tokens are only read (relexEditsArgs);
     // the flagged tokens are counted afresh
     return {
       name: nm(m, RELEX_EDITS), doc: `${doc}\nThis lexer mode has no windowed relex: the whole text is re-lexed, and the alignment computed.`,
-      params: [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'edits', ty: 'edits' }, ...goalPar(m)], ret: retTy.slice(0, 3).concat(retTy.slice(4)),
+      params: [{ name: 'text', ty: 'str' }, { name: 'old', ty: 'toks' }, { name: 'edits', ty: 'edits' }, ...goalPar(m)], ret: retTy.slice(0, 3).concat(retTy.slice(4)),
       body: [
         let_('next', 'str', call('applyEdits', 'text', 'edits')),
         { k: 'letCall', names: ['meta', 'fresh', 'err'], call: call(nm(m, 'scanMetaToks'), 'next', ...goalArg(m)) },
@@ -1626,7 +1632,7 @@ function relexEditsFn(m: RelexMode): Fn {
         if_(failed('err'), [ret('next', 'meta', 'fresh', ...FL, I(0), I(0), I(0), T, 'err')]),
         ...(m.total ? [set('flags', call(LEX_FLAGS_FN, 'next', 'fresh'))] : []),
         let_('n', 'int', len('meta')),
-        { k: 'letCall', names: ['prefix', 'suffix'], call: alignOf('text', 'toks', 'next', 'meta') },
+        { k: 'letCall', names: ['prefix', 'suffix'], call: alignOf('text', 'old', 'next', 'fresh') },
         ret('next', 'meta', 'fresh', ...FL, 'n', 'prefix', 'suffix', T, 'err'),
       ],
     };
@@ -1634,12 +1640,15 @@ function relexEditsFn(m: RelexMode): Fn {
   const hold = m.hold && !m.total;
   const NOLOG: Ex[] = [...(STOP ? [m.leafToks !== undefined ? 'upTo' : 'lim', F] : []), ...(m.log ? [{ k: 'noLog' } as Expr] : [])];
   const stopped: (string | Ex)[] = hold ? ['steps', 'start', 'end'] : ['relexed', I(0), I(0)];
+  // With validation: the two lists a step is given are of the same tokens (one meta per token).
+  const paired = (toks: string, tk: string): Stmt => if_(and('check', ne(len(toks), len(tk))), [set('ok', F)]);
   // A text between two edits of a call is no text of the document, so it need not lex: where the lexer stops in one, that edit and the
   // rest of the call are one edit of the text before it (the step leaves its lists as they were when it returns an error).
   const joinRest = (names: string[], lists: string[], check: Ex[]): Stmt[] => [
     if_(and(failed('err'), gt('left', I(0))), [
       { k: 'letCall', names: ['all', 'from', 'to', 'till'], call: call('joinEdits', 'curText', 'edits', sub(sub(len('edits'), 'left'), I(1))) },
       set('relexed', add('relexed', 'stepRelexed')),
+      paired('stepToks', 'stepTk'),
       { k: 'setCall', names, call: call(nm(m, 'windowRelexStep'), 'curText', ...lists, 'all', 'from', 'to', { k: 'substr', s: x('all'), a: x('from'), b: x('till') }, ...check, ...NOLOG, ...goalArg(m)) } as Stmt,
       set('next', 'all'),
       ...(hold ? [set('start', 'from'), set('end', 'to')] : []),
@@ -1669,18 +1678,21 @@ function relexEditsFn(m: RelexMode): Fn {
       let_('suffix', 'idx', 'oldN'),
       let_('ok', 'bool', T),
       let_('left', 'idx', len('edits')),
-      let_('orig', 'metas', newList('metas')),
-      if_('check', copyMetas('orig', 'toks')),
+      let_('orig', 'toks', newList('toks')),
+      if_('check', copyToks('orig', 'tk')),
       { k: 'forEach', v: 'e', list: x('edits'), body: [
         ...(hold ? [let_('steps', 'int', sub(len('edits'), 'left'))] : []),
         set('left', sub('left', I(1))),
         { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'curText', 'e') },
         let_('ins', 'str', { k: 'editText', e: x('e') }),
+        // (one of the large blocks a key in a broken text makes and frees; Rust takes up to 0.55 ms for such a key in 1 MB of TSX, much of it
+        // page faults: measure that session, a tag typed at 32 file lengths, before adding another)
         let_('next', 'str', { k: 'splice', s: x('curText'), a: x('start'), b: x('end'), ins: x('ins') }),
         // (THE CUT: not in a text that may have too many tokens, which only a scan of all of it tells)
         ...(STOP && m.leafToks !== undefined ? [let_('upTo', 'int', 'lim'), if_(gt(len('next'), shr(I(m.leafToks), I(2))), [set('upTo', I(0))])] : []),
-        let_('before', 'metas', newList('metas')),
-        if_('check', copyMetas('before', 'toks')),
+        let_('before', 'toks', newList('toks')),
+        paired('toks', 'tk'),
+        if_('check', copyToks('before', 'tk')),
         ...(looks(m) ? [
           { k: 'letCall', names: ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err', ...stepStop], call: call(nm(m, 'windowRelexStep'), 'curText', 'toks', 'tk', 'look', ...FL, 'next', 'start', 'end', 'ins', 'check', ...NOLOG, ...goalArg(m)) } as Stmt,
           ...joinRest(['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : []), 'stepRelexed', 'p', 's', 'stepOk', 'err', ...stepStop], ['stepToks', 'stepTk', 'stepLook', ...(m.total ? ['stepFlags'] : [])], ['check']),
@@ -1701,7 +1713,7 @@ function relexEditsFn(m: RelexMode): Fn {
         ] : []),
         // each step's alignment is the one computed over the step's two lists
         if_('check', [
-          { k: 'letCall', names: ['cp', 'cs'], call: alignOf('curText', 'before', 'next', 'toks') },
+          { k: 'letCall', names: ['cp', 'cs'], call: alignOf('curText', 'before', 'next', 'tk') },
           if_(or(ne('cp', 'p'), ne('cs', 's')), [set('ok', F)]),
         ]),
         if_(lt('p', 'prefix'), [set('prefix', 'p')]),
@@ -1716,7 +1728,7 @@ function relexEditsFn(m: RelexMode): Fn {
       // ... and the call's names tokens the document's old and new list share: that many at the start, that many at
       // the end (several edits may leave more equal than any step kept: an edit and its undo)
       if_('check', [
-        { k: 'letCall', names: ['cp', 'cs'], call: alignOf('text', 'orig', 'curText', 'toks', 'prefix') },
+        { k: 'letCall', names: ['cp', 'cs'], call: alignOf('text', 'orig', 'curText', 'tk', 'prefix') },
         if_(or(lt('cp', 'prefix'), lt('cs', 'suffix')), [set('ok', F)]),
       ]),
       ...(m.leafToks !== undefined ? [let_('full', ERR, call(TOO_MANY, 'tk')),
@@ -1736,7 +1748,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const fns: Fn[] = m.leafToks !== undefined ? [tooManyFn(m.leafToks), tooLongFn()] : [];
   const u = new UnitSets();
   if (m.indent) fns.push(...indentRelexFns(m.indent), indFromExtern(m));
-  if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
+  if (!perToken(m)) fns.push(toMetaFn());
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
   fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));

@@ -2603,7 +2603,7 @@ ${rb ? '        self.cap_close(c);\n' : ''}        (q, 0)
         let Some(step) = self.tr.win.as_ref().and_then(|w| w.step) else { return self.kp_lex() };
         let mut w = self.tr.win.take().unwrap();
         if w.mt.is_empty() { w.mt = w.gm.clone(); w.ml = w.gl.clone(); }
-        self.tr.so.clear();
+${TRAIL_VERIFY ? `        if w.mt.len() != self.toks.to_vec().len() { panic!("the lexer states are not one per token"); }\n` : ''}        self.tr.so.clear();
         let (t, q, e) = step(self.src, &mut w, self.toks.to_vec(), o, &mut self.tr${lexReadsGoal(ir) ? ', self.gw' : ''});${sk ? '\n        self.tr.sl_ok = false;' : ''}
         if e.is_some() { w.step = None; }
         self.tr.win = Some(w);
@@ -3514,23 +3514,18 @@ ${ir.slash ? '        if let Some(w) = p.tr.win.take() { self.toks = w.gm; self.
   const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}${rowToksRs() ? ', held_tk: None' : ''}`;
   // (a typed AST has no document; the relex family is printed all the same: its limits and its reject are the parse's too, and
   // what nothing reaches is dropped)
-  return `${SHAPE_RS ? '' : 'pub struct Edit { pub start: usize, pub end: usize, pub text: String }\n'}/// Packed Doc-state token (16B). kind → kid+KIND_STR; text → src[off..end];
-/// nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
+  return `${SHAPE_RS ? '' : 'pub struct Edit { pub start: usize, pub end: usize, pub text: String }\n'}/// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): pd/fd/td are the
+/// paren, flow and frame depths, flags lc/lb/hd.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct AlignMeta { off: u32, end: u32, kid: u16, pd: u16, fd: u16, flags: u8, td: u8 }
-${RS_INLINE} fn am_nl(m: &AlignMeta) -> bool { m.flags & 1 != 0 }
-${RS_INLINE} fn am_lc(m: &AlignMeta) -> bool { m.flags & 2 != 0 }
-${RS_INLINE} fn am_lb(m: &AlignMeta) -> bool { m.flags & 4 != 0 }
-${RS_INLINE} fn am_hd(m: &AlignMeta) -> bool { m.flags & 8 != 0 }
-${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
-${RS_INLINE} fn am_cmt(m: &AlignMeta) -> bool { m.flags & 16 != 0 }
-${RS_INLINE} fn am_flw(m: &AlignMeta) -> bool { m.flags & 32 != 0 }
-` : ''}${RS_INLINE} fn am_text<'a>(src: &'a str, m: &AlignMeta) -> &'a str { &src[m.off as usize..m.end as usize] }
-${RS_INLINE} fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8${ir.indent ? ', fl: u8' : ''}) -> AlignMeta {
-    AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3)${ir.indent ? ' | (fl << 3)' : ''} }
+struct AlignMeta { pd: u16, fd: u16, flags: u8, td: u8 }
+${RS_INLINE} fn am_lc(m: &AlignMeta) -> bool { m.flags & 1 != 0 }
+${RS_INLINE} fn am_lb(m: &AlignMeta) -> bool { m.flags & 2 != 0 }
+${RS_INLINE} fn am_hd(m: &AlignMeta) -> bool { m.flags & 4 != 0 }
+${RS_INLINE} fn mk_align(fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8) -> AlignMeta {
+    AlignMeta { pd, fd, td, flags: (lc as u8) | ((lb as u8) << 1) | ((hd as u8) << 2) }
 }
-${RS_INLINE} fn shift_align(m: &AlignMeta, delta: isize) -> AlignMeta {
-    AlignMeta { off: (m.off as isize + delta) as u32, end: (m.end as isize + delta) as u32, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td }
+${RS_INLINE} fn shift_tok(t: &Tok, delta: isize) -> Tok {
+    Tok { off: t.off.wrapping_add(delta as u32), end: t.end.wrapping_add(delta as u32), ..*t }
 }
 ${SHAPE_RS ? '' : `/// What the last edit re-used and re-lexed (\`Doc::alignment\` returns it).
 pub struct Align { pub old_n: usize, pub new_n: usize, pub prefix: usize, pub suffix: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>, pub tree_eq: Option<bool> }
@@ -3555,7 +3550,7 @@ fn doc_keep_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>, t: Vec<Tok>) { *b.toks_
 fn doc_keep_scratch<B: Builder>(b: &mut B, mut s: Vec<B::H>) { if let Some(w) = b.workspace_mut() { s.clear(); w.scratch = s; } }
 ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
-    // The tokens twice, one tk per toks: the relex metadata (toks) and the lexer's tokens (tk), both
+    // The lexer's tokens (tk) and the lexer state after each (toks, one meta per token), both
     // made by the scan and by the relex of an edit (relex-family.ts); the lexer's are kept once (doc_tk).
     toks: Vec<AlignMeta>,
     tk: Vec<Tok>,${shared.relexTakes(ir) ? `
@@ -3702,7 +3697,7 @@ const slResRs = (ir: ParserIR, to = '_'): string => (hasSlashSkips(ir) ? `, ${to
 
 // A document's relexEdits call (relex-family.ts relexEditsArgs): a windowed relex takes the two lists out of the
 // document (it changes them in place and returns them); a mode without one reads the old meta where it is.
-const RS_RELEX_ARGS = { text: '&self.text', toks: 'std::mem::take(&mut self.toks)', toksRead: '&self.toks', tk: 'doc_take_tk(&mut self.b, &mut self.tk)', look: 'std::mem::take(&mut self.look)', edits: 'edits', check: 'self.validate', lim: 'lim', goal: 'self.gw as isize' };
+const RS_RELEX_ARGS = { text: '&self.text', toks: 'std::mem::take(&mut self.toks)', tkRead: 'doc_tk(&self.b, &self.tk)', tk: 'doc_take_tk(&mut self.b, &mut self.tk)', look: 'std::mem::take(&mut self.look)', edits: 'edits', check: 'self.validate', lim: 'lim', goal: 'self.gw as isize' };
 
 /** Emit Builder trait, CstBuilder/SlimBuilder, sole Parser machine, and parse_with helpers. */
 // The `ahead` test's table: whether a token is in tokenSets[k] (see tokenSetBits).
@@ -4829,9 +4824,9 @@ pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
 
 const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', idxs: 'u32', edits: 'Edit' };
 const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', byte: 'u8', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
-const RS_META: Record<MetaInt, string> = { off: 'u32', end: 'u32', kid: 'u16', pd: 'u16', fd: 'u16', td: 'u8' };
+const RS_META: Record<MetaInt, string> = { pd: 'u16', fd: 'u16', td: 'u8' };
 const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
-const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8', fl: 'u8' };
+const RS_MK: Record<keyof MkMeta, string> = { fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
@@ -5052,11 +5047,11 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       tokNl: (cx, t) => cx.atom(`${rsWrap(t, ATOM)}.nl`, 'bool', 'bool'),
       editInt: (cx, e, f) => cx.atom(`${e.c}.${f}`, 'int', 'usize'),
       editText: (cx, e) => cx.atom(`${e.c}.text.as_str()`, 'str', 'str', { owned: false }),
-      metaText: (cx, t, m) => cx.atom(`am_text(${cx.str(t)}, ${cx.ref(m)})`, 'str', 'str', { owned: false }),
+      tokText: (cx, s, t) => cx.atom(`tok_text(${cx.str(s)}, ${cx.ref(t)})`, 'str', 'str', { owned: false }),
       substr: (cx, s, a, b) => ({ c: `&${rsWrap(s, ATOM)}[${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}]`, ty: 'str', nat: 'str', prec: 90, owned: false }),
       lidOf: (cx, s) => cx.atom(`lid_of(${cx.str(s)}.as_bytes())`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([f, r]) => cx.coerce(r, RS_MK[f])).join(', ')})`, 'meta', 'meta'),
-      shiftMeta: (cx, m, d) => cx.atom(`shift_align(${cx.ref(m)}, ${cx.coerce(d, 'isize')})`, 'meta', 'meta'),
+      shiftTok: (cx, t, d) => cx.atom(`shift_tok(${cx.ref(t)}, ${cx.coerce(d, 'isize')})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => cx.atom(`str_splice(${cx.str(s)}, ${cx.coerce(a, 'usize')}, ${cx.coerce(b, 'usize')}, ${cx.str(ins)})`, 'str', 'str', { owned: true }),
@@ -5071,10 +5066,9 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       push: (_cx, l, rs) => [rs.length === 1 ? `${l}.push(${rs[0]!.c});` : `${l}.extend_from_slice(&[${rs.map((r) => r.c).join(', ')}]);`],
       truncate: (cx, l, r) => [`${l}.truncate(${cx.coerce(r, 'usize')});`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
-      // (the slices zipped: no bounds check; one loop, both lists read at once: a loop per list took more time on a 9 MB text)
-      shiftFrom: (cx, lists, from, d) => ['{', `    let (from, by) = (${cx.coerce(from, 'usize')}, ${cx.coerce(d, 'isize')} as u32);`,
-        `    for (a, b) in ${lists[0]!.id}[from..].iter_mut().zip(&mut ${lists[1]!.id}[from..]) { ${['a', 'b'].map((e) => `${e}.off = ${e}.off.wrapping_add(by); ${e}.end = ${e}.end.wrapping_add(by);`).join(' ')} }`, '}'],
-      carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.pd = (e.pd as isize + ${cx.coerce(d, 'isize')}) as u16; e.flags ^= (${cx.coerce(f, 'isize')} << 1) as u8; }`],
+      // (over the slice: no bounds check)
+      shiftFrom: (cx, l, from, d) => [`{ let by = ${cx.coerce(d, 'isize')} as u32; for e in &mut ${l}[${cx.coerce(from, 'usize')}..] { e.off = e.off.wrapping_add(by); e.end = e.end.wrapping_add(by); } }`],
+      carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.pd = (e.pd as isize + ${cx.coerce(d, 'isize')}) as u16; e.flags ^= ${cx.coerce(f, 'isize')} as u8; }`],
       for: (cx, v, from, to, body) => [`for ${v} in ${cx.coerce(from, 'isize')}..${cx.coerce(to, 'isize')} {`, ...rsBlock(body), '}'],
       forEach: (v, l, body) => [`for ${v} in ${l} {`, ...rsBlock(body), '}'],
       destructure: (_cx, s) => {
@@ -5808,8 +5802,7 @@ pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, 
 /// only at an invalid escape in a template: the document then holds no tokens and no tree, that
 /// error (lex_error), and the next edit relexes the whole text.
 pub struct TotalDoc {
-    // the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-    // (the lexer's tokens are kept once, in b.toks)
+    // as Doc's: the lexer state after each token of the total lex (those tokens: b.toks)
     text: String, toks: Vec<AlignMeta>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''}
     // the flagged tokens (lex_flags: an unknown character, or a token with a lexer diagnostic), kept by the relex
     flags: Vec<isize>,
@@ -5871,7 +5864,7 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         check_edits(&self.text, edits);
 ` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
         let old_tk: Vec<Tok> = if self.validate { ${totTkRs}.clone() } else { Vec::new() };
-` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, { ...RS_RELEX_ARGS, tk: ir.slash ? 'match self.tr.gs.take() { Some(t) => t, None => std::mem::take(&mut self.b.toks) }' : 'std::mem::take(&mut self.b.toks)', flags: 'std::mem::take(&mut self.flags)' })};
+` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, { ...RS_RELEX_ARGS, tk: ir.slash ? 'match self.tr.gs.take() { Some(t) => t, None => std::mem::take(&mut self.b.toks) }' : 'std::mem::take(&mut self.b.toks)', tkRead: '&self.b.toks', flags: 'std::mem::take(&mut self.flags)' })};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&self.text, edits) } else { text };
         self.toks = if err.is_some() { Vec::new() } else { toks };

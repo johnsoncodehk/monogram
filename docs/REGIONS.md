@@ -681,13 +681,15 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
 ## A document's tokens
 
 An incremental document (`createDoc` / `NewDoc` / `Doc::new`, the builder and total documents too)
-keeps its tokens twice, one entry per token in each list: the relex metadata (the lexer state after
-the token: depths, flags) and the lexer's own token, which the parser reads. Both lists are made in
+keeps two lists, one entry per token in each: the lexer's own token (kind, span, flags), which the parser
+reads, and the lexer state after it (`AlignMeta`: depths, and three flags of the regex rule). What a token is,
+the relex too reads from the first list. Both lists are made in
 one place, the scan of a new document (`scanMetaToks`) and the relex of an edit (`windowRelexStep`,
 `src/ir/relex-family.ts`): the tokens before the anchor are kept, the window's are the ones the lexer
-just made, the suffix is the old one moved by the edit's length. A token is never derived from its
-metadata and the text again, so its literal id has one source, the lexer. With validation on, a
-document compares both lists with a fresh scan's after every edit (`checkStreamEq`), every field.
+just made, the suffix is the old one moved by the edit's length (its states hold no position). A token is never derived
+from the text again, so its literal id has one source, the lexer. With validation on, a document compares the
+lengths of the two lists before every step of a relex, and both lists with a fresh scan's after every edit
+(`checkStreamEq`), every field.
 
 An edit changes the two lists IN PLACE (`relexSplice`): the window's entries replace the old ones
 between the anchor and the resync point, and every entry after them is moved by the edit's length

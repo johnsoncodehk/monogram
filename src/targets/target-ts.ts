@@ -2045,8 +2045,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const recording = typeof builder.shift === 'function';
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
-  // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
-  // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
+  // The document's tokens (tk: the lexer's, which the parser reads) and the lexer state after each (prevToks, one meta per token),
+  // both made by the scan and by the relex of an edit (relex-family.ts).
   let [prevToks, tk, lexErr${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToks(src${gwTs(ir, '_goalWord(goal)')});${hasSlashSkips(ir) ? ' _sl = sl; _slOf = tk;' : ''}${tsTarget.shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}${tsTarget.shared.relexHolds(ir) ? `
@@ -2100,7 +2100,7 @@ ${stop ? `      let lim = recording && st.tb !== null && (stuck || edits.length 
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr${stop ? ', lexed, kept' : ''}] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate', lim: 'lim', goal: '_gw' })};
+      const [nextText, nextToks, nextTk, ${takes ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr${stop ? ', lexed, kept' : ''}] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', tkRead: 'tk', tk: 'tk', look: 'look', edits: H ? 'todo' : 'edits', check: 'validate', lim: 'lim', goal: '_gw' })};
       text = nextErr === null ? nextText : applyEdits(${H ? 'text' : 'oldText'}, edits);
       prevToks = nextToks;
       tk = nextTk;${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${takes ? `
@@ -2286,25 +2286,17 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
 }
 ` : ''}`;
   const code = `export type Edit = { start: number; end: number; text: string };
-// Packed Doc-state token. kind → kid+KIND_STR; text → src.slice(off,end);
-// nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
-// All constructions go through mk_align/shift_align for V8 hidden-class monomorphism.
-type AlignMeta = { off: number; end: number; kid: number; pd: number; fd: number; flags: number; td: number };
-function am_nl(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
-function am_lc(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
-function am_lb(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
-function am_hd(m: AlignMeta): boolean { return (m.flags & 8) !== 0; }
-${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
-function am_cmt(m: AlignMeta): boolean { return (m.flags & 16) !== 0; }
-function am_flw(m: AlignMeta): boolean { return (m.flags & 32) !== 0; }
-` : ''}function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
-function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number' : ''}): AlignMeta {
-  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3)' : ''}, td };
+// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): pd/fd/td are the
+// paren, flow and frame depths, flags lc/lb/hd. All constructions go through mk_align for V8 hidden-class monomorphism.
+type AlignMeta = { pd: number; fd: number; flags: number; td: number };
+function am_lc(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
+function am_lb(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
+function am_hd(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
+function mk_align(fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number): AlignMeta {
+  return { pd, fd, flags: (lc ? 1 : 0) | (lb ? 2 : 0) | (hd ? 4 : 0), td };
 }
-function shift_align(m: AlignMeta, delta: number): AlignMeta {
-  return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
-}
-// A document's token moved by delta (mk_tok's field order: one object shape for every Tok), and token equality.
+// A token moved by delta (mk_tok's field order: one object shape for every Tok).
+function shift_tok(t: Tok, delta: number): Tok { return { off: t.off + delta, end: t.end + delta, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }; }
 // list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
 ${recovery && ir.slash ? `// _kw: a list whose replaced elements are wanted (relexWin); _kr, from index _ka on: those.
 let _kw: unknown = null, _kr: Tok[] | null = null, _ka = 0;
@@ -2499,14 +2491,14 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       tokNl: (cx, t) => cx.atom(`${tsWrap(t, ATOM)}.nl`, 'bool', 'bool'),
       editInt: (cx, e, f) => cx.atom(`${e.c}.${f}`, 'int', 'number'),
       editText: (cx, e) => cx.atom(`${e.c}.text`, 'str', 'str'),
-      metaText: (cx, t, m) => cx.atom(`am_text(${t.c}, ${m.c})`, 'str', 'str'),
+      tokText: (cx, s, t) => cx.atom(`tok_text(${s.c}, ${t.c})`, 'str', 'str'),
       substr: (cx, s, a, b) => cx.atom(`${tsWrap(s, ATOM)}.slice(${a.c}, ${b.c})`, 'str', 'str'),
       lidOf: (cx, s) => cx.atom(`lid_of(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([, r]) => r.c).join(', ')})`, 'meta', 'meta'),
-      shiftMeta: (cx, m, d) => cx.atom(`shift_align(${m.c}, ${d.c})`, 'meta', 'meta'),
+      shiftTok: (cx, t, d) => cx.atom(`shift_tok(${t.c}, ${d.c})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `tok_eq(${a.c}, ${b.c})`, ty: 'bool', nat: 'bool', prec: ATOM }),
       metaEq: (_cx, a, b) => ({
-        c: ['off', 'end', 'kid', 'pd', 'fd', 'flags', 'td'].map((f) => `${a.c}.${f} === ${b.c}.${f}`).join(' && '),
+        c: ['pd', 'fd', 'flags', 'td'].map((f) => `${a.c}.${f} === ${b.c}.${f}`).join(' && '),
         ty: 'bool', nat: 'bool', prec: TS_OPS.and[1],
       }),
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
@@ -2520,11 +2512,10 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       push: (_cx, l, rs) => [`${l}.push(${rs.map((r) => r.c).join(', ')});`],
       truncate: (_cx, l, r) => [`${l}.length = ${r.c};`],
       spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
-      // (a Tok and a meta are objects the list holds: moved where they are)
-      // (one loop: a token's Tok and meta lie side by side in memory, and a loop per list took twice the time on a 9 MB text)
-      shiftFrom: (_cx, lists, from, d) => [`for (let j = ${from.c}; j < ${lists[0]!.id}.length; j++) {`, ...lists.map((l) => `  ${l.id}[j].off += ${d.c}; ${l.id}[j].end += ${d.c};`), '}'],
+      // (a Tok is an object the list holds: moved where it is)
+      shiftFrom: (_cx, l, from, d) => [`for (let j = ${from.c}; j < ${l}.length; j++) { ${l}[j].off += ${d.c}; ${l}[j].end += ${d.c}; }`],
       // (in a document's parse the list is a copy whose entries are the document's: the entry is copied first)
-      carryAt: (_cx, l, i, d, f) => [`${SLASH_TS ? `if (_gm !== null) ${l}[${i.c}] = { ...${l}[${i.c}] }; ` : ''}${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${tsWrap(f, ATOM)} << 1;`],
+      carryAt: (_cx, l, i, d, f) => [`${SLASH_TS ? `if (_gm !== null) ${l}[${i.c}] = { ...${l}[${i.c}] }; ` : ''}${l}[${i.c}].pd += ${d.c}; ${l}[${i.c}].flags ^= ${f.c};`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
       forEach: (v, l, body) => [`for (const ${v} of ${l}) {`, ...tsBlock(body), '}'],
       destructure: (_cx, s) => {
@@ -2915,7 +2906,7 @@ function relexWin(o: number): number {${relexCuts(ir) ? '\n  if (cutOff(_lxK)) {
     if (_deepAt >= 0) _deepAt = enAt(dpo);${tf ? ' if (_tf >= 0) _tf = enAt(tfo);' : ''}
 ${cap ? '    if (cut) _cf = toks, toks = capCut();\n' : ''}    toksNew(); relexWin_r1 = 0; return q;
   }` : ''}
-${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  ${recovery ? 'const n = toks.length; _kw = toks; _kr = null;\n  ' : ''}const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false${relexCuts(ir) ? ', 0, false' : ''}${gwTs(ir, '_gw')});
+${hasRebind(ir) ? '  const cut = _cc >= 0; if (cut) toks = _cf;\n' : ''}  ${recovery ? 'const n = toks.length; _kw = toks; _kr = null;\n  ' : ''}${TRAIL_VERIFY ? `if (_mt!.length !== toks.length) throw new Error('the lexer states are not one per token');\n  ` : ''}const [m, t, l, , p, s, , err] = windowRelexStep(_src, _mt!, toks, _lk, _src, o, o + 1, "/", false${relexCuts(ir) ? ', 0, false' : ''}${gwTs(ir, '_gw')});
   let q = p, r = s;
   if (err === null) { _mt = m; toks = t; _lk = l; } else {
     const u = toks; [_mt, toks] = scanMetaToks(_src${gwTs(ir, '_gw')}); _lk = []; _lxBad = true; r = 0;
@@ -3372,7 +3363,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   const validate = opts?.validate === true;${ir.goals ? `
   const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}
   let text = src;
-  // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
+  // as in createDoc: the total lex's tokens (ts) and the lexer state after each (meta)
   let [meta, ts, err${hasSlashSkips(ir) ? ', sl' : ''}] = scanMetaToksTotal(src${gwTs(ir, '_goalWord(goal)')});${hasSlashSkips(ir) ? ' _sl = sl; _slOf = ts;' : ''}
   if (err !== null) { meta = []; ts = []; }${shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
@@ -3439,7 +3430,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate', goal: '_goalWord(goal)' })};
+      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', tkRead: 'ts', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate', goal: '_goalWord(goal)' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
