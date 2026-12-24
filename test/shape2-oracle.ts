@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { scratchDir } from './scratch.ts';
+import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 import { createParser, type CstLeaf, type CstNode } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { armNameOf, evaluator, ShapeUnmapped, type Shape, type ShapeNode } from '../src/shape/shape2-eval.ts';
@@ -196,10 +197,13 @@ export type BuiltBoard = {
   // bound is one per invocation in a valid program (a led's left is re-parsed at most once).
   restarts: number; restartsOverBound: number;
 };
+/** The typed parsers runBuilt has loaded, by shape name. */
+const typedParsers = new Map<string, { parse: (src: string) => unknown }>();
 export async function runBuilt(shape: OracleShape, corpus: string, paths: string[], samples = 6): Promise<BuiltBoard[]> {
   const file = join(scratchDir('shape2-oracle'), `built-${shape.name}.ts`);
   writeFileSync(file, emitParser(shape.grammar, tsTarget, { shape: shape.shape }));
   const m = await import(file);
+  typedParsers.set(shape.name, m);
   const arms = m.shapeArms as { rule: string; arm: string }[];
   const parser = createParser(shape.grammar);
   const boards = BUILT_VIEWS.map((view): BuiltBoard => ({ shape: shape.name, corpus, view, files: paths.length, filesRejected: 0, units: 0, outOfShape: 0, unsupported: 0, notBuilt: 0, compared: 0, identical: 0, reasons: {}, samples: [], restarts: 0, restartsOverBound: 0 }));
@@ -245,6 +249,20 @@ export async function runBuilt(shape: OracleShape, corpus: string, paths: string
   const rs = (m.shapeRestarts?.() ?? { restarts: 0, overBound: 0 }) as { restarts: number; overBound: number };
   for (const b of boards) { b.restarts = rs.restarts; b.restartsOverBound = rs.overBound; }
   return boards;
+}
+/** Around the nesting limit, the texts whose verdict or words the typed parser (runBuilt has loaded it) gives other than the
+ * plain one: a left operand is read a second time once it is known to be a pattern, and the limit may be met before that. */
+export async function limitDiffers(shape: OracleShape): Promise<string[]> {
+  const plain = join(scratchDir('shape2-oracle'), `plain-${shape.name}.ts`);
+  writeFileSync(plain, emitParser(shape.grammar, tsTarget));
+  const say = (m: { parse: (src: string) => unknown }, src: string): string => { try { m.parse(src); return 'accepted'; } catch (e) { return String(e); } };
+  const a = typedParsers.get(shape.name)!, b = await import(plain), out: string[] = [];
+  for (const core of ['[a] = [c] = d', '{a} = [c] = d', 'x = [a] = {c} = d', '[a, [b]] = [c] = d', 'f([a] = [c] = d)', '`${[a] = [c] = d}`', '[a] = async () => d', '[a].b = [c] = d'])
+    for (let n = DEPTH_LIMIT - 7; n <= DEPTH_LIMIT + 1; n++) {
+      const src = `${'('.repeat(n)}${core}${')'.repeat(n)};`, typed = say(a, src), want = say(b, src);
+      if (typed !== want) out.push(`${core} in ${n} parentheses: typed ${typed.slice(0, 160)}, plain ${want.slice(0, 160)}`);
+    }
+  return out;
 }
 export function formatBuilt(b: BuiltBoard): string {
   return [
@@ -335,6 +353,7 @@ if (import.meta.main) {
       if (!was) problems.push(`${key}: no record (run with --check --write)`);
       else if (b.compared < was.compared) problems.push(`${key}: compared ${was.compared} -> ${b.compared}`);
     }
+    problems.push(...await limitDiffers(await shapeOf('estree')));
     if (write) { writeFileSync(RECORD, JSON.stringify(next, null, 1) + '\n'); console.log(`recorded ${RECORD.pathname}`); }
     else if (problems.length) { console.error(`shape2-oracle: REGRESSION against the record:\n  ${problems.join('\n  ')}`); process.exit(1); }
     else console.log('shape2-oracle: no regression against the record');

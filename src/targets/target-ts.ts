@@ -3714,6 +3714,8 @@ ${plan.restarts.map((x) => `const _SPN_${x.rule}: boolean[] = ${J(plan.arms.map(
 let _stop = -1, _rsCount = 0, _rsOver = 0;
 export function shapeRestarts(): { restarts: number; overBound: number } { return { restarts: _rsCount, overBound: _rsOver }; }
 function _rsRun(k: number, v: any, p0: number, b: number, stop: number, minBp: number, f: (m: number) => boolean): void {
+  // Past the nesting limit every entry fails, this one too: the text is rejected with the limit's own error.
+  if (_deepAt >= 0) return;
   _n = b; back(p0);
   const o = _iv[k], s = _stop;
   _iv[k] = v; _stop = stop;
