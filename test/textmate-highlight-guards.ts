@@ -88,6 +88,19 @@ const cases: Case[] = [
     ...drawn('members below an open list of types', 'meta.object-literal.key')(scope, ['a = {', '  b: c<D,', '  e: 1,', '  f: g<H', '  i: 2,', '};'], ['2 e', '4 i']),
     ...types(scope, ['a = b<', '  <C>(d: C) => E,', '  F extends G', '    ? H', '    : I', '>(j);'], ['1 E', '2 F', '3 H', '4 I']),
   ]),
+  // The operand of a type that a line leaves out is not the member, the call or the statement on the next one; a type there is.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('members below a type left out', 'variable.object.property')(scope, ['interface A {', '  a: keyof', '  b: c;', '  d: typeof', '  readonly e?: f;', '}'], ['2 b', '4 e']),
+    ...callees(scope, ['{', '  let a: keyof', '  b(c);', '  d = e as', '  f.g(h);', '}'], ['2 b', '4 g']),
+    ...drawn('a statement below a type left out', 'keyword.control')(scope, ['{', '  let a: typeof', '  if (b) c();', '  return d;', '}'], ['2 if', '3 return']),
+    ...types(scope, ['let a: keyof', '  B;', 'c = d as', '  E;', 'type F = G &', '  H.I;'], ['1 B', '3 E', '5 I']),
+    ...drawn('a comment below a statement in a return type', 'comment.block')(scope, ['declare function a(): {', '  b: c;', '  let d: typeof', '  /** e */', '  f: g;', '};'], ['3  e ']),
+  ]),
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('strings below a `<` that may be a list or a comparison', 'string.quoted.double')(scope, ['a = [', '  b<C,', '  "d-e",', '  "f",', ']; g = "h";'], ['2 d-e', '3 f', '4 h']),
+    ...drawn('a statement behind the bracket around it', 'storage.type')(scope, ['a = [', '  b<C,', '  "d",', ']', 'const e = 1;'], ['4 const']),
+  ]),
+  ...drawn('attributes below a list of types typed between them', 'entity.other.attribute-name')('source.tsx', ['<A', '  b<C,', '  d-e={f}', '  g="h"', '/>'], ['2 d-e', '3 g']),
   ...drawn('tags below an open list of types', 'entity.name.tag')('source.tsx', ['a = b<C,', '  <div d="e">f</div>', 'g = h<I', '  </p>'], ['1 div']),
   ...drawn('an element below an unfinished interface', 'entity.name.tag')('source.tsx', ['interface A {', 'const b = () => (', '  <div>', '    <p c="d">e</p>', '  </div>', ');'], ['2 div', '3 p']),
   // A handler over lines ends at its quote, whatever the script grammar leaves open there.

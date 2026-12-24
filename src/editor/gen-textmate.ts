@@ -921,13 +921,16 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // one is being typed (`tagBreak` below). (No `\G` for "right behind the name": it doubles what the tag's patterns cost to compile.)
   const quotes = view.tagTokens.flatMap(t => tokenPatternStringDelimiters(t));
   const behindName = `(?<=[^\\s${quotes.map(escapeForCharClass).join('')}])`;
+  // It ends at a line that begins with an attribute too: `foo<Bar,` typed between the attributes of a tag.
   const tagTypeArgsInclude: { include: string }[] = [];
+  const nameChar = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}\\\\]`;
+  const attributeAtLine = plan.assigns.length ? `|^(?=\\s*(?:${nameChar}|-)+\\s*(?:${plan.assigns.map(escapeRegex).join('|')})(?!${c}))` : '';
   if (view.typeArgRule) {
     result[K('tag-type-arguments')] = {
       name: typeParamsMeta,
       begin: `${behindName}(${o})`,
       beginCaptures: { '1': { name: tpBegin } },
-      end: `(${c})`,
+      end: `(${c})${attributeAtLine}`,
       endCaptures: { '1': { name: tpEnd } },
       patterns: [{ include: '#type-inner' }],
     };
@@ -948,7 +951,6 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // It ends also at the next tag's `tagOpen` (`<Field id` being typed above `<Radio …/>`), which is then drawn as the tag it is; a
   // `tagOpen` with nothing behind it (yet) begins none.
   const tagTokenRes = [...plan.tokens, ...plan.nameTokens.map(t => t.token), ...head.tokens.map(t => t.text)].map(n => tokenPatternSource(grammar.tokens.find(t => t.name === n)!));
-  const nameChar = `[${unicodeIdentClasses(grammar).cont}${identExtraClass(grammar.tokens.find(t => t.identifier))}\\\\]`;
   const textsOf = (...texts: string[]) => [...new Set(texts)].filter((t, _, all) => !word(t) && !all.some(x => x !== t && t.startsWith(x))).map(escapeRegex);
   const joiners = [...tagPrefix ? [tagPrefix.text] : [], ...memberJoiners, ...inName, ...head.sigils.map(x => x.text)];
   const tagItems = ['\\s', '$', tagEndAlt, ...textsOf(region.hole.open, ...quotes, ...commentOpeners(grammar), ...joiners, ...aIn, ...aPrefix ? [aPrefix.text] : [], ...plan.assigns, ...plan.sigils.map(x => x.text), ...plan.literals.map(l => l.text), ...plan.groups.map(g => g.open), ...plan.afterName), ...tagTokenRes, nameChar];
@@ -4848,14 +4850,19 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const noTypeAtLine = !typeLines ? '' : `|^(?=\\s*(?:${identPattern}(?:\\??:|\\s*=(?![>=]))${view ? `|<(?:/|(?:${identPattern})(?![\\w.-]*(?:\\s*,|\\s+extends\\b|>\\s*\\())[\\s/>.-])` : ''}))`;
   for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}', callee) + noTypeAtLine;
   // … and a `<` after a name, which may begin a list or be a comparison (`total<limit` above `return (`), at the same lines.
-  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += callAtLine(callee) + statementAtLine(false) + noTypeAtLine;
+  // (Undecided over lines, so a string in it is drawn as one, and it ends at a line that begins with the closer of a bracket around it.)
+  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) {
+    repository[k].end += callAtLine(callee) + statementAtLine(false) + noTypeAtLine + (typeLines ? '|^(?=\\s*[)\\]}])' : '');
+    if (typeLines) repository[k].patterns!.push(...literalLiteralKeys.filter(x => repository[x]?.begin && repository[x].name?.startsWith('string.')).map(x => ({ include: `#${x}` })));
+  }
   if (typeLines && hasTypeAnnotations) {
     const word = (l: string) => (isKeywordLiteral(l) ? `\\b${l}` : escapeRegex(l));
     // Zero-width, from the operator that ends a line to the type on a later one: while it is open the
-    // line test above is not asked.
+    // line test above is not asked. A line that begins with a statement, a call or a member (`a: b`, `readonly a?: b`) is no
+    // type: the operand was never written, and the regions around it end there too.
     repository['type-operand'] = {
       begin: `(?<=${typeLines.operandDue.map(word).join('|')})(?=\\s*${commentAhead.length ? `(?:(?:${commentAhead.join('|')}).*)?` : ''}$)`,
-      end: `(?=${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}\\S)`,
+      end: `(?=${commentAhead.length ? `(?!${commentAhead.join('|')})` : ''}\\S)${callAtLine(callee)}${statementAtLine(false)}|^(?=\\s*(?>${identPattern}\\s+)*${identPattern}\\??:)`,
       patterns: commentIncludeKeys.map(k => ({ include: `#${k}` })),
     };
   }
@@ -5103,7 +5110,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const returnTypePatterns: (TmPattern | { include: string })[] = [
     ...repository['type-object-type'] ? [{
       begin: `(?<=[${[':', ...typeUnionOps].map(escapeForCharClass).join('')}]${typeLiterals.has('=>') ? '|=>' : ''}${facts.typeOperandWords.map(w => `|\\b${w}`).join('')})(?=\\s*\\{)`,
-      end: '(?<=\\})',
+      end: '(?<=\\})|^',   // (`^`: the object type ended without its `}`, at a line that begins a statement)
       patterns: [{ include: '#type-object-type' }],
     }] : [],
     ...repository['type-paren'] && typeLiterals.has('=>') ? [{ include: '#return-function-type' }] : [],

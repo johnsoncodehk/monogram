@@ -599,6 +599,13 @@ And two that are left as they are, until someone reports a page with one:
 In 11,628 public pages 59 scripts have code on the line of `</script>`, none of them with such a string, and no style sheet has code on the line of
 `</style>`.
 
+In TypeScript, a statement typed between the members of a type ends that type, and the members below it are drawn as code until the
+type's end. This is where the generated grammar is still well behind VS Code's in `test/style-typing.ts`. In six kinds of unfinished line
+(`let a: typeof`, `let a: keyof`, `const a = b as`, `const a = b /`, `const a = /ab` and `const a = "abc`) 1,194 lines change below
+1,835 edits, 84 with VS Code's grammar. 1,036 of the 1,194 (87%) come from the 112 edits that stood inside a type, 968 of them in the
+declaration files of one package. It stays so: hardly anybody types a statement there, and the same rule keeps an unfinished
+`let a: {` or `interface A {` from colouring the statements below it as members.
+
 ### A scope left out for its cost: `meta.arrow`
 
 VS Code's grammar puts `meta.arrow.ts` on an arrow function, its body with it. Ours has `meta.function` on a function declaration
