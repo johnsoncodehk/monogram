@@ -3,6 +3,11 @@
 // what the parser says the token is (test/style-roles.ts).
 //   node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>]   both grammars on the whole sample
 //                                                                                   and of code being typed (test/style-typing.ts)
+//   node test/style-grade.ts --typing [--write | --unseen | …]                      code being typed alone, in every language, kind of edit by
+//                                                                                   kind: fails when more lines below change after one of them
+//                                                                                   than test/style-typing-record.json holds, and keeps a better
+//                                                                                   number in it; names the kinds behind VS Code's grammar.
+//                                                                                   Another set of files is only counted.
 //   node test/style-grade.ts --places                                               the places known to be drawn right or wrong
 //   node test/style-grade.ts --gate [--write]                                       the gate: --places, and the generated grammars
 //                                                                                   on the small sample: no rule may stay open
@@ -20,7 +25,7 @@ import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import { EMBEDDED, parseRoles, REGIONS, STATES } from './style-roles.ts';
 import { checkCases, Code, draw, ruleNames, type Leak } from './style-leaks.ts';
-import { typing, type Typed } from './style-typing.ts';
+import { behind, typing, type Typed } from './style-typing.ts';
 import { corpus, officialPath, refuseUnknown, sampleFiles, themePath, type CodeFile, type Lang } from './real-code.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
@@ -356,15 +361,52 @@ async function gate(write: boolean): Promise<number> {
   console.log(failed ? `${failed} failure(s)` : `${PLACES.length} places graded as they should be; tokens drawn wrong on the sample: ${line.join(', ')}`);
   return failed;
 }
+const typingFiles = (lang: Lang): CodeFile[] => corpus(lang).filter((f) => f.text.length < 60_000);
+const TYPING_RECORD = 'test/style-typing-record.json';
+/**
+ * Code being typed in every language, kind of edit by kind: the averages over all kinds were better than VS Code's while an unfinished tag
+ * above another tag was twice as bad as theirs. Against the record of the first set of files; a better number replaces the recorded one, a worse one only with `write`.
+ */
+async function typingGate(write: boolean): Promise<number> {
+  loadThemes();
+  const record: Record<string, Record<string, [edits: number, lines: number]>> = existsSync(TYPING_RECORD) ? JSON.parse(readFileSync(TYPING_RECORD, 'utf8')) : {};
+  const recorded = process.argv.slice(2).every((a) => a === '--typing' || a === '--write');
+  let failed = 0, better = 0;
+  for (const lang of Object.keys(LANGS) as Lang[]) {
+    const files = typingFiles(lang);
+    if (!files.length) continue;
+    const [ours, theirs] = [(await generated(lang)).typing(lang, files, EDITS), (await official(lang)).typing(lang, files, EDITS)];
+    const per = (n: { lines: number; edits: number }) => (n.lines / n.edits).toFixed(2), share = (t: Typed, n: number) => `${((100 * n) / t.edits).toFixed(1)}%`;
+    console.log(`${lang}: ${ours.edits} edits, lines below drawn otherwise per edit ${per(ours)}, VS Code's ${per(theirs)}; more than three after ${share(ours, ours.spread)}, VS Code's ${share(theirs, theirs.spread)}, up to the file's end after ${share(ours, ours.toEnd)}, VS Code's ${share(theirs, theirs.toEnd)}; a line begun above itself ${per(ours.begun)}, VS Code's ${per(theirs.begun)}`);
+    for (const k of behind(ours, theirs)) console.log(`  behind VS Code's: ${k.kind}: ${k.ours.toFixed(2)} lines, VS Code's ${k.theirs.toFixed(2)}, ${k.edits} edits`);
+    if (!recorded) continue;
+    const old = record[lang] ?? {}, now: typeof old = {};
+    for (const [kind, n] of [...ours.kinds].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      const was = old[kind];
+      now[kind] = [n.edits, n.lines];
+      if (write || (was?.[0] === n.edits && was[1] === n.lines)) continue;
+      if (was?.[0] === n.edits && n.lines < was[1]) { better++; continue; }
+      failed++;
+      if (was) now[kind] = was;
+      console.log(`  ✗ ${kind}: ${n.lines} lines below ${n.edits} edits are drawn otherwise, the record has ${was ? `${was[1]} below ${was[0]}` : 'none'}`);
+    }
+    for (const kind of Object.keys(old)) if (!now[kind] && !write) { failed++; now[kind] = old[kind]!; console.log(`  ✗ ${kind}: in the record, and no longer typed`); }
+    record[lang] = now;
+  }
+  if (recorded && (write || better)) writeFileSync(TYPING_RECORD, `{\n${Object.entries(record).map(([l, kinds]) => `  ${JSON.stringify(l)}: {\n${Object.entries(kinds).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`).join(',\n')}\n}\n`);
+  console.log(failed ? `${failed} kind(s) of edit after which more lines change than recorded (where that is right: \`node test/style-grade.ts --typing --write\`, with the reason in the commit)` : `no kind of edit changes more lines than recorded${better ? `; ${better} change fewer, now in ${TYPING_RECORD}` : ''}`);
+  return failed;
+}
 function show(groups: Map<string, Group>, n: number): void {
   for (const [key, g] of [...groups].sort((a, b) => b[1].n - a[1].n).slice(0, n)) console.log(`  ${String(g.n).padStart(6)} in ${String(g.files.size).padStart(4)} files  ${key}\n           ${g.example}`);
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2), option = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-  refuseUnknown(args, ['--gate', '--write', '--places', '--show=', '--json=']);
+  refuseUnknown(args, ['--gate', '--write', '--places', '--typing', '--show=', '--json=']);
   if (args.includes('--gate')) process.exit((await gate(args.includes('--write'))) ? 1 : 0);
   if (args.includes('--places')) { const f = checkPlaces() + checkCases(); console.log(f ? `${f} failure(s)` : 'every place is judged as it should be'); process.exit(f ? 1 : 0); }
+  if (args.includes('--typing')) process.exit((await typingGate(args.includes('--write'))) ? 1 : 0);
   const lang = args[0] as Lang;
   if (!LANGS[lang]) { console.error('usage: node test/style-grade.ts <ts|tsx|js|jsx|html|yaml> [--show=N] [--json=<file>] | --gate [--write] | --places'); process.exit(1); }
   const g = grade(lang, corpus(lang), [await generated(lang), await official(lang)]);
@@ -374,7 +416,7 @@ if (import.meta.main) {
     const s = g.sides[i]!;
     console.log(`\n${name}: ${s.wrong} tokens drawn wrong (${pct(s.wrong)}) in ${s.files} files; ${s.leaks} rules left open`);
     show(s.wrongs, shown); show(s.leaked, shown);
-    const t = s.drawing.typing(lang, corpus(lang).filter((f) => f.text.length < 60_000), EDITS);
+    const t = s.drawing.typing(lang, typingFiles(lang), EDITS);
     console.log(`  typed: ${t.edits} edits, ${(t.lines / t.edits).toFixed(2)} lines below drawn otherwise per edit; more than three after ${t.spread}, up to the file's end after ${t.toEnd}`);
     show(t.groups, 8);
   });

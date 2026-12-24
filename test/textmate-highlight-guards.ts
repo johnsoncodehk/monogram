@@ -83,6 +83,12 @@ const cases: Case[] = [
     ...params(scope, ['interface A {', '  <T>(p: T): T;', '  <U = any>(', '    q: U,', '  ): U;', '}', '<V,>(r: V) => r;'], ['1 p', '3 q', '6 r']),
     ...drawn('code below a signature without a name', 'storage.type')(scope, ['interface A {', '  <T>(p: T): T;', '}', 'const b = 1;'], ['3 const']),
   ]),
+  // Between angle brackets no line begins with a member or an attribute; a function type and a conditional type may begin one.
+  ...(['source.ts', 'source.tsx'] as const).flatMap(scope => [
+    ...drawn('members below an open list of types', 'meta.object-literal.key')(scope, ['a = {', '  b: c<D,', '  e: 1,', '  f: g<H', '  i: 2,', '};'], ['2 e', '4 i']),
+    ...types(scope, ['a = b<', '  <C>(d: C) => E,', '  F extends G', '    ? H', '    : I', '>(j);'], ['1 E', '2 F', '3 H', '4 I']),
+  ]),
+  ...drawn('tags below an open list of types', 'entity.name.tag')('source.tsx', ['a = b<C,', '  <div d="e">f</div>', 'g = h<I', '  </p>'], ['1 div']),
   ...drawn('an element below an unfinished interface', 'entity.name.tag')('source.tsx', ['interface A {', 'const b = () => (', '  <div>', '    <p c="d">e</p>', '  </div>', ');'], ['2 div', '3 p']),
   // A handler over lines ends at its quote, whatever the script grammar leaves open there.
   ...drawn('tags behind a handler over lines', 'entity.name.tag')('text.html.basic', ['<b onclick="if (a) {', '  c();', '}">d</b>', "<i onclick='return e(1,", " 2)'>f</i>", '<p>g</p>'], ['2 b', '4 i', '5 p']),

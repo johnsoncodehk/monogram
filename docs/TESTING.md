@@ -324,6 +324,14 @@ tokens are drawn wrong, or more edits recolour the lines below them (code being 
 too, until the better number is kept with `node test/style-grade.ts --gate --write`: a record left too high
 would let the next change lose the gain unseen. `test/check.ts` fetches the files (about 5 MB, once) before the gates start.
 
+`node test/style-grade.ts --typing` (five minutes, every night in the workflow `code-being-typed.yml`, not a gate) is about code being typed
+alone: every kind of unfinished line, put into the whole sample. It fails when more lines below change colour after one kind of edit than
+`test/style-typing-record.json` holds for it. There is no tolerance: the count is the same on every run. A better number it writes into the
+record. Whoever changes `src/editor/gen-textmate.ts` runs it before the change goes to master and commits the record: a night finds a loss only
+afterwards, and a gain nobody recorded can be lost unseen. It also names the kinds after which more
+lines change than with VS Code's grammar. The averages over all kinds were better than VS Code's while an unfinished tag above another tag
+was twice as bad as theirs. A red night is seen on the repository's Actions page and in GitHub's mail about a failed scheduled run.
+
 > A metric number is **comparative and bounded**: it speaks of the *fixed corpus* it was
 > taken on, never of all code.
 

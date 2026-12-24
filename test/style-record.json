@@ -1,6 +1,6 @@
 {
-  "ts": {"tokens":11677,"wrong":0,"edits":2016,"editsSpread":65,"editsToEnd":33},
-  "tsx": {"tokens":12871,"wrong":0,"edits":2448,"editsSpread":314,"editsToEnd":232},
+  "ts": {"tokens":11677,"wrong":0,"edits":2016,"editsSpread":63,"editsToEnd":32},
+  "tsx": {"tokens":12871,"wrong":0,"edits":2448,"editsSpread":308,"editsToEnd":232},
   "js": {"tokens":10785,"wrong":0,"edits":2448,"editsSpread":127,"editsToEnd":104},
   "jsx": {"tokens":3774,"wrong":0,"edits":1584,"editsSpread":280,"editsToEnd":219},
   "html": {"tokens":6498,"wrong":0,"edits":1728,"editsSpread":281,"editsToEnd":144},

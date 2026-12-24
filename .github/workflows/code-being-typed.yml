@@ -1,0 +1,37 @@
+name: code being typed
+
+# Nightly and on demand: every kind of unfinished code of test/style-typing.ts, typed into the first set of public files under the committed
+# TextMate grammars, against test/style-typing-record.json (docs/TESTING.md). Red when, after one kind of edit, more lines below
+# change colour than the record holds: no tolerance, the count is the same on every run. Not a per-push gate: about five minutes, and
+# the gate highlighter/real-code-style counts a small sample on every push. Nothing is committed: a better number is in the summary,
+# with the command that keeps it.
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+      # (the entry readme-bench.yml saves; what is missing in it is fetched. Data only: nothing fetched is run)
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/monogram-real-code
+          key: real-code-${{ hashFiles('test/real-code.ts') }}
+          restore-keys: real-code-
+      - run: node test/real-code.ts --fetch
+      - name: Count the lines that change below code being typed
+        shell: bash
+        run: |
+          rc=0; node test/style-grade.ts --typing > typing.txt 2>&1 || rc=$?
+          cat typing.txt; { echo '```'; cat typing.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit $rc

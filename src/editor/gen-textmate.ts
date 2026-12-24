@@ -4843,9 +4843,12 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const listEnd = (foreign: string, name = identPattern): string => (typeLines ? `|(?=[${foreign}])${callAtLine(name)}${statementAtLine(false)}` : '');
   // (between angle brackets a call may be a member's, `a.b(`: no parameter's default stands there)
   const callee = `${identPattern}(?:\\s*\\??\\.\\s*${identPattern})*`;
-  for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}', callee);
+  // … nor does one of its types begin a line with a name and a `:` or a `=` (a member or an attribute stands there), or with
+  // an element's tag (`<T>(`, `<T,` and `<T extends` begin a function type).
+  const noTypeAtLine = !typeLines ? '' : `|^(?=\\s*(?:${identPattern}(?:\\??:|\\s*=(?![>=]))${view ? `|<(?:/|(?:${identPattern})(?![\\w.-]*(?:\\s*,|\\s+extends\\b|>\\s*\\())[\\s/>.-])` : ''}))`;
+  for (const k of ['generic-type', 'generic-call']) if (repository[k]?.end) repository[k].end += listEnd(';)\\]}', callee) + noTypeAtLine;
   // … and a `<` after a name, which may begin a list or be a comparison (`total<limit` above `return (`), at the same lines.
-  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += callAtLine(callee) + statementAtLine(false);
+  for (const k of ['generic-call-multiline', 'angle-bracket-continuation']) if (repository[k]?.end) repository[k].end += callAtLine(callee) + statementAtLine(false) + noTypeAtLine;
   if (typeLines && hasTypeAnnotations) {
     const word = (l: string) => (isKeywordLiteral(l) ? `\\b${l}` : escapeRegex(l));
     // Zero-width, from the operator that ends a line to the type on a later one: while it is open the
