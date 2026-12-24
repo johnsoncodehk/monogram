@@ -1116,7 +1116,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   // rule, so such a rule's empty case is unreachable and references to it fail silently where the
   // author expected an empty match.
   const entryName = findEntryRule(grammar);
-  const nullable = [...computeNullableRules(grammar).nullableRules].filter((n) => n !== entryName);
+  const { nullableRules, exprNullable } = computeNullableRules(grammar), nullable = [...nullableRules].filter((n) => n !== entryName);
   if (nullable.length > 0) {
     const list = nullable.map((n) => `'${n}'`).join(', ');
     throw new Error(
@@ -1125,6 +1125,16 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       + `reference to it fails wherever it would have matched nothing. Inline the combinator at the use site `
       + `(e.g. \`many(X)\` in the sequence instead of a \`rule(() => [[many(X)]])\`), or make the rule non-empty `
       + `and wrap references in \`opt(...)\` where emptiness is intended.`,
+    );
+  }
+  // So is an arm that begins with its own rule and can take nothing after it (`[$, many('!')]`): the engine tries such arms
+  // for as long as one matches, and that one always does (a rule that is itself and nothing more, without end).
+  for (const r of grammar.rules) for (const arm of r.body.type === 'alt' ? r.body.items : [r.body]) {
+    const items = arm.type === 'seq' ? arm.items : [arm], head = items[0]?.type === 'notLeftLeaf' ? 1 : 0, self = items[head];
+    if (self?.type !== 'ref' || self.name !== r.name || items.slice(head + 1).some((x) => x.type === 'op' || x.type === 'postfix' || !exprNullable(x))) continue;
+    throw new Error(
+      `Rule '${r.name}': an alternative that begins with '${r.name}' itself can match nothing after it, so it would match without end. `
+      + `Make what follows match at least one token (e.g. \`many1(X)\` instead of \`many(X)\`, or X instead of \`opt(X)\`).`,
     );
   }
   return grammar;

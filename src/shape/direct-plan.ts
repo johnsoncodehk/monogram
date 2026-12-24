@@ -138,6 +138,7 @@ export function captureSteps(steps: Step[], first: number, empty: Set<string>): 
       } else if (s.t === 'star' || s.t === 'sep' || s.t === 'seq') {
         const some = s.t === 'seq', r = s.t === 'seq' ? someOf(s)! : s, el = r.t === 'star' ? r.step : r.elem;
         if (r.t === 'sep' && (r.accSep || !r.clean)) return null;
+        if (r.t === 'star' && r.empty) return null;   // (its iterations are asked whether they took a token: the slots' loop)
         const body: Scope = { caps: [], lists: [], root: { up: null, rivals: [] } }, k = lists++;
         const b = seq([el], body, body.root, [{ base: '', o: 0, least: false }]);
         if (b === null) return null;

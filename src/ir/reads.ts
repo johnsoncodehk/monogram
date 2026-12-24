@@ -100,7 +100,7 @@ export const STEP_FIELDS: StepFields = {
   every: { field: 'not', src: 'not', tag: 'not', mark: 'not', rec: 'not', won: 'not', fmemo: 'not', inh: 'not', threadInit: 'not', thread: 'not' },
   lit: { value: 'read', ttype: 'not', accSep: 'read' }, altlit: { opts: 'read' }, tok: { name: 'read', hole: 'read', tpl: 'not', lv: 'not' },
   rule: { name: 'read', acc: 'read', dfix: 'read', site: 'not', lv: 'not' }, ruleBp: { name: 'read', bp: 'not', acc: 'read', dfix: 'read', lv: 'not' },
-  star: { step: 'read', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'read', ...BODY }, seq: { steps: 'read', share: 'not' },
+  star: { step: 'read', empty: 'not', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'read', ...BODY }, seq: { steps: 'read', share: 'not' },
   alt: { branches: 'read', branchNames: 'not', firsts: 'not', predictive: 'not', clean: 'not', lead: 'not', or: 'not', share: 'not', fmemos: 'not' },
   look: { id: 'read', is: 'not', pair: 'not' }, ahead: { set: 'not', is: 'not' }, aheadCtx: { set: 'read', is: 'not' }, cut: { test: 'not', ahead: 'read' },
   adjacent: {}, sameLine: { flag: 'read' }, assignTarget: { ctx: 'read', mask: 'read' }, ctx: { keep: 'read', set: 'not', steps: 'read', share: 'not' }, when: { mask: 'read', val: 'not', goal: 'read' },

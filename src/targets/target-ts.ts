@@ -1045,6 +1045,8 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     accSep: () => '_accS()',
     // A demand twin's Pratt child (DemandIR): the position is read before the call (arguments run left to right).
     dfix: (call) => `_dfix(pos, ${call})`,
+    // (what a match of no token left: a shape's markers of a `sep`'s empty items)
+    moved: (cond) => `${lift(ids, SHAPE && m === 'w' ? `const q = pos, c = _n; if (!(${cond})) return false; if (pos > q) return true; _n = c; return false;` : `const q = pos; return (${cond}) && pos > q;`)}()`,
     assignTarget: (mask) => `(_form & ${mask}) !== 0`,
     accRun: (cond, f) => `_accEnd(_accSwap(${f.init}), ${cond}, ${f.low}, ${f.last})`,
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).

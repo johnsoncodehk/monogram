@@ -138,7 +138,7 @@ type StepOp =
   | { t: 'tok'; name: string; hole?: string; tpl?: number; lv?: true }        // lv: a counted call site of the nesting limit (DepthPlan: the hole calls, one level for the template); match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
   | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: Kept<number>; lv?: true }    // lv: a counted call site of the nesting limit (DepthPlan); call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
   | { t: 'ruleBp'; name: string; bp: number; acc?: number; dfix?: string; lv?: true } // lv: as rule's; call a Pratt rule at a given binding power (chain-rhs led trailing operand)
-  | { t: 'star'; step: Step; guard?: number; clean?: true; leaves?: true; share?: number }                   // repeat inner 0+
+  | { t: 'star'; step: Step; guard?: number; clean?: true; leaves?: true; share?: number; empty?: true }     // repeat inner 0+; empty: inner can match no token, and an iteration that takes none ends the repetition (StepLowering.moved)
   | { t: 'opt'; steps: Step[]; guard?: number; clean?: true; leaves?: true; share?: number }                 // optional sub-sequence
   | { t: 'sep'; elem: Step; delim: string; guard?: number; clean?: true; leaves?: true; share?: number; accSep?: true }   // accSep: as a lit step's, for each delimiter (assign-targets.ts)     // elem (delim elem)*
   | { t: 'altlit'; opts: Lit[] }                                // inline alternation of literals (fast path)
@@ -1959,7 +1959,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
       case 'quantifier':
         if (e.kind === '*') return { t: 'star', step: stepOf(e.body) };
         if (e.kind === '?') return { t: 'opt', steps: altSteps(e.body) };
-        if (e.kind === '+') return { t: 'seq', steps: [stepOf(e.body), { t: 'star', step: stepOf(e.body) }] };   // x+ = x x*
+        if (e.kind === '+') return plusOf(a, e.body, stepOf);
         break;
       case 'alt': {
         // Fast path: an all-literal alternation of single tokens (a composed '>' operator spans
@@ -2529,6 +2529,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     }
   };
   const nullableList = (steps: Step[]): boolean => steps.every(nullableStep);
+  // A repetition of what can match no token (`many(opt(X))`): marked, so that only its loop asks whether an iteration took one.
+  const markEmpty = (steps: Step[]): void => { for (const s of steps) { if (s.t === 'star' && nullableStep(s.step)) s.empty = true; markEmpty(stepKids(s)); } };
+  for (const r of rules) (r.kind === 'rd' ? r.alts : [...r.nudSeqs, ...r.nudCapped.map((c) => c.steps), ...r.nudBrackets.map((b) => b.steps), ...r.leds.map((b) => b.steps)]).forEach(markEmpty);
+  lookaheads.forEach(markEmpty);
   // ── Committed choices (Commit): the candidates each token can admit, per dispatch key ──
   {
     // The kinds a parser can buffer: a skipped token (trivia) never reaches it. EVERY one: a
@@ -2822,7 +2826,7 @@ function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
       }
       case 'star': { const f = listFirst([s.step]); return f && { lits: f.lits, empty: true }; }
       case 'opt': { const f = listFirst(s.steps); return f && { lits: f.lits, empty: true }; }
-      case 'sep': { const f = listFirst([s.elem]); return f && { lits: f.lits, empty: true }; }   // a sep matches no element too
+      case 'sep': { const f = listFirst([s.elem]); return f && { lits: f.empty ? new Set([...f.lits, lit(s.delim)]) : f.lits, empty: true }; }   // a sep matches no element too; an empty item first: it begins with a delimiter
       case 'seq': case 'ctx': case 'mk': return listFirst(s.steps);
       case 'alt': {
         const fs = s.branches.map(listFirst);
@@ -3068,6 +3072,8 @@ export type StepLowering = {
   // An attempt whose steps `cond` are failure-memo site id (planFailMemo), as one condition: false where its failure
   // here is kept, else cond, its failure offered (candmemo.algo.ts). Absent: this form keeps no failures.
   fmemo?(id: Kept<number>, cond: string): string;
+  // cond, and it took a token: one that took none leaves nothing behind and is no match (an iteration of a repetition, Step.empty).
+  moved(cond: string): string;
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
   tokenIs(by: 'lid' | 'kid', id: number, choice: boolean): string;   // the next token has the id: as a choice read it (peekChoice), or as a predictive choice or rule bound it
   peekChoice: string;                            // reads the next token for a choice's guards (before the first try that has one)
@@ -3122,10 +3128,11 @@ const armConj = (steps: Step[], L: StepLowering): string => {
   return ks.length && L.recs ? L.recs(ks, conjOf(steps, L)) : conjOf(steps, L);
 };
 /** A step as a boolean expression: a shared step's call, else the step itself (stepBody). */
-export function stepExpr(s: Step, L: StepLowering): string {
-  if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return L.shared(s.share, L.records?.shared[s.share] === true);
-  if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined || s.won !== undefined) && L.shaped) return L.shaped(s, stepBody(s, L));
-  return stepBody(s, L);
+export function stepExpr(s: Step, L: StepLowering, moved = false): string {
+  const own = (cond: string): string => (moved ? L.moved(cond) : cond);   // (inside a shape's iteration marker: an iteration that is none has none)
+  if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return own(L.shared(s.share, L.records?.shared[s.share] === true));
+  if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined || s.won !== undefined) && L.shaped) return L.shaped(s, own(stepBody(s, L)));
+  return own(stepBody(s, L));
 }
 // A separator's accumulator step: nothing in a recognizing form.
 const accSep = (L: StepLowering): string => (L.builds ? L.accSep() : 'true');
@@ -3154,7 +3161,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     }
     case 'star': {
       const I = L.inner(), st = s.step;
-      const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I), I);
+      const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I, s.empty), I);
       return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, guardOf(s.guard, [st], L) ?? null, markOf(s, L));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
@@ -4626,6 +4633,10 @@ function codesToRanges(codes: number[]): CharRange[] {
   return out;
 }
 
+/** `x+`: `x x*`. An x that can match no token: `x*`, which matches the same and tries an x once where it stands. (Twice, a text that
+ * fails inside it is read twice again at each level it is nested.) */
+const plusOf = (a: { exprNullable(e: RuleExpr): boolean }, x: RuleExpr, stepOf: (e: RuleExpr) => Step): Step => (a.exprNullable(x) ? { t: 'star', step: stepOf(x) } : { t: 'seq', steps: [stepOf(x), { t: 'star', step: stepOf(x) }] });
+
 // A Pratt rule's alternatives → NUD atoms/brackets/prefix + binary + mixfix LEDs.
 // Binding powers come from the analysis (opTable/prefixOps), single-sourced with the interpreter.
 function buildPratt(
@@ -4835,7 +4846,7 @@ function buildPratt(
     if (e.type === 'sep') return { t: 'sep', elem: stepOfPratt(e.element), delim: e.delimiter };
     if (e.type === 'quantifier' && e.kind === '?') return { t: 'opt', steps: (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt) };
     if (e.type === 'quantifier' && e.kind === '*') return { t: 'star', step: stepOfPratt(e.body) };
-    if (e.type === 'quantifier' && e.kind === '+') return { t: 'seq', steps: [stepOfPratt(e.body), { t: 'star', step: stepOfPratt(e.body) }] };
+    if (e.type === 'quantifier' && e.kind === '+') return plusOf(a, e.body, stepOfPratt);
     if (e.type === 'literal') return { t: 'lit', value: e.value, ttype: litTtype(e.value) };
     return stepOf(e);   // names its step itself (`named` again finds the same names)
   }

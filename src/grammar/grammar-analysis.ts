@@ -271,7 +271,7 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
         }
         case 'alt': { const acc = new Set<string>(); for (const it of x.items) { const f = go(it, seen); if (f === null) return null; for (const t of f) acc.add(t); } return acc; }
         case 'quantifier': case 'group': return go(x.body, seen);
-        case 'sep': return go(x.element, seen);
+        case 'sep': { const f = go(x.element, seen); return f !== null && exprNullable(x.element) ? new Set([...f, x.delimiter]) : f; }
         default: return new Set();
       }
     };

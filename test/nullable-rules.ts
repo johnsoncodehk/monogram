@@ -49,6 +49,13 @@ check('the message points at the inline fix', msg.includes('many(X)'));
 check('the message points at the opt() fix', msg.includes('opt(...)'));
 check('the message offers no opt-out', !msg.includes('allowNullableRules'));
 
+// So is an arm that is its own rule and maybe nothing more: the engine would take that arm without end.
+{
+  const own = (...tail: any[]): string => { try { const E = rule(($: any) => [IDENT, [$, ...tail]]); defineGrammar({ name: 'own', tokens: { WS, IDENT, NL }, rules: { E, Program: rule(() => [[many(E)]]) } } as any); return ''; } catch (e) { return (e as Error).message; } };
+  check('an arm that begins with its own rule and can take nothing after it is refused, by name', own(many(';')).startsWith("Rule 'E': an alternative that begins with 'E' itself can match nothing after it") && own(opt(';'), many(IDENT)) !== '');
+  check('one whose tail takes a token is not', own(';', many(IDENT)) === '');
+}
+
 // ── 2. A nullable ENTRY rule is fine (an empty document is handled by the driver) ──
 let entryOk = true;
 try { inlined(); } catch { entryOk = false; }

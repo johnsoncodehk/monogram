@@ -3,6 +3,7 @@
 // and, when it accepts, the oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, and the recovery emission's default prefix.
+import { spawnSync } from 'node:child_process';
 import { SLASH_CONFLICT } from '../src/grammar/grammar-analysis.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
 import { applyEdits, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, cstInOracleForm, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
@@ -202,7 +203,7 @@ function goUncalled(src: string): string[] {
   return [...decls].filter(([n, k]) => !/^[A-Z]/.test(n) && n !== 'main' && n !== 'init' && uses.get(n)! <= k).map(([n]) => n);
 }
 const RESERVED_NAMES =RESERVED_RULES.map((r) => `, ${JSON.stringify(r)}`).join('');
-for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
+for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
   // Every module of this gate is emitted with total parsing (the emit option `recovery`), whose
   // region is added to the default module and changes none of it but the rule-name table, which
   // names the reserved rules after the grammar's (parser-ir.ts RESERVED_RULES): each module,
@@ -228,6 +229,17 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
     gate.failures++;
     console.log(`  ${c.grammar}/${e.label}: the recovery emission does not begin with the default emission`);
   }
+
+  if (c.timed) for (const r of [...runners]) {
+    const srcs = [...c.accept, ...c.reject], sent = srcs.join('\0'), limit = { input: sent, timeout: 20_000, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 1 << 28 } as const;
+    const inTs = `const m = await import(${JSON.stringify(`${dir}/lib.ts`)}); for (const s of (await import('node:fs')).readFileSync(0, 'utf8').split('\\0')) for (const f of [m.parse, m.parseTotal]) { try { f(s); } catch {} }`;
+    const done = r.label === 'typescript' ? spawnSync(process.execPath, ['--input-type=module', '-e', inTs], limit) : spawnSync(r.spans.cmd, ['batch'], limit);
+    if (done.status === 0) { console.log(`  ${c.grammar}/${r.label}: ${srcs.length} texts parsed in under 20 s`); continue; }
+    gate.failures++;
+    console.log(`  ${c.grammar}/${r.label}: ${done.error ? 'not done with its lists after 20 s: a parse does not end' : `exit ${done.status} ${done.stderr.slice(0, 300)}`}`);
+    runners.splice(runners.indexOf(r), 1);
+  }
+  if (runners.length === 0) continue;
 
   // tok-spans: top-level kids record parse-consumption [tokStart, tokEnd); cross-target
   // identity + contiguous partition of the consumed token stream. Empty accept inputs are

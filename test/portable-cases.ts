@@ -25,9 +25,10 @@ const inertRows = (rows: [string, string][], accepted: boolean): string[] => row
 // instead of its default export.
 // entries: per rule the texts that parse and those that do not when a caller parses them as that rule (the parsers are then
 // emitted with EmitOptions.entries).
+// timed: a parser may not end on these texts, so the lists gate first gives each target's a process of its own and a time limit.
 // goals: per goal the grammar declares (Grammar.goals), the texts that parse and those that do not when a caller names
 // it; accept / reject are the reading with no goal named.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }> };
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }>; timed?: true };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -1845,6 +1846,16 @@ export const CASES: Case[] = [
     ],
     reject: ['component C(a) { <p>@if (a) {y</p>; }', 'component C(a) { <p>@if (a) { </q> y }</p>; }', 'component C(a) { <p>a } b</p>; }',
       'component C(a) { <p>@if (<b/>) {y}</p>; }'],
+  },
+  {
+    // Repetitions whose body can match no token: each parser looped forever at the first such iteration (`timed`: a target
+    // that does is stopped and named, and does not hold the gate).
+    grammar: 'emptyrepeat', path: './fixtures/emptyrepeat.ts', timed: true,
+    accept: ['', ';', ';;a;', 'a b; c', '[];', '[!];', '[!!!]', '();', '(a)', '(a b (c) [!])', '{}', '{a}', '{a,b}', '{a, b c}', '{a,}', '<>', '<#>', '<a # b>', '<# # a>', '=.', '=!!.', '%.', '%a.', '%,.', '%,,a.', '%a b, c,,.',
+      '&.', '&a!!b!.', '&!.', '&(a)[!].', '@', '@!', '@!! a', '~.', '~a b.', '~a#.', '~#.', 'a?', 'a?!!', 'a? + b?!;', 'a:.', 'a:!!.', '-a:!. * b', '-[!] + (<#> {a}) * =.', '((a) ((b)))'],
+    reject: ['[', '[!', '[a]', '(', '(a', '{,}', '{a', '<', '<!>', '=#.', '=!#.', '%', '%a', '%!.', '&', '&#.', '@#', '@!!#', '~', '~##.', '~a!.', 'a:', 'a:a.', '+', 'a +', '!',
+      // (nested, and refused at the innermost: each level is read once)
+      ...[['(', '!', ')'], ['<', '!', '>'], ['&', '#', '.']].map(([open, core, close]) => open!.repeat(60) + core + close!.repeat(60))],
   },
   {
     // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
