@@ -465,11 +465,6 @@ export function tsTotal(lib: TsLib, src: string, goal?: string): Total {
   const row = (e: TsTotal['errors'][number]): DiagRow => [e.offset, e.end, e.message, e.related?.offset ?? -1, e.related?.end ?? -1, e.related?.message ?? ''];
   return { ok: t.root !== null && t.errors.length === 0, root: t.root !== null, cst: t.root === null ? undefined : canon(t.root), errors: t.errors.map(row), steps: w.steps, attempts: w.attempts, maxAttempts: w.maxAttempts, strict: t.strict ? row(t.strict) : null, scanned: w.scanned };
 }
-// Every parser of this gate is emitted with total parsing (the emit option `recovery`) and, where
-// the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default
-// module; the recovery module's lexer also takes `total` (total parsing's lex: lex-family.ts
-// openForm), and its strict entries lex as the default module does.
-export const RECOVERY = { recovery: true };
 // The trivia of a text, every gap between its tokens walked (EmitOptions.trivia): [kind index, start,
 // end] per span, offsets in UTF-16 units whatever the target's; null on a lexer error.
 export type TriviaRow = [number, number, number];
@@ -659,11 +654,11 @@ export const selectedCases = (covers: (c: Case) => boolean = () => true): Case[]
 };
 
 /**
- * Every selected grammar emitted for the three targets (with total parsing, RECOVERY) and its Go
+ * Every selected grammar emitted for the three targets (with total parsing; `recovery` 'verify': the checked parsers, EmitOptions.recovery) and its Go
  * and Rust runners built through the cache. `oracleOut` is memoised: the interpreter is a pure
  * function of the text.
  */
-export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepared[]> {
+export async function prepareAll(cases: Case[] = selectedCases(), recovery: true | 'verify' = true): Promise<Prepared[]> {
   type Pending = { p: Prepared; native: { label: 'go' | 'rust'; build: Build }[] };
   const pend: Pending[] = [];
   for (const c of cases) {
@@ -679,7 +674,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       }
       return o;
     };
-    const dir = `${TMP}/${c.grammar}`;
+    const dir = `${TMP}/${c.grammar}${recovery === true ? '' : '-checked'}`;
     mkdirSync(dir, { recursive: true });
     // emitParser is the parser LIBRARY (exports a `parse` entry, no I/O); the executable CLI
     // runner (stdin → CST JSON) is the target's emitRunner(), assembled in HERE — the harness's
@@ -692,7 +687,11 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
-    const plain = c.entries ? { entries: Object.keys(c.entries) } : {}, rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia, ...plain };
+    // Every parser of this gate is emitted with total parsing (the emit option `recovery`) and, where
+    // the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default
+    // module; the recovery module's lexer also takes `total` (total parsing's lex: lex-family.ts
+    // openForm), and its strict entries lex as the default module does.
+    const plain = c.entries ? { entries: Object.keys(c.entries) } : {}, rec = { ...(grammar.assignTargets ? {} : { recovery }), trivia, ...plain };
     const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}), slash: slashFormsOf(grammar) !== null, lexGoal: lexReadsGoal({ gates: tokenGates(grammar) ?? undefined }) };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget, plain), rec: tsLibSrc }];

@@ -7,7 +7,10 @@
 //   - the total document (createTotalDoc, validate): its relexed tokens ≡ a fresh total lex's
 //     (align().streamEq), and its tree, diagnostics and strict error ≡ a fresh parseTotal's;
 //   - the strict document (createDoc, validate): its relexed stream and tree ≡ a fresh parse's
-//     (align().streamEq / treeEq), and its root ≡ a fresh parse's (null where that rejects).
+//     (align().streamEq / treeEq), and its root ≡ a fresh parse's (null where that rejects);
+//   - the documents of the CHECKED parser (EmitOptions.recovery 'verify': it lexes and parses again what a run keeps, and throws where the two
+//     differ) throw nothing and have a tree where a fresh parse has: what is kept may be wrong before any tree is. They are documents
+//     of their own beside the others, for a check that lexes again could put right what the emission without it has wrong.
 // A grammar that declares target contexts has no total document: its strict document alone.
 // With --targets the same sessions also run through the Go / Rust total and strict documents (below).
 // Four edit generators:
@@ -80,6 +83,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /** The target's module with --goal's goal named at every entry that takes one. */
 const inGoal = (lib: TsLib): TsLib => (GOAL === undefined ? lib : { ...lib, parse: (s) => lib.parse(s, { goal: GOAL }), parseTotal: (s, b) => lib.parseTotal(s, b, { goal: GOAL }),
   createDoc: (s, o) => lib.createDoc(s, { ...o, goal: GOAL }), ...(typeof lib.createTotalDoc === 'function' ? { createTotalDoc: (s, o) => lib.createTotalDoc(s, { ...o, goal: GOAL }) } : {}) });
+/** By a grammar's parser, the checked one of the same grammar (libOf). */
+const CHECKED = new Map<TsLib, TsLib>();
 const freshOf = (lib: TsLib, text: string): unknown => { try { return lib.parse(text); } catch { return null; } };
 // What a strict document's edit moved: the deltas of every call of the builder's shift (countMoves). A parse that is rejected moves the
 // rows it adopts behind the edit, and the document then moves them back.
@@ -110,6 +115,9 @@ class Docs {
   private wasCut = false;
   cuts = 0;
   cutCuts = 0;
+  // the checked parser's documents (the smoke run has the strict one alone: its time)
+  private cs: StrictDoc | null;
+  private cd: ReturnType<TsLib['createTotalDoc']> | null;
   private lib: TsLib;
   private call: { start: number; end: number; text: string }[] = [];
   constructor(lib: TsLib, t0: string) {
@@ -119,6 +127,9 @@ class Docs {
     this.d = typeof lib.createTotalDoc === 'function' ? lib.createTotalDoc(t0, { validate: true }) : null;
     this.s = lib.createDoc(t0, { validate: true }) as unknown as StrictDoc;
     this.q = lib.createDoc(t0) as unknown as StrictDoc;
+    const checked = CHECKED.get(lib);
+    this.cs = (checked?.createDoc(t0) ?? null) as StrictDoc | null;
+    this.cd = SMOKE || !checked ? null : checked.createTotalDoc(t0);
   }
   /** One edit of a session; `more`: it waits for the next one, which is made in the same call (nothing to compare yet). */
   apply([start, end, ins]: Edit, more: boolean, fresh?: unknown, last = false): Step | null {
@@ -161,6 +172,10 @@ class Docs {
         else if (!same(this.q.lexError(), err)) why = 'strict lexError (asked nothing before)';
       }
     } catch (e) { why = `strict THROW (asked nothing before) ${String(e).slice(0, 300)}`; }
+    if (!why && this.cs) try {
+      if ((this.cs.edit(call) === null) !== (f === null)) why = 'checked strict tree';
+    } catch (e) { why = `checked strict THROW ${String(e).slice(0, 300)}`; }
+    if (!why && this.cd) try { this.cd.edit(call); } catch (e) { why = `checked total THROW ${String(e).slice(0, 300)}`; }
     return { why, ok: f !== null, reused, totalReused, back };
   }
 }
@@ -602,7 +617,8 @@ function nativeJson(S: Session, n = Infinity): string {
   const batches = callsOf(S.log).slice(0, n).map((call) => call.map(([s, e, t]) => { const b = [bytes(text, s), bytes(text, e), t]; text = text.slice(0, s) + t + text.slice(e); return b; }));
   return JSON.stringify({ init: S.t0, batches, goal: GOAL });
 }
-const panicLine = (err: string) => (err.split('\n').find((l) => /panic/.test(l)) ?? err.trim().split('\n').pop() ?? '').trim().slice(0, 300);
+// (Rust says what it was on the line after)
+const panicLine = (err: string) => (/^.*panicked at .*:\n.*$/m.exec(err)?.[0].replace('\n', ' ') ?? err.split('\n').find((l) => /panic/.test(l)) ?? err.trim().split('\n').pop() ?? '').trim().slice(0, 300);
 /** The runner's fresh parses of every state of the sessions in `chunk`, in order. A text that crashes the runner
  * fails the whole call: the first such text (the shortest failing prefix of the batch ends in it) fails its session
  * at that edit, the session leaves the chunk, and the rest run again. */
@@ -671,23 +687,45 @@ function nativeFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch
   return out;
 }
 
+/** Per session, the first edit at which the checked runner's document stops or differs. Each session is run once, whole: a state is
+ * compared with nothing here (the other runner's are), so its prefixes are replayed for a session that stopped only. */
+function checkedFirst(r: Runner, kind: NativeKind, sessions: Session[]): Mismatch[] {
+  const stops = (S: Session): boolean => {
+    if (kind === 'total') try { r.totalEdit([nativeJson(S)]); return false; } catch { return true; }
+    const e = r.edit(nativeJson(S), true).err;
+    return e !== undefined && e.replace(/^\{.*\}$/m, '').trim() !== 'parse error';
+  };
+  const live = sessions.filter((S) => S.log.length > 0 && sessionTexts(S) !== null);
+  const bad = new Set<Session>();
+  for (let a = 0; a < live.length; a += 200) {
+    const part = live.slice(a, a + 200);
+    if (kind === 'total') { try { r.totalEdit(part.map((S) => nativeJson(S))); } catch { for (const S of part) if (stops(S)) bad.add(S); } }
+    else r.editBatch(part.map((S) => nativeJson(S)), true).forEach((o, i) => { if (o.err !== undefined && stops(part[i]!)) bad.add(part[i]!); });
+  }
+  return sessions.map((S) => (bad.has(S) ? nativeFirst(r, kind, [S])[0] ?? { at: S.log.length - 1, why: `${kind} THROW (only when the whole session is one run)` } : null));
+}
+
 /** The native documents a grammar has: the strict one always, the total one where it emits recovery. */
 const nativeKinds = (lib: TsLib): NativeKind[] => (typeof lib.createTotalDoc === 'function' ? ['total', 'strict'] : ['strict']);
 const libOf = async (g: string) => {
   const c = CASES.find((x) => x.grammar === g);
   if (!c) throw new Error(`no grammar ${g} in test/portable-cases.ts`);
   const [p] = await prepareAll([c]);
-  return { c, p: p!, lib: inGoal(await import(`${p!.dir}/lib.ts`) as TsLib) };
+  const lib = inGoal(await import(`${p!.dir}/lib.ts`) as TsLib);
+  // (a grammar that declares target contexts has no total parsing, and so no checked parser)
+  const [checked] = typeof lib.createTotalDoc === 'function' ? await prepareAll([c], 'verify') : [];
+  if (checked) CHECKED.set(lib, inGoal(await import(`${checked.dir}/lib.ts`) as TsLib));
+  return { c, p: p!, lib, checked: checked?.runners.slice(1) ?? [] };
 };
 
 if (REPLAY !== undefined) {
   const R = JSON.parse(REPLAY.trim().startsWith('{') ? REPLAY : readFileSync(REPLAY, 'utf8')) as Repro;
-  const { lib, p } = await libOf(R.grammar);
+  const { lib, p, checked } = await libOf(R.grammar);
   let failed = show(lib, R);
   // with --targets: the same session through those runners' documents
-  for (const r of p.runners.slice(1)) for (const kind of nativeKinds(lib)) {
-    const m = nativeFirst(r, kind, [R])[0];
-    console.log(`${r.label} ${kind} document: ${m ? `edit ${m.at} (${JSON.stringify(R.log[m.at])}): ${m.why}\n  text after: ${JSON.stringify(textAfter(R, m.at))}` : 'no mismatch'}`);
+  for (const [r, first, form] of [...p.runners.slice(1).map((r) => [r, nativeFirst, ''] as const), ...checked.map((r) => [r, checkedFirst, 'checked '] as const)]) for (const kind of nativeKinds(lib)) {
+    const m = first(r, kind, [R])[0];
+    console.log(`${r.label} ${form}${kind} document: ${m ? `edit ${m.at} (${JSON.stringify(R.log[m.at])}): ${m.why}\n  text after: ${JSON.stringify(textAfter(R, m.at))}` : 'no mismatch'}`);
     if (m) failed = true;
   }
   process.exit(failed ? 1 : 0);
@@ -700,7 +738,7 @@ const edits = Number(arg('edits') ?? (SMOKE ? 60 : 2000)), perSession = Number(a
 let bad = 0;
 let nativeBad = 0, weak = 0;
 for (const g of grammars) {
-  const { c, p, lib } = await libOf(g);
+  const { c, p, lib, checked } = await libOf(g);
   countMoves(lib);
   const goalTexts = GOAL === undefined ? [] : c.goals?.[GOAL]?.accept ?? [];
   const P = pools(lib, GOAL === undefined ? c.accept : [...c.accept.filter((t) => freshOf(lib, t) !== null), ...goalTexts], goalTexts);
@@ -740,16 +778,16 @@ for (const g of grammars) {
     nativeBad += differ;
     console.log(`  ${g}/${r.label}: ${deepTexts.length} texts at the nesting limit parsed as TypeScript parses them${differ ? `: ${differ} DIFFER` : ''}`);
   }
-  for (const r of p.runners.slice(1)) for (const kind of nativeKinds(lib)) {
-    const t = Date.now(), firsts = nativeFirst(r, kind, sessions);
+  for (const [r, first, form] of [...p.runners.slice(1).map((r) => [r, nativeFirst, ''] as const), ...checked.map((r) => [r, checkedFirst, 'checked '] as const)]) for (const kind of nativeKinds(lib)) {
+    const t = Date.now(), firsts = first(r, kind, sessions);
     const failing = firsts.flatMap((m, i) => (m ? [i] : []));
     nativeBad += failing.length;
-    console.log(`  ${g}/${r.label}: ${sessions.reduce((n, S) => n + S.log.length, 0)} edits of the same sessions through the ${kind} document in ${((Date.now() - t) / 1000).toFixed(1)} s${failing.length ? `: ${failing.length} MISMATCHING SESSION(S)` : ''}`);
+    console.log(`  ${g}/${r.label}: ${sessions.reduce((n, S) => n + S.log.length, 0)} edits of the same sessions through the ${form}${kind} document in ${((Date.now() - t) / 1000).toFixed(1)} s${failing.length ? `: ${failing.length} MISMATCHING SESSION(S)` : ''}`);
     // the first two mismatching sessions are shrunk against the same runner and printed
     for (const i of failing.slice(0, 2)) {
       const m = firsts[i]!, S = sessions[i]!;
-      console.log(`MISMATCH ${g}/${r.label} ${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(textAfter(S, m.at))}`);
-      const R = { grammar: g, mode: S.mode, seed, ...shrink((T) => nativeFirst(r, kind, [T])[0]!, { t0: S.t0, log: S.log.slice(0, m.at + 1) }, whyClass(m.why)) };
+      console.log(`MISMATCH ${g}/${r.label} ${form}${kind} ${S.mode} seed ${seed} session ${i} edit ${m.at}: ${m.why}\n  text after: ${JSON.stringify(textAfter(S, m.at))}`);
+      const R = { grammar: g, mode: S.mode, seed, ...shrink((T) => first(r, kind, [T])[0]!, { t0: S.t0, log: S.log.slice(0, m.at + 1) }, whyClass(m.why)) };
       console.log(`  REPRO ${JSON.stringify(R)}`);
       console.log(`  replay: node test/fuzz-edits.ts --targets=${r.label}${GOAL === undefined ? '' : ` --goal=${GOAL}`} --replay='${JSON.stringify(R).replace(/'/g, "'\\''")}'`);
     }

@@ -1961,7 +1961,12 @@ func (p *cursor) lgAt(k int) int { return p.lg[k] }
 func (p *cursor) lgSet(k, v int) { p.lg[k] = v${recovery ? '; p.gid++; p.lgi[k] = p.gid' : ''} }
 ${relexCuts(ir) ? `// Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
 func cutOff(e *lexErr) bool { return e != nil && e.Kind == ${E_CUT} }
-func (p *cursor) cutEnd() bool { return cutOff(p.lxK) }` : 'func (p *cursor) cutEnd() bool { return false }'}
+func (p *cursor) cutEnd() bool { return cutOff(p.lxK) }${TRAIL_VERIFY ? `
+// Such a list is no claim about the text's error: it is the text's first tokens, in the lexer's own reading (a demand made over it re-lexed nothing).
+func (p *cursor) cutCheck() {
+	t, _ := lexInto(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: nil')})
+	for i := range p.toks { if i >= len(t) || t[i] != p.toks[i] { panic("a kept lexer error: the tokens of a text cut there are not the first of the text") } }
+}` : ''}` : 'func (p *cursor) cutEnd() bool { return false }'}
 func (p *cursor) lgPush(v int) { ${relexCuts(ir) ? 'if p.cutEnd() { p.cutAsk = true; p.lg = append(p.lg, v); return }; ' : ''}if !p.lgAny { p.lgAny = true${SITES ? '; if p.st != nil { p.st.ob, p.st.dem = nil, true }' : ''} }; p.lg = append(p.lg, v)${recovery ? '; p.gid++; p.lgi = append(p.lgi[:len(p.lg)-1], p.gid)' : ''} }
 func (p *cursor) lgCut(n int) { p.lg = p.lg[:n] }
 ${ir.elements?.signature ? `func (p *cursor) lgSig(o int) int { v, re := ${guessFn}(p.tx, o); k := p.pos; for k < len(p.toks) && int(p.toks[k].Off) < re { k++ }; if k >= p.maxLook { p.maxLook = k + 1 };${STAY_GO ? ' p.sigAsk = true;' : ''} return v }\n` : ''}func (p *cursor) relexWin(o int) (int, int) {
@@ -2022,7 +2027,7 @@ func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; p.show(); if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut(p.cf) } }
 ` : ''}func (p *cursor) lgConflict(o int) { if p.deepAt < 0 { k := 0; for k < len(p.toks) && int(p.toks[k].Off) < o { k++ }; p.deepAt = k; p.bud -= ${DEPTH_STICKY}; p.conf = 1 } }
 func (p *cursor) lgOpen(src string) { p.tx, p.lg, p.lgAny = src, p.lg[:0], false${rb ? '; p.cc = -1' : ''}${recovery ? '; p.tot = false; p.kpEnd()' : ''} }
-func (p *cursor) lexEnd() bool { p.settle(0, 0);${relexCuts(ir) ? ' if p.cutEnd() { p.cutOpen, p.cutAsk = p.cutAsk || max(p.pos, p.lookEnd()) >= len(p.toks), false };' : ''}${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; if p.lxK != nil && !p.lgAny { p.lxE = p.lxK } else { _, p.lxE = lexInto(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}) }${TRAIL_VERIFY ? `; if _, e := lexInto(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}); (e == nil) != (p.lxE == nil) || e != nil && *e != *p.lxE { panic("a kept lexer error is not the one its text gives") }` : ''} }; p.lxK = nil; if f := tooMany(p.toks); f != nil { p.lxE = f }; p.lg = p.lg[:0]; return p.lxE == nil }`;
+func (p *cursor) lexEnd() bool { p.settle(0, 0);${relexCuts(ir) ? ' if p.cutEnd() { p.cutOpen, p.cutAsk = p.cutAsk || max(p.pos, p.lookEnd()) >= len(p.toks), false };' : ''}${recovery ? ' p.kpEnd();' : ''}${sk ? ' p.slOk = false;' : ''} p.lxE = nil; if p.lxBad { p.lxBad = false; if p.lxK != nil && !p.lgAny { p.lxE = p.lxK } else { _, p.lxE = lexInto(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}) }${TRAIL_VERIFY ? `; ${relexCuts(ir) ? 'if cutOff(p.lxE) { p.cutCheck() } else ' : ''}if _, e := lexInto(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}); (e == nil) != (p.lxE == nil) || e != nil && *e != *p.lxE { panic("a kept lexer error is not the one its text gives") }` : ''} }; p.lxK = nil; if f := tooMany(p.toks); f != nil { p.lxE = f }; p.lg = p.lg[:0]; return p.lxE == nil }`;
 }
 // Whether token i, in t, is a slash token (cursor-family.ts slashToks).
 const slashToksGo = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string => slashTokTest(ir, ids, { tok: (k, f) => `${k === 0 ? 't' : `p.toks[i-${k}]`}.${f === 'kid' ? 'Kid' : 'Lid'}`, eq: '==', room: 'i > 2', guess: `func() bool { v, _ := ${guessFn}(p.tx, int(t.Off)); return v > 0 }()` });

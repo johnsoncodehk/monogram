@@ -2165,7 +2165,7 @@ function runW<H>(builder: Builder<H>): H | null {
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
   _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.slash ? `${relexCuts(ir) ? `\n  if (cutOff(_lxK)) { _cutOpen = _cutAsk || Math.max(pos, lookEnd()) >= ${T.n()}; _cutAsk = false; }` : ''}
-  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src${gwTs(ir, '_gw')})[1];${TRAIL_VERIFY ? ` if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src${gwTs(ir, '_gw')})[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
+  settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src${gwTs(ir, '_gw')})[1];${TRAIL_VERIFY ? ` ${relexCuts(ir) ? 'if (cutOff(_lxE)) cutCheck(); else ' : ''}if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src${gwTs(ir, '_gw')})[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
   _lxK = null;
   _lg.length = 0;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}   // (the lexer reads the log only during a parse)
   if (_lxE !== null) { _ok = false; return null; }` : ''}
@@ -3139,7 +3139,9 @@ ${relexCuts(ir) ? `let _cutAsk = false, _cutOpen = false;
 // Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
 function cutOff(e: LexErr | null): boolean { return e !== null && e.kind === ${E_CUT}; }
 function cutEnd(): boolean { return cutOff(_lxK); }
-` : 'function cutEnd(): boolean { return false; }\n'}let _lxBad = false, _lxE: LexErr | null = null, _lxK: LexErr | null = null;   // _lxK: the error of the list a run begins with
+${TRAIL_VERIFY ? `// Such a list is no claim about the text's error: it is the text's first tokens, in the lexer's own reading (a demand made over it re-lexed nothing).
+function cutCheck(): void { lgCut(0); if (toks_same(toks, toks.n, lexAll(_src${gw})[0], 0, 0) !== toks.n) throw new Error('a kept lexer error: the tokens of a text cut there are not the first of the text'); }
+` : ''}` : 'function cutEnd(): boolean { return false; }\n'}let _lxBad = false, _lxE: LexErr | null = null, _lxK: LexErr | null = null;   // _lxK: the error of the list a run begins with
 function lexP(src: string): Toks { const [t, e] = lexAll(src${gwTs(ir, '_gw')}); _lxBad = e !== null; _lxK = e; return t; }
 function lgConflict(o: number): void { if (_deepAt < 0) { let k = 0; while (k < ${T.n()} && ${T.of('k', 'off')} < o) k++; _deepAt = k; _bud -= ${DEPTH_STICKY}; _conf = 1; } }
 function _cmk(): number { _mks.push(_lg.length); return _n; }

@@ -716,6 +716,7 @@ function oneCharEdits(doc: string, ins: string[] = ['x', ' ', '}', '{', '`', '$'
 const COVERAGE_FILE = new URL('./adopt-coverage.json', import.meta.url);
 const ADOPT_COVERAGE = JSON.parse(readFileSync(COVERAGE_FILE, 'utf8')) as Record<string, Record<string, number>>;
 const RECORD_COVERAGE = process.env.ADOPT_COVERAGE_RECORD === '1';
+const CUT_UNDO = `x = 1;${' b;'.repeat(65)} /**/`;
 const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   // An indent grammar with a reuse plan (test/fixtures/indententries.ts): a comment that replaces
   // white space of its length changes only the Indent's comment flag, which the item's
@@ -826,6 +827,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '12+34+56', batches: [[[2, 3, '']]] },
   ],
   javascript: [
+    // A comment typed in front of 66 statements takes them all, and goes again: more than 128 tokens to read in a text without a tree, where the
+    // document's lexing stops early, the parse needs more, and the edit is made again in full (relex-family.ts THE CUT).
+    { init: CUT_UNDO, batches: [[[4, 4, '/*']], [[4, 6, '']]] },
     // Calls one after another whose texts do not lex or do not parse (a string left open; a bracket left open; both), the
     // second and third row with an edit before the open place: the first text that parses again takes the statements from the last one that did.
     { init: 'f();\nx = a;\ng();\nh();\n', batches: [[[9, 9, '"']], [[11, 11, 'b']], [[12, 12, '"']]], reused: 3 },

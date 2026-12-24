@@ -450,7 +450,8 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
 // The memo of interpreted rule entries (recovery-family.ts riMemo: every grammar's failures, and a
 // measure pass's outcomes): every outcome it reads back is interpreted again and compared (the TS
 // target's verifying emission, EmitOptions.recovery 'verify', which throws on a difference), on every
-// input of the recovery class. A difference is a key input the memo misses.
+// input of the recovery class. A difference is a key input the memo misses. Whatever that parser throws is a failure: a list of the words of its
+// messages stood here, and the check added after it was not in the list.
 // With slash forms, SLASH_LEFT too. There an attempt fails (an arrow head) and leaves its slash a division, so the token
 // list its caller goes on with has another count (trail.algo.ts HELD EXTENTS); one edited token of a valid text does not
 // make that. In the last three texts, which are valid, the strict parse
@@ -486,14 +487,20 @@ const halfTagged = (count: number): string[] => {
     return text;
   });
 };
+// A strict document's text whose lexing stops early (relex-family.ts THE CUT: more than 128 tokens to read again, in a text that had no tree): a
+// comment opened in front of its statements takes them, and goes again. The checked parser threw there and called the stop a wrong lexer error.
+const CUT_UNDO = `x = 1;${' b;'.repeat(65)} /**/`;
+// The grammars whose checked parser is also built and run in Go and Rust here (the others': the nightly edit fuzz, native job): one with slash forms,
+// an early stop and a failure memo, one with elements and none of them. No gate built those before, and Rust's no longer compiled.
+const CHECKED_NATIVE = new Set(['javascript', 'html']);
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
-  const lib = await import(file) as { memoKinds: { stored: number[]; hit: number[] }; parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
+  const lib = await import(file) as { memoKinds: { stored: number[]; hit: number[] }; parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown }; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
   const bad: string[] = [];
   const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? []), ...(ECMASCRIPT.has(c.grammar) ? [...NATIVE_CONTEXT, ...KEPT_KINDS] : []), ...(/^(type|java)scriptreact$/.test(c.grammar) ? halfTagged(600) : [])];
   for (const src of texts) {
-    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { bad.push(`${String(e).slice(0, 200)}: ${JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)}`); }
   }
   // (what a run keeps of its re-lexes ends with it: after an edit the next run must not find it)
   for (const src of slashLexOf(grammar) === null ? [] : SLASH_LEFT) for (let p = 0; p <= src.length; p++) {
@@ -504,9 +511,28 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
         const now = text === '' ? src : src.slice(0, p) + text + src.slice(p), t = lib.parseTotal(now, lib.cstBuilder);
         if (JSON.stringify([doc.root(), doc.errors()]) !== JSON.stringify([t.root, t.errors])) bad.push(JSON.stringify(now) + ' (as a document)');
       }
-    } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(`${JSON.stringify(src)} edited at ${p}`); }
+    } catch (e) { bad.push(`${String(e).slice(0, 200)}: ${JSON.stringify(src)} edited at ${p}`); }
   }
-  for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again, or a kept token list from the text's — ${b}`);
+  if (ECMASCRIPT.has(c.grammar)) try {
+    const doc = lib.createDoc(CUT_UNDO);
+    doc.edit([{ start: 4, end: 4, text: '/*' }]);
+    if (doc.edit([{ start: 4, end: 6, text: '' }]) === null) bad.push(`${JSON.stringify(CUT_UNDO)}: no tree after a comment typed at 4 and taken back`);
+  } catch (e) { bad.push(`${JSON.stringify(CUT_UNDO)}, a comment typed at 4 and taken back: ${String(e)}`); }
+  if (CHECKED_NATIVE.has(c.grammar)) for (const r of (await prepareAll([c], 'verify'))[0]!.runners.slice(1)) {
+    let stopped: string[] = [];
+    try { r.total(texts); } catch (e) {
+      // (one process for all of them: which text is asked again, one by one)
+      stopped = texts.flatMap((src) => { try { r.total([src]); return []; } catch (x) { return [`${String(x).slice(0, 300)}: ${JSON.stringify(src.slice(0, 90))}`]; } });
+      if (stopped.length === 0) stopped.push(String(e).slice(0, 300));
+    }
+    if (ECMASCRIPT.has(c.grammar)) {
+      const d = r.edit(JSON.stringify({ init: CUT_UNDO, batches: [[[4, 4, '/*']], [[4, 6, '']]] }), true);
+      if (!d.ok) stopped.push(`${JSON.stringify(CUT_UNDO)}, a comment typed at 4 and taken back: ${(d.err ?? 'no tree').slice(0, 300)}`);
+    }
+    console.log(`  ${c.grammar}/${r.label}: the checked parser ${stopped.length ? `stopped on ${stopped.length}` : 'ok'}: ${texts.length} inputs`);
+    bad.push(...stopped.map((x) => `${r.label}: ${x}`));
+  }
+  for (const b of bad.slice(0, 10)) console.log(`      the checked parser stopped (its words), or a document of it differs from a fresh parse — ${b}`);
   console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${texts.length} inputs`);
   gate.failures += bad.length;
   if (ECMASCRIPT.has(c.grammar)) memoKindsRead(c.grammar, lib.memoKinds);

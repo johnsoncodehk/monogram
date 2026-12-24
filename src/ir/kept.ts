@@ -9,7 +9,8 @@
 //
 // What this cannot see: a key that is said to hold an input and compares it wrongly; a reason below that is not true; and the engine's own state, which no
 // rule reads (repairs, bars and probes of the recovering parse, the tables' sizes, the builder). Kept outside the rules, so not here: the tokens an edit
-// keeps (lex-family.ts LookPlan), the bracket matches and the token lists of slash forms (facts of one token list), the interpreter's memo
+// keeps (lex-family.ts LookPlan), the bracket matches and the token lists of slash forms (facts of one token list), the lexer error a run's tokens
+// stop at (the text's own only while the run demands no slash form and the lexing was not cut: relex-family.ts THE CUT), the interpreter's memo
 // (interpreter.ts ctxObserve: the word alone, from the grammar).
 import { hasAdjacentSteps, hasCtxSteps, type ParserIR } from './parser-ir.ts';
 import { readsOf, readsOfBody, type Before, type Body, type Input, type Inside, type Reads } from './reads.ts';

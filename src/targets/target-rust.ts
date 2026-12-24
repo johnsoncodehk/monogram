@@ -2719,7 +2719,7 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
         let mut t = Vec::new();
         ${mend ? 'self.lex_tot(&mut t, &mut stk)' : 'lex_into_t_all(self.src, &mut t, &mut stk)'};
         self.tr = stk.tr;${sk ? ' self.tr.sl_ok = false;' : ''}
-        if t != self.toks { panic!("a kept token list is not what the text lexes to"); }
+        if t[..] != self.toks[..] { panic!("a kept token list is not what the text lexes to"); }
     }
 ` : ''}` : ''}    fn toks_new(&mut self) {${rsToksNew(ir, 'self')}${sk ? ' self.tr.sl_lo = 0; self.tr.sl_hi = 0; self.tr.sl_ran = 0;' : ''} }
     fn lg_conflict(&mut self, o: isize) {
@@ -2728,9 +2728,19 @@ ${TRAIL_VERIFY ? `    fn kp_check(&mut self) {
 ${rsNeed('sl_end') ? `    // (sl!'s one test: won or ended)
     #[cold] #[inline(never)]
     fn sl_end(&mut self, c: bool, b: bool, best: usize, t: isize) -> bool { if c { return self.won_of(b, best, t); } self.undo(t); false }
+` : ''}${TRAIL_VERIFY ? `    // A lexer error the run ends with is the text's in the log's forms (none: a run over the first tokens of a text may know better, strict_of_doc).${relexCuts(ir) ? ` Where the lexing was cut there is none to compare: the
+    // tokens are the text's first, in the lexer's own reading (a demand made over them re-lexed nothing).` : ''}
+    fn lx_check(&mut self) {
+${relexCuts(ir) ? '        let cut = self.cut_end();\n        if cut { self.tr.lg.clear(); }\n' : ''}        let mut stk = LexStacks { tr: std::mem::take(&mut self.tr),${gwStk(ir, 'self.gw')} ..LexStacks::default() };
+        let mut t = Vec::new();
+        let e = lex_into_all(self.src, &mut t, &mut stk);
+        self.tr = stk.tr;${sk ? ' self.tr.sl_ok = false;' : ''}
+${relexCuts(ir) ? '        if cut { if !t.starts_with(&self.toks) { panic!("a kept lexer error: the tokens of a text cut there are not the first of the text"); } return; }\n' : ''}        let of = |e: &Option<LexErr>| e.as_ref().map(|e| (e.kind, e.off, e.end));
+        if of(&e) != of(&self.tr.lx_e) { panic!("a kept lexer error is not the one its text gives"); }
+    }
 ` : ''}    fn lex_end(&mut self) -> bool {
         self.settle(0, 0);
-${relexCuts(ir) ? '        if self.cut_end() { self.tr.cut_open = self.tr.cut_ask || self.pos.max(self.look_end()) >= self.toks.len(); }\n' : ''}${recovery ? '        self.kp_end();\n' : ''}        self.tr.lg.clear();
+${relexCuts(ir) ? '        if self.cut_end() { self.tr.cut_open = self.tr.cut_ask || self.pos.max(self.look_end()) >= self.toks.len(); }\n' : ''}${recovery ? '        self.kp_end();\n' : ''}${TRAIL_VERIFY ? '        if !self.tr.tot && self.tr.lx_e.is_some() { self.lx_check(); }\n' : ''}        self.tr.lg.clear();
         // (a demand's lex may have more tokens than the text's first: the parse went on, with leaves that name others)
         let full = too_many(&self.toks);
         if full.is_some() { self.tr.lx_e = full; }
