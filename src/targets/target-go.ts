@@ -21,7 +21,7 @@ import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Checks } from '../shape/checks.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
-import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
+import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 import { E_CUT, LEAF_TOKS, LIMIT_ERRORS } from '../ir/reject-family.ts';
@@ -3147,19 +3147,35 @@ func (p *engine) checkTreeEq(text string, root int32) bool {
 }
 `;
   return `type Edit struct { Start, End int; Text string }
-// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): Pd/Fd/Td are the
-// paren, flow and frame depths, Flags Lc/Lb/Hd.
-type alignMeta struct { Pd, Fd uint16; Flags, Td uint8 }
-${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&1 != 0 }
-`)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&2 != 0 }
-`)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&4 != 0 }
-`)}func mkAlign(fd, pd uint16, lc, lb, hd bool, td uint8) alignMeta {
-	var flags uint8
-	if lc { flags |= 1 }
-	if lb { flags |= 2 }
-	if hd { flags |= 4 }
-	return alignMeta{Pd: pd, Fd: fd, Flags: flags, Td: td}
-}
+// A document's lexer state after a token, beside the token itself (its list of Toks, index for index), in 32 bits. No field can
+// come round: a text has at most ${LEAF_TOKS} tokens, so at most as many open brackets, and a count that need not be exact stops at
+// its largest value.
+type alignMeta uint32
+${{
+    brackets: `// flags (3 bits), the open frames (3, at most 7), the open parens (26)
+${goLibFn('amPd', `func amPd(m alignMeta) uint32 { return uint32(m >> 6) }
+`)}${goLibFn('amTd', `func amTd(m alignMeta) uint32 { return uint32(m >> 3 & 7) }
+`)}${goLibFn('amLc', `func amLc(m alignMeta) bool { return m&1 != 0 }
+`)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m&2 != 0 }
+`)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m&4 != 0 }
+`)}func mkAlign(_, pd uint32, lc, lb, hd bool, td uint32) alignMeta {
+	// (INLINING: relexMetaAfter, which holds this and runs for every token, costs 66 in the compiler's count (go build -gcflags=-m=2). Past 80
+	// every token pays a call: with three values for the flags in place of the ors it cost 83, and opening a small file 5% more.)
+	m := pd<<6 | td<<3
+	if lc { m |= 1 }
+	if lb { m |= 2 }
+	if hd { m |= 4 }
+	return alignMeta(m)
+}`,
+    flow: `// the open flow brackets
+${goLibFn('amFd', `func amFd(m alignMeta) uint32 { return uint32(m) }
+`)}func mkAlign(fd, _ uint32, _, _, _ bool, _ uint32) alignMeta { return alignMeta(fd) }`,
+    word: `// the low (16 bits) and the high half (15) of a word, whether a frame is open
+${goLibFn('amFd', `func amFd(m alignMeta) uint32 { return uint32(m & 0xffff) }
+`)}${goLibFn('amPd', `func amPd(m alignMeta) uint32 { return uint32(m >> 16 & 0x7fff) }
+`)}${goLibFn('amTd', `func amTd(m alignMeta) uint32 { return uint32(m >> 31) }
+`)}func mkAlign(fd, pd uint32, _, _, _ bool, td uint32) alignMeta { return alignMeta(fd | pd&0x7fff<<16 | min(td, 1)<<31) }`,
+  }[shared.metaLayout(ir)]}
 ${goLibFn('shiftTok', `func shiftTok(t Tok, delta int) Tok { t.Off += uint32(delta); t.End += uint32(delta); return t }
 `)}${goLibFn('listSplice', `// list with its elements [a, b) replaced by from: in place where its capacity allows (the elements after b move once).
 func listSplice[T any](list []T, a, b int, from []T) []T {
@@ -4126,9 +4142,8 @@ const GO_TYPES: Record<Ty, string> = {
   int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
   metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', idxs: '[]int32', edits: '[]Edit',
 };
-const GO_META: Record<MetaInt, string> = { pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
-const GO_MK: Record<keyof MkMeta, string> = { fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8' };
+const GO_MK: Record<keyof MkMeta, string> = { fd: 'uint32', pd: 'uint32', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint32' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   band: ['&', 0], bor: ['|', 0],
@@ -4341,7 +4356,7 @@ func tab${name}Decoded() []int {
     index: 'int',
     expr: {
       index: (l, i) => ({ c: `${goWrap(l, ATOM)}[${i.c}]`, prec: ATOM }),
-      metaInt: (cx, m, f) => cx.atom(`${goWrap(m, ATOM)}.${exported(f)}`, 'int', GO_META[f]),
+      metaInt: (cx, m, f) => cx.atom(`${goLib(`am${exported(f)}`)}(${m.c})`, 'int', 'uint32'),
       metaFlag: (cx, m, f) => cx.atom(`${goLib(`am${exported(f)}`)}(${m.c})`, 'bool', 'bool'),
       tokInt: (cx, t, f) => cx.atom(`${goWrap(t, ATOM)}.${exported(f)}`, 'int', GO_TOK[f]),
       tokNl: (cx, t) => cx.atom(`${goWrap(t, ATOM)}.Nl`, 'bool', 'bool'),
@@ -4372,7 +4387,7 @@ func tab${name}Decoded() []int {
           '\tfor ; len(a) >= 4; a = a[4:] {', '\t\tp := (*[4]Tok)(a)', ...[0, 1, 2, 3].map((i) => `\t\t${by(`p[${i}]`)}`), '\t}',
           `\tfor i := range a { ${by('a[i]')} }`, '}'];
       },
-      carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at}.Pd += uint16(${cx.coerce(d, 'int')})`, `${at}.Flags ^= uint8(${cx.coerce(f, 'int')})`]; },
+      carryAt: (cx, l, i, d, f) => { const at = `${l}[${cx.coerce(i, 'int')}]`; return [`${at} = ${at} + alignMeta(${cx.coerce(d, 'int')}<<6) ^ alignMeta(${cx.coerce(f, 'int')})`]; },
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],

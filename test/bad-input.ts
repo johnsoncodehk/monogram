@@ -60,7 +60,9 @@ const TABLE = expected(templatejs, [...COMMON, ...TEMPLATES]);
 // A slash the lexer reads as a regular expression where the parser needs a division: the parse asks for the text's tokens again, and the
 // error is that of the tokens it ends with. tokenize has no parser to ask it: its word is the row's third.
 const AT = (at: number, c: string): Said => `${at} Unexpected character at offset ${at}: '${c}'`;
-const SLASHES: Row[] = expected(regexjs, ['return /b+c/ 1;', 'return /b;"/ 1;', 'return /"/ + "a;', 'return /f("/ + ")/a;', 'return /é("/ + ")/a; "', 'return /b;"/ 1; "x', 'return /b/ c d;', 'return /b;c/ 1; #'])
+// (its half has more parens open than 16 bits hold, and what stands before the outermost one says what the slash is)
+const OPEN_HALVES = ((r: string) => `if ${x('(', 65540)}`.padStart(r.length) + r)(`q${x(')', 65540)} /a/.b;`);
+const SLASHES: Row[] = expected(regexjs, [[OPEN_HALVES, DEEP(155)], 'return /b+c/ 1;', 'return /b;"/ 1;', 'return /"/ + "a;', 'return /f("/ + ")/a;', 'return /é("/ + ")/a; "', 'return /b;"/ 1; "x', 'return /b/ c d;', 'return /b;c/ 1; #'])
   .map(([s, said]) => [s, said, ({ 'return /b;"/ 1;': 'ok', 'return /f("/ + ")/a;': AT(15, '"'), 'return /é("/ + ")/a; "': 'ok', 'return /b;"/ 1; "x': AT(16, '"') } as Record<string, Said>)[s]]);
 const send = (inputs: string[]): string => `${inputs.map((s) => Buffer.byteLength(s)).join(' ')}\n${inputs.join('')}`;
 
@@ -188,6 +190,15 @@ func main() {
 		{"NewTotalDoc", func(s string) string { d := parser.NewTotalDoc(s); e := d.Strict(); if _, _, ok := d.Tree(); !ok && e == nil { e = &d.Errors()[0] }; return strict(e) }},
 		// (an edit list whose first state does not lex: only the text it leaves counts)
 		{"lex Doc.Edit detour", func(s string) string { d := parser.NewDoc(""); d.Edit([]parser.Edit{{Start: 0, End: 0, Text: "#"}, {Start: 1, End: 1, Text: s}, {Start: 0, End: 1, Text: ""}}); return kept(d.LexError()) }},
+		// (... whose first state has more tokens than the lowered limit, then the same with the text's own error or none behind it)
+		{"lex Doc.Edit crowd", func(s string) string {
+			d := parser.NewDoc(s); d.SetValidate(true); k := strings.Repeat("(", ${TOKS + 6})
+			for i := 0; i < 2; i++ {
+				d.Edit([]parser.Edit{{Start: 0, End: 0, Text: k}, {Start: 0, End: len(k), Text: ""}})
+				if a := d.Align(); a == nil || a.StreamEq == nil || !*a.StreamEq || a.TreeEq != nil && !*a.TreeEq { return "the edited document is not a fresh one" }
+			}
+			return kept(d.LexError())
+		}},
 		// (typed in two halves; then all of it taken out again)
 		{"lex Doc.Edit halves", func(s string) string {
 			m := len(s) / 2
@@ -270,6 +281,11 @@ const RUST_FNS = `
         ("TotalDoc::new", |s| { let mut d = TotalDoc::new(s.to_string()); total_said(&mut d).as_ref().map_or("ok".to_string(), ${STRICT}) }),
         // (an edit list whose first state does not lex: only the text it leaves counts)
         ("lex Doc::edit detour", |s| { let mut d: Doc = Doc::new(String::new()); d.edit(&[Edit { start: 0, end: 0, text: "#".to_string() }, Edit { start: 1, end: 1, text: s.to_string() }, Edit { start: 0, end: 1, text: String::new() }]); said(d.lex_error()) }),
+        // (... whose first state has more tokens than the lowered limit, then the same with the text's own error or none behind it)
+        ("lex Doc::edit crowd", |s| { let mut d: Doc = Doc::new(s.to_string()); d.set_validate(true); let k = "(".repeat(${TOKS + 6});
+            for _ in 0..2 { d.edit(&[Edit { start: 0, end: 0, text: k.clone() }, Edit { start: 0, end: k.len(), text: String::new() }]);
+                if !d.alignment().map_or(false, |a| a.stream_eq == Some(true) && a.tree_eq != Some(false)) { return "the edited document is not a fresh one".to_string(); } }
+            said(d.lex_error()) }),
         // (typed in two halves; then all of it taken out again)
         ("lex Doc::edit halves", |s| { let m = half(s); let mut d: Doc = Doc::new(s[..m].to_string()); d.edit(&[Edit { start: m, end: m, text: s[m..].to_string() }]); let r = said(d.lex_error());
             d.edit(&[Edit { start: 0, end: s.len(), text: "a;".to_string() }]); if d.lex_error().is_some() || d.root_handle().is_none() { return "no tree after the text is gone".to_string(); } r }),

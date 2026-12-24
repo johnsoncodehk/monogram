@@ -306,6 +306,19 @@ function metaOf(m: RelexMode, t: string): Expr {
   };
 }
 
+// Which of its fields a meta uses, for the targets that pack them in one number. There are three cases, because a grammar with a newline
+// config and a regex context or templates has no window (relexMode) and a root region with a regex context or a newline config is refused.
+//   brackets  lc, lb, hd; pd, the open parens; td, 3 bits (FRAMES_MAX)
+//   flow      fd, the open flow brackets, alone
+//   word      fd, 16 bits; pd, 15 bits, both only in a root region (its word is below 2^31 where td is 0) or fd alone in an indent grammar; td
+// pd and fd count open brackets, each of them a token. Go and Rust refuse a text with more than LEAF_TOKS (2^25) tokens (E_FULL), and drop
+// the lists of one that has more also between two edits of a call (relexEdits `over`), so 26 bits hold either there. td counts the open frames and need not be exact: it is asked whether it is 0 (lexing starts again and joins the old
+// tokens only there), and the one place that compares two of them (windowRelexStep's `lim`, a grammar with slash forms: `brackets`) reads on
+// where they are equal, so two that stopped at FRAMES_MAX cost it reading and nothing else.
+export const FRAMES_MAX = 7;
+export type MetaLayout = 'brackets' | 'flow' | 'word';
+export const metaLayout = (ir: ParserIR): MetaLayout => { const m = relexMode(ir); return m.regex ? 'brackets' : m.newline ? 'flow' : 'word'; };
+
 // The meta of a token by the lexer's state right after it, as a function: the lexers call it (lexRecords).
 export const META_AFTER = 'relexMetaAfter';
 const metaAfterParams = (m: RelexMode): Fn['params'] => {
@@ -324,21 +337,21 @@ export const lexRecords = (ir: ParserIR, lowering: Lowering): string[] | null =>
 const tdOf = (t: Ex, n: Expr = len('templateStack')): Expr => call('relexDepth', n, 'elEnded', ti(t, 'off'), 'laEnd');
 const relexFramesFn = (): Fn => ({
   name: 'relexFrames',
-  doc: 'A token\'s depth in a grammar without elements: the frames open after it; saturates at 255 (the state has 8 bits for it,\nand a depth that came round to 0 would be read as a place to start lexing at).',
+  doc: 'A token\'s depth in a grammar without elements: the frames open after it; saturates at 7 (the state has 3 bits for it,\nand a depth that came round to 0 would be read as a place to start lexing at).',
   params: [{ name: 'n', ty: 'int' }],
   ret: ['int'],
-  body: [if_(gt('n', I(255)), [ret(I(255))]), ret('n')],
+  body: [if_(gt('n', I(FRAMES_MAX)), [ret(I(FRAMES_MAX))]), ret('n')],
 });
 const relexDepthFn = (): Fn => ({
   name: 'relexDepth',
-  doc: 'A token\'s depth: the frames open after it, one more when it ended an element (the next token\'s lexing reads that),\nand one more when it starts before the end of a lookahead read (an edit there can change how it was lexed); saturates at 255.',
+  doc: 'A token\'s depth: the frames open after it, one more when it ended an element (the next token\'s lexing reads that),\nand one more when it starts before the end of a lookahead read (an edit there can change how it was lexed); saturates at 7 (relexFrames).',
   params: [{ name: 'n', ty: 'int' }, { name: 'ended', ty: 'bool' }, { name: 'off', ty: 'int' }, { name: 'la', ty: 'int' }],
   ret: ['int'],
   body: [
     let_('d', 'int', 'n'),
     if_('ended', [set('d', add('d', I(1)))]),
     if_(lt('off', 'la'), [set('d', add('d', I(1)))]),
-    if_(gt('d', I(255)), [set('d', I(255))]),
+    if_(gt('d', I(FRAMES_MAX)), [set('d', I(FRAMES_MAX))]),
     ret('d'),
   ],
 });
@@ -1674,8 +1687,16 @@ function relexEditsFn(m: RelexMode): Fn {
   const paired = (toks: string, tk: string): Stmt => if_(and('check', ne(len(toks), len(tk))), [set('ok', F)]);
   // A text between two edits of a call is no text of the document, so it need not lex: where the lexer stops in one, that edit and the
   // rest of the call are one edit of the text before it (the step leaves its lists as they were when it returns an error).
+  // So it is where a text between two edits has more tokens than a leaf can name: the text the call leaves may have fewer. The step has
+  // changed the lists, and a count of open brackets may have come round in their states (metaLayout), so they are emptied, and the
+  // rest is read from the text's start.
+  const OVER = m.leafToks === undefined ? null : gt(len('stepTk'), I(m.leafToks));
   const joinRest = (names: string[], lists: string[], check: Ex[]): Stmt[] => [
-    if_(and(failed('err'), gt('left', I(0))), [
+    ...(OVER === null ? [] : [
+      let_('over', 'bool', and(gt('left', I(0)), OVER)),
+      if_('over', [set('stepToks', newList('metas')), set('stepTk', newList('toks')), ...(lists.includes('stepLook') ? [set('stepLook', newList('ints'))] : []), ...(m.total ? [set('stepFlags', newList('ints'))] : []), set('before', newList('toks')), ...(hold ? [set('steps', I(1))] : [])]),
+    ]),
+    if_(and(OVER === null ? failed('err') : or(failed('err'), 'over'), gt('left', I(0))), [
       { k: 'letCall', names: ['all', 'from', 'to', 'till'], call: call('joinEdits', 'curText', 'edits', sub(sub(len('edits'), 'left'), I(1))) },
       set('relexed', add('relexed', 'stepRelexed')),
       paired('stepToks', 'stepTk'),
@@ -1762,8 +1783,8 @@ function relexEditsFn(m: RelexMode): Fn {
         if_(or(lt('cp', 'prefix'), lt('cs', 'suffix')), [set('ok', F)]),
       ]),
       ...(m.leafToks !== undefined ? [let_('full', ERR, call(TOO_MANY, 'tk')),
-        // (kept: this text with its own tokens, all edits made, which nothing in it is to be replaced by another)
-        ...(hold ? [if_(failed('full'), [ret('curText', 'toks', 'tk', 'look', I(1), I(0), I(0), 'ok', 'full', ...stops(newList('toks'), I(0)))])] : [])] : []),
+        // (kept: this text without its tokens, all edits made, which nothing in it is to be replaced by another: the next edit reads all of it)
+        ...(hold ? [if_(failed('full'), [ret('curText', newList('metas'), newList('toks'), newList('ints'), I(1), I(0), I(0), 'ok', 'full', ...stops(newList('toks'), I(0)))])] : [])] : []),
       ret('curText', 'toks', 'tk', 'look', ...FL, 'relexed', 'prefix', 'suffix', 'ok', m.leafToks !== undefined ? 'full' : NO_ERR, ...stops(newList('toks'), I(0))),
     ],
   };

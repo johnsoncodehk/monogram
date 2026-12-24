@@ -26,7 +26,7 @@ import type { Checks } from '../shape/checks.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { inside, leafItems, type Capture, type DirectEnd, type DirectPlan, type Item, type Source } from '../shape/direct-plan.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
-import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
+import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { E_CUT, LEAF_TOKS, LIMIT_ERRORS } from '../ir/reject-family.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
@@ -3561,16 +3561,30 @@ ${ir.slash ? '        if let Some(w) = p.tr.win.take() { self.toks = w.gm; self.
   const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}${rowToksRs() ? ', held_tk: None' : ''}`;
   // (a typed AST has no document; the relex family is printed all the same: its limits and its reject are the parse's too, and
   // what nothing reaches is dropped)
-  return `${SHAPE_RS ? '' : 'pub struct Edit { pub start: usize, pub end: usize, pub text: String }\n'}/// A document's lexer state after a token, beside the token itself (its list of Toks, index for index): pd/fd/td are the
-/// paren, flow and frame depths, flags lc/lb/hd.
+  return `${SHAPE_RS ? '' : 'pub struct Edit { pub start: usize, pub end: usize, pub text: String }\n'}/// A document's lexer state after a token, beside the token itself (its list of Toks, index for index), in 32 bits. No field can
+/// come round: a text has at most ${LEAF_TOKS} tokens, so at most as many open brackets, and a count that need not be exact stops at
+/// its largest value.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct AlignMeta { pd: u16, fd: u16, flags: u8, td: u8 }
-${RS_INLINE} fn am_lc(m: &AlignMeta) -> bool { m.flags & 1 != 0 }
-${RS_INLINE} fn am_lb(m: &AlignMeta) -> bool { m.flags & 2 != 0 }
-${RS_INLINE} fn am_hd(m: &AlignMeta) -> bool { m.flags & 4 != 0 }
-${RS_INLINE} fn mk_align(fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8) -> AlignMeta {
-    AlignMeta { pd, fd, td, flags: (lc as u8) | ((lb as u8) << 1) | ((hd as u8) << 2) }
-}
+struct AlignMeta(u32);
+${{
+    brackets: `// flags (3 bits), the open frames (3, at most 7), the open parens (26)
+${RS_INLINE} fn am_pd(m: &AlignMeta) -> u32 { m.0 >> 6 }
+${RS_INLINE} fn am_td(m: &AlignMeta) -> u32 { m.0 >> 3 & 7 }
+${RS_INLINE} fn am_lc(m: &AlignMeta) -> bool { m.0 & 1 != 0 }
+${RS_INLINE} fn am_lb(m: &AlignMeta) -> bool { m.0 & 2 != 0 }
+${RS_INLINE} fn am_hd(m: &AlignMeta) -> bool { m.0 & 4 != 0 }
+${RS_INLINE} fn mk_align(_fd: u32, pd: u32, lc: bool, lb: bool, hd: bool, td: u32) -> AlignMeta {
+    AlignMeta(pd << 6 | td << 3 | (hd as u32) << 2 | (lb as u32) << 1 | lc as u32)
+}`,
+    flow: `// the open flow brackets
+${RS_INLINE} fn am_fd(m: &AlignMeta) -> u32 { m.0 }
+${RS_INLINE} fn mk_align(fd: u32, _pd: u32, _lc: bool, _lb: bool, _hd: bool, _td: u32) -> AlignMeta { AlignMeta(fd) }`,
+    word: `// the low (16 bits) and the high half (15) of a word, whether a frame is open
+${RS_INLINE} fn am_fd(m: &AlignMeta) -> u32 { m.0 & 0xffff }
+${RS_INLINE} fn am_pd(m: &AlignMeta) -> u32 { m.0 >> 16 & 0x7fff }
+${RS_INLINE} fn am_td(m: &AlignMeta) -> u32 { m.0 >> 31 }
+${RS_INLINE} fn mk_align(fd: u32, pd: u32, _lc: bool, _lb: bool, _hd: bool, td: u32) -> AlignMeta { AlignMeta(fd | (pd & 0x7fff) << 16 | td.min(1) << 31) }`,
+  }[shared.metaLayout(ir)]}
 ${RS_INLINE} fn shift_tok(t: &Tok, delta: isize) -> Tok {
     Tok { off: t.off.wrapping_add(delta as u32), end: t.end.wrapping_add(delta as u32), ..*t }
 }
@@ -4873,9 +4887,8 @@ pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
 
 const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', idxs: 'u32', edits: 'Edit' };
 const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', byte: 'u8', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
-const RS_META: Record<MetaInt, string> = { pd: 'u16', fd: 'u16', td: 'u8' };
 const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
-const RS_MK: Record<keyof MkMeta, string> = { fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8' };
+const RS_MK: Record<keyof MkMeta, string> = { fd: 'u32', pd: 'u32', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u32' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
@@ -5090,7 +5103,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     index: 'usize',
     expr: {
       index: (l, i) => ({ c: `${rsWrap(l, ATOM)}[${i.c}]`, prec: ATOM }),
-      metaInt: (cx, m, f) => cx.atom(`${rsWrap(m, ATOM)}.${f}`, 'int', RS_META[f]),
+      metaInt: (cx, m, f) => cx.atom(`am_${f}(${cx.ref(m)})`, 'int', 'u32'),
       metaFlag: (cx, m, f) => cx.atom(`am_${f}(${cx.ref(m)})`, 'bool', 'bool'),
       tokInt: (cx, t, f) => cx.atom(`${rsWrap(t, ATOM)}.${f}`, 'int', RS_TOK[f]),
       tokNl: (cx, t) => cx.atom(`${rsWrap(t, ATOM)}.nl`, 'bool', 'bool'),
@@ -5117,7 +5130,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
       // (over the slice: no bounds check)
       shiftFrom: (cx, l, from, d) => [`{ let by = ${cx.coerce(d, 'isize')} as u32; for e in &mut ${l}[${cx.coerce(from, 'usize')}..] { e.off = e.off.wrapping_add(by); e.end = e.end.wrapping_add(by); } }`],
-      carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.pd = (e.pd as isize + ${cx.coerce(d, 'isize')}) as u16; e.flags ^= ${cx.coerce(f, 'isize')} as u8; }`],
+      carryAt: (cx, l, i, d, f) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.0 = e.0.wrapping_add((${cx.coerce(d, 'isize')} as u32) << 6) ^ ${cx.coerce(f, 'isize')} as u32; }`],
       for: (cx, v, from, to, body) => [`for ${v} in ${cx.coerce(from, 'isize')}..${cx.coerce(to, 'isize')} {`, ...rsBlock(body), '}'],
       forEach: (v, l, body) => [`for ${v} in ${l} {`, ...rsBlock(body), '}'],
       destructure: (_cx, s) => {
