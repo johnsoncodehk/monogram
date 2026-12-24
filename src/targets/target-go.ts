@@ -12,7 +12,7 @@
 import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
-import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -166,6 +166,8 @@ let SITE_WORD = false;
 // The engine keeps the refused-template-piece register (tfEnd: a total parser of a grammar with a
 // `cooked` template) and rows nest: a node makes no row while the register is past its first token.
 let SITE_TF = false;
+// The parser has total parsing (EmitOptions.recovery): p.repairs is true while a broken text is recovered (recovery-family.ts).
+let TOTAL_GO = false;
 // The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a
 // recovery build of a grammar with nested sites (not a multi-slot entry group: its table records nothing while
 // recovering, owed there as in the TypeScript and Rust targets). The document's recovering parse then runs in the
@@ -2031,7 +2033,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, guessFn: string, recovery: boole
 \tte []Tok // toks with end tokens behind it, up to the longest list of this parse and one: the token at pos is read here (setToks)
 ${hasRebind(ir) ? '\thid []hidTok // the tokens hidden by the capped stretches that are open (hide)\n' : ''}\tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
-${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${STAY_GO && ir.elements?.signature ? '\tsigAsk bool // lgSig answered from the text: an edit inside a token may change the answer (TotalDoc.stay)\n' : ''}${hasSlashSkips(ir) ? '\tsl []int32 // the slash tokens\' indices (cursor.algo.ts slAt), the lexer\'s where slOk, else made from toks when asked (slLen)\n\tslOk bool\n\tslLo, slHi, slRan int // the stretch between them (cursor.algo.ts slashIn, slashSeek)\n' : ''}${ir.slash ? trailFieldsGo(ir, recovery) : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
+${TOTAL_GO && endsLoops(ir) ? '\trepairs bool // a broken text is being recovered (parser-ir.ts binaryForms `strict`)\n' : ''}${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${STAY_GO && ir.elements?.signature ? '\tsigAsk bool // lgSig answered from the text: an edit inside a token may change the answer (TotalDoc.stay)\n' : ''}${hasSlashSkips(ir) ? '\tsl []int32 // the slash tokens\' indices (cursor.algo.ts slAt), the lexer\'s where slOk, else made from toks when asked (slLen)\n\tslOk bool\n\tslLo, slHi, slRan int // the stretch between them (cursor.algo.ts slashIn, slashSeek)\n' : ''}${ir.slash ? trailFieldsGo(ir, recovery) : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
 ${hasFailMemo(ir) ? `\tcfmStore // the failure memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n${goNeed('cfmTry') ? '\tcfmMl int // cfmTry\n' : ''}\tcfmHi, cfmFar, cfmSeen${hasSharedStart(ir) ? ', cfmStart' : ''}${hasRebind(ir) ? ', cfmOff' : ''}${ir.slash ? ', cfmLn, cfmLs' : ''} int // one past the furthest start kept this run, the furthest place a failed site stopped${hasRebind(ir) ? ', the re-bind caps open' : ''}${ir.slash ? ', the log\'s state as last asked' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
@@ -2338,7 +2340,7 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
   // the cold demand_<rule> (demandFnsGo; p0 its mark).
   const F = prattForms(r, ir, ids), lf = (x: string) => lowGo(ir, x);
   const B = binaryForms(F, {
-    is: (flag) => (flag === OP_ROW.test ? 'infoTgt' : flag === OP_ROW.noUnary ? 'infoNoUnary' : `row&${flag} != 0`), low: lf, left: 'form', right: 'p.form', eq: '==', ne: '!=',
+    is: (flag) => (flag === OP_ROW.test ? 'infoTgt' : flag === OP_ROW.noUnary ? 'infoNoUnary' : `row&${flag} != 0`), clear: (mask) => `row&${mask} == 0`, strict: TOTAL_GO ? '!p.repairs' : null, low: lf, left: 'form', right: 'p.form', eq: '==', ne: '!=',
     test: F.test === 'left' ? `binFail_${r.name}(opLid, form)` : `(form&3 != 0 || form&${F.defer} != 0 && !p.demand_${r.name}(int(opLid), int(form), p0, p.pos))`,
     keep: `binKeep_${r.name}(infoTgt, opLid, form)`, dem: `binDem_${r.name}(infoTgt, opLid)`, skip: `uint8(row>>${OP_ROW.skipShift})&2`,
   });
@@ -2440,7 +2442,7 @@ ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${F.tpl.form}; continu
 \t\t${E.push('left')}; ${E.leaf(op, 't', 'opEnd')}
 \t\tp.pos += opN
 ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}(${a})`, 'infoRbp')}
-\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; break }${B.refuseRight ? `\n\t\tif ${B.refuseRight} { p.back(ledSave); p.scratch = p.scratch[:sb]; return ${E.none} }` : ''}
+\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; ${B.once ? `if ${B.once} { p.capped = true; p.form = form; return ${E.ok('left')} }; ` : ''}break }${B.refuseRight ? `\n\t\tif ${B.refuseRight} { p.back(ledSave); p.scratch = p.scratch[:sb]; return ${E.none} }` : ''}
 \t\t${E.push('rhs')}
 \t\tleft = ${fin}
 \t\tif p.capped { p.form = ${B.form}; return ${E.ok('left')} }
@@ -4760,7 +4762,7 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []int, []Diagno
 	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${G(`p.gw & ${ir.goalCtx}`, '0')}
 	rv := newRecovE(p)
 	rv.mo = p.mo[:0]
-	rv.riTotal()
+	${endsLoops(ir) ? 'rv.p.repairs = true; rv.riTotal(); rv.p.repairs = false' : 'rv.riTotal()'}
 	p.mo = rv.mo
 	if len(p.scratch) != 1 { panic(errNoRoot) }${ir.slash ? `
 	p.kpEnd(); p.lg = p.lg[:0]
@@ -5433,7 +5435,7 @@ func (p *parserW) recoverToks(src string, b Builder, lexd []Diagnostic) (h int32
 	p.lookReset()
 	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${G(`p.gw & ${ir.goalCtx}`, '0')}
 	rv := newRecov(p)
-	rv.riTotal()
+	${endsLoops(ir) ? 'rv.p.repairs = true; rv.riTotal(); rv.p.repairs = false' : 'rv.riTotal()'}
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	h = p.scratch[0]${ir.slash ? `
 	p.kpEnd(); p.lg = p.lg[:0]
@@ -5652,6 +5654,7 @@ export const goTarget = defineParserTarget({
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     VOIDS_GO = !!opts.recovery || ir.voids;
+    TOTAL_GO = !!opts.recovery;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = ir.sites !== null && ir.sites.word;
     TRAIL_VERIFY = opts.recovery === 'verify';

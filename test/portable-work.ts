@@ -21,7 +21,7 @@
 //
 //   node test/portable-work.ts
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
@@ -465,6 +465,7 @@ const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
 const YAML_GROWTH = 1.5;
 const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string>; known: Record<string, string>; growth: number; chains?: Record<string, (d: number) => string>; chainBound?: Record<string, number>; unclosed?: typeof UNCLOSED }[] = [
   { name: 'exactnames', constructs: {}, known: {}, growth: GROWTH, unclosed: { 'list items': ['', '<ul><li>'] } },
+  { name: 'operandonce', constructs: {}, known: {}, growth: GROWTH, unclosed: { 'an operator without its operand': ['', 'k=l+{'] } },
   { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {}, growth: YAML_GROWTH },
   { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND, unclosed: TS_UNCLOSED },
   { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS, unclosed: UNCLOSED },
@@ -480,7 +481,7 @@ const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
 for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {}, unclosed = {} } of GRAMMARS) {
-  const grammar = (await import(name === 'exactnames' ? './fixtures/exactnames.ts' : `../${name}.ts`)).default;
+  const grammar = (await import(existsSync(new URL(`../${name}.ts`, import.meta.url)) ? `../${name}.ts` : `./fixtures/${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
   const names = Object.keys(constructs), chainNames = Object.keys(chains), openNames = Object.keys(unclosed);

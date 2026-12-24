@@ -16,7 +16,7 @@ import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { lexReadsGoal, rowIdOf, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -766,7 +766,7 @@ const rsNeed = (name: string): boolean => rsLibUses.has(name);
 // Spanned's `tok_start` likewise (read by a Pratt rule's finish).
 // The Pratt frame's state (capped, form, tail): read by Pratt rules, target
 // contexts and the recovery engine; a grammar with none of them has no such fields.
-const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,${hasNudCuts(ir) ? ' cut_hit: false,' : ''}` : '');
+const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,${hasNudCuts(ir) ? ' cut_hit: false,' : ''}${RS_TOTAL && endsLoops(ir) ? ' repairs: false,' : ''}` : '');
 // A finish's (handle, offset, present) as Spanned.
 const rsFinSpanned = (): string => rsSpanned('h', 'tok_start as u32', 'present');
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
@@ -3110,7 +3110,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
             let led_save = self.pos;
             self.pos += op_n;
             let (rw, rf) = ${r.lv?.binary ? `if row & ${OP_ROW.lv} == 0 { ${operand(undefined, 'rbp')} } else { ${operand(true, 'rbp')} }` : operand(undefined, 'rbp')};
-            if rf == 0 { self.back(led_save); break; }${B.refuseRight ? `
+            if rf == 0 { self.back(led_save); ${B.once ? `if ${B.once} { self.capped = true; self.form = form; return (lw, lf); } ` : ''}break; }${B.refuseRight ? `
             if ${B.refuseRight} { self.back(led_save); return (0, 0); }` : ''}
             ${operator('bin', 'led_save', 'self.toks[self.pos - 1].end', new Map([[1, { o: 't.off', e: 'op_end' }], [2, { v: 'rw', f: 'rf' }]]), `${opLeaf('op_end', 'led_save')} self.${rsLib('put_v')}(rw, rf, led_save + op_n, self.pos);`)}
             if self.capped { self.form = ${B.form}; return (lw, lf); }
@@ -3161,7 +3161,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   // The operators a target context reads are a `match` behind the table's test bit; a demand
   // operator's left operand with a twin number goes to the cold demand_<rule> (demandFnsRs; p0 its mark).
   const B = binaryForms(F, {
-    is: (flag) => (flag === OP_ROW.test ? 'tgt' : flag === OP_ROW.noUnary ? 'no_unary' : `row & ${flag} != 0`), low: lf, left: 'form', right: 'self.form', eq: '==', ne: '!=',
+    is: (flag) => (flag === OP_ROW.test ? 'tgt' : flag === OP_ROW.noUnary ? 'no_unary' : `row & ${flag} != 0`), clear: (mask) => `row & ${mask} == 0`, strict: RS_TOTAL ? '!self.repairs' : null, low: lf, left: 'form', right: 'self.form', eq: '==', ne: '!=',
     test: F.test === 'left' ? `match op_lid { ${F.leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`
       : `(${lf('form')} != 0 || (form & ${F.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))`,
     keep: `(if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })`,
@@ -3281,7 +3281,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
             let sb = self.scratch.len(); ${pushRs('left')}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
-            let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
+            let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); ${B.once ? `if ${B.once} { self.capped = true; self.form = form; return Some(left); } ` : ''}break; } };
             ${pushRs('rhs')}${B.refuseRight ? `
             if ${B.refuseRight} { self.back(led_save); self.scratch.truncate(sb); return None; }` : ''}
             ${finK('bin')}
@@ -4321,7 +4321,9 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// Whether the node the last nud call returned closes the access tail.
     tail: bool,${hasNudCuts(ir) ? `
     /// A commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut).
-    cut_hit: bool,` : ''}` : ''}${rsNeed('ctx') ? `
+    cut_hit: bool,` : ''}${RS_TOTAL && endsLoops(ir) ? `
+    /// A broken text is being recovered (parser-ir.ts binaryForms \`strict\`).
+    repairs: bool,` : ''}` : ''}${rsNeed('ctx') ? `
     /// The context word in force (a bit per context parameter; see parser-ir.ts's context word).
     /// A \`ctx\` step sets it for its body and puts back what it found, so outside every such body it is 0.
     ctx: u8,` : ''}${G(`
@@ -6446,7 +6448,7 @@ ${mend ? `    if mend {
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     mo.clear();
     let mut rv = Recov { p, marks: Vec::with_capacity(256), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container && !ir.container.back ? 'opens: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
-    rv.ri_total();
+    ${endsLoops(ir) ? 'rv.p.repairs = true; rv.ri_total(); rv.p.repairs = false;' : 'rv.ri_total();'}
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];${ir.slash ? `

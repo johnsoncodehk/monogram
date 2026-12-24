@@ -2087,6 +2087,12 @@ export const CASES: Case[] = [
     reject: HTML_MALFORMED,
   },
   {
+    // An operator whose operand is not there ends every loop around it at once, but not `=`, which tests its left side (`a = b = !`).
+    grammar: 'operandonce', path: './fixtures/operandonce.ts',
+    accept: ['a = b;', 'a = b + !', 'a + b + !', '{ a + b } = { c + { d } };', '{ a = b + { c } } + !'],
+    reject: ['a = b = !', '{ a = b + ! }', 'a + b = c;', 'k = l + { k = l + { k = l + {', 'a = b + ;'],
+  },
+  {
     // html with exact element names: an end tag in another case is another element's, and a name in another case has no
     // optional end tag and ends no element that has one.
     grammar: 'exactnames', path: './fixtures/exactnames.ts',

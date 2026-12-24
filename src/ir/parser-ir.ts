@@ -5293,7 +5293,13 @@ export type PrattForms = {
   // the rule has an operandsAt operator (OP_ROW.opAt): the binary path tests both operands for FORM_SKIP
   // and a binary node's form takes the row's skip bit (FORM_NOT_TARGET | 2); without one, neither is printed
   opAt: boolean;
+  // an operator whose operand fails ends the loops around too (binaryForms `once`). Not with on-demand target contexts:
+  // their twins read the capped flag of an operand (target-ts.ts _dfix)
+  once: boolean;
 };
+/** Whether a loop of the grammar may end at an operator whose operand failed (binaryForms `once`): the parser that recovers then
+ *  notes when it does (`repairs`, a field of its state). */
+export const endsLoops = (ir: Pick<ParserIR, 'rules' | 'assignTargets'>): boolean => ir.assignTargets?.demand === undefined && ir.rules.some((r) => r.kind === 'pratt' && r.binary.length > 0);
 export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTargets'>, ids: LexIdPlan): PrattForms {
   const postTok = (kid: number) => {
     const j = r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid);
@@ -5308,21 +5314,31 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
     binLeaf: 1 | (r.binForm?.leaf ?? 0),
     lid: leftOps.length > 0 || dem.length > 0,
     opAt: r.binary.some((b) => b.operandsAt),
+    once: D === undefined,
   };
 }
 
 /** The binary operator's tests and its node's form, over how a target spells their parts: `refuse`, the left operand
- *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's. */
+ *  is none the operator takes; `refuseRight` (null: no such test), the right one, after it parsed; `form`, the node's.
+ *  `once` (null: never): an operator whose right operand failed is not tried again. The loop ends at it, and the loop around, whose
+ *  operand this node is, finds the same operator at the same token: it would read the same operand again and fail again, and so each
+ *  loop around that, twice the work with every level (`k = l > <S>{` in TSX, nested). So the node is left capped: as after an
+ *  assignment-level arrow, no loop around it takes an operator. Not at an operator that tests its left operand (or a postfix one):
+ *  there a loop around does not end, it fails (`a = b = ]`: the loop of `b` ends at the second `=`, and around it `a = b` is no target).
+ *  Nor while a broken text is recovered (`strict`): the interpreter's loop around tries the operand again with repairs. */
 export type OperandSpell = {
   is(flag: number): string;                      // the operator row's flag is set
+  clear(mask: number): string;                   // none of the row's bits in the mask is set
+  strict: string | null;                         // no recovery is under way (null: the parser has none)
   low(form: string): string; left: string; right: string;   // a form's low bits (FORM_LOW); the two operands' forms
   eq: string; ne: string;
   test: string;                                  // the left operand fails its context or demand (PrattForms.test 'left' / 'demand')
   keep: string; dem: string; skip: string;       // the node's pass bits from the left operand; a demand operator's form; the row's skip bit
 };
-export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string } => ({
+export const binaryForms = (F: PrattForms, E: OperandSpell): { refuse: string; refuseRight: string | null; form: string; once: string | null } => ({
   refuse: `${E.is(OP_ROW.test)} && ${F.test === 'low' ? `${E.low(E.left)} ${E.ne} 0` : E.test} || ${E.is(OP_ROW.noUnary)} && ${E.low(E.left)} ${E.eq} ${FORM_UNARY}${F.opAt ? ` || ${E.is(OP_ROW.opAt)} && ${E.low(E.left)} ${E.eq} ${FORM_SKIP}` : ''}`,
   refuseRight: F.opAt ? `${E.is(OP_ROW.opAt)} && ${E.low(E.right)} ${E.eq} ${FORM_SKIP}` : null,
+  once: F.once ? `${E.clear(OP_ROW.test | OP_ROW.noUnary | OP_ROW.opAt | OP_ROW.bpMask << OP_ROW.postShift)}${E.strict === null ? '' : ` && ${E.strict}`}` : null,
   form: `${F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | ${E.keep}` : ''}` : F.bin === 'demand' ? E.dem : '1'}${F.opAt ? ` | ${E.skip}` : ''}`,
 });
 

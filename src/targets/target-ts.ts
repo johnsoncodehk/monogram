@@ -9,7 +9,7 @@ import { beforeTest, emitCursorFamily, slashToks, slashTokTest } from '../ir/cur
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
-import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -989,6 +989,8 @@ let GOALS = false;
 const entryRid = (key: string): string => (GOALS ? `(${key}! & ${(1 << SITE_WORD_SHIFT) - 1})` : key);
 // The engine keeps the refused-template-piece register (a total parser of a grammar with a `cooked` template) and rows nest.
 let SITE_TF = false;
+// The parser has total parsing (EmitOptions.recovery): _repairs is true while a broken text is recovered (recovery-family.ts).
+let TOTAL = false;
 // The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a recovery
 // build of a grammar with nested sites. (A grammar with an entry group alone keeps a flat table: its recovering parse
 // records nothing, as before: owed there.)
@@ -1286,7 +1288,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
   const lf = (f: string) => lowTs(ir, f);
   // The operators a target context reads are a ternary chain behind the table's test bit.
   const B = binaryForms(F, {
-    is: (flag) => `(info & ${flag}) !== 0`, low: lf, left: 'form', right: '_form', eq: '===', ne: '!==',
+    is: (flag) => `(info & ${flag}) !== 0`, clear: (mask) => `(info & ${mask}) === 0`, strict: TOTAL ? '!_repairs' : null, low: lf, left: 'form', right: '_form', eq: '===', ne: '!==',
     test: F.test === 'left' ? `(${F.leftOps.map((o) => `opLid === ${o.lid} ? ${o.ctx ? `(form & ${o.ctx}) !== ${o.ctx}` : 'false'} : `).join('')}${lf('form')} !== 0)`
       : `(${lf('form')} !== 0 || (form & ${F.defer}) !== 0 && !${r.name}_demand(opLid, form, p0, pos))`,
     keep: `((info & ${OP_ROW.test}) !== 0 ? ${F.keep.map((o) => `opLid === ${o.lid} ? form & ${o.acc} : `).join('')}0 : 0)`,
@@ -1390,7 +1392,7 @@ ${kids.map((k) => `      case ${k}:
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
-    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1; break; }${B.refuseRight ? `
+    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1;${B.once ? ` if (${B.once}) { _capped = true; _form = form; return true; }` : ''} break; }${B.refuseRight ? `
     if (${B.refuseRight}) { back(ledSave); _n = b; return false; }` : ''}
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${B.form}; return true; }
@@ -3079,6 +3081,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
     SLASH_TS = ir.slash !== undefined; REC_MEMO_TS = recovery && shared.hasCut(ir);
     GOALS = ir.goals !== undefined;
+    TOTAL = recovery;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI; HOLD = REC_ROWS && ir.slash !== undefined; STAY = REC_ROWS && shared.relexStays(ir); STRICT_PART = ir.slash !== undefined || shared.hasCut(ir);
     ENTRY_ITER = '';
@@ -3114,7 +3117,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 let _capped = false;
-${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0, slRan = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn, slashSeek)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
+${TOTAL && endsLoops(ir) ? 'let _repairs = false;   // a broken text is being recovered (parser-ir.ts binaryForms `strict`)\n' : ''}${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${hasSlashSkips(ir) ? 'let slLo = 0, slHi = 0, slRan = 0;   // the stretch between slash tokens (cursor.algo.ts slashIn, slashSeek)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
@@ -3498,7 +3501,7 @@ ${STAY ? '  _no = no;\n' : ''}${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
   _steps = 0; _scanned = 0;${REC_ROWS ? `
   // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
   if (_rec) { _tn = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
-  riTotal();${hasMend(ir) ? ' _md = false;' : ''}${REC_ROWS ? `
+  ${endsLoops(ir) ? '_repairs = true; riTotal(); _repairs = false;' : 'riTotal();'}${hasMend(ir) ? ' _md = false;' : ''}${REC_ROWS ? `
   if (_rec) { _rowsKept = _tn;${ENTRY_SITES ? ' _rcv = false;' : ''} }` : ''}
   const sole = _soleOk(0);
   const rec = sole ? _sole(0) as H : null;
