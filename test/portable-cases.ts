@@ -1867,6 +1867,12 @@ export const CASES: Case[] = [
     reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
   },
   {
+    // A comment prefix beyond ASCII (portable-edits.ts WIDE_EDITS).
+    grammar: 'widecomment', path: './fixtures/widecomment.ts',
+    accept: ['', 'a;', '//※※ x', 'a //※※ ※/\nb', '//※;', '/ / ※※'],
+    reject: ['1', '※※1', '//※※\n1'],
+  },
+  {
     // An SFC-shaped markup (fixtures/sfc.ts): top-level blocks whose body is raw text, but a `tpl` without `lang` (or
     // `lang=""` / `lang="html"`) whose body is markup ending at its matching `</tpl>` (portable-edits.ts has the edits).
     grammar: 'sfc', path: './fixtures/sfc.ts',

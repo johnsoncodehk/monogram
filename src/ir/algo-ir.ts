@@ -87,8 +87,9 @@ export type Expr =
   | { k: 'code'; s: Expr; i: Expr }
   // Whether the literal occurs in s at i, 0 <= i <= len(s).
   | { k: 'hasAt'; s: Expr; i: Expr; lit: string }
-  // The literal's length in the target's native string units (an int constant).
-  | { k: 'litLen'; lit: string }
+  // The literal's length in the target's native string units, or the longest one's of several, and `plus` (an int
+  // constant). The only way a text of the grammar becomes a distance: a JavaScript `.length` counts UTF-16 units.
+  | { k: 'litLen'; lit: string | readonly string[]; plus?: number }
   // Whether c is a member of a declared CharSet (only ASCII codes are ever members).
   | { k: 'inSet'; set: string; c: Expr }
   // The end of the run of code units in a declared CharSet from i (0 <= i <= len(s)): the first
@@ -738,7 +739,7 @@ class Printer implements Cx {
       case 'zeros': return RX().zeros(this, this.expr(e.n));
       case 'code': return X.code(this, this.expr(e.s), this.expr(e.i));
       case 'hasAt': return X.hasAt(this, this.expr(e.s), this.expr(e.i), e.lit);
-      case 'litLen': return this.expr({ k: 'int', v: unitLen(e.lit, this.L.units) });
+      case 'litLen': return this.expr({ k: 'int', v: Math.max(...[e.lit].flat().map((l) => unitLen(l, this.L.units))) + (e.plus ?? 0) });
       case 'inSet': {
         const cs = this.sets.get(e.set);
         if (!cs) throw new Error(`algo-ir: undeclared char set ${e.set}`);

@@ -150,7 +150,7 @@ const wideEnd: Stmt[] = [
 ];
 
 // A literal's length in the target's units.
-const litLen = (lit: string): Expr => ({ k: 'litLen', lit });
+const litLen = (lit: string | readonly string[], plus = 0): Expr => ({ k: 'litLen', lit, plus });
 // The units every match of p takes, where that is one width: a literal's length, one unit for a
 // pattern every path of which takes one unit in every target's units; null otherwise.
 const width = (p: TokenPattern): Expr | null => (typeof p === 'string' && p !== '' ? litLen(p) : oneChar(p) ? I(1) : null);
@@ -782,22 +782,23 @@ const FREE_FAIL = 3;
 const FREE_OVER = 2;
 
 export const readEndName = (tok: string): string => `lexReadEnd${ident(tok)}`;
-// What a failed attempt of t reads to: its read-end routine, or, for a line comment, which fails in its prefix, the prefix's units.
-const readEndOf = (t: LexTok): string | number => (t.kind === 'line' ? t.prefix.length : readEndName(t.name));
+// What a failed attempt of t reads to: its read-end routine, or, for a line comment, which fails in its prefix, the prefix.
+export type ReadEnd = { fn: string } | { lit: string };
+const readEndOf = (t: LexTok): ReadEnd => (t.kind === 'line' ? { lit: t.prefix } : { fn: readEndName(t.name) });
 
 /** The relex window's lookahead plan of a grammar's lexer.
  *  `arms`: each dispatch arm (its ASCII first units; `null` for a non-ASCII first unit) in which
  *  a candidate whose failed attempt can read past the decided token's end + 1 is tried before
  *  another candidate: its candidates in order up to the last such one (`tok` null for
  *  punctuation), that one with the name of its read-end routine, of the source and a position, (the exclusive
- *  end of what its failed attempt at p read), or with the number of units from p it reads at most. `over`: the tokens whose match can read past their
+ *  end of what its failed attempt at p read), or with the literal it reads at most from p. `over`: the tokens whose match can read past their
  *  end + 1. `reach`: every unit any of those reads can go past.
  *  With `total`, the plan of the total lexer (the emit option `recovery`): its arms are tried in its own
  *  order, the scanned tokens, then the unterminated forms (`open`: a token of the kind `tok`, flagged, made
  *  where that kind's own scan failed), then the punctuation; and every arm ends in a token (the character
  *  no token begins with), so a failed attempt decides a token wherever it is in its arm. */
 export type LookPlan = {
-  arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: string | number | null }[] }[];
+  arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: ReadEnd | null }[] }[];
   over: { tok: string; trig: CSet; examined: CSet }[];
   reach: CSet;
   // (total) the kinds with an unterminated form
@@ -835,7 +836,7 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
     plan.arms.push({
       units,
       cands: idx.slice(0, lastNoted + 1).map((i, k) => (i < toks.length ? { tok: toks[i]!.name, open: false, readEnd: noted[k] ? readEndOf(toks[i]!) : null }
-        : i < cands.length ? { tok: opens[i - toks.length]!.name, open: true, readEnd: noted[k] ? readEndName(cands[i]!.name) : null }
+        : i < cands.length ? { tok: opens[i - toks.length]!.name, open: true, readEnd: noted[k] ? { fn: readEndName(cands[i]!.name) } : null }
         : { tok: null, open: false, readEnd: null })),
     });
     for (let k = 0; k <= lastNoted; k++) if (noted[k]) reachSet = union(reachSet, looks[idx[k]!]!.examined);
@@ -1517,15 +1518,15 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       if_(gt('end', len('s')), [set('end', len('s'))]),
       while_(and(lt('i', 'end'), lt('to', I(0))), [
         let_('c', code('i')),
-        if_(hasAt('i', e.tagOpen + e.closeMarker), [more(add('i', I((e.tagOpen + e.closeMarker).length))), retN(I(1), 're')]),
+        if_(hasAt('i', e.tagOpen + e.closeMarker), [more(add('i', litLen(e.tagOpen + e.closeMarker))), retN(I(1), 're')]),
         if_(eq('c', W1), [set('d', add('d', I(1)))]),
         if_(eq('c', W2), [set('d', sub('d', I(1))), if_(eq('d', I(0)), [set('to', add('i', I(1)))])]),
         set('i', add('i', I(1))),
       ]),
-      more(add('i', I((e.tagOpen + e.closeMarker).length))),
+      more(add('i', litLen(e.tagOpen + e.closeMarker))),
       if_(ge('to', I(0)), [
         set('to', call(ws, 'to')),
-        more(add('to', I(1 + Math.max(...sg.then.map((t) => t.length))))),
+        more(add('to', litLen(sg.then, 1))),
         if_(any(sg.then.map((t) => hasAt('to', t))), [retN(I(2), 're')]),
         if_(and(lt('to', len('s')), not(any([...SIGNATURE_ENDS].map((ch) => eq(code('to'), I(ch.charCodeAt(0))))))), [retN(I(1), 're')]),
       ]),
@@ -1686,7 +1687,7 @@ function inertFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const whole = b.exact({ type: 'seq', items: [N.name, { type: 'anchor', kind: 'end' }] });
   const isAttr: Expr = ge({ k: 'call', fn: whole, args: [{ k: 'substr', s: x('s'), a: x('a'), b: x('q') }, I(0)] }, I(0));
   // the units a test at q reads: the longest of the literals tried there
-  const reach = Math.max(e.tagClose.length, e.closeMarker.length, N.assign.length);
+  const reach = litLen([e.tagClose, e.closeMarker, N.assign]);
   const nameStop = (at: Ex): Expr => any([ws(at), hasAt(at, e.tagClose), hasAt(at, e.closeMarker), hasAt(at, N.assign)]);
   // A start tag read as text from its name at p: a name runs to a blank, the closeMarker, the tagClose or the assign
   // (one unit at the least); a value after the assign is quoted (to the same quote) or runs to a blank or the
@@ -1708,7 +1709,7 @@ function inertFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
           let_('a', 'q'),
           while_(and(lt('q', n), not(nameStop('q'))), [set('q', add('q', I(1)))]),
           if_(eq('q', 'a'), [set('q', add('q', I(1)))]),
-          if_(isAttr, [retN(I(1), add('q', I(reach)))]),
+          if_(isAttr, [retN(I(1), add('q', reach))]),
           skipWs,
           if_(hasAt('q', N.assign), [
             set('q', add('q', litLen(N.assign))),
@@ -2036,12 +2037,12 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)), mayBePunct: (t) => signLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)).length > 0 }, open));
     if (ir.elements?.root) b.fns.push(...rootFns(ir, ir.elements, b));
     if (ir.container) b.fns.push(...containerFns(ir.container));
-    const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string').map((c) => c.tok!)));
+    const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
     // the total relex's (relex-family.ts relexTotalFns): its plan notes more failed scans, the unterminated forms' too
     if (open) {
-      const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string'));
+      const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd));
       for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
       for (const t of openTokens(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
     }

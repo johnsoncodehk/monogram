@@ -199,6 +199,7 @@ const frames = (m: RelexMode): boolean => m.template || m.elements;
 type Ex = Expr | string;
 const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
 const I = (v: number): Expr => ({ k: 'int', v });
+const litLen = (lit: string, plus = 0): Expr => ({ k: 'litLen', lit, plus });
 const T: Expr = { k: 'bool', v: true };
 const F: Expr = { k: 'bool', v: false };
 const S = (v: string): Expr => ({ k: 'str', v });
@@ -874,7 +875,7 @@ const readsBeforeFn = (m: RelexMode): Fn => {
     const steps: Stmt[] = [];
     arm.cands.forEach((c, k) => {
       if (c.tok !== null) steps.push(if_(ownCand(m, { tok: c.tok, open: c.open }), [ret('r')]));
-      const read = typeof c.readEnd === 'number' ? [if_(gt(add('off', I(c.readEnd)), 'r'), [set('r', add('off', I(c.readEnd)))])] : c.readEnd ? [let_(`e${ai}_${k}`, 'int', call(c.readEnd, 'text', 'off')), if_(gt(`e${ai}_${k}`, 'r'), [set('r', `e${ai}_${k}`)])] : [];
+      const read = c.readEnd === null ? [] : 'lit' in c.readEnd ? [if_(gt(add('off', litLen(c.readEnd.lit)), 'r'), [set('r', add('off', litLen(c.readEnd.lit)))])] : [let_(`e${ai}_${k}`, 'int', call(c.readEnd.fn, 'text', 'off')), if_(gt(`e${ai}_${k}`, 'r'), [set('r', `e${ai}_${k}`)])];
       steps.push(...(read.length && c.tok === m.rxTok ? [if_(call('relexRxTried', 'text', 'toks', 'tk', 'w'), read)] : read));
     });
     const test = arm.units === null ? ge('u', I(128)) : inUnits('u', unitRuns(arm.units));
@@ -951,7 +952,7 @@ function inertStartFn(m: RelexMode): Fn {
     params: [{ name: 'oldText', ty: 'str' }, { name: 'newText', ty: 'str' }, { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'editEnd', ty: 'int' }],
     ret: ['int'],
     body: [
-      let_('r0', 'int', sub('start', I(P.length - 1))),
+      let_('r0', 'int', sub('start', litLen(P, -1))),
       if_(lt('r0', I(0)), [set('r0', I(0))]),
       let_('was', 'bool', F),
       for_('i', 'r0', 'end', [if_(has('oldText', 'i'), [set('was', T), BREAK])]),
@@ -1863,7 +1864,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn(), relexCarryFn(m), relexCarriedFn());
     if (looks(m)) {
       // The read-end routines are the lex-scan family's, printed with the scanners.
-      for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' ? [c.readEnd] : []))))) {
+      for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd !== null && 'fn' in c.readEnd ? [c.readEnd.fn] : []))))) {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
       fns.push(...(triesRx(m) ? [valueExtern(), rxTriedFn(m)] : []), ...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), ...(reachIsEveryUnit(m.look.reach) ? [] : [inReachFn(m, u)]));
@@ -1990,8 +1991,8 @@ export function relexTotalFns(m: RelexMode, stays: boolean): { fns: Fn[]; sets: 
   const u = new UnitSets('relexUnitsTotal');
   const lookFns: Fn[] = [];
   if (t.window && looks(t)) {
-    const strictEnds = new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' ? [c.readEnd] : []))));
-    for (const name of new Set(t.look.arms.flatMap((a) => a.cands.flatMap((c) => (typeof c.readEnd === 'string' && !(looks(m) && strictEnds.has(c.readEnd)) ? [c.readEnd] : []))))) {
+    const strictEnds = new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd !== null && 'fn' in c.readEnd ? [c.readEnd.fn] : []))));
+    for (const name of new Set(t.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd !== null && 'fn' in c.readEnd && !(looks(m) && strictEnds.has(c.readEnd.fn)) ? [c.readEnd.fn] : []))))) {
       lookFns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
     }
     // (the matches' reads, relexOverEnd, are the strict family's: a total lex's own tokens add none, lexLookPlan)

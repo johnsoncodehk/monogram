@@ -671,7 +671,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     // the read-end routines of the strict lexer's plan and of the total lexer's (lexLookPlan(ir, true): every
     // failed scan decides a token there, an unterminated form's too), printed with the total lexer's scanners
     const plans = [lexLookPlan(gir), lexLookPlan(gir, true)];
-    const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => typeof c.readEnd === 'string' && !c.open).map((c) => c.tok!))));
+    const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd && !c.open).map((c) => c.tok!))));
     const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');

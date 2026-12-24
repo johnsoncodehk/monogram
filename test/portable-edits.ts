@@ -221,6 +221,19 @@ const DEPTH_EDIT: Record<string, { init: string; batches: EditBatch[] }> = Objec
   const ins = 'if (a) if (a) ';
   return [g, { init: '{ '.repeat(n) + 'x;' + ' }'.repeat(n), batches: [[[0, 0, ins]], [[0, ins.length, '']]] as EditBatch[] }];
 }));
+// Edits after characters beyond ASCII (fixtures/widecomment.ts), the offsets in UTF-16 units: a Go or Rust document takes them as
+// bytes. What fails here: a read before the edit counted in UTF-16 units there (`//※` kept, and with it no comment).
+const WIDE_EDITS: Record<string, { init: string; batches: EditBatch[] }[]> = {
+  widecomment: [
+    { init: '//※x ;\na;', batches: [[[3, 4, '※']]] }, { init: '//※ ;', batches: [[[3, 3, '※']]] }, { init: 'a;\n//※x ;', batches: [[[6, 7, '※']]] },
+    { init: '//※※ a;\nb', batches: [[[3, 4, 'x']]] }, { init: '//※※ a;\nb', batches: [[[3, 4, '']]] }, { init: '※ //※ ;※', batches: [[[5, 6, '※']]] },
+  ],
+};
+const bytesOf = (init: string, batches: EditBatch[]): EditBatch[] => {
+  let text = init;
+  return batches.map((b) => b.map(([s, e, t]) => { const at = utf8Offset(text); const out: EditBatch[number] = [at(s), at(e), t]; text = text.slice(0, s) + t + text.slice(e); return out; }));
+};
+const utf8Offset = (text: string) => (i: number): number => Buffer.byteLength(text.slice(0, i));
 // Element regions share the frame stack: text, tags, holes, templates in holes, a type-parameter
 // signature decided by lexing its group (an edit can flip it), an attribute string, `</*` outside
 // elements, code children with directives and a dynamic tag (as test/incremental-grammars.ts).
@@ -1077,7 +1090,7 @@ const GOAL_EDIT_SESSIONS: { goal: string; only?: string; name: string; init: str
 ];
 // The class runs every grammar that a table above names, and each name is a portable case: the grammars were once
 // chosen by three of the tables, and a row of another one, or under a name that is no case, would not run and nothing would say so.
-const EDIT_TABLES: Record<string, object> = { FRAME_EDIT_DOCS, ADOPT_BREAK, BROKEN_REUSE, EDIT_SCENARIOS, DEPTH_EDIT, HOLE_EDIT_GRAMMARS: Object.fromEntries([...HOLE_EDIT_GRAMMARS].map((g) => [g, true])) };
+const EDIT_TABLES: Record<string, object> = { FRAME_EDIT_DOCS, ADOPT_BREAK, BROKEN_REUSE, EDIT_SCENARIOS, DEPTH_EDIT, WIDE_EDITS, HOLE_EDIT_GRAMMARS: Object.fromEntries([...HOLE_EDIT_GRAMMARS].map((g) => [g, true])) };
 const noCase = Object.entries(EDIT_TABLES).flatMap(([table, rows]) => Object.keys(rows).filter((g) => !CASES.some((c) => c.grammar === g)).map((g) => `${table}.${g}`));
 if (noCase.length) { console.error(`rows of test/portable-edits.ts that never run (no such grammar in test/portable-cases.ts): ${noCase.join(', ')}`); process.exit(1); }
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => Object.values(EDIT_TABLES).some((rows) => c.grammar in rows)))) {
@@ -1233,6 +1246,16 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       console.log(`  ${c.grammar}/${r.label}: total document: ${adoptBreaks.length} sessions that break a text after nodes the strict run adopts, type on and undo the break: strict error, tree and diagnostics ≡ parseTotal${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
       for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += tb.length;
+    }
+
+    const wideEdits = WIDE_EDITS[c.grammar];
+    if (wideEdits) {
+      const fresh = r.batch(wideEdits.map((e) => applyEdits(e.init, e.batches)));
+      const got = r.editBatch(wideEdits.map((e) => JSON.stringify({ init: e.init, batches: r.utf8Edits ? bytesOf(e.init, e.batches) : e.batches })), false);
+      const bad = got.flatMap((e, i) => (e.ok === fresh[i]!.ok && e.cst === fresh[i]!.cst && e.align?.streamEq === true ? [] : [`${JSON.stringify(wideEdits[i])}: ${e.cst ?? 'no tree'} vs ${fresh[i]!.cst ?? 'no tree'}`]));
+      console.log(`  ${c.grammar}/${r.label}: ${wideEdits.length} edits after characters beyond ASCII ≡ fresh${bad.length ? ` (${bad.length} MISMATCH)` : ''}`);
+      for (const smp of bad.slice(0, 6)) console.log(`      ${smp.slice(0, 400)}`);
+      gate.failures += bad.length;
     }
 
     // The total document: rows reused in a broken text (BROKEN_REUSE).
