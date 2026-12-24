@@ -16,7 +16,11 @@
 //   - `/>` read as code in a tag's hole ends the hole too. A hole in a tag that is no attribute's value (it stands behind no `=`) and
 //     does not close ends right behind its holeOpen: the attributes behind it are the tag's, and a tag lexes what may begin in such a
 //     hole (a spread) as code does.
-// A hole and type arguments go back in the text, MEND_BACKS times at most.
+// A hole and type arguments go back in the text, MEND_BACKS times at most: a token far behind decides there about tokens in front of it. The
+// parse then demands slash forms of these tokens and has them lexed again, and what a demand changes must begin at its slash
+// (trail.algo.ts). So the text alone, before any demand, says where the lex goes back, and every lex the parse reads is given those places
+// (went): it does there at once what the first one came back for and goes back nowhere else (what is open where it would ends there), so it
+// reads the text forwards only. The first lex's own tokens are used where it went nowhere; else they carry what it read before it went back.
 //
 // It runs only on a text the strict parse has rejected (a valid text can hold `</a>` in a regular expression in a hole), and only where
 // mendAsk finds a trace of it, so no other text pays. It is the lexer's own steps (relex-family.ts lexStep) with the frame stack changed
@@ -27,7 +31,7 @@ import type { Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
 import { printFns } from './algo-ir.ts';
 import { LEX_ERR, type RelexMode, goalPar, lexStep, relexMode, softErr, stateLets } from './relex-family.ts';
 
-export const MEND_ASK = 'mendAsk', MEND_TOKS = 'mendToks', MEND_NAME = 'mendName', MEND_STRAY = 'mendStray';
+export const MEND_ASK = 'mendAsk', MEND_TOKS = 'mendToks', MEND_NAME = 'mendName', MEND_STRAY = 'mendStray', MEND_WENT = 'mendWent';
 const MEND_BACKS = 8, MEND_NEAR = 64;
 // How many characters behind a close tag are read for the end of what it would close with it. In 7,693 real TSX files the next close tag of the
 // same name is nearer than this at 93 % of the line starts inside a `<div>` (1,024: 70 %).
@@ -70,6 +74,8 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
   const assign = lidOf(ids, '='), selfClose = e.closeMarker + e.tagClose;
   // Token i is the closeMarker of a selfClose read as code (it need be no literal of the grammar). The frame below frame f is an open tag's (its low 4 bits).
   const selfClosed = (i: Ex): Expr => and(eq(sub(tok(i, 'end'), tok(i, 'off')), litLen(e.closeMarker)), hasAt(tok(i, 'off'), selfClose));
+  // (a grammar without slash forms is lexed once)
+  const again = ir.slash !== undefined, was = (off: Ex): Expr => ({ k: 'call', fn: MEND_WENT, args: [x('went'), x(off)] });
   const inTag = (f: Ex): Expr => and(gt(f, I(0)), eq(band(at('templateStack', sub(f, I(1))), I(15)), I(6)));
   const c0 = (lit: string): Expr => I(lit.charCodeAt(0)), names = (at: Ex, k: Ex): Expr => ({ k: 'call', fn: MEND_NAME, args: [x('src'), x(at), x('els'), x(k)] });
   const behind = (lit: string): Expr => add('g', litLen(lit));
@@ -113,12 +119,19 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
       ]),
       ret(F),
     ],
-  }, {
+  }, ...(again ? [{
+    name: MEND_WENT, doc: '',   // whether the first lex went back to off
+    params: [{ name: 'went', ty: 'ints' as const }, { name: 'off', ty: 'int' as const }], ret: ['bool' as const],
+    body: [{ k: 'for', v: 'i', from: I(0), to: len('went'), body: [if_(eq(at('went', 'i'), 'off'), [ret(T)])] } as Stmt, ret(F)],
+  }] : []), {
+    // Every lex the parser reads runs forwards only. A lex that went back holds what it had read before: it answers one question, where
+    // to go back (goes), and its tokens go to nobody (the last lines).
     name: MEND_TOKS, doc: 'src/ir/mend-family.ts.',
-    params: [{ name: 'src', ty: 'str' }, ...goalPar(m), ...(m.log ? [{ name: 'log', ty: 'log' as const }] : [])], ret: ['toks', 'bool'],
+    params: [{ name: 'src', ty: 'str' }, ...goalPar(m), ...(m.log ? [{ name: 'log', ty: 'log' as const }] : []), ...(again ? [{ name: 'first', ty: 'bool' as const }, { name: 'went', ty: 'ints' as const }] : [])],
+    ret: ['toks', 'bool', ...(again ? ['ints' as const] : [])],
     body: [
       let_('toks', 'toks', newList('toks')), let_('els', 'ints', newList('ints')), let_('holes', 'ints', newList('ints')),
-      let_('did', 'bool', F), let_('backs', 'int', I(MEND_BACKS)), let_('pos', 'int', I(0)), ...(e.tagOpenInTag ? [let_('args', 'int', I(0))] : []), let_('nf0', 'int', I(0)), let_('sb0', 'int', I(-1)),
+      let_('did', 'bool', F), let_('backs', 'int', I(MEND_BACKS)), ...(again ? [if_(not('first'), [set('backs', I(0))]), let_('goes', 'ints', newList('ints'))] : []), let_('pos', 'int', I(0)), ...(e.tagOpenInTag ? [let_('argf', 'int', I(0)), let_('args', 'int', I(0))] : []), let_('nf0', 'int', I(0)), let_('sb0', 'int', I(-1)),
       { k: 'let', name: 'err', ty: 'opt_LexErr', init: { k: 'none', rec: 'LexErr' } }, ...stateLets(m),
       while_(and(lt('pos', len('src')), not({ k: 'isSome', e: x('err') })), [
         let_('nf', 'int', len('templateStack')), let_('fr', 'int', I(0)), let_('sb', 'int', I(-1)),   // (sb -1: code)
@@ -134,13 +147,16 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
         ], [if_(and(eq('sb', I(0)), gt('sb0', I(0)), eq('nf', 'nf0'), gt(len('els'), I(0))), [
           if_(and(eq('sb0', I(1)), eq(prev, I(lidOf(ids, e.tagClose)))), [let_('last', 'int', sub(len('els'), I(1))), setAt('els', 'last', 'count')], [cut('els', sub(len('els'), I(4)))]),
         ])]),
+        let_('h', 'int', I(-1)),
         if_(and(eq('fr', I(1)), gt('nf', 'nf0')), [
           let_('kind', 'int', I(0)),
           if_(inTag(sub('nf', I(1))), [set('kind', I(3)), if_(eq(tok(sub(len('toks'), I(2)), 'lid'), I(assign)), [set('kind', I(2))])]),
           ...push('holes', sub('nf', I(1)), len('toks'), len('els'), 'kind'),
+          ...(again ? [if_(was(lastTok('off')), [set('h', sub(len('holes'), I(4)))])] : []),
         ]),
         ...['els', 'holes'].map((l) => while_(and(gt(len(l), I(0)), ge(at(l, sub(len(l), I(4))), 'nf')), [cut(l, sub(len(l), I(4)))])),
-        let_('e', 'int', len('els')), set('e', sub('e', I(4))), let_('h', 'int', I(-1)), let_('i', 'int', I(-1)), let_('end', 'bool', F), let_('back', 'int', I(0)),
+        ...(e.tagOpenInTag ? [if_(lt('nf', 'argf'), noArgs)] : []),   // (a tag's type arguments go with the tag)
+        let_('e', 'int', len('els')), set('e', sub('e', I(4))), let_('i', 'int', I(-1)), let_('end', 'bool', F), let_('back', 'int', I(0)),
         let_('q', 'int', 'pos'), let_('line', 'int', I(-1)), let_('slash', 'bool', F),
         while_(lt('q', len('src')), [
           let_('c', 'int', code('q')), if_(gt('c', I(32)), [{ k: 'break' }]), if_(and(lt('line', I(0)), eq('c', I(10))), [set('line', 'q')]),
@@ -149,7 +165,7 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
         if_(and(eq('fr', I(1)), gt(len('holes'), I(0)), eq(at('holes', sub(len('holes'), I(1))), I(1)), or(ge('line', I(0)), hasAt('q', selfClose))), [
           set('end', T), ...(m.regex ? [set('slash', T)] : []), set('pos', 'q'), if_(ge('line', I(0)), [set('pos', 'line')]), set('nf', sub('nf', I(1))), set('count', I(-1)),
         ], [
-          if_(and(gt('backs', I(0)), gt(len('holes'), I(0)), eq(at('holes', sub(len('holes'), I(4))), sub('nf', I(1))), gt(at('holes', sub(len('holes'), I(1))), I(1)), selfClosed(sub(len('toks'), I(1)))), [set('h', sub(len('holes'), I(4)))],
+          if_(lt('h', I(0)), [if_(and(gt('backs', I(0)), gt(len('holes'), I(0)), eq(at('holes', sub(len('holes'), I(4))), sub('nf', I(1))), gt(at('holes', sub(len('holes'), I(1))), I(1)), selfClosed(sub(len('toks'), I(1)))), [set('h', sub(len('holes'), I(4)))],
           [if_(hasAt('q', e.tagOpen), [
             set('slash', hasAt('q', e.tagOpen + e.closeMarker)), let_('p', 'int', add('q', litLen(e.tagOpen + e.closeMarker))),
             // the nearest open element the close tag at q names
@@ -167,7 +183,7 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
             set('end', and(ge('i', I(0)), or(lt('i', 'e'), ne('sb', I(0))))),   // (else the lexer closes that one)
             if_(and(lt('i', I(0)), ne('i', I(-2)), gt('sb', I(0))), [
               ...(e.tagOpenInTag ? [set('end', or('slash', eq('sb', I(2)))), if_(and(not('end'), eq('tagAngle', I(0)), ne(prev, I(assign)), ge('e', I(0))), [
-                if_(and(eq(el('e', 2), 'pos'), eq('q', 'pos'), lt(el('e', 1), 'pos')), [set('args', len('toks'))], [set('end', T)]),
+                if_(and(eq(el('e', 2), 'pos'), eq('q', 'pos'), lt(el('e', 1), 'pos')), [set('args', len('toks')), set('argf', 'nf'), ...(again ? [if_(was('q'), [set('end', T), set('back', 'args')])] : [])], [set('end', T)]),
               ])] : [set('end', T)]),
             ]),
             if_(and('end', gt('backs', I(0))), [
@@ -178,7 +194,7 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
                 while_(and(ge('j', I(0)), gt(hole('j', 0), el('i', 0))), [if_(ne(hole('j', 3), I(1)), [set('h', 'j')]), set('j', sub('j', I(4)))]),
               ]),
             ]),
-          ])]),
+          ])])]),
           if_(ge('h', I(0)), [
             // back behind that hole's holeOpen: it ends with its line; one that is no attribute's value ends there, the tag goes on
             set('end', T), set('back', hole('h', 1)), set('pos', tok(sub('back', I(1)), 'end')), set('nf', hole('h', 0)), set('count', I(1)),
@@ -196,6 +212,10 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
         if_('end', [
           cut('templateStack', 'nf'), if_(ge('count', I(0)), [{ k: 'push', list: 'templateStack', e: x('count') }]),
           if_(gt('back', I(0)), [
+            ...(again ? [
+              let_('to', 'int', 'pos'), if_(ge('h', I(0)), [set('to', tok(sub('back', I(1)), 'off'))]),
+              while_(and(gt(len('goes'), I(0)), ge(at('goes', sub(len('goes'), I(1))), 'to')), [cut('goes', sub(len('goes'), I(1)))]), ...push('goes', 'to'),
+            ] : []),
             set('backs', sub('backs', I(1))), cut('toks', 'back'), ...(m.regex ? [set('prevLid', I(lidOf(ids, e.holeOpen))), set('prevKid', I(0)), set('hasPrev2', F)] : []),
           ]),
           // (what follows in code: an element where one may start, else what stands behind a value)
@@ -211,7 +231,10 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
           if_(eq(len('toks'), 'back'), [{ k: 'break' }]),
         ]),
       ]),
-      ret('toks', 'did'),
+      ...(again ? [if_(and('first', gt(len('goes'), I(0))), [
+        { k: 'letCall', names: ['whole', '_', '_'], call: { k: 'call', fn: MEND_TOKS, args: [x('src'), ...goalPar(m).map((p) => x(p.name)), ...(m.log ? [x('log')] : []), F, x('goes')] } }, ret('whole', T, 'goes'),
+      ])] : []),
+      ret('toks', 'did', ...(again ? ['goes'] : [])),
     ],
   }];
 }

@@ -346,8 +346,12 @@ const FLOOR: Record<string, number> = {
   templatejs: 6, regexjs: 1, tagtokdialect: 2.5, elementdialect: 4,
 };
 // Texts cut (relex-family.ts THE CUT) and typed into again before anyone asked for their lexer error, in a raw run, per 1,000 edits: a third
-// of the least that seeds 17, 72 and 91 counted (typescriptreact 77, typescript 33, javascript 14, regexjs 5; the most: 124, 74, 43, 22).
+// of the least that seeds 17, 72 and 91 counted (typescriptreact 77, typescript 33, javascript 14, regexjs 5; the most: 124, 74, 43, 22). They come in clusters, a few sessions holding
+// most of them (regexjs, seed 1506: 11 in 6,000 edits), so a run that has not drawn that many in its edits goes on until it has, for CUT_MORE
+// times its edits and its time at most: weak is a mode that hardly ever types into a cut text, not a seed that drew few.
 const CUT_FLOOR: Record<string, number> = { typescriptreact: 25, typescript: 11, javascript: 5, regexjs: 2 };
+const CUT_MORE = 4;
+const cutsAsked = (g: string, mode: Mode, edits: number): number => (mode === 'raw' && edits >= 2000 ? Math.ceil((CUT_FLOOR[g] ?? 0) * edits / 1000) : 0);
 const WRAPS = [['{\n', '}\n'], ['<i>', '</i>\n']] as const;
 const BLOCKS = ['{', '{', '<i>', '(', '- ', '<i a=', '{a('];
 const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n', '<i a=', '<i ', '</i', '</', '{a(', '<i>{', '{a && <i'];
@@ -480,7 +484,10 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   const nests = mode === 'deep' ? nestsOf(lib, P) : [];
   if (mode === 'deep' && !nests.length) { console.log(`${g.padEnd(20)} deep : no text of this grammar reaches the nesting limit by the brackets tried`); return S; }
   const t0ms = Date.now();
-  while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
+  // (within the edits, then up to CUT_MORE times them where the cut texts asked for are not drawn yet)
+  const going = (k: number): boolean => S.edits < k * edits && Date.now() - t0ms < k * seconds * 1000;
+  while (going(1) || (S.cutCuts < cutsAsked(g, mode, Math.min(edits, S.edits)) && going(CUT_MORE))) {
+    const most = S.edits < edits ? edits : CUT_MORE * edits;
     S.sessions++;
     let t0 = '';
     for (let tries = 0; tries < (mode !== 'raw' ? 20 : 1); tries++) {
@@ -508,7 +515,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
     }
     let ok = freshOf(lib, docs.text) !== null, H: Hold = null;
     unitKind = '';
-    for (let k = 0; k < perSession && S.edits < edits; k++) {
+    for (let k = 0; k < perSession && S.edits < most; k++) {
       let e: Edit, fresh: unknown;
       if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
       else if (N !== null) {
@@ -531,10 +538,10 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
         }
         S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
       }
-      const more = rnd2(mode === 'held' && unitKind !== 'repair' ? 2 : 6) === 0 && k + 1 < perSession && S.edits + 1 < edits;
+      const more = rnd2(mode === 'held' && unitKind !== 'repair' ? 2 : 6) === 0 && k + 1 < perSession && S.edits + 1 < most;
       log.push(edit(e![0], e![1], e![2], more ? 1 : undefined));
       undo.push([e![0], e![0] + e![2].length, docs.text.slice(e![0], e![1])]);
-      const r = docs.apply(e!, more, fresh, k + 1 === perSession || S.edits + 1 >= edits);
+      const r = docs.apply(e!, more, fresh, k + 1 === perSession || S.edits + 1 >= most);
       S.edits++;
       if (!r) continue;
       if (lib.__mended?.()) S.mended++;
@@ -704,8 +711,8 @@ for (const g of grammars) {
     bad += s.bad;
     const floor = mode === 'held' && s.edits >= 2000 && !s.bad ? (FLOOR[g] ?? 0) : 0;
     if (s.back * 1000 < floor * s.edits) { weak++; console.log(`WEAK ${g} held seed ${seed}: ${s.back} rows moved back in ${s.edits} edits, at least ${floor} per 1,000 expected: the mode no longer reaches what it is there for`); }
-    const cutFloor = mode === 'raw' && s.edits >= 2000 && !s.bad ? (CUT_FLOOR[g] ?? 0) : 0;
-    if (s.cutCuts * 1000 < cutFloor * s.edits) { weak++; console.log(`WEAK ${g} raw seed ${seed}: ${s.cutCuts} texts typed into a cut text in ${s.edits} edits, at least ${cutFloor} per 1,000 expected`); }
+    const asked = s.bad ? 0 : cutsAsked(g, mode, Math.min(edits, s.edits));
+    if (s.cutCuts < asked) { weak++; console.log(`WEAK ${g} raw seed ${seed}: ${s.cutCuts} texts typed into a cut text in ${s.edits} edits, ${asked} asked for: the mode no longer reaches what it is there for`); }
     for (const m of s.repros) {
       console.log(`  REPRO ${JSON.stringify(m)}`);
       show(lib, m);

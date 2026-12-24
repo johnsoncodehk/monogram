@@ -1863,7 +1863,7 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \trlx int
 \tgm, mt []alignMeta // the states and long readers of a document's list (gm, gl), and the parse's own from its first demand on (mt, ml)
 \tgl, ml []int
-${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int' + (hasMend(ir) ? '\n\tmd bool // the recovering parse reads the mending lex (mend-family.ts)' : '') + '\n\tlgi []int\n\tgid int\n\tlim *lexErr // set where a list a demand lexed has too many tokens (tooMany)\n' : ''}`;
+${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int' + (hasMend(ir) ? '\n\tmd bool // the recovering parse reads the mending lex (mend-family.ts), which goes back at went\n\twent []int' : '') + '\n\tlgi []int\n\tgid int\n\tlim *lexErr // set where a list a demand lexed has too many tokens (tooMany)\n' : ''}`;
 // The trail's externs (trail.algo.ts) and the parse's edges, in Go (the family's receiver is `cu`: the
 // algorithm names a local p). In a document's parse a demand relexes a window (winLex: the document's own step over
 // copies of its states and long readers); in any other, or where the window meets a lex error, the WHOLE text with the
@@ -1881,7 +1881,7 @@ function trailRuntimeGo(ir: ParserIR, recovery: boolean, guessFn: string): strin
   const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir), mend = recovery && hasMend(ir);
   // the text's tokens in the forms of the log: the mending lex's in a recovering parse that reads it (md)
   const lexLg = (lg: string, tot: string): string => (mend ? `p.lexT(${lg}, ${tot})` : `lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', `lg: ${lg}`)}, ${tot})`);
-  return `${mend ? `func (p *cursor) lexT(lg []int, tot bool) ([]Tok, *lexErr) { if p.md { t, _ := mendToks(p.tx${gwGo(ir, 'p.goal')}, &logView{lg: lg}); return t, nil }; return lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: lg')}, tot) }
+  return `${mend ? `func (p *cursor) lexT(lg []int, tot bool) ([]Tok, *lexErr) { if p.md { t, _, _ := mendToks(p.tx${gwGo(ir, 'p.goal')}, &logView{lg: lg}, false, p.went); return t, nil }; return lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: lg')}, tot) }
 ` : ''}${recovery ? `func (p *cursor) enGen() int { if len(p.lg) == 0 { return 0 }; return p.lgi[len(p.lg)-1] }
 func (p *cursor) enOff(i int) int { l := p.toks; ${rb ? 'if p.cc >= 0 { l = p.cf; for _, h := range p.hid { if i >= 0 && i < len(l) && h.at == &l[i] { return int(h.t.Off) } } }; ' : ''}if i < 0 { return -1 }; if i < len(l) { return int(l[i].Off) }; return 2147483647 }
 func (p *cursor) enAt(o int) int { a, b := 0, len(p.toks); for a < b { m := (a + b) >> 1; if int(p.toks[m].Off) < o { a = m + 1 } else { b = m } }; return a }
@@ -4798,10 +4798,11 @@ ${shared.lexDiags(ir)}
 ${shared.relexTotal(ir)}
 ${hasMend(ir) ? `${shared.mendFamily(ir)}
 // mendedOf is the mending lex of a text the strict parse rejected (toks: its total lex), nil where it closes nothing.
-func mendedOf(src string, toks []Tok${lexReadsGoal(ir) ? ', gw int' : ''}) []Tok {
-	if mendAsk(src, toks) { if t, did := mendToks(src${lexReadsGoal(ir) ? ', gw' : ''}${ir.slash ? ', nil' : ''}); did { return t } }
+func mendedOf(src string, toks []Tok${lexReadsGoal(ir) ? ', gw int' : ''}) *mended {
+	if mendAsk(src, toks) { if t, did${ir.slash ? ', went' : ''} := mendToks(src${lexReadsGoal(ir) ? ', gw' : ''}${ir.slash ? ', nil, true, nil' : ''}); did { return &mended{t${ir.slash ? ', went' : ''}} } }
 	return nil
 }
+type mended struct { toks []Tok${ir.slash ? '; went []int' : ''} }
 ` : ''}${recoveryEngineGo(ir, shared, verify)}${REC_ROWS_GO ? `
 // ---- the recovering interpreter again, over the direct engine: a total document's recovering parse (REC_ROWS_GO) ----
 ${shared.recoveryFamily(ir, true, verify, recRowsGo(ir), goLoweringFor('rv', 'recovE'))}
@@ -4994,7 +4995,7 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 		d.errs = hardErrs(d.text, d.hard${ir.slash || lexReadsGoal(ir) ? G(', d.e.goal') : ''})
 		return 0
 	}
-	toks := d.tk${hasMend(ir) && REC_ROWS_GO ? '\n	var mts []Tok' : ''}
+	toks := d.tk${hasMend(ir) && REC_ROWS_GO ? '\n	var mts *mended' : ''}
 	lexd := lexDiagnostics(d.text, toks, d.flags)
 	d.soft = len(d.flags) > 0 || len(lexd) > 0${REC_ROWS_GO ? `
 	// (a soft text's tree keeps no table)
@@ -5203,10 +5204,10 @@ func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32
 }
 // recoverMend is recoverFrom of toks, the text's total lex (in p), or of mts, its mending lex, where that is not nil. A rejected text
 // whose mended tokens need no repair is parsed again on its own: they say what is wrong.
-func (p *parserW) recoverMend(src string, b Builder, lexd []Diagnostic, toks, mts []Tok) (h int32, errs []Diagnostic, w TotalWork) {
+func (p *parserW) recoverMend(src string, b Builder, lexd []Diagnostic, toks []Tok, mts *mended) (h int32, errs []Diagnostic, w TotalWork) {
 	if mts != nil {
-		p.begin(src, mts, b${G(', p.goal')})
-		${ir.slash ? 'p.md = true\n\t\t' : ''}h, errs, w = p.recoverToks(src, b, lexDiagnostics(src, mts, lexFlags(src, mts)))
+		p.begin(src, mts.toks, b${G(', p.goal')})
+		${ir.slash ? 'p.md, p.went = true, mts.went\n\t\t' : ''}h, errs, w = p.recoverToks(src, b, lexDiagnostics(src, mts.toks, lexFlags(src, mts.toks)))
 		if len(errs) > 0${ir.slash ? ' || p.lim != nil' : ''} { return }
 		p.begin(src, toks, b${G(', p.goal')})
 	}

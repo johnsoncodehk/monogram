@@ -472,12 +472,26 @@ const OPERATOR_STATE: Record<string, string[]> = {
 const NATIVE_CONTEXT = ['async m() { await (1, 2, 3, 4, 5, 6, 7, 8, 9 0; yield /a/g + (1, 2, 3, 4, 5, 6, 7, 8, 9 1; [ } ', 'async { 2 , 3 , 4 , 5 , 6 , 7 , yield /', 'async { ; yield 1 , 2 , 3 , 4 , 5 , 6 ,'];
 // A class with ten good methods and twelve that each leave a call open: thirteen attempts of one scope, which read the good ones from what was kept.
 const KEPT_KINDS = [`class A { ${'m() { return a; } '.repeat(10)}${'m() { foo( ; } '.repeat(12)}}`];
+// With elements in code, half-typed tags too: one to three fragments typed into HALF_TAG_DOC. The lexer that closes what such a text leaves
+// open (mend-family.ts) reads it again for every slash form the parser demands, and may change no token in front of that slash. Fails when
+// it does: it once decided again, with each demand, which hole ends with its line (one text in 25 here, one in 10,000 of real files).
+const HALF_TAG_DOC = 'const a = (p) => (\n  <p b="c" d={(e / 2) / f}>\n    <i g={/h/.test(p) ? <u /> : {}}>j / k</i>\n    {l.map((m) => (\n      <A n={m}>{m / 2} / {m}</A>\n    ))}\n    <b {...q} />\n    {r && <s>{/t<\\/s>/g}</s>}\n  </p>\n);\nconst v = 1 / 2;\n';
+const HALF_TAGS = ['<', '<i', '<A ', '<i a', '<i a=', '<i a="', '<i a="x"', '<i>', '<i>t</', '<A /', '{', '{f(a', '{a && ', '{a && <b', '{m((x) => ', '</i>', '</A>', '<a b={'];
+const halfTagged = (count: number): string[] => {
+  let seed = 1; const rnd = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor(seed / 4294967296 * n); };
+  const at = [...HALF_TAG_DOC.matchAll(/[<{/}]/g)].map((x) => x.index);
+  return Array.from({ length: count }, () => {
+    let text = HALF_TAG_DOC;
+    for (let k = 1 + rnd(3); k > 0; k--) { const o = at[rnd(at.length)]!; text = text.slice(0, o) + HALF_TAGS[rnd(HALF_TAGS.length)]! + text.slice(o); }
+    return text;
+  });
+};
 async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
   const lib = await import(file) as { memoKinds: { stored: number[]; hit: number[] }; parseTotal(src: string, b: unknown): { root: unknown; errors: unknown }; cstBuilder: unknown; createTotalDoc(src: string): { edit(e: { start: number; end: number; text: string }[]): unknown; root(): unknown; errors(): unknown } };
   const bad: string[] = [];
-  const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? []), ...(ECMASCRIPT.has(c.grammar) ? [...NATIVE_CONTEXT, ...KEPT_KINDS] : [])];
+  const texts = [...srcs, ...(slashLexOf(grammar) === null ? [] : SLASH_LEFT), ...(OPERATOR_STATE[c.grammar] ?? []), ...(ECMASCRIPT.has(c.grammar) ? [...NATIVE_CONTEXT, ...KEPT_KINDS] : []), ...(/^(type|java)scriptreact$/.test(c.grammar) ? halfTagged(600) : [])];
   for (const src of texts) {
     try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (/rule memo|token list|re-lexed slash/.test(String(e))) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }

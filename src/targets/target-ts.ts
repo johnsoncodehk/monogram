@@ -3273,8 +3273,8 @@ ${shared.lexDiags(ir)}
 ${shared.relexTotal(ir)}
 ${hasMend(ir) ? `${shared.mendFamily(ir)}
 // _md: the recovering parse reads the mended lex; _mdd: it did.
-let _md = false, _mdd = false;
-function lexT(): Tok[] { return _md ? mendToks(_src${gwTs(ir, '_gw')}) : lexAll(_src${gwTs(ir, '_gw')}, true)[0]; }
+let _md = false, _mdd = false;${ir.slash ? '\nlet _went: number[] = [];   // where the mending lex goes back in the text of that parse' : ''}
+function lexT(): Tok[] { return _md ? mendToks(_src${gwTs(ir, '_gw')}${ir.slash ? ', false, _went)[0]' : ')'} : lexAll(_src${gwTs(ir, '_gw')}, true)[0]; }
 ` : ''}${recoveryEngineTs(ir, verify)}
 /** A diagnostic: a span of the source, its message, and a related location (relOff >= 0). */
 export type Diagnostic = { offset: number; end: number; message: string; related?: { offset: number; end: number; message: string } };
@@ -3369,8 +3369,8 @@ ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${i
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}
 ${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
   if (mend && mendAsk(src, ts)) {
-    const mts = mendToks(src${gwTs(ir, '_gw')});
-    if (mendToks_r1) { ts = toks = mts;${ir.slash ? ' toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
+    ${ir.slash ? `const [mts, did, went] = mendToks(src${gwTs(ir, '_gw')}, true, []);` : `const mts = mendToks(src${gwTs(ir, '_gw')}), did = mendToks_r1;`}
+    if (did) { ts = toks = mts;${ir.slash ? ' _went = went; toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
   }
 ` : ''}  if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;

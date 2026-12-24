@@ -65,10 +65,12 @@ const DEEP: Record<string, { open: string; mid: string; close: string; depth: nu
 const CONFLICTS: Record<string, [string, number][]> = { regexjs: [['return /aa/a ;', 7], ['x; return /aa/a ; y;', 10]] };
 
 // Damaged texts where the parser demands the other form of a slash inside the group the lexer lexes ahead to decide
-// a `<Name>(` (a type-parameter signature or an element). Fails when that decision reads the demanded form: the
+// a `<Name>(` (a type-parameter signature or an element), or (without a `T`) behind a hole that ends with its line because of a close tag behind
+// the slash (mend-family.ts: a target must hand on where its first lex went back). Fails when that decision reads the demanded form: the
 // tokens before the slash, which the parse holds as indices, then change (Go and Rust panicked in the builder's
-// finish; the gates' emission, recovery 'verify', stops at the re-lex in every target). Every runner gives one tree.
-const SIGNATURE_SLASHES: Record<string, string[]> = { typescriptreact: ['<T>(()(p={/ /))=>/', '<T>( x = {} / (1 / 2) => 3', 'let f: { <T>(x: { [{} / (1 / 2]: any }): T }'] };
+// finish, TypeScript threw where the list came out shorter: SHORTER; the gates' emission, recovery 'verify', stops at the re-lex in every target). Every runner gives one tree.
+const SHORTER = '<a>{<</>\n/\nx 1c/>`/</a>';
+const SIGNATURE_SLASHES: Record<string, string[]> = { typescriptreact: ['<T>(()(p={/ /))=>/', '<T>( x = {} / (1 / 2) => 3', 'let f: { <T>(x: { [{} / (1 / 2]: any }): T }', '<li>{{}\n<*/</li>', '<b<""/</', SHORTER], javascriptreact: ['<h2 "">{\n< /</h2>', '<{<C< />}></u>}<', SHORTER] };
 
 // Broken texts whose `/` is demanded in its other form inside a re-bind's capped operand (`q ? (b/) : …`, read up to
 // a `:`), and the steps their recovery may take: about twice the most it takes (395; 30,260). Fails when the

@@ -329,10 +329,11 @@ export function slashLexOf(grammar: Grammar): SlashLex | null {
 // The tokens the recovering parse of a rejected text reads: its total lex, (a grammar with slash forms) with the slash at each offset of
 // `forms` read as said (true: the regex token), (a grammar with a mending lex, mend-family.ts) with what the text leaves open closed.
 // __mended: whether the last parse read the mending lex's tokens.
-const lexAs = (slash: boolean, mend: boolean): string => `
-export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] {${mend ? '\n  const ask = mendAsk(src, lexAll(src, true)[0]);' : ''}
-  ${slash ? '_lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); _so = []; try { ' : ''}${mend ? 'if (ask) return mendToks(src).map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }) as Token); ' : ''}return tokenizeTotal(src);${slash ? ' } finally { _lg = []; _so = []; }' : ''}
+// (the mending lex reads the text in the parser's own forms first: that lex says where it goes back.)
+const lexAs = (slash: boolean, mend: boolean, gw: string): string => `
+export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] {${mend ? '\n  const ask = mendAsk(src, lexAll(src, true)[0]);' + (slash ? `\n  const went = ask ? mendToks(src${gw}, true, [])[2] : [];` : '') : ''}
+  ${slash ? '_lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); _so = []; try { ' : ''}${mend ? `if (ask) return mendToks(src${gw}${slash ? ', false, went)[0]' : ')'}.map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }) as Token); ` : ''}return tokenizeTotal(src);${slash ? ' } finally { _lg = []; _so = []; }' : ''}
 }
 ${mend ? 'export function __mended(): boolean { return _mdd; }\n' : ''}`;
 // (appended to a TypeScript recovery emission; nothing where total parsing reads the total lex as it is)
-export const lexAsOf = (tsLib: string): string => { const slash = /\nlet _tot = /.test(tsLib), mend = /\nfunction mendToks\(/.test(tsLib); return slash || mend ? lexAs(slash, mend) : ''; };
+export const lexAsOf = (tsLib: string): string => { const slash = /\nlet _tot = /.test(tsLib), mend = /\nfunction mendToks\(src: string(, gw)?/.exec(tsLib); return slash || mend ? lexAs(slash, mend !== null, mend?.[1] ? ', _gw' : '') : ''; };

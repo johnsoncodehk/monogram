@@ -1157,7 +1157,7 @@ fn cut_off(e: &Option<LexErr>) -> bool { matches!(e, Some(e) if e.kind == ${E_CU
 struct Win { step: Option<WinStep>, gm: Vec<AlignMeta>, gl: Vec<isize>, mt: Vec<AlignMeta>, ml: Vec<isize> }
 /// The slash trail (src/ir/trail.algo.ts).
 #[derive(Default)]
-struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool, win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
+struct Trail { lg: Vec<isize>, so: Vec<isize>, so_k: isize, any: bool, win: Option<Box<Win>>, gs: Option<Vec<Tok>>, lx_e: Option<LexErr>${sk ? ', sl: Vec<u32>, sl_ok: bool, sl_lo: usize, sl_hi: usize' : ''}${hasRebind(ir) ? ', cf: Vec<Tok>, cc: Option<isize>' : ''}${RS_TOTAL ? ', tot: bool, kp: Vec<(isize, Vec<isize>, Vec<Tok>, isize)>, kl: Vec<isize>, kg: isize, lgi: Vec<isize>, gid: isize, lim: Option<LexErr>' : ''}${RS_TOTAL && hasMend(ir) ? ', md: bool, went: Vec<isize>' : ''}, conf: isize${relexCuts(ir) ? ', cut_ask: bool, cut_open: bool' : ''} }
 impl Trail {
     fn open(&mut self) -> Trail { let mut t = std::mem::take(self); t.lg.clear(); Trail { lg: t.lg, so: t.so, ${sk ? 'sl: t.sl, ' : ''}..Trail::default() } }
     fn lg_len(&self) -> isize { self.lg.len() as isize }
@@ -2615,7 +2615,7 @@ ${emitCandMemoFamily(rustLowering, ir, [], recovery).split('\n').map((l) => (l ?
 const rsToksNew = (ir: ParserIR, p: string): string => `${hasRebind(ir) ? ` ${p}.rbm_new();` : ''}${rsNeed('memo') ? ` ${p}.mm_toks = (0, 0);` : ''}${rsNeed('bm_at') ? ` ${p}.bm = bm_open(&mut ${p}.bm, &mut ${p}.bm_log); ${p}.bm_none = usize::MAX;` : ''}`;
 function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): string {
   const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir), mend = recovery && hasMend(ir);
-  return `${mend ? `    fn lex_tot(&self, t: &mut Vec<Tok>, stk: &mut LexStacks) { if stk.tr.md { stk.tr.so.clear();${sk ? ' stk.tr.sl_ok = false;' : ''} *t = mend_toks(self.src${gwRs(ir, 'self.gw')}, Some(&mut stk.tr)).0; } else { lex_into_t_all(self.src, t, stk); } }
+  return `${mend ? `    fn lex_tot(&self, t: &mut Vec<Tok>, stk: &mut LexStacks) { if stk.tr.md { stk.tr.so.clear();${sk ? ' stk.tr.sl_ok = false;' : ''} let went = std::mem::take(&mut stk.tr.went); *t = mend_toks(self.src${gwRs(ir, 'self.gw')}, Some(&mut stk.tr), false, &went).0; stk.tr.went = went; } else { lex_into_t_all(self.src, t, stk); } }
 ` : ''}${recovery ? `    fn en_gen(&self) -> isize { if self.tr.lg.is_empty() { 0 } else { self.tr.lgi[self.tr.lg.len() - 1] } }
     fn en_off(&self, i: isize) -> isize { if i < 0 { return -1; } match self.toks.get(i as usize)${rb ? '.or_else(|| self.tr.cf.get(i as usize - self.toks.len()))' : ''} { Some(t) => t.off as isize, None => 2147483647 } }
     fn en_at(&self, o: isize) -> isize { self.toks.partition_point(|t| (t.off as isize) < o) as isize }
@@ -2623,7 +2623,7 @@ function trailRuntimeRs(ir: ParserIR, recovery: boolean, guessFn: string): strin
     fn kp_gen(&self, e: isize) -> isize { self.tr.kp[e as usize].3 }
     fn kp_old(&mut self, m: isize, _: isize, _: isize) {
         let (lg, mut t, mut stk) = (self.tr.lg[..m as usize].to_vec(), Vec::new(), LexStacks::default());
-        stk.tr.lg = lg.clone(); stk.tr.tot = self.tr.tot;${lexReadsGoal(ir) ? ' stk.gw = self.gw;' : ''}${mend ? ' stk.tr.md = self.tr.md;' : ''}
+        stk.tr.lg = lg.clone(); stk.tr.tot = self.tr.tot;${lexReadsGoal(ir) ? ' stk.gw = self.gw;' : ''}${mend ? ' stk.tr.md = self.tr.md; stk.tr.went = self.tr.went.clone();' : ''}
         if self.tr.tot { ${mend ? 'self.lex_tot(&mut t, &mut stk)' : 'lex_into_t_all(self.src, &mut t, &mut stk)'}; } else { let _ = lex_into_all(self.src, &mut t, &mut stk); }
         self.tr.kp.push((0, lg, t, self.lg_gen(m)));
     }
@@ -5777,8 +5777,9 @@ ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
 ${mend ? `${shared.mendFamily(ir)}
-fn mended_of(src: &str, toks: &[Tok]${lexReadsGoal(ir) ? ', gw: isize' : ''}) -> Option<Vec<Tok>> {
-    if mend_ask(src, toks) { if let (t, true) = mend_toks(src${lexReadsGoal(ir) ? ', gw' : ''}${ir.slash ? ', None' : ''}) { return Some(t); } }
+type Mended = ${ir.slash ? '(Vec<Tok>, Vec<isize>)' : 'Vec<Tok>'};
+fn mended_of(src: &str, toks: &[Tok]${lexReadsGoal(ir) ? ', gw: isize' : ''}) -> Option<Mended> {
+    if mend_ask(src, toks) { if let (t, true${ir.slash ? ', went' : ''}) = mend_toks(src${lexReadsGoal(ir) ? ', gw' : ''}${ir.slash ? ', None, true, &[]' : ''}) { return Some(${ir.slash ? '(t, went)' : 't'}); } }
     None
 }
 ` : ''}${recoveryEngineRust(ir, shared, verify)}
@@ -6185,13 +6186,13 @@ ${ir.slash ? `    if !soft && p.tr.any {
 }
 /// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
 /// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>${mend ? `, mend: bool, mts: Option<Vec<Tok>>${ownPar}` : ''}) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, ${ir.slash ? 'mut ' : ''}lexd: Vec<Diagnostic>, mo: &mut Vec<isize>${mend ? `, mend: bool, mts: Option<Mended>${ownPar}` : ''}) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
 ${mend ? `    if mend {
         let ts = ${ir.slash ? 'p.tr.gs.take().unwrap_or_else(|| p.toks.take())' : 'p.toks.take()'};
-        if let Some(t) = mts.or_else(|| mended_of(src, &ts${gwRs(ir, 'p.gw')})) {
+        if let Some(${ir.slash ? '(t, went)' : 't'}) = mts.or_else(|| mended_of(src, &ts${gwRs(ir, 'p.gw')})) {
             let ck = p.b.checkpoint();
             let d = lex_diagnostics(src, &t, &lex_flags(src, &t));
-            ${ir.slash ? 'p.tr.md = true;\n            p.tr.gs = Some(t);' : `p.toks.edit(|l| *l = t);${rsToksNew(ir, 'p')}${rsNeed('cfm') ? ' p.cfm_open();' : ''}`}
+            ${ir.slash ? 'p.tr.md = true;\n            p.tr.went = went;\n            p.tr.gs = Some(t);' : `p.toks.edit(|l| *l = t);${rsToksNew(ir, 'p')}${rsNeed('cfm') ? ' p.cfm_open();' : ''}`}
             let r = recover_toks(p, src, d, mo, false, None${own ? ', own' : ''});${ir.slash ? '\n            p.tr.md = false;' : ''}
             if !r.1.is_empty()${ir.slash ? ' || p.tr.lim.is_some()' : ''} { ${ir.slash ? 'p.tr.gs' : '*own'} = Some(ts); return r; }
             p.b.restore(ck);
