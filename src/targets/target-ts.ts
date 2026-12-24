@@ -374,7 +374,7 @@ function elementLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackTs: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), ir_ = !!el.root?.inert, dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -489,7 +489,8 @@ ${root?.inert && !root.raw ? `        // a tag of an inert element ended (the ro
         // subtree, from the tag's name token and the token before its tagClose (lexElInertEnd)
         if (fl === LID_EL_CLOSE && fr >= ${EL_INERT} && ((fr >> 2) & 3) !== 0) {
           const sb = (fr >> 2) & 3, i = tagAt[0] + sb, last = toks.length - 1;
-          templateStack[0] = ${shared.elementFn('inertEnd')}(templateStack[0], sb, i < last ? toks[i].kid : 0, toks[last - 1].lid);
+          ${tsTake(['rw', 'rb'], shared.elementFn('inertEnd'), 'templateStack[0], sb, i < last ? toks[i].kid : 0, toks[last - 1].lid, inertRoot')}
+          templateStack[0] = rw; inertRoot = rb;
         }
 ` : ''}${root?.raw ? `        // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
         // attribute condition walks the tag's tokens (lexElAttr)
@@ -497,8 +498,8 @@ ${root?.inert && !root.raw ? `        // a tag of an inert element ended (the ro
           const sb = (fr >> 2) & 3, i = tagAt[0] + sb, last = toks.length - 1, nm = i < last;
           let st = 0;
 ${root.raw.some((r) => r.unless) ? `          if (nm && sb === 1 && ${root.inert ? `(fr & ${EL_INERT - 1})` : 'fr'} < ${EL_ROOT_STEP}) for (let j = i + 1; j <= last; j++) st = ${shared.elementFn('attr')}(src, st, toks[j].off, toks[j].end, toks[j - 1].end, toks[j].lid);
-` : ''}          ${tsTake(['rw', 'rp', 'rl'], shared.elementFn('root'), `src, templateStack[0], sb, nm ? toks[i].kid : 0, nm ? toks[i].off : 0, nm ? toks[i].end : 0, toks[last - 1].lid, st, fe, laEnd`)}
-          templateStack[0] = rw; laEnd = rl; if (rp !== 0) templateStack.push(rp);
+` : ''}          ${tsTake(['rw', 'rp', 'rl', ...(ir_ ? ['rb'] : [])], shared.elementFn('root'), `src, templateStack[0], sb, nm ? toks[i].kid : 0, nm ? toks[i].off : 0, nm ? toks[i].end : 0, toks[last - 1].lid, st, fe, laEnd${ir_ ? ', inertRoot' : ''}`)}
+          templateStack[0] = rw; laEnd = rl;${ir_ ? ' inertRoot = rb;' : ''} if (rp !== 0) templateStack.push(rp);
         }
 ` : el.rawText.length ? `        // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
         if (fl === LID_EL_CLOSE && ((fr >> 2) & 3) === 1 && tagAngle === 0) {
@@ -541,7 +542,7 @@ ${p.nlWs}${pre}${cascade}
 ${p.uniIdentFallbackTs}${p.unexpected}
   }
   }`;
-  return `${consts}${p.scans}function lexFrom(src: string, pos: number, pendingNl: boolean, ${rxParams}templateStack: number[], elEnded: boolean, tagAngle: number, laEnd: number, ${raw ? 'tagAt: number[], ' : ''}${ia ? 'inertAt: number, ' : ''}toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; ${rxRet}templateStack: number[]; elEnded: boolean; tagAngle: number; laEnd: number${raw ? '; tagAt: number[]' : ''}${ia ? '; inertAt: number' : ''}; err: LexErr | null } {
+  return `${consts}${p.scans}function lexFrom(src: string, pos: number, pendingNl: boolean, ${rxParams}templateStack: number[], elEnded: boolean, tagAngle: number, laEnd: number, ${raw ? 'tagAt: number[], ' : ''}${ia ? 'inertAt: number, ' : ''}${ir_ ? 'inertRoot: number, ' : ''}toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; ${rxRet}templateStack: number[]; elEnded: boolean; tagAngle: number; laEnd: number${raw ? '; tagAt: number[]' : ''}${ia ? '; inertAt: number' : ''}${ir_ ? '; inertRoot: number' : ''}; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
@@ -549,11 +550,11 @@ ${prevIsValue}${operandStarts}${hotState}${emitFn}${root ? `  // the root frame,
   if (templateStack.length === 0) { templateStack.push(${EL_ROOT_FRAME});${raw ? ' tagAt.push(-1);' : ''} }
 ` : ''}  refresh();
 ${loop}
-${p.tplEof}  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err };
+${p.tplEof}  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}${ir_ ? ', inertRoot' : ''}, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
-  return [toks, lexFrom(src, 0, false, ${rxInit}[], false, 0, 0, ${raw ? '[], ' : ''}${ia ? '-1, ' : ''}toks).err];
+  return [toks, lexFrom(src, 0, false, ${rxInit}[], false, 0, 0, ${raw ? '[], ' : ''}${ia ? '-1, ' : ''}${ir_ ? '-1, ' : ''}toks).err];
 }`;
 }
 
@@ -2081,6 +2082,8 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
 /**
  * createDoc: an incremental document parsed with \`builder\` (default cstBuilder). An edit relexes
  * a window and, when the builder can shift, reuses the ${sites ? 'nodes made at reuse sites' : 'top-level entries'} the edit cannot affect.
+ * align().reused counts the nodes taken over; it is no longer right where one of them holds more than
+ * 16,777,215 others (the tree is).
  * validate: align() also reports whether the token stream (and, with cstBuilder, the tree) equals
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */

@@ -255,9 +255,10 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (root && (el!.typeParameters || spec.elementDirectives)) throw new Error('elements (root): type parameters and directives are read only in a region entered from code');
   if (el && !root && (el.closeTag === undefined || el.selfClose === undefined || el.hole === undefined)) throw new Error('elements: a region entered from code needs closeTag, selfClose and hole');
   if (el?.voidTags && el.tagName === undefined) throw new Error('elements.voidTags: needs elements.tagName (the void test reads the tag name)');
-  // The root region's inert elements (LexSpec.elementInert). The root text frame then keeps, above bit 18: bit 18 = the
-  // open tag being lexed carries the attribute (its attributes are the inert ones, before the attribute too), and from
-  // bit 19 the count of open elements of the inert subtree, the inert element included (0 outside one). The element
+  // The root region's inert elements (LexSpec.elementInert). The root text frame then has bit 30 while the open tag being
+  // lexed carries the attribute (its attributes are the inert ones, before the attribute too) and inside the inert
+  // element. There the frame counts the element's own open elements, itself included, and the frame outside it waits in
+  // lxInertRoot (-1: none, also in that open tag). The element
   // count of the root's own raw list stays below (bits 4 to 17).
   const inert = root ? spec.elementInert : undefined;
   // a tag token's name; an entry with \`after\` is tried only right after that literal
@@ -660,6 +661,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   }
   if (el) {
     emit(`  let tagAngle = 0;               // type-argument depth inside the current tag (\`<List<string>>\`)`);
+    if (inert) emit(`  let lxInertRoot = -1;`);
     if (el.rawText?.length || rootRaw.length || inert) emit(`  let lxTagAt = [];     // per element frame: the index of its current tag's tagOpen token`);
     if (el.tagName !== undefined) emit(`  let lxNameAt = -1;    // the index the tag's name takes (the tag-name position), or -1`);
     // the root region's frame: the file is its children; it never pops
@@ -1621,20 +1623,21 @@ function emitInertHelpers(emit: (s?: string) => void, el: ElementRegion, c: Elem
   const noSelf = el.rawText?.some(r => r.ignoreSelfClose);
   const fold = !!el.rawText?.some(r => r.ignoreSelfClose && r.ignoreCase);
   emit(`  function lxTagEnd(selfClosed) {`);
-  emit(`    const top = templateStack.length - 1, fr = templateStack[top], hi = fr >>> 18;`);
-  emit(`    if (hi === 0) { lxTagEnd0(selfClosed); return; }`);
+  emit(`    const top = templateStack.length - 1, fr = templateStack[top];`);
+  emit(`    if (fr < 1073741824) { lxTagEnd0(selfClosed); return; }`);
   emit(`    const sub = (fr >> 2) & 3, at = lxTagAt[top] + sub;`);
   emit(`    const named = at < tokN - 1 && ${named};`);
   emit(`    let self = selfClosed || ${c.punctIs!('tokN - 2', [el.closeMarker])};`);
   if (noSelf) emit(`    if (self && named && LX_RAW_NO_SELF.has(source.slice(tkOff[at] - lexSrcBase, tkEnd[at] - lexSrcBase)${fold ? '.toLowerCase()' : ''})) self = false;`);
   emit(`    const opens = sub === 1 && named && !self${el.voidTags ? ` && tkK[at] !== ${c.kOf(el.voidTags.token)}` : ''};`);
-  emit(`    templateStack[top] = fr & 262143;`);
+  // (lxTagEnd0 may push a raw frame above this one: the raw body is decided without the inert bit)
+  emit(`    templateStack[top] = fr & 1073741823;`);
   emit(`    lxTagEnd0(selfClosed);`);
-  emit(`    let depth = hi >>> 1;`);
-  emit(`    if ((hi & 1) !== 0) depth = opens ? 1 : 0;`);
-  emit(`    else if (opens) depth++;`);
-  emit(`    else if (sub === 2 && named && depth > 0) depth--;`);
-  emit(`    templateStack[top] = (templateStack[top] & 262143) | (depth << 19);`);
+  emit(`    const out = (fr & 1073741808) | 2, count = out >> 4;`);
+  emit(`    if (lxInertRoot < 0) {`);
+  emit(`      if (opens) { lxInertRoot = out; templateStack[top] = 1073741824 | (1 << 4) | 2; } else templateStack[top] = out;`);
+  emit(`    } else if (sub === 2 && named && count < 2) { templateStack[top] = lxInertRoot; lxInertRoot = -1; }`);
+  emit(`    else templateStack[top] = 1073741824 | ((count + (opens ? 1 : sub === 2 && named ? -1 : 0)) << 4) | 2;`);
   emit(`  }`);
 }
 
@@ -1684,7 +1687,7 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`    const c = source.charCodeAt(q);`);
     for (const t of c.textTokens) {
       // (inside an inert element only its own text tokens stop a run)
-      const cond = [...(c.inert && !c.inert.textTokens.includes(t.name) ? [`(templateStack[templateStack.length - 1] >>> 18) === 0`] : []), unitIn('c', t.first), ...(t.after ? [`((b) => ${unitIn('b', t.after)})(source.charCodeAt(q - 1))`] : [])].join(' && ');
+      const cond = [...(c.inert && !c.inert.textTokens.includes(t.name) ? [`templateStack[templateStack.length - 1] < 1073741824`] : []), unitIn('c', t.first), ...(t.after ? [`((b) => ${unitIn('b', t.after)})(source.charCodeAt(q - 1))`] : [])].join(' && ');
       emit(`    if (${cond}) { ${t.re}.lastIndex = q; if (${t.re}.test(source)) return true; }`);
     }
     if (c.dirs) emit(`    if (${unitIn('c', dirFirst(c.dirs))} && lxDirAt(q, LX_DIR_OPEN, false) >= 0) return true;`);
@@ -1884,7 +1887,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     // a text token at the run's start (after a tag, a hole, another text token or a text run
     // that stopped before it): tried before the tag test, since one may begin with the tagOpen
     // (HTML's `<!--`)
-    emit(`        if (${c.inert && !c.inert.textTokens.includes(t.name) ? '(fr >>> 18) === 0 && ' : ''}${unitIn('cc', t.first)}) {`);
+    emit(`        if (${c.inert && !c.inert.textTokens.includes(t.name) ? 'fr < 1073741824 && ' : ''}${unitIn('cc', t.first)}) {`);
     emit(`          ${t.re}.lastIndex = pos;`);
     emit(`          const xm = ${t.re}.exec(source);`);
     emit(`          if (xm !== null && xm[0].length > 0) {`);
@@ -1922,7 +1925,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
   if (el.rawText?.length || rootRaw || c.inert) emit(`          lxTagAt[top] = tokN;`);
   emit(`          tkPush(K_PUNCT, ${c.puT(el.tagOpen)}, pos, pos + ${L});`);
   // (an open tag outside an inert element that carries the inert attribute: its attributes are the inert ones)
-  emit(`          pos += ${L}; templateStack[top] = fr | 4${c.inert ? ' | ((fr >>> 18) === 0 && lxInertTag(pos) ? 262144 : 0)' : ''}; tagAngle = 0;${nameAt}`);
+  emit(`          pos += ${L}; templateStack[top] = fr | 4${c.inert ? ' | (fr < 1073741824 && lxInertTag(pos) ? 1073741824 : 0)' : ''}; tagAngle = 0;${nameAt}`);
   emit(`          continue;`);
   emit(`        }`);
   if (el.hole) {
@@ -2032,7 +2035,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
   if (c.inert) {
     // a tag of an inert element: its attributes are read with the inert attribute rule's tokens (InertPlan.tagTokens),
     // tried before the region's tag tokens and the ordinary scan
-    const guard = [`(fr >>> 18) !== 0`, `tagAngle === 0`, ...(c.tagBlank ? [] : [`!(cc === 32 || (cc >= 9 && cc <= 13) || (cc > 127 && lxNonAsciiWs(cc)))`]), ...(el.tagName !== undefined ? [`lxNameAt !== tokN`] : [])];
+    const guard = [`fr >= 1073741824`, `tagAngle === 0`, ...(c.tagBlank ? [] : [`!(cc === 32 || (cc >= 9 && cc <= 13) || (cc > 127 && lxNonAsciiWs(cc)))`]), ...(el.tagName !== undefined ? [`lxNameAt !== tokN`] : [])];
     emit(`        if (${guard.join(' && ')}) {`);
     c.inert.tagTokens.forEach((e, i) => {
       const cond = e.after === undefined ? '' : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;

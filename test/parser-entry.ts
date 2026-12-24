@@ -48,6 +48,8 @@ if (typeof run !== 'string') {
 
 // The emitted parser: outline has no goals (`parse` takes the text alone), javascript has.
 const { emitParser } = await import('../src/targets/target.ts') as { emitParser: typeof Emit }, { tsTarget } = await import('../src/targets/target-ts.ts');
+const { goTarget } = await import('../src/targets/target-go.ts'), { rustTarget } = await import('../src/targets/target-rust.ts');
+const { alt, ctx, defineGrammar, many, plus, range, rule, token, when } = await import('../src/api.ts');
 const dir = scratchDir('parser-entry');
 const emitted = async (name: string, grammar: Parameters<typeof Emit>[0], opts: EmitOptions) => {
   const file = join(dir, `${name}.ts`);
@@ -71,6 +73,20 @@ check('an entry the file does not have', outcome(() => start.parse!('a', { entry
 check('after an error', [outcome(() => start.parse!('a', { entry: 'Item' })).slice(0, 11), ruleOf(start.parse!('')), ruleOf((start.parseTotal!('a=1;') as { root: unknown }).root)], ['SyntaxError', 'File', 'File']);
 check('an entry that is no rule', outcome(() => emitParser(calc0, tsTarget, { entries: ['Statement'] })), "Error: emitParser: entries: the grammar has no rule 'Statement' (its rules: Expr, Stmt, Program)");
 check('an entry that stands inside a tag', outcome(() => emitParser(html, tsTarget, { entries: ['Element', 'Attr'] })), "Error: emitParser: entries: a text cannot begin with the rule 'Attr': it stands inside a tag, and outside one the lexer gives only '<', Text, Comment, Doctype");
+
+// What a generated parser has no room for is refused, by name and for every target alike: nine context parameters did not compile in Go and
+// Rust and shared a bit past 32 in TypeScript, and an edited document could keep a node of rule n for one of rule n + 256.
+const Ident = token(plus(range('a', 'z')), { identifier: true });
+const contexts = (n: number) => { const on = (i: number) => rule(() => [[`w${i}`, when(`+p${i}`, '!')]]); const P = Array.from({ length: n }, (_, i) => on(i)), File = rule(() => [many(alt(...P.map((p, i) => [`k${i}`, ctx({ [`p${i}`]: true }, p)])))]);
+  return defineGrammar({ name: 'contexts', scopeName: 'source.contexts', tokens: { Ident }, params: Object.fromEntries(P.map((_, i) => [`p${i}`, false])), rules: { ...Object.fromEntries(P.map((p, i) => [`P${i}`, p])), File }, entry: File }); };
+const blocks = (n: number) => { const R: ReturnType<typeof rule>[] = Array.from({ length: n }, (_, i) => rule(() => [[Ident, ';'], ['{', many(R[i]!), '}'], [when('+c', 'yes', ';')]])), Stmt = rule(() => R.flatMap((r, i) => [[`k${i}`, '{', many(r), '}'], [`c${i}`, '{', ctx({ c: true }, many(r)), '}']])), File = rule(() => [many(Stmt)]);
+  return defineGrammar({ name: 'blocks', scopeName: 'source.blocks', tokens: { Ident }, params: { c: false }, rules: { File, Stmt, ...Object.fromEntries(R.map((r, i) => [`R${i}`, r])) }, entry: File }); };
+for (const [name, target] of [['TypeScript', tsTarget], ['Go', goTarget], ['Rust', rustTarget]] as const) {
+  check(`${name}: 8 context parameters`, outcome(() => emitParser(contexts(8), target)), 'no error');
+  check(`${name}: 9 context parameters`, outcome(() => emitParser(contexts(9), target)), 'Error: portable: 9 context parameters (params: p0, p1, p2, p3, p4, p5, p6, p7, p8): a generated parser holds 8');
+}
+check('too many repeated rules', outcome(() => emitParser(blocks(254), tsTarget)).replace(/: R\d+.*/, ''), 'Error: portable: 256 kinds of nodes that a document keeps for reuse: a key holds 255 (rules called in a repetition that hold such calls themselves');
+check('as many as fit', outcome(() => emitParser(blocks(253), tsTarget)), 'no error');
 
 const cli = scratchDir('parser-cli'), written = join(cli, 'calc-parser.ts'), at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 execFileSync('node', [at('../src/cli.ts'), at('./fixtures/calc.ts'), '--parser', written, '--recovery', '--entries', 'Expr'], { stdio: 'ignore' });

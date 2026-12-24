@@ -36,7 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
 // read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
-import { lexReadsGoal, type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { EL_INERT, EL_ROOT_FRAME, lexReadsGoal, type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { E_CUT, E_FULL, E_LONG, TEXT_BYTES, rejectFn } from './reject-family.ts';
 import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
@@ -66,6 +66,8 @@ export interface RelexMode {
   // A root region: its frame stays at the bottom of the stack (the lexer pushes it on an empty one),
   // and a token's depth does not count it: the root's children are depth 0, as code outside frames.
   root: boolean;
+  // Its inert elements: the lexer holds a second word inside one (inertRoot), and the meta both (relexRootWord).
+  inertRoot: boolean;
   // An indent grammar's restart plan (indent-family.ts indentRelexPlan): its window has a step of its own (indentRelexStepFn).
   indent: IndentRelex | null;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
@@ -143,6 +145,7 @@ export function relexMode(ir: ParserIR, leafToks?: number, stepsElements?: true)
     raw: window && !!ir.elements && elementTagAt(ir.elements),
     inert: window && !!ir.elements && elementInertAt(ir.elements) ? ir.elements.root!.inert!.prefix : '',
     root: window && !!ir.elements?.root,
+    inertRoot: window && !!ir.elements?.root?.inert,
     indent,
     regionKids: regionKids(ir, ids),
     tokFl: !!ir.indent,
@@ -247,6 +250,8 @@ export function lexState(m: RelexMode): StateField[] {
     if (m.raw) f.push({ name: 'tagAt', ty: 'depths', init: newList('depths') });
     // where the inert prefix next occurs: -1 not searched (a relex searches again from where it starts)
     if (m.inert) f.push({ name: 'inertAt', ty: 'int', init: I(-1) });
+    // the root word outside the inert element the lexer is in: -1 in none (parser-ir.ts EL_INERT)
+    if (m.inertRoot) f.push({ name: 'inertRoot', ty: 'int', init: I(-1) });
   }
   return f;
 }
@@ -284,12 +289,12 @@ function stepToks(m: RelexMode, list: string, reads: boolean, each: Stmt[]): Stm
   ];
 }
 // The template depth right after the step's token t (a total step counts the tails after t).
-const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
+const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack', ...(m.inertRoot ? ['inertRoot'] : [])) : len('templateStack'));
 
 // A root region's word (the root frame, templateStack[0]) in the meta: its high 16 bits in pd and its low 16 in fd, both
 // idle in a root region (no regex context, no newline: relexMode refuses one with either). relexRootDepth makes a token a
 // restart point only where the word fits (below 2^31), so the anchor's word is restored whole (restoreFromAnchor).
-const rootWord = (): Expr => at('templateStack', I(0));
+const rootWord = (m: RelexMode): Expr => (m.inertRoot ? call(ROOT_WORD, 'templateStack', 'inertRoot') : at('templateStack', I(0)));
 const wordLo = (w: Ex): Expr => sub(w, shl(shr(w, I(16)), I(16)));
 
 // Meta for a freshly lexed token: the lexer state right after it. What the token is stays in the token list beside the metas alone
@@ -297,8 +302,8 @@ const wordLo = (w: Ex): Expr => sub(w, shl(shr(w, I(16)), I(16)));
 function metaOf(m: RelexMode, t: string): Expr {
   return {
     k: 'mkMeta',
-    fd: m.newline ? x('flowDepth') : m.root ? wordLo(rootWord()) : I(0),
-    pd: m.regex ? len('parenHead') : m.root ? shr(rootWord(), I(16)) : I(0),
+    fd: m.newline ? x('flowDepth') : m.root ? wordLo(rootWord(m)) : I(0),
+    pd: m.regex ? len('parenHead') : m.root ? shr(rootWord(m), I(16)) : I(0),
     lc: m.regex ? x('lastClose') : F,
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
@@ -322,7 +327,7 @@ export const metaLayout = (ir: ParserIR): MetaLayout => { const m = relexMode(ir
 // The meta of a token by the lexer's state right after it, as a function: the lexers call it (lexRecords).
 export const META_AFTER = 'relexMetaAfter';
 const metaAfterParams = (m: RelexMode): Fn['params'] => {
-  const reads = [...(m.newline ? ['flowDepth'] : []), ...(m.regex ? ['parenHead', 'lastClose', 'lastBang'] : []), ...(frames(m) ? ['templateStack'] : []), ...(m.elements ? ['elEnded', 'laEnd'] : [])];
+  const reads = [...(m.newline ? ['flowDepth'] : []), ...(m.regex ? ['parenHead', 'lastClose', 'lastBang'] : []), ...(frames(m) ? ['templateStack'] : []), ...(m.inertRoot ? ['inertRoot'] : []), ...(m.elements ? ['elEnded', 'laEnd'] : [])];
   return [...(m.regex || m.elements ? [{ name: 't', ty: 'tok' as const }] : []), ...lexState(m).filter((f) => reads.includes(f.name)).map((f) => ({ name: f.name, ty: f.ty }))];
 };
 const metaAfterFn = (m: RelexMode): Fn => ({
@@ -358,16 +363,33 @@ const relexDepthFn = (): Fn => ({
 
 // A root region's frames open: the stack less the root frame, which counts only while it holds a
 // tag's state (bits 2-4: a tag's sub-state, its name position). In the root's children the token is at depth 0
-// whatever else the word holds (an element count, inert state): the meta records the word (rootWord) and an anchor
-// restores it. A word of 31 bits or more is not recorded whole: it counts as a depth.
-const rootDepthFn = (): Fn => ({
-  name: 'relexRootDepth',
-  doc: 'The frames open in a root region: the stack less the root frame unless it holds a tag\'s state.',
-  params: [{ name: 'stack', ty: 'depths' }],
+// whatever else the word holds (an element count): the meta records the word (rootWord) and an anchor
+// restores it. A word the record has no room for counts as a depth.
+// In a grammar with inert elements the lexer holds two counts of open elements inside one (parser-ir.ts EL_INERT). The
+// record has both in its 31 bits while they fit: the word outside the element, below 2^INNER_AT, and from there the
+// element's own count, 12 bits. Where they do not it is 0, which no word is, and the token is no restart point.
+const ROOT_WORD = 'relexRootWord', INNER_AT = 19;
+const rootWordFn = (): Fn => ({
+  name: ROOT_WORD,
+  doc: 'The root word as a state records it: with the open elements of the inert element the lexer is in above the word outside it (back; -1: in none); 0: they do not fit.',
+  params: [{ name: 'stack', ty: 'depths' }, { name: 'back', ty: 'int' }],
   ret: ['int'],
   body: [
     let_('w', 'int', at('stack', I(0))),
-    if_(and(eq(sub(shr('w', I(2)), shl(shr('w', I(5)), I(3))), I(0)), lt(shr('w', I(16)), I(32768))), [ret(sub(len('stack'), I(1)))]),
+    let_('n', 'int', I(0)),
+    if_(ge('back', I(0)), [set('n', shr(sub('w', I(EL_INERT)), I(5))), set('w', 'back')]),
+    if_(or(ge('w', I(1 << INNER_AT)), ge('n', I(1 << (31 - INNER_AT)))), [ret(I(0))]),
+    ret(add('w', shl('n', I(INNER_AT)))),
+  ],
+});
+const rootDepthFn = (m: RelexMode): Fn => ({
+  name: 'relexRootDepth',
+  doc: 'The frames open in a root region: the stack less the root frame unless it holds a tag\'s state.',
+  params: [{ name: 'stack', ty: 'depths' }, ...(m.inertRoot ? [{ name: 'back', ty: 'int' as const }] : [])],
+  ret: ['int'],
+  body: [
+    let_('w', 'int', at('stack', I(0))),
+    if_(and(eq(sub(shr('w', I(2)), shl(shr('w', I(5)), I(3))), I(0)), m.inertRoot ? ne(call(ROOT_WORD, 'stack', 'back'), I(0)) : lt(shr('w', I(16)), I(32768))), [ret(sub(len('stack'), I(1)))]),
     ret(len('stack')),
   ],
 });
@@ -396,14 +418,19 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
   }
   // Template depth is not restorable from meta: the anchor search only accepts td == 0. A root region's one frame
   // is: its word (the lexer pushes the root frame itself only on an empty stack).
-  if (m.root) s.push(let_('rootHi', 'int', mi('anchor', 'pd')), push('templateStack', add(shl('rootHi', I(16)), mi('anchor', 'fd'))), ...(m.raw ? [push('tagAt', I(-1))] : []));
+  if (m.root) s.push(let_('rootHi', 'int', mi('anchor', 'pd')), ...(m.inertRoot ? [
+    let_('rootW', 'int', add(shl('rootHi', I(16)), mi('anchor', 'fd'))),
+    let_('inside', 'int', shr('rootW', I(INNER_AT))),
+    if_(gt('inside', I(0)), [set('inertRoot', sub('rootW', shl('inside', I(INNER_AT)))), set('rootW', add(I(EL_INERT + EL_ROOT_FRAME), shl('inside', I(5))))]),
+    push('templateStack', 'rootW'),
+  ] : [push('templateStack', add(shl('rootHi', I(16)), mi('anchor', 'fd')))]), ...(m.raw ? [push('tagAt', I(-1))] : []));
   return s;
 }
 
 // ---- functions ----
 
 function toMetaFn(): Fn {
-  const zero: RelexMode = { window: false, hold: false, stop: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, indent: null, regionKids: [], tokFl: false, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, carry: { rparen: -1, postfix: [], units: [], heads: false }, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, rxTok: null, hard: [] };
+  const zero: RelexMode = { window: false, hold: false, stop: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, inertRoot: false, indent: null, regionKids: [], tokFl: false, adjacent: false, kidNl: -1, kidTpl: [], lidLParen: -1, carry: { rparen: -1, postfix: [], units: [], heads: false }, look: { arms: [], over: [], reach: [], opens: [] }, lookTotal: { arms: [], over: [], reach: [], opens: [] }, kidOf: () => -1, rxTok: null, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -1383,7 +1410,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     eq(ttext('oldText', 'ot'), { k: 'substr', s: x('newText'), a: ti('t', 'off'), b: ti('t', 'end') }),
   ];
   if (m.newline) same.push(eq(mi('o', 'fd'), 'flowDepth'));
-  if (m.root) same.push(eq(mi('o', 'fd'), wordLo(rootWord())), eq(mi('o', 'pd'), shr(rootWord(), I(16))));
+  if (m.root) same.push(eq(mi('o', 'fd'), wordLo(rootWord(m))), eq(mi('o', 'pd'), shr(rootWord(m), I(16))));
   if (m.elements || m.template) same.push(eq(mi('o', 'td'), I(0)));   // (the new token's depth: asked before the search)
   // (whether the resync asks the old token's meta)
   const readsMeta = m.newline || m.root || m.elements || m.template || m.regex;
@@ -1801,7 +1828,8 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (m.indent) fns.push(...indentRelexFns(m.indent), indFromExtern(m));
   if (!perToken(m)) fns.push(toMetaFn());
   if (m.elements) fns.push(relexDepthFn()); else if (m.template) fns.push(relexFramesFn());
-  if (m.root) fns.push(rootDepthFn());
+  if (m.inertRoot) fns.push(rootWordFn());
+  if (m.root) fns.push(rootDepthFn(m));
   if (records(m)) fns.push(metaAfterFn(m));
   fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));
   if (m.window) {

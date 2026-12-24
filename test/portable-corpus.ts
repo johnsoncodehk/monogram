@@ -18,6 +18,7 @@ import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 // An entry names its inputs, or the oracle lexer error that selects them (`oracleLexError`),
 // and the targets it holds for (all when absent).
 type ExpectedFail = { grammars: string[]; reason: string; inputs?: string[]; oracleLexError?: RegExp; targets?: string[] };
+const OPEN_ELEMENTS = new Set(['vuesfc', 'vuetpl']);
 const CORPUS_EXPECTED_FAIL: ExpectedFail[] = [
 ];
 let corpusMs = 0, corpusInputs = 0;
@@ -38,7 +39,35 @@ for (const p of await prepareAll()) {
     const lidIndex = new Map(lids.map((t, i) => [t, i]));
     const lidOfText = (t: string) => lidIndex.get(t) ?? 0;
     const lexErr = inputs.map((i): string => { try { tokenize(i.src); return ''; } catch (e) { return errText(e); } });
+    // Open elements in a region with inert elements (parser-ir.ts EL_INERT), so many that a count which shares its bits with
+    // another state would run into it: the tokens after them, in the interpreter and in each target. Tokens alone: a parse
+    // refuses the nesting at 145 levels.
+    const open = OPEN_ELEMENTS.has(c.grammar) ? [100, 4095, 4096, 8191, 8192, 16_384, 65_537].flatMap((n) => {
+      const start = c.grammar === 'vuesfc' ? '<template>' : '', tail = 'x {{ y }} <b c="d" :e="f">z</b>', a = '<a>'.repeat(n), z = '</a>'.repeat(n);
+      return [`${start}${a}${tail}`, `${start}<i v-pre>${a}${tail}`, `${start}<i v-pre>${a}${z}${tail}</i>${tail}`, `${start}${a}<i v-pre>${a}${z}${tail}</i>${tail}`].map((src) => ({ n, src, at: src.indexOf('x {{') }));
+    }) : [];
+    const after = (rows: unknown[][]): string => JSON.stringify(rows.slice(-40).map((t) => t.slice(0, 3)));
+    const openWant = open.map((o) => after(tokenize(o.src).map((t) => [t.type, t.text, (t as unknown as { newlineBefore: boolean }).newlineBefore])));
+    openWant.forEach((w, i) => { if (w !== openWant[i % 4]) { gate.failures++; console.log(`  ${c.grammar}: ${open[i]!.n} open elements: the interpreter's tokens after them are not those after 100`); } });
     for (const r of runners) {
+      if (open.length) {
+        const have = r.tokens(open.map((o) => o.src)), off = open.filter((_, i) => typeof have[i] !== 'string' || after(JSON.parse(have[i]!) as unknown[][]) !== openWant[i]);
+        gate.failures += off.length;
+        console.log(`  ${c.grammar}/${r.label}: ${open.length - off.length}/${open.length} texts with up to 65,537 open elements: the tokens after them ≡ oracle${off.length ? ` (not at ${off.map((o) => o.n).join(', ')})` : ''}`);
+      }
+      // An edited document on each side of what a token's state has room for (relex-family.ts relexRootWord): `deep` open elements at the
+      // text that is edited, inside an inert element or outside. The tokens are a fresh lex's (validate) at every depth, and lexing starts
+      // again near the edit up to the last depth that fits (the largest number of 12 and of 14 bits), from the first element beyond it.
+      const at = c.grammar === 'vuesfc' ? [['inside', 4095], ['outside', 16_383]] as const : [];
+      for (const [where, fits] of at) for (const deep of [fits - 1, fits, fits + 1, fits + 2]) {
+        const n = deep - 2, row = '<p a="1">x</p>\n'.repeat(4), body = `${'<a>'.repeat(n)}${row}mid${row}${'</a>'.repeat(n)}`;
+        const init = where === 'inside' ? `<template><i v-pre>${body}</i>{{ y }}</template>` : `<template>${body}</template>`, mid = init.indexOf('mid');
+        for (const e of [init.lastIndexOf('x<', mid) + 1, mid + 2, init.indexOf('x<', mid) + 1]) {
+          const a = r.edit(JSON.stringify({ init, batches: [[[e, e, 'q']]] }), false).align, near = (a?.relexed ?? Infinity) < 100;
+          if (a?.streamEq !== true || near !== deep <= fits) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: an edit ${where} an inert element, ${deep} open: ${JSON.stringify(a)}`); }
+        }
+      }
+      if (at.length) console.log(`  ${c.grammar}/${r.label}: edits around the depths a token's state holds (4,095 inside an inert element, 16,383 outside): done`);
       const got = r.batch(inputs.map((i) => i.src));
       const gotToks = r.tokens(inputs.map((i) => i.src));
       const by = new Map<string, number>();

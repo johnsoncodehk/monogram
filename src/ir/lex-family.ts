@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type LexIdPlan, ESC_NOTE, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { type LexIdPlan, ESC_NOTE, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
@@ -1625,17 +1625,21 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     ]));
     if (!r.tags) break;
   }
-  // with inert elements the word also holds their state (above EL_INERT_SHIFT): the count below it is decided without
-  // it, then the inert state from what the tag was (the interpreter's lxTagEnd around its lxTagEnd0)
+  // with inert elements: the raw body is decided without the inert bit (the subtree's own count is above 0 where the
+  // root's is), then the word from what the tag was (lexElInertEnd; the interpreter's lxTagEnd around its lxTagEnd0)
   const rootName = R.inert ? `${EL_ROOT_FN}0` : EL_ROOT_FN;
   if (R.inert) fns.push({
-    name: EL_ROOT_FN, doc: 'A root tag ended, as lexElRoot0, with the inert state the root word holds (lexElInertEnd).',
-    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p'), int('look0')], ret: ['int', 'int', 'int'],
+    name: EL_ROOT_FN, doc: 'A root tag ended, as lexElRoot0, with inert elements (lexElInertEnd): the word, the raw frame, the look end, and the root word outside the inert subtree (-1: none).',
+    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p'), int('look0'), int('back')], ret: ['int', 'int', 'int', 'int'],
     body: [
-      let_('hi', shr('fr', I(EL_INERT_SHIFT))),
-      let_('lo_', sub('fr', shl('hi', I(EL_INERT_SHIFT)))),
-      callLook2(['w', 'push', 'look'], rootName, ['s', 'lo_', 'sb', 'k', 'a', 'b', 'ml', 'st', 'p', 'look0']),
-      retN({ k: 'call', fn: EL_INERT_END_FN, args: [add('w', shl('hi', I(EL_INERT_SHIFT))), x('sb'), x('k'), x('ml')] }, 'push', 'look'),
+      if_(lt('fr', I(EL_INERT)), [
+        callLook2(['w', 'push', 'look'], rootName, ['s', 'fr', 'sb', 'k', 'a', 'b', 'ml', 'st', 'p', 'look0']),
+        retN('w', 'push', 'look', 'back'),
+      ]),
+      let_('lo_', sub('fr', I(EL_INERT))),
+      callLook2(['_', 'push', 'look'], rootName, ['s', 'lo_', 'sb', 'k', 'a', 'b', 'ml', 'st', 'p', 'look0']),
+      callLook2(['w', 'out'], EL_INERT_END_FN, ['fr', 'sb', 'k', 'ml', 'back']),
+      retN('w', 'push', 'look', 'out'),
     ],
   });
   fns.push({
@@ -1723,8 +1727,9 @@ function inertFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       retN(I(0), I(0)),
     ],
   });
-  // A tag ended while the root word w held inert state (the pending bit, or a count): sb the tag's sub-state (1 open,
-  // 2 close), k the kind of its name token (0: none), ml the literal id of the token before its tagClose. The tag
+  // A tag ended while the root word w had the inert bit: sb the tag's sub-state (1 open, 2 close), k the kind of its name
+  // token (0: none), ml the literal id of the token before its tagClose, back the root word outside the subtree (-1: the
+  // tag is the one that carries the attribute). (the root word, back) after it. The tag
   // that carries the attribute opens the subtree unless it is void or self-closed; inside one a named open tag that
   // is neither adds an open element and a named close tag removes one. (A raw-text open tag that ignores a
   // self-close has no closeMarker token before its tagClose: EL_NO_SELF_FN.)
@@ -1733,21 +1738,21 @@ function inertFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const lMark = ids.lids.includes(e.closeMarker) ? lidOf(ids, e.closeMarker) : -1;
   fns.push({
     name: EL_INERT_END_FN,
-    doc: 'The root word after a tag ended inside an inert element or carrying the inert attribute (sub-state sb, name token kind k, literal id ml before its tagClose).',
-    params: [int('w'), int('sb'), int('k'), int('ml')], ret: ['int'],
+    doc: 'The root word after a tag ended inside an inert element or carrying the inert attribute (sub-state sb, name token kind k, literal id ml before its tagClose), and the one outside the inert element (-1: none).',
+    params: [int('w'), int('sb'), int('k'), int('ml'), int('back')], ret: ['int', 'int'],
     body: [
-      let_('hi', shr('w', I(EL_INERT_SHIFT))),
-      if_(eq('hi', I(0)), [boolRet(x('w'))]),
-      let_('lo', sub('w', shl('hi', I(EL_INERT_SHIFT)))),
-      let_('depth', shr('hi', I(1))),
       let_('opens', I(0)),
       if_([eq('sb', I(1)), named, ne('ml', I(lMark)), ...(R.voids ? [ne('k', I(kidE(R.voids.token)))] : [])].reduce((a, c) => and(a, c)), [set('opens', I(1))]),
-      if_(ne(sub('hi', shl('depth', I(1))), I(0)), [set('depth', 'opens')], [
-        if_(ne('opens', I(0)), [set('depth', add('depth', I(1)))], [
-          if_(and(and(eq('sb', I(2)), named), gt('depth', I(0))), [set('depth', sub('depth', I(1)))]),
-        ]),
+      if_(lt('back', I(0)), [
+        if_(ne('opens', I(0)), [retN(I(EL_INERT + EL_ROOT_STEP + EL_ROOT_FRAME), sub('w', I(EL_INERT)))]),
+        retN(sub('w', I(EL_INERT)), I(-1)),
       ]),
-      boolRet(add('lo', shl('depth', I(EL_INERT_SHIFT + 1)))),
+      if_(ne('opens', I(0)), [retN(add('w', I(EL_ROOT_STEP)), 'back')]),
+      if_(and(eq('sb', I(2)), named), [
+        if_(lt('w', I(EL_INERT + 2 * EL_ROOT_STEP)), [retN('back', I(-1))]),
+        retN(sub('w', I(EL_ROOT_STEP)), 'back'),
+      ]),
+      retN('w', 'back'),
     ],
   });
   return fns;

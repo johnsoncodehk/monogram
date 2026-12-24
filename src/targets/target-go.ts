@@ -841,7 +841,7 @@ func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
 \tout := buf[:0]
 \tvar err *lexErr
 \tpos, nl, limit := 0, false, 0
-${[...new Set(own.map(([, t, x]) => `${t}${x ? ` = ${x}` : ''}`))].map((t) => `\tvar ${own.filter(([, u, x]) => `${u}${x ? ` = ${x}` : ''}` === t).map(([n]) => n).join(', ')} ${t}\n`).join('')}${stacks.map(([n]) => `\tstk.${n} = stk.${n}[:0]\n`).join('')}\tfor {
+${[...new Set(own.map(([, t, x]) => `${t}|${x}`))].map((k) => { const g = own.filter(([, t, x]) => `${t}|${x}` === k), [, t, x] = g[0]!; return `\tvar ${g.map(([n]) => n).join(', ')} ${t}${x ? ` = ${g.map(() => x).join(', ')}` : ''}\n`; }).join('')}${stacks.map(([n]) => `\tstk.${n} = stk.${n}[:0]\n`).join('')}\tfor {
 \t\tif cap(buf) == 0 {
 \t\t\tif len(out) == cap(out) { out = grown(out, 1, pos, len(src), 2) }
 \t\t\tlimit = cap(out) - len(out)
@@ -1166,7 +1166,7 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   head: string; scans: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[];
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), ir_ = !!el.root?.inert, dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -1292,7 +1292,7 @@ ${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the ro
 \t\t\t\tif uint16(fl) == lidElClose && fr >= ${EL_INERT} && (fr>>2)&3 != 0 {
 \t\t\t\t\tsb := (fr >> 2) & 3; i := tagAt[0] + sb; last := len(*acc) - 1; k := 0
 \t\t\t\t\tif i < last { k = int((*acc)[i].Kid) }
-\t\t\t\t\ttemplateStack[0] = ${shared.elementFn('inertEnd')}(templateStack[0], sb, k, int((*acc)[last-1].Lid))
+\t\t\t\t\ttemplateStack[0], inertRoot = ${shared.elementFn('inertEnd')}(templateStack[0], sb, k, int((*acc)[last-1].Lid), inertRoot)
 \t\t\t\t}
 ` : ''}${root?.raw ? `\t\t\t\t// a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
 \t\t\t\t// attribute condition walks the tag's tokens (lexElAttr)
@@ -1301,8 +1301,8 @@ ${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the ro
 \t\t\t\t\tk, na, nb := 0, 0, 0
 \t\t\t\t\tif i < last { k = int((*acc)[i].Kid); na = int((*acc)[i].Off); nb = int((*acc)[i].End) }
 ${root.raw.some((r) => r.unless) ? `\t\t\t\t\tif i < last && sb == 1 && ${root.inert ? `fr&${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j := i + 1; j <= last; j++ { cs = ${shared.elementFn('attr')}(src, cs, int((*acc)[j].Off), int((*acc)[j].End), int((*acc)[j-1].End), int((*acc)[j].Lid)) } }
-` : ''}\t\t\t\t\trw, rp, rl := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe, es[esLook])
-\t\t\t\t\ttemplateStack[0] = rw; es[esLook] = rl; if rp != 0 { templateStack = append(templateStack, rp) }
+` : ''}\t\t\t\t\trw, rp, rl${ir_ ? ', rb' : ''} := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe, es[esLook]${ir_ ? ', inertRoot' : ''})
+\t\t\t\t\ttemplateStack[0] = rw; es[esLook] = rl;${ir_ ? ' inertRoot = rb;' : ''} if rp != 0 { templateStack = append(templateStack, rp) }
 \t\t\t\t}
 ` : el.rawText.length ? `\t\t\t\t// an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
 \t\t\t\tif uint16(fl) == lidElClose && (fr>>2)&3 == 1 && es[esAngle] == 0 {
@@ -1358,16 +1358,16 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \t}
 \t}
 `;
-  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
+  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}${ir_ ? 'inertRoot int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}${ir_ ? ', int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
 ` : ''}${hotState}${prevIsValue}${operandStarts}${refreshFn}${emitFn}\tif limit > 0 { es[esFull] = len(*acc) + limit }
 ${loop}${p.tplEof}lexFail:
-\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
+\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, es[esAngle], es[esLook]${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}${ir_ ? ', inertRoot' : ''}, err
 }
-${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : [])])}`;
+${lexIntoGo([...(rx ? RX_STATE_GO : []), ['templateStack', '', ''], ['ee', 'bool', ''], ['ta', 'int', ''], ['la', 'int', ''], ...(raw ? [[root ? 'tagAt' : 'tags', root ? '' : '[]int', ''] as [string, string, string]] : []), ...(ia ? [['ia', 'int', '-1'] as [string, string, string]] : []), ...(ir_ ? [['io', 'int', '-1'] as [string, string, string]] : [])])}`;
 }
 
 function renderLexByteDispatchGo(codes: string[], firsts: (LexFirstBytes | null)[], indent: string, heads: Map<number, string> = new Map()): string {

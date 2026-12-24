@@ -1114,7 +1114,7 @@ const sigRecRs = (ir: ParserIR, p: string): string => (hasSlashSkips(ir) && ir.e
 function rsRecords(shared: SharedAlgorithms, ir: ParserIR, text: string): string {
   const m = shared.metaAfter(ir);
   if (m === null) return text;
-  const own: Record<string, string> = { t: 'st.acc[st.acc.len() - 1]', elEnded: 'st.acc.len() as isize == st.el_end_at', laEnd: 'st.la_end', flowDepth: 'st.flow_depth', parenHead: '&st.paren_head', lastClose: 'st.last_close', lastBang: 'st.last_bang', templateStack: '&st.template_stack' };
+  const own: Record<string, string> = { t: 'st.acc[st.acc.len() - 1]', elEnded: 'st.acc.len() as isize == st.el_end_at', laEnd: 'st.la_end', flowDepth: 'st.flow_depth', parenHead: '&st.paren_head', lastClose: 'st.last_close', lastBang: 'st.last_bang', templateStack: '&st.template_stack', inertRoot: 'st.inert_root' };
   const rules: [RegExp, string][] = [
     [/(fn lex_from<'a>\([^)]*)(?=acc: &mut Vec<Tok>, limit: usize\))/, '$1mut ms: Option<&mut Vec<AlignMeta>>, '], [/    let base = acc\.len\(\);\n/, '$&    let mut limit = limit;\n'], [/(lex_from\(src, [^\n]*)(?=toks, 0\))/, '$1None, '],
     [/(pos < n && \(limit == 0 \|\| st\.acc\.len\(\) - base < limit)\)/, `$1 || match ms.as_deref_mut() { Some(m) => { m.push(${snake(m.fn)}(${m.args.map((a) => own[a]!).join(', ')})); limit += 1; true } None => false })`],
@@ -1338,7 +1338,7 @@ function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms
   head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; takenBytes: number[]; nonAscii: string;
   tplCloseTest: string; tplOpenPreCheck: string; closeByte: number | null; uniIdentOrPanic: string; pavHot: string; lexStacks: string; takeStk: (f: string) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), ir_ = !!el.root?.inert, dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -1389,7 +1389,7 @@ ${inl}    fn refresh(&mut self) {
         self.hot = top & 2 != 0;
 ${rx ? `        self.value_to = if top & 3 == 2 && top & 12 != 0${dirs ? ' && top & 12 != 12' : ''} { isize::MAX } else { self.el_end_at };\n` : ''}    }
 `;
-  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}}
+  const struct = `struct ElScan<'a> { ${root?.voids ? "src: &'a str, " : ''}acc: &'a mut Vec<Tok>, total: usize, pending_nl: bool, err: Option<LexErr>, ${rxFields}template_stack: Vec<i64>, hot: bool, el_end_at: isize, ${rx ? 'value_to: isize, ' : ''}tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${ir_ ? 'inert_root: isize, ' : ''}}
 impl<'a> ElScan<'a> {
 ${methods}}
 `;
@@ -1459,7 +1459,8 @@ ${root?.inert && !root.raw ? `                // a tag of an inert element ended
                 if fl as u16 == _LID_EL_CLOSE && fr >= ${EL_INERT} && (fr >> 2) & 3 != 0 {
                     let sb = (fr >> 2) & 3; let i = (st.tag_at[0] + sb) as usize; let last = st.acc.len() - 1;
                     let k = if i < last { st.acc[i].kid as isize } else { 0 };
-                    st.template_stack[0] = ${shared.elementFn('inertEnd')}(st.template_stack[0] as isize, sb as isize, k, st.acc[last - 1].lid as isize) as i64;
+                    let (rw, rb) = ${shared.elementFn('inertEnd')}(st.template_stack[0] as isize, sb as isize, k, st.acc[last - 1].lid as isize, st.inert_root);
+                    st.template_stack[0] = rw as i64; st.inert_root = rb;
                 }
 ` : ''}${root?.raw ? `                // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
                 // attribute condition walks the tag's tokens (lexElAttr)
@@ -1468,8 +1469,8 @@ ${root?.inert && !root.raw ? `                // a tag of an inert element ended
                     let (k, na, nb) = if i < last { let t = st.acc[i]; (t.kid as isize, t.off as isize, t.end as isize) } else { (0, 0, 0) };
 ${root.raw.some((r) => r.unless) ? `                    let mut cs = 0isize;
                     if i < last && sb == 1 && ${root.inert ? `fr & ${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j in i + 1..=last { let t = st.acc[j]; cs = ${shared.elementFn('attr')}(src, cs, t.off as isize, t.end as isize, st.acc[j - 1].end as isize, t.lid as isize); } }
-` : '                    let cs = 0isize;\n'}                    let (rw, rp, rl) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe, st.la_end);
-                    st.template_stack[0] = rw as i64; st.la_end = rl; if rp != 0 { st.template_stack.push(rp as i64); }
+` : '                    let cs = 0isize;\n'}                    let (rw, rp, rl${ir_ ? ', rb' : ''}) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe, st.la_end${ir_ ? ', st.inert_root' : ''});
+                    st.template_stack[0] = rw as i64; st.la_end = rl;${ir_ ? ' st.inert_root = rb;' : ''} if rp != 0 { st.template_stack.push(rp as i64); }
                 }
 ` : el.rawText.length ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
                 if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 == 1 && st.tag_angle == 0 {
@@ -1520,25 +1521,25 @@ ${p.uniIdentOrPanic}
   const rxInit = rx ? 'base, prev0: (has_prev, prev_kid, prev_lid), bp0: (has_prev2, bp_lid), paren_head, last_close, last_bang, ' : '';
   const rxOut = rx ? 'let ((has_prev, prev_kid, prev_lid), (has_prev2, bp_lid)) = (st.prev(), st.prev2());\n    ' : '';
   const rxRet = rx ? 'prev_lid, prev_kid, bp_lid, has_prev, has_prev2, st.paren_head, st.last_close, st.last_bang, ' : '';
-  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}, Option<LexErr>) {
+  return `${p.head}${consts}${p.lexStacks}${p.scans}${p.tplFn}${struct}${LEX_FROM_ATTR}fn lex_from<'a>(src: &'a str, mut pos: usize, pending_nl: bool, ${rxParams}template_stack: Vec<i64>, el_ended: bool, tag_angle: isize, la_end: isize, ${raw ? 'tag_at: Vec<i64>, ' : ''}${ia ? 'inert_at: isize, ' : ''}${ir_ ? 'inert_root: isize, ' : ''}acc: &mut Vec<Tok>, limit: usize) -> (usize, bool, ${rxTy}Vec<i64>, bool, isize, isize${raw ? ', Vec<i64>' : ''}${ia ? ', isize' : ''}${ir_ ? ', isize' : ''}, Option<LexErr>) {
     let b = src.as_bytes();
     let n = b.len();
     let base = acc.len();
     // el_end_at: the token count after the token that ended an element (-1: none)
-    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}};
+    let mut st = ElScan { ${root?.voids ? 'src, ' : ''}acc, total: if pos == 0 { n } else { 0 }, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, ${raw ? 'tag_at, ' : ''}${ia ? 'inert_at, ' : ''}${ir_ ? 'inert_root, ' : ''}};
 ${root ? `    // the root frame, at the bottom of the stack: the file is its children
     if st.template_stack.is_empty() { st.template_stack.push(${EL_ROOT_FRAME});${raw ? ' st.tag_at.push(-1);' : ''} }
 ` : ''}    st.refresh();
 ${loop}
-${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${ia ? ', st.inert_at' : ''}, st.err)
+${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end${raw ? ', st.tag_at' : ''}${ia ? ', st.inert_at' : ''}${ir_ ? ', st.inert_root' : ''}, st.err)
 }
 ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${ia ? '-1, ' : ''}toks, 0);
+    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}${ia ? '-1, ' : ''}${ir_ ? '-1, ' : ''}toks, 0);
     ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};${root && raw ? ` stk.tag_at = r.${rx ? 14 : 6};` : ''}
-    r.${(rx ? 14 : 6) + (raw ? 1 : 0) + (ia ? 1 : 0)}
+    r.${(rx ? 14 : 6) + (raw ? 1 : 0) + (ia ? 1 : 0) + (ir_ ? 1 : 0)}
 }`;
 }
 

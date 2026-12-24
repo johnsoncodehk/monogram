@@ -649,8 +649,9 @@ passes it: one search per occurrence, one pass over the text in all), so a text 
 and a tag before the last occurrence is read as before.
 
 The generated TypeScript, Go and Rust lexers read it the same way (`ElementPlan.root.inert`; lex-family.ts
-`lexElInert`, the text read, and `lexElInertEnd`, the tag's end; the root word's bit 18 and the count above it, as the
-interpreter's). A tag's name token and the token before its `tagClose` are read from the tokens of the tag, which the
+`lexElInert`, the text read, and `lexElInertEnd`, the tag's end; the root word's bit 30, `EL_INERT`, as the
+interpreter's). Inside an inert element the word counts that element's own open elements, and the word outside it waits
+in one lexer register (`inertRoot`), so neither count has a limit a text can reach. A tag's name token and the token before its `tagClose` are read from the tokens of the tag, which the
 lexer holds (`tagAt`, as the root's own raw list reads them). In a relex:
 
 - no token of a tag restarts one (the root word is not the children's plain value), so an edit in a start tag relexes
@@ -660,13 +661,11 @@ lexer holds (`tagAt`, as the root's own raw list reads them). In a relex:
   the relex checks at relex time (`relexInertStart`): an edit that makes the first occurrence after the tags before it,
   or removes the last one, is relexed from the last occurrence before it (the file head when none), so those tags are
   lexed again and their tokens and depths are a fresh scan's; any other edit leaves every kept tag's choice as it was;
-- inside an inert element the root word holds the count, so nothing in it restarts or rejoins a relex: an edit there
-  relexes from the token before the element's `tagOpen` to the first token after the edit, outside the element, that
-  matches. The cost grows with the inert element's size.
+- the children of an inert element restart and rejoin a relex as any others: a token's record holds both counts
+  (`relexRootWord`) while fewer than 16,384 elements are open outside the inert element and fewer than 4,096 inside it.
+  Beyond, no token is a restart point, and an edit relexes from the last one before: slower, the same tokens.
 
-Limits: the count is 12 bits (4095 open elements inside one inert element), and with the root's own raw list its
-element count keeps 13 bits (8191) in a grammar that declares inert elements; neither is checked. The text read's
-name test is the attribute pattern on the name's own text.
+The text read's name test is the attribute pattern on the name's own text.
 
 Where `attributeRule` is an alternative of the grammar's attribute rule (a parser needs it there), the TextMate
 grammar draws that alternative only inside an inert element (`tm-rule-lowering.ts` `attributeRules`): outside one no
@@ -1081,8 +1080,6 @@ compaction renumbers the same way.
   Rust lexers, and drawn by the TextMate grammar; Monarch and tree-sitter (`refuseTemplateFacts`) refuse the
   declaration. Owed: Monarch (a state pair for the inert subtree); tree-sitter (the external scanner's frame).
   Trigger: a grammar in the repository that declares `elements.inert` and generates Monarch or tree-sitter.
-- An inert element's two counts in the root word are bounded and unchecked (below, "Limits"); trigger: a report of a
-  template nested that deep, or the root word widening for another reason.
 - The edit fuzzer (`test/fuzz-edits.ts`, docs/TESTING.md) drives the TypeScript target's documents
   nightly, and since `land/ci-edit-counts` the nightly also replays its sessions through the Go and
   Rust TOTAL documents, each state against that target's own `parseTotal`, on a weekday's subset of the

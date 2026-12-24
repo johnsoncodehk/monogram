@@ -997,6 +997,8 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   };
   for (const r of rules) if (entry === null || r.name !== entryName) for (const body of ruleBodies(r)) cross(body);
   plan.word = plan.rules.some((n) => ctx.has(n));
+  const last = base + plan.rules.length;
+  if ((plan.word || entry !== null) && last >= 1 << SITE_WORD_SHIFT) throw new Error(`portable: ${last} kinds of nodes that a document keeps for reuse: a key holds ${(1 << SITE_WORD_SHIFT) - 1} (rules called in a repetition that hold such calls themselves: ${plan.rules.slice(0, 3).join(', ')}, ...)`);
   return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }
 /** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it). */
@@ -1277,8 +1279,12 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // `facts`: what a target's compiler makes a step cost, where the plan's choice depends on it (each
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
+// The context word's bits, one per parameter: Go and Rust hold it in 8. TypeScript would hold 31, and refuses the same grammars.
+export const CTX_PARAMS = 8;
 export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }, entries: readonly string[] = []): ParserIR {
   if (grammar.whitespace) throw new Error("portable: `whitespace: 'token'` is out of scope (the portable lexers skip whitespace between tokens)");
+  const params = Object.keys(grammar.params ?? {});
+  if (params.length > CTX_PARAMS) throw new Error(`portable: ${params.length} context parameters (params: ${params.join(', ')}): a generated parser holds ${CTX_PARAMS}`);
   const ir = buildIR(grammar, facts, entries);
   const slash = slashFormsOf(grammar);
   if (slash !== null) slashCheck(ir, slash);
@@ -1538,10 +1544,11 @@ export type ElementPlan = {
 // A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
 // position (the next token is the tag's name; a closeMarker there keeps it).
 export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
-// With inert elements (ElementPlan.root.inert) the root frame keeps their state above its low EL_INERT_SHIFT bits
-// (the interpreter's layout): one bit while a start tag that carries the attribute is lexed, then the count of open
-// elements of the inert subtree (0 outside one).
-export const EL_INERT_SHIFT = 18, EL_INERT = 1 << EL_INERT_SHIFT;
+// With inert elements (ElementPlan.root.inert) the root frame holds one bit, EL_INERT (the interpreter's too), while a start
+// tag that carries the attribute is lexed and in the inert subtree. There its count is the subtree's own open elements, and
+// the root word outside it waits in the lexer's `inertRoot` (-1: none, also in that start tag). Both counts have the bits
+// between EL_ROOT_STEP and EL_INERT, 25: an open element is three tokens or more, and a tree names 2^25 tokens.
+export const EL_INERT = 1 << 30;
 // With the root's own raw list (ElementPlan.root.raw) the root frame counts the open elements in
 // the bits above EL_NAME_AT: one element is this step. A raw body from that list is lexed in frame
 // EL_ROOT_RAW (a raw frame, kind 3, marked apart from the region's).
