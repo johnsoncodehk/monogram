@@ -3141,7 +3141,7 @@ export type MarkForm = 'none' | 'leaves' | 'full';
 const markOf = (s: { clean?: true; leaves?: true }, L: StepLowering): MarkForm => (s.clean ? 'none' : s.leaves && L.builds ? 'leaves' : 'full');
 // Whether the next token starts a branch or an alternative: its FIRST set's literals, then its kinds.
 const firstTest = (f: FirstSig, L: StepLowering, choice: boolean): string => (f === null ? 'false'
-  : `(${f.lits.map((l) => L.tokenIs('lid', lidOf(L.ids, l), choice)).join(' || ') || 'false'} || ${f.toks.map((k) => L.tokenIs('kid', kidOf(L.ids, k), choice)).join(' || ') || 'false'})`);
+  : `(${[...f.lits.map((l) => L.tokenIs('lid', lidOf(L.ids, l), choice)), ...f.toks.map((k) => L.tokenIs('kid', kidOf(L.ids, k), choice))].join(' || ') || 'false'})`);
 // A candidate's Guard as conditions on the buffered token, in the order every target tests them
 // (keyed: the candidate is reached through its Dispatch key, which already tested the first token).
 export type GuardLowering = {

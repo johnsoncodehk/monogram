@@ -107,14 +107,21 @@ const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
 const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek', 'rbCapped', 'riRbCapped', '_pickIn', '_memo'];
 // The count the parse reads (a capped operand's stream: fewer than `toks` holds), read, not set.
 const LENGTH_READ = /\b_te\b(?! = )/g;
-// `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
+// A read of a token is `_tk[<its index> * 3 + <which of its ints>]`: the tokens read by index are those below.
+// Token i: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
 // which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
 // candidate's end, which it examined: within the extent already, so they need no note; and the
 // token tests' read, after their guard (noted above).
-const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
-// (capCut finds the capped count again in a re-lexed list, by offset; slLen lists the slash tokens of the whole text; slashFrom
+const READS = new Set(['token pos', 'token pos + 1', 'token j', 'token save', 'token i']);
+const tokenRead = (index: string): string => {
+  const m = /^(\w+) \* 3(?: \+ (\d+))?$/.exec(index);
+  if (m === null) return `_tk[${index}]`;
+  const k = Math.floor(Number(m[2] ?? 0) / 3);
+  return `token ${m[1]}${k > 0 ? ` + ${k}` : ''}`;
+};
+// (lgPush copies the whole list; capCut finds the capped count again in a re-lexed list, by offset; slLen lists the slash tokens of the whole text; slashFrom
 // looks for one between a bracket and its close, which the bracket check has read.)
-const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx', 'capCut', 'slLen', 'slashFrom'];
+const TRAIL_BOOKKEEPING = ['relexWin', 'lgPush', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx', 'capCut', 'slLen', 'slashFrom'];
 // The re-bind's scan under slash forms keeps its candidate and its end as text offsets (rebind.algo.ts
 // `relex`): rbOff(i), where token i begins, and rbAt(o), the first token at or past offset o, a binary
 // search. The tokens the search probes on its way may lie past the extent, but its answer r is a fact
@@ -126,7 +133,7 @@ const REBIND_OFFSETS = `
 function rbOff(i: number): number { _saw(i); return tkOff(i); }
 function rbAt(o: number): number {
   const r = _rbSearch(o), t = _trailToks();
-  if ((r > 0 && t[r - 1]!.off >= o) || (r < t.length && t[r]!.off < o)) throw new Error('oracle: rbAt(' + o + ') = ' + r + ' is not the first token at or past it');
+  if ((r > 0 && t.a[3 * r - 3]! >= o) || (r < t.n && t.a[3 * r]! < o)) throw new Error('oracle: rbAt(' + o + ') = ' + r + ' is not the first token at or past it');
   _saw(r);
   return r;
 }`;
@@ -139,7 +146,7 @@ function oracleSource(lib: string): string {
   // The parse engine the oracle runs: from the parser state to the library entry (the engine
   // and its builder protocol, run with the CST builder). A grammar without '>' composites has no
   // `j` guard; peek's guard is always there.
-  const a = lib.indexOf('\nlet toks: Tok[] = [];'), b = lib.indexOf('\n// Library entry.');
+  const a = lib.indexOf('\nlet toks: Toks = '), b = lib.indexOf('\n// Library entry.');
   if (a < 0 || b < a) throw new Error('oracle: parse engine bounds not found');
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
@@ -154,7 +161,7 @@ function oracleSource(lib: string): string {
     if (at < 0) continue;
     const line = engine.indexOf('\n', at + 1);
     const end = engine.slice(at, line).endsWith('}') ? line : engine.indexOf('\n}\n', at);
-    engine = engine.slice(0, at) + engine.slice(at, end).replace(/\btoks(?=\.length|\[)/g, '_trailToks()').replace(LENGTH_READ, '_toksLen()') + engine.slice(end);
+    engine = engine.slice(0, at) + engine.slice(at, end).replace(/\btoks(?=\.n\b)/g, '_trailToks()').replace(/\b_tk(?=\[)/g, '_trailToks().a').replace(LENGTH_READ, '_toksLen()') + engine.slice(end);
   }
   for (const g of GUARDS) engine = engine.split(g.test).join(g.below !== undefined ? `_sawBelow(${g.index}, ${g.below})` : `${g.past ? '!' : ''}_saw(${g.index})`);
   for (const f of LENGTH_ONLY) {
@@ -163,13 +170,13 @@ function oracleSource(lib: string): string {
     const line = engine.indexOf('\n', at + 1), end = engine.slice(at, line).endsWith('}') ? line : engine.indexOf('\n}\n', at);
     engine = engine.slice(0, at) + engine.slice(at, end).replace(LENGTH_READ, '_toksLen()') + engine.slice(end);
   }
-  engine += '\nfunction _trailToks(): Tok[] { return toks; }';
+  engine += '\nfunction _trailToks(): Toks { return toks; }';
   if (rebinds) engine += REBIND_OFFSETS;
   // With slash forms a parse may demand a slash in the form the lexer did not give it (_mt, the
   // re-lexed lists, then set): a document keeps no row of such a parse (target-ts.ts siteEnd).
   const trail = /\nfunction lgPush\(/.test(lib);
   engine += '\nfunction _toksLen(): number { return _te; }';
-  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])|\b_te\b(?! = )/g) ?? []);
+  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks\.n\b(?! = )|\b_tk\[[^\]]*\]|\b_te\b(?! = )/g) ?? []).map((x) => (x.startsWith('_tk[') ? tokenRead(x.slice(4, -1)) : x));
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
@@ -192,10 +199,10 @@ function oracleSource(lib: string): string {
   for (let i = 0, k = 0; i < root.children.length; i++) {
     const c = root.children[i];${head === null ? '' : `
     if ('rule' in c) { if (i === 0) headFirst = true; else continue; }`}
-    while (all[k]!.off < c.offset) k++;
+    while (all.a[3 * k]! < c.offset) k++;
     starts.push(k);
   }
-  const ents = starts.map((tokStart, j) => ({ tokStart, tokEnd: j + 1 < starts.length ? starts[j + 1]! : all.length, head: j === 0 && headFirst }));`;
+  const ents = starts.map((tokStart, j) => ({ tokStart, tokEnd: j + 1 < starts.length ? starts[j + 1]! : all.n, head: j === 0 && headFirst }));`;
   return `${lib.slice(0, a)}
 let _seen = 0;
 function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < _te; }
@@ -218,7 +225,7 @@ export function __oracle(src: string): [number, number, number][] | null {
 // A nested row (key: row id | word << ${SITE_WORD_SHIFT}) at token tokStart of src: its site's rule parsed
 // alone there under the word: [end, ext, the node as JSON], or null when it does not parse.
 const _siteFn: Record<number, () => boolean> = { ${siteFns} };
-let _rowSrc: string | null = null, _rowToks: Tok[] = [];
+let _rowSrc: string | null = null, _rowToks: Toks;
 export function __oracleRow(src: string, tokStart: number, key: number): [number, number, string] | null {
   if (_rowSrc !== src) { ${/\nlet _src\b/.test(lib) ? '_src = src; ' : ''}_rowToks = lex(src); _rowSrc = src; }
   const F = _siteFn[key & ${(1 << SITE_WORD_SHIFT) - 1}];

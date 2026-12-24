@@ -221,7 +221,7 @@ const ti = (t: Ex, f: TokInt): Expr => ({ k: 'tokInt', t: x(t), f });
 const tnl = (t: Ex): Expr => ({ k: 'tokNl', t: x(t) });
 const ttext = (text: Ex, t: Ex): Expr => ({ k: 'tokText', text: x(text), t: x(t) });
 const call = (fn: string, ...args: Ex[]): Expr & { k: 'call' } => ({ k: 'call', fn, args: args.map(x) });
-const newList = (ty: ListTy, cap?: Ex): Expr => ({ k: 'newList', ty, cap: cap === undefined ? undefined : x(cap) });
+const newList = (ty: ListTy, cap?: Ex, text?: string): Expr => ({ k: 'newList', ty, cap: cap === undefined ? undefined : x(cap), ...(text === undefined ? {} : { text: x(text) }) });
 
 const let_ = (name: string, ty: Ty, init: Ex): Stmt => ({ k: 'let', name, ty, init: x(init) });
 const set = (name: string, e: Ex): Stmt => ({ k: 'set', name, e: x(e) });
@@ -501,7 +501,7 @@ function scanMetaToksFn(m: RelexMode): Fn {
     params: [{ name: 'src', ty: 'str' }, ...goalPar(m)],
     ret: ['metas', 'toks', ERR, ...(m.slash ? ['idxs' as const] : [])],
     body: [
-      let_('toks', 'toks', newList('toks')),
+      let_('toks', 'toks', newList('toks', undefined, 'src')),
       let_('meta', 'metas', newList('metas')),
       ...(m.slash ? [let_('sl', 'idxs', newList('idxs'))] : []),
       let_('pos', 'int', I(0)),

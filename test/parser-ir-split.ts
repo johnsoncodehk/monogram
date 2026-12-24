@@ -206,14 +206,15 @@ export function __denseWork(src: string) {
   const all = lex(src);
   let reads = 0, writes = 0;
   const idx = (k: string | symbol) => typeof k === 'string' && /^\\d+$/.test(k);
-  const counted = new Proxy(all, {
-    get(t, k, r) { if (idx(k)) reads++; return Reflect.get(t, k, r); },
-    set(t, k, v, r) { writes++; return Reflect.set(t, k, v, r); },
+  // (the ints of the list: three element reads are a token read whole)
+  const counted = { ...all, a: new Proxy(all.a, {
+    get(t, k) { if (idx(k)) reads++; const v = Reflect.get(t, k, t); return typeof v === 'function' ? v.bind(t) : v; },
+    set(t, k, v) { writes++; return Reflect.set(t, k, v, t); },
     defineProperty(t, k, d) { writes++; return Reflect.defineProperty(t, k, d); },
     deleteProperty(t, k) { writes++; return Reflect.deleteProperty(t, k); },
-  });
-  const spans = new Set(all.map((t) => t.off + ':' + t.end));
-  const lexed = all.length;
+  }) };
+  const spans = new Set(toks_out(all, src).map((t) => t.off + ':' + t.end));
+  const lexed = all.n;
   const root = parseTokens(counted);
   let bad = 0;
   const walk = (n: Cst): void => { if ('children' in n) n.children.forEach(walk); else if (!spans.has(n.offset + ':' + n.end)) bad++; };
@@ -222,7 +223,7 @@ export function __denseWork(src: string) {
 }
 `;
   const lib = emitParser(grammar, tsTarget);
-  if (!lib.includes('\nfunction parseTokens(tokens: Tok[]): Cst | null {')) throw new Error('dense probe: parseTokens not found in the TS target');
+  if (!lib.includes('\nfunction parseTokens(tokens: Toks): Cst | null {')) throw new Error('dense probe: parseTokens not found in the TS target');
   // A module whose rules never read the source text has no _src (src/targets/js-unreferenced.ts).
   writeFileSync(join(dir, 'dense.ts'), lib + (lib.includes('\nlet _src') ? probe : probe.replace('  _src = src;\n', '')));
   const m = (await import(join(dir, 'dense.ts'))) as { __denseWork(s: string): DenseWork | null };
