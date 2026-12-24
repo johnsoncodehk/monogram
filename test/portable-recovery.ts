@@ -703,6 +703,15 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // What fits nowhere in a start tag, up to the next attribute or the tag's end, is one `$error` in it: a lone `/` with it
     ['<div><i =x>z</i><p>a</p></div>', [[8, 10, "unexpected '='"]]],
     ['<div><i a/="x">z</i><p>a</p></div>', [[9, 14, "unexpected '/'"]]],
+    // (at two places: a repair for each, and the tag is still its element's)
+    ['<div><i a "=" x "y">z</i><p>a</p></div>', [[10, 13, "unexpected '\"=\"'"], [16, 19, "unexpected '\"y\"'"]]],
+    // A quote without its second one (lex-family.ts lexQuoteCut) ends its value at the tagClose, the line break, or the next attribute
+    ['<div class=">x</div><p id="a">b</p>', [[11, 12, 'unterminated AttrValue']]],
+    ['<div class="q\n  id=\'a\'>x</div>', [[11, 13, 'unterminated AttrValue']]],
+    ['<div class="q id="a" b>x</div>', [[11, 13, 'unterminated AttrValue']]],
+    // (a whole value in a tag that is wrong elsewhere keeps its `>` and its line break)
+    ['<p a="x > y" ="b">t</p>', [[13, 17, "unexpected '='"]]],
+    ['<div><p style="a:b;\n  c:d" ="b">t</p></div>', [[27, 31, "unexpected '='"]]],
   ],
   vuesfc: [
     ['<template><textarea>a</te<p>b</p><i>c</i></template>', [[20, 25, "unterminated RawText"]]],

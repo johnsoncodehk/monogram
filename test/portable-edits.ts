@@ -678,7 +678,12 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
-  html: [FROM_EMPTY, cutEdits('a raw body cut and not', '<div><textarea>a', 'b', '<p>c</p></div>', 'textarea'), MANY_CUTS, typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11851)],
+  // html 11851 -> 12416 (land/quotes): while `id="` and `id="s` are typed the value ends at its line's end, not at the next quote of the
+  // page, so the elements behind it keep their rows.
+  html: [FROM_EMPTY, cutEdits('a raw body cut and not', '<div><textarea>a', 'b', '<p>c</p></div>', 'textarea'), MANY_CUTS,
+    // (lex-family.ts lexQuoteCut: the edit is far behind the open quote, whose end it moves: relexCutsHold asks each of them again)
+    { name: 'an open quote whose second one is typed far behind it', init: '<div><a b="c <p>d</p></div>', batches: [[[17, 17, '"']], [[17, 18, '']], [[18, 18, '"']], [[18, 19, '']], [[17, 17, '>']], [[17, 17, '"']]] },
+    typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 12416)],
 };
 // The same sessions in two targets: equal states (totalCheck gives the offsets in UTF-16 units). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).

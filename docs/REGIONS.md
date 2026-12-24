@@ -253,6 +253,21 @@ the tree on whether the strict parse accepts. The name stands before every token
 edit behind it, on the new text (`relexCutsHold`), and the lexer starts before the body when it moved; the strict parse is made
 again at every edit, from the rows before the body (`strictOfDoc`).
 
+**A quoted value that is not closed** (total parsing, in a root region whose quoted value is a token of its own: HTML; not Vue and XML,
+where the value is a tag token behind `=`). A strict lex reads `<div class="` up to the next quote of the page. In a text the strict
+parse rejects, a total lex ends such a value early (`lexQuoteCut`) where the character behind its second quote shows that this quote
+opens another value: a name goes on right behind it and is not itself `name="` (`class=" id="x"`), or `=` stands in front of it and no
+blank, `>` or `/>` behind it. So does a value with no second quote. The value then ends at its first line break, `<` or `>` (not the one of `=>`), or in front of
+the first attribute with a quoted value in it, whichever is first; the diagnostic is `unterminated AttrValue`. A value whose second
+quote has a blank or `>` behind it, and no `=` in front, is whole, whatever it holds: `title="a > b"`, a `style` over several lines.
+
+What the rule cannot tell, only in a text that is wrong somewhere: a whole value with a name glued to it (`a="x > y"c`) is cut at its
+`>`; an open one stays long where the next quote has a blank on both sides (`a="b " c`).
+
+In a document, whether a value is open and where it ends depends on the text from its first quote to its second (to the end of the file
+where there is none) and on the name and the two characters behind that. All of it is asked again at every edit, for each open value
+before the edit (`relexCutsHold`), and the strict parse is made again as for a cut body.
+
 ## Entry from code
 
 How code enters an element is a fact of the grammar, computed once by
