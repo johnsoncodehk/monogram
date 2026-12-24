@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsEscapes, readsSkippedLineTerms, tokenAsks, changesState } from '../ir/lex-family.ts';
+import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexCuts, CUT } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { emitMendFamily } from '../ir/mend-family.ts';
@@ -121,6 +121,8 @@ export interface SharedAlgorithms {
   // `(s, p) -> int`: the end, or -1; null when the scanners do not call it (no identifier-like
   // token has a prefix), so the target prints none.
   uniIdent(ir: ParserIR): string | null;
+  /** The name under which the shared indent lexer calls the target's extension of a name beyond ASCII, (s, e) -> end; null: it does not. */
+  uniExt(ir: ParserIR): string | null;
   // Whether a scanner looks a text up in the lexer's literal table (lex-family.ts wordSetBody, through
   // the lowering's lidOf): a host that prints the scanners alone prints that lookup beside them.
   scanLids(ir: ParserIR): boolean;
@@ -221,7 +223,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       return { strict, call: (s, p, st) => lowering().expr.call(lowering().ident(TPL_SPAN), strict ? [s, p, st] : [s, p]) };
     },
     uniClass: (ir) => (lexScanFamily(ir).fns.some((f) => f.name === UNI_CLASS) ? lowering().ident(UNI_CLASS) : null),
-    uniIdent: (ir) => (hasUniPrefix(ir) ? lowering().ident(UNI_IDENT) : null),
+    uniIdent: (ir) => (readsUniIdent(ir) ? lowering().ident(UNI_IDENT) : null),
+    uniExt: (ir) => (ir.indent && ir.identLike.length ? lowering().ident(UNI_EXT) : null),
     scanLids: (ir) => lexScanFamily(ir).lids,
     shapePlan: planShape,
     checkPlan,

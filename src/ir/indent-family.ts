@@ -24,7 +24,7 @@ import { ALL, CHARS, type CSet, readsOnAfter, readsOnSecond, subset, union } fro
 import type { TokenPattern } from '../grammar/types.ts';
 import type { Expr, Fn, Stmt } from './algo-ir.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { punctNotBeforeName, tokLook } from './lex-family.ts';
+import { punctNotBeforeName, tokLook, UNI_EXT, UNI_IDENT } from './lex-family.ts';
 
 // Whether the lexer keeps the column of the node that holds the one begun last (`par`): a node of several lines is measured against it.
 const keepsNode = (c: IndentPlan): boolean => c.foldTokens.length > 0 || c.blockScalar !== null;
@@ -556,6 +556,8 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     const scan: Stmt[] = v.blockPattern !== undefined || v.blockOnly
       ? [if_(eq('flow', I(0)), [set(r, call(block, 's', 'pos'))], v.blockOnly ? [] : [set(r, call(plain, 's', 'pos'))])]
       : [set(r, call(plain, 's', 'pos'))];
+    // a name goes on with the characters of names beyond ASCII (caf|é), whatever other token could begin there
+    if (ir.identLike.includes(t.name)) scan.push(if_(ge(A(r), I(0x80)), [set(r, call(UNI_EXT, 's', r))]));
     const lits = litsOfTok(t).length > 0;
     const quoted: Stmt[] = [];
     if (v.string && c.blockScalar) {
@@ -628,6 +630,16 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ]);
   });
 
+  // ── a name that begins beyond ASCII, bare or after an identifier prefix, where no token and no punctuation matched ──
+  const names = (): Stmt[] => ir.identLike.flatMap((t): Stmt[] => {
+    const e = u('ne'), prefix = ir.identPrefix[t]!;
+    if (!prefix && t !== ir.identToken) return [];
+    return [if_(all(eq('h', I(0)), prefix ? has('pos', prefix) : ge('cc', I(0x80))), [
+      let_(e, call(UNI_IDENT, 's', prefix ? add('pos', litLen(prefix)) : 'pos')),
+      if_(gt(e, 'pos'), [...tok(kid(t), lidFor(litsOf(t).length > 0, 'pos', e), 'pos', e), set('pos', e), set('h', I(1))]),
+    ])];
+  });
+
   // ── a character no token starts with, right after a plain scalar in a flow: more of that scalar ──
   const midScalar = (): Stmt[] => (plainCont === null ? [] : [
     if_(all(eq('h', I(0)), gt('flow', I(0)), gt(tokN, I(0)), isOne(prevKid, foldKids)), [
@@ -688,7 +700,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       let_('h', I(0)), let_('mstop', I(0)),
       ...lineStart(),
       let_('cc', A('pos')),
-      ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...midScalar(),
+      ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...names(), ...midScalar(),
       // the turn's last stage: the error ends the loop (`ok`), so h is not set (Rust refuses a dead store)
       if_(eq('h', I(0)), total ? [if_('total', [
         // (a token of its line, as any other: its line's content)

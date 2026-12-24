@@ -165,6 +165,9 @@ export const UNI_CLASS = 'lexUniClass';
 // then IdentifierPart run beginning at p (uni-ident.ts), or -1; the interpreter's LX_UNI_IDENT.
 // The target prints it.
 export const UNI_IDENT = 'lexUniIdent';
+// The end of the IdentifierPart run at e in s where it begins beyond ASCII, or e, (s, e) -> int; the interpreter's LX_UNI_CONT.
+// Called by the shared indent lexer alone (the token-stream lexers print the call themselves). The target prints it.
+export const UNI_EXT = 'lexUniExt';
 /** The template span scanner (see `tplSpan`). */
 export const TPL_SPAN = 'lexTplSpan';
 /** Whether the template span scanner takes `strict`: only a template with an escape check reads it. */
@@ -953,9 +956,10 @@ function mayHold(t: LexTok, units: number[]): boolean {
   return intersect(chars, units.map((c): [number, number] => [c, c])).length > 0;
 }
 // Whether t's scanner reads the escapes of an identifier (LexScan.escScan), and so may refuse one (the lexer error -2 - e): an identifier whose
-// pattern can hold a backslash; a prefixed one always (the prefix before a Unicode name is its scanner's too).
-export const readsEscapes = (ir: Pick<ParserIR, 'identLike' | 'identPrefix'>, t: LexTok): boolean =>
-  ir.identLike.includes(t.name) && (!!ir.identPrefix[t.name] || mayHold(t, [92]));
+// pattern can hold a backslash; a prefixed one always (the prefix before a Unicode name is its scanner's too). None in an indent grammar: such a
+// pattern is refused there, and the names beyond ASCII are the shared lexer's (indent-family.ts).
+export const readsEscapes = (ir: Pick<ParserIR, 'identLike' | 'identPrefix' | 'indent'>, t: LexTok): boolean =>
+  !ir.indent && ir.identLike.includes(t.name) && (!!ir.identPrefix[t.name] || mayHold(t, [92]));
 // Whether a lexer of ir reads some skipped text for a line terminator, so that it prints the read:
 // a scanned skip token that may hold one (its unterminated form, a block's, too), a skipped text
 // token of an element region (a comment in text) or a tag's whitespace (ElementPlan.tagBlank).
@@ -1884,7 +1888,9 @@ function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
 
 // Whether some identifier-like token has a prefix (`#name`): its scanner falls back to the prefix
 // then a Unicode IdentifierName (UNI_IDENT, which the target then prints).
-export const hasUniPrefix = (ir: Pick<ParserIR, 'identLike' | 'identPrefix'>): boolean => ir.identLike.some((n) => ir.identPrefix[n]);
+const hasUniPrefix = (ir: Pick<ParserIR, 'identLike' | 'identPrefix'>): boolean => ir.identLike.some((n) => ir.identPrefix[n]);
+// Whether a shared function calls UNI_IDENT: that scanner, or the indent lexer (indent-family.ts `names`).
+export const readsUniIdent = (ir: Pick<ParserIR, 'identLike' | 'identPrefix' | 'indent'>): boolean => (ir.indent ? ir.identLike.length > 0 : hasUniPrefix(ir));
 
 // The prefixed fallback is taken in tok's scanner (escScan), where the interpreter takes it after
 // every token and punct failed. The two agree when no other token and no punct can match a text
@@ -2005,8 +2011,10 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       if (ir.noteEscapes) b.fns.push({ name: ESC_NOTE, doc: '', params: [], ret: [], body: [], extern: true });
       b.fns.push(b.identEsc(ir.noteEscapes === true));
     }
-    if (hasUniPrefix(ir)) {
-      for (const n of ir.identLike) if (ir.identPrefix[n]) uniPrefixAlone(ir, n, ir.identPrefix[n]!);
+    // (the shared indent lexer extends a name and reads one that begins beyond ASCII itself: indent-family.ts)
+    if (ir.indent && ir.identLike.length) b.fns.push({ name: UNI_EXT, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'e', ty: 'int' }], ret: ['int'], body: [], extern: true });
+    if (readsUniIdent(ir)) {
+      if (!ir.indent) for (const n of ir.identLike) if (ir.identPrefix[n]) uniPrefixAlone(ir, n, ir.identPrefix[n]!);
       b.fns.push({ name: UNI_IDENT, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));

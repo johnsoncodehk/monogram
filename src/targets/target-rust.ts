@@ -1810,6 +1810,10 @@ fn ${rustLowering.ident(ESC_NOTE)}() { _ESC.with(|c| c.set(true)); }
     if p >= b.len() { return -1; }
     match _scan_uni_ident(b, p) { Some(e) => e as isize, None => -1 }
 }
+` : ''}${shared.uniExt(ir) ? `${RS_INLINE} fn ${shared.uniExt(ir)}(s: &str, e: isize) -> isize {
+    let (b, e) = (s.as_bytes(), e as usize);
+    (if e < b.len() && b[e] >= 0x80 { _lx_ext(b, e) } else { e }) as isize
+}
 ` : ''}#[inline(never)] fn _lx_ext(b: &[u8], mut e: usize) -> usize {
     while e < b.len() {
         let (cp, w) = _lx_cp(b, e);

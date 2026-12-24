@@ -64,7 +64,7 @@ const REPLAY = arg('replay');
 // The grammars test/portable-edits.ts runs edit sessions on (its HOLE_EDIT_GRAMMARS, FRAME_EDIT_DOCS
 // and EDIT_SCENARIOS): the grammars whose incremental documents are meant to be exercised.
 const EDIT_GATE_GRAMMARS = ['javascript', 'typescript', 'typescriptreact', 'javascriptreact', 'html', 'vuetpl', 'vuesfc', 'sfc',
-  'yaml', 'indententries', 'outline', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
+  'yaml', 'indententries', 'outline', 'menu', 'adjjs', 'sitemoves', 'nestedprogram', 'calc', 'templatejs', 'envspec', 'envtpl', 'regexjs',
   'tagtokdialect', 'elementdialect', 'textdialect', 'textdialect-tagstart', 'textdialect-text', 'textdialect-dir'];
 const NATIVE = (arg('targets') ?? '').split(',').filter((t) => t === 'go' || t === 'rust');
 // the harness builds the Go / Rust runners only for the targets named here

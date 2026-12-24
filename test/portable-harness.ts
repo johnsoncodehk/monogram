@@ -79,13 +79,14 @@ export const sortKeys = (o: unknown): unknown =>
   : o;
 export const canon = (o: unknown) => JSON.stringify(sortKeys(o));
 
-// Each UTF-8 byte offset of src (and its end) -> its UTF-16 unit offset.
+// Each UTF-8 byte offset of src (and its end) -> its UTF-16 unit offset. A byte inside a character is no offset a correct parser
+// gives: it maps to a fraction, equal to no unit offset, so that a comparison fails there instead of rounding the fault away.
 export function utf16Offsets(src: string): number[] {
   const u16: number[] = [];
   for (let i = 0; i < src.length; i++) {
     const c = src.codePointAt(i)!;
     const n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-    for (let k = 0; k < n; k++) u16.push(i);
+    for (let k = 0; k < n; k++) u16.push(i + k / 8);
     if (c >= 0x10000) i++;
   }
   u16.push(src.length);

@@ -12,7 +12,7 @@ import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
+import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 import { hasMend } from '../src/ir/mend-family.ts';
 import { DEPTH_LIMIT, portableIR } from '../src/ir/parser-ir.ts';
@@ -233,6 +233,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // Newline tokens at one offset), make and break comments (the comment flag), flows over lines (the
   // multi-line flow flag), quotes, block scalars, and a tab in indentation (a hard lexer error: no tree).
   indententries: [{ doc: 'x\na  \n  b\n  c\nd #\ne\n  f', ins: INDENT_INS }],
+  // names beyond ASCII: a character typed after a name, inside one, one that begins none (fixtures/menu.ts; the doc itself is ASCII:
+  // the native runners take these offsets as bytes)
+  menu: [{ doc: 'when cafe\n  e(b=$n): [o "x"]\n  entre 1\n\n    u\nz', ins: [' ', '\n', 'é', '\u0301', '𝒳', '😀', '$', '(', ']', '"', '#', 'a', '9'] }],
   // brackets that suspend the indentation, comments of which one form is a node, a string over lines (fixtures/outline.ts)
   outline: [{ doc: 'a.b(x="1"\n y) t\n  b\n  //! n\n  | c // q\nd', ins: [' ', '\n', '/', '!', '(', ')', '"', '|', '.', '=', 'x', '\t'] }],
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
@@ -493,7 +496,16 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
       else if (f && !sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total document: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
     }
   });
-  return got;
+  if (!r.utf8Edits) return got;
+  // (for crossCheck: the offsets of a text beyond ASCII, bytes in this target, as UTF-16 units)
+  let q = 0;
+  return got.map((ss, i) => ss.map((a, k) => { const t = k === 0 ? sessions[i]!.init : texts[q++]!; return t === undefined || !/[^\x00-\x7f]/.test(t) ? a : inUtf16(a, t); }));
+}
+/** A state whose offsets are UTF-8 bytes of its text, with offsets in UTF-16 units. */
+function inUtf16(a: TotalState, text: string): TotalState {
+  const u = utf16Offsets(text), at = (o: number): number => (o < 0 ? o : u[o]!);
+  const row = (d: DiagRow): DiagRow => [at(d[0]), at(d[1]), d[2], at(d[3]), at(d[4]), d[5]];
+  return { ...a, e: at(a.e), t: a.t.map((v, j) => (j % 5 < 2 ? at(v) : v)), d: a.d.map(([o, e, m]) => [at(o), at(e), m]), x: a.x === null ? null : cstInOracleForm(a.x, text, true), g: a.g.map(row), p: a.p && row(a.p) };
 }
 // Parsed strictly: a tree and no diagnostic at all.
 const strictTree = (q: TotalState): boolean => q.x !== null && q.g.length === 0 && q.p === null;
@@ -596,7 +608,7 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
   html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11503)],
 };
-// The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
+// The same sessions in two targets: equal states (totalCheck gives the offsets in UTF-16 units). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).
 function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, bad: string[]): void {
   a.forEach((s, i) => {

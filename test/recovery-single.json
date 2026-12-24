@@ -617,6 +617,23 @@
   "x let = <a b=\"c\" d={e}>t {f} <g/> h</a>;",
   "yield x = <a>{b, c}</a>;"
  ],
+ "menu": [
+  " 1",
+  " 𝒳",
+  "a:  # é\né",
+  "a: : 1 # é\né",
+  "entréee: ",
+  "entréee: when 1",
+  "when naïve\n  été(é=1 b=$ñ): [é \"x\" $a]\n    =𝒳\nb",
+  "whené: ",
+  "whené: : 1",
+  "é: [\n à\n]\n\n  : b\r\n  ç\r\n",
+  "é: [\n à\n]\n\n  =b\r\n  ç\r\n",
+  "éÉ‍ 1",
+  "éÉ‍: ",
+  "𝒳y𝒵9_: ",
+  "𝒳y𝒵9_: [ 1"
+ ],
  "nestedentry": [
   "",
   ": []",

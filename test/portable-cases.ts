@@ -1902,6 +1902,14 @@ export const CASES: Case[] = [
     },
   },
   {
+    // An indentation language whose names are an identifier token (fixtures/menu.ts): beyond ASCII, beyond U+FFFF, after a prefix, a
+    // keyword; a combining mark goes on with a name and begins none.
+    grammar: 'menu', path: './fixtures/menu.ts',
+    accept: ['', 'a', 'café', 'été: 1', 'entrée 1', 'entréee: 1', 'entrée 𝒳', 'when naïve\n  été(é=1 b=$ñ): [é "x" $a]\n    𝒳\nb', '$é = 1', '$cafe\u0301e = 1', 'a\u0301: 1', '𝒳y𝒵9_: 1',
+      'a: 1 # é\né', 'é\n  à\n    ü\n  ö', 'a(\n é=1\n   ñ=\n2)\n  b', 'x9é8: 1', 'whené: 1', 'éÉ\u200d: 1', 'é: [\n à\n]\n\n  b\r\n  ç\r\n'],
+    reject: ['\u0301a', 'a: \u0301', '$\u0301 = 1', 'a😀', '😀', '9é', '$', '$9 = 1', 'a\u00a0b: 1', 'entre\u0301e 1', '$a é', 'é\n   à\n  ü', 'when é', 'é: [à', 'é: [\nà]', 'é(à'],
+  },
+  {
     // Rules parsed on their own (fixtures/startrules.ts; EmitOptions.entries): with operators, one the entry does not reach.
     grammar: 'startrules', path: './fixtures/startrules.ts',
     accept: ['', 'a=1;', 'a=1; b=(2+a)*3;'], reject: ['a', 'a=? x;', 'where a'],

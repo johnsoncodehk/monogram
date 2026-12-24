@@ -4427,13 +4427,25 @@ function keyLookahead(grammar: Grammar, sep: string): { keyKinds: string[]; keyB
   return { keyKinds: keyKinds.map((t) => t.name), keyBefore: keyBefore.map((t) => t.name) };
 }
 
+// Whether a match of p can hold the unit c (a superset: what stands around it is not read).
+function takesUnit(p: TokenPattern, c: number): boolean {
+  if (typeof p === 'string') return p.includes(String.fromCharCode(c));
+  switch (p.type) {
+    case 'charClass': return p.negate !== p.items.some((it) => (it.type === 'range' ? it.from.charCodeAt(0) <= c && c <= it.to.charCodeAt(0) : it.type === 'char' && it.value.charCodeAt(0) === c));
+    case 'seq': case 'alt': return p.items.some((it) => takesUnit(it, c));
+    case 'repeat': return takesUnit(p.body, c);
+    case 'anyChar': return true;
+    default: return false;
+  }
+}
+
 function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): IndentPlan {
   const no = (what: string): never => { throw new Error(`portable: an indent grammar with ${what} is not supported (src/ir/indent-family.ts)`); };
   if (c.rawBlock) no('`indent.rawBlock` (its signature is a regex source; no shipped grammar declares one)');
   if (grammar.newline) no('`newline`');
   if (grammar.elements) no('an element region');
   for (const t of grammar.tokens) {
-    if (t.identifier || t.identifierPrefix) no(`an identifier token (${t.name})`);
+    if ((t.identifier || t.identifierPrefix) && takesUnit(t.pattern, 0x5c)) no(`an identifier token whose pattern can take a backslash (${t.name}: the escapes in a name)`);
     if (t.template) no(`a template token (${t.name})`);
     if (t.regexContext || t.flags.includes('regex')) no(`a regex token (${t.name})`);
   }

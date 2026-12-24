@@ -1076,6 +1076,36 @@ function buildLexCandidates(
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.Fl), read by the flag steps (goSteps sameLine).
 // recovery: lexInto takes `total` (goTotalParam).
+// The names of an identifier token beyond ASCII (uni-ident.ts): the lexers' tests, and the ones the shared functions call.
+function nameHelpersGo(ir: ParserIR, shared: SharedAlgorithms): string {
+  return `${goUniIdentTables(ir)}func scanUniIdent(src string, pos int) (int, bool) {
+	r, w := utf8.DecodeRuneInString(src[pos:])
+	if uniClass(r) != 2 { return pos, false }
+	return lxExtRun(src, pos+w), true
+}
+${shared.uniClass(ir) ? `func ${shared.uniClass(ir)}(cp int) int { return int(uniClass(rune(cp))) }
+` : ''}${shared.uniIdent(ir) ? `func ${shared.uniIdent(ir)}(s string, p int) int {
+	if p >= len(s) { return -1 }
+	if e, ok := scanUniIdent(s, p); ok { return e }
+	return -1
+}
+` : ''}${ir.elements?.root ? '' : `// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
+// ID_Continue char (caf|é → café), mirroring lexer's uniIdentContReY extension.
+func ${shared.uniExt(ir) ?? 'lxExt'}(src string, e int) int {
+	if e >= len(src) || src[e] < 0x80 { return e }
+	return lxExtRun(src, e)
+}
+`}func lxExtRun(src string, e int) int {
+	for e < len(src) {
+		r, w := utf8.DecodeRuneInString(src[e:])
+		if uniClass(r) == 0 { break }
+		e += w
+	}
+	return e
+}
+`;
+}
+
 function indentLexerGo(head: string, recovery: boolean, window: boolean): string {
   // the window's lexer of a document (relex-family.ts indFromExtern)
   const from = (total: boolean): string => `
@@ -1534,32 +1564,7 @@ ${tplSpanGo('pos + ' + tlen(tpl.open), tpl.token)}\t\t\tif interp { emit(pos, e,
 	}
 	return r >= 0x2000 && r <= 0x200A
 }
-${goUniIdentTables(ir)}func scanUniIdent(src string, pos int) (int, bool) {
-	r, w := utf8.DecodeRuneInString(src[pos:])
-	if uniClass(r) != 2 { return pos, false }
-	return lxExtRun(src, pos+w), true
-}
-${shared.uniClass(ir) ? `func ${shared.uniClass(ir)}(cp int) int { return int(uniClass(rune(cp))) }
-` : ''}${shared.uniIdent(ir) ? `func ${shared.uniIdent(ir)}(s string, p int) int {
-	if p >= len(s) { return -1 }
-	if e, ok := scanUniIdent(s, p); ok { return e }
-	return -1
-}
-` : ''}${ir.elements?.root ? '' : `// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
-// ID_Continue char (caf|é → café), mirroring lexer's uniIdentContReY extension.
-func lxExt(src string, e int) int {
-	if e >= len(src) || src[e] < 0x80 { return e }
-	return lxExtRun(src, e)
-}
-`}func lxExtRun(src string, e int) int {
-	for e < len(src) {
-		r, w := utf8.DecodeRuneInString(src[e:])
-		if uniClass(r) == 0 { break }
-		e += w
-	}
-	return e
-}
-` : `func isJsWs(r rune) bool {
+${nameHelpersGo(ir, shared)}` : `func isJsWs(r rune) bool {
 	if r == 0xA0 || r == 0x1680 || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF {
 		return true
 	}
@@ -1624,7 +1629,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goRoom(hasSites(ir) || hasEntrySites(ir))}${goLexErr()}`;
-  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery, shared.relexTakes(ir));
+  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${ir.identLike.length ? nameHelpersGo(ir, shared) : ''}${scans}`, recovery, shared.relexTakes(ir));
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {

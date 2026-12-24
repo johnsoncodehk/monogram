@@ -573,10 +573,36 @@ function lexAll(src: string${recovery ? ', total = false' : ''}): [Tok[], LexErr
 // The messages of indent mode's lexer errors (indent-family.ts INDENT_ERRORS), before the token-stream lexer's.
 const tsLexErr = (ir: ParserIR): string => (ir.indent ? TS_LEX_ERR.replace('synErr(e.off, ', `synErr(e.off, ${INDENT_ERRORS.map((x) => `e.kind === ${x.kind} ? ${J(x.head)}${x.quote ? ` + " '" + src.slice(e.off, e.end) + "'"` : ''} + ' at offset ' + e.off\n    : `).join('')}`) : TS_LEX_ERR).replace('lexAll(src)', `lexAll(src${gwTs(ir, '0')})`);
 
+// The names of an identifier token beyond ASCII (uni-ident.ts): the lexers' tests, and the ones the shared functions call.
+function nameHelpersTS(ir: ParserIR, shared: SharedAlgorithms): string {
+  return (ir.identToken || shared.uniIdent(ir) ? `const LX_UNI_IDENT = /${ir.identClasses.start}${ir.identClasses.continue}*/uy;\n` : '') + (ir.identLike.length ? `const LX_UNI_CONT = /${ir.identClasses.continue}+/uy;
+function ${shared.uniExt(ir) ?? 'lx_ext'}(src: string, e: number): number {
+  if (e >= src.length || src.charCodeAt(e) < 0x80) return e;
+  LX_UNI_CONT.lastIndex = e;
+  const m = LX_UNI_CONT.exec(src);
+  return m ? e + m[0].length : e;
+}
+${ir.indent ? '' : `// JavaScript has the classes natively (uni-ident.ts).
+const LX_ID_START = /^${ir.identClasses.start}$/u, LX_ID_PART = /^${ir.identClasses.continue}$/u;
+`}${ir.noteEscapes ? `// Whether a name this parse read has an escape (the scanner's note; parse() clears it).
+let _esc = false;
+function ${ESC_NOTE}(): void { _esc = true; }
+` : ''}${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
+  const ch = String.fromCodePoint(cp);
+  return LX_ID_START.test(ch) ? 2 : LX_ID_PART.test(ch) ? 1 : 0;
+}
+` : ''}${shared.uniIdent(ir) ? `function ${shared.uniIdent(ir)}(s: string, p: number): number {
+  LX_UNI_IDENT.lastIndex = p;
+  const m = LX_UNI_IDENT.exec(s);
+  return m ? p + m[0].length : -1;
+}
+` : ''}` : '');
+}
+
 function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
-  if (ir.indent) return indentLexerTS(ids, scans, recovery, shared.relexTakes(ir));
+  if (ir.indent) return indentLexerTS(ids, nameHelpersTS(ir, shared) + scans, recovery, shared.relexTakes(ir));
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
   const nl = ir.newlineCfg;
@@ -712,33 +738,7 @@ ${tplSpanTs('pos + ' + tlen(tpl.open), tpl.token)}      if (interp) { emit(pos, 
   const cascade = renderLexByteDispatchTS(lexCodes, lexFirsts, '    ', tplHeads);
   const identNameTs = ir.identToken;
   const identKidTs = identNameTs ? kidOf(ids, identNameTs) : 0;
-  const lxExtConst = ir.identLike.length
-    ? `const LX_UNI_CONT = /${ir.identClasses.continue}+/uy;
-function lx_ext(src: string, e: number): number {
-  if (e >= src.length || src.charCodeAt(e) < 0x80) return e;
-  LX_UNI_CONT.lastIndex = e;
-  const m = LX_UNI_CONT.exec(src);
-  return m ? e + m[0].length : e;
-}
-// JavaScript has the classes natively (uni-ident.ts).
-const LX_ID_START = /^${ir.identClasses.start}$/u, LX_ID_PART = /^${ir.identClasses.continue}$/u;
-${ir.noteEscapes ? `// Whether a name this parse read has an escape (the scanner's note; parse() clears it).
-let _esc = false;
-function ${ESC_NOTE}(): void { _esc = true; }
-` : ''}${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
-  const ch = String.fromCodePoint(cp);
-  return LX_ID_START.test(ch) ? 2 : LX_ID_PART.test(ch) ? 1 : 0;
-}
-` : ''}${shared.uniIdent(ir) ? `function ${shared.uniIdent(ir)}(s: string, p: number): number {
-  LX_UNI_IDENT.lastIndex = p;
-  const m = LX_UNI_IDENT.exec(s);
-  return m ? p + m[0].length : -1;
-}
-` : ''}`
-    : '';
-  const lxUniIdentConst = (nl ? newlineParts(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? TS_HAS_LINE_TERM : '') + (identNameTs || shared.uniIdent(ir)
-    ? `const LX_UNI_IDENT = /${ir.identClasses.start}${ir.identClasses.continue}*/uy;\n`
-    : '') + lxExtConst;
+  const lxUniIdentConst = (nl ? newlineParts(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? TS_HAS_LINE_TERM : '') + nameHelpersTS(ir, shared);
   const uniIdentPushTs = stateful ? 'emit' : 'push';
   const uniIdentFallbackTs = identNameTs
     ? `    LX_UNI_IDENT.lastIndex = pos;
