@@ -657,8 +657,10 @@ const CLOSE_NOT_CUT: BrokenReuse = { name: 'a close tag with a `<` in it that re
 // An edit in a close tag's name that makes the cut and takes it away: the tokens are the same, the strict lex is not (the document kept the strict
 // error of the text before).
 const CUT_IN_NAME: BrokenReuse = { name: 'a raw body cut to nothing by an edit in the close tag\'s name', init: 'component C() { <style></style x }', batches: [[[25, 25, 's']], [[25, 26, '']], [[30, 30, 'e']], [[30, 31, '']]] };
+// The other way round, from a document opened with the cut (Rust: no strict error at all was left).
+const CUT_FROM_NAME: BrokenReuse = { name: 'a raw body no longer cut to nothing after an edit in the close tag\'s name', init: 'component C() { <style></stylee x }', batches: [[[30, 31, '']], [[30, 30, 'e']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME],
+  elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME, CUT_FROM_NAME],
   'textdialect-tagstart': [NOT_CUT, CLOSE_NOT_CUT],
   tagdialect: [MEND_BY_EDIT],
   attrdialect: [{ ...MEND_BY_EDIT, init: '=  =<b><<~b>', batches: [[[9, 10, '/']], [[9, 10, '~']], [[9, 10, '/']]] }],
