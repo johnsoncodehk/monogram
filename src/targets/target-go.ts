@@ -2540,7 +2540,7 @@ ${stop ? '' : '		d.lexErr = lexError(text, lerr)\n'}${holds ? `		d.toks, d.tk${t
 		// (stopped after an edit: what the table's text shares is unknown)
 		if relexed > 0 { ${drop} }` : `		d.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
 		${drop}`}
-		d.live = false
+		d.live = false${cst ? '' : '\n\t\td.torn = false'}
 ${stop ? `		// The tokens before the error, in the list's room (what they and the end token behind them cover is put back)
 		cover := append([]Tok(nil), tk[kept:min(len(tk), kept+len(lexed)+1)]...)
 		stopped := append(tk[:kept], lexed...)
@@ -3638,6 +3638,7 @@ function emitDocWithGo(
 // reparse: Doc's, over the document's builder. Over a Builder that shifts it records the entry
 // group's table and adopts from the document's.
 func (d *DocWith) reparse(${reparseGo(ir, true)}) (reused int, liveOk bool) {
+\td.torn, d.align = true, nil
 \tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${hasFailMemo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.st = &p.siteTab; p.lxBad, p.lxK = bad, lerr; if !bad { p.gm, p.gl = d.toks, d.look }' : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
@@ -3652,23 +3653,26 @@ func (d *DocWith) reparse(${reparseGo(ir, true)}) (reused int, liveOk bool) {
 ${docLexEndGo(ir)}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
 \tif !d.live {
 \t\tif !rec || !p.siteHold(&d.st) { d.root = -1 }
+\t\td.torn = false
 \t\treturn 0, true
 \t}
 \tif !fr.present { panic(errNoRoot) }
 \td.root = fr.h
 \tif rec { reused = p.siteEnd(&d.st, true) }
+\td.torn = false
 \treturn reused, true
 }
 ` : `
 // reparse: Doc's, over the document's builder; every parse is afresh.
 func (d *DocWith) reparse(${reparseGo(ir, false)}) (reused int, liveOk bool) {
+\td.torn, d.align = true, nil
 \tp := &parserW{cursor: cursor{bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}}, src: d.text, b: d.b, drops: dropsOf(d.b)}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}${ir.slash ? '; p.lgOpen(d.text); p.lxBad, p.lxK = bad, lerr; if !bad { p.gm, p.gl = d.toks, d.look }' : ''}
 \tfr, pok := p.parse${entry}W()
 \trecordToks(d.b, p.toks)
 ${docLexEndGo(ir)}\td.live = pok && p.pos == len(p.toks) && p.deepAt < 0
-\tif !d.live { d.root = -1; return 0, true }
+\tif !d.live { d.root, d.torn = -1, false; return 0, true }
 \tif !fr.present { panic(errNoRoot) }
-\td.root = fr.h
+\td.root, d.torn = fr.h, false
 \treturn 0, true
 }
 `;
@@ -3705,7 +3709,8 @@ type DocWith struct {${hasFailMemo(ir) ? '\n\tcfm      cfmStore // the failure m
 	align    *Align
 	validate bool
 	b        Builder
-	live     bool // whether root is the text's tree (as Doc's)${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${relexCuts(ir) ? `${goCutFields}
+	live     bool // whether root is the text's tree (as Doc's)
+	torn     bool // the builder panicked: there is no tree of the text, which the next read or edit makes, from the text alone${goTarget.shared.relexHolds(ir) ? goHoldFields : ''}${relexCuts(ir) ? `${goCutFields}
 	cutOpen bool // the last parse's verdict is not the text's` : ''}${entriesFields}${G('\n\tgoal     Goal')}
 }
 
@@ -3738,11 +3743,16 @@ ${ir.slash ? '	if err != nil { d.toks, d.tk = nil, nil }\n' : ''}	return d
 
 func (d *DocWith) SetValidate(v bool) { d.validate = v }
 func (d *DocWith) Text() string       { return d.text }
-func (d *DocWith) Root() int32        { if !d.live { return -1 }; return d.root }
+func (d *DocWith) Root() int32        { d.now(); if !d.live { return -1 }; return d.root }
 func (d *DocWith) Align() *Align      { return d.align }
-${lexErrorGo(ir, 'DocWith', 'd.goal')}
+${lexErrorGo(ir, 'DocWith', 'd.goal').replace('{', '{ d.now();')}
+func (d *DocWith) now() { if d.torn { d.Edit([]Edit{{}}) } }
 
 func (d *DocWith) Edit(edits []Edit) (ret int32) {
+	if d.torn {
+		// (nothing the torn parse had in its hands is kept: it writes into the token list and the memo's store)
+		d.toks, d.tk, d.root, d.live = nil, nil, -1, false${goTarget.shared.relexTakes(ir) ? '\n\t\td.look = nil' : ''}${goTarget.shared.relexHolds(ir) ? '\n\t\td.stuck, d.base, d.at, d.to = true, d.text, 0, 0' : ''}${hasFailMemo(ir) ? '\n\t\td.cfm = cfmStore{}' : ''}${ENTRY_SITES ? '\n\t\td.st = siteDoc{}' : ''}
+	}
 ${changeGo(ir, 'DocWith', ENTRY_SITES)}	oldText${relexCuts(ir) ? '' : ', oldN'} := d.text${relexCuts(ir) ? '' : ', len(d.toks)'}
 ${editBody}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}

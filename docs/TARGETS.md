@@ -566,6 +566,11 @@ the text and what stands there instead: TypeScript `{ start, end, text }`, Go `E
 not inside the text throws (TypeScript) or panics (Go, Rust), before the document changes. The three programs below are
 compiled outside the generated file and run by the gate `parser-ir-library`, which also holds this page to them.
 
+A document made with a builder of yours runs it inside `edit`. When the builder throws or panics there and the caller catches it, the
+document has the new text and no tree of it. TypeScript and Go parse the text again at the next `root`, `lexError` or `edit`. Rust
+differs: `root_handle`, `lex_error` and `builder` borrow the document shared and cannot parse, so they panic until the next `edit`,
+as a poisoned `Mutex` does; `edit(&[])` does nothing but parse the text again.
+
 ```ts
 // A document that is edited, and total parsing. `parser.ts`: emitParser(grammar, tsTarget, { recovery: true }) of a
 // grammar with `let x = 1;` statements (test/fixtures/calc.ts). Offsets count UTF-16 units.

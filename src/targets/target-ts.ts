@@ -2069,8 +2069,9 @@ function verdict<T>(root: T | null): T {
 /**
  * parseWith: the grammar's parser driven by \`builder\`.
  * Handles are opaque — the parser never reads offset/end/tok* from H.
- * Builder must be pure; backtracking drops handles without notifying the builder. What it throws is the caller's to catch, and the
- * next parse starts afresh. A callback that calls a parse or a document of this module gets an error: one text at a time.
+ * Builder must be pure; backtracking drops handles without notifying the builder. What it throws is the caller's to catch: the
+ * next parse starts afresh, and a document reads its text again when it is next asked. A callback that calls a parse or a document
+ * of this module gets an error: one text at a time.
  */
 export function parseWith<H>(src: string, builder: Builder<H>${parseOptTs(ir)}): H {
 ${parseCheckTs(ir, 'parseWith')}  return verdict(_door(${goalArgTs(ir, 'opts?.goal, ')}() => {
@@ -2110,11 +2111,13 @@ ${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const b
   // stuck: the text does not lex; the lists are the last text's that did (base), whose range [at, to) it replaces (relexHolds).
   let stuck = lexErr !== null, base = src, at = 0, to = 0;` : ''}
   let align: Align | null = null;
-  // live: root is the text's tree (else the table's, kept: siteHold)
-  let root: H | null = null, live = false;
+  // live: root is the text's tree (else the table's, kept: siteHold). torn: the builder threw: the document has no tree of its
+  // text, which the next read or edit makes, from the text alone.
+  let root: H | null = null, live = false, torn = false;
   // The parse of the text over list, prefix and suffix of it the table's text's too; the nodes reused.
   const reparse = (list: Tok[], prefix: number, suffix: number): number => {
-    let reused = 0;${ir.slash ? '\n    if (list === tk && lexErr === null) { _gm = prevToks; _gl = look; }' : ''}${sites ? `
+    let reused = 0;
+    torn = true; align = null;${ir.slash ? '\n    if (list === tk && lexErr === null) { _gm = prevToks; _gl = look; }' : ''}${sites ? `
     if (recording) siteBegin(st, st.tb !== null, prefix, list.length - suffix, list.length - st.n, text.length - st.ln, list.length, text.length);` : ''}
     _src = text;
     const next = parseWithToks(list, builder);${ir.slash ? ' lexErr = _lxE;' : ''}
@@ -2122,6 +2125,7 @@ ${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const b
     if (live) { root = next; if (recording) reused = siteEnd(st, true); }
     else if (!recording || !siteHold(st)) root = null;` : `
     root = next;`}
+    torn = false;
     return reused;
   };
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
@@ -2131,14 +2135,9 @@ ${checkOptsTs('createDoc', ['validate', 'builder', ...goalNameTs(ir)])}  const b
   if (bad) { prevToks = []; tk = []; }` : `
   if (lexErr !== null) { prevToks = []; tk = []; }
   else _door(${ir.goals ? 'goal, ' : ''}() => reparse(tk, 0, 0));`}
-  return {
-    text(): string { return text; },
-    root(): H | null { return live ? root : null; },
-    align(): Align | null { return align; },
-    // the lexer error of the current text (null when it lexes): the Doc then has no tree
-    lexError(): ParseError | null { ${stop ? 'if (cutOff(lexErr)) lexErr = windowRelexStep(base, prevToks, tk, look, text, at, to, text.slice(at, to + text.length - base.length), false, 0, true' + gwTs(ir, '_goalWord(goal)') + ')[7]; ' : ''}return lexErr === null ? null : lexError(text, lexErr); },
-    edit(edits: Edit[]): H | null {
-      return _door(${ir.goals ? 'goal, ' : ''}() => {
+  const now = (): void => { if (torn) edit([{ start: 0, end: 0, text: '' }]); };
+  const edit = (edits: Edit[]): H | null => _door(${ir.goals ? 'goal, ' : ''}() => {
+      if (torn) { prevToks = []; tk = [];${tsTarget.shared.relexTakes(ir) ? ' look = [];' : ''}${tsTarget.shared.relexHolds(ir) ? ' stuck = true; base = text; at = to = 0;' : ''}${sites ? ' st.tb = null; st.th = [];' : ''} root = null; live = false; }
 ${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || edits.length === 1) ? (live ? ${tsTarget.shared.cutTokens()} : ${-tsTarget.shared.cutTokens()}) : 0` : '0'};
       for (;;) {
 ` : ''}      ${tsTarget.shared.relexHolds(ir) ? `const oldText = stuck ? base : text, oldN = prevToks.length;
@@ -2163,7 +2162,7 @@ ${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || ed
         // (stopped after an edit: what the table's text shares is unknown)
         if (relexed > 0) { ${drop} }` : `prevToks = []; tk = [];${takes ? ' look = [];' : ''} ${drop}`}
         ${ir.slash ? `// (the parse of the tokens before the error may demand a slash form)
-        ${stop ? 'list = tk.slice(0, kept).concat(lexed);' : `list = scanMetaToks(text${gwTs(ir, '_gw')})[1];`} _lxBad = true; _lxK = nextErr;` : 'live = false;'}
+        ${stop ? 'list = tk.slice(0, kept).concat(lexed);' : `list = scanMetaToks(text${gwTs(ir, '_gw')})[1];`} _lxBad = true; _lxK = nextErr;` : 'live = false; torn = false;'}
       }${sites ? ` else {
         st.p = Math.min(st.p, prefix); st.s = Math.min(st.s, suffix, st.n - st.p, tk.length - st.p);
       }${FLAT_SITES ? `
@@ -2181,8 +2180,14 @@ ${stop ? `      let lim = ${sites ? `recording && st.tb !== null && (stuck || ed
         align.treeEq = isCst ? checkTreeEq(text, (live ? root : null) as unknown as Node | null${ir.goals ? ', goal' : ''}) : null;
       }
       return live ? root : null;${stop ? '\n      }' : ''}
-      });
-    },
+  });
+  return {
+    text(): string { return text; },
+    root(): H | null { now(); return live ? root : null; },
+    align(): Align | null { return align; },
+    // the lexer error of the current text (null when it lexes): the Doc then has no tree
+    lexError(): ParseError | null { now(); ${stop ? 'if (cutOff(lexErr)) lexErr = windowRelexStep(base, prevToks, tk, look, text, at, to, text.slice(at, to + text.length - base.length), false, 0, true' + gwTs(ir, '_goalWord(goal)') + ')[7]; ' : ''}return lexErr === null ? null : lexError(text, lexErr); },
+    edit,
   };
 }
 `;
@@ -3452,14 +3457,15 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
-  let soft = false;${ir.slash || hasMend(ir) ? `
+  let soft = false, torn = false;   // torn: as createDoc's${ir.slash || hasMend(ir) ? `
   // The list the tree's leaves are of, where its parse read another than ts, the list an edit relexes (a demanded slash form, the mending lex).
   let own: Tok[] | null = null;` : ''}
   let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => _door(${ir.goals ? 'goal, ' : ''}() => {
+  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { const reused = _door(${ir.goals ? 'goal, ' : ''}() => {
+    ${SITES ? 'if (torn) { st.tb = null; st.th = []; } ' : ''}torn = true;
     strictOfSoft = null;
     soft = false;${ir.slash || hasMend(ir) ? ' own = null;' : ''}
     if (err !== null) {${SITES ? `
@@ -3487,9 +3493,11 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
       return reused;
     }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
     return 0;
-  });
+  }); torn = false; return reused; };
+  const now = (): void => { if (torn) reparse(${SITES ? 'null, 0, 0, 0' : ''}); };
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
   const strict = (): Diagnostic | undefined => {
+    now();
     if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
     if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder)${ir.slash ? ' as Diagnostic' : ''} }; });
     return strictOfSoft.d;
@@ -3497,11 +3505,11 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
-    tokens(): Token[] { return ${ir.slash || hasMend(ir) ? '(own ?? ts)' : 'ts'}.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
-    lexDiagnostics(): Diagnostic[] { return ${ir.slash || hasMend(ir) ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
+    tokens(): Token[] { now(); return ${ir.slash || hasMend(ir) ? '(own ?? ts)' : 'ts'}.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
+    lexDiagnostics(): Diagnostic[] { now(); return ${ir.slash || hasMend(ir) ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
     lexError(): ParseError | null { return err === null ? null : lexError(text, err); },
-    root(): Cst | null { return tree.root; },
-    errors(): Diagnostic[] { return tree.errors; },
+    root(): Cst | null { now(); return tree.root; },
+    errors(): Diagnostic[] { now(); return tree.errors; },
     strict,
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {

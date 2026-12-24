@@ -6,19 +6,27 @@
 // one inside a total parse a sound text ended in an error of the parser's own (the lexer error of the text before stayed).
 //
 // Each builder call of each text below throws in turn, in every way a builder is handed over (parseWith, parseTotal, a new
-// document, an edit), and the stack runs out at each depth a caller can call from; after each throw every probe text is read through every entry and must give what a module gives that
-// parsed nothing before. The variables that are given back are read from the emitted module (src/targets/ts-state.ts): one
+// document, an edit), and the stack runs out at each depth a caller can call from; after each throw every probe text is read through every
+// entry and must give what a module gives that parsed nothing before. A document whose edit threw has the new text: what it is asked next
+// (its tree, or another edit) must be that text's, never the tree of the text before (caught on the same day: 272 of 272 throws). The
+// variables that are given back are read from the emitted module (src/targets/ts-state.ts): one
 // that could not be must fail the emission, which the last checks show.
 //
 //   node test/builder-throws.ts [--grammars=a,b]
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
+import { goTarget } from '../src/targets/target-go.ts';
+import { rustTarget } from '../src/targets/target-rust.ts';
 import { withFresh } from '../src/targets/ts-state.ts';
 import { cachedEmit } from './emit-cache.ts';
 import { scratchDir } from './scratch.ts';
+import { asGoMain } from './go-main.ts';
+import { cachedGoBuild, cachedRustc } from './build-cache.ts';
+import { throwsGo, throwsRust } from './builder-throws-native.ts';
 
 // Per grammar: the texts whose builder throws (sound and broken ones), the texts read afterwards. The probes hold what a
 // left register changes: words a context reserves (typescript and typescriptreact have contexts and no goals), a slash in either reading, nesting, a template.
@@ -58,22 +66,37 @@ for (const [name, { thrown, probes }] of Object.entries(CASES)) {
   const want = probes.map((t) => ENTRIES.map(([, read]) => json(() => read(first, t))));
   // The builder whose n-th call throws (n 0: none), and whether it did.
   let n = 0, calls = 0, threw = false;
+  let held: any = null;   // the document the edit was made on
   const hit = (): void => { if (++calls === n) { threw = true; throw new Mine('the caller\'s builder'); } };
   const c = m.cstBuilder, builder = Object.fromEntries(['leaf', 'node', 'shift'].map((k) => [k, (...a: unknown[]) => { hit(); return c[k]!(...a); }]));
   const HANDED: [string, (t: string) => void][] = [
     ['parseWith', (t) => m.parseWith!(t, builder)],
     ['parseTotal', (t) => m.parseTotal!(t, builder)],
     ['createDoc', (t) => m.createDoc!(t, { builder })],
-    ['edit', (t) => { n = -n; const d = m.createDoc!(t, { builder }); n = -n; calls = 0; d.edit([{ start: t.length, end: t.length, text: '\n' }, { start: 0, end: 0, text: '\n' }]); }],
+    ['edit', (t) => { n = -n; const d = m.createDoc!(t, { builder }); n = -n; calls = 0; held = d; d.edit([{ start: t.length, end: t.length, text: '\n' }, { start: 0, end: 0, text: '\n' }]); }],
   ];
   let throws = 0;
   for (const text of thrown) for (const [how, parse] of HANDED) for (n = 1; ; n++) {
-    calls = 0; threw = false;
+    calls = 0; threw = false; held = null;
     let error: unknown;
     try { parse(text); } catch (e) { error = e; }
     if (!threw) break;   // the text has fewer calls
     throws++;
     check(`${name}: ${how} hands on what the builder threw`, error instanceof Mine, String(error));
+    if (held !== null) {
+      const read = (): string => json(() => [held.text(), held.root(), held.lexError()?.message ?? null]);
+      const fresh = (): string => { const t = held.text(); return json(() => { const d = first.createDoc!(t); return [t, d.root(), d.lexError()?.message ?? null]; }); };
+      const at = `${name}: a document of ${JSON.stringify(text.slice(0, 40))}, its edit thrown at call ${n}`;
+      const turn = n; n = -1;
+      // (what a throw leaves is read at once, or by an edit first; or the builder throws once more, at the read)
+      if (throws % 3 === 0) { n = 1; calls = 0; try { held.root(); check(`${at}: the read builds the tree`, false); } catch (e) { check(`${at}: the read hands on what the builder threw`, e instanceof Mine, String(e)); } n = -1; }
+      if (throws % 3 !== 1) { const g = read(), w = fresh(); check(`${at}, then read`, g === w, `${g.slice(0, 160)} instead of ${w.slice(0, 160)}`); }
+      for (const e of [{ start: 1, end: 1, text: ' ' }, { start: text.length, end: text.length, text: '\n' }]) {
+        held.edit([e]);
+        const g = read(), w = fresh(); check(`${at}, then an edit at ${e.start}`, g === w, `${g.slice(0, 160)} instead of ${w.slice(0, 160)}`);
+      }
+      n = turn;
+    }
     // (each probe through one entry first, which must not depend on another having cleaned up: they take turns)
     const at = throws % ENTRIES.length;
     for (let i = 0; i < probes.length; i++) for (let k = 0; k < ENTRIES.length; k++) {
@@ -107,6 +130,26 @@ for (const [name, { thrown, probes }] of Object.entries(CASES)) {
     const got = json(() => m.parseTotal!(thrown[0]!, inner));
     check(`${name}: ${entry} inside a callback is refused`, asked > 0 && refused === asked, `${refused} of ${asked}`);
     check(`${name}: the parse around ${entry} is not changed`, got === plain, `${got.slice(0, 90)} instead of ${plain.slice(0, 90)}`);
+  }
+}
+
+// Go and Rust: the document whose builder panicked (test/builder-throws-native.ts). A grammar with two readings of a slash and one without:
+// they are the two forms of the document's lexer error and of its token lists.
+const NATIVE = { cappedcalc: ['a + b * c;\n(x or not y);\n*d | e;\nf if g else h;\n', 'a + b;\nc d;\ne;\n'], regexjs: ['var a = b / c;\nif (x) /re/;\nfunction f(g) { return /h/ / 2; }\n', 'a / b;\nc d;\nvar k = /[/]/;\n'] };
+const has = (tool: string, arg: string): boolean => { try { execFileSync(tool, [arg], { stdio: 'ignore' }); return true; } catch { return false; } };
+const TOOLS = [
+  { target: goTarget, on: has('go', 'version'), build: (src: string, run: string, bin: string): void => { writeFileSync(`${bin}.go`, asGoMain(src)); writeFileSync(`${bin}_run.go`, run); cachedGoBuild(['-o', bin, `${bin}.go`, `${bin}_run.go`], { cwd: dir, stdio: 'pipe' }); }, run: throwsGo },
+  { target: rustTarget, on: has('rustc', '--version'), build: (src: string, run: string, bin: string): void => { writeFileSync(`${bin}.rs`, src + run); cachedRustc([`${bin}.rs`, '-o', bin], { stdio: 'pipe' }); }, run: throwsRust },
+];
+for (const [name, texts] of Object.entries(NATIVE)) if (!only || only.includes(name)) {
+  const grammar = (await import(`./fixtures/${name}.ts`)).default;
+  for (const t of TOOLS) {
+    if (!t.on) { console.log(`  ${name}: ${t.target.name} is not installed, skipped`); continue; }
+    const bin = join(dir, `${name}-${t.target.name}`);
+    let said: string[];
+    try { t.build(emitParser(grammar, t.target), t.run(texts), bin); said = execFileSync(bin, { encoding: 'utf8', timeout: 60_000, maxBuffer: 1 << 26 }).trim().split('\n'); } catch (e) { said = [String((e as { stderr?: unknown }).stderr ?? e).slice(0, 900)]; }
+    check(`${name}, ${t.target.name}: a document whose builder panicked`, said.length === 1 && Number(said[0]) > 20, `${said.length} lines: ${said.slice(0, 3).join(' | ').slice(0, 900)}`);
+    console.log(`  ${name}, ${t.target.name}: ${said.at(-1)!.slice(0, 80)} panics, ${said.length - 1} wrong answers`);
   }
 }
 

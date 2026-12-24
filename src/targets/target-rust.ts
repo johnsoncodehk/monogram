@@ -3520,6 +3520,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
   const reparseFn = `    /// The parse of the text over ntoks${sitesRs() ? `, whose first prefix and last suffix tokens the table's text has too` : ''}${ir.slash ? ' (err: the lexer error they stop at)' : ''}; first: in the
     /// builder given. Returns the nodes reused, and (validation) whether the kept counts hold.
     fn reparse(&mut self, ntoks: Vec<Tok>${sitesRs() ? ', prefix: usize, suffix: usize' : ''}${ir.slash ? ', err: Option<LexErr>' : ''}, first: bool) -> (usize, bool) {
+        self.torn = true; self.align = None;
 ${sitesRs() ? `        // A new builder where nothing is adopted: no table, no shift, or a reclaim that does not compact.
         let (new_n, len) = (ntoks.len(), self.text.len());
         let mut reclaim = false;
@@ -3559,6 +3560,7 @@ ${FLAT_RS ? '' : `            if p.st.held && !p.st.r_end { for i in (0..p.st.iv
 ` : '        self.root = root;\n'}        if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
 ${ir.slash ? '        if let Some(w) = p.tr.win.take() { self.toks = w.gm; self.look = w.gl; }\n' : ''}        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${docBackRs()} doc_keep_tk(&mut self.b, &mut self.tk, p.toks.v);
+        self.torn = false;
         ${sitesRs() ? '(reused, live_ok)' : '(0, true)'}
     }
 `;
@@ -3635,6 +3637,8 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     root: Option<B::H>,
     // root is the text's tree (else the table's, kept: Sites::hold)
     live: bool,
+    // the builder panicked in the parse of the text: there is no tree, no builder and no token list of it (now, edit)
+    torn: bool,
     baseline: usize,
     last_pos: usize,
 }
@@ -3647,7 +3651,7 @@ impl<B: Builder + Default> Doc<B> {
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, tk, err${slResRs(ir, 'sl')}) = ${initToks(`&text${gwRs(ir, 'goal_word(goal)')}`)};
         let lexes = err.is_none();
-        let mut d = Doc { ${shared.relexHolds(ir) ? 'stuck: !lexes, base: if lexes { String::new() } else { text.clone() }, at: 0, to: 0, ' : ''}text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err: ${stop ? 'Default::default()' : 'None'}, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, live: false, baseline: 0, last_pos: 0 };
+        let mut d = Doc { ${shared.relexHolds(ir) ? 'stuck: !lexes, base: if lexes { String::new() } else { text.clone() }, at: 0, to: 0, ' : ''}text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err: ${stop ? 'Default::default()' : 'None'}, align: None, validate: false,${G(' gw: goal_word(goal),')} b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${ir.slash ? `, tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'}` : ''}${docExtraInit}, root: None, live: false, torn: false, baseline: 0, last_pos: 0 };
         ${ir.slash ? `d.reparse(${reArgs('tk', '0', '0', 'err', true)});
         if !lexes { d.tr.gs = Some(Vec::new()); }` : `match err {
             None => { d.reparse(${reArgs('tk', '0', '0', 'None', true)}); }
@@ -3665,15 +3669,26 @@ ${reparseFn}    pub fn set_validate(&mut self, v: bool) {
     }
     pub fn text(&self) -> &str { &self.text }
     pub fn alignment(&self) -> Option<&Align> { self.align.as_ref() }
-    pub fn builder(&self) -> &B { &self.b }
-    pub fn root_handle(&self) -> Option<B::H> { if self.live { self.root } else { None } }
-    /// The lexer error of the current text (None when it lexes): the Doc then has no tree.
-    pub fn lex_error(&self) -> Option<&SyntaxError> { ${stop ? `self.lex_err.get_or_init(|| {
+    // (a read has the document shared: it cannot parse the text again, and what is here is not the text's)
+    #[track_caller] fn now(&self) { assert!(!self.torn, "the builder panicked in this document's last edit, so it has no tree of its text: call edit(&[]) to parse the text again"); }
+    /// The builder that holds the tree. Panics after a panic of the builder in \`edit\` that the caller caught, until the next
+    /// \`edit\`, which parses the whole text in a new builder; \`edit(&[])\` does only that.
+    pub fn builder(&self) -> &B { self.now(); &self.b }
+    /// The root of the text's tree (None: it has none). Panics after a caught panic of the builder in \`edit\`, until the next
+    /// \`edit\` (\`edit(&[])\` will do), as \`builder\` does.
+    pub fn root_handle(&self) -> Option<B::H> { self.now(); if self.live { self.root } else { None } }
+    /// The lexer error of the current text (None when it lexes): the Doc then has no tree. Panics after a caught panic of the
+    /// builder in \`edit\`, until the next \`edit\` (\`edit(&[])\` will do), as \`builder\` does.
+    pub fn lex_error(&self) -> Option<&SyntaxError> { self.now(); ${stop ? `self.lex_err.get_or_init(|| {
         let ins = &self.text[self.at..self.to + self.text.len() - self.base.len()];
         let tk = self.tr.gs.as_ref().unwrap_or(doc_tk(&self.b, &self.tk)).clone();
         window_relex_step(&self.base, self.toks.clone(), tk, self.look.clone(), &self.text, self.at as isize, self.to as isize, ins, false, 0, true, None${gwRs(ir, 'self.gw')}).7.map(|e| lex_error(&self.text, e))
     }).as_ref()` : 'self.lex_err.as_ref()'} }
     pub fn edit(&mut self, edits: &[Edit]) {
+        if self.torn {
+            self.b = B::default(); self.toks = Vec::new(); self.tk = Vec::new();${takes ? ' self.look = Vec::new();' : ''}${ir.slash ? ' self.tr = Trail::default();' : ''}
+            ${drop} self.live = false;${holds ? ' self.stuck = true; self.base = self.text.clone(); self.at = 0; self.to = 0;' : ''}
+        }
 ${stop ? `        ${sitesRs() ? `let lim = if !(B::SUPPORTS_SHIFT && self.root.is_some() && self.st.ok && (self.stuck || edits.len() == 1)) { 0 } else if self.live { ${rustTarget.shared.cutTokens()} } else { -${rustTarget.shared.cutTokens()} };` : 'let lim = 0;'}
         self.change(edits, lim, self.toks.len());
     }
@@ -3716,7 +3731,7 @@ ${stop ? `                // The tokens before the error, in the list's room (wh
                 list.truncate(kept); list.extend(rest);
                 if self.tr.cut_open { return self.change(&[], 0, old_n); }
 ` : `                self.lex_err = Some(lex_error(&self.text, e));
-                doc_keep_tk(&mut self.b, &mut self.tk, tk);
+                doc_keep_tk(&mut self.b, &mut self.tk, tk); self.torn = false;
                 let tv = if B::SUPPORTS_TREE_EQ { v } else { None };
 `}` : `(${takes ? '_, ' : ''}_, _, _, _, _, _, _, Some(${ir.slash ? '_' : 'e'})) => {
                 self.text = apply_edits(&self.text, edits);
@@ -3729,7 +3744,7 @@ ${ir.slash ? `                let (_, ptk, e${slResRs(ir)}) = ${initToks(`&self.
                 self.tr.gs = Some(Vec::new());
                 let tv = if self.validate && B::SUPPORTS_TREE_EQ { Some(self.b.check_tree_eq(&self.text, self.root_handle()${G(', self.gw')})) } else { None };
 ` : `                self.lex_err = Some(lex_error(&self.text, e));
-                doc_keep_tk(&mut self.b, &mut self.tk, Vec::new());
+                doc_keep_tk(&mut self.b, &mut self.tk, Vec::new()); self.torn = false;
                 let tv = if B::SUPPORTS_TREE_EQ { v } else { None };
 `}`}                self.align = Some(Align { old_n, new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: tv });
                 return;
