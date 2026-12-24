@@ -127,6 +127,7 @@ const cases: Case[] = [
   // A primitive's name behind an object's key is a value (`object` is a variable there), and a type in a member's place.
   ...names('source.ts', ['f({', '  a: object,', '  b: { c: symbol },', '});'], ['1 object', '2 symbol']),
   ...drawn('a primitive in a type', 'support.type.primitive')('source.ts', ['let a: { b: object, c: symbol };', 'x = {} as {', '  b: object,', '};'], ['0 object', '0 symbol', '2 object']),
+  ...drawn('fields of a class', 'variable.object.property')('source.js', ['class A extends B {', '  static a = { b };', '  #c = 1;', '  d;', '  e = () => { f; };', '  [g] = 2;', '}', 'enum;'], ['1 a', '!1 b', '2 #c', '3 d', '!4 e', '!4 f', '!5 g']),
   // A comma ends a method in a type as a `;` does: what stands behind it is the next member.
   ...drawn('members behind a method', 'variable.object.property')('source.ts', ['type A = { b(c: d): any, e: any, f: g };', 'interface A { b(): any, e: any }'], ['0 e', '0 f', '1 e']),
   // `default:` is a clause at the level of a `switch`'s body and a key anywhere else, whatever its line shows.
@@ -183,6 +184,15 @@ const cases: Case[] = [
     ...types(scope, ['class A { [b.c]?(d: E): F; [g]!: H; [i]?: J }'], ['0 E', '0 F', '0 H', '0 J']),
     ...drawn('members without a type', 'variable.object.property')(scope, ['let a: { b; c: D; e };', 'type F = {', '  g;', '  h:', '    I;', '};'], ['0 b', '0 e', '!0 D', '2 g', '!4 I']),
     ...drawn('the word of a module', 'keyword.control')(scope, ['import type A = b.C;'], ['0 type']),
+    // (a value or a type over lines, in brackets or not, holds names and no fields; `j = (` itself may be given a function)
+    ...drawn('fields behind a value over lines', 'variable.object.property')(scope, ['class A {', ...[['(', ')'], ['a ? {} : (', ')'], ['[', ']'], ['b(', ')'], ['c<D>(', ')'], ['e(f, (', '), g)'], ['h((', '))'], ['() => (', ')'], ['new I(', ')'], ['async (', ') => {}']].flatMap(([o, c]) => [`  j = ${o}`, '    k', `  ${c};`, '  l;']),
+      '  m =', '    n;', '  o = p &&', '    q;', '  r:', '    | S', '    | T;', '  u;', '}'],
+      [...Array.from({ length: 10 }, (_, i) => [`${[0, 7, 9].includes(i) ? '!' : ''}${1 + 4 * i} j`, `!${2 + 4 * i} k`, `${4 + 4 * i} l`]).flat(), '41 m', '!42 n', '43 o', '!44 q', '45 r', '!46 S', '!47 T', '48 u']),
+    // (a body still being written: the rest of a statement holds no fields, and a bracket not yet closed ends where a member begins)
+    ...drawn('fields of a body being written', 'variable.object.property')(scope, ['class A {', '  return undefined;', '  b(C, undefined, d);', '  f = (', '  private g = 1;', '  h;', '  i = (', '  constructor(j = 1) {', '  }', '  k;', '}'],
+      ['!1 undefined', '!2 undefined', '4 g', '5 h', '9 k']),
+    ...drawn('fields without a type', 'variable.object.property')(scope, ['class A {', '  private a = 1; b!;', '  declare c', '  static', '  d = e(', '    f,', '  );', '  g = (h) => h;', '  i = {', '    j,', '  };', '  return;', '}', 'interface B { k?; l }'],
+      ['1 a', '1 b', '2 c', '3 static', '4 d', '!4 e', '!5 f', '!7 g', '8 i', '!9 j', '!11 return', '13 k', '13 l']),
     // (the body of a namespace holds statements, not members)
     ...drawn('the statements of a namespace', 'keyword.control')(scope, ['namespace A.B {', '  if (a) {', '    b();', '  }', '  for (const c of d) { e(); }', '  class F { if() {} }', '}', "declare module 'g' {", '  if (a) {}', '}'], ['1 if', '4 for', '!5 if', '8 if']),
     ...drawn('the names of a namespace', 'entity.name.type.module')(scope, ['namespace A.B {', '}'], ['0 A', '0 B', '!0 .']),
@@ -196,7 +206,7 @@ const cases: Case[] = [
     ...drawn('the number constants', 'constant.language')(scope, ['a = b ? -Infinity : NaN;', 'c.NaN;'], ['0 Infinity', '0 NaN', '!1 NaN']),
     // a constant's word as a member's name: a key, a field, a method
     ...plainKeys(scope, ['a = { NaN: 1, Infinity: 2 };', 'b = {', '  undefined: 3,', '  true: 4,', '};'], ['0 NaN', '0 Infinity', '2 undefined', '3 true']),
-    ...names(scope, ['class A {', '  NaN = 1;', '  static Infinity = 2;', '  undefined = 3;', '}'], ['1 NaN', '2 Infinity', '3 undefined']),
+    ...drawn('fields', 'variable.object.property')(scope, ['class A {', '  NaN = 1;', '  static Infinity = 2;', '  undefined = 3;', '}'], ['1 NaN', '2 Infinity', '3 undefined']),
     ...callees(scope, ['a = {', '  NaN() {},', '  undefined() {},', '  arguments() {},', '};'], ['1 NaN', '2 undefined', '3 arguments']),
     ...drawn('the constants before a `:` or a `=`', 'constant.language')(scope, ['a = b ? NaN : c;', 'd = b ? -Infinity: c;', 'switch (a) { case undefined: c; }', 'e = b ?', '  undefined :', '  c;', 'f = null == g;'], ['0 NaN', '1 Infinity', '2 undefined', '4 undefined', '6 null']),
     ...callees(scope, ['class A {', '  #a(b) { if (b) this.#c(d); return this.#e; }', '}'], ['1 #a', '!1 if', '1 #c', '!1 #e']),

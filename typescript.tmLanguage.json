@@ -1482,10 +1482,10 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-alone"
+          "include": "#held-params-alone"
         },
         {
-          "include": "#arrow-function-params-below"
+          "include": "#held-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -1723,10 +1723,10 @@
           ]
         },
         {
-          "include": "#arrow-function-params-alone"
+          "include": "#held-params-alone"
         },
         {
-          "include": "#arrow-function-params-below"
+          "include": "#held-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -1877,6 +1877,9 @@
               "name": "meta.brace.square.ts"
             }
           }
+        },
+        {
+          "include": "#member-name"
         },
         {
           "include": "$self"
@@ -2571,10 +2574,10 @@
               "include": "#blockcomment"
             },
             {
-              "include": "#arrow-function-params-alone"
+              "include": "#held-params-alone"
             },
             {
-              "include": "#arrow-function-params-below"
+              "include": "#held-params-below"
             },
             {
               "include": "#arrow-function-params"
@@ -2585,10 +2588,10 @@
           "include": "#code-block"
         },
         {
-          "include": "#arrow-function-params-alone"
+          "include": "#held-params-alone"
         },
         {
-          "include": "#arrow-function-params-below"
+          "include": "#held-params-below"
         },
         {
           "include": "#arrow-function-params"
@@ -2606,6 +2609,20 @@
           "include": "$self"
         }
       ]
+    },
+    "member-name": {
+      "match": "(?<![:(,]|[:(,]\\s)(#?(?![0-9])(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|as|await|yield|implements|let|constructor)(?![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]))(?!(?:true|false|null|undefined|NaN|Infinity)(?![a-zA-Z0-9_$\\x{80}-\\x{10FFFF}])(?!\\s*=(?![=>])))[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++)(?:(\\?)|(!))?(?=\\s*(?:[;,}]|$|=(?![=>])(?!\\s*(?:(?:(?:async)\\b\\s*)?(?:function\\b|(?![0-9])[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*=>|(?:<(?:[^<>]|<[^<>]*>)*>\\s*)?\\((?:(?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)\\s*(?::(?:[^=<>(){}\\[\\];,]|\\[(?:[^\\[\\]]|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])*\\]|=>|<(?:[^<>]|=>|<(?:[^<>]|=>|<[^<>]*>)*>)*>|\\((?:[^()]|\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\))*\\)|\\{[^{}]*\\})*)?\\s*=>|\\s*[{\\[]\\s*$))|async\\s*\\(\\s*$|(?:(?:async)\\b\\s*)?(?:<[^()]*)?\\((?:[^()]|\\([^()]*\\))*$))|#!|//|/\\*))",
+      "captures": {
+        "1": {
+          "name": "variable.object.property.ts"
+        },
+        "2": {
+          "name": "keyword.operator.optional.ts"
+        },
+        "3": {
+          "name": "keyword.operator.definiteassignment.ts"
+        }
+      }
     },
     "bind-type-annotation": {
       "name": "meta.type.annotation.ts",
@@ -3565,34 +3582,7 @@
           "include": "#arrow-parameters-below"
         },
         {
-          "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
-          "end": "(?=\\))",
-          "patterns": [
-            {
-              "include": "#arrow-parameters-below"
-            },
-            {
-              "include": "#arrow-function-params-alone"
-            },
-            {
-              "include": "#arrow-function-params-below"
-            },
-            {
-              "include": "#arrow-function-params"
-            },
-            {
-              "include": "#nested-brackets-round"
-            },
-            {
-              "include": "#nested-brackets-square"
-            },
-            {
-              "include": "#nested-brackets-curly"
-            },
-            {
-              "include": "$self"
-            }
-          ]
+          "include": "#arrow-parameters-below-behind-an-open-pattern"
         },
         {
           "include": "#shebang"
@@ -3605,6 +3595,43 @@
         },
         {
           "include": "#blockcomment"
+        }
+      ]
+    },
+    "held-params-below": {
+      "begin": "(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\(|[({\\[,=:]\\(|[({\\[,=:]\\s\\(|\\basync\\(|\\bdefault\\(|\\basync\\s\\(|\\bdefault\\s\\(|\\binstanceof\\s\\(|\\bin\\s\\(|\\bnew\\s\\(|\\bextends\\s\\(|\\byield\\s\\(|\\bimplements\\s\\(|\\belse\\s\\(|\\bdo\\s\\(|\\breturn\\s\\(|\\bthrow\\s\\(|\\bof\\s\\(|\\bcase\\s\\(|\\bdeclare\\s\\()",
+      "beginCaptures": {
+        "1": {
+          "name": "meta.brace.round.ts"
+        }
+      },
+      "end": "\\)|^(?=\\s*(?:(?:public|private|protected|static|readonly|abstract|override|accessor|out)\\s+[#\\[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]|constructor\\s*\\())",
+      "endCaptures": {
+        "0": {
+          "name": "meta.brace.round.ts"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#arrow-parameters-below"
+        },
+        {
+          "include": "#arrow-parameters-below-behind-an-open-pattern"
+        },
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "include": "#expression-in-a-held-bracket"
         }
       ]
     },
@@ -3626,34 +3653,7 @@
           "include": "#arrow-parameters-alone"
         },
         {
-          "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
-          "end": "(?=\\))",
-          "patterns": [
-            {
-              "include": "#arrow-parameters-alone"
-            },
-            {
-              "include": "#arrow-function-params-alone"
-            },
-            {
-              "include": "#arrow-function-params-below"
-            },
-            {
-              "include": "#arrow-function-params"
-            },
-            {
-              "include": "#nested-brackets-round"
-            },
-            {
-              "include": "#nested-brackets-square"
-            },
-            {
-              "include": "#nested-brackets-curly"
-            },
-            {
-              "include": "$self"
-            }
-          ]
+          "include": "#arrow-parameters-alone-behind-an-open-pattern"
         },
         {
           "include": "#shebang"
@@ -3666,6 +3666,43 @@
         },
         {
           "include": "#blockcomment"
+        }
+      ]
+    },
+    "held-params-alone": {
+      "begin": "(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()",
+      "beginCaptures": {
+        "1": {
+          "name": "meta.brace.round.ts"
+        }
+      },
+      "end": "\\)|^(?=\\s*(?:(?:public|private|protected|static|readonly|abstract|override|accessor|out)\\s+[#\\[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]|constructor\\s*\\())",
+      "endCaptures": {
+        "0": {
+          "name": "meta.brace.round.ts"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#arrow-parameters-alone"
+        },
+        {
+          "include": "#arrow-parameters-alone-behind-an-open-pattern"
+        },
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#jsdoc"
+        },
+        {
+          "include": "#directives-to-linecomment"
+        },
+        {
+          "include": "#blockcomment"
+        },
+        {
+          "include": "#expression-in-a-held-bracket"
         }
       ]
     },
@@ -5270,6 +5307,66 @@
         }
       ]
     },
+    "arrow-parameters-alone-behind-an-open-pattern": {
+      "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
+      "end": "(?=\\))",
+      "patterns": [
+        {
+          "include": "#arrow-parameters-alone"
+        },
+        {
+          "include": "#arrow-function-params-alone"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "arrow-parameters-below-behind-an-open-pattern": {
+      "begin": "^(?=\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)",
+      "end": "(?=\\))",
+      "patterns": [
+        {
+          "include": "#arrow-parameters-below"
+        },
+        {
+          "include": "#arrow-function-params-alone"
+        },
+        {
+          "include": "#arrow-function-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "signature-and-body": {
       "patterns": [
         {
@@ -5310,6 +5407,33 @@
       "patterns": [
         {
           "include": "#nested-brackets-square"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "expression-in-a-held-bracket": {
+      "begin": "^(?=\\s*(?!#!|//|/\\*)\\S)|(?=\\S)",
+      "end": "(?=\\))|^(?=\\s*(?:(?:public|private|protected|static|readonly|abstract|override|accessor|out)\\s+[#\\[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]|constructor\\s*\\())",
+      "patterns": [
+        {
+          "include": "#held-params-alone"
+        },
+        {
+          "include": "#held-params-below"
+        },
+        {
+          "include": "#arrow-function-params"
+        },
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "#nested-brackets-square"
+        },
+        {
+          "include": "#nested-brackets-curly"
         },
         {
           "include": "$self"
@@ -5370,6 +5494,26 @@
         }
       ]
     },
+    "arrow-parameters-alone": {
+      "begin": "^(?=\\s*(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))|(?=(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))",
+      "end": "(?=\\))",
+      "name": "meta.parameters.arrow.ts",
+      "patterns": [
+        {
+          "include": "#parameter-list"
+        }
+      ]
+    },
+    "arrow-parameters-below": {
+      "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))|(?=(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))",
+      "end": "(?=\\))",
+      "name": "meta.parameters.arrow.ts",
+      "patterns": [
+        {
+          "include": "#parameter-list"
+        }
+      ]
+    },
     "conditional-branch-content": {
       "patterns": [
         {
@@ -5423,26 +5567,6 @@
       "patterns": [
         {
           "include": "#string-character-escape"
-        }
-      ]
-    },
-    "arrow-parameters-alone": {
-      "begin": "^(?=\\s*(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))|(?=(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))",
-      "end": "(?=\\))",
-      "name": "meta.parameters.arrow.ts",
-      "patterns": [
-        {
-          "include": "#parameter-list"
-        }
-      ]
-    },
-    "arrow-parameters-below": {
-      "begin": "^(?=\\s*(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))|(?=(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))",
-      "end": "(?=\\))",
-      "name": "meta.parameters.arrow.ts",
-      "patterns": [
-        {
-          "include": "#parameter-list"
         }
       ]
     },

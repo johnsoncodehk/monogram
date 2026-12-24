@@ -3380,6 +3380,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // `$self`; no pair, no region.
   const nestedBracketKeys = new Map<string, string>();
   const arrowParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#arrow-function-params-alone' }, { include: '#arrow-function-params-below' }, { include: '#arrow-function-params' }] : [];
+  // (in a bracket, and in a value that ends with its line, a `(` is held up to its `)` whatever stands below it)
+  const heldParamIncludes: { include: string }[] = facts.parenArrowParams ? [{ include: '#held-params-alone' }, { include: '#held-params-below' }, { include: '#arrow-function-params' }] : [];
   const nestedBracket = (close: string): { include: string }[] => {
     let key = nestedBracketKeys.get(close);
     if (!key) {
@@ -3397,7 +3399,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         end: `${escapeRegex(close)}${close === ']' && facts.allLiterals.has(';') ? '|(?=;)' : ''}`,
         endCaptures: { '0': { name: `${scope}.${langName}` } },
         // (an arrow function's parameter list opens with a bracket of its own: tried first)
-        patterns: [...open === facts.arrowParamDelims?.open ? arrowParamIncludes : [], { include: `#${key}` }, ...close === ']' ? [')', '}'].flatMap(nestedBracket) : [], { include: '$self' }],
+        patterns: [...open === facts.arrowParamDelims?.open ? heldParamIncludes : [], { include: `#${key}` }, ...close === ']' ? [')', '}'].flatMap(nestedBracket) : [], { include: '$self' }],
       };
     }
     return [{ include: `#${key}` }];
@@ -6174,12 +6176,32 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       patterns: [
         // Read with its operator, never by looking back at one: a comment may end in the same character.
         { begin: `(?:\\G|(${valueLines.operandDue.map(escapeRegex).join('|')}))(?=\\s*(?:$|${comment}))`, beginCaptures: { '1': { patterns: [{ include: '$self' }] } },
-          end: `(?!${comment})(?=\\S)`, patterns: [...facts.commentRepoKeys.map(k => ({ include: `#${k}` })), ...arrowParamIncludes] },   // parameters may be told by the start of their line
-        { include: '#code-block' }, ...nestedBracketsInValue(), { include: '$self' },
+          end: `(?!${comment})(?=\\S)`, patterns: [...facts.commentRepoKeys.map(k => ({ include: `#${k}` })), ...heldParamIncludes] },   // parameters may be told by the start of their line
+        { include: '#code-block' }, ...heldParamIncludes, ...[')', ']', '}'].flatMap(nestedBracket), { include: '$self' },
       ],
     };
     // Ahead of the body itself: `= {` begins left of the `{`.
     repository['declaration-body'].patterns!.unshift(...repository['decorator-call'] ? [{ include: '#decorator-call' }] : [], { include: '#member-initializer' });
+  }
+
+  // ── 3g. A member that is a name alone ──
+  // `a;`, `a = 1`, `a?;`, `a` at the end of its line: a field without a type, or a member of an interface without one. The
+  // name has the scope it has before a `:`. A name given a function keeps a function's (`a = () => 1`), one given a bracket
+  // its line leaves open (`a = (`, a function's or not) the scope of any name, and a reserved word its own: in a body
+  // still being written it is a statement's (`return;`) far more often than a field.
+  if (repository['declaration-body']) {
+    const marks = facts.memberNameMarks, given = functionValueAhead ? `(?!\\s*(?:${functionValueAhead}|${functionValuePrefix}(?:<[^()]*)?\\((?:[^()]|\\([^()]*\\))*$))` : '';
+    // (Behind a `:`, a `(` or a `, ` stands a type or a value and no field: the rest of a statement, in a body still being
+    // written. So does a constant with nothing given to it, `return undefined;`.)
+    const starts = '(?<![:(,]|[:(,]\\s)', constants = [...scopeOverrides].filter(([w, scopes]) => isKeywordLiteral(w) && scopes[0]?.startsWith('constant.language')).map(([w]) => escapeRegex(w));
+    const notConstant = constants.length ? `(?!(?:${constants.join('|')})(?![${nameChars}])(?!\\s*=(?![=>])))` : '';
+    const reserved = facts.reservedWords.size ? `(?!(?:${[...facts.reservedWords].map(escapeRegex).join('|')})(?![${nameChars}]))` : '';
+    const bodyPatterns = repository['declaration-body'].patterns!;
+    repository['member-name'] = {
+      match: `${starts}(${facts.privateFields ? '#?' : ''}(?![0-9])${reserved}${notConstant}${wholeName})${marks.length ? `(?:${marks.map(m => `(${escapeRegex(m)})`).join('|')})?` : ''}(?=\\s*(?:[;,}]|$|=(?![=>])${given}${commentAhead.map(c => `|${c}`).join('')}))`,
+      captures: { '1': { name: `variable.object.property.${langName}` }, ...Object.fromEntries(marks.map((m, i) => [i + 2, { name: `${m === '?' ? 'keyword.operator.optional' : 'keyword.operator.definiteassignment'}.${langName}` }])) },
+    };
+    bodyPatterns.splice(bodyPatterns.length - 1, 0, { include: '#member-name' });
   }
 
   // ── 4. Contextual patterns (keyword + Ident → entity.name.*) ──
@@ -6904,20 +6926,30 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       // (No operator has a function as its operand: `return (`, not `typeof (`.)
       const operates = new Set(grammar.precs.flatMap(l => l.operators.map(o => o.value))), returnWords = (facts.regexLiteral?.preceedingKeywords ?? []).filter(w => !operates.has(w));
       // (A pattern or an object the next line leaves open tells nothing yet: a line of its own behind it may, `}: A,` `b,`.)
-      const below = (begin: string, first: string, unclosed: boolean, role: string): TmPattern => {
+      // `held`: no parameter first, and the bracket is an expression's up to its `)`. A `)` still to be typed ends where a
+      // member begins: no line of an expression starts with a modifier and a name, or as a constructor does.
+      const memberHeads = [...facts.contextualAccessibilityModifiers.size ? [`(?:${[...facts.contextualAccessibilityModifiers].map(escapeRegex).join('|')})\\s+[#\\[${nameChars}]`] : [], ...facts.directParamKeywords.map(k => k.keyword).filter(w => !facts.functionValueKeywords.includes(w)).map(w => `${escapeRegex(w)}\\s*\\(`)];
+      const heldEnd = memberHeads.length ? `|^(?=\\s*(?:${memberHeads.join('|')}))` : '';
+      const below = (begin: string, first: string, unclosed: boolean, role: string, held = false): TmPattern => {
         const parameters: TmPattern = { role, begin: `^(?=\\s*${first})|(?=${first})`, end: '(?=\\))', name: arrowRegion.name, patterns: arrowRegion.patterns };
         return {
           begin, beginCaptures: { '1': round.beginCaptures!['0'] },
-          end: `\\)|^(?=\\s*\\S)(?!\\s*${closed.length ? `(?:(?:${closed.join('|')})\\s*)*` : ''}(?:$|${[...open, first].join('|')})${unclosed ? `|${openPattern}` : ''})|(?=\\S)(?!${[...commentAhead, first].join('|')})`, endCaptures: round.endCaptures,
+          end: held ? `\\)${heldEnd}` : `\\)|^(?=\\s*\\S)(?!\\s*${closed.length ? `(?:(?:${closed.join('|')})\\s*)*` : ''}(?:$|${[...open, first].join('|')})${unclosed ? `|${openPattern}` : ''})|(?=\\S)(?!${[...commentAhead, first].join('|')})`, endCaptures: round.endCaptures,
           patterns: [
-            parameters, ...unclosed ? [{ begin: `^(?=${openPattern})`, end: '(?=\\))', patterns: [parameters, ...nestedBracketsInValue(), { include: '$self' }] }] : [], ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+            parameters, ...unclosed ? [{ role: `${role} behind an open pattern`, begin: `^(?=${openPattern})`, end: '(?=\\))', patterns: [parameters, ...nestedBracketsInValue(), { include: '$self' }] }] : [], ...facts.commentRepoKeys.map(k => ({ include: `#${k}` })),
+            // (from the start of the line, where an element's rule begins)
+            ...held ? [{ role: 'expression in a held bracket', begin: `^(?=\\s*(?!${commentAhead.join('|')})\\S)|(?=\\S)`, end: `(?=\\))${heldEnd}`, patterns: [...heldParamIncludes, ...[')', ']', '}'].flatMap(nestedBracket), { include: '$self' }] }] : [],
           ],
         };
       };
-      repository['arrow-function-params-below'] = below(functionBracket('({\\[,=:', returnWords, '(?=\\s*$)'), either, true, 'arrow parameters below');
+      const belowBracket = functionBracket('({\\[,=:', returnWords, '(?=\\s*$)');
+      repository['arrow-function-params-below'] = below(belowBracket, either, true, 'arrow parameters below');
+      repository['held-params-below'] = below(belowBracket, either, true, 'arrow parameters below', true);
       //  - or it has its line to itself, and so has the `{` below it (`forwardRef(`, `(`, `{`): that is a pattern, the
       //    parameters go on behind its `}`. (An object in brackets begins on the bracket's own line, `({`.)
-      repository['arrow-function-params-alone'] = below(`(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()`, `(?:${either}|\\{\\s*$)`, true, 'arrow parameters alone');
+      const aloneBracket = '(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()', firstAlone = `(?:${either}|\\{\\s*$)`;
+      repository['arrow-function-params-alone'] = below(aloneBracket, firstAlone, true, 'arrow parameters alone');
+      repository['held-params-alone'] = below(aloneBracket, firstAlone, true, 'arrow parameters alone', true);
       //  - or it ends its line after a name or a type list, where a call can stand too and a method of an object
       //    (`object<T>(`): no argument begins with a name and a `:`. (A line `b: 'c',` or `b: 1,` is of the object around a
       //    call that is still being typed: as a type a text or a number stands there with others, `b: 'c' | 'd',`.)
