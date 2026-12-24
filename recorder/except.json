@@ -1,0 +1,153 @@
+[
+ {
+  "store": "outcomes",
+  "input": "+count",
+  "why": "Counters of work and of repairs, compared only with their own value before the run (a replay raises _rm[12] itself). Nothing decides by the absolute number but the limit of attempts, which is +bars."
+ },
+ {
+  "store": "outcomes",
+  "input": "+store",
+  "why": "The native answers have a key of their own; what an answer's run read is added to the run that is served it, so it is checked there."
+ },
+ {
+  "store": "rows",
+  "input": "source",
+  "fns": "^(kpLex|relexWin|rxNone)$",
+  "why": "A parse that lexed again behind a slash gives its rows to nobody (_mt !== null: st.tb = null). Checked: check 2, lexed again."
+ },
+ {
+  "store": "rows",
+  "input": "lexer",
+  "why": "As rows, source: with an empty log there is nothing to read in it. Checked: check 2, lexed again."
+ },
+ {
+  "store": "rows",
+  "input": "+mode",
+  "fns": "^rxNone$",
+  "why": "As rows, source."
+ },
+ {
+  "store": "door",
+  "input": "_cfb",
+  "why": "The buckets are cleared by cfmDrop at the start of a run, record by record up to cfmN."
+ },
+ {
+  "store": "door",
+  "input": "_cfr",
+  "why": "As _cfb: cfmDrop reads the records it clears."
+ },
+ {
+  "store": "door",
+  "input": "cfmN",
+  "why": "As _cfb: the number of records to clear."
+ },
+ {
+  "store": "door",
+  "input": "_gid",
+  "why": "A number that only grows: two demands of one parse get different ones wherever it starts."
+ },
+ {
+  "store": "door",
+  "input": "_gm",
+  "why": "relexCarried copies a token before it changes it where this is not null: a copy more, never another value. (A total document lexes before its door.)"
+ },
+ {
+  "store": "door",
+  "input": "_hs",
+  "why": "A buffer used again; a slot is written before it is read. Checked: filled with other values between two calls."
+ },
+ {
+  "store": "door",
+  "input": "_sp",
+  "why": "As _hs."
+ },
+ {
+  "store": "door",
+  "input": "_sIv",
+  "why": "As _hs."
+ },
+ {
+  "store": "outcomes",
+  "input": "+bars",
+  "why": "(check 2 only) Kept across attempts: riMoBarsSame compares the bars the run could see, not their number. The recorder does not repeat that comparison."
+ },
+ {
+  "store": "door",
+  "input": "_bm",
+  "why": "bmOpen sets back every cell its log names. Checked: between two calls no other cell is set."
+ },
+ {
+  "store": "door",
+  "input": "_bmLog",
+  "why": "As _bm: the list of cells to set back."
+ },
+ {
+  "store": "door",
+  "input": "rbmEpoch",
+  "why": "The generation: only grows, 0 again at 2^31 with the cells cleared."
+ },
+ {
+  "store": "door",
+  "input": "_tq",
+  "why": "Read with _tf, which a run starts at -1; written with it."
+ },
+ {
+  "store": "door",
+  "input": "_mm",
+  "why": "As _rbm, with _pkEpoch."
+ },
+ {
+  "store": "door",
+  "input": "_pkEpoch",
+  "why": "As rbmEpoch."
+ },
+ {
+  "store": "outcomes",
+  "input": "node",
+  "fns": "^riNud$",
+  "why": "_finOff, read for the place of the repair made right before. Checked by reading: riNud reads it after riErrTok, and uses it only where riErrTok has just written it (oke)."
+ },
+ {
+  "store": "outcomes",
+  "input": "+cut",
+  "fns": "^riNudArm$",
+  "why": "_rm[13]. Saved and put back around a cut arm (recovery-family.ts, cuts: cf0); the arm's own value is set before it is used. So its value at the start decides nothing."
+ },
+ {
+  "store": "outcomes",
+  "input": "+before",
+  "fns": "^enPeekWide$",
+  "why": "riKidBefore reads the kinds of tokens before the start. The outcomes are of one parse of one token list: the key holds the place and the list's length, and a changed list drops them (ME_MK, enGen). lane/recovery-one-token keeps a tree across edits: it needs its own answer."
+ },
+ {
+  "store": "*",
+  "input": "builder",
+  "why": "One builder for a parse and for a document. Checked: check 2 compares the variable at every serving."
+ },
+ {
+  "store": "*",
+  "input": "order",
+  "why": "The number of nodes, rows and marks before the run: the run puts its own on top of them, and rows count from their first. Checked: every tree equals the untouched parser's."
+ },
+ {
+  "store": "*",
+  "input": "+mode",
+  "why": "Which forms run (recording, re-bind, recovering). Checked: check 2 compares each of them at every serving."
+ },
+ {
+  "store": "*",
+  "input": "source",
+  "why": "The text is the same for the life of an entry. Checked: check 2, otherText."
+ },
+ {
+  "store": "*",
+  "input": "goal",
+  "why": "One goal for a parse and for a document. Checked: check 2 compares the variable at every serving."
+ },
+ {
+  "store": "*",
+  "input": "+fail",
+  "fns": "^tplCooked$",
+  "why": "tplCooked reads the farthest refused piece only to raise it. Read by rejectOf after a strict run, which starts it at -1; a row whose run could decide it is not kept (_site: _tf + 1 < ext)."
+ }
+]
