@@ -105,6 +105,11 @@ What is checked, and where:
   `ShapeUnmapped` naming it (a pass-through is written: `parenthesized: child('expression')`).
   `--shape` lists every left-out arm evaluation can reach.
 
+- **When a parser is emitted with the shape** (`emitParser(g, target, { shape })`): that the parser finds each child your terms name, and
+  finds it only where it is, in every form the arm can take (an optional there or not, each branch, a repetition with none, one and
+  two items). It is computed from the shape ([`src/shape/slot-proof.ts`](../src/shape/slot-proof.ts)), needs no text, and an emission that fails it
+  throws with the arm and the child: a fault of monogram, please report it.
+
 ### Reading the typed Rust AST
 
 `ast.get(id)` gives the node an id names, as the struct of its kind; the type of the id decides which. A field that holds one of

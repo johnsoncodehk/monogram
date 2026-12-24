@@ -322,9 +322,9 @@ if (import.meta.main) {
     // The emitted shape-building parser (TypeScript) must build exactly the evaluator's values:
     // any divergence fails; fewer statements compared than recorded is a regression of what the
     // construct plans cover.
-    // The tsc board also builds the witnesses the corpus does not reach (test/fixtures/shape-built-witnesses.ts).
-    const WITNESSES = new URL('./fixtures/shape-built-witnesses.ts', import.meta.url).pathname;
-    for (const name of ['estree', 'tsc']) for (const b of await runBuilt(await shapeOf(name), BUILT_CORPUS[name]!, [...corpusPaths(BUILT_CORPUS[name]!), ...(name === 'tsc' ? [WITNESSES] : [])], 4)) {
+    // Each board also builds the witnesses its corpus does not reach (test/fixtures/shape-built-witnesses.*).
+    const WITNESSES: Record<string, URL> = { estree: new URL('./fixtures/shape-built-witnesses.js', import.meta.url), tsc: new URL('./fixtures/shape-built-witnesses.ts', import.meta.url) };
+    for (const name of ['estree', 'tsc']) for (const b of await runBuilt(await shapeOf(name), BUILT_CORPUS[name]!, [...corpusPaths(BUILT_CORPUS[name]!), WITNESSES[name]!.pathname], 4)) {
       console.log(formatBuilt(b));
       const key = `${name} ${b.corpus} built${b.view === 'expression' ? '' : ` ${b.view}`}`;
       next[key] = { corpus: b.corpus, view: b.view === 'expression' ? 'expression statement' : b.view === 'statement' ? 'top-level statement' : 'file', units: b.units, compared: b.compared, identical: b.identical, outOfSubset: b.unsupported };

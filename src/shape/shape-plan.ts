@@ -53,6 +53,7 @@ import { altShares, groupSteps, shapeShares, type ParserIR, type PrattRule, type
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, slotIn, type ArmInfo, type ScopeInfo, type Shape, type Slot, type TemplateView } from './shape2-eval.ts';
 import { recordKey } from './shape-types.ts';
+import { slotFaults, type Claim, type SlotArm } from './slot-proof.ts';
 import { captureSteps, directPlan, emptyRules, type ArmPlan, type DirectPlan } from './direct-plan.ts';
 import { kindFields, kindsOf, nodeKeysOf, type CookFn, type InhEq, type Scalar, type ScalarType, type Term, type ThreadEq } from './shape2-schema.ts';
 
@@ -179,10 +180,12 @@ function numberArm(items: RuleExpr[], named: (e: RuleExpr) => boolean): Numberin
 // iteration of a repetition, whose slots start past its marker) a node's slot is at a fixed offset
 // from the scope's first slot when every item before it leaves a fixed number of slots, and (the
 // arm only: an iteration's upper bound may hold a delimiter or what follows the repetition) at a
-// fixed offset from the arm's last slot when every item after it does. `conds`: the optionals and
-// alternation branches between the scope and the node (it is there for sure when every branch in
-// it is one the reading scope knows is taken, and no optional). A node met twice in one arm (a
-// grammar object referenced twice) has no fixed offset.
+// fixed offset from the arm's last slot when every item after it does. `conds`: the alternation
+// branches between the scope and the node, which is there for sure when the reading scope knows
+// that each of them is taken; null: an optional is between them too, and no taken branch makes the
+// node sure. (An optional is not one of the `conds`: a branch can BE an optional, `yield`'s
+// `arm('expr', opt($))`, and that it is taken does not say that its item is there.) A node met
+// twice in one arm (a grammar object referenced twice) has no fixed offset.
 // COMPUTED positions: past an item of the arm's own sequence that leaves a variable number of slots
 // (a repetition, an optional, an alternation of unequal branches) the offsets start again from a
 // RECORD: the child stack's length the rule function notes right after that item's step
@@ -191,7 +194,7 @@ function numberArm(items: RuleExpr[], named: (e: RuleExpr) => boolean): Numberin
 // from (null: the scope's first slot); `after`: the record taken right after an item; `top`: the
 // item of the arm's own sequence a node is in (a search for the node's slots is bounded by that
 // item's extent, where records give it).
-type Pos = { lo: number | null; hi: number | null; conds: RuleExpr[]; rec: number | null };
+type Pos = { lo: number | null; hi: number | null; conds: RuleExpr[] | null; rec: number | null };
 type Positions = { pos: Map<RuleExpr, Pos>; width: (e: RuleExpr) => number | null; after: Map<RuleExpr, number>; recs: RuleExpr[]; top: Map<RuleExpr, RuleExpr> };
 function slotPositions(items: RuleExpr[], gtComps: readonly string[], recordable: (e: RuleExpr) => boolean = () => false): Positions {
   const pos = new Map<RuleExpr, Pos>();
@@ -223,22 +226,22 @@ function slotPositions(items: RuleExpr[], gtComps: readonly string[], recordable
   const after = new Map<RuleExpr, number>();
   const top = new Map<RuleExpr, RuleExpr>();
   let item: RuleExpr | null = null;
-  const at = (e: RuleExpr, lo: number | null, conds: RuleExpr[]) => { if (pos.has(e)) twice.add(e); pos.set(e, { lo, hi: null, conds, rec: lo === null ? null : anchor }); top.set(e, item!); };
+  const at = (e: RuleExpr, lo: number | null, conds: Pos['conds']) => { if (pos.has(e)) twice.add(e); pos.set(e, { lo, hi: null, conds, rec: lo === null ? null : anchor }); top.set(e, item!); };
   // A repetition's body is a scope of its own: its offsets count from the iteration's first slot.
   const body = (e: RuleExpr): void => { const a = anchor; anchor = null; fw(e, 0, []); anchor = a; };
   const leafLike = (e: RuleExpr) => e.type === 'ref' || e.type === 'literal' || (e.type === 'alt' && e.items.length > 0 && e.items.every((x) => x.type === 'literal'));
   const plus = (c: number | null, w: number | null) => (c === null || w === null ? null : c + w);
   // Forward: offsets from the scope's first slot; a repetition's body is a scope of its own.
-  const fw = (e: RuleExpr, cur: number | null, conds: RuleExpr[]): number | null => {
+  const fw = (e: RuleExpr, cur: number | null, conds: Pos['conds']): number | null => {
     if (leafLike(e)) { at(e, cur, conds); return plus(cur, width(e)); }
     switch (e.type) {
       case 'group': return fw(e.body, cur, conds);
       case 'seq': { let c = cur; for (const x of e.items) c = fw(x, c, conds); return c; }
       case 'quantifier':
-        if (e.kind === '?') { at(e, cur, conds); fw(e.body, cur, [...conds, e]); return plus(cur, width(e)); }
+        if (e.kind === '?') { at(e, cur, conds); fw(e.body, cur, null); return plus(cur, width(e)); }
         at(e, cur, conds); body(e.body); return plus(cur, width(e));
       case 'sep': at(e, cur, conds); body(e.element); return plus(cur, width(e));
-      case 'alt': at(e, cur, conds); e.items.forEach((b) => fw(b, cur, [...conds, b])); return plus(cur, width(e));
+      case 'alt': at(e, cur, conds); e.items.forEach((b) => fw(b, cur, conds && [...conds, b])); return plus(cur, width(e));
       default: return cur;
     }
   };
@@ -457,7 +460,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const ctxOf = (rule: string): string[] => (kinds.get(rule) === 'rd' ? reads.get(rule) ?? [] : spineAttr.has(rule) ? [spineAttr.get(rule)!] : []);
   const restarts: Restart[] = [];
   const tops: (string | null)[] = [], topDefault: boolean[] = [];
-  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), kindFields: kindFields(spec), identLike: ir.identLike, identSpans: false, templateArm: (view, term, name, where) => {
+  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), claims: new Map(), kindFields: kindFields(spec), identLike: ir.identLike, identSpans: false, templateArm: (view, term, name, where) => {
     const hole = (view.expr as { name: string }).name;
     if (ctxOf(hole).length) no(`a template hole of ${hole}, which reads inherited context`);
     // Its span is the template's own: what the arm calls `name`.
@@ -479,6 +482,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
     for (const sy of syn) sy.fns.push(null);
     return id;
   };
+  const proofs: (Omit<SlotArm, 'at' | 'fns' | 'asked'> & { id0: number; rule: string; key: string })[] = [];
   const readStats: ReadStats = { fixed: 0, checked: 0, scan: 0, list: 0 };
   const recs: number[][] = [];
   for (const r of ir.rules) {
@@ -607,6 +611,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
       fns.push({ name: `construct${id}`, doc: where, params: ARM_PARAMS, ret: [VAL as never], body, method: true, reads: true });
       sites.readsTag = wants.all ? () => true : (t) => wants.tags.has(t);
       sites.wanted = wants.tags;
+      proofs.push({ where, id0: id, rule: r.name, key, id: (s) => (s.src === undefined ? -1 : num.tagOf.get(leafOf(s.src)) ?? -1), first: new Map([...positional(r, key, info)].map(([e, i]) => [i, num.tagOf.get(leafOf(e)) ?? -1])) });
       // A Pratt rule matches the template of a NUD or postfix arm itself, not by a step.
       if (r.kind === 'pratt' && templates.size === 1 && armSteps(r, key) === null) nudTemplates.set(id, [...templates.values()][0]!);
       if (usedRecs.size) { const ks = [...usedRecs].sort((a, b) => a - b); recs[id] = ks; sites.recs = new Map(ks.map((k) => [at!.recs[k]!, k])); }
@@ -623,6 +628,15 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   for (const k of cx.synSlotRead) syn[k]!.slotRead = true;
   const dn = dropNeeds(fns, arms, unsupported, cx.needRule);
   const needs = { kept: dn.kept, dropped: dn.dropped.size };
+  // Every plan finds the children it names, whatever its arm leaves: shown here for this shape, or the shape is refused (no gate sees a user's shape).
+  const fnOf = new Map(fns.map((f) => [f.name, f])), formedOf = new Map(newRules.map((r) => [r.name, r]));
+  const plansOf = (id: number): (Fn | undefined)[] => [fnOf.get(`construct${id}`), ...syn.map((s) => fnOf.get(s.fns[id] ?? ''))];
+  const proven = [
+    ...proofs.map((p): SlotArm => ({ ...p, fns: plansOf(p.id0), asked: fnOf.get(`leq${p.id0}`), at: { rule: formedOf.get(p.rule)!, key: p.key } })),
+    ...[...templateIds.values()].map((id): SlotArm => ({ where: `$template.${arms[id]!.arm}`, fns: plansOf(id), at: null, id: () => -1, first: new Map() })),
+  ];
+  const faults = slotFaults(proven, cx.claims, (n) => fnOf.get(n), ir.gtComps);
+  if (faults.length > 0) throw new Error(`planShape: ${faults.length} construct plan${faults.length > 1 ? 's' : ''} would read a slot that is not the child it names (a fault of the generator, please report it):\n  ${faults.join('\n  ')}`);
   const mayMiss = fieldsMayMiss(fns, dn.dropped);
   const emptyOnes = emptyRules(newRules), direct = directPlans(newRules, arms, fns, syn, emptyOnes);
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
@@ -784,6 +798,8 @@ type AttrCx = {
   identSpans: boolean;
   /** Each child read's vNeed and the child's rule (see ArmCompiler.need). */
   needRule: Map<Expr, string | undefined>;
+  /** What the plans say of the slots they find (slot-proof.ts, which holds each against every layout). */
+  claims: Map<Expr, Claim>;
   kindFields: Map<string, string[]>;
   /** The engine arm that builds a template with holes as `term` says (its `substitution` case, read under the name `name`). */
   templateArm: (view: TemplateView, term: Term, name: string, where: string) => number;
@@ -1157,7 +1173,23 @@ class ArmCompiler {
 
   /** A child's value read as a child (vNeed), its rule noted: the check is dropped where that
    * rule can build no missing value (planShape's reachability pass). */
-  private need(item: Expr, slot: Slot): Expr { const e: Expr = { k: 'vNeed', e: item }; this.cx.needRule.set(e, slot.rule); return e; }
+  private need(item: Expr, slot: Slot): Expr {
+    const e: Expr = { k: 'vNeed', e: item };
+    this.cx.needRule.set(e, slot.rule);
+    this.claim(e, this.numbers(slot), 'in');   // (not on the item: dropNeeds puts it in e's place)
+    return e;
+  }
+  /** Notes which slots `e` finds or reads (Claim), those numbered t0..t1 of the scope: held against every layout of the arm (slot-proof.ts). */
+  private claim(e: Expr, range: [number, number] | null, is: Claim['is'], scope?: { lo: string | Expr; hi: string | Expr }): Expr {
+    if (range === null) return e;
+    const [t0, t1] = range, x = (y: string | Expr): Expr => (typeof y === 'string' ? v(y) : y);
+    this.cx.claims.set(e, is === 'in' ? { is, t0, t1 } : { is, t0, t1, from: x(scope!.lo), to: x(scope!.hi) });
+    return e;
+  }
+  /** The slots a claim about a child covers: its scope's, and in the arm's own the children before the steps too (a led's left). */
+  private where(r: { slot: Slot; scope: CScope }): { lo: string; hi: string } { return r.scope.arm && this.pos.has(r.slot.node) ? { lo: 'b', hi: r.scope.hi } : r.scope; }
+  /** The numbers a claim names a child by; null: an operator form's child or a template's part, whose place is the form's own. */
+  private numbers(slot: Slot): [number, number] | null { return this.known.has(slot.node) || (slot.kind !== 'branch' && !this.num.tagOf.has(slot.node)) ? null : this.range(slot); }
   private bindVal(e: Expr, out: Stmt[]): string { const t = this.tmp(); out.push({ k: 'let', name: t, ty: VAL as never, init: e }); return t; }
   private bindInt(e: Expr, out: Stmt[], ty: 'int' | 'idx' = 'int'): string { const t = this.tmp(); out.push({ k: 'let', name: t, ty, init: e }); return t; }
 
@@ -1190,7 +1222,7 @@ class ArmCompiler {
     if (p0 !== undefined && r.scope.arm) return { idx: bin('add', v('b'), int(p0)), sure: true };
     const p = this.at?.pos.get(node);
     if (!p) return null;
-    const sure = p.conds.every((c) => r.scope.taken.has(c));
+    const sure = p.conds !== null && p.conds.every((c) => r.scope.taken.has(c));
     if (p.lo !== null && p.rec === null) return { idx: p.lo === 0 ? v(r.scope.origin) : bin('add', v(r.scope.origin), int(p.lo)), sure };
     // Past a variable-width item of the arm: from the stack length recorded after it.
     if (p.lo !== null && this.recOk) { const q = this.rec(p.rec!); return { idx: p.lo === 0 ? q : bin('add', q, int(p.lo)), sure }; }
@@ -1233,14 +1265,18 @@ class ArmCompiler {
    * when there is one (a check of that one slot when the item may be absent), else a scan. */
   private find(r: { slot: Slot; rest: RuleExpr[]; scope: CScope }, out: Stmt[]): { idx: string; sure: boolean } {
     const f = this.fixedAt(r);
-    if (f && f.sure) { this.reads.fixed++; return { idx: this.bindInt(f.idx, out), sure: true }; }
+    const nums = this.numbers(r.slot), says = (e: Expr): Expr => this.claim(e, nums, 'first', this.where(r));
+    // (an alternation that is there may have taken a branch that left nothing: its first slot is looked for)
+    if (f && f.sure && !this.mayBeNone(r.slot)) { this.reads.fixed++; return { idx: this.bindInt(says({ ...f.idx }), out), sure: true }; }
     const [t0, t1] = this.range(r.slot);
     this.want(r.slot, 'first');
-    if (f && !startsMarked(r.slot.node)) { this.reads.checked++; return { idx: this.bindInt(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1)), out), sure: false }; }
+    if (f && !startsMarked(r.slot.node)) { this.reads.checked++; return { idx: this.bindInt(says(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1))), out), sure: false }; }
     this.reads.scan++;
     const w = this.bounds(r.scope, r.slot.node);
-    return { idx: this.bindInt(call('slotFind', f ? f.idx : w.lo, w.hi, int(t0), int(t1)), out), sure: false };
+    return { idx: this.bindInt(says(call('slotFind', f ? f.idx : w.lo, w.hi, int(t0), int(t1))), out), sure: false };
   }
+  /** Whether `slot` is an alternation with a branch that can leave no slot. (A template's part has its own case: branchCase.) */
+  private mayBeNone(slot: Slot): boolean { return slot.kind === 'branch' && !this.known.has(slot.node) && canBeEmpty(slot.node); }
   /** The index of the single item of `name` (-1: absent), as an int variable; `sure`: never -1. */
   private one(s: CScope, name: string, out: Stmt[]): { idx: string; slot: Slot; scope: CScope; sure: boolean } {
     const r = this.resolve(s, name);
@@ -1290,6 +1326,17 @@ class ArmCompiler {
   private present(s: CScope, name: string, out: Stmt[]): Expr {
     if (this.lookupVar(s, name)) no('present of a nodes variable');
     const r = this.resolve(s, name);
+    if (this.mayBeNone(r.slot)) {
+      // No slot shows that such an alternation is there. At a fixed place it is; the item of a list is there where an iteration is.
+      if (this.fixedAt(r)?.sure) return { k: 'bool', v: true };
+      const q = r.rest.at(-1), body = q === undefined || !isListQ(q) || r.rest.filter(isListQ).length > 1 ? undefined : q.type === 'sep' ? q.element : (q as { body: RuleExpr }).body;
+      if (q !== undefined && body !== undefined && body === r.slot.node) {
+        if (!this.marked.has(body)) this.marked.set(body, -2 - this.marked.size);
+        const mt = this.marked.get(body)!, w = this.bounds(r.scope, q);
+        this.reads.scan++;
+        return bin('ge', v(this.bindInt(this.claim(call('slotFind', w.lo, w.hi, int(mt), int(mt)), [mt, mt], 'first', r.scope), out)), int(0));
+      }
+    }
     const f = this.find(r, out);
     return f.sure ? { k: 'bool', v: true } : bin('ge', v(f.idx), int(0));
   }
@@ -1299,11 +1346,11 @@ class ArmCompiler {
       const p = this.at?.pos.get(slot.node);
       if (p && p.hi !== null && scope.hiOk && !slot.quants.slice(scope.base.length).some(isListQ)) {
         this.reads.fixed++;
-        return call('srcText', call('slotOff', v(idx)), call('slotEnd', bin('sub', v(scope.hi), int(p.hi + 1))));
+        return call('srcText', call('slotOff', v(idx)), this.claim(call('slotEnd', bin('sub', v(scope.hi), int(p.hi + 1))), this.range(slot), 'end', scope));
       }
       const [t0, t1] = this.range(slot);
       const end = slot.quants.slice(scope.base.length).some(isListQ) ? null : this.lastOf(slot, v(idx));
-      if (end) { this.reads.fixed++; return call('srcText', call('slotOff', v(idx)), call('slotEnd', end)); }
+      if (end) { this.reads.fixed++; return call('srcText', call('slotOff', v(idx)), this.claim(call('slotEnd', end), this.range(slot), 'end', scope)); }
       this.reads.scan++;
       this.want(slot, 'last');
       const hi = this.bounds(scope, slot.node).hi, last = this.bindInt(this.separated(slot.node, call('slotFindLast', v(idx), hi, int(t0), int(t1)), hi), out);
@@ -1315,15 +1362,15 @@ class ArmCompiler {
     const b = this.lookupVar(s, name);
     if (b) return v(edge === 'start' ? b.start : b.end);
     const r = this.resolve(s, name);
-    const f = this.fixedAt(r);
-    if (f && f.sure && (r.slot.kind !== 'branch' || this.known.has(r.slot.node))) { this.reads.fixed++; return call(edge === 'start' ? 'slotOff' : 'slotEnd', f.idx); }
+    const f = this.fixedAt(r), nums = this.numbers(r.slot), says = (e: Expr): Expr => this.claim(e, nums, edge === 'start' ? 'first' : 'last', this.where(r));
+    if (f && f.sure && (r.slot.kind !== 'branch' || this.known.has(r.slot.node))) { this.reads.fixed++; return says(call(edge === 'start' ? 'slotOff' : 'slotEnd', f.idx)); }
     // An alternation there for sure whose branches all leave the same number of slots (one at least).
     const w = r.slot.kind === 'branch' ? this.at?.width(r.slot.node) ?? null : null;
-    if (f && f.sure && w !== null && w >= 1) { this.reads.fixed++; return edge === 'start' ? call('slotOff', f.idx) : call('slotEnd', w === 1 ? f.idx : bin('add', f.idx, int(w - 1))); }
+    if (f && f.sure && w !== null && w >= 1) { this.reads.fixed++; return says(edge === 'start' ? call('slotOff', f.idx) : call('slotEnd', w === 1 ? f.idx : bin('add', f.idx, int(w - 1)))); }
     const [t0, t1] = this.range(r.slot);
     // One item at a known position that may be absent: the check of that slot (the scan's result).
     this.want(r.slot, edge === 'start' ? 'first' : 'last');
-    if (f && r.slot.kind !== 'branch') { this.reads.checked++; return call(edge === 'start' ? 'slotOff' : 'slotEnd', v(this.bindInt(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1)), out))); }
+    if (f && r.slot.kind !== 'branch') { this.reads.checked++; return call(edge === 'start' ? 'slotOff' : 'slotEnd', v(this.bindInt(says(call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(t0), int(t1))), out))); }
     this.reads.scan++;
     const sw = this.bounds(r.scope, r.slot.node);
     const i = this.bindInt(edge === 'start' ? call('slotFind', sw.lo, sw.hi, int(t0), int(t1)) : this.separated(r.slot.node, call('slotFindLast', sw.lo, sw.hi, int(t0), int(t1)), sw.hi), out);
@@ -1340,7 +1387,7 @@ class ArmCompiler {
     const el = q.type === 'sep' ? q.element : q.type === 'quantifier' ? q.body : null;
     if (el !== r.slot.node || this.at.width(el) !== 1 || this.at.top.get(el) !== q || this.marked.has(el)) return null;
     const p = this.at.pos.get(q);
-    if (!p || p.lo === null || !p.conds.every((c) => r.scope.taken.has(c)) || (this.at.after.get(q) === undefined && p.hi !== 0)) return null;
+    if (!p || p.lo === null || p.conds === null || !p.conds.every((c) => r.scope.taken.has(c)) || (this.at.after.get(q) === undefined && p.hi !== 0)) return null;
     this.strided.add(el);
     const o = p.rec === null ? v('b') : this.rec(p.rec);
     return { start: p.lo === 0 ? o : bin('add', o, int(p.lo)), step: q.type === 'sep' ? 2 : 1 };
@@ -1348,17 +1395,19 @@ class ArmCompiler {
   /** The end of an iteration's last named slot: where the body's last named leaf is there in
    * every iteration at a fixed offset, that slot's end; else namedEnd (which reads every named tag). */
   private namedEndOf(it: CScope, item: RuleExpr): Expr {
-    const leaves: RuleExpr[] = [];
-    const walk = (e: RuleExpr): void => {
-      if (this.num.tagOf.has(e)) { leaves.push(e); return; }
-      if (e.type === 'group' || e.type === 'quantifier') walk(e.body);
-      else if (e.type === 'sep') walk(e.element);
-      else if (e.type === 'seq' || e.type === 'alt') e.items.forEach(walk);
+    // (a leaf of a repetition inside this one has its position in THAT one's iteration: null)
+    const leaves: (RuleExpr | null)[] = [];
+    const walk = (e: RuleExpr, own = true): void => {
+      if (this.num.tagOf.has(e)) { if ((this.num.tagOf.get(e)! & 1) === 0) leaves.push(own ? e : null); return; }
+      if (e.type === 'group') walk(e.body, own);
+      else if (e.type === 'quantifier') walk(e.body, own && !isListQ(e));
+      else if (e.type === 'sep') walk(e.element, false);
+      else if (e.type === 'seq' || e.type === 'alt') e.items.forEach((x) => walk(x, own));
     };
     walk(item);
-    const last = leaves.filter((e) => (this.num.tagOf.get(e)! & 1) === 0).pop();
+    const last = leaves.pop();
     const p = last && this.at?.pos.get(last);
-    if (p && p.lo !== null && p.rec === null && p.conds.length === 0) { this.reads.fixed++; return call('slotEnd', p.lo === 0 ? v(it.origin) : bin('add', v(it.origin), int(p.lo))); }
+    if (p && p.lo !== null && p.rec === null && p.conds?.length === 0) { this.reads.fixed++; return call('slotEnd', p.lo === 0 ? v(it.origin) : bin('add', v(it.origin), int(p.lo))); }
     this.wants.all = true;
     return call('namedEnd', v(it.lo), v(it.hi));
   }
@@ -1402,11 +1451,11 @@ class ArmCompiler {
     const f = this.fixedAt({ slot: r.slot, rest: r.rest.slice(0, at), scope: r.scope }, q);
     if (f) this.reads.checked++; else this.reads.scan++;
     const iw = this.bounds(r.scope, q);
-    out.push({ k: 'let', name: m, ty: 'int', init: f ? call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(mt), int(mt)) : call('slotFind', iw.lo, iw.hi, int(mt), int(mt)) });
+    out.push({ k: 'let', name: m, ty: 'int', init: this.claim(f ? call('slotAt', f.idx, v(r.scope.lo), v(r.scope.hi), int(mt), int(mt)) : call('slotFind', iw.lo, iw.hi, int(mt), int(mt)), [mt, mt], 'first', r.scope) });
     const w = this.at?.width(body) ?? null;
     if (w !== null) this.reads.checked++; else this.reads.scan++;
     const loop: Stmt[] = [
-      { k: 'let', name: nx, ty: 'int', init: w !== null ? call('slotAt', bin('add', v(m), int(1 + w + (q.type === 'sep' ? 1 : 0))), v(r.scope.lo), v(r.scope.hi), int(mt), int(mt)) : call('slotFind', bin('add', v(m), int(1)), iw.hi, int(mt), int(mt)) },
+      { k: 'let', name: nx, ty: 'int', init: this.claim(w !== null ? call('slotAt', bin('add', v(m), int(1 + w + (q.type === 'sep' ? 1 : 0))), v(r.scope.lo), v(r.scope.hi), int(mt), int(mt)) : call('slotFind', bin('add', v(m), int(1)), iw.hi, int(mt), int(mt)), [mt, mt], 'first', { lo: bin('add', v(m), int(1)), hi: r.scope.hi }) },
       { k: 'let', name: ih, ty: 'idx', init: iw.hi },
       { k: 'if', c: bin('ge', v(nx), int(0)), then: [{ k: 'set', name: ih, e: v(nx) }] },
     ];
@@ -1497,7 +1546,7 @@ class ArmCompiler {
               : [{ k: 'vPush', list: l, e: this.need(item, r.slot) } as Stmt]),
             { k: 'set', name: i, e: bin('add', v(i), int(stride?.step ?? 1)) },
           ] });
-          return { k: 'vList', e: v(l) };
+          return this.claim({ k: 'vList', e: v(l) }, this.numbers(r.slot), 'all', r.scope);
         }
         const o = this.one(s, t.name, out);
         const item = this.childVal(v(o.idx), o.slot, out);
@@ -1506,8 +1555,9 @@ class ArmCompiler {
       case 'text': {
         if (t.name === undefined) return call('textSpan', v('off'), v('end'));
         if (t.to !== undefined) return call('textSpan', this.spanEdge(s, t.name, 'start', out), this.spanEdge(s, t.to, 'end', out));
-        const o = this.one(s, t.name, out);
-        return this.ifThere(o, (b) => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => ({ k: 'vAbsent' }), out);
+        // (of an alternation at a fixed place that took a branch with no slot: the empty text)
+        const o = this.one(s, t.name, out), none = this.mayBeNone(o.slot) && this.fixedAt(this.resolve(s, t.name))?.sure === true;
+        return this.ifThere(o, (b) => call('textSpan', ...this.text(o.idx, o.slot, o.scope, b).args), () => (none ? call('textSpan', v('off'), v('off')) : { k: 'vAbsent' }), out);
       }
       case 'cook': {
         this.cooks.add(t.fn as CookFn);   // the loader refuses a shape the checks' own (CHECK_COOK_FNS)
@@ -1522,8 +1572,10 @@ class ArmCompiler {
       }
       case 'present': case 'and': case 'or': case 'not': return this.boolVal(this.bool(t, s, out), out);
       case 'armOf': {
+        // (the branch is told by its own slots; the alternation's place is not asked: a branch that left nothing has none)
+        const r = this.resolve(s, t.name);
+        if (r.slot.kind === 'branch' && !r.rest.some(isListQ)) return this.branchCase(r.slot, r.scope, out, (_bn, name) => ({ k: 'vConst', v: name }), () => ({ k: 'vAbsent' }));
         const o = this.one(s, t.name, out);
-        if (o.slot.kind === 'branch') return this.branchCase(o.slot, o.scope, out, (_bn, name) => ({ k: 'vConst', v: name }), () => ({ k: 'vAbsent' }));
         return this.ifThere(o, () => call('slotArmName', v(o.idx)), () => ({ k: 'vAbsent' }), out);
       }
       case 'node': {
@@ -1754,7 +1806,7 @@ class ArmCompiler {
     rs.forEach(([t0, t1], b) => {
       if (b === empty[0]) return;
       if (f || first !== null) this.reads.checked++; else this.reads.scan++;
-      const c = bin('ge', v(this.bindInt(f ? call('slotAt', f.idx, v(scope.lo), v(scope.hi), int(t0), int(t1)) : first !== null ? call('slotAt', v(first), v(scope.lo), v(scope.hi), int(t0), int(t1)) : call('slotFind', from, bw.hi, int(t0), int(t1)), level)), int(0));
+      const c = bin('ge', v(this.bindInt(this.claim(f ? call('slotAt', f.idx, v(scope.lo), v(scope.hi), int(t0), int(t1)) : first !== null ? call('slotAt', v(first), v(scope.lo), v(scope.hi), int(t0), int(t1)) : call('slotFind', from, bw.hi, int(t0), int(t1)), t0 <= t1 ? [t0, t1] : null, 'first', scope), level)), int(0));
       const then: Stmt[] = []; then.push({ k: 'set', name: x, e: taken(b, names[b]!, then) });
       const els: Stmt[] = [];
       level.push({ k: 'if', c, then, else: els });

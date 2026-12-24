@@ -14,7 +14,7 @@ import { rustTarget } from '../src/targets/target-rust.ts';
 import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { evaluateShape, defineShape } from '../src/shape/shape2-eval.ts';
-import { absent, branch, c, child, cook, field as of, fold, iff, list, map, match, node, onKind, or, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
+import { absent, armOf, branch, c, child, cook, field as of, fold, iff, list, map, match, node, not as not_, onKind, or, orElse, present, spread, syn, text, v } from '../src/shape/shape2-schema.ts';
 import type { Term } from '../src/shape/shape2-schema.ts';
 import { alt, token, rule, defineGrammar, many, many1, not, opt, plus, oneOf, range, sep, arm, field, left } from '../src/api.ts';
 import { cachedRustc } from './build-cache.ts';
@@ -132,6 +132,42 @@ fn values_of(b: &Ast, a: &Ast) -> f64 { let ProgramValue::Program(p) = a.root();
     D: { dashes: node('Dashes', {}), stmt: child('stmt') },
     P: { program: node('P', { body: child('stmt') }) },
   } }), ['<a;', '<a b c.d;', '<a.b+c+d.e f;', '<a>/b;', '<a.b c d>e f.g/h.i+j;', '<a b>c;', 'x;', 'x - a!;', 'x - a - b! - c - d;', 'x - a - b;', 'x - a - b!- ;', '( - a -;', '( - a - b -;', '( -;', '( +;', '<a <b;', '']);
+}
+
+// A branch that is an optional (`give` alone, `give a`): that the branch is taken does not say that its item is there. Read as if it were,
+// the slot past the arm's own held what an abandoned attempt had left (`(a, b); give;` gave `b` in TypeScript; shape-plan.ts Pos.conds).
+// Such a branch that left nothing is still the branch taken (`[ | , ];`: two holes), its text is empty; and the text of an alternation goes to
+// the last delimiter of the list it ends in (`< + a, >;`). The proof (slot-proof.ts) must refuse none of these: the emission would throw.
+{
+  const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const E = rule(() => [
+    arm('give', 'give', field('what', alt(arm('star', '*', field('all', E)), arm('some', opt(field('one', E)))))),
+    arm('tuple', '(', sep(field('of', E), ','), ')'), arm('name', not('give'), field('id', ID)),
+    arm('list', '[', field('head', alt(arm('none', opt(field('word', ID))), arm('mark', '!'))), '|', sep(field('el', alt(arm('hole', opt(field('x', E))), arm('all', '*', field('y', E)))), ','), ']'),
+    arm('run', '<', field('of', alt(arm('many', '+', sep(field('z', ID), ',')), arm('one', '-'))), '>'),
+  ]);
+  const P = rule(() => [arm('program', many(field('item', E), ';'))]);
+  const g = defineGrammar({ name: 'optbranch', tokens: { WS, ID }, rules: { E, P }, entry: P });
+  const shape = defineShape(g, { name: 'optbranch-ast', rules: {
+    E: {
+      give: branch('what', { star: node('GiveAll', { of: child('all') }), some: node('Give', { bare: not_(present('one')), of: orElse(child('one'), c(null)) }) }),
+      tuple: node('Tuple', { of: child('of') }), name: node('Name', { name: text('id') }),
+      list: node('List', { head: text('head'), is: armOf('head'), any: present('el'), els: map('el', node('El', { is: armOf('el') })) }), run: node('Run', { of: text('of') }),
+    },
+    P: { program: node('P', { body: child('item') }) },
+  } });
+  const texts = ['[ | ];', '[ a | a, , * b ];', '[ ! | , ];', '(a, b); [ | , , ];', '< + a, b >;', '< + a, >;', '< + >; < - >;', 'give;', 'give a;', 'give * a;', '(a, b); give;', '(a, give);', '(a, (b, c), give);', '(a, b); give give;', '(a, b); give * give;', 'give *;'];
+  check('optbranch', shape, texts);
+  const file = join(TMP, 'optbranch.ts');
+  writeFileSync(file, emitParser(g, tsTarget, { shape }));
+  const ts = await import(pathToFileURL(file).href);
+  for (const src of texts) {
+    let got: string;
+    try { got = `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(ts.parse(src)))))}`; } catch (e) { got = /Parse error|Unexpected/i.test(String(e)) ? 'R' : String(e); }
+    rows++;
+    if (got !== want(shape, src)) { failures++; console.error(`✗ optbranch in TypeScript ${JSON.stringify(src)}:\n    ${got}\n    ${want(shape, src)}`); }
+  }
 }
 
 // Lists whose elements have several forms, each with its own values (`^ …` and `_ …`), and a list inside such an element: read whole, or after
