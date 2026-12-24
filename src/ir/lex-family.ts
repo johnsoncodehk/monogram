@@ -31,7 +31,7 @@ import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
 import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
-import { TEXT_UNITS, oneUnit, unitLen } from '../grammar/text-units.ts';
+import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
 const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
@@ -1032,16 +1032,14 @@ const rawFind = (b: LexScan, end: string): Stmt[] => [
   let_('q', b.find('p', end)),
   while_(and(lt('q', len('s')), not(rawNameEnds(add('q', litLen(end))))), [set('q', b.find(add('q', I(1)), end))]),
 ];
-// The longer of two texts in every target's units; both together where the targets differ on it.
-const longerIn = (a: string, b: string): string => [a, b].find((t) => TEXT_UNITS.every((u) => unitLen(t, u) === Math.max(unitLen(a, u), unitLen(b, u)))) ?? a + b;
 // A raw body ends at q, where tagOpen + closeMarker (`close`), the open tag's name s[a, b) and what ends a name were found
 // (or at the end of the text, read to there): (q, kid, look) with look widened over that read: behind the name as far as the
-// longer of the tagClose and the closeMarker (both, where it depends on the target's units which that is).
+// longer of the tagClose and the closeMarker.
 // (A shorter record would do no harm today, and no test finds one: no token before the end of the close tag's tagClose is a
 // restart point, because all of them stand in the tag's frame.)
 const rawRet = (e: ElementPlan, kid: Ex): Stmt[] => [
   let_('r', 'q'),
-  if_(lt('q', len('s')), [set('r', add(add(add('q', litLen(e.tagOpen + e.closeMarker)), sub('b', 'a')), litLen(longerIn(e.tagClose, e.closeMarker))))]),
+  if_(lt('q', len('s')), [set('r', add(add(add('q', litLen(e.tagOpen + e.closeMarker)), sub('b', 'a')), litLen([e.tagClose, e.closeMarker])))]),
   if_(gt('r', 'look'), [set('look', 'r')]),
   retN('q', kid, 'look'),
 ];

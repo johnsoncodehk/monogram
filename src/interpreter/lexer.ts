@@ -167,6 +167,30 @@ const codesOf = (chars: readonly string[] = []): ReadonlySet<number> => new Set(
 const sticky = (pattern: TokenPattern, flags = 'y'): RegExp => new RegExp(`(?:${tokenPatternSource({ pattern })})`, flags);
 // Whether `re` (sticky) matches at `at`; its end is then re.lastIndex.
 const matches = (re: RegExp, source: string, at: number): boolean => { re.lastIndex = at; return re.test(source); };
+// A token that is one class of characters and then, as often as they come, characters of a class (a plain name, a number):
+// a table over ASCII, bit 1 a character it begins with, bit 2 one it goes on with, or null for any other pattern. Nothing
+// follows the repeat and nothing bounds it, so there is nothing to give back. The pattern says whether a token is one; the
+// table is what `re`, the token's own regex, answers about each character. That is some 300 questions, more than a short
+// text asks: the lexer has the table made at a token's RUN_FROM-th try, not when the parser is built.
+const RUN_FROM = 500;
+function isRunToken(pattern: TokenPattern): boolean {
+  const isClass = (p: TokenPattern | undefined): boolean => typeof p === 'object' && p.type === 'charClass';
+  const isRun = (p: TokenPattern | undefined, min: number): boolean => typeof p === 'object' && p.type === 'repeat' && p.greedy && p.min === min && p.max === undefined && isClass(p.body);
+  return isRun(pattern, 1) || (typeof pattern === 'object' && pattern.type === 'seq' && pattern.items.length === 2 && isClass(pattern.items[0]) && isRun(pattern.items[1], 0));
+}
+export function runOf(pattern: TokenPattern, re: RegExp): Uint8Array | null {
+  if (!isRunToken(pattern)) return null;
+  const ascii = Array.from({ length: 128 }, (_, c) => String.fromCharCode(c)), first = ascii.find((c) => matches(re, c, 0));
+  return first === undefined ? null : Uint8Array.from(ascii, (c) => (matches(re, c, 0) ? 1 : 0) | (matches(re, first + c, 0) && re.lastIndex === 2 ? 2 : 0));
+}
+// The end of the run at `at`, or -1: none begins there, or a character beyond ASCII is in it or right behind it, which only
+// the regex can tell.
+export function runEnd(run: Uint8Array, source: string, at: number): number {
+  let c = source.charCodeAt(at);
+  if (!(c < 128 && (run[c]! & 1) !== 0)) return -1;
+  do c = source.charCodeAt(++at); while (c < 128 && (run[c]! & 2) !== 0);
+  return c > 127 ? -1 : at;
+}
 const declOf = (spec: LexSpec, name: string, what: string): TokenDecl => {
   const d = spec.tokens.find((t) => t.name === name);
   if (d === undefined) throw new Error(`${what}: no token named '${name}'`);
@@ -216,7 +240,7 @@ export function compileTokenizer(spec: LexSpec, recovering = false): (source: st
     if (anchors.has('start') && anchors.has('lineStart')) throw new Error(`lexer: token ${t.name} has both a start() and a lineStart() anchor`);
     const flags = anchors.has('lineStart') ? 'ym' : 'y', block = tokenBlockPatternSource(t);
     return {
-      name: t.name, k: ids.k(t.name), pattern: t.pattern, re: new RegExp(`(?:${tokenPatternSource(t)})`, flags), first: tokenPatternFirstCharSet(t),
+      name: t.name, k: ids.k(t.name), pattern: t.pattern, re: new RegExp(`(?:${tokenPatternSource(t)})`, flags), run: null as Uint8Array | null, tries: !block && isRunToken(t.pattern) ? RUN_FROM : 0, first: tokenPatternFirstCharSet(t),
       // the pattern outside flow delimiters, where the token has one of its own
       blockRe: block ? new RegExp(`(?:${block})`, flags) : null, blockFirst: block ? tokenBlockPatternFirstCharSet(t) : null, blockOnly: !!t.blockOnly,
       prefix: identPrefix.get(ids.k(t.name)), skip: t.flags.includes('skip'), isRegex: t.flags.includes('regex'), isString: !!t.string, gate: spec.gates?.[t.name] ?? null,
@@ -386,8 +410,13 @@ export function compileTokenizer(spec: LexSpec, recovering = false): (source: st
         const demand = s.forced?.get(pos);
         if (!(demand ?? !prevIsValue())) continue;
       } else if (m.gate !== null && !((s.goal & m.gate.mask) === m.gate.val && (!m.gate.first || s.pendingNl || s.toks.length === 0))) continue;
-      if (!matches(re, source, pos)) continue;
-      let end = re.lastIndex, text = source.slice(pos, end);
+      if (m.tries > 0 && --m.tries === 0) m.run = runOf(m.pattern, re);
+      let end = m.run === null ? -1 : runEnd(m.run, source, pos);
+      if (end < 0) {
+        if (!matches(re, source, pos)) continue;
+        end = re.lastIndex;
+      }
+      let text = source.slice(pos, end);
       if (lines !== null) {
         const r = lines.matched(m, text);
         if (r === 'taken') return true;
@@ -408,7 +437,7 @@ export function compileTokenizer(spec: LexSpec, recovering = false): (source: st
     }
     for (let i = 0; i < start.puncts.length; i++) {
       const p = start.puncts[i]!;
-      if (!source.startsWith(p.lit, pos)) continue;
+      if (p.lit.length > 1 && !source.startsWith(p.lit, pos)) continue;   // (its first character is `cc`)
       if (p.notBefore !== null && inSet(source.charCodeAt(pos + p.lit.length), p.notBefore)) continue;
       if (p.lit === '(') {
         const prev = s.toks[s.toks.length - 1];
