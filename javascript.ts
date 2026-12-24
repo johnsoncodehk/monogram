@@ -1348,7 +1348,7 @@ const javascript = defineGrammar({
   // VS Code packaging (`--vscode`): `<` `>` in the unbalanced scopes are operators or a tag's, not brackets.
   manifest: {
     extensions: ['.js', '.mjs', '.cjs'],
-    embeddedLanguages: { 'meta.tag.js': 'jsx-tags', 'meta.embedded.expression.js': 'javascript' },
+    embeddedLanguages: { 'meta.tag.js': 'jsx-tags', 'meta.tag.attributes.js': 'javascript', 'meta.embedded.expression.js': 'javascript' },
     unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
   },
 });

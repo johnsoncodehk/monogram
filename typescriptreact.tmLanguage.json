@@ -591,6 +591,7 @@
                 }
               },
               "end": "(?=/?>|</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+              "contentName": "meta.tag.attributes.tsx",
               "patterns": [
                 {
                   "include": "#jsx-tag-type-arguments"

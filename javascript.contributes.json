@@ -18,6 +18,7 @@
         "path": "./javascript.tmLanguage.json",
         "embeddedLanguages": {
           "meta.tag.js": "jsx-tags",
+          "meta.tag.attributes.js": "javascript",
           "meta.embedded.expression.js": "javascript"
         },
         "unbalancedBracketScopes": [

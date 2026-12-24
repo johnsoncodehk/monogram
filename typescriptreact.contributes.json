@@ -16,6 +16,7 @@
         "path": "./typescriptreact.tmLanguage.json",
         "embeddedLanguages": {
           "meta.tag.tsx": "jsx-tags",
+          "meta.tag.attributes.tsx": "typescriptreact",
           "meta.embedded.expression.tsx": "typescriptreact"
         },
         "unbalancedBracketScopes": [

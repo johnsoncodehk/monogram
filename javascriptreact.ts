@@ -8,6 +8,6 @@ const base = { ...javascript, tokens: javascript.tokens.filter((t) => t.when ===
 // The `.jsx` grammar: the JavaScript base + the JSX layer.
 export default withJsx(base, { name: 'javascriptreact', scopeName: 'source.js.jsx', spreadOperand: 'Expr', manifest: {
   extensions: ['.jsx'],
-  embeddedLanguages: { 'meta.tag.js.jsx': 'jsx-tags', 'meta.embedded.expression.js.jsx': 'javascriptreact' },
+  embeddedLanguages: { 'meta.tag.js.jsx': 'jsx-tags', 'meta.tag.attributes.js.jsx': 'javascriptreact', 'meta.embedded.expression.js.jsx': 'javascriptreact' },
   unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
 } });

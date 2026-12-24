@@ -828,6 +828,18 @@ for (const c of cases) {
       const scopes = [...Object.keys(g.embeddedLanguages ?? {}), ...(g.unbalancedBracketScopes ?? []), ...Object.keys(g.tokenTypes ?? {}).flatMap(k => k.split(' '))];
       for (const scope of scopes) if (!new RegExp(`[" ]${scope.replace(/\./g, '\\.')}[." ]`).test(base)) fail(`${g.scopeName}: the manifest names ${scope}, which the grammar never writes`);
     }
+    // The language VS Code takes at the START of a line decides which comment Ctrl+/ writes: `//` between the attributes of a
+    // tag over lines, `{/* */}` between its children (which is a syntax error between attributes).
+    const IDS = ['', 'typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'jsx-tags'];
+    const tag = ['const a = <A', '    b={c}', '    d="e"', '    {...f}>', '    text', '    <i/>', '  </A>;'];
+    for (const id of ['typescriptreact', 'javascript', 'javascriptreact']) {
+      const m = contributes.grammars.find((g: { language?: string }) => g.language === id);
+      const g = (await makeRegistry().loadGrammarWithConfiguration(m.scopeName, IDS.indexOf(id), { embeddedLanguages: Object.fromEntries(Object.entries(m.embeddedLanguages as Record<string, string>).map(([s, l]) => [s, IDS.indexOf(l)])) }))!;
+      let stack = INITIAL;
+      const got = tag.map(l => { const r = g.tokenizeLine2(l, stack); stack = r.ruleStack; return IDS[r.tokens[1] & 255]; });
+      const want = [id, id, id, id, 'jsx-tags', 'jsx-tags', 'jsx-tags'];
+      if (got.join() === want.join()) passed++; else fail(`${id}: the lines of a tag are ${got.join(' ')}, expected ${want.join(' ')}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

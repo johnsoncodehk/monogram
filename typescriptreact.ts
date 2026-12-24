@@ -10,6 +10,6 @@ import { withJsx } from './jsx.ts';
 
 export default withJsx(typescript, { name: 'typescriptreact', scopeName: 'source.tsx', spreadOperand: 'Expression', manifest: {
   extensions: ['.tsx'],
-  embeddedLanguages: { 'meta.tag.tsx': 'jsx-tags', 'meta.embedded.expression.tsx': 'typescriptreact' },
+  embeddedLanguages: { 'meta.tag.tsx': 'jsx-tags', 'meta.tag.attributes.tsx': 'typescriptreact', 'meta.embedded.expression.tsx': 'typescriptreact' },
   unbalancedBracketScopes: ['keyword.operator.relational', 'storage.type.function.arrow', 'keyword.operator.bitwise.shift', 'keyword.operator.assignment', 'punctuation.definition.tag'],
 } });

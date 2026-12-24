@@ -967,9 +967,12 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     ] as TmPattern[],
   });
   const tagRest = [...tagTypeArgsInclude, { include: `#${K('attributes')}` }];
+  // What stands behind a tag's name is a content of its own: an editor maps it to the host language, whose line comment
+  // may stand between attributes (the tag's own language has the comment of the children, `{/* */}` in JSX).
+  const attributesScope = `meta.tag.attributes.${langName}`;
   /** The patterns of a close tag's name `re`, with its attributes when the rules give it any. */
   const closeNameOf = (re: string, captures: Record<string, TmCapture>): TmPattern =>
-    view.closeAttrs ? { begin: re, beginCaptures: captures, end: `(?=${tagEndAlt})`, patterns: [{ include: `#${K('attributes')}` }] } : { match: re, captures };
+    view.closeAttrs ? { begin: re, beginCaptures: captures, end: `(?=${tagEndAlt})`, contentName: attributesScope, patterns: [{ include: `#${K('attributes')}` }] } : { match: re, captures };
   // What follows a tag's name on its line: white space, a comment, the tag's end, type arguments, or anything when a self-close follows before any tag close (the half-typed `<a: />`).
   const tagFollow = `(?:\\s|${commentOpeners(grammar).map(t => `${escapeRegex(t)}|`).join('')}${tagEndAlt}|${o}|[^${escapeForCharClass(region.tagClose)}]*${selfCloseTok})`;
   const childrenRegion = (begin: string): TmPattern => ({
@@ -983,8 +986,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   // Inside the children a lone `tagOpen` at a line's end can only be a tag whose name is on a later line (#825).
   result[K('element')] = elementRegion(`\\s*(?:${starts}|$)`,
     [
-      { begin: nameRe, beginCaptures: nameCaptures(1), end: tagStop, patterns: tagRest },
-      ...view.dynamicTag ? [{ begin: `(?=${escapeRegex(region.hole.open)})`, end: tagStop, patterns: [hole, ...tagRest] }] : [],
+      { begin: nameRe, beginCaptures: nameCaptures(1), end: tagStop, contentName: attributesScope, patterns: tagRest },
+      ...view.dynamicTag ? [{ begin: `(?=${escapeRegex(region.hole.open)})`, end: tagStop, contentName: attributesScope, patterns: [hole, ...tagRest] }] : [],
     ],
     [...view.dynamicTag ? [hole] : [], closeNameOf(nameRe, nameCaptures(1))],
     [childrenRegion(`(${c})`)]);
@@ -1022,7 +1025,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
       const unless = decl.unlessBodyStarts !== undefined ? `(?!${tokenPatternToRegex(decl.unlessBodyStarts)})` : '';
       const rawName = `(${tagRe})`, rawCaptures = { '1': { name: nameScope } };
       result[key] = elementRegion(`\\s*${tagRe}${tagFollow}`,
-        [{ begin: rawName, beginCaptures: rawCaptures, end: tagStop, patterns: [{ include: `#${K('attributes')}` }] }],
+        [{ begin: rawName, beginCaptures: rawCaptures, end: tagStop, contentName: attributesScope, patterns: [{ include: `#${K('attributes')}` }] }],
         [closeNameOf(rawName, rawCaptures)],
         [
           {

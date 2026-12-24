@@ -464,6 +464,7 @@
                 }
               },
               "end": "(?=/?>|</)|(?!\\s|$|/?>|<|\\{|\"|'|#!|//|/\\*|:|\\.|-|=|[$\\u200c\\u200d\\p{ID_Continue}$\\\\])|(?<=[\"'])(?=[$\\u200c\\u200d\\p{ID_Continue}$\\\\])",
+              "contentName": "meta.tag.attributes.js",
               "patterns": [
                 {
                   "include": "#jsx-attributes"
