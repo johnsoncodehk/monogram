@@ -1463,15 +1463,25 @@
       ]
     },
     "decorator": {
-      "match": "(@)((?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
-      "captures": {
+      "name": "meta.decorator.tsx",
+      "begin": "(@)((?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)",
+      "beginCaptures": {
         "1": {
           "name": "punctuation.decorator.tsx"
         },
         "2": {
           "name": "entity.name.function.decorator.tsx"
         }
-      }
+      },
+      "end": "(?<!\\.)(?![.(])",
+      "patterns": [
+        {
+          "include": "#nested-brackets-round"
+        },
+        {
+          "include": "$self"
+        }
+      ]
     },
     "type-operand": {
       "begin": "(?<=\\bimplements|\\bsatisfies|\\babstract|\\bfunction|\\breadonly|\\basserts|\\bextends|\\bimport|\\btypeof|\\bunique|\\binfer|\\bkeyof|\\.\\.\\.|\\bnew|=>|\\bas|\\bin|\\bis|&|\\+|-|\\.|:|=|\\|)(?=\\s*(?:(?:#!|//|/\\*).*)?$)",
@@ -1865,26 +1875,6 @@
         }
       ]
     },
-    "decorator-call": {
-      "begin": "(@)((?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=(?:\\.(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)*\\()",
-      "beginCaptures": {
-        "1": {
-          "name": "punctuation.decorator.tsx"
-        },
-        "2": {
-          "name": "entity.name.function.decorator.tsx"
-        }
-      },
-      "end": "(?<=\\))",
-      "patterns": [
-        {
-          "include": "#nested-brackets-round"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
     "bind-default": {
       "begin": "(=)(?!>)",
       "beginCaptures": {
@@ -2044,7 +2034,7 @@
     "parameter-list": {
       "patterns": [
         {
-          "include": "#decorator-call"
+          "include": "#decorator"
         },
         {
           "include": "#parameter-type-annotation"
@@ -2131,7 +2121,7 @@
           "include": "#call-signature-params"
         },
         {
-          "include": "#decorator-call"
+          "include": "#decorator"
         },
         {
           "include": "#member-initializer"

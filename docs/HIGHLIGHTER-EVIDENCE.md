@@ -693,12 +693,22 @@ Two forms were measured, in regular-expression instructions over nine real TypeS
 No word changed its colour with either. The cost is the price of a region that begins at every `=>`. The scope is left out until
 a form is found that stays under the bar.
 
-### Open: inline templates of a decorator
+### Inline templates of a decorator
 
-With our TypeScript grammar, Angular's extension does not colour the template in ``@Component({ template: `…` })``. It looks for the
-scope `meta.decorator.ts`, which we do not give. The scope waited for two others: a key of an object and a name before a `.` had
-`variable.other.readwrite`, which themes such as Ayu, Dracula and Nord colour inside `meta.decorator`, so words that had the right
-colour would have lost it. Both have VS Code's names since 2026-12-24, so the scope can come now. It is not built or measured yet.
+A decorator and its arguments (``@Component({ template: `…` })``) are a region called `meta.decorator` in TypeScript and TSX since 2026-12-24, as in VS Code's grammar.
+Angular's extension colours a template, the styles and the host bindings only inside `meta.decorator.ts`. We tried the three injections of its version 22.1.0 on both
+grammars: with ours none found its place before, and all three do now, where they do with VS Code's.
+
+Three of the ten themes colour words inside that region, and Ayu and Nord do too. They see VS Code's colours there now. The lenient judge asks each word for the look it has outside a decorator, so it calls these wrong, for VS Code's grammar as for ours.
+Tokens over the four sets, TypeScript and TSX, 10,603 of 4,514,819 in files with a decorator being inside one:
+
+| Theme | Right before, wrong now by that judge | Of these also wrong with VS Code's grammar | What changes |
+|---|---:|---:|---|
+| Night Owl | 2,008 | 2,008 | the `@` |
+| Catppuccin Mocha | 2,145 | 2,145 | mostly `(` and `)`, 1,740, and `[` and `]`, 308 |
+| Dracula | 434 | 434 | names of variables, in green |
+| Ayu, each of three | 2,487 | 2,487 | the `@` and names of variables |
+| Nord | 2,294 | 2,290 | the decorator's name; four are the `a` of `@a.b` |
 
 ### Open: a dot in the start tag of a Vue block
 

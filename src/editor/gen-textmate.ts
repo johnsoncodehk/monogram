@@ -3184,6 +3184,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
   const topPatterns: { include: string }[] = [];
+  let decorated: { include: string } | undefined;   // a decorator with its arguments, in a language that has types
   // repository key of a keyword pattern → repository key of the token pattern it must precede.
   const keywordBeforeToken = new Map<string, string>();
 
@@ -5426,9 +5427,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // A decorator's arguments are an expression, though the class body or the parameter list around it reads `a: b` as a
     // name and its type. The region begins at the decorator's mark: in such a list a bare `(` opens a signature as well.
     const decoratorKey = grammar.tokens.filter(t => tokenRole(t).scope.startsWith('entity.name.function.decorator')).map(t => t.name.toLowerCase()).find(k => repository[k]?.match);
-    if (hasTypeAnnotations && decoratorKey) repository['decorator-call'] = {
-      begin: `${repository[decoratorKey].match}(?=(?:\\.${identPattern})*\\()`, beginCaptures: repository[decoratorKey].captures,
-      end: '(?<=\\))', patterns: [...nestedBracket(')'), { include: '$self' }],
+    // One rule for a decorator with a call and without: behind its name it goes on while a `.` or a `(` follows.
+    // (It has VS Code's name: the grammars of other extensions wait for it, as Angular's does for ``@Component({ template: `…` })``.)
+    decorated = hasTypeAnnotations && decoratorKey ? { include: `#${decoratorKey}` } : undefined;
+    if (decorated) repository[decoratorKey!] = {
+      name: `meta.decorator.${langName}`,
+      begin: repository[decoratorKey!].match, beginCaptures: repository[decoratorKey!].captures,
+      end: '(?<!\\.)(?![.(])', patterns: [...nestedBracket(')'), { include: '$self' }],
     };
     // A parameter without an annotation: the name where a parameter begins (at the start of a line,
     // after `(` / `,` / a block comment / a modifier word), before what ends it: `,` `)` `=`, the
@@ -5470,7 +5475,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // a parameter or a member. It would take the list's own `)`, and the list would then take the body and all below:
     // it ends at a line that begins with `) {`.
     const round = nestedBracket(')')[0]?.include.slice(1), at = paramsInnerPatterns.findIndex((x) => 'include' in x && x.include === `#${round}`);
-    if (round && at >= 0 && repository['decorator-call'] && facts.allLiterals.has('{')) {
+    if (round && at >= 0 && decorated && facts.allLiterals.has('{')) {
       // The lines below a call whose line ends in an argument (`foo(a,`) are still the list's own parameters. Any other `(` is
       // code under a list that never closed: a rule inside, so that it is compiled only where such a `(` stands.
       const body = '^(?=\\s*\\)\\s*\\{)';
@@ -5480,7 +5485,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       };
       paramsInnerPatterns[at] = { include: '#unfinished-call' };
     }
-    if (repository['decorator-call']) paramsInnerPatterns.unshift({ include: '#decorator-call' });
+    if (decorated) paramsInnerPatterns.unshift(decorated);
     repository['parameter-list'] = { patterns: paramsInnerPatterns };
   }
 
@@ -6191,7 +6196,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       ],
     };
     // Ahead of the body itself: `= {` begins left of the `{`.
-    repository['declaration-body'].patterns!.unshift(...repository['decorator-call'] ? [{ include: '#decorator-call' }] : [], { include: '#member-initializer' });
+    repository['declaration-body'].patterns!.unshift(...decorated ? [decorated] : [], { include: '#member-initializer' });
   }
 
   // ── 3g. A member that is a name alone ──
@@ -7979,7 +7984,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // its name may be a string: read with the list after it, ahead of the string alone
     if (key === 'member-with-body') return 0.99;
     if (scope.startsWith('string.') || templateKeys.has(key)) return 1;
-    if ((entry?.captures?.['2']?.name ?? scope).includes('entity.name.function.decorator')) return 1.5;   // its mark is its first capture
+    if (((entry?.captures ?? entry?.beginCaptures)?.['2']?.name ?? scope).includes('entity.name.function.decorator')) return 1.5;   // its mark is its first capture
     if (key.endsWith('binding-list')) return 1.79;   // (it reads its first name by the next one's rule)
     if (key === 'type-annotation-var' || key === 'type-annotation-return') return 1.8;
     // A keyword word that is a name there beats every region a keyword opens (1.9, 2) and every

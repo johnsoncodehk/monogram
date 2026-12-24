@@ -495,6 +495,9 @@ const cases: Case[] = [
     ...types(scope, ['class A {', "  @B({ c: d, e: F.G, h: i ? 'j' : k })", '  l: M;', '  constructor(@N(O) p, @Q({ r: s }) t: U) {}', '}', 'interface V {', '  (w: X): Y;', '  z(a: B): C;', '}'],
       ['!1 d', '!1 F', '!1 G', '!1 i', '2 M', '!3 O', '!3 s', '3 U', '6 X', '6 Y', '7 B', '7 C']),
     ...params(scope, ['class A {', '  constructor(@B(C) d, @E.f(g) { h }, @I() j: K) {}', '}', 'interface L {', '  (m: N): O;', '}'], ['1 d', '1 h', '1 j', '!1 C', '!1 g', '4 m']),
+    // … and the call has the name that other extensions look for: Angular's finds `template:` only inside it
+    ...drawn('the region of a decorator', 'meta.decorator')(scope, ['@A({', '  template: `b`, styles: [`c`],', '})', 'class D { e = { template: f }; @G({ host: h }) i = j; }'],
+      ['0 A', '1 template', '1 b', '1 styles', '1 c', '!3 D', '!3 template', '3 host', '!3 j']),
     // … and an `@` in a comment, a template or an element's text opens no decorator: the bracket behind it, left open, holds nothing below
     ...(lines => [
       ...drawn('decorators', 'entity.name.function.decorator')(scope, lines, ['!1  @b(c ', '!3 // @d(e', '!4  @f( ', '!5 @h(j', '7 k']),   // (each is one token whole: nothing began in it)
