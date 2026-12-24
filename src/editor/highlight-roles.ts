@@ -231,10 +231,9 @@ export function scopeToCapture(scope: string): string | null {
     ['keyword.control.trycatch', '@keyword.exception'],
     ['keyword.control.require', '@function.builtin'],   // `import a = require('b')`: a call to tree-sitter's queries, a control keyword to VS Code's grammar
     ['keyword.control', '@keyword'],
-    // the literal position roles (positionRules): a type annotation's `:` and a `T[]` keep the
-    // separator / bracket captures; type-argument angles are brackets; the conditional's `?` `:`
+    // the literal position roles (positionRules): a type annotation's `:` keeps the separator
+    // capture; type-argument angles are brackets; the conditional's `?` `:`
     ['keyword.operator.type.annotation', '@punctuation.delimiter'],
-    ['keyword.operator.type.array', '@punctuation.bracket'],
     ['keyword.operator.ternary', '@keyword.conditional.ternary'],
     ['punctuation.definition.typeparameters', '@punctuation.bracket'],
     ['keyword.operator.expression', '@keyword.operator'],
@@ -295,7 +294,7 @@ export type SiblingSelector = { literal: string } | { rule: string };
  */
 export interface PositionRule {
   kind: 'declaration-name' | 'type-reference' | 'type-parameter' | 'member-key' | 'type-member-key' | 'property-access' | 'binding-key' | 'value-member'
-    | 'callee' | 'type-annotation' | 'type-array' | 'type-arguments' | 'conditional' | 'optional-marker';
+    | 'callee' | 'type-annotation' | 'type-arguments' | 'conditional' | 'optional-marker';
   leaf?: string;
   parent: string;
   grandparent?: string;
@@ -364,8 +363,6 @@ function firstRefs(e: RuleExpr): string[] {
  * The roles of LITERAL leaves by place: TypeScript's conventions, each stated as a grammar shape.
  * - type-annotation: a separator literal (no role of its own: `literalRole` is the default
  *   `punctuation`) right before a type rule's node, in a rule that is no type rule (`x: T`, `): T`).
- * - type-array: two adjacent bracket literals (a `punctuation.*` role) in a type rule, an empty
- *   pair (`T[]`).
  * - type-arguments: the `<` … `>` around type parameters or arguments (the windows
  *   `angleTypeWindows` finds): the `<` by the element node right after it (a relational `<` has
  *   an operand there), the `>` by the `<` before it in the same node.
@@ -379,7 +376,6 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
   // a separator: a literal with no role of its own (`literalRole` is the default `punctuation`; a
   // bracket has its `scopes` role, an operator or a keyword its own)
   const punct = (e: RuleExpr | undefined): string | null => e?.type === 'literal' && literalRole(grammar, e.value) === 'punctuation' ? e.value : null;
-  const bracket = (e: RuleExpr | undefined): string | null => e?.type === 'literal' && literalRole(grammar, e.value).startsWith('punctuation.') ? e.value : null;
   const typeRef = (e: RuleExpr | undefined): string | null => e ? firstRefs(e).find(n => typeFlagged.has(n)) ?? null : null;
   const operand = (e: RuleExpr | undefined): string | null => { const r = e && firstRefs(e); return r && r.length === 1 && (e!.type === 'ref' || e!.type === 'group') ? r[0] : null; };
   // what may begin with an annotation window (`':' Type`), through optionals and alternatives
@@ -389,7 +385,7 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
     if (e.type === 'seq') { const items = e.items.filter(i => !ZERO_WIDTH.has(i.type)); return items.length >= 2 && punct(items[0]) !== null && typeRef(items[1]) !== null || (items.length > 0 && items[0].type !== 'literal' && annotationStart(items[0])); }
     return false;
   };
-  const annotations: PositionRule[] = [], arrays: PositionRule[] = [], conditionals: PositionRule[] = [], optionals: PositionRule[] = [];
+  const annotations: PositionRule[] = [], conditionals: PositionRule[] = [], optionals: PositionRule[] = [];
   for (const r of grammar.rules) {
     const isType = typeFlagged.has(r.name);
     eachSeq(r.body, (items) => {
@@ -397,8 +393,6 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
         const a = items[i], b = items[i + 1];
         const t = typeRef(b), l = punct(a);
         if (!isType && l !== null && t !== null) annotations.push({ kind: 'type-annotation', leaf: l, parent: r.name, next: { rule: t }, role: 'keyword.operator.type.annotation' });
-        const [o, c] = [bracket(a), bracket(b)];
-        if (isType && o !== null && c !== null) arrays.push({ kind: 'type-array', leaf: o, parent: r.name, next: { literal: c }, role: 'keyword.operator.type.array' }, { kind: 'type-array', leaf: c, parent: r.name, prev: { literal: o }, role: 'keyword.operator.type.array' });
         if (i + 4 < items.length) {
           const [x, y, z] = [operand(items[i]), operand(items[i + 2]), operand(items[i + 4])];   // A, B, C
           const [c1, c2] = [punct(items[i + 1]), punct(items[i + 3])];
@@ -415,7 +409,7 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
     angles.push({ kind: 'type-arguments', leaf: w.open, parent: w.rule, next: { rule: w.element }, role: 'punctuation.definition.typeparameters.begin' });
     angles.push({ kind: 'type-arguments', leaf: w.close, parent: w.rule, after: { literal: w.open }, role: 'punctuation.definition.typeparameters.end' });
   }
-  out.push(...annotations, ...arrays, ...angles, ...conditionals, ...optionals);
+  out.push(...annotations, ...angles, ...conditionals, ...optionals);
 }
 
 /** The identifier rules, in priority order. */

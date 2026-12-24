@@ -3309,6 +3309,9 @@
           "patterns": [
             {
               "include": "#names"
+            },
+            {
+              "include": "#punctuation-accessor"
             }
           ]
         },

@@ -1481,13 +1481,13 @@
       "begin": "\\[",
       "beginCaptures": {
         "0": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "patterns": [
@@ -1707,13 +1707,13 @@
       "begin": "(?:^|(?<=[{;,]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\bstatic\\s|\\breadonly\\s|\\babstract\\s|\\boverride\\s|\\bdeclare\\s|\\basync\\s|\\baccessor\\s|\\bout\\s))\\s*(\\[)(?=\\s*(?:$|(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?:\\s*:|\\s+(?:in)\\b)))",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "end": "\\]|(?=[;)}])|^(?=\\s*(?!(?:keyof|typeof|readonly|is|abstract|new|asserts|extends|infer|true|false|null|undefined|void|this|unique|import|function|in|as)\\b)(?:[a-zA-Z_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$\\x{A1}-\\x{1FFF}\\x{200C}\\x{200D}\\x{203F}-\\x{205E}\\x{2060}-\\x{218F}\\x{2C00}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*\\s*\\()|^(?=\\s*(?:(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.]|(?:continue|debugger|function|export|import|return|switch|await|break|class|const|throw|while|yield|enum|with|for|let|try|var|do|if)\\s+<))",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "patterns": [
@@ -1802,13 +1802,13 @@
       "begin": "(?:^|(?<=[{;,]|\\*/|\\bpublic\\s|\\bprivate\\s|\\bprotected\\s|\\bstatic\\s|\\breadonly\\s|\\babstract\\s|\\boverride\\s|\\bdeclare\\s|\\basync\\s|\\baccessor\\s|\\bout\\s))\\s*(\\[)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "end": "\\]|(?=[;)}])|^(?=\\s*(?:interface|namespace|protected|accessor|continue|debugger|function|override|declare|private|export|import|module|public|return|static|switch|async|await|break|class|const|throw|using|while|yield|enum|type|with|for|let|try|var|do|if)\\s+[^\\s?:(<,;=})\\]>/|&.])",
       "endCaptures": {
         "0": {
-          "name": "punctuation.definition.block.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "patterns": [
@@ -4919,32 +4919,33 @@
           "include": "#simple-type"
         },
         {
-          "match": "([\\|&])|((?<=[$\\u200c\\u200d\\p{ID_Continue}$]|[)\\]}>])\\[\\])",
+          "match": "([\\|&])|(\\.\\.\\.)|(\\.)|(\\[\\])|(=>)|(:)|(,)",
           "captures": {
             "1": {
               "name": "keyword.operator.type.tsx"
             },
             "2": {
-              "name": "keyword.operator.type.array.tsx"
+              "name": "keyword.operator.spread.tsx"
+            },
+            "3": {
+              "name": "punctuation.accessor.tsx"
+            },
+            "4": {
+              "name": "meta.brace.square.tsx"
+            },
+            "5": {
+              "name": "storage.type.function.arrow.tsx"
+            },
+            "6": {
+              "name": "keyword.operator.type.annotation.tsx"
+            },
+            "7": {
+              "name": "punctuation.separator.comma.tsx"
             }
           }
         },
         {
           "include": "#type-bracket"
-        },
-        {
-          "match": "(=>)|(:)|(,)",
-          "captures": {
-            "1": {
-              "name": "storage.type.function.arrow.tsx"
-            },
-            "2": {
-              "name": "keyword.operator.type.annotation.tsx"
-            },
-            "3": {
-              "name": "punctuation.separator.comma.tsx"
-            }
-          }
         }
       ]
     },
@@ -5036,6 +5037,9 @@
           "patterns": [
             {
               "include": "#names"
+            },
+            {
+              "include": "#punctuation-accessor"
             }
           ]
         },

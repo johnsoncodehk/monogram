@@ -11,7 +11,7 @@
 //
 // Each non-space character gets a ROLE from each highlighter, in Monarch's token families
 // (src/editor/highlight-roles.ts's scopeToMonarch for TextMate's scopes): TextMate's innermost scope that
-// is not `meta.*` / `source.*`, except that a comment / regexp / string anywhere in the stack
+// is not `meta.*` / `source.*` (`meta.brace.*` is a bracket), except that a comment / regexp / string anywhere in the stack
 // wins (unless a template expression opened inside the string); Monarch's token as
 // test/monarch-tokenize.ts runs it. Roles: name (identifier, variable), punct (operator,
 // delimiter*), keyword, type, string, comment, regexp, number, invalid (Monarch's default token),
@@ -43,7 +43,6 @@ const TEST262 = '/tmp/test262';
 const DISPOSITION: Record<string, [string, string]> = {
   'type -> name': ['monarch', 'Monarch reads a type position only where one rule\'s text shows it (typeContexts: `as`, `satisfies`, `is`, `type A =`, `let x:`, type arguments): not yet a parameter\'s or a return type\'s `:`, interface / class members, nor a declaration name (`class C`)'],
   'name -> keyword  (after `.`)': ['monarch', 'a name after a member-access text is a property, never a keyword (`e.type`, `m.get`)'],
-  'text -> punct': ['textmate', 'TextMate gives a bracket in a type position no scope at all'],
   'name -> type': ['open', ''],
   'name -> type  (the parser: a type)': ['textmate', 'the interpreter reads a `@type` rule there and TextMate a variable: a type argument `T[]` after a name (`new Map<string, RuleExpr[]>()`, `Array<Step[]>(n)`: the generic-call lookahead\'s character class has no `[` `]`), and a member line after a member named `type` in a multi-line type alias (`  type: string;` then `  fields: FieldDecl[];`)'],
   'name -> keyword': ['open', 'mixed: Monarch, a contextual keyword used as a name before a word (`import defer as ns`); TextMate, a keyword it reads as a name (`super()`, `static \\u{6F}()`, `new function`)'],
@@ -166,6 +165,7 @@ async function compare(lang: string, files: { name: string; code: string }[]) {
     const lastExpr = s.map(x => x.startsWith('meta.template.expression') || x.startsWith('meta.embedded')).lastIndexOf(true);
     if (lastStr >= 0 && lastStr > lastExpr) return 'string';
     for (let i = s.length - 1; i >= 0; i--) {
+      if (s[i].startsWith('meta.brace.')) return 'punct';   // the brackets of a type have this name alone, as in VS Code's grammar
       if (s[i].startsWith('meta.') || s[i].startsWith('source.')) continue;
       return family(scopeToMonarch(s[i].replace(langSuffix, '')));
     }

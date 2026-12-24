@@ -6,7 +6,6 @@
   "classes": {
    "name -> keyword": 51,
    "type -> name": 2783,
-   "text -> punct": 1,
    "name -> type": 5,
    "regexp -> punct": 2
   },
@@ -59,7 +58,6 @@
    "comment -> number": 2,
    "name -> keyword": 40,
    "type -> keyword": 1,
-   "text -> punct": 3,
    "text -> invalid": 5,
    "keyword -> punct": 6,
    "keyword -> name": 1,

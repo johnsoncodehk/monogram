@@ -4881,16 +4881,17 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // element after the first falls back to value mode. Modelled exactly like
   // #type-paren (recurse via #type-inner), keyed on the SAME signal — the grammar's
   // @type rules containing `[` and `]` (typeLiterals) — so it is agnostic and emitted
-  // only when the language actually has bracket types. It is included in #type-inner
-  // AFTER the `\[\]` empty-array-suffix match, so `T[]` still reads as an array
-  // operator and only a `[` carrying content opens the tuple region.
-  const hasBracketType = facts.bracketType;
+  // only when the language actually has bracket types. The brackets have the name VS Code's grammar
+  // gives them in a type, and not beside it the `punctuation.bracket` they have in a value: about 20
+  // of 65 themes draw that otherwise.
+  const hasBracketType = facts.bracketType, typeBracket = { name: `meta.brace.square.${langName}` };
   if (hasBracketType && hasTypeAnnotations) {
+    const square = { '0': typeBracket };
     repository['type-bracket'] = {
       begin: '\\[',
-      beginCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
+      beginCaptures: square,
       end: `\\]${listEnd(';)}')}`,
-      endCaptures: { '0': { name: `punctuation.definition.block.${langName}` } },
+      endCaptures: square,
       // patterns filled after type-inner is built
     };
   }
@@ -4997,14 +4998,15 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       name: `keyword.operator.type.${langName}`,
     });
   }
-  // Array bracket type — only if @type rules contain both [ and ]
-  if (typeLiterals.has('[') && typeLiterals.has(']')) {
-    // `[]` makes an array of the type it is written to (`T[]`, `(A | B)[][]`): right behind a name or a
-    // bracket. Anywhere else it is a type itself, the empty tuple, and #type-bracket's like every other `[`.
-    const closers = [')', ']', '}', '>'].filter(l => typeLiterals.has(l)).map(escapeForCharClass).join('');
-    typeInnerPats.push({ match: `(?<=${identClass(grammar)}|[${closers}])\\[\\]`, name: `keyword.operator.type.array.${langName}` });
-    if (repository['type-bracket']) typeInnerPats.push({ include: '#type-bracket' });
+  // The signs with a name of their own in the scope map that are written in a type as in a value: the `...` of a
+  // tuple's rest and the `.` of `A.B`.
+  for (const sign of ['...', '.']) {
+    const scope = typeLiterals.has(sign) && getScope(scopeOverrides, sign);
+    if (scope) typeInnerPats.push({ match: escapeRegex(sign), name: `${scope}.${langName}` });
   }
+  // `[]` (of `T[]`, or the empty tuple) is a pair of #type-bracket with nothing in it. As a region it costs 0.9% more to
+  // load: the end of a region is a list of patterns of its own.
+  if (repository['type-bracket']) typeInnerPats.push({ match: '\\[\\]', ...typeBracket });
   // Arrow function type — only if => appears in @type rules
   if (typeLiterals.has('=>')) {
     const arrowScope = getScope(scopeOverrides, '=>') ?? 'storage.type.function.arrow';
@@ -5017,6 +5019,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   if (typeLiterals.has(',')) {
     typeInnerPats.push({ match: ',', name: `punctuation.separator.comma.${langName}` });
   }
+  if (repository['type-bracket']) typeInnerPats.push({ include: '#type-bracket' });
   // Conditional type `T extends U ? X : Y` — scope the connector (`extends`) and
   // the ternary `?`/`:` like the official `#type-conditional`. The region is
   // anchored on the connector keyword: that anchor is what disambiguates the
@@ -6639,9 +6642,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const kwName = { name: `${getScope(scopeOverrides, kw)!}.${langName}` }, called = { name: `entity.name.function.${langName}` };
     const notAfter = facts.memberAccessTexts.length ? facts.memberAccessTexts.every(t => t.endsWith('.')) ? noMember : `(?<!${facts.memberAccessTexts.map(escapeRegex).join('|')})` : '';   // (`...new A` is no member)
     const head = `${notAfter}\\b(${escapeRegex(kw)})\\s+`, name = `${words.length ? `(?!(?:${words.map(escapeRegex).join('|')})\\b)` : ''}${wholeName}`;
-    // The names before the called one are drawn as they are anywhere else.
+    // The names before the called one are drawn as they are anywhere else, and the `.` behind the last of them, which has no name there, as any other.
     const qualifier = facts.propertyAccess.hasDot ? `((?:${wholeName}\\s*\\.\\s*)*)` : '()';
-    repository[`${kw}-expression`] = { match: `${head}(?=${name})${qualifier}(${wholeName})${notMemberAhead}`, captures: { '1': kwName, '2': { patterns: [{ include: '#names' }] }, '3': called } };
+    const dot = { match: '\\.', name: `${getScope(scopeOverrides, '.') ?? 'punctuation.accessor'}.${langName}` };
+    repository[`${kw}-expression`] = { match: `${head}(?=${name})${qualifier}(${wholeName})${notMemberAhead}`, captures: { '1': kwName, '2': { patterns: [{ include: '#names' }, dot] }, '3': called } };
     topPatterns.push({ include: `#${kw}-expression` });
   }
 

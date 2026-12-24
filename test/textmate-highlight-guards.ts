@@ -636,6 +636,8 @@ const cases: Case[] = [
     ['a type argument list being typed', ['type A = B<']],
     ['a type parameter list being typed', ['type A<B']],
     ['a tuple type being typed', ['let a: [B']],
+    ['the brackets of an array type being typed', ['let a: B[']],
+    ['the brackets of an array type in a list being typed', ['let a: A<B, C[']],
     ['a mapped type being typed', ['type A = {[K in']],
     ['`typeof a` without a `;`', ['type A = typeof a']],
     ['the operand of `typeof` being typed', ['type A = typeof a.']],
@@ -692,12 +694,16 @@ const cases: Case[] = [
     ['type A = { [b: string]: C; [D in E]: F[G] };', 'b variable.parameter', 'D entity.name.type', 'in keyword.operator.expression.in', 'G entity.name.type'],
     ['type A = { readonly [b.c]: D; [Symbol.iterator](): E };', 'b variable.other', 'c variable.other.property', 'D entity.name.type', 'iterator variable.other.property', 'E entity.name.type'],
     ['export { a as enum, b as default };', 'enum variable.other.readwrite.alias', 'default keyword.control'],
-    // `[]` behind a type makes an array of it, elsewhere it is the empty tuple
-    ['type A = [];', '[ punctuation.definition.block'],
-    ['type A = readonly [] | B;', '[ punctuation.definition.block', 'B entity.name.type'],
-    ['type A = B[];', '[] keyword.operator.type.array'],
-    ['type A = (B | C)[];', '[] keyword.operator.type.array'],
-    ['function f<A extends B[] = []>() {}', '[] keyword.operator.type.array'],
+    // the brackets of an array, a tuple and an index are brackets, and what stands behind `[]` goes on as before
+    ['type A = [];', '[] meta.brace.square'],
+    ['type A = readonly [] | B;', '[] meta.brace.square', 'B entity.name.type'],
+    ['type A = B[C][];', '[ meta.brace.square', '] meta.brace.square', '[] meta.brace.square'],
+    ['type A = (B | C)[] | D;', '[] meta.brace.square', 'D entity.name.type'],
+    ['function f<A extends B[] = []>(c) {}', '[] meta.brace.square', 'c variable.parameter'],
+    // the `.` and `...` of a type, and the `.` before the name that `new` calls
+    ['let a: B.C;', '. punctuation.accessor', 'C entity.name.type'],
+    ['type A = [b: C, ...D];', '... keyword.operator.spread', 'D entity.name.type'],
+    ['a = new B.C(d);', '. punctuation.accessor', 'C entity.name.function'],
     // a function type that is returned keeps its own arrow
     ['function f(): () => B { return c; }', 'B entity.name.type', 'c variable.other'],
     ['function f(): () => { a: B } { return c; }', 'a variable.object.property', 'B entity.name.type', 'c variable.other'],

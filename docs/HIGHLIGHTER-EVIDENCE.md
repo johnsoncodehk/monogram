@@ -128,13 +128,13 @@ carries the records.
   | Theme | Before | Now | VS Code's grammars |
   |---|---:|---:|---:|
   | Dark+ (Light+ the same) | 14,447 | 14,447 | 13,215 |
-  | Monokai | 40,989 | 40,989 | 18,701 |
-  | Solarized Dark | 55,173 | 40,975 | 17,427 |
-  | GitHub Dark (GitHub Light the same) | 45,960 | 45,960 | 33,886 |
+  | Monokai | 40,989 | 9,122 | 18,701 |
+  | Solarized Dark | 55,173 | 9,108 | 17,427 |
+  | GitHub Dark (GitHub Light the same) | 45,960 | 14,093 | 33,886 |
   | One Dark Pro | 66,759 | 12,486 | 52,141 |
-  | Dracula | 72,535 | 39,279 | 19,157 |
-  | Night Owl | 101,015 | 66,786 | 37,754 |
-  | Catppuccin Mocha | 59,244 | 16,475 | 19,289 |
+  | Dracula | 72,535 | 7,412 | 19,157 |
+  | Night Owl | 101,015 | 15,613 | 37,754 |
+  | Catppuccin Mocha | 59,244 | 12,146 | 19,289 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
 
