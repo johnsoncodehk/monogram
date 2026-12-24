@@ -129,8 +129,8 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | `(*cursor).cfmRPut` | 2 | 3,456 | 0.1% |
 | `(*cursor).cfmBGrow` | 2 | 768 | 0.0% |
 | `(*engine).matchTok` | 1 | 128 | 0.0% |
-| `lexFrom` | 3 | 112 | 0.0% |
-| `lexFrom.func2` | 1 | 16 | 0.0% |
+| `lexFrom[...]` | 3 | 112 | 0.0% |
+| `lexFrom[...].func2` | 1 | 16 | 0.0% |
 
 ## Where: go target, reuse, typescript grammar, acorn.js (top 0 of 0 sites by bytes)
 
