@@ -2323,12 +2323,9 @@ export const LEX_DIAGS_FN = 'lexDiags';
 export const LEX_FLAGS_FN = 'lexFlags';
 export const LEX_DIAG_OF_FN = 'lexDiagOf';
 export const LEX_FLAGGED_FN = 'lexFlagged';
-// (a cut raw body, lexElCut) whether the raw body before or at token i was cut; the token that carries the answer is flagged:
-// the body, or, where the body is empty (a region entered from code: `<style></sty`), the open tag's tagClose. In a root
-// region its diagnostic is an unterminated token's; in the other the parser says what the close tag lacks.
-// The tokens alone do not say whether such a tagClose ends a tag or is an operator (`T<style></s`: two comparisons); a document
-// asks it with the frames it keeps (relex-family.ts relexFlagged). The answer reads the tokens back to the tag's name, one token
-// on, and the close tag's name.
+// (a cut raw body, lexElCut) whether the raw body at token i was cut. The body is flagged: in a root region its diagnostic is an
+// unterminated token's. In a region entered from code the parser says what the close tag lacks, and the body may be empty
+// (`<style></sty`): a document alone lists it, with the frames it keeps (relex-family.ts relexFlagged).
 export const LEX_CUT_FN = 'lexCutBody';
 export const LEX_CUT_TAG_FN = 'lexCutTag';
 function cutBodyFns(ir: ParserIR): Fn[] {
@@ -2337,9 +2334,8 @@ function cutBodyFns(ir: ParserIR): Fn[] {
   const raw = any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n)))));
   const is = (t: string): Expr => eq('l', I(lidOf(ids, t)));
   const back: Stmt = set('j', sub('j', I(1)));
-  const name = (n: Ex): Stmt[] => [let_('a', tok(n, 'off')), let_('b', tok(n, 'end'))];
   return [{
-    name: LEX_CUT_TAG_FN, doc: root ? 'The name token of the open tag before the raw body i of toks (-1: none).' : 'The name token of the open tag before the raw body i of toks, or whose tagClose i is (-1: none).',
+    name: LEX_CUT_TAG_FN, doc: root ? 'The name token of the open tag before the raw body i of toks (-1: none).' : 'The name token of the open tag before the raw body i, or the tagClose i (-1: none).',
     params: [{ name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['int'],
     body: [
       let_('j', sub('i', I(1))),
@@ -2360,23 +2356,12 @@ function cutBodyFns(ir: ParserIR): Fn[] {
       ]),
       ret('n'),
     ],
-  }, {
-    name: LEX_CUT_FN, doc: root ? 'Whether token i is a cut raw body (lexElCut).' : 'Whether token i is a cut raw body (lexElCut), or the tagClose before an empty one.',
+  }, ...(root ? [{
+    name: LEX_CUT_FN, doc: 'Whether token i is a cut raw body (lexElCut).',
     params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
     body: [
       let_('e', tok('i', 'end')),
-      if_(not(raw), [
-        ...(root ? [ret(F)] : [
-          if_(or(ne(tok('i', 'lid'), I(lidOf(ids, e.tagClose))), not(hasAt('e', e.tagOpen + e.closeMarker))), [ret(F)]),
-          // (a body that is a token: the question is that token's)
-          if_(lt(add('i', I(1)), len('toks')), [if_(any(rawKinds(ir).map((n) => eq(tok(add('i', I(1)), 'kid'), I(kidOf(ids, n))))), [ret(F)])]),
-          let_('n', call4(LEX_CUT_TAG_FN, 'toks', 'i')),
-          if_(or(lt('n', I(0)), ge('n', 'i')), [ret(F)]),
-          ...name('n'),
-          { k: 'letCall', names: ['_', 'rk', '_'], call: call4(EL_RAW_FN, 's', 'a', 'b', 'e', I(0)) } as Stmt,
-          ret(and(ne('rk', I(0)), call4(EL_CUT_AT_FN, 's', 'a', 'b', 'e'))),
-        ]),
-      ]),
+      if_(not(raw), [ret(F)]),
       if_(ge('e', len('s')), [ret(F)]),
       // (with no closeMarker tag behind the body it was cut; with one, the names decide)
       if_(not(hasAt('e', e.tagOpen + e.closeMarker)), [ret(T)]),
@@ -2384,7 +2369,7 @@ function cutBodyFns(ir: ParserIR): Fn[] {
       if_(lt('t', I(0)), [ret(F)]),
       ret(call4(EL_CUT_AT_FN, 's', tok('t', 'off'), tok('t', 'end'), 'e')),
     ],
-  }];
+  } satisfies Fn] : [])];
 }
 // `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
 export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
@@ -2441,7 +2426,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ]),
   ];
   // (a grammar with nothing to diagnose (no unterminated token, template or escape) has no lexDiagOf and reads no text)
-  const checked = checks.length > 0, cuts = hasCut(ir);
+  const checked = checks.length > 0, cuts = cutEnds(ir);   // (a cut body where elements begin in code has no lexer diagnostic: relexFlagged)
   // a flagged raw body was cut (lexFlagged): in a root region an unterminated token
   const cutKinds = cutEnds(ir) ? rawKinds(ir).map((n) => kidOf(ids, n)) : [];
   const diagOf: Fn = {
@@ -2493,6 +2478,6 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     params: [{ name: checked || cutKinds.length || gap.length ? 's' : '_s', ty: 'str' }, { name: checked || cutKinds.length || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: checked || cutKinds.length ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
   };
   // (nothing to diagnose: nothing calls lexDiagOf)
-  const own = [...(checked ? [diagOf] : []), ...(cuts ? [...cutBodyFns(ir)] : []), flagged, flags, fn];
+  const own = [...(checked ? [diagOf] : []), ...(hasCut(ir) ? cutBodyFns(ir) : []), flagged, flags, fn];
   return printFns(lowering, [...fns, ...own], sets, [], [], (g) => own.includes(g), false);
 }
