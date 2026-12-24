@@ -9,12 +9,12 @@
 // rule recursive only INDIRECTLY or behind a nullable prefix would be routed differently and
 // produce divergent CSTs (issue #45 A3). Single-sourcing makes them agree by construction.
 //
-// What stays per-engine (NOT here): the FIRST/SECOND sets (the emitter's are the richer
-// reserved-aware "qualKeys" variant) and every parse CONTROL loop. The interpreter keeps its
-// loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
-// the suspect machinery could not catch bugs in it.
+// What stays per-engine (NOT here): every parse CONTROL loop. The interpreter keeps its loops
+// independent so it remains a genuine oracle for the emitter's loops. The FIRST / SECOND sets ARE
+// here and both engines skip work by them, so no comparison of the two sees a set that lacks
+// something: test/start-sets.ts does, with an interpreter that skips nothing.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
-import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
+import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, gtComposites, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern } from './types.ts';
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
@@ -33,6 +33,13 @@ export interface OpInfo {
   // A gated prefix operator (PrecOperator.when): it exists only where `(word & mask) === val`.
   when?: { mask: number; val: number };
 }
+
+/** A KEY of the FIRST and SECOND sets is a literal's text, or KIND + a token's name. The two never
+ *  meet: `'Number'` may be a keyword of a grammar that names a token Number. */
+export const KIND = '\u0000';
+export const kindKey = (token: string): string => KIND + token;
+/** The token a key names, or null: the key is a literal's text. */
+export const kindOfKey = (key: string): string | null => (key.startsWith(KIND) ? key.slice(KIND.length) : null);
 
 /** A rule's SECOND-token dispatch summary: the keys admissible as the second token (null =
  *  top/anything) and whether a one-token match exists. */
@@ -121,8 +128,7 @@ export function computeNullableRules(grammar: Grammar): { nullableRules: Set<str
 // the content that holds BlockSequence, so its first arm never enters BlockSequence where its
 // `BlockSequence` arm does). `first`: the tokens a match of each of the two candidates that enters
 // N anywhere can begin with, both (a superset: whether N is entered at one position is the
-// input's; null: not known), in the walk's spelling (a literal as its JSON text, a token kind by
-// name). yaml's FlowSeqEntry: '[', '{', Anchor, Tag (a property before the collection), not Key.
+// input's; null: not known), as keys of the FIRST sets. yaml's FlowSeqEntry: '[', '{', Anchor, Tag (a property before the collection), not Key.
 // A superset of the places that really repeat (whether the first candidate gets past N before it
 // fails is the input's), and not every such place: a candidate that reaches N through a Pratt
 // rule's led, or after tokens that are not fixed, is not seen. Being a site's N claims nothing
@@ -144,8 +150,7 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
   const rules = new Map(grammar.rules.map((r) => [r.name, r]));
   const tokenNames = new Set(grammar.tokens.map((t) => t.name));
   const { exprFirst } = analyzeGrammar(grammar);
-  const keyOf = (k: string): string => (tokenNames.has(k) ? k : JSON.stringify(k));
-  const firstOf = (name: string): Set<string> | null => { const f = exprFirst({ type: 'ref', name }); return f === null ? null : new Set([...f].map(keyOf)); };
+  const firstOf = (name: string): ReadonlySet<string> | null => exprFirst({ type: 'ref', name });
   // A state is "<the fixed tokens before here>" joined by '\u0001', and, after a one-token `not`,
   // '\u0002' and the tokens it refuses next joined by '\u0003'. An entry is "<tokens>|<rule>".
   const split = (p: string): [string, Set<string> | null] => { const at = p.indexOf('\u0002'); return at < 0 ? [p, null] : [p.slice(0, at), new Set(p.slice(at + 1).split('\u0003'))]; };
@@ -156,8 +161,8 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
   });
   // The tokens a one-token lookahead body reads (null: it reads more than one, or not a fixed one).
   const oneToken = (e: RuleExpr): string[] | null => {
-    if (e.type === 'literal') return [JSON.stringify(e.value)];
-    if (e.type === 'ref' && tokenNames.has(e.name)) return [e.name];
+    if (e.type === 'literal') return [e.value];
+    if (e.type === 'ref' && tokenNames.has(e.name)) return [kindKey(e.name)];
     if (e.type === 'alt') { const all = e.items.map(oneToken); return all.every((x) => x !== null) ? all.flat() as string[] : null; }
     if (e.type === 'group' && e.ctx === undefined && e.when === undefined) return oneToken(e.body);
     return null;
@@ -169,9 +174,9 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
     switch (e.type) {
       case 'seq': { let cur = pres; for (const it of e.items) cur = walk(it, cur, out); return cur; }
       case 'alt': { const r = new Set<string>(); for (const it of e.items) for (const p of walk(it, pres, out)) r.add(p); return [...r]; }
-      case 'literal': return extend(pres, JSON.stringify(e.value));
+      case 'literal': return extend(pres, e.value);
       case 'ref': {
-        if (tokenNames.has(e.name)) return extend(pres, e.name);
+        if (tokenNames.has(e.name)) return extend(pres, kindKey(e.name));
         if (!rules.has(e.name)) return [];
         const f = firstOf(e.name);
         const live = pres.filter((s) => { const no = split(s)[1]; return no === null || f === null || [...f].some((k) => !no.has(k)); });
@@ -233,9 +238,9 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
   // The tokens a match of `e` that enters rule N can begin with (null: not known). A sequence's
   // match enters N in an item that reaches N, and begins with that item's tokens or with those of
   // an item before it (as far as the items before can be empty: a superset). Over the rules, a fixed point.
-  const toMemo = new Map<string, Set<string> | null>();
-  const firstTo = (e: RuleExpr, n: string): Set<string> | null => {
-    const go = (x: RuleExpr, seen: Set<string>): Set<string> | null => {
+  const toMemo = new Map<string, ReadonlySet<string> | null>();
+  const firstTo = (e: RuleExpr, n: string): ReadonlySet<string> | null => {
+    const go = (x: RuleExpr, seen: Set<string>): ReadonlySet<string> | null => {
       switch (x.type) {
         case 'ref': {
           if (!rules.has(x.name)) return new Set();
@@ -258,7 +263,7 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
             if (x.items.slice(k + 1).some((y) => { const d = new Set<string>(); collect(y, d); return [...d].some((m) => m === n || reach(m).has(n)); })) {
               const ff = exprFirst(it);
               if (ff === null) return null;
-              for (const t of ff) acc.add(keyOf(t));
+              for (const t of ff) acc.add(t);
             }
             if (!exprNullable(it)) return acc;
           }
@@ -832,6 +837,15 @@ function analyze(grammar: Grammar) {
     else if (leftRecSet.has(rule.name)) leftRecClassified.set(rule.name, classifyLeftRec(rule));
   }
 
+  // An arm `[$, …]` whose rest can match nothing goes on for ever: it matches again where it ended.
+  for (const [name, all] of [...[...prattClassified].map(([n, c]) => [n, c.leds.map((l) => l.items)] as const), ...[...leftRecClassified].map(([n, c]) => [n, c.continuations] as const)]) {
+    for (const items of all) {
+      if (items.every((e) => e.type !== 'op' && e.type !== 'postfix' && e.type !== 'prefix' && exprNullable(e))) {
+        throw new Error(`rule ${name}: what follows the rule itself in one of its arms can match nothing, so the arm would match without end at one place. Let a token follow it always (\`[$, '!']\`, not \`[$, opt('!')]\`).`);
+      }
+    }
+  }
+
   // ── Level caps ──
   // A level read (atLevel / aboveLevel) of a Pratt rule at bp F reads the expression OF THAT LEVEL:
   // besides the leds, a prefix operator, or a NUD arm ending in an operand of the rule read at bp b
@@ -904,7 +918,7 @@ function analyze(grammar: Grammar) {
     switch (e.type) {
       case 'literal': return new Set([e.value]);
       case 'ref': {
-        if (tokenNames.has(e.name)) return new Set([e.name]);
+        if (tokenNames.has(e.name)) return new Set([kindKey(e.name)]);
         return firstSets.has(e.name) ? firstSets.get(e.name)! : new Set();  // unresolved → empty this round
       }
       case 'seq': {
@@ -930,7 +944,10 @@ function analyze(grammar: Grammar) {
       }
       case 'quantifier': case 'group': return exprFirst(e.body);
       case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Set();
-      case 'sep': return exprFirst(e.element);
+      case 'sep': {                                              // (an element that may be empty leaves its delimiter first: `[, a]`)
+        const f = exprFirst(e.element);
+        return f !== null && exprNullable(e.element) ? new Set([...f, e.delimiter]) : f;
+      }
       default: return null;
     }
   }
@@ -959,7 +976,11 @@ function analyze(grammar: Grammar) {
   const ruleSecond = new Map<string, Sec>();
   // Marker items are the grammar ladder's (a rule with its own ladder has none: buildRuleLadder).
   const { opTable, prefixOps, postfixOpValues } = grammarLadder;
-  const opKeys = new Set<string>([...opTable.keys(), ...postfixOpValues]);
+  // (a composed operator, `>>`, is read from the token its lead character is: gtComposites)
+  const composed = new Set(gtComposites(grammar));
+  const opKeys = new Set<string>([...opTable.keys(), ...postfixOpValues].map((o) => (composed.has(o) ? o[0]! : o)));
+  // A template with holes is several tokens: after its head stands what its hole's rule begins with.
+  const tokenSecond = (e: RuleExpr & { type: 'ref' }): Sec => ({ s: e.hole === undefined ? new Set() : exprFirst({ type: 'ref', name: e.hole }), len1: true });
   function suffixFirst(items: RuleExpr[], j: number): Set<string> | null {
     const acc = new Set<string>();
     for (let i = j; i < items.length; i++) {
@@ -987,7 +1008,7 @@ function analyze(grammar: Grammar) {
     switch (e.type) {
       case 'literal': return { s: new Set(), len1: true };
       case 'ref':
-        if (tokenNames.has(e.name)) return { s: new Set(), len1: true };
+        if (tokenNames.has(e.name)) return tokenSecond(e);
         return ruleSecond.get(e.name) ?? { s: new Set(), len1: false };
       case 'seq': {
         const acc = new Set<string>();
@@ -1045,7 +1066,11 @@ function analyze(grammar: Grammar) {
         if (sec.s === null) return SEC_TOP;
         const acc = new Set(sec.s);
         if (sec.len1) acc.add(e.delimiter);
-        return { s: acc, len1: sec.len1 };
+        if (!exprNullable(e.element)) return { s: acc, len1: sec.len1 };
+        const next = exprFirst(e);                               // the delimiter may be the first token (exprFirst): what follows it
+        if (next === null) return SEC_TOP;
+        for (const k of next) acc.add(k);
+        return { s: acc, len1: true };
       }
       case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget':
         return { s: new Set(), len1: false };
@@ -1092,7 +1117,7 @@ function analyze(grammar: Grammar) {
     switch (e.type) {
       case 'literal': return new Map([[e.value, { s: new Set(), len1: true }]]);
       case 'ref':
-        if (tokenNames.has(e.name)) return new Map([[e.name, { s: new Set(), len1: true }]]);
+        if (tokenNames.has(e.name)) return new Map([[kindKey(e.name), tokenSecond(e)]]);
         return ruleSecondBy.has(e.name) ? ruleSecondBy.get(e.name)! : new Map();
       case 'seq': {
         const out: SecBy = new Map();
@@ -1128,6 +1153,7 @@ function analyze(grammar: Grammar) {
         if (m === null) return null;
         const out: SecBy = new Map();
         for (const [k, x] of m) addSec(out, k, extend(x, new Set([e.delimiter]), true));
+        if (exprNullable(e.element)) addSec(out, e.delimiter, { s: exprFirst(e), len1: true });   // (as exprSecond)
         return out;
       }
       case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Map();
@@ -1186,12 +1212,11 @@ function analyze(grammar: Grammar) {
 //     items: whether those are refused is the context's, known only at run time);
 //     `not(not(X))` keeps only X's FIRST; every other zero-width test keeps everything.
 // Which kinds may carry a literal is the lexer plan's (`kindsOf`, a superset; none: no token does),
-// handed in as data: this analysis knows the grammar, not the lexer. A symbol is a literal's text,
-// or KIND + a token kind's name.
+// handed in as data: this analysis knows the grammar, not the lexer (which is why the interpreter's
+// dispatch reads the key sets above). A symbol is spelled as a key is.
 // A SLASH is one token read in several forms (slashFormsOf: the regex token, `/`, `/=`): the parser
 // re-lexes it in the form its reader demands, so a match that begins with one form begins at a slash
 // in any form, and a symbol set holds every slash form or none (closeSlash, at each leaf).
-export const KIND = '\u0000';
 export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[]; slash: SlashForms | null };
 export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGrammar>, lex: ConcreteLex) {
   const literals = new Set<string>();
@@ -1252,7 +1277,7 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
       case 'alt': { const fs = e.items.map(first); return { syms: new Set(fs.flatMap((f) => [...f.syms])), empty: fs.some((f) => f.empty) }; }
       case 'quantifier': { const f = first(e.body); return { syms: f.syms, empty: e.kind === '+' ? f.empty : true }; }
       case 'group': return first(e.body);
-      case 'sep': return { syms: first(e.element).syms, empty: true };
+      case 'sep': { const f = first(e.element); return { syms: f.empty ? new Set([...f.syms, ...litSyms(e.delimiter)]) : f.syms, empty: true }; }   // (as exprFirst)
       case 'prefix': return { syms: new Set([...a.grammarLadder.prefixOps.keys()].map(litSym)), empty: false };   // a marker: the grammar ladder's
 
       default: return seqF([e]);   // a zero-width test alone
@@ -1269,12 +1294,8 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
   return {
     /** The symbols a non-empty match of `e` can begin with. */
     first1: (e: RuleExpr): Set<string> => first(e).syms,
-    /** The symbols a set of keys (each a literal text or a token kind, as exprFirst gives them) admits. */
-    keySyms: (keys: Iterable<string>): Set<string> => new Set([...keys].flatMap((k) => (a.tokenNames.has(k) ? kindSyms(k) : litSyms(k)))),
     /** The grammar's literal texts (rules and operators). */
     literals: [...literals],
-    /** The grammar's literal texts a token of `kind` may be. */
-    literalsOf: (kind: string): readonly string[] => ofKind.get(kind) ?? [],
   };
 }
 

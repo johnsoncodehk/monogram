@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, kindOfKey, ledConnector, markupContainerOf, reenteredRules, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 import { nameRule } from '../grammar/grammar-names.ts';
@@ -60,7 +60,7 @@ function checkOptions(fn: string, opts: unknown, known: object): void {
 }
 
 // The settings of a diagnostic run; a browser has no `process`.
-const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string; MONOGRAM_KEEP_FROM?: string } } }).process?.env;
+const env = (globalThis as { process?: { env?: { PROF?: string; MONOGRAM_MEMO_VERIFY?: string; MONOGRAM_KEEP_FROM?: string; MONOGRAM_START_SETS?: string } } }).process?.env;
 
 // ── Precedence info ──
 
@@ -225,22 +225,31 @@ export function createParser(grammar: Grammar) {
   // a leading rule ref through `firstSets`); `firstTokenOf` remains the dispatch for the
   // Pratt LED continuations (`ledFirst`), whose connectors are operator literals for
   // which the single-token form is already exact.
-  type FirstTok = { lit: string } | { tok: string } | null;
+  // With MONOGRAM_START_SETS=0 a parser has no sets: it tries every alternative and every rule everywhere, and a `not`
+  // reads its body, so what it accepts is what the grammar says, whatever the sets hold (test/start-sets.ts compares it
+  // with one that has them).
+  const SETS = env?.MONOGRAM_START_SETS !== '0';
+  type FirstTok = { lit: string; tok: null } | { lit: null; tok: string } | null;
   function firstTokenOf(alt: RuleExpr): FirstTok {
     const items = alt.type === 'seq' ? alt.items : [alt];
     const first = items[0];
     if (!first) return null;
-    if (first.type === 'literal') return { lit: first.value };
-    if (first.type === 'ref' && tokenNames.has(first.name)) return { tok: first.name };
+    if (first.type === 'literal') return { lit: first.value, tok: null };
+    if (first.type === 'ref' && tokenNames.has(first.name)) return { lit: null, tok: first.name };
     return null;
   }
+  // A key of the shared sets (grammar-analysis.ts KIND) as what it names.
+  const startOf = (key: string): Start => { const tok = kindOfKey(key); return tok === null ? { lit: key, tok } : { lit: null, tok }; };
+  type Start = NonNullable<FirstTok>;
   // Does a FIRST-set key (a token name, or a literal keyword/punctuation) match a token?
-  function keyMatchesTok(key: string, tok: Token): boolean {
-    if (tokenNames.has(key)) {
+  function keyMatchesTok(start: Start, tok: Token): boolean {
+    if (start.tok !== null) {
+      const key = start.tok;
       if (tok.type === key) return true;
       if (key === rxName) return tok.type === '' && slashLit.has(tok.text);   // a slash read as the regex (reslash)
       return templateTokenNames.has(key) && tok.type === '$templateHead';  // interpolated template
     }
+    const key = start.lit;
     if (isKeywordLiteral(key)) {
       return tok.type !== '' && tok.text === key;       // keyword → ident token
     }
@@ -250,7 +259,7 @@ export function createParser(grammar: Grammar) {
   // Conservative: return true unless the alternative provably cannot start here.
   function canStart(first: FirstTok | undefined, tok: Token | null): boolean {
     if (!first || !tok) return true;
-    return keyMatchesTok('tok' in first ? first.tok : first.lit, tok);
+    return keyMatchesTok(first, tok);
   }
   // First token of each Pratt LED continuation (the element right after `$`), so
   // the LED loop can skip leds whose continuation can't begin with the lookahead
@@ -259,7 +268,7 @@ export function createParser(grammar: Grammar) {
   // the zero-width `sameLine`, as its connector does (ledConnector).
   const ledFirst = new Map<object, FirstTok>();
   for (const { leds } of prattClassified.values()) {
-    for (const led of leds) ledFirst.set(led, firstTokenOf({ type: 'seq', items: led.items[0]?.type === 'sameLine' ? led.items.slice(1) : led.items } as RuleExpr));
+    for (const led of leds) ledFirst.set(led, !SETS ? null : firstTokenOf({ type: 'seq', items: led.items[0]?.type === 'sameLine' ? led.items.slice(1) : led.items } as RuleExpr));
   }
 
   // ── Mixfix operand re-bound info ──
@@ -380,11 +389,12 @@ export function createParser(grammar: Grammar) {
   // grammar-analysis.ts and destructured above; ruleMightStart / altMightStart /
   // altMightSecond below are the interpreter's dispatch built on top of them.
   // Can a (non-nullable) rule possibly begin with this token? Used to skip dead parseRule calls.
+  const ruleStarts = new Map([...firstSets].map(([name, keys]) => [name, SETS && keys ? [...keys].map(startOf) : null] as const));
   function ruleMightStart(name: string, tok: Token | null): boolean {
     if (!tok || nullableRules.has(name)) return true;
-    const fs = firstSets.get(name);
-    if (!fs) return true;                                        // null/unknown → don't filter
-    for (const k of fs) if (keyMatchesTok(k, tok)) return true;
+    const starts = ruleStarts.get(name);
+    if (!starts) return true;                                    // null/unknown → don't filter
+    for (let i = 0; i < starts.length; i++) if (keyMatchesTok(starts[i]!, tok)) return true;
     return false;
   }
 
@@ -408,12 +418,12 @@ export function createParser(grammar: Grammar) {
   // / empty FIRST — collapsed so the hot path is a single branch), else the flat array of
   // FIRST-set keys to test the lookahead against. Doing the nullability + FIRST resolution
   // here keeps `altMightStart` to a map lookup + a bounded scan — no per-call tree walk.
-  const altDispatch = new Map<RuleExpr, string[] | null>();
+  const altDispatch = new Map<RuleExpr, Start[] | null>();
   for (const rule of grammar.rules) {
     const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
     for (const alt of alts) {
-      const fs = exprNullable(alt) ? null : exprFirst(alt);
-      altDispatch.set(alt, fs && fs.size > 0 ? [...fs] : null);
+      const fs = !SETS || exprNullable(alt) ? null : exprFirst(alt);
+      altDispatch.set(alt, fs && fs.size > 0 ? [...fs].map(startOf) : null);
     }
   }
   function altMightStart(alt: RuleExpr, tok: Token | null): boolean {
@@ -426,13 +436,13 @@ export function createParser(grammar: Grammar) {
 
 
   // null = always try (nullable / top / len1 / empty — the emit tables' always rows).
-  const altSecondDispatch = new Map<RuleExpr, string[] | null>();
+  const altSecondDispatch = new Map<RuleExpr, Start[] | null>();
   for (const rule of grammar.rules) {
     const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
     for (const alt of alts) {
       const sec = exprSecond(alt);
-      const always = exprNullable(alt) || sec.s === null || sec.len1 || sec.s.size === 0;
-      altSecondDispatch.set(alt, always ? null : [...sec.s!]);
+      const always = !SETS || exprNullable(alt) || sec.s === null || sec.len1 || sec.s.size === 0;
+      altSecondDispatch.set(alt, always ? null : [...sec.s!].map(startOf));
     }
   }
   function altMightSecond(alt: RuleExpr, tok2: Token | null): boolean {
@@ -463,9 +473,8 @@ export function createParser(grammar: Grammar) {
   let seen = 0, lists: ReturnType<typeof keepStarts> | null = null;
   function keepStarts() {
     const asked = new Map<string, number>();
-    for (const keys of [...altDispatch.values(), ...altSecondDispatch.values(), ...firstSets.values(), slashLit, [...ledFirst.values()].flatMap((f) => (f !== null && 'lit' in f ? [f.lit] : []))]) {
-      for (const k of keys ?? []) if (!asked.has(k)) asked.set(k, asked.size + 1);
-    }
+    const texts = [altDispatch, altSecondDispatch, ruleStarts].flatMap((of: ReadonlyMap<unknown, readonly Start[] | null>) => [...of.values()].flatMap((starts) => starts ?? [])).concat([...ledFirst.values()].filter((f) => f !== null)).map((s) => s.lit);
+    for (const k of [...texts, ...slashLit]) if (k !== null && !asked.has(k)) asked.set(k, asked.size + 1);
     // What the tests read of a token, as a number from 1 (0: no token), given out as the kinds are met. From the token's
     // own type and text, as the tests read it, not from the lexer's ids: those give none to a literal's text where the
     // lexer expects no literal.
@@ -1518,7 +1527,7 @@ export function createParser(grammar: Grammar) {
         case 'not': {
           // Zero-width negative lookahead: succeed (nothing added) iff the body
           // does NOT match here; never consume input either way.
-          const kw = notKwSet(expr);
+          const kw = SETS ? notKwSet(expr) : null;
           if (kw) {                                              // fast path: one membership test
             const tok = peek();
             const hit = !!tok && tok.type !== '' && tokenNames.has(tok.type) && (kw.kw.has(tok.text) || kw.ctxw.some((w) => (ctxWord & w.mask) === w.val && w.text === tok.text));

@@ -6,7 +6,7 @@
 // at BUILD time with a named-cycle diagnostic — NOT left to overflow the stack at parse
 // time, which is what the old syntactic check allowed (it only saw the length-1,
 // non-nullable case).
-import { token, rule, defineGrammar, range, opt } from '../src/api.ts';
+import { token, rule, defineGrammar, left, op, range, opt } from '../src/api.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 
 let ok = 0, fail = 0;
@@ -47,6 +47,17 @@ check('nullable-hidden left recursion rejected at build time', outcome(() => {
   const A: any = rule(($: any) => [[opt(D), $, W], W]);
   return defineGrammar({ name: 'lr_hidden', tokens: { W, D }, rules: { A }, entry: A });
 }, 'a') === 'rejected');
+
+// AN ARM THAT GOES ON WITH NOTHING — A → A opt('!') | W: peeled, the arm matches again where it ended, without end. Refused
+// when the parser is made, for a Pratt rule (one with an operator) and for one without; a parse did not end, and used up
+// the memory.
+for (const operators of [false, true]) {
+  check(`an arm that can go on with nothing is rejected at build time (${operators ? 'Pratt rule' : 'plain rule'})`, outcome(() => {
+    const W = token(range('a', 'z'), { identifier: true });
+    const A: any = rule(($: any) => [W, [$, opt('!')], ...(operators ? [[$, op, $]] : [])]);
+    return defineGrammar({ name: 'lr_empty', tokens: { W }, rules: { A }, entry: A, prec: operators ? [left('+')] : [] });
+  }, 'a') === 'rejected');
+}
 
 // The diagnostic names the offending rule and the left-corner cycle path.
 let msg = '';

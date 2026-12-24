@@ -184,6 +184,9 @@ bracketed forms, the prefix-operator arm, arrow-like capped forms). Its continua
 and the first that matches is taken. An inline `alt(...)` inside an alternative is ordered
 choice too: the first branch that matches.
 
+`many`, `opt` and `sep` take all they can and give nothing back: `[many(Ident), Ident]` matches no
+text, because the repetition has taken the last name too.
+
 ## Commit points
 
 Longest match tries every alternative, so a failed one costs nothing: another can still win. A

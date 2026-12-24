@@ -25,7 +25,7 @@ import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, inne
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { typeParameterLists, KIND, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
+import { typeParameterLists, KIND, kindKey, kindOfKey, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, tokenGates, type TokenGate, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -1773,7 +1773,7 @@ function extraEntries(grammar: Grammar, entry: string, asked: readonly string[],
   for (const name of asked) if (!grammar.rules.some((r) => r.name === name)) throw new Error(`emitParser: entries: the grammar has no rule '${name}' (its rules: ${grammar.rules.map((r) => r.name).join(', ')})`);
   if (root !== null) for (const name of asked) {
     const tokens = [...(root.text !== null ? [root.text] : []), ...root.textItems], first = firsts.get(name) ?? null;
-    if (first !== null && !first.has(root.tagOpen) && !tokens.some((t) => first.has(t))) throw new Error(`emitParser: entries: a text cannot begin with the rule '${name}': it stands inside a tag, and outside one the lexer gives only ${[`'${root.tagOpen}'`, ...tokens].join(', ')}`);
+    if (first !== null && !first.has(root.tagOpen) && !tokens.some((t) => first.has(kindKey(t)))) throw new Error(`emitParser: entries: a text cannot begin with the rule '${name}': it stands inside a tag, and outside one the lexer gives only ${[`'${root.tagOpen}'`, ...tokens].join(', ')}`);
   }
   return [...new Set(asked)].filter((name) => name !== entry);
 }
@@ -1999,8 +1999,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   const keySet = (keys: Iterable<string>): TokenSet => {
     const lits: string[] = [], toks: string[] = [];
     for (const k of keys) {
-      if (tokenNames.has(k)) { toks.push(k); if (templateTokens.has(k)) toks.push('$templateHead'); }   // an interpolated template opens with its head
-      else lits.push(gtComps.includes(k) ? k[0]! : k);                                                   // a composed operator begins at its lead's token ('>' or '<')
+      const kind = kindOfKey(k);
+      if (kind === null) lits.push(k);
+      else { toks.push(kind); if (templateTokens.has(kind)) toks.push('$templateHead'); }   // an interpolated template opens with its head
     }
     return closedSet({ lits, toks });
   };
@@ -2010,7 +2011,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     const all = a.exprFirst(e), lead = sameAsEarlierOutside(e, earlier, a.exprFirst);
     const f = lead === null ? all : all === null ? lead : new Set([...all].filter((k) => lead.has(k)));
     if (f === null || f.size === 0) return null;
-    const oneToken = [...f].every((k) => !templateTokens.has(k));
+    const oneToken = [...f].every((k) => !templateTokens.has(kindOfKey(k)!));
     const sec = oneToken && !a.exprNullable(e) ? a.exprSecond(e) : null;
     const second = sec !== null && sec.s !== null && !sec.len1 && sec.s.size > 0 ? guardSet(keySet(sec.s)) : null;
     return { first: guardSet(keySet(f)), second, lead: [], skip: 0 };
@@ -2069,7 +2070,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     const secAt = (i: number, l: string): TokenSet | null => {
       const m = by[i];
       if (!m) return null;
-      const keys = [...m.keys()].filter((k) => k === l || (tokenNames.has(k) && kindsOfKey(l).has(k)));
+      const keys = [...m.keys()].filter((k) => { const kind = kindOfKey(k); return kind === null ? k === l : kindsOfKey(l).has(kind); });
       if (keys.length === 0) return null;
       const s = new Set<string>();
       for (const k of keys) { const x = m.get(k)!; if (x.s === null || x.len1) return null; for (const y of x.s) s.add(y); }
@@ -2659,7 +2660,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     if (known !== null) return known;
     const lits = new Set<string>(), toks = new Set<string>();
     for (const s of steps) {
-      const fs = s.t === 'rule' || s.t === 'ruleBp' ? [keySet([...concrete.first1({ type: 'ref', name: s.name })].map((x) => (x.startsWith(KIND) ? x.slice(KIND.length) : x)))]
+      const fs = s.t === 'rule' || s.t === 'ruleBp' ? [keySet(concrete.first1({ type: 'ref', name: s.name }))]
         : s.t === 'alt' ? s.branches.map((b) => anyFirst(b)) : stepKids(s).length ? [anyFirst(stepKids(s))] : s.t === 'lit' || s.t === 'tok' || s.t === 'altlit' ? [seqFirst([s])] : [];
       for (const f of fs) { if (f === null) return null; f.lits.forEach((x) => lits.add(x)); f.toks.forEach((x) => toks.add(x)); }
       if (!nullableList([s])) return { lits: [...lits], toks: [...toks] };
@@ -4211,7 +4212,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
 // moves back (a peek first), so a kept end replays the run's look extent exactly: what the run
 // folded and its last peek, nothing of the caller's.
 export type PickPair = { i: number; j: number; first: GuardSet | null };
-function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: string[]) => GuardSet, keep: Keep): Kept<string>[] {
+function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: Iterable<string>) => GuardSet, keep: Keep): Kept<string>[] {
   const byName = new Map(rules.map((r) => [r.name, r]));
   // The rules that reach a Pratt rule (a template hole or a call at a binding power is one), a fixed point.
   const pratt = new Set(rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
@@ -4237,8 +4238,7 @@ function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: 
     at.set(k, { i: site.i, j: site.j, first: had === undefined ? (site.first && new Set(site.first)) : had.first === null || site.first === null ? null : new Set([...had.first, ...site.first]) });
     pairs.set(r, at);
   }
-  const raw = (k: string): string => (k.startsWith('"') ? JSON.parse(k) as string : k);
-  for (const [r, at] of pairs) r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf([...p.first].map(raw)) }));
+  for (const [r, at] of pairs) r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf(p.first) }));
   return rules.filter((r) => memo.has(r.name)).map((r) => keep('picks', r.name, callOf(r.name)));
 }
 

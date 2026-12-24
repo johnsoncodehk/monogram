@@ -13,7 +13,7 @@
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { placeBody } from '../grammar/grammar-names.ts';
 import { collectLiterals, escapeRegex, goalFreeView, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, findEntryRule, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, kindKey, kindOfKey, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
 import { compileTokenizer, lexSpecOf } from '../interpreter/lexer.ts';
@@ -476,7 +476,7 @@ export function collectReservedWords(grammar: Grammar): Set<string> {
     else if (e.type === 'not') {
       const rest: RuleExpr = { type: 'seq', items: next };
       const first = exprFirst(rest);
-      if (first === null || first.has(ident) || exprNullable(rest)) rejectedAlone(e.body);
+      if (first === null || first.has(kindKey(ident)) || exprNullable(rest)) rejectedAlone(e.body);
     }
   }
   for (const rule of grammar.rules) if (!rule.flags.includes('type')) walk(rule.body, []);
@@ -905,7 +905,7 @@ export function detectRegexLiteral(grammar: Grammar): RegexLiteralInfo | null {
   const { exprFirst } = analyzeGrammar(grammar);
   const beginsRegex = (ref: RuleExpr): boolean => {
     const first = exprFirst(ref);
-    return first === null || first.has(regexToken.name);
+    return first === null || first.has(kindKey(regexToken.name));
   };
 
   const preceedingKeywords = regexPrecedingKeywords(grammar, beginsRegex);
@@ -2250,10 +2250,10 @@ export function scopedPlaces(grammar: Grammar): ScopedPlace[] {
       && rest.every(p => g.first[g.root[p]].includes(p) && next(p).every(e => e.type === 'ref' && tokenNames.has(e.name)));
     const follow = (ps: number[]) => [...new Set(ps.flatMap(p => next(p).flatMap(e => [...exprFirst(e) ?? []])))];
     // (a word that is no reserved one is a name anywhere else, and what may follow a name tells nothing)
-    const mineAhead = follow(code), elsewhere = new Set([...follow(rest), ...reservedWords.has(word) ? [] : highlightFacts(grammar).keywordFollowers.names.literals]), tells = (l: string) => !elsewhere.has(l) && !tokenNames.has(l) && !isKeywordLiteral(l);
+    const mineAhead = follow(code), elsewhere = new Set([...follow(rest), ...reservedWords.has(word) ? [] : highlightFacts(grammar).keywordFollowers.names.literals]), tells = (l: string) => !elsewhere.has(l) && kindOfKey(l) === null && !isKeywordLiteral(l);
     const beside = code.length > 0 && heads;
     return { entry, word, scope, inType: mine.some(inTypeRule), beside, ahead: beside ? [] : mineAhead.filter(tells),
-      untold: beside ? [] : mineAhead.filter(l => !tells(l)) };
+      untold: beside ? [] : mineAhead.filter(l => !tells(l)).map(l => kindOfKey(l) ?? l) };
   });
 }
 
