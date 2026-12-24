@@ -1261,12 +1261,31 @@ export const jsBaseCanonical: Record<string, string | string[]> = {
   // 1:1 renames above first — e.g. `tripleslash` → `directives`, `string-double` → `qstring-double`.
   comment: ['jsdoc', 'tripleslash', 'linecomment', 'blockcomment'],
   string: ['string-single', 'string-double', 'template'],
+  // Rules this grammar needs no name for: they are here for `includedByOthers` below.
+  'template-substitution-element': 'template-hole',
+  'string-character-escape': 'template-escape',
+  'object-literal': ['nested-brackets-curly'],
   'boolean-literal': ['scope-constant-language-boolean-true', 'scope-constant-language-boolean-false'],
   // in the order the tokens have in every other list, so that the five are one rule (join-match-rules.ts); no text is two of them
   'numeric-literal': ['hexnumber', 'octalnumber', 'binarynumber', 'bigint', 'number', 'legacynumber'],
 };
 
 // ── Grammar ──
+
+/** The repository names that grammars of other extensions include one by one (`source.ts#expression`), and what for, as read in
+ *  their public files. A name here is a promise: it stays, and its rule stands alone, which is to say that it ends where its
+ *  own text does, unfinished code in it or not, and leaves the rest to the grammar that includes it. An include of a name that
+ *  is not there is skipped without a word, so test/textmate-highlight-guards.ts includes each of them as such a grammar does. */
+export const includedByOthers = {
+  'template-substitution-element': 'the `${ }` in HTML, SQL and CSS literals (lit-html, Prisma, Astro)',
+  'string-character-escape': 'the escapes in such a literal (Prisma, Astro)',
+  'object-literal': 'an object between the braces of a value, `{{ a: { b }, c }}`: without it the first `}` ends the value (Astro, Svelte)',
+  expression: 'the values in CSS literals and in bindings (styled-components, Vue Vine)',
+  comment: 'the type parameters that are an attribute of a tag (Svelte)',
+  'punctuation-comma': 'the same',
+  type: 'the same; TypeScript alone has it',
+  'type-parameters': 'the type arguments of a tag of a CSS literal (styled-components); TypeScript alone has it',
+} as const;
 
 /** What VS Code reads as code, not as part of the string or comment around it, so that suggestions open there while typing:
  *  a module's path, and the names and types of a doc comment. */

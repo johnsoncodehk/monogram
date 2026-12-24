@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { includedByOthers } from '../javascript.ts';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 
@@ -821,6 +822,39 @@ for (const c of cases) {
       failed++;
       console.log(`FAIL [${c.label}] L${check.line} token '${check.text}' not found`);
     }
+  }
+}
+
+// The names that other extensions include one by one (javascript.ts, `includedByOthers`): each is there, draws its text, and ends
+// with it, so that the grammar which includes it goes on: `@@`, right behind the text, is that grammar's.
+{
+  const uses: Record<keyof typeof includedByOthers, { texts: string[]; word: string; scope: string; types?: true }> = {
+    'template-substitution-element': { texts: ['${ b.c }', '${ {d: b} }', '${`x${b}`}', '${ f(b }', '${ b ? c }'], word: 'b', scope: 'variable.other' },
+    'string-character-escape': { texts: ['\\n', '\\u{41}'], word: '', scope: 'constant.character.escape' },
+    'object-literal': { texts: ['{ b: 1 }', '{ b: { c: [1, `d${e}`] }, f }', '{ b: f( }', '{ b: x ? y }', '{ b: }', '{ b: [1, }', '{ b: x < }', '{ b: (c) => }', '{ b: function }', '{ b: class }', '{ b: new }', '{ b: /c }'], word: 'b', scope: 'meta.object-literal.key' },
+    expression: { texts: ['b', 'a + b', 'f(b)', '{ c: b }'], word: 'b', scope: 'variable.other' },
+    comment: { texts: ['/* b */'], word: '', scope: 'comment.block' },
+    'punctuation-comma': { texts: [','], word: '', scope: 'punctuation.separator.comma' },
+    type: { texts: ['B', 'B[]', 'Array<B>', '{ a: B }'], word: 'B', scope: 'entity.name.type', types: true },
+    'type-parameters': { texts: ['<B>', '<B, C>', '<A, B extends C>'], word: 'B', scope: 'entity.name.type', types: true },
+  };
+  const other = async (scope: string, name: string) => (await makeRegistry([parseRawGrammar(JSON.stringify({ scopeName: 'other', patterns: [
+    { begin: '«', end: '»', name: 'other.use', patterns: [{ match: '@@', name: 'other.end' }, { include: `${scope}#${name}` }] }] }), 'other.json')]).loadGrammar('other'))!;
+  const draw = (g: vsctm.IGrammar, text: string) => { const line = `«${text}@@»`; return g.tokenizeLine(line, INITIAL).tokens.map(t => ({ text: line.slice(t.startIndex, t.endIndex), scopes: t.scopes.slice(1).join(' ') })); };
+  const goesOn = (tokens: ReturnType<typeof draw>) => tokens.some(t => t.text === '@@' && t.scopes === 'other.use other.end');
+  for (const scope of ['source.ts', 'source.tsx', 'source.js', 'source.js.jsx']) {
+    const { repository } = JSON.parse(readFileSync(grammarFiles[scope], 'utf-8'));
+    for (const [name, use] of Object.entries(uses)) {
+      if (use.types && !scope.startsWith('source.ts')) continue;
+      if (!repository[name]) { failed++; console.log(`FAIL [included by others] ${scope}#${name} is gone`); continue; }
+      const g = await other(scope, name);
+      for (const text of use.texts) {
+        const tokens = draw(g, text), drawn = tokens.some(t => t.scopes.includes(use.scope) && (use.word === '' || t.text === use.word));
+        if (drawn && goesOn(tokens)) passed++; else { failed++; console.log(`FAIL [included by others] ${scope}#${name}: ${text} ${drawn ? 'does not end with its text' : `gives no ${use.scope}`}: ${JSON.stringify(tokens)}`); }
+      }
+    }
+    // (a name that is not there takes nothing away from the grammar that includes it)
+    if (goesOn(draw(await other(scope, 'no-such-name'), 'a '))) passed++; else { failed++; console.log(`FAIL [included by others] ${scope}: an include of a name that is not there stops the grammar`); }
   }
 }
 

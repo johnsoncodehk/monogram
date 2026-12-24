@@ -550,6 +550,45 @@ Built-in class names in **type** position (`Error` in `extends Error`) emit
 Matching the official grammar *exactly* would, in cases like `transform`, make the output
 worse. The metric counts these as differences, not defects.
 
+### A scope left out for its cost: `meta.arrow`
+
+VS Code's grammar puts `meta.arrow.ts` on an arrow function, its body with it. Ours has `meta.function` on a function declaration
+and nothing on an arrow. Of the ten extensions with TextMate grammars whose public files were read (2026-12-24), one selects it: Vue
+Vine, for components written as arrows (`const A = () => vine`\`…\``). No theme of the 65 of the tm-themes package does.
+
+Two forms were measured, in regular-expression instructions over nine real TypeScript, TSX and JavaScript files, against a bar of
+1% for loading the grammars and 1% for colouring:
+
+| Behind `=>` | Loading | Colouring |
+|---|---|---|
+| a region with the whole grammar in it | +7.1% | +2.5% |
+| a region with a block or a tagged template in it, and nothing else | +2.8% (JavaScript up to +15%) | +2.3% (up to +4.1%) |
+
+No word changed its colour with either. The cost is the price of a region that begins at every `=>`. The scope is left out until
+a form is found that stays under the bar.
+
+### Open: inline templates of a decorator
+
+With our TypeScript grammar, Angular's extension does not colour the template in ``@Component({ template: `…` })``. It looks for the
+scope `meta.decorator.ts`, which we do not give. The scope waits for two others. A key of an object has `variable.other.readwrite`
+beside `meta.object-literal.key`, and so has a name before a `.`, where VS Code's grammar has `variable.other.object`. Themes such as
+Ayu, Dracula and Nord colour `variable.other.readwrite` inside `meta.decorator`, so words that have the right colour today would lose
+it. When those two scopes are VS Code's, the scope can come.
+
+### Open: a dot in the start tag of a Vue block
+
+In a Vue grammar made with this generator, the `.` of `src="./a.js"` is drawn as the shorthand of a binding when the start tag of the
+`<script>`, `<style>` or root `<template>` runs over more than one line:
+
+```vue
+<script
+  src="./a.js">
+```
+
+The cause is the generator. It gives such a tag `meta.tag` when it runs over lines and not when it stands on one, and it gives an
+attribute's value no `meta.attribute`. The injection that draws directives goes by those two scopes: into `meta.tag`, not into
+`meta.attribute`. On one line the dot is right.
+
 ## Other highlighter records
 
 - [KNOWN-GAPS.md](KNOWN-GAPS.md): the generative scope-versus-role check's ledger of

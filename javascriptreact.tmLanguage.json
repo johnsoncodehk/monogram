@@ -1293,8 +1293,7 @@
           "name": "string.quoted.other.template.js.jsx",
           "patterns": [
             {
-              "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-              "name": "constant.character.escape.js.jsx"
+              "include": "#string-character-escape"
             }
           ]
         }
@@ -3321,6 +3320,33 @@
       "match": "\\b(super)\\b",
       "name": "variable.language.super.js.jsx"
     },
+    "template-substitution-element": {
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "string.quoted.other.template.js.jsx meta.embedded.expression.js.jsx punctuation.definition.template-expression.begin.js.jsx"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "string.quoted.other.template.js.jsx meta.embedded.expression.js.jsx punctuation.definition.template-expression.end.js.jsx"
+        }
+      },
+      "contentName": "meta.embedded.expression.js.jsx",
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "string-character-escape": {
+      "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
+      "name": "constant.character.escape.js.jsx"
+    },
     "jsx-entities": {
       "match": "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;)",
       "name": "constant.character.entity.js.jsx",
@@ -3356,6 +3382,13 @@
         },
         {
           "include": "#template"
+        }
+      ]
+    },
+    "object-literal": {
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
         }
       ]
     },

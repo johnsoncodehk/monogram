@@ -3479,6 +3479,16 @@ function finishedRules(of: Grammar): TmGrammar {
           ],
         };
         templateKeys.add(key);
+        // The hole and the escape by themselves, for the grammar that gives them a name (canonicalRepoNames): another grammar
+        // draws a template of its own with them. Inside the string the end of a hole takes the text behind it along; here that
+        // text is the other grammar's.
+        const named = new Set(Object.values(grammar.canonicalRepoNames ?? {}).flat());
+        if (named.has(`${key}-hole`)) repository[`${key}-hole`] = {
+          begin: opener, beginCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.begin.${langName}` } },
+          end: escapeRegex(interpClose), endCaptures: { '0': { name: `${text} ${code} punctuation.definition.template-expression.end.${langName}` } },
+          contentName: code, patterns: [...nestedBracket(interpClose), { include: '$self' }],
+        };
+        if (named.has(`${key}-escape`)) repository[`${key}-escape`] = escape;
       } else repository[key] = {
         name: `${scope}.${langName}`,
         begin: tmplDelimChar,

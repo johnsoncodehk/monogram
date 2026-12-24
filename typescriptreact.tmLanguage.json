@@ -5050,6 +5050,33 @@
       "match": "\\b(super)\\b",
       "name": "variable.language.super.tsx"
     },
+    "template-substitution-element": {
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "string.quoted.other.template.tsx meta.embedded.expression.tsx punctuation.definition.template-expression.begin.tsx"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "string.quoted.other.template.tsx meta.embedded.expression.tsx punctuation.definition.template-expression.end.tsx"
+        }
+      },
+      "contentName": "meta.embedded.expression.tsx",
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "string-character-escape": {
+      "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
+      "name": "constant.character.escape.tsx"
+    },
     "type-parameters": {
       "name": "meta.type.parameters.tsx",
       "begin": "<",
@@ -5230,6 +5257,13 @@
         },
         {
           "include": "#template"
+        }
+      ]
+    },
+    "object-literal": {
+      "patterns": [
+        {
+          "include": "#nested-brackets-curly"
         }
       ]
     },
@@ -5594,8 +5628,7 @@
       "name": "string.quoted.other.template.tsx",
       "patterns": [
         {
-          "match": "\\\\(?:[nrtbfv0'\"\\\\`$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\})",
-          "name": "constant.character.escape.tsx"
+          "include": "#string-character-escape"
         }
       ]
     },
