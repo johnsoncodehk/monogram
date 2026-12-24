@@ -363,6 +363,11 @@ export interface Lowering {
   // The lexer of a grammar with elements inside code does not record the states of a document's tokens itself: a step for each token does
   // (relex-family.ts records, where the reason stands).
   stepsElements?: true;
+  // A document's lists of states and of rows, full, get the room the rest of the text asks for (room.algo.ts), as its tokens and nodes do in
+  // every target; without it they double, or grow by half. Go takes it: opening a document allocates 30 to 47% less (six of nine large
+  // files) and a parse pays nothing. Rust does not: a document held 4 to 21% less there, but opening checker.ts took 0.7 to 0.9% more
+  // instructions, in the lexer's loop that then grows two lists. Nor TypeScript: a document held at most 1.6% less.
+  fitDocLists?: true;
   // The units the target's strings are indexed in: every offset and length it prints is in them.
   units: TextUnits;
   ident(name: string): string;

@@ -822,6 +822,18 @@ const tokLidGo = (shared: SharedAlgorithms, ir: ParserIR, t: LexTok, ids: LexIdP
 
 // Whether a skipped token's text holds a line terminator (LF, CR, U+2028, U+2029): byte searches,
 // no decode.
+// The row table, too short for rows: as long as the rest of the text asks for (roomFor), the first token of its last row telling how
+// far the parse has come.
+// The last row's place (z) is relative to the end of the tokens (negative) in the part after an edit.
+const siteGrowGo = (w: number): string => `	if n, k := rows*${w}, len(t.tb); n > k {
+		m := n + k/2 + ${w * 64}
+		if k >= 1024 {
+			z := int(t.tb[(k/${w}-1)*${w}])
+			if z < 0 { z += t.rSd }
+			m = max(n, roomFor(k, z, t.rSd, 2))
+		}
+		g := make([]int32, m); copy(g, t.tb); t.tb = g
+	}`;
 // The lists a parse grows itself (the tokens, the nodes, the kid lists), made larger by what the rest of
 // the input needs (room.algo.ts).
 const goRoom = (edits: boolean): string => `${emitRoomFamily(goLoweringFor('', ''), edits)}
@@ -982,7 +994,9 @@ const slashRecGo = (ir: ParserIR, name: string, lit = false): string => (hasSlas
 const sigRecGo = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
   ? `if n3 := len(*acc) - 3; sl != nil && prevLid == ${lidOf(ids, ir.elements.tagClose)} && n3 >= 0 && (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == ${lidOf(ids, ir.elements.tagOpen)} { *sl = append(*sl, int32(len(*acc))) }; ` : '');
 // A lexer that records the state after each token (SharedAlgorithms.metaAfter): lexFrom takes the list of metas, ms, before acc. Given one it
-// goes on where it would have stopped at limit; the test is made there alone. ms is an array of no list or of one, a type parameter: the
+// goes on where it would have stopped at limit; the test is made there alone. There both lists get their room too (grown), on the one test
+// that append would make: the states have room for one less than the tokens, so they are full when the tokens are (a test for each list beside
+// append's cost 2% of opening a small file, one test beside it 1%). ms is an array of no list or of one, a type parameter: the
 // compiler makes a lexFrom of each from this text, and in a parse's len(ms) is the constant 0, so nothing is left of the record there (as a
 // pointer that may be nil it cost up to 2.5% of a parse, in registers). With elements inside code (TSX) a lexFrom with a type parameter costs
 // a parse 1.5% though nothing uses it, so such a grammar's lexer records nothing (stepsElements).
@@ -991,7 +1005,7 @@ function goRecords(shared: SharedAlgorithms, ir: ParserIR, text: string): string
   if (m === null) return text;
   const el = ir.elements !== null, full = el ? 'es[esFull]' : 'full';
   const args = m.args.map((a) => (a === 't' ? '(*acc)[len(*acc)-1]' : a === 'elEnded' ? 'len(*acc) == elEndAt' : a === 'laEnd' ? 'es[esLook]' : a));
-  const step = `if len(*acc) >= ${full} { if len(ms) == 0 { break }; one := 0; to := ms[one]; *to = append(*to, ${m.fn}(${args.join(', ')})); ${full}++ }`;
+  const step = `if len(*acc) >= ${full} { if len(ms) == 0 { break }; one := 0; to := ms[one]; k := len(*to); if k == cap(*to) { if len(*acc) == cap(*acc) { *acc = grown(*acc, 1, pos, n, 2) }; *to = append(make([]alignMeta, 0, max(cap(*acc)-1, k+1)), *to...) }; *to = (*to)[:k+1]; (*to)[k] = ${m.fn}(${args.join(', ')}); ${full}++ }`;
   const rules: [RegExp, string][] = [
     [/func lexFrom(\([^)]*)(?=acc \*\[\]Tok, limit int\))/, 'func lexFrom[M [0]*[]alignMeta | [1]*[]alignMeta]$1ms M, '], [/( = lexFrom\([^\n]*)(?=&out, limit\))/, '$1[0]*[]alignMeta{}, '],
     ...(el ? [[/if !\(pos < n && len\(\*acc\) < es\[esFull\]\) \{\n\t*break\n\t*\}/, `if pos >= n { break }\n\t\t${step}`] as [RegExp, string]]
@@ -2718,13 +2732,13 @@ type siteTab struct {
 	rb int` : ''}
 }
 func (t *siteTab) siteRoom(rows int) {${FLAT_SITES ? `
-	if n := rows*${W} - len(t.tb); n > 0 { t.tb = append(t.tb, make([]int32, n+len(t.tb)/2+${W * 64})...) }
+${siteGrowGo(W)}
 	if n := rows - len(t.th); n > 0 { t.th = append(t.th, make([]int32, n+len(t.th)/2+64)...) }` : `
 	// (the test inlined, the growth not)
 	if rows*${W} > len(t.tb) || rows > len(t.th) { t.siteGrow(rows) }`}
 }${FLAT_SITES ? '' : `
 func (t *siteTab) siteGrow(rows int) {
-	if n := rows*${W} - len(t.tb); n > 0 { t.tb = append(t.tb, make([]int32, n+len(t.tb)/2+${W * 64})...) }
+${siteGrowGo(W)}
 	if n := rows - len(t.th); n > 0 { t.th = append(t.th, make([]int32, n+len(t.th)/2+64)...) }
 }`}
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
@@ -4243,6 +4257,7 @@ const goLoweringFor = (rv: string, rt: string): Lowering => ({
   leafToks: LEAF_TOKS,
   logParam: true,
   stepsElements: true,   // (goRecords)
+  fitDocLists: true,     // (goRecords, siteGrowGo)
   engine: (f, parse) => `${rv}.${parse ? 'p.' : ''}${f}`,
   units: UNITS,
   ident: goIdent,
