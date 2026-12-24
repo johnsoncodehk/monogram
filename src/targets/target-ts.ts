@@ -9,13 +9,14 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
-import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { inKey } from '../ir/kept.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
@@ -1101,7 +1102,7 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, m: Mode): string {
 // drops the node.
 function ruleR(r: RdRule | PrattRule, ir: ParserIR, ids: LexIdPlan): string {
   if (r.kind === 'pratt') return `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`;
-  const k = ir.memo?.indexOf(r.name) ?? -1;
+  const k = ir.memo?.findIndex((x) => x === r.name) ?? -1;
   if (k < 0) return ruleShell(r, ir, ids, tsRules(r, ids, 'r'));
   // A kept rule (ParserIR.memo): its recognizer runs through _memo.
   return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ir, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
@@ -1128,7 +1129,7 @@ let _mmToks: Tok[] = toks;
 let pkEpoch = 0, _pkDepth = 0;
 function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (pkEpoch === ${pickEpochEnd(ir)}) { _mm.fill(0); pkEpoch = 0; } pkEpoch++; } }
 function mmGet(at: number): number { return _mm[at]!; }
-function mmPut(at: number, v: number): void { _mm[at] = v; }${hasCtxSteps(ir) ? '\nfunction mmCtx(): number { return _ctx; }' : ''}
+function mmPut(at: number, v: number): void { _mm[at] = v; }${inKey(ir, 'picks', 'word') ? '\nfunction mmCtx(): number { return _ctx; }' : ''}
 ${emitPickFamily(tsLowering, ir)}
 function _memo(k: number, run: () => boolean): boolean {
   if (_pkDepth === 0 || _mmToks !== toks) return run();
@@ -3092,7 +3093,7 @@ function cfmRPut(r: number, f: number, v: number): void {
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 function cfmLeft(): number { return _bud + _room; }
-function cfmTake(b: number): void { if (b > _bud) { _room -= b - _bud; _bud = b; } }${ir.container ? '\nfunction cfmMk(): number { return _mk; }' : ''}
+function cfmTake(b: number): void { if (b > _bud) { _room -= b - _bud; _bud = b; } }${inKey(ir, 'failmemo', 'name') ? '\nfunction cfmMk(): number { return _mk; }' : ''}
 ${emitCandMemoFamily(tsLowering, ir, [], recovery)}
 ` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'mkNames' || !!ir.container?.back) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)) && ((f !== 'slashIn' && f !== 'slashSeek') || hasSlashSkips(ir)), !!ir.slash, false /* no END_TOKEN, unlike Rust and Go: V8 checks every element read against the array's length itself, and an end token measured no faster */)}${ir.slash ? `\n${trailRuntimeTs(ir, recovery, shared.elementFn('guess'))}\n${emitTrailFamily(tsLowering, hasFailMemo(ir), undefined, false, TRAIL_VERIFY, recovery, !!ir.elements?.signature, recovery)}${TRAIL_VERIFY ? `\nfunction lgMoved(o: number): void { throw new Error('a re-lexed slash changed a token before it, at offset ' + o); }` : ''}` : ''}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
@@ -3171,7 +3172,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
-  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; const i = ir.sites!.rules.indexOf(name); recrid[k] = i < 0 ? 0 : ir.sites!.base + i + 1; }
+  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
   const iterFn = recRowsTs(ir)?.iter ? ENTRY_ITER : '';
   if (recRowsTs(ir)?.iter && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `const _RNAMES: string[] = ${J(withReservedRules(ar).ruleNames)};

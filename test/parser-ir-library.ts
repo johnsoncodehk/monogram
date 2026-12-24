@@ -31,6 +31,7 @@ import { scratchDir } from './scratch.ts';
 import { cachedGoBuild, cachedRustc, RUSTC_LINTS } from './build-cache.ts';
 import { QUICK } from './check-targets.ts';
 import { cachedEmit } from './emit-cache.ts';
+import type { Step } from '../src/ir/parser-ir.ts';
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean, detail = '') => {
@@ -153,7 +154,8 @@ const dir = scratchDir('portable-library');
 // one that reads another register of the parse around it, or takes a step the planner does not know, is refused (no grammar can
 // state one with an indent section, so the step is put into the planned rules here).
 {
-  const { portableIR, planSites } = await import('../src/ir/parser-ir.ts');
+  const { portableIR, planSites, rowIdOf } = await import('../src/ir/parser-ir.ts');
+  const { keeper } = await import('../src/ir/kept.ts');
   const { readsOf } = await import('../src/ir/reads.ts');
   const api = await import('../src/api.ts');
   const { token, rule, defineGrammar, many, opt, plus, range, never, when, ctx } = api;
@@ -166,8 +168,8 @@ const dir = scratchDir('portable-library');
     return defineGrammar({ name: 'indenttoy', scopeName: 'source.indenttoy', tokens: { Indent, Dedent, Newline, Word }, prec: [], ...(word ? { params: { deep: false } } : {}), rules: { Doc, Item, Block }, entry: Doc, indent: { indentToken: 'Indent', dedentToken: 'Dedent', newlineToken: 'Newline' } });
   };
   const plain = portableIR(toy(false)), word = portableIR(toy(true));
-  check('sites: an indent grammar whose steps read tokens is planned', plain.sites?.rules.includes('Item') === true && plain.sites.word === false, json(plain.sites));
-  check('sites: one whose steps read the context word has the word in its key', word.sites?.rules.includes('Item') === true && word.sites.word === true, json(word.sites));
+  check('sites: an indent grammar whose steps read tokens is planned', rowIdOf(plain.sites!, 'Item') !== null && plain.sites!.word === false, json(plain.sites));
+  check('sites: one whose steps read the context word has the word in its key', rowIdOf(word.sites!, 'Item') !== null && word.sites!.word === true, json(word.sites));
   // Each way an operator can depend on its left operand's form, alone, makes its rule read `node`: unnamed, a kept result would not hold it.
   {
     const base = { op: '=', lbp: 1, rbp: 1, requireAssignTarget: false, noUnaryLhs: false }, js = portableIR((await import('./fixtures/minijs.ts')).default), pratt = js.rules.find((r) => r.kind === 'pratt')!;
@@ -180,18 +182,53 @@ const dir = scratchDir('portable-library');
   }
   // A rule that reads the context word only in a lookahead's body: without the word in its key, a document kept `( no ; )` when `deep ` was
   // typed before its block, a text a fresh parse refuses.
+  let look: ReturnType<typeof portableIR>;
   {
     const Word = token(plus(range('a', 'z')), { identifier: true, scope: 'variable.other' });
     const Item: ReturnType<typeof rule> = rule(() => [[api.not([when('+deep', 'no'), ';']), Word, ';'], ['(', many(Item), ')']]);
     const Block = rule(() => [['{', many(Item), '}'], ['deep', '{', ctx({ deep: true }, many(Item)), '}']]);
     const Doc = rule(() => [[Block]]);
-    const look = portableIR(defineGrammar({ name: 'lookword', scopeName: 'source.lookword', tokens: { Word }, prec: [], params: { deep: false }, rules: { Doc, Item, Block }, entry: Doc }));
-    check('sites: a rule that reads the context word only in a lookahead has the word in its key', look.sites?.rules.includes('Item') === true && look.sites.word === true, json(look.sites));
+    look = portableIR(defineGrammar({ name: 'lookword', scopeName: 'source.lookword', tokens: { Word }, prec: [], params: { deep: false }, rules: { Doc, Item, Block }, entry: Doc }));
+    check('sites: a rule that reads the context word only in a lookahead has the word in its key', rowIdOf(look.sites!, 'Item') !== null && look.sites!.word === true, json(look.sites));
+  }
+  // A parameter no step sets has one value for the whole parse: what depends on it needs no word in its key, and is no reason to refuse.
+  {
+    const Word = token(plus(range('a', 'z')), { identifier: true, scope: 'variable.other' });
+    const E: ReturnType<typeof rule> = rule(() => [['(', E, ')'], ['(', E, ')', '!', Word], [when('+wide', 'new'), Word], [Word]]);
+    let got = ''; try { got = `${portableIR(defineGrammar({ name: 'oneword', scopeName: 'source.oneword', tokens: { Word }, prec: [], params: { wide: false }, rules: { E }, entry: E })).kept.length} results kept`; } catch (e) { got = (e as Error).message; }
+    check('kept: a grammar that reads a parameter no step sets is planned', /^[1-9]\d* results kept$/.test(got), got);
+  }
+  // Every result a parse keeps holds what it was computed from (src/ir/kept.ts). Each defect a document once had is put back here: the plan is refused.
+  {
+    const { checkKept, KEPT } = await import('../src/ir/kept.ts');
+    // A mark of a kept thing that nobody asked about does not compile (Kept): the generator has no other way to make one.
+    // @ts-expect-error
+    const site: Step = { t: 'rule', name: 'Item', site: 1 };
+    // @ts-expect-error
+    const failure: Step = { t: 'star', step: site, fmemo: 0 };
+    void failure;
+    type Kept = typeof KEPT; type IR = ReturnType<typeof portableIR>;
+    const no = (store: keyof Kept, at: 'before' | 'inside', input: string): Kept => ({ ...KEPT, [store]: { ...KEPT[store], [at]: { ...KEPT[store][at], [input]: null } } });
+    const refused = (what: string, ir: IR, kept: Kept, said: RegExp): void => { let e = ''; try { checkKept(ir, kept); } catch (x) { e = (x as Error).message; } check(`kept: refused: ${what}`, said.test(e), e || 'not refused'); };
+    const ts = portableIR(grammar), html = portableIR((await import('../html.ts')).default), targets = portableIR((await import('./fixtures/patterncalc.ts')).default);
+    refused('rows without the context word in their key, read in a lookahead', { ...look, sites: { ...look.sites!, word: false } }, KEPT, /: rows .* keeps Item, which reads the context word/);
+    refused('failures without the context word', ts, no('failmemo', 'before', 'word'), /: failmemo .* reads the context word/);
+    refused('failures without the slash demands', ts, no('failmemo', 'before', 'demands'), /: failmemo .* reads the slash forms/);
+    refused('failures without the element name', html, no('failmemo', 'before', 'name'), /: failmemo .* reads the inherited element-name/);
+    refused('rows without the line break before their first token', ts, no('rows', 'before', 'line'), /: rows .* keeps TypeMember, which reads the line break/);
+    refused('a broken text\'s tree over an edit that changes a text the parse reads', ts, no('tree', 'inside', 'text'), /: tree .* reads a token's text/);
+    refused('rows without the levels', ts, no('rows', 'before', 'levels'), /: rows .* reads the levels left/);
+    refused('kept ends without the levels', portableIR((await import('./fixtures/picklevels.ts')).default), no('picks', 'before', 'levels'), /: picks .* reads the levels left/);
+    // (a body inside an arm that sets or reads the arm's assignment-target state: planFailMemo leaves such a body out)
+    const steps: Step[] = [];
+    const find = (x: unknown): void => { if (typeof x !== 'object' || x === null) return; const y = x as Step; if ((y.t === 'star' || y.t === 'opt' || y.t === 'sep') && JSON.stringify(x).includes('"acc":')) steps.push(y); Object.values(x).forEach(find); };
+    targets.rules.forEach(find);
+    refused('a failure inside an arm that reads assignment targets', { ...targets, kept: [...targets.kept, { store: 'failmemo', body: { name: 'a body', steps: steps.slice(0, 1), inner: true } }] }, KEPT, /: failmemo .* reads the form of the node before it/);
   }
   for (const [what, step] of [['the element-name register', { t: 'mkTest', op: 'same' }], ['a step it does not know', { t: 'column' }]] as const) {
     const rules = structuredClone(plain.rules);
     (rules.find((r) => r.name === 'Block') as unknown as { alts: unknown[][] }).alts[0]!.unshift(step);
-    const got = planSites(rules, null, null, 'Doc', readsOf({ ...plain, rules }));
+    const got = planSites(rules, null, null, 'Doc', readsOf({ ...plain, rules }), keeper().keep);
     check(`sites: an indent grammar whose block reads ${what} is refused`, got !== null && got.rules.length === 0 && got.refused.some((x) => x.rule === 'Item'), json(got));
   }
 }

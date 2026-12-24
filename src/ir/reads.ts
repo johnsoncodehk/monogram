@@ -15,7 +15,7 @@
 // How far a parse reads past its END is not here: it has no bound a grammar could state (docs/CORRECTNESS.md, "How far a kept
 // tree looks"), so a parse records it (a row's `ext`).
 import type { ArmForm } from './assign-targets.ts';
-import { ctxWordBits, type NudRef, type ParserIR, type PrattRule, type RdRule, type RuleIR, type Step } from './parser-ir.ts';
+import { ctxSetBits, ctxWordBits, type NudRef, type ParserIR, type PrattRule, type RdRule, type RuleIR, type Step } from './parser-ir.ts';
 
 /** word: the context word (which bits: Reads.word). goal: the goal word. name: the element-name register. demands: the log of
  *  re-read slashes and regions. power: the binding power asked for. levels: the levels left of the nesting limit. line, gap,
@@ -23,14 +23,20 @@ import { ctxWordBits, type NudRef, type ParserIR, type PrattRule, type RdRule, t
  *  constant of the arm that made it, or taken from its children's forms; it reads no text and no word but the arm's tests). text: a token's own
  *  characters. source: characters read from the source. again: tokens read a second time (a re-bind's operand, cut short; a
  *  demand operator's left operand, by its twin). */
-export type Input = 'word' | 'goal' | 'name' | 'demands' | 'power' | 'levels' | 'line' | 'gap' | 'flag' | 'node' | 'text' | 'source' | 'again' | 'unknown';
+export type Input = Before | Inside | 'unknown';
+/** What can lie before the first token, and what inside a rule's own tokens. */
+export type Before = 'word' | 'goal' | 'name' | 'demands' | 'power' | 'levels' | Place;
+export type Inside = 'text' | 'source' | 'again' | Place;
+type Place = 'line' | 'gap' | 'flag' | 'node';
 /** Each input with the way the rule comes to it (the shortest found first), for the message that names it. */
 export type Reads = { before: Map<Input, string>; inside: Map<Input, string>; word: number };
 export type ReadsPlan = Pick<ParserIR, 'rules' | 'lookaheads' | 'ctxWords' | 'gtComps' | 'slash' | 'tpl' | 'assignTargets'>;
 
-// Where a step stands: whether a token was taken on every way to it, the word bits a `ctx` body on the way fixed, and whether it
-// is in a container's body whose `open` ran.
-type Mode = { first: boolean; fixed: number; inMk: boolean; opened: boolean };
+// Where a step stands: whether a token was taken on every way to it, the word bits that are fixed there (a `ctx` body on the way set
+// them, or no step of the plan sets them: such a parameter has one value for the whole parse), whether it
+// is in a container's body whose `open` ran, and whether its arm began here (in a body inside an arm the arm's accumulator, and the
+// form of the child before, are the outside's).
+type Mode = { first: boolean; fixed: number; inMk: boolean; opened: boolean; arm: boolean };
 type Call = { rule: string; mode: Mode; via: string };
 type Scan = {
   P: ReadsPlan; via: string;
@@ -42,18 +48,20 @@ const hole = (c: Scan, rule: string, m: Mode): void => c.call(rule, { ...taken(m
 /** A body that may run no time, or again after itself. */
 const loop = (c: Scan, steps: readonly Step[], m: Mode): Mode => { c.list(steps, m); c.list(steps, taken(m)); return m; };
 
-const childForm = (s: { acc?: number; dfix?: string }, m: Mode, c: Scan): void => { if (s.acc !== undefined || s.dfix !== undefined) c.read('node', taken(m)); };
+const childForm = (s: { acc?: number; dfix?: string }, m: Mode, c: Scan): void => { if (s.acc !== undefined || s.dfix !== undefined) c.read('node', m.arm ? taken(m) : { ...m, first: true }); };
+// (the arm's own accumulator, which the form of a child, `acc`, reads: its arm's own matter, a body's inside one not)
+const armSep = (s: { accSep?: true }, m: Mode, c: Scan): void => { if (s.accSep && !m.arm) c.read('node', { ...m, first: true }); };
 
 // Each step kind: what it reads, and where the step after it stands.
 const STEP_READS: { [T in Step['t']]: (s: Extract<Step, { t: T }>, m: Mode, c: Scan) => Mode } = {
-  lit: (s, m, c) => { c.lit(s.value, m); return taken(m); },
+  lit: (s, m, c) => { c.lit(s.value, m); armSep(s, m, c); return taken(m); },
   altlit: (s, m, c) => { for (const o of s.opts) c.lit(o.value, m); return taken(m); },
   tok: (s, m, c) => { c.lit(s.name, m); if (s.hole !== undefined) hole(c, s.hole, m); return taken(m); },
   rule: (s, m, c) => { c.call(s.name, m); childForm(s, m, c); return taken(m); },
   ruleBp: (s, m, c) => { c.call(s.name, m); childForm(s, m, c); return taken(m); },
   star: (s, m, c) => loop(c, [s.step], m),
   opt: (s, m, c) => { c.list(s.steps, m); return m; },
-  sep: (s, m, c) => { c.lit(s.delim, taken(m)); return loop(c, [s.elem], m); },
+  sep: (s, m, c) => { c.lit(s.delim, taken(m)); armSep(s, m, c); return loop(c, [s.elem], m); },
   seq: (s, m, c) => c.list(s.steps, m),
   alt: (s, m, c) => { const ends = s.branches.map((b) => c.list(b, m)); return ends.length > 0 && ends.every((e) => !e.first) ? taken(m) : m; },
   ctx: (s, m, c) => ({ ...c.list(s.steps, { ...m, fixed: m.fixed | ~s.keep }), fixed: m.fixed }),
@@ -73,7 +81,7 @@ const STEP_READS: { [T in Step['t']]: (s: Extract<Step, { t: T }>, m: Mode, c: S
   when: (s, m, c) => { if (s.goal) c.read('goal', m); else c.word(s.mask, m); return m; },
   sameLine: (s, m, c) => { c.read(s.flag ? 'flag' : 'line', m); return m; },
   adjacent: (_, m, c) => { c.read('gap', m); return m; },
-  assignTarget: (_, m, c) => { c.read('node', m); return m; },
+  assignTarget: (_, m, c) => { c.read('node', m.arm ? m : { ...m, first: true }); return m; },
   follow: (_, m) => m,
   // (a shared start's end: a note of the run itself, for whether the led after this one is tried. Skipped, it would have failed as this one
   // did, by the same steps from the same state; a note that is too far on only has it tried: candmemo.algo.ts cfmRetry)
@@ -90,10 +98,9 @@ type StepFields = { [T in Step['t']]: { [F in Exclude<keyof Extract<Step, { t: T
 const BODY = { guard: 'not', clean: 'not', leaves: 'not', share: 'not' } as const;
 export const STEP_FIELDS: StepFields = {
   every: { field: 'not', src: 'not', tag: 'not', mark: 'not', rec: 'not', won: 'not', fmemo: 'not', inh: 'not', threadInit: 'not', thread: 'not' },
-  // (accSep: the arm's own accumulator, which the form of a child, `acc`, reads)
-  lit: { value: 'read', ttype: 'not', accSep: 'not' }, altlit: { opts: 'read' }, tok: { name: 'read', hole: 'read', tpl: 'not', lv: 'not' },
+  lit: { value: 'read', ttype: 'not', accSep: 'read' }, altlit: { opts: 'read' }, tok: { name: 'read', hole: 'read', tpl: 'not', lv: 'not' },
   rule: { name: 'read', acc: 'read', dfix: 'read', site: 'not', lv: 'not' }, ruleBp: { name: 'read', bp: 'not', acc: 'read', dfix: 'read', lv: 'not' },
-  star: { step: 'read', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'not', ...BODY }, seq: { steps: 'read', share: 'not' },
+  star: { step: 'read', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'read', ...BODY }, seq: { steps: 'read', share: 'not' },
   alt: { branches: 'read', branchNames: 'not', firsts: 'not', predictive: 'not', clean: 'not', lead: 'not', or: 'not', share: 'not', fmemos: 'not' },
   look: { id: 'read', is: 'not', pair: 'not' }, ahead: { set: 'not', is: 'not' }, aheadCtx: { set: 'read', is: 'not' }, cut: { test: 'not', ahead: 'read' },
   adjacent: {}, sameLine: { flag: 'read' }, assignTarget: { ctx: 'read', mask: 'read' }, ctx: { keep: 'read', set: 'not', steps: 'read', share: 'not' }, when: { mask: 'read', val: 'not', goal: 'read' },
@@ -164,46 +171,65 @@ const PRATT_READS: Fields<PrattRule> = {
   ledCapsFromTail: null, ledClean: null, postfixTokNames: null, opNames: null, lv: null, nudTplCtx: null,
 };
 
-/** What each rule of the plan reads. (`levels` is every rule's: any call can meet the nesting limit.) */
-export function readsOf(P: ReadsPlan): Map<string, Reads> {
-  const out = new Map<string, Reads>(), calls = new Map<string, Call[]>();
-  const placed = (x: Input, m: Mode): 'before' | 'inside' => (x === 'text' || x === 'source' || x === 'again' || (!m.first && (x === 'line' || x === 'gap' || x === 'flag' || x === 'node')) ? 'inside' : 'before');
+const placed = (x: Input, m: Mode): 'before' | 'inside' => (x === 'text' || x === 'source' || x === 'again' || (!m.first && (x === 'line' || x === 'gap' || x === 'flag' || x === 'node')) ? 'inside' : 'before');
+type Found = { me: Reads; to: Call[] };
+const top = (P: ReadsPlan): Mode => ({ first: true, fixed: ~ctxSetBits(P), inMk: false, opened: false, arm: true });
+// What `run` reads itself, and the rules it calls.
+const scanner = (P: ReadsPlan) => {
   const composed = new Set(P.gtComps), slashes = new Set(P.slash ? [...P.slash.lits, P.slash.regex] : []);
-  // On demand (parser-ir.ts DemandIR) an operator's left operand is parsed again by a twin: a rule's twins are read as its own
-  // arms, and the twins' rd rules are rules here.
-  const D = P.assignTargets?.demand;
-  for (const r of [...P.rules, ...(D?.rd ?? [])]) {
-    const me: Reads = { before: new Map([['levels', r.name]]), inside: new Map(), word: 0 }, to: Call[] = [];
-    out.set(r.name, me); calls.set(r.name, to);
+  return (name: string, run: (c: Scan) => void): Found => {
+    const me: Reads = { before: new Map([['levels', name]]), inside: new Map(), word: 0 }, to: Call[] = [];
     const c: Scan = {
-      P, via: r.name,
-      read: (x, m) => { const at = me[placed(x, m)]; if (!at.has(x)) at.set(x, c.via); },
+      P, via: name,
+      read: (x, m) => { const at: Map<Input, string> = me[placed(x, m)]; if (!at.has(x)) at.set(x, c.via); },
       word: (mask, m) => { const b = mask & ~m.fixed; if (b !== 0) { me.word |= b; c.read('word', m); } },
       call: (rule, mode) => { to.push({ rule, mode, via: c.via }); },
       lit: (text, m) => { if (slashes.has(text)) c.read('demands', m); if (composed.has(text)) c.read('gap', taken(m)); },
       list: (steps, m) => { for (const s of steps) { const f = STEP_READS[s.t] as ((s: Step, m: Mode, c: Scan) => Mode) | undefined; if (f === undefined) c.read('unknown', m); else m = f(s, m, c); } return m; },
     };
-    const top: Mode = { first: true, fixed: 0, inMk: false, opened: false };
-    const run = <R extends RuleIR>(r: R, fields: Fields<R>): void => { for (const f of Object.keys(fields) as (keyof R)[]) fields[f]?.(r, top, c); };
+    run(c);
+    return { me, to };
+  };
+};
+// The called rules' reads put to the caller's; whether that added any.
+const join = ({ me, to }: Found, out: ReadonlyMap<string, Reads>): boolean => {
+  let more = false;
+  for (const { rule, mode, via } of to) {
+    const callee = out.get(rule);
+    if (callee === undefined) { if (!me.before.has('unknown')) { me.before.set('unknown', `${via} > ${rule}`); more = true; } continue; }
+    const bits = callee.word & ~mode.fixed;
+    if ((me.word | bits) !== me.word) { me.word |= bits; more = true; }
+    const add = (at: Map<Input, string>, x: Input, way: string): void => { if (!at.has(x)) { at.set(x, `${via} > ${way}`); more = true; } };
+    for (const [x, way] of callee.inside) add(me.inside, x, way);
+    // (the power is the call's own argument)
+    for (const [x, way] of callee.before) if (x !== 'power' && !(x === 'word' && bits === 0) && !(x === 'name' && mode.opened)) add(me[placed(x, mode)], x, way);
+  }
+  return more;
+};
+
+/** What each rule of the plan reads. (`levels` is every rule's: any call can meet the nesting limit.) */
+export function readsOf(P: ReadsPlan): Map<string, Reads> {
+  const scan = scanner(P), found = new Map<string, Found>(), TOP = top(P);
+  // On demand (parser-ir.ts DemandIR) an operator's left operand is parsed again by a twin: a rule's twins are read as its own
+  // arms, and the twins' rd rules are rules here.
+  const D = P.assignTargets?.demand;
+  for (const r of [...P.rules, ...(D?.rd ?? [])]) found.set(r.name, scan(r.name, (c) => {
+    const run = <R extends RuleIR>(r: R, fields: Fields<R>): void => { for (const f of Object.keys(fields) as (keyof R)[]) fields[f]?.(r, TOP, c); };
     if (r.kind === 'rd') run(r, RD_READS); else run(r, PRATT_READS);
-    for (const t of D?.twins ?? []) if (t.rule === r.name) { c.via = `${r.name}.${t.arm} (twin)`; c.list(t.steps, top); forms([t.form], top, c); }
-    for (const o of D?.ops ?? []) if (o.rule === r.name) { c.via = `${r.name}.${o.op}`; c.read('again', taken(top)); }
-  }
-  for (let more = true; more;) {
-    more = false;
-    for (const [name, to] of calls) {
-      const me = out.get(name)!;
-      for (const { rule, mode, via } of to) {
-        const callee = out.get(rule);
-        if (callee === undefined) { if (!me.before.has('unknown')) { me.before.set('unknown', `${via} > ${rule}`); more = true; } continue; }
-        const bits = callee.word & ~mode.fixed;
-        if ((me.word | bits) !== me.word) { me.word |= bits; more = true; }
-        const add = (at: Map<Input, string>, x: Input, way: string): void => { if (!at.has(x)) { at.set(x, `${via} > ${way}`); more = true; } };
-        for (const [x, way] of callee.inside) add(me.inside, x, way);
-        // (the power is the call's own argument)
-        for (const [x, way] of callee.before) if (x !== 'power' && !(x === 'word' && bits === 0) && !(x === 'name' && mode.opened)) add(me[placed(x, mode)], x, way);
-      }
-    }
-  }
+    for (const t of D?.twins ?? []) if (t.rule === r.name) { c.via = `${r.name}.${t.arm} (twin)`; c.list(t.steps, TOP); forms([t.form], TOP, c); }
+    for (const o of D?.ops ?? []) if (o.rule === r.name) { c.via = `${r.name}.${o.op}`; c.read('again', taken(TOP)); }
+  }));
+  const out = new Map([...found].map(([name, f]) => [name, f.me]));
+  for (let more = true; more;) { more = false; for (const f of found.values()) if (join(f, out)) more = true; }
   return out;
+}
+
+/** Steps that run as one: a call of a rule, an arm, or (`inner`) a body inside an arm. */
+export type Body = { name: string; steps: readonly Step[]; inner?: true };
+/** What a body reads, from what the rules do (readsOf). A rule reads more than a body of it: the binding power, for one, is read
+ *  by a Pratt rule's loops and guards, never by a step. */
+export function readsOfBody(P: ReadsPlan, rules: ReadonlyMap<string, Reads>, b: Body): Reads {
+  const f = scanner(P)(b.name, (c) => { c.list(b.steps, { ...top(P), arm: b.inner !== true }); });
+  join(f, rules);
+  return f.me;
 }

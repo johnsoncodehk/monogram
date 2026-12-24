@@ -31,7 +31,8 @@ import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtCompos
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
-import { readsOf, type Reads } from './reads.ts';
+import { readsOf, type Body, type Reads } from './reads.ts';
+import { callOf, checkKept, keeper, keptAs, KEPT, unheld, type Keep, type Kept, type KeptBody } from './kept.ts';
 import { lookRefusals, tokenPaths, type PathNode } from './token-paths.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
@@ -129,19 +130,19 @@ export function groupByPreserveOrder<T>(
 export type ShapeInhVal = { c: string | number | boolean | null } | { copy: number };
 export type Step = StepOp & {
   field?: string; src?: RuleExpr; tag?: number; mark?: number; rec?: number; won?: number;
-  fmemo?: number;   // a star's / opt's / sep's attempts, or an interpolated template, are this failure-memo site (planFailMemo)
+  fmemo?: Kept<number>;   // a star's / opt's / sep's attempts, or an interpolated template, are this failure-memo site (planFailMemo)
   inh?: { k: number; v: ShapeInhVal }[]; threadInit?: { k: number; v: ShapeInhVal }; thread?: { k: number; next: string };
 };
 type StepOp =
   | { t: 'lit'; value: string; ttype: '$keyword' | '$punct'; accSep?: true }   // match a literal by text; accSep: a container's ',' after which no `last` child may stand (assign-targets.ts)
   | { t: 'tok'; name: string; hole?: string; tpl?: number; lv?: true }        // lv: a counted call site of the nesting limit (DepthPlan: the hole calls, one level for the template); match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
-  | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: number; lv?: true }    // lv: a counted call site of the nesting limit (DepthPlan); call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
+  | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: Kept<number>; lv?: true }    // lv: a counted call site of the nesting limit (DepthPlan); call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
   | { t: 'ruleBp'; name: string; bp: number; acc?: number; dfix?: string; lv?: true } // lv: as rule's; call a Pratt rule at a given binding power (chain-rhs led trailing operand)
   | { t: 'star'; step: Step; guard?: number; clean?: true; leaves?: true; share?: number }                   // repeat inner 0+
   | { t: 'opt'; steps: Step[]; guard?: number; clean?: true; leaves?: true; share?: number }                 // optional sub-sequence
   | { t: 'sep'; elem: Step; delim: string; guard?: number; clean?: true; leaves?: true; share?: number; accSep?: true }   // accSep: as a lit step's, for each delimiter (assign-targets.ts)     // elem (delim elem)*
   | { t: 'altlit'; opts: Lit[] }                                // inline alternation of literals (fast path)
-  | { t: 'alt'; branches: Step[][]; branchNames?: string[]; firsts?: FirstSig[]; predictive?: boolean; clean?: boolean[]; lead?: number; or?: (number | null)[]; share?: number; fmemos?: (number | null)[] }            // fmemos: parallel to branches, each one's failure-memo site (planFailMemo). inline alternation of sub-sequences (backtracking unless predictive); clean: parallel to branches, the branch fails clean (Step.clean) so its frame takes no mark; lead: the branch tried first, unguarded (Step-level comment at choiceLead); or: the choice is a disjunction, per branch its guard's token set or null (comment at disjunctionOf)
+  | { t: 'alt'; branches: Step[][]; branchNames?: string[]; firsts?: FirstSig[]; predictive?: boolean; clean?: boolean[]; lead?: number; or?: (number | null)[]; share?: number; fmemos?: (Kept<number> | null)[] }            // fmemos: parallel to branches, each one's failure-memo site (planFailMemo). inline alternation of sub-sequences (backtracking unless predictive); clean: parallel to branches, the branch fails clean (Step.clean) so its frame takes no mark; lead: the branch tried first, unguarded (Step-level comment at choiceLead); or: the choice is a disjunction, per branch its guard's token set or null (comment at disjunctionOf)
   | { t: 'look'; id: number; is: boolean; pair?: { first: number; second: number } }   // zero-width: whether ParserIR.lookaheads[id] matches here (is) or does not (!is); pair: it does not where the next token is in tokenSets[first] and the one after it in tokenSets[second] (token-paths.ts lookRefusals)
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
@@ -628,10 +629,10 @@ export type PrattRule = {
   // there: a capped parse is a parse of a shorter input. The re-bind runs on the led's failure path
   // only, and undoes itself when it fails. The L2 text when the led has the shape and L2 is
   // punctuation (a word L2 is no punctuation token, so it has no candidate), else null.
-  ledRebind: Array<string | null>;
+  ledRebind: Array<Kept<string> | null>;
   // parallel to leds: how many of its first steps are the ones the led before it (of the same first literal) begins with too,
   // where they hold a rule call: the START the two share (ledStarts); 0: none.
-  ledAlike?: number[];
+  ledAlike?: (Kept<number> | 0)[];
   ledClean: boolean[];                                // parallel to leds: its steps after the connector fail clean (Step.clean), so a failed attempt has built no node: its block undoes the position and the scratch list only, with no builder checkpoint
   postfixToks: string[];                              // LED: a postfix token `$ X` (e.g. a tagged template), tried like a mixfix led (also an access tail)
   postfixTokNames: string[];                          // parallel to postfixToks: each arm's name
@@ -794,7 +795,7 @@ export type IndentPlan = {
 // the new stream wherever a node is adopted (before the edit both tokens are unchanged; after it
 // the alignment keeps each suffix token's gap: reuse-family.ts `glued`).
 // - take a step of a kind reads.ts does not name: what such a step reads of its caller is not known.
-// What a callee reads is computed (reads.ts readsOf), lookaheads and Pratt rules included.
+// What a callee reads is computed (reads.ts readsOf), lookaheads and Pratt rules included; what a row holds of it is kept.ts's table.
 // An indent grammar is judged by these conditions like any other: its indent stack is the lexer's, and the parser reads the
 // Indent, Dedent and Newline TOKENS it made (reads.ts: no step reads the stack itself).
 // Nor does a measure memo (markPicks): a kept end lives in the frame that found it and brings back what its run read, so a row's ext is the
@@ -841,9 +842,9 @@ export type IndentPlan = {
 // allowed for the entry rule only; ENTRY_HEAD_GID), null without one; `multi`: an iteration can leave
 // other than one slot (plan B: the loop token's leaf when the builder keeps it, the loop rule's node
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
-export type EntryGroup = { gid: number; rules: string[]; head: number | null; multi: boolean };
+export type EntryGroup = { gid: Kept<number>; rules: string[]; head: Kept<number> | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
+export type SitePlan = { rules: Kept<string>[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
 /** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
 export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
@@ -859,7 +860,7 @@ const callsNamed = (steps: Step[], name: string): boolean => steps.some((s) => (
 // The entry group of the entry rule `entryName`, read off its shape (see ENTRY GROUP above), or null:
 // any other entry shape has none (and no reuse but nested sites). Nor has an entry rule a rule calls (`{ Program }`): its
 // iterations are then not all top-level ones, and a run of entry rows (to the edit, or to the end) would go on over the `}`.
-function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
+function entryGroupOf(rules: RuleIR[], entryName: string, keep: Keep): EntryGroup | null {
   const entry = rules.find((r) => r.name === entryName);
   if (!entry || entry.kind !== 'rd' || entry.alts.length !== 1) return null;
   if (rules.some((r) => ruleBodies(r).some((b) => callsNamed(b, entryName)))) return null;
@@ -869,22 +870,23 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
   // Plan B's iteration: the loop token, then the loop rule when it follows.
   const seg = (st: Step): Step | null => (st.t === 'seq' && st.steps.length === 2 && st.steps[0]!.t === 'tok' && st.steps[1]!.t === 'opt' && st.steps[1]!.steps.length === 1 && st.steps[1]!.steps[0]!.t === 'rule' ? st.steps[1]!.steps[0]! : null);
   let calls: Step[], group: EntryGroup;
+  const gid = (): Kept<number> => keep('entry', ENTRY_GID, { name: `an iteration of ${entryName}`, steps: [last.step] });
   if (alt.length === 1 && (last.step.t === 'rule' || (last.step.t === 'alt' && last.step.branches.every((br) => br.length === 1 && br[0]!.t === 'rule')))) {
     calls = last.step.t === 'alt' ? last.step.branches.map((br) => br[0]!) : [last.step];
-    group = { gid: ENTRY_GID, rules: calls.map((c) => (c as Step & { t: 'rule' }).name), head: null, multi: false };
+    group = { gid: gid(), rules: calls.map((c) => (c as Step & { t: 'rule' }).name), head: null, multi: false };
   } else {
     const loop = seg(last.step);
     if (loop === null) return null;
     const head = alt.length === 2 ? alt[0]! : null;
     if (head !== null && (head.t !== 'opt' || head.steps.length !== 1 || head.steps[0]!.t !== 'rule')) return null;
     calls = [loop, ...(head !== null ? (head as Step & { t: 'opt' }).steps : [])];
-    group = { gid: ENTRY_GID, rules: [], head: head !== null ? ENTRY_HEAD_GID : null, multi: true };
+    group = { gid: gid(), rules: [], head: head !== null ? keep('entry', ENTRY_HEAD_GID, { name: `the head of ${entryName}`, steps: [head] }) : null, multi: true };
   }
   // A target-context child or a demand twin's call reads what the call before it left: not proven for a row.
   for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${entryName} calls ${c.name} as a target-context child or a demand twin`);
   return group;
 }
-export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, reads: ReadonlyMap<string, Reads>): SitePlan | null {
+export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, reads: ReadonlyMap<string, Reads>, keep: Keep): SitePlan | null {
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
   // (a multi-slot entry group's iterations are its only sites)
@@ -902,10 +904,8 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
     if (r.altForm !== undefined) return 'carries an assignment-target form';
     if (r.pick !== undefined) return 'a pick rule';
     if (r.emptyAlt !== undefined) return 'has the entry\'s empty alternative';
-    const before = reads.get(name)!.before;
-    if (before.has('name')) return 'reads the inherited element-name register';
-    if (before.has('unknown')) return 'takes a step whose reads are not known (reads.ts)';
-    return null;
+    const no = unheld(KEPT.rows, reads.get(name)!);
+    return no === null ? null : `reads ${no.what}, which a row does not hold (kept.ts)`;
   };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
   const plan: SitePlan = { rules: [], refused: [], entry, base, word: false };
@@ -938,15 +938,15 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   }
   for (const c of cands) {
     if (!kept.has(c.step.name)) { refuse(c.step.name, 'holds no site itself (not a container)'); continue; }
-    if (!plan.rules.includes(c.step.name)) plan.rules.push(c.step.name);
-    c.step.site = base + plan.rules.indexOf(c.step.name) + 1;
+    if (rowIdOf(plan, c.step.name) === null) plan.rules.push(keep('rows', c.step.name, callOf(c.step.name)));
+    c.step.site = rowIdOf(plan, c.step.name)!;
   }
   // The same call in a Pratt rule's repetition carries the mark too, though no recording form runs
   // there (a Pratt frame calls the plain forms): a marked step is another step to shareSteps, and
   // the plain forms of a grammar must not depend on which of its repetitions record.
   const markOnly = (steps: Step[], inStar: boolean): void => {
     for (const s of steps) {
-      if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined && plan.rules.includes(s.name)) s.site = base + plan.rules.indexOf(s.name) + 1;
+      if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined && rowIdOf(plan, s.name) !== null) s.site = rowIdOf(plan, s.name)!;
       if (s.t === 'star') markOnly([s.step], true);
       else if (s.t === 'seq' || s.t === 'alt') for (const b of subSteps(s)) markOnly(b, inStar);
       else for (const b of subSteps(s)) markOnly(b, false);
@@ -961,7 +961,7 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // where the callee is the same. In Pratt rules' bodies the mark is inert, as above.
   const cross = (steps: Step[]): void => {
     for (const s of steps) {
-      if (s.t === 'rule' && s.site === undefined && s.acc === undefined && s.dfix === undefined && plan.rules.includes(s.name)) s.site = base + plan.rules.indexOf(s.name) + 1;
+      if (s.t === 'rule' && s.site === undefined && s.acc === undefined && s.dfix === undefined && rowIdOf(plan, s.name) !== null) s.site = rowIdOf(plan, s.name)!;
       for (const b of subSteps(s)) cross(b);
     }
   };
@@ -975,6 +975,8 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   if ((plan.word || entry !== null) && last >= 1 << SITE_WORD_SHIFT) throw new Error(`portable: ${last} kinds of nodes that a document keeps for reuse: a key holds ${(1 << SITE_WORD_SHIFT) - 1} (rules called in a repetition that hold such calls themselves: ${plan.rules.slice(0, 3).join(', ')}, ...)`);
   return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }
+/** The row id of a rule's calls (Step.site), or null: a rule the plan keeps no rows for. */
+export const rowIdOf = (sites: SitePlan, rule: string): Kept<number> | null => { const i = sites.rules.findIndex((x) => x === rule); return i < 0 ? null : keptAs(sites.rules[i]!, sites.base + i + 1); };
 /** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it): SPAN_ROW_W with the
  * node's byte positions, for a target whose parser reads them there (Lowering.rowSpans), else SITE_W. */
 export const SITE_W = 6, SPAN_ROW_W = 10;
@@ -1050,7 +1052,9 @@ export type ParserIR = {
   assignTargets?: AssignTargetsIR;
   /** The rules whose recognize form keeps its end per position within one outermost live
    *  recognize-then-build frame (see markPicks); absent when no rule has RdRule.pick. */
-  memo?: string[];
+  memo?: Kept<string>[];
+  /** What a parse of this plan keeps, with the steps each stands for: one entry for each place of the plan that holds a `Kept` (kept.ts, which checks them). */
+  kept: KeptBody[];
   /** The failure memo's sites ("The failure memo", planFailMemo). */
   failMemo: FailMemoPlan;
   /** A node without a token can be a child: a rule other than the entry matches nothing, or the entry does and a rule
@@ -1263,6 +1267,7 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
   const ir = buildIR(grammar, facts, entries);
   const slash = slashFormsOf(grammar);
   if (slash !== null) slashCheck(ir, slash);
+  checkKept(ir);
   return ir;
 }
 // ── SLASH FORMS: what makes the parser's reading of a slash one answer in every engine ──
@@ -1779,7 +1784,7 @@ export function entryNames(ir: ParserIR): string[] {
   return capital;
 }
 function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[]): ParserIR {
-
+  const { keep, kept } = keeper();
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
   const markupArm = markupContainerOf(grammar);
@@ -2122,7 +2127,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     // left-recursive rules through it avoids the infinite left-recursion a plain rd rule would hit.
     names = nameRule(r);
     if (a.prattRules.has(r.name) || a.leftRecSet.has(r.name)) {
-      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, ctxOf, whenTestOf, whenOn, litTtype, altGuard, templateTokens);
+      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, ctxOf, whenTestOf, whenOn, litTtype, altGuard, templateTokens, keep);
       p.nudSeqGuard = p.nudSeqGuard.map((g, i) => leadOf(g, p.nudSeqs[i]!));
       p.nudCappedGuard = p.nudCappedGuard.map((g, i) => leadOf(g, p.nudCapped[i]!.steps));
       return p;
@@ -2635,12 +2640,12 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
   });
   rules.forEach((r) => { if (r.kind === 'pratt') cutsFirst(r, kindsOf); });
-  const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)));
+  const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)), keep);
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
-  const group0 = entryGroupOf(rules, findEntryRule(grammar));
-  const sites = planSites(rules, group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar), readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(slash ? { slash } : {}) }));
+  const group0 = entryGroupOf(rules, findEntryRule(grammar), keep);
+  const sites = planSites(rules, group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar), readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(slash ? { slash } : {}) }), keep);
   // A cut candidate printed at several keys runs its arm as one step (PrattRule.nudCut's run), printed once per key.
   const runs = rules.flatMap((r) => (r.kind === 'pratt' ? (r.nudCut ?? []).flatMap((c) => (c.keys!.length > 1 ? c.keys!.map(() => [(c.run ??= { t: 'seq', steps: cutRunSteps(r, c.arm) })]) : [])) : []));
   const shared = shareSteps([
@@ -2661,7 +2666,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     }
     return { lits: [...lits], toks: [...toks] };
   };
-  const failMemo = planFailMemo(rules, shared, { first: anyFirst, apart: disjoint, nullable: nullableList });
+  const failMemo = planFailMemo(rules, shared, { first: anyFirst, apart: disjoint, nullable: nullableList }, keep);
   const entry = findEntryRule(grammar);
   const entries = extraEntries(grammar, entry, asked, elements?.root ? elements : null, a.firstSets);
   const forms = formsOf(rules, lookaheads, shared.length, entry, sites, entries);
@@ -2692,11 +2697,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   }
   // The shared starts (ledStarts), marked in the first of the two leds: last, so that no plan above reads the mark as a step.
   for (const r of rules) if (r.kind === 'pratt') {
-    r.ledAlike = ledStarts(r).map((n, i) => (failMemo.of.get(r.name)!.led[i] !== null ? n : 0));
+    r.ledAlike = ledStarts(r).map((n, i) => (n > 0 && failMemo.of.get(r.name)!.led[i] !== null ? keep('start', n, { name: `${r.name}.${r.ledNames[i]}`, steps: r.leds[i]!.steps.slice(0, n), inner: true }) : 0));
     r.ledAlike.forEach((n, i) => { if (n > 0) { const a = ledBefore(r, i); r.leds[a] = { ...r.leds[a]!, steps: [...r.leds[a]!.steps.slice(0, n), { t: 'passed' }, ...r.leds[a]!.steps.slice(n)] }; } });
   }
   const gates = tokenGates(grammar);
-  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
+  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, kept, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -2916,7 +2921,7 @@ function cutsFirst(r: PrattRule, kindsOf: (text: string) => ReadonlySet<string>)
   r.nudDispatch = dispatchFrom(secs);
 }
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
-const ruleBodies = (r: RuleIR): Step[][] => (r.kind === 'rd' ? r.alts : [...r.nudBrackets.map((b) => b.steps), ...r.nudSeqs, ...r.nudCapped.map((c) => c.steps), ...r.leds.map((b) => b.steps)]);
+export const ruleBodies = (r: RuleIR): Step[][] => (r.kind === 'rd' ? r.alts : [...r.nudBrackets.map((b) => b.steps), ...r.nudSeqs, ...r.nudCapped.map((c) => c.steps), ...r.leds.map((b) => b.steps)]);
 // A NUD arm's steps as a committed candidate runs them (its guard's tested lead skipped: guardedSteps).
 function cutRunSteps(r: PrattRule, arm: number): Step[] {
   const a = r.nudOrder[arm]!;
@@ -2943,7 +2948,7 @@ function printedBodies(r: RuleIR): Step[][] {
   return [...each('bracket', r.nudBrackets.map((b) => b.steps)), ...each('seq', r.nudSeqs), ...each('capped', r.nudCapped.map((c) => c.steps)), ...r.leds.map((b) => b.steps)];
 }
 // The steps directly inside a step (a `look` step's body is a lookahead of its own, not inside it).
-const stepKids = (s: Step): Step[] => {
+export const stepKids = (s: Step): Step[] => {
   switch (s.t) {
     case 'star': return [s.step];
     case 'sep': return [s.elem];
@@ -3012,7 +3017,7 @@ export type StepLowering = {
   lit(lid: number): string;
   comp(lid: number): string;                     // a composed '>' literal (gtCompLit)
   tok(kid: number): string;
-  template(hole: string, site: number, tpl?: number): string;  // site: its failure-memo site (the matcher's own frame: planFailMemo). an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
+  template(hole: string, site: Kept<number>, tpl?: number): string;  // site: its failure-memo site (the matcher's own frame: planFailMemo). an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
   // The nesting limit (DepthPlan): `call` (a boolean expression, a counted call site) as one level:
   // the level entered before it (past the limit: false, the call not made) and left after it.
   level(call: string): string;
@@ -3023,7 +3028,7 @@ export type StepLowering = {
   // form: that rule's own repetition and head are the group's (printed in place even when the step
   // is shared), and its inner() has none, so everything inside a site is the plain form.
   iter?(body: string, gid: number): string;
-  site?(name: string, rid: number, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
+  site?(name: string, rid: Kept<number>, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number): string;      // only a Pratt rule is called at a binding power
   // Declared target contexts (assign-targets.ts; asked for in a building form only): a
   // container's child call `call` whose form must have the pass bits `mask`; the call that clears a
@@ -3061,7 +3066,7 @@ export type StepLowering = {
   ctx(keep: number, set: number, cond: string): string;   // statements: cond in the word (word & keep) | set (ctxWord), the one in force put back after
   // An attempt whose steps `cond` are failure-memo site id (planFailMemo), as one condition: false where its failure
   // here is kept, else cond, its failure offered (candmemo.algo.ts). Absent: this form keeps no failures.
-  fmemo?(id: number, cond: string): string;
+  fmemo?(id: Kept<number>, cond: string): string;
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
   tokenIs(by: 'lid' | 'kid', id: number, choice: boolean): string;   // the next token has the id: as a choice read it (peekChoice), or as a predictive choice or rule bound it
   peekChoice: string;                            // reads the next token for a choice's guards (before the first try that has one)
@@ -3108,7 +3113,7 @@ export const guardTests = (g: Guard, keyed: boolean, L: GuardLowering): string[]
   ...g.lead.map((l) => `${l.is ? '' : '!'}${l.ctx ? `(${L.inSet(l.set)} || ${L.ctxWords(l.ctx)})` : L.inSet(l.set)}`),
   ...(g.paths ?? []).map((x) => { const t = pathTest(x.path, L), c = L.path ? L.path(t) : t; return x.when === null ? c : `(!${L.inSet(x.when.id)} || ${c})`; }),
   ...(g.pairs ?? []).map((x) => (L.pair ? L.pair(x.when.id, x.second.id) : `(!${L.inSet(x.when.id)} || ${L.second(x.second.id)})`))]);
-const kept = (id: number | null | undefined, cond: string, L: StepLowering): string => (id === null || id === undefined || !L.fmemo ? cond : L.fmemo(id, cond));
+const kept = (id: Kept<number> | null | undefined, cond: string, L: StepLowering): string => (id === null || id === undefined || !L.fmemo ? cond : L.fmemo(id, cond));
 const conjOf = (steps: Step[], L: StepLowering): string => (steps.length ? steps.map((x) => stepExpr(x, L)).join(' && ') : 'true');
 /** An arm's own sequence as its accept site's condition (its records taken, when it has any). */
 const armConj = (steps: Step[], L: StepLowering): string => {
@@ -3249,7 +3254,7 @@ export function dispatchWalk(d: Dispatch, ids: LexIdPlan, arm: (i: number, keyed
 /** A candidate of a longest-match list, as its frame reads it. */
 export type Cand = {
   i: number; cond: string;                       // the candidate; its steps
-  site: number | null;                           // its failure memo site (planFailMemo; null: none in this form)
+  site: Kept<number> | null;                     // its failure memo site (planFailMemo; null: none in this form)
   slash: boolean;                                // it may read a slash (slashReaders.arm): not taken, the demands it made are undone
   won?: number[];                                // a typed form's group (AltShare): the arms of which Step.won names the one to finish; absent: arm i
   ties: boolean; marks: boolean; last: boolean;  // Dispatch.ranked (a tie is won by the one declared earlier: beats), .marked (bestMark), .final
@@ -3373,8 +3378,8 @@ export function ruleShell(r: RdRule, ir: ArmFacts, ids: LexIdPlan, L: RuleLoweri
 //   container instead, with the register set and restored around them, which they cannot observe.
 // The interpreter (src/interpreter, the reference) keeps trying each alternative: it is the oracle
 // the gates compare these parsers with.
-export type AltGroup = { arms: number[]; firsts?: FirstSig[]; fmemos?: (number | null)[] };   // firsts: the suffixes' FIRST sets, where no token begins two; fmemos: else each suffix's failure-memo site (planFailMemo)
-export type AltShare = { arms: number[]; pre: Step[]; mk: Step[] | null; rests: Step[][]; firsts?: FirstSig[]; fmemos?: (number | null)[] };
+export type AltGroup = { arms: number[]; firsts?: FirstSig[]; fmemos?: (Kept<number> | null)[] };   // firsts: the suffixes' FIRST sets, where no token begins two; fmemos: else each suffix's failure-memo site (planFailMemo)
+export type AltShare = { arms: number[]; pre: Step[]; mk: Step[] | null; rests: Step[][]; firsts?: FirstSig[]; fmemos?: (Kept<number> | null)[] };
 const readsMk = (steps: readonly Step[]): boolean => steps.some((s) => s.t === 'mkTest'
   || (s.t === 'mk' ? s.steps[0]?.t !== 'mkTest' || s.steps[0].op !== 'open' : readsMk(stepKids(s))));
 const commonPrefix = (lists: Step[][]): number => {
@@ -3490,11 +3495,12 @@ export function shapeShares(r: RdRule, s: RdRule): RdRule {
 // interpreter read these ids (one numbering: the memo's keys must agree where interpreted frames
 // call native ones). tpl / postTpl: a Pratt rule's template arms; FailMemoPlan.tpl: every template's, by its holes' rule and
 // whether its pieces must have a cooked value (tplSite).
-export type MemoSites = { alt: (number | null)[]; nud: (number | null)[]; led: (number | null)[]; tpl: number | null; postTpl: number | null };
-export type FailMemoPlan = { n: number; of: Map<string, MemoSites>; tpl: Map<string, number> };
+type MemoSite = Kept<number> | null;
+export type MemoSites = { alt: MemoSite[]; nud: MemoSite[]; led: MemoSite[]; tpl: MemoSite; postTpl: MemoSite };
+export type FailMemoPlan = { n: number; of: Map<string, MemoSites>; tpl: Map<string, Kept<number>> };
 const tplKey = (hole: string, cooked: boolean): string => `${hole} ${cooked}`;
 /** The site of a template whose holes `hole` parses; `cooked`: each piece must have a cooked value. */
-export const tplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked = false): number => ir.failMemo.tpl.get(tplKey(hole, cooked))!;
+export const tplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked = false): Kept<number> => ir.failMemo.tpl.get(tplKey(hole, cooked))!;
 const callsRule = (s: Step): boolean => s.t === 'rule' || s.t === 'ruleBp' || (s.t === 'tok' && s.hole !== undefined) || stepKids(s).some(callsRule);
 const canFail = (s: Step): boolean => (s.t === 'star' || s.t === 'opt' || s.t === 'sep' || s.t === 'cut' || s.t === 'recode' || s.t === 'retag' ? false : s.t === 'seq' || s.t === 'ctx' || s.t === 'mk' ? s.steps.some(canFail) : true);
 const failsLate = (steps: readonly Step[]): boolean => {
@@ -3549,7 +3555,7 @@ function operandEnds(rules: readonly RuleIR[], nullable: (steps: Step[]) => bool
   for (let grew = true; grew;) { grew = false; for (const e of ends.values()) for (const n of [...e]) for (const m of ends.get(n) ?? []) if (!e.has(m)) { e.add(m); grew = true; } }
   return ends;
 }
-const nudBody = (r: PrattRule, a: NudRef & { index: number }): Step[] => (a.kind === 'bracket' ? r.nudBrackets[a.index]!.steps : a.kind === 'seq' ? r.nudSeqs[a.index]! : r.nudCapped[a.index]!.steps);
+export const nudBody = (r: PrattRule, a: NudRef & { index: number }): Step[] => (a.kind === 'bracket' ? r.nudBrackets[a.index]!.steps : a.kind === 'seq' ? r.nudSeqs[a.index]! : r.nudCapped[a.index]!.steps);
 /** Whether an arm's only call is its last step: like a prefix operator it fails where the operand does. */
 const endsInOnlyCall = (steps: readonly Step[]): boolean => {
   const i = steps.findIndex(callsRule), t = steps[i]?.t;
@@ -3582,19 +3588,19 @@ function followOf(rules: readonly RuleIR[], F: FirstFacts, after: (s: Step, rest
   return new Map([...out].map(([k, x]) => [k, x.any ? null : { lits: [...x.lits], toks: [...x.toks] }]));
 }
 type FirstFacts = { first: (steps: Step[]) => FirstSig; apart: (a: FirstSig, b: FirstSig) => boolean; nullable: (steps: Step[]) => boolean };
-function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: FirstFacts): FailMemoPlan {
+function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: FirstFacts, keep: Keep): FailMemoPlan {
   const twice = twiceEntered(rules, F.nullable), ends = operandEnds(rules, F.nullable);
   let n = 0;
-  const of = new Map<string, MemoSites>(), tpls = new Map<string, number>(), ids = new Map<string, number>();
-  const id = (ok: boolean) => (ok ? n++ : null);
-  const byKey = (m: Map<string, number>, key: string): number => { let k = m.get(key); if (k === undefined) m.set(key, k = n++); return k; };
+  const of = new Map<string, MemoSites>(), tpls = new Map<string, Kept<number>>(), ids = new Map<string, Kept<number>>();
+  const id = (ok: boolean, name: string, steps: readonly Step[]): MemoSite => (ok ? keep('failmemo', n++, { name, steps }) : null);
+  const byKey = (m: Map<string, Kept<number>>, key: string, body: Body): Kept<number> => { let k = m.get(key); if (k === undefined) m.set(key, k = keep('failmemo', n++, body)); return k; };
   // A body inside an arm is no site where it reads or writes the state of declared target contexts (assign-targets.ts):
   // the form of the child before it, and the arm's accumulator, which a failure leaves changed, are not in a record's
   // key. A whole arm opens its own accumulator.
   const targets = (st: Step): boolean => st.t === 'assignTarget' || ((st.t === 'rule' || st.t === 'ruleBp') && (st.acc !== undefined || st.dfix !== undefined)) || ((st.t === 'lit' || st.t === 'sep') && st.accSep === true) || stepKids(st).some(targets);
-  const late = (steps: readonly Step[]) => (failsLate(steps) && !steps.some(targets) ? byKey(ids, stepKey(steps)) : null);
+  const late = (owner: string, steps: readonly Step[]) => (failsLate(steps) && !steps.some(targets) ? byKey(ids, stepKey(steps), { name: `a body in ${owner}`, steps, inner: true }) : null);
   // (a template is one computation with its holes' rule; `cooked`: every piece must have a cooked value)
-  const tpl = (hole: string | undefined, cooked = false) => (hole === undefined ? null : byKey(tpls, tplKey(hole, cooked)));
+  const tpl = (hole: string | undefined, cooked = false) => (hole === undefined ? null : byKey(tpls, tplKey(hole, cooked), { name: `a template of ${hole}`, steps: [{ t: 'tok', name: '$templateHead', hole }] }));
   // What can begin after a rule (null: not known): the first tokens of what follows its calls, a Pratt rule's leds and operators.
   const follow = followOf(rules, F, stepsAfter);
   // Whether something can go on at the token `body` began at: what follows it, or what is around a rule that ends there.
@@ -3655,11 +3661,11 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
   // First the places, then the steps: equal steps are one computation, and a shared one is printed once, so a step is
   // a site everywhere if it is one in any list.
   const endsWith = new Map(rules.flatMap((r) => (r.kind === 'pratt' ? [[r.name, new Set<string>()] as const] : [])));   // the literals a site at an operand's end begins with
-  const at = new Map<string, { one: number | null; many: (number | null)[] }>();
+  const at = new Map<string, { one: MemoSite; many: MemoSite[] }>();
   const want = (owner: string, steps: readonly Step[], tail: readonly Step[]): void => steps.forEach((s, i) => {
     const rest = [...steps.slice(i + 1), ...tail];
-    const body = bodyOf(s), one = s.t === 'tok' ? tpl(s.hole) : body !== null && goesOn(owner, lateStarts(body), rest) && cycles(owner, body) ? late(body) : null;
-    const many = s.t !== 'alt' ? [] : s.branches.map((b, j) => (otherWay(owner, s, j, rest) && cycles(owner, b) ? late(b) : null));
+    const body = bodyOf(s), one = s.t === 'tok' ? tpl(s.hole) : body !== null && goesOn(owner, lateStarts(body), rest) && cycles(owner, body) ? late(owner, body) : null;
+    const many = s.t !== 'alt' ? [] : s.branches.map((b, j) => (otherWay(owner, s, j, rest) && cycles(owner, b) ? late(owner, b) : null));
     if (F.nullable(rest)) for (const b of [...(one !== null && body !== null ? [body] : []), ...(s.t === 'alt' ? s.branches.filter((_, j) => many[j] !== null) : [])]) F.first(b)?.lits.forEach((l) => endsWith.get(owner)?.add(l));
     if (one !== null || many.some((x) => x !== null)) {
       const k = stepKey([s]), had = at.get(k);
@@ -3680,19 +3686,19 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
       const alt = r.alts.map((b, i) => {
         if (!longest) return null;
         const arms = groupOf.get(r)!.get(i)?.arms ?? [i], bodies = arms.map((j) => guardedSteps(r.altGuard[j]!, r.alts[j]!));
-        return id(always.has(b) || bodies.some((x) => twice(x, (n) => n === r.name || loose.get(n)!.has(r.name)) && cycles(r.name, x)));
+        return id(always.has(b) || bodies.some((x) => twice(x, (n) => n === r.name || loose.get(n)!.has(r.name)) && cycles(r.name, x)), `${r.name}.${r.altNames[i]}`, [{ t: 'alt', branches: arms.map((j) => r.alts[j]!) }]);
       });
       of.set(r.name, { alt, nud: [], led: [], tpl: null, postTpl: null });
       continue;
     }
-    const nud = r.nudOrder.map((a) => (a.kind === 'tok' || a.kind === 'prefix' ? null : id(always.has(nudBody(r, a)))));
-    const led: (number | null)[] = [];
+    const nud = r.nudOrder.map((a) => (a.kind === 'tok' || a.kind === 'prefix' ? null : id(always.has(nudBody(r, a)), `${r.name}.${r.nudNames[r.nudOrder.indexOf(a)]}`, nudBody(r, a))));
+    const led: MemoSite[] = [];
     of.set(r.name, { alt: [], nud, led, tpl: tpl(r.nudTplHole, r.nudTplCooked !== undefined), postTpl: tpl(r.postfixTplHole) });
     if (r.nudTplHole !== undefined) tpl(r.nudTplHole);   // (a cooked reference recovers as a plain one)
   }
   for (const r of rules) {
     for (const g of r.kind === 'rd' && r.shares !== undefined ? r.shares : []) if (g.firsts === undefined) {
-      const m = shareOf(r as RdRule, g).rests.map(late);
+      const m = shareOf(r as RdRule, g).rests.map((b) => late(r.name, b));
       if (m.some((x) => x !== null)) g.fmemos = m;
     }
     for (const b of ruleBodies(r)) want(r.name, b, []);
@@ -3701,13 +3707,13 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
   const begins = (g: PrattRule, x: string, but = -1): boolean => g.leds.some((l, j) => j !== but && l.first === x) || g.binary.some((b) => b.op === x);
   const rival = (r: PrattRule, i: number): boolean => begins(r, r.leds[i]!.first, i) || rules.some((g) => g.kind === 'pratt' && g !== r && ends.get(g.name)!.has(r.name) && begins(g, r.leds[i]!.first));
   // A led after what an operand of its rule can end with: the inner rules' first.
-  const leds = (r: PrattRule, open: Set<string>): (number | null)[] => {
+  const leds = (r: PrattRule, open: Set<string>): MemoSite[] => {
     const m = of.get(r.name)!;
     if (m.led.length || open.has(r.name)) return m.led;
     const inner = rules.filter((g): g is PrattRule => g.kind === 'pratt' && g !== r && ends.get(r.name)!.has(g.name));
     const held = new Set([r, ...inner].flatMap((g) => [...endsWith.get(g.name)!]));
     for (const g of inner) leds(g, new Set([...open, r.name])).forEach((k, i) => { if (k !== null) held.add(g.leds[i]!.first); });
-    r.leds.forEach((b, i) => m.led.push(id((r.ledRebind[i] ?? null) === null && failsLate(b.steps) && (rival(r, i) ? leadsBack(r.name, b.steps) : !held.has(b.first) && cycles(r.name, b.steps)))));
+    r.leds.forEach((b, i) => m.led.push(id((r.ledRebind[i] ?? null) === null && failsLate(b.steps) && (rival(r, i) ? leadsBack(r.name, b.steps) : !held.has(b.first) && cycles(r.name, b.steps)), `${r.name}.${r.ledNames[i]}`, b.steps)));
     return m.led;
   };
   for (const r of rules) if (r.kind === 'pratt') leds(r, new Set());
@@ -3976,7 +3982,7 @@ export type PrattLowering = {
   prefixForm: string;                            // that operator's form (prattOpTables)
   dispatch: DispatchLowering;
   led: LedGuardLowering;
-  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: number | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
+  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: Kept<number> | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
   // Two leds with a shared start (PrattRule.ledAlike): what declares the log's length before the first (guarded: -1 until
   // its guards let it run), what notes it where they do, and the test before the second (candmemo.algo.ts cfmRetry).
   alike: { open(guarded: boolean): string; note: string; retry: string };
@@ -3994,7 +4000,7 @@ export type PrattLowering = {
   // leaves: the last arm is unconditional and leaves the loop, so nothing follows the arms)
   ledSwitch(cases: { key: number; idx: number; arms: string[]; leaves: boolean }[]): string;
   postfixToks(kids: number[]): string;           // the postfix tokens, by the token's kid
-  postfixTpl(hole: string, site: number): string;              // the postfix interpolated template
+  postfixTpl(hole: string, site: Kept<number>): string;              // the postfix interpolated template
   postfixOp: string;                             // the postfix operator
   noBinary: string;                              // the loop's end in a rule without binary operators (the loop leaves: nothing else continues it)
   binary: string;                                // the binary operator, its right operand at rbp; a CAPPED right operand (an assignment-level arrow) caps the node: it returns at once, still capped, so no further led or operator takes it, here or in an enclosing call (`a = () => {} || x` rejects: the interpreter's cap propagation)
@@ -4205,7 +4211,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
 // moves back (a peek first), so a kept end replays the run's look extent exactly: what the run
 // folded and its last peek, nothing of the caller's.
 export type PickPair = { i: number; j: number; first: GuardSet | null };
-function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: string[]) => GuardSet): string[] {
+function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: string[]) => GuardSet, keep: Keep): Kept<string>[] {
   const byName = new Map(rules.map((r) => [r.name, r]));
   // The rules that reach a Pratt rule (a template hole or a call at a binding power is one), a fixed point.
   const pratt = new Set(rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
@@ -4233,7 +4239,7 @@ function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: 
   }
   const raw = (k: string): string => (k.startsWith('"') ? JSON.parse(k) as string : k);
   for (const [r, at] of pairs) r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf([...p.first].map(raw)) }));
-  return rules.filter((r) => memo.has(r.name)).map((r) => r.name);
+  return rules.filter((r) => memo.has(r.name)).map((r) => keep('picks', r.name, callOf(r.name)));
 }
 
 /** Whether a parse ever sets the context word (a `ctx` step anywhere): else it is 0 throughout. */
@@ -4259,6 +4265,15 @@ export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
+
+/** The bits of the context word that some step sets for what it holds. Any other parameter has one value for the whole parse. */
+export const ctxSetBits: (ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tpl' | 'assignTargets'>) => number = perIR((ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tpl' | 'assignTargets'>) => {
+  const D = ir.assignTargets?.demand, bits = (steps: readonly Step[]): number => steps.reduce((b, s) => b | (s.t === 'ctx' ? ~s.keep : 0) | bits(stepKids(s)), 0);
+  let all = ir.tpl?.holeCtx ? ~ir.tpl.holeCtx.keep : 0;
+  for (const r of [...ir.rules, ...(D?.rd ?? [])]) { for (const b of ruleBodies(r)) all |= bits(b); if (r.kind === 'pratt' && r.nudTplCtx) all |= ~r.nudTplCtx.keep; }
+  for (const b of [...ir.lookaheads, ...(D?.twins ?? []).map((t) => t.steps)]) all |= bits(b);
+  return all;
+});
 
 function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string, sites: SitePlan | null, entries: readonly string[]): Forms {
   const byName = new Map(rules.map((r) => [r.name, r]));
@@ -4618,7 +4633,7 @@ function buildPratt(
   stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step, notOf: (steps: Step[]) => Step, reservableOf: (body: RuleExpr) => Step | null,
   ctxOf: (eqs: Readonly<Record<string, boolean>>, steps: Step[]) => Step, whenTestOf: (cond: string) => { mask: number; val: number }, whenOn: (cond: string) => WhenTest,
   litTtype: (v: string) => '$keyword' | '$punct',
-  altGuard: (e: RuleExpr, earlier: readonly RuleExpr[]) => Guard, templateTokens: ReadonlySet<string>,
+  altGuard: (e: RuleExpr, earlier: readonly RuleExpr[]) => Guard, templateTokens: ReadonlySet<string>, keep: Keep,
 ): PrattRule {
   const alts = body.type === 'alt' ? body.items : [body];
   const L = a.ladderOf(name);   // the rule's own ladder, else the grammar's
@@ -4643,7 +4658,7 @@ function buildPratt(
   const nudWritten: RuleExpr[] = [];
   let sawPrefix = false, sawBinary = false, sawPostfix = false, postfixSameLine = false;
   const leds: Bracket[] = [];
-  const ledRebind: Array<string | null> = [];
+  const ledRebind: PrattRule['ledRebind'] = [];
   const ledAccessTail: boolean[] = [];
   const ledLbp: Array<number | null> = [];
   const ledSameLine: boolean[] = [];
@@ -4771,7 +4786,7 @@ function buildPratt(
       // the operand step (rebind-family.ts rbStep 1), so it re-parses in the group's word too.
       const r1 = ledItems[1], r2 = ledItems[2];
       const selfOp = (e: RuleExpr | undefined): boolean => e?.type === 'ref' ? e.name === name : e?.type === 'group' && e.ctx !== undefined && e.when === undefined && e.body.type === 'ref' && e.body.name === name;
-      ledRebind.push(ledItems.length >= 4 && ledItems[0]!.type === 'literal' && selfOp(r1) && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? r2.value : null);
+      ledRebind.push(ledItems.length >= 4 && ledItems[0]!.type === 'literal' && selfOp(r1) && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? keep('rebind', r2.value, { name: `${name}.${armName(alt)}`, steps: steps.slice(1, 3) }) : null);
       ledNames.push(armName(alt)); ledLeftNames.push(names.childOf.get(items[0])!.name);
       ledAccessTail.push(!lastIsOperand && !wordConnector);
       ledLbp.push(prec ? prec.lbp : null);
@@ -5667,7 +5682,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   if (ir.assignTargets) throw new Error(`portable recovery: grammar ${ir.grammarName} declares target contexts (Grammar.assignTargets), which total parsing does not encode yet`);
   const data: number[] = [];
   const picks = ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined);
-  const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
+  const measure = measureOn(ir), memo = new Set<string>(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
   const preCaps = hasPrefixCaps(ir);    // prefix rows carry their level cap (-1: none)
   const opAt = hasOperandsAt(ir);       // binary rows carry operandsAt and skipped

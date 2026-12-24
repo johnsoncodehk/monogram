@@ -15,11 +15,12 @@ import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { lexReadsGoal, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, hasSharedStart, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { inKey } from '../ir/kept.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -2380,7 +2381,7 @@ const rsRuleBase = (recv: string) => ({
 // drops the node (the lookahead around it undoes the builder: Forms.lookBuilds).
 function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
   if (r.kind === 'pratt') return `    fn rec_${r.name}(&mut self) -> bool { ${rsDropRs('self', `p.parse_${r.name}()`, `self.parse_${r.name}()`)} }`;
-  const k = ir.memo?.indexOf(r.name) ?? -1;
+  const k = ir.memo?.findIndex((x) => x === r.name) ?? -1;
   // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memo_at).
   const kept = k < 0 ? '' : `    fn rec_${r.name}(&mut self) -> bool {
         let at = self.memo_at(${k});
@@ -2442,7 +2443,7 @@ function memoMethodsRs(ir: ParserIR): string {
         at as isize
     }
     fn mm_get(&self, at: isize) -> isize { self.mm[at as usize] as isize }
-    fn mm_put(&mut self, at: isize, v: isize) { self.mm[at as usize] = v as i32; }${hasCtxSteps(ir) ? '\n    fn mm_ctx(&self) -> isize { self.ctx as isize }' : ''}
+    fn mm_put(&mut self, at: isize, v: isize) { self.mm[at as usize] = v as i32; }${inKey(ir, 'picks', 'word') ? '\n    fn mm_ctx(&self) -> isize { self.ctx as isize }' : ''}
 ${emitPickFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
@@ -2590,10 +2591,10 @@ function candMemoRuntimeRs(ir: ParserIR, recovery: boolean): string {
         if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(${cfmCells(ir)} * 2); self.cfm.cfr.resize(n, 0); }
         self.cfm.cfr[at] = v as i32;
     }
-    fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
+    fn cfm_ctx(&self) -> isize { ${inKey(ir, 'failmemo', 'word') ? `self.${rsLib('ctx')} as isize` : '0'} }
     fn cfm_bud(&self) -> isize { self.bud }
     fn cfm_left(&self) -> isize { self.bud + self.room }
-    fn cfm_take(&mut self, b: isize) { if b > self.bud { self.room -= b - self.bud; self.bud = b; } }${ir.container ? '\n    fn cfm_mk(&self) -> isize { self.mk as isize }' : ''}
+    fn cfm_take(&mut self, b: isize) { if b > self.bud { self.room -= b - self.bud; self.bud = b; } }${inKey(ir, 'failmemo', 'name') ? '\n    fn cfm_mk(&self) -> isize { self.mk as isize }' : ''}
 ${emitCandMemoFamily(rustLowering, ir, [], recovery).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 // The trail's externs (trail.algo.ts; its state: rsSlashParam) and the end of a parse.
@@ -2732,7 +2733,7 @@ ${ir.slash ? `    fn rb_capped(&mut self, led: isize, i: isize, d: isize) -> boo
         self.rbm[at] = v as i32;
     }
     fn rbm_clear(&mut self) { self.rbm.fill(0); }
-    fn rb_ctx(&mut self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
+    fn rb_ctx(&mut self) -> isize { ${inKey(ir, 'rebind', 'word') ? `self.${rsLib('ctx')} as isize` : '0'} }
     fn rb_step(&mut self, led: isize, k: isize, _d: isize) -> bool {
         match led * 4 + k {
 ${sites.flatMap((st, i) => st.map((c, k) => `            ${i * 4 + k} => ${c},`)).join('\n')}
@@ -5673,7 +5674,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS) {
     const arms: string[] = [];
     for (const [k, name] of nc.rule) if (SITE_FORMS_RS.rules.has(name)) {
-      const i = ir.sites!.rules.indexOf(name), rid = i < 0 ? 0 : ir.sites!.base + i + 1;
+      const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
       arms.push(`${k} => return ${rid > 0 ? `self.p.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, false)` : `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`},`);
     }

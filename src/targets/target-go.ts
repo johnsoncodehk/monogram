@@ -12,11 +12,12 @@
 import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
-import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { inKey } from '../ir/kept.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -574,7 +575,7 @@ function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean
 // chooses which node, and none is built). A Pratt rule runs its building form and drops the node.
 function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR): string {
   if (r.kind === 'pratt') return `func (p *${e.recv}) rec${r.name}() bool { return ${e.parsed(r.name)} }`;
-  const k = ir.memo?.indexOf(r.name) ?? -1;
+  const k = ir.memo?.findIndex((x) => x === r.name) ?? -1;
   // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the cursor's memo.
   const kept = k < 0 ? '' : `func (p *${e.recv}) rec${r.name}() bool {
 \tat := p.memoAt(${k})
@@ -2090,7 +2091,7 @@ func (p *cursor) memoAt(k int) int {
 \treturn at
 }
 func (p *cursor) mmGet(at int) int { return int(p.mm[at]) }
-func (p *cursor) mmPut(at, v int) { p.mm[at] = int32(v) }${hasCtxSteps(ir) ? '\nfunc (p *cursor) mmCtx() int { return int(p.ctx) }' : ''}
+func (p *cursor) mmPut(at, v int) { p.mm[at] = int32(v) }${inKey(ir, 'picks', 'word') ? '\nfunc (p *cursor) mmCtx() int { return int(p.ctx) }' : ''}
 ${emitPickFamily(goLoweringFor('p', 'cursor'), ir)}
 `;
 }
@@ -3399,10 +3400,10 @@ func (p *cursor) cfmRPut(r, f, v int) {
 \tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), ${cfmCells(ir)}*2)); copy(g, p.cfr); p.cfr = g }
 \tp.cfr[at] = int32(v)
 }
-func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
+func (p *cursor) cfmCtx() int { return ${inKey(ir, 'failmemo', 'word') ? 'int(p.ctx)' : '0'} }
 func (p *cursor) cfmBud() int { return p.bud }
 func (p *cursor) cfmLeft() int { return p.bud + p.room }
-func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }${ir.container ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
+func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }${inKey(ir, 'failmemo', 'name') ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
 // cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
 // attempt pays no call: a named result with one tuple assignment, and one condition with max (cost 77 and 74
 // of the 80 Go's inliner allows, go 1.27 -gcflags=-m=2). cfmFail, the failure's path, is out of
@@ -4601,7 +4602,7 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
   if (E) {
     const arms: string[] = [];
     for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) {
-      const i = ir.sites!.rules.indexOf(name), rid = i < 0 ? 0 : ir.sites!.base + i + 1;
+      const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
       const c = `p.${goLib('callRule')}(p.sparse${name}())`;
       arms.push(`\n\t\tcase ${k}: return ${rid > 0 ? `p.site(func() bool { return ${c} }, ${rid}, false)` : c}`);

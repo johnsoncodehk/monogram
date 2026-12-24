@@ -270,7 +270,8 @@ A document therefore does not rely on a number worked out from the grammar. Each
 far it really looked (a row's `ext`, `src/ir/reuse-family.ts`), and a part before the edit is kept
 only where all it looked at lies before the edit too. What a part reads BESIDE the tokens (the
 context it stands in, a register, the space before it) is worked out from the grammar:
-`src/ir/reads.ts`.
+`src/ir/reads.ts`. `src/ir/kept.ts` says for everything a parse keeps how it holds each of these, and the
+generator refuses a grammar in which something is kept that reads what it does not hold.
 
 ## Where the record of each file lives
 
