@@ -1341,9 +1341,10 @@ const CUT_BODY_FN = 'relexCutBody';
 /** Makes the flagged tokens of a total document anew, of (text, metas, tokens, an empty list, -1, -1, the number of tokens): a window of them all. */
 export const FLAG_SPLICE_FN = 'relexFlagSplice';
 const isRawTok = (ir: ParserIR, ids: ReturnType<typeof buildLexIdPlan>, t: Ex): Expr => rawKinds(ir).map((n) => eq(ti(t, 'kid'), I(kidOf(ids, n)))).reduce((a, b) => or(a, b));
-// (asked of every token of a text: the call only of a raw body or a tagClose)
-const flaggedTok = (ir: ParserIR, w: Ex, ids = buildLexIdPlan(ir), t = at('tk', w)): Expr => or(call(LEX_FLAGGED_FN, 'text', 'tk', w),
-  and(or(eq(ti(t, 'lid'), I(lidOf(ids, ir.elements!.tagClose))), isRawTok(ir, ids, t)), call(CUT_BODY_FN, 'text', 'toks', 'tk', w)));
+// (asked of every token of a text, so without a call for a literal: lexFlagged of one is whether it has no lid)
+const flaggedTok = (ir: ParserIR, w: Ex, ids = buildLexIdPlan(ir), kid = ti(at('tk', w), 'kid'), lid = ti(at('tk', w), 'lid'), cut = call(CUT_BODY_FN, 'text', 'toks', 'tk', w)): Expr => or(
+  and(eq(kid, I(0)), or(eq(lid, I(0)), and(eq(lid, I(lidOf(ids, ir.elements!.tagClose))), cut))),
+  and(ne(kid, I(0)), or(call(LEX_FLAGGED_FN, 'text', 'tk', w), and(isRawTok(ir, ids, at('tk', w)), cut))));
 const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!): Fn[] => [{
   name: CUT_BODY_FN,
   doc: 'Whether the raw body or tagClose i is a cut raw body (lexElCut), or the tagClose before an empty one.',
