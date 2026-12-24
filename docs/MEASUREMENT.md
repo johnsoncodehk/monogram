@@ -228,6 +228,7 @@ again one character per edit.
 | `ts-template` | the same place | total | `` x = `abcdefgh`; ``, 1 round | 32 | not counted |
 | `html-strict` | `html-text.html` (374 KB), inside a word of element text | strict | `hello world`, 16 rounds | 352 | 1 (249) |
 | `html-broken` | the same place | total | `<p>hi</p>`, 1 round | 18 | 3 (7, 11, 17) |
+| `html-raw` | the same place (from `<textarea>` to `</` the rest of the page is raw text, then its close tag is cut) | total | `<textarea>ab</textarea>`, 1 round | 46 | not counted |
 | `tsx-strict` | `jsx-corpus.tsx` (169 KB), inside an element's text; refused while the typed tag is unfinished | strict | `<i a="b">(c)</i> d`, 1 round | 36 | not counted |
 | `yaml-strict` | `services.yaml` (103 KB, generated: `test/bench-rust-profile/yaml-input.ts`), at the end of a plain scalar | strict | `hello world`, 10 rounds | 220 | not counted |
 | `yaml-broken` | the same text, after the last item of a flow sequence | total | `, {a: b}`, 1 round | 16 | not counted |

@@ -190,12 +190,6 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // per-input draw (land/recovery-gate-stable-draw), on master's engine too; owed to the markup recovery (open-ancestor).
 const P10_RAW_TEXT: Record<string, string[]> = {
   vuetpl: ['<div v-pre><script>a < b {{ c }}</ /script><style>.a{}</style></div><i :a="b">{{ z }}</i>'],
-  // The name of a close tag runs on, `</textarea<` and `</script:`: body, as in HTML, so the raw text takes the real
-  // `</template>` too and runs to the end, where the one repair is `$missing(</template>)`. To leave this list with the
-  // change of total parsing that ends such a body at the cut-off close tag, due when the repair of stalled scopes has
-  // landed; its measure besides these: `</textarea<p>`, `</textarea` before a word, and the `>` of `</textarea><p>` deleted
-  // (6 of the page's 7 elements kept, not 3).
-  vuesfc: ['<template><textarea>a</textareas></textarea</template>', '<template><script>a < b</script: ></template>'],
 };
 const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['repairs supplied into raw text', P10_RAW_TEXT]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
@@ -700,6 +694,16 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // (c) an end tag naming no open element is one `$error`; (b) at the end of input
     ['<a>x</b>', [[4, 8, "unexpected '<'"], [8, 8, "expected '</a>'"]]],
     ['<div>a</i>b</div>', [[6, 10, "unexpected '<'"]]],
+    // The close tag of a raw element, typed or without its `>` (lex-family.ts cutFns): the body ends there, what is behind it is kept
+    ['<div><textarea>a</te<p>b</p><i>c</i></div>', [[15, 20, "unterminated RawText"]]],
+    ['<div><textarea>a</<p>b</p></div>', [[15, 18, "unterminated RawText"]]],
+    ['<div><title>a</titles><p>b</p></div>', [[12, 22, "unterminated RawText"]]],
+    // (the `</` in a string is none; the longest name is)
+    ['<div><script>"</b>" + "</"</script\n<p>b</p></div>', [[13, 34, "unterminated RawText"]]],
+  ],
+  vuesfc: [
+    ['<template><textarea>a</te<p>b</p><i>c</i></template>', [[20, 25, "unterminated RawText"]]],
+    ['<template><a></a></template><docs>a</docs <x/>', [[34, 41, "unterminated BlockText"]]],
   ],
   xml: [
     // names compare exactly in a repair too: `</A>` names no open `a`, and closes an outer `A`

@@ -132,6 +132,12 @@ export const HTML_MALFORMED: string[] = [
   "<a b'c=\"1\"></a>",
   '<a b<c="1"></a>',
   '<a b\u0000c="1"></a>',
+  // The close tag of a raw element without its end: the raw text goes on, and `</div>` is missing (total parsing ends the body
+  // there: portable-recovery.ts REPAIR_CASES; the edit fuzzer types into these).
+  '<div><textarea>a</te<p>b</p><i>c</i></div>',
+  '<div><textarea>a</<p>b</p></div>',
+  '<div><title>a</titles><p>b</p></div>',
+  '<div><script>"</b>" + "</"</script\n<p>b</p></div>',
   // `</` opens an end tag only before a letter (§13.2.5.7 end tag open state; anything else but `>` is
   // invalid-first-character-of-tag-name: parse5 reads a bogus comment, which this grammar has no
   // token for), and the name is not trimmed: `</ p>`, `</\u00a0p>` close nothing; `<p\u00a0a>` is

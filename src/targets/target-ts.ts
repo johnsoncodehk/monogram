@@ -167,13 +167,18 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 // where the frame has the start in a local, else a function of its own (memoFnTs). `km`: the demand log's length at the start.
 // The memo's run-time part is printed where a site or a re-bind (which closes it under a cap) reads it.
 let SLASH_TS = false;   // the grammar has slash forms (a demand log)
+// The recording form of a descent rule reads the failure memo too: a text may have many cut raw bodies (SharedAlgorithms.hasCut),
+// and an element that needs no close tag is tried again behind each, 2^n without it.
+let REC_MEMO_TS = false;
 const memoCondTs = (site: number | null, cond: string, start: string, end = 'cfmEnd') => (site === null ? cond : `ml >= 0 && ${end}(${site}, ${start}, ${SLASH_TS ? 'km' : '0'}, ml, ${cond})`);
 const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ${SLASH_TS ? 'km = _lg.length, ' : ''}ml = cfmIn(${site});`);
 const memoFnTs = (ids: LexIdPlan, site: number, cond: string) => `${lift(ids, `const s = pos;${memoOpenTs(site)} return ${memoCondTs(site, cond, 's')};`)}()`;
+// The recording form's, in place: a function of its own would take a number the default emission's functions have (test/portable-lists.ts).
+const memoRecTs = (site: number, cond: string) => `((_ml = cfmIn(${site})) >= 0 && cfmEnd(${site}, pos, ${SLASH_TS ? '_lg.length' : '0'}, _ml, ${cond}))`;
 const candTs = (c: Cand, m: Mode, win: string) => m === 'r'
   ? `{ if (${c.cond} && pos > bestPos) bestPos = pos; back(save); }`
   : m === 's'
-  ? `{ const c = ${markTs(c)}, tn = _tn; if (${c.cond} && ${beatsTs(c)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } ${backTs(c)}(save); }`
+  ? `{ const c = ${markTs(c)}, tn = _tn;${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 'save')} && ${beatsTs(c)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } ${backTs(c)}(save); }`
   : `{ const c = ${markTs(c)};${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 'save')} && ${beatsTs(c)}) { ${win} } else _n = c; ${backTs(c)}(save); }`;
 
 /** Emit kid/lid lookup tables into generated lexer source. */
@@ -407,11 +412,27 @@ function newlineParts(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state: 
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop and the token push.
 function elementLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
-  scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
+  recovery: boolean; scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackTs: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), ir_ = !!el.root?.inert, dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
+  // A total lex ends a raw body at an unfinished close tag (lex-family.ts lexElCut): its last error. In a root region the element
+  // ends there as its close tag ends it.
+  const cut = p.recovery && shared.hasCut(ir), nameTs = `src, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}`;
+  // Asked with the text's end for a position, the raw functions walk nothing and still name the kind (but where a condition reads the body's start):
+  // a total lex takes that. At the open tag it asks only whether the element's own close tag follows at once, and records no more as read.
+  // (The strict lex's own statements stay whole, in their order: test/portable-lists.ts.)
+  const cutPos = cut && root ? 'total ? n - 1 : fe' : 'fe', kindAt = el.rawText.some((r) => r.unless !== null) ? 'pos' : 'n';
+  const cutLook = (kind: string): string => (cut ? `if (!total) laEnd = rl; else if (${kind} !== 0) laEnd = Math.max(laEnd, ${shared.elementFn('blanks')}(src, fe + ${tlen(el.tagOpen + el.closeMarker)} + ${TL.of('i', 'end')} - ${TL.of('i', 'off')}) + 1);` : 'laEnd = rl;'), cutPush = (test: string): string => (cut && root ? `${test} && (!total || ${shared.elementFn('cutAt')}(${nameTs}, fe))` : test);
+  const rawBody = (which: 'raw' | 'rootRaw'): string => { const f = shared.elementFn(which), c = shared.elementFn('cut'), t = (s: string) => (cut ? `total ? ${s} : ` : '');
+    return `const re = ${t(`${c}(${nameTs}, pos, laEnd)`)}${f}(${nameTs}, pos, laEnd); const rk = ${t(`(${f}(${nameTs}, ${kindAt}, 0), ${f}_r1)`)}${f}_r1; const rl = ${t(`${c}_r1`)}${f}_r2;${cutStep}`; };
+  const cutStep = !cut ? '' : `
+      if (total && ${shared.elementFn('cutAt')}(${nameTs}, re)) {
+        err = { kind: 4, off: pos, end: re };${root?.raw ? `
+        ${tsTake(['rw', '', '', ...(ir_ ? ['rb'] : [])], shared.elementFn('root'), `src, templateStack[0], 2, ${TL.of('i', 'kid')}, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}, 0, 0, re, laEnd${ir_ ? ', inertRoot' : ''}`)} templateStack[0] = rw;${ir_ ? ' inertRoot = rb;' : ''}` : root?.inert ? `
+        if (templateStack[0] >= ${EL_INERT}) { ${tsTake(['rw', 'rb'], shared.elementFn('inertEnd'), `templateStack[0], 2, ${TL.of('i', 'kid')}, 0, inertRoot`)} templateStack[0] = rw; inertRoot = rb; }` : ''}
+      }`;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
   // (a root region has no holes and is never entered from code)
@@ -534,13 +555,13 @@ ${root?.inert && !root.raw ? `        // a tag of an inert element ended (the ro
           const sb = (fr >> 2) & 3, i = tagAt[0] + sb, last = ${TL.n()} - 1, nm = i < last;
           let st = 0;
 ${root.raw.some((r) => r.unless) ? `          if (nm && sb === 1 && ${root.inert ? `(fr & ${EL_INERT - 1})` : 'fr'} < ${EL_ROOT_STEP}) for (let j = i + 1; j <= last; j++) st = ${shared.elementFn('attr')}(src, st, ${TL.of('j', 'off')}, ${TL.of('j', 'end')}, ${TL.of('j - 1', 'end')}, ${TL.of('j', 'lid')});
-` : ''}          ${tsTake(['rw', 'rp', 'rl', ...(ir_ ? ['rb'] : [])], shared.elementFn('root'), `src, templateStack[0], sb, nm ? ${TL.of('i', 'kid')} : 0, nm ? ${TL.of('i', 'off')} : 0, nm ? ${TL.of('i', 'end')} : 0, ${TL.of('last - 1', 'lid')}, st, fe, laEnd${ir_ ? ', inertRoot' : ''}`)}
-          templateStack[0] = rw; laEnd = rl;${ir_ ? ' inertRoot = rb;' : ''} if (rp !== 0) templateStack.push(rp);
+` : ''}          ${tsTake(['rw', 'rp', 'rl', ...(ir_ ? ['rb'] : [])], shared.elementFn('root'), `src, templateStack[0], sb, nm ? ${TL.of('i', 'kid')} : 0, nm ? ${TL.of('i', 'off')} : 0, nm ? ${TL.of('i', 'end')} : 0, ${TL.of('last - 1', 'lid')}, st, ${cutPos}, laEnd${ir_ ? ', inertRoot' : ''}`)}
+          templateStack[0] = rw; ${cutLook('rp')}${ir_ ? ' inertRoot = rb;' : ''} if (${cutPush('rp !== 0')}) templateStack.push(rp);
         }
 ` : el.rawText.length ? `        // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
         if (fl === LID_EL_CLOSE && ((fr >> 2) & 3) === 1 && tagAngle === 0) {
           const i = tagAt[tagAt.length - 1] + 1;
-          if (i < ${TL.n()} - 1) { ${tsTake(['re', 'rk', 'rl'], shared.elementFn('raw'), `src, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}, fe, laEnd`)} laEnd = rl; if (rk !== 0 && re > fe) templateStack.push(3); }
+          if (i < ${TL.n()} - 1) { ${tsTake(['re', 'rk', 'rl'], shared.elementFn('raw'), `src, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}, ${cutPos}, laEnd`)} ${cutLook('rk')} if (${cutPush('rk !== 0 && re > fe')}) templateStack.push(3); }
         }
 ` : ''}        refresh(); tagAngle = fa; pos = fe; continue;
       }
@@ -552,13 +573,13 @@ ${root?.noSelf.length ? `      // in a raw-text open tag that ignores a self-clo
 ` : ''}    }
 ${el.rawText.length ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === 3) {
       const i = tagAt[tagAt.length - 1] + 1;
-      ${tsTake(['re', 'rk', 'rl'], shared.elementFn('raw'), `src, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}, pos, laEnd`)}
-      laEnd = rl; emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
+      ${rawBody('raw')}
+      laEnd = rl; ${cut && !root ? 'if (re > pos) ' : ''}emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}${root?.raw ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === ${EL_ROOT_RAW}) {
       const i = tagAt[0] + 1;
-      ${tsTake(['re', 'rk', 'rl'], shared.elementFn('rootRaw'), `src, ${TL.of('i', 'off')}, ${TL.of('i', 'end')}, pos, laEnd`)}
-      laEnd = rl; emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
+      ${rawBody('rootRaw')}
+      laEnd = rl; ${cut && !root ? 'if (re > pos) ' : ''}emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}`;
   // The plain rounds (code outside element frames) are the inner loop, whose only bound is
@@ -825,7 +846,7 @@ ${pushHooks}    ${TL.push()}; pendingNl = false;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}`;
   const wordLid = ir.tokens.some((t) => !t.skip && tokLidTs(shared, ir, t, ids, '').startsWith('word_lid'));
-  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
+  if (el) return elementLexerTS(ir, ids, shared, { recovery, scans, consts: `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
   if (rxOnly) {
     return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
   const n = src.length;
@@ -1035,7 +1056,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     tok: (kid) => `matchTok${S}(${kid})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
     template: (hole, site, tpl) => (m === 'r' ? `_drop(_n, matchTemplateW(${site}, parse${hole}W${tplArgTs(tpl)}))` : `matchTemplateW(${site}, parse${hole}W${tplArgTs(tpl)})`),
-    ...(m === 'w' && !rec ? { fmemo: (id: number, cond: string) => memoFnTs(ids, id, cond) } : {}),
+    ...(m === 'w' && (!rec || REC_MEMO_TS) ? { fmemo: (id: number, cond: string) => (rec ? memoRecTs(id, cond) : memoFnTs(ids, id, cond)) } : {}),
     level: levelTs,
     rule: (name, r) => `parse${name}${r ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
@@ -1206,7 +1227,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the rows of the best it beat (candTs).
     openBest: (l) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(l)}${l.forms ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
-    memo: m === 'w',
+    memo: m === 'w' || (rec && REC_MEMO_TS),
     cand: (c, form) => candTs(c, m, `${finRTs(r.twinOf ?? r.name, `alt${c.i}`, 'c', 'save', c.won)}; _keep(b, c); bestPos = pos;${bestMark(c)}${form === null ? '' : ` bfm = ${form};`}`),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? [T.some('_ft'), ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
@@ -3054,7 +3075,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
-    SLASH_TS = ir.slash !== undefined;
+    SLASH_TS = ir.slash !== undefined; REC_MEMO_TS = recovery && shared.hasCut(ir);
     GOALS = ir.goals !== undefined;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI; HOLD = REC_ROWS && ir.slash !== undefined; STAY = REC_ROWS && shared.relexStays(ir);
@@ -3113,7 +3134,7 @@ ${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (a po
 // in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
 // (never with the text) and kept for the next parse; opened per parse run (runW, parseInterpreted, the recovering parse
 // where it goes on over other tokens), not per re-lex: a record's key holds the demand log.
-let cfmHi = 0, cfmFar = 0, cfmSeen = 0, cfmN = 0${hasSharedStart(ir) ? ', cfmStart = 0' : ''}${hasRebind(ir) ? ', cfmOff = 0' : ''}${ir.slash ? ', cfmLn = 0, cfmLs = 0' : ''};
+let cfmHi = 0, cfmFar = 0, cfmSeen = 0, cfmN = 0${hasSharedStart(ir) ? ', cfmStart = 0' : ''}${hasRebind(ir) ? ', cfmOff = 0' : ''}${ir.slash ? ', cfmLn = 0, cfmLs = 0' : ''}${REC_MEMO_TS ? ', _ml = 0' : ''};
 let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
 function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
 function cfmBPut(s: number, r: number): void { _cfb[s & (_cfb.length - 1)] = r; }
@@ -3356,11 +3377,12 @@ function rejectOf(): Diag {
 let _rwork = [0, 0, 0, 0];
 /** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
-${ir.slash ? `// strictOf of a document's text, of which its total lex found an error: parse()'s root where it accepts (with slash forms it may), else its error.
+${ir.slash || shared.hasCut(ir) ? `${ir.slash ? `// strictOf of a document's text, of which its total lex found an error: parse()'s root where it accepts (with slash forms it may), else its error.
 // k: the first token with an error; the tokens before it are the strict lex's too. The strict lexer goes on from there only as far as the
 // parse examines (relexStrict), and the parse adopts the document's rows before k (adopt: siteBegin's arguments; none after the edit; its table is
 // dropped). A parse that demands a slash form is made again over the whole text.
-// more: the parse rejects, but the strict lex did not end; a lexer error after what was read would be parse()'s error: strict() looks for it when asked.
+// more: the parse rejects, but the strict lex did not end; a lexer error after what was read would be parse()'s error: strict() looks for it when asked.` : `// parse() of a document's text: its root, or its error. Its tokens and rows (adopt) before k, the first flagged token, are parse()'s too.
+// more: a lexer error after what was read would be parse()'s error (strict() looks for it).`}
 function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): { root: H } | { d: Diagnostic; more: boolean } {
   _src = src;
   const begin = (): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ${T.n('ts')}, src.length); if (k < _rPrefix) _rPrefix = k; _rSuf = 1 << 30;` : ''} };
@@ -3368,16 +3390,16 @@ function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, bu
   for (let n = 64; ; n *= 4) {
     const [w, at, all, se] = relexStrict(src, meta, ts, k, n${gwTs(ir, '_gw')});
     const u = ts.slice(0, at); for (const t of w) u.push(t); setToks(u);
-    toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; begin();
-    const r = runW(builder), far = lookEnd(); end();
-    if (_mt !== null) break;
+    ${ir.slash ? `toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; ` : ''}begin();
+    const r = runW(builder), far = lookEnd(); end();${ir.slash ? `
+    if (_mt !== null) break;` : ''}
     if (!all && far >= ${T.n()}) continue;
-    if (r !== null && se === null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
+    if (r !== null && se === null) ${shared.hasCut(ir) ? 'return { root: r };' : "throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');"}
     return { d: se !== null ? lexDiag(src, se) : diagnosticOf(src, rejectOf()), more: !all };
-  }
+  }${ir.slash ? `
   const [sts, se] = lexAll(src${gwTs(ir, '_gw')}); begin();
   const s = strictRun(src, sts, se, builder); end();
-  return 'message' in s ? { d: s, more: false } : s;
+  return 'message' in s ? { d: s, more: false } : s;` : ''}
 }
 ` : ''}// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
@@ -3386,18 +3408,19 @@ function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Tok[], k: number, bu
 // With slash forms parse() parses a text whose strict lex fails on the tokens before the error (lexP:
 // the forms it demands may lex): where that accepts, its root (parseTotal's, with no errors). So too where the
 // guess lexes but a total lex finds its error (a regex guessed over a template's end) and the parse demanded.` : ''}
-function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
+function strictOf<H>(src: string, builder: Builder<H>): ${ir.slash || shared.hasCut(ir) ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   const [st, se] = lexAll(src${gwTs(ir, '_gw')});
   return strictRun(src, st, se, builder);
 }
-function strictRun<H>(src: string, st: Tok[], se: LexErr | null, builder: Builder<H>): ${ir.slash ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
+function strictRun<H>(src: string, st: Tok[], se: LexErr | null, builder: Builder<H>): ${ir.slash || shared.hasCut(ir) ? 'Diagnostic | { root: H }' : 'Diagnostic'} {
   ${ir.slash ? '_lxBad = se !== null; _lxK = se;' : 'if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };'}
   setToks(st);
-  ${ir.slash ? `const r = runW(builder);
-  if (r !== null) { if (se !== null || _mt !== null) return { root: r };` : 'if (runW(builder) !== null)'} throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');${ir.slash ? ' }' : ''}
+  ${shared.hasCut(ir) ? `const r = runW(builder);
+  if (r !== null) return { root: r };` : `${ir.slash ? `const r = runW(builder);
+  if (r !== null) { if (se !== null || _mt !== null) return { root: r };` : 'if (runW(builder) !== null)'} throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');${ir.slash ? ' }' : ''}`}
   return ${ir.slash ? '_lxE !== null ? lexDiag(src, _lxE) : ' : ''}diagnosticOf(src, rejectOf());
 }
-${ir.slash ? `// A lexer error as a diagnostic.
+${ir.slash || shared.hasCut(ir) ? `// A lexer error as a diagnostic.
 function lexDiag(src: string, e: LexErr): Diagnostic { return { offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }; }
 ` : ''}/** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
  *  has them, an unterminated token delivered as its kind (where it ends: lex-family.ts openForm). */
@@ -3429,7 +3452,7 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
   if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src${gwTs(ir, '_gw')})[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
 `}  if (err === null) return parseTotalToks(src, ts, false, [], builder);
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
-  const strict = strictOf(src, builder);${ir.slash ? `
+  const strict = strictOf(src, builder);${ir.slash || shared.hasCut(ir) ? `
   if (!('message' in strict)) return { root: strict.root, errors: [] };` : ''}
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts, lexFlags(src, ts)), builder), strict };
   });
@@ -3527,10 +3550,23 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   let soft = false, torn = false;   // torn: as createDoc's${ir.slash || hasMend(ir) ? `
   // The list the tree's leaves are of, where its parse read another than ts, the list an edit relexes (a demanded slash form, the mending lex).
   let own: Tok[] | null = null;` : ''}
-  let strictOfSoft: { d: Diagnostic${ir.slash ? '; more: boolean' : ''} } | null = null;${SITES ? `
+  let strictOfSoft: { d: Diagnostic${ir.slash || shared.hasCut(ir) ? '; more: boolean' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, p: 0, s: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
-${STAY ? `  // A broken text's tree that an edit may keep whole (none of its parses demanded a slash form): its repairs, its lexer diagnostics, and where the
+${shared.hasCut(ir) && !ir.slash ? `  // parse()'s tree and tokens where it accepts a text with a cut raw body; tree and ts stay, for the next edit.
+  let whole: { root: Cst; toks: Tok[] } | null = null;
+  // Asked at each edit, after the total parse, whose rows before the body it adopts.
+  const judge = (): void => {
+    whole = null;
+    if (err !== null || flags.length === 0 || !${shared.cutTest}(text, ts, flags[0]!)) return;
+    torn = true;
+    _door(${ir.goals ? 'goal, ' : ''}() => {
+      const n = ts.length, s = strictOfDoc(text, meta, ts, flags[0]!, cstBuilder${SITES ? ', st, st.tb !== null ? [n, n, 0, 0] : null' : ''});
+      if ('root' in s) whole = { root: s.root, toks }; else strictOfSoft = s;
+    });
+    torn = false;
+  };
+` : ''}${STAY ? `  // A broken text's tree that an edit may keep whole (none of its parses demanded a slash form): its repairs, its lexer diagnostics, and where the
   // strict parse stopped (null: a lexer error, or a strict error looked for at each edit).
   let stay: { rep: number[]; lx: number[]; no: Diag | null } | null = null;${ir.elements?.signature ? `
   // Whether a parse whose rows the table may still hold asked lgSig (an edit inside a token may change its answer): cleared with the table.
@@ -3612,23 +3648,23 @@ ${STAY && ir.elements?.signature ? '    sigAsked = _sigAsk;\n' : ''}    if (tree
     return reused;` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}${SITES && REC_ROWS ? '' : `
     return 0;`}
   }); torn = false; return reused; };
-  const now = (): void => { if (torn) reparse(${SITES ? 'null, 0, 0, 0' : ''}); };
+  const now = (): void => { if (torn) ${shared.hasCut(ir) && !ir.slash ? '{ ' : ''}reparse(${SITES ? 'null, 0, 0, 0' : ''});${shared.hasCut(ir) && !ir.slash ? ' judge(); }' : ''} };
   // The text's strict error (a soft text's needs a strict lex: computed when asked${ir.slash ? ', as where the run demanded a slash form' : ''}).${/* (its rows' extents are indices of a token list that is gone) */ ''}
   const strict = (): Diagnostic | undefined => {
     now();
-    if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
-${ir.slash ? `if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder) as Diagnostic, more: false }; });
+${shared.hasCut(ir) && !ir.slash ? '    if (whole !== null) return undefined;\n' : ''}    if (${ir.slash ? 'tree.strict || !tree.root || !tree.errors.length' : '!soft'}) return tree.strict;
+${ir.slash || shared.hasCut(ir) ? `if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder) as Diagnostic, more: false }; });
     if (strictOfSoft.more) { const e = relexStrict(text, meta, ts, flags.length > 0 ? flags[0]! : meta.length, text.length + 1${gwTs(ir, '_goalWord(goal)')})[3]; strictOfSoft = { d: e !== null ? lexDiag(text, e) : strictOfSoft.d, more: false }; }` : `if (strictOfSoft === null) strictOfSoft = _door(${ir.goals ? 'goal, ' : ''}() => { _src = text; return { d: strictOf(text, cstBuilder) }; });`}
     return strictOfSoft.d;
   };
-  reparse(${SITES ? 'null, 0, 0, 0' : ''});
+  reparse(${SITES ? 'null, 0, 0, 0' : ''});${shared.hasCut(ir) && !ir.slash ? '\n  judge();' : ''}
   return {
     text(): string { return text; },
-    tokens(): Token[] { now(); return ${ir.slash || hasMend(ir) ? '(own ?? ts)' : 'ts'}.map((t) => ${tokenOutTs(ir, 'text')}); },
-    lexDiagnostics(): Diagnostic[] { now(); return ${ir.slash || hasMend(ir) ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
+    tokens(): Token[] { now(); return ${ir.slash ? '(own ?? ts)' : shared.hasCut(ir) ? `(whole !== null ? whole.toks : ${hasMend(ir) ? 'own ?? ' : ''}ts)` : hasMend(ir) ? '(own ?? ts)' : 'ts'}.map((t) => ${tokenOutTs(ir, 'text')}); },
+    lexDiagnostics(): Diagnostic[] { now(); return ${shared.hasCut(ir) && !ir.slash ? 'whole !== null ? [] : ' : ''}${ir.slash || hasMend(ir) ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
     lexError(): ParseError | null { return err === null ? null : lexError(text, err); },
-    root(): Cst | null { now(); return tree.root; },
-    errors(): Diagnostic[] { now(); return tree.errors; },
+    root(): Cst | null { now(); return ${shared.hasCut(ir) && !ir.slash ? 'whole !== null ? whole.root : ' : ''}tree.root; },
+    errors(): Diagnostic[] { now(); return ${shared.hasCut(ir) && !ir.slash ? 'whole !== null ? [] : ' : ''}tree.errors; },
     strict,
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
@@ -3648,13 +3684,13 @@ ${STAY ? `      const kept = edits.length === 1 ? stay : null;
 ${STAY ? `      let reused = held.length > 0 ? move(kept!, held[0]!, held[1]!, text.length - oldText.length${ir.slash ? ', prefix, suffix' : ''}) : -1;
       if (reused < 0) reused = reparse(oldText, oldN, prefix, suffix);
 ` : `      const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
-`}      align = { oldN, newN: meta.length, relexed, reused };
+`}${shared.hasCut(ir) && !ir.slash ? '      judge();\n' : ''}      align = { oldN, newN: meta.length, relexed, reused };
       // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text${gwTs(ir, '_gw')})[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts${gwTs(ir, '_gw')}) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text${gwTs(ir, '_gw')})[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts${gwTs(ir, '_gw')}) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0${shared.hasCut(ir) && !shared.cutEnds(ir) ? ' || lexFlags(text, ts).length > 0' : ''});${REC_ROWS ? `
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
         const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});
-        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(${ir.slash && REC_ROWS && ENTRY_SITES ? 'strict()' : 'tree.strict'} ?? null) === JSON.stringify(fresh.strict ?? null));
+        align.treeEq = cstJSON(${shared.hasCut(ir) && !ir.slash ? '(whole !== null ? whole : tree).root' : 'tree.root'} as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(${shared.hasCut(ir) && !ir.slash ? 'whole !== null ? [] : ' : ''}tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(${ir.slash && REC_ROWS && ENTRY_SITES ? 'strict()' : 'tree.strict'} ?? null) === JSON.stringify(fresh.strict ?? null));
       }` : ''}
     },
   };

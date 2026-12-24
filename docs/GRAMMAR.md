@@ -143,6 +143,10 @@ after a blank) and directives in its children (`@if (…) { … } @else { … }`
 declaration: their openers, heads, bodies and continuations are derived from the rules, and an arm
 the lexer could not find in text is refused by name at load. [`test/text-dialect.ts`](../test/text-dialect.ts) has its rows.
 
+An element rule that requires the end tag of a raw-text element, and of the elements around it, keeps the rest of the page in the
+tree while that end tag is being typed (total parsing); a rule that lets them stand without it accepts the unfinished text as it
+is, and the rest of the page is raw text ([REGIONS.md](REGIONS.md), "A close tag that is not finished").
+
 ### What a lexer-local region cannot decide
 
 tsc's scanner is driven by its parser: the parser knows whether a `<` is in a type or an

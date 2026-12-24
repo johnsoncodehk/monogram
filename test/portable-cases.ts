@@ -977,7 +977,8 @@ export const CASES: Case[] = [
     ],
     // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
     // template that is not closed
-    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<template><a></b></template>', ...inertRows(INERT_SFC, false)],
+    // (a raw element's close tag without its end)
+    reject: ['<template><textarea>a</te<p>b</p><i>c</i></template>', '<template><a></a></template><docs>a</docs <x/>', '<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<template><a></b></template>', ...inertRows(INERT_SFC, false)],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the
@@ -1755,7 +1756,8 @@ export const CASES: Case[] = [
       'component C() { <style>@if (a) { </style> }', 'component C() { <style>component</style> <a>@if (b) { <c/> }</a> }',
       'component C() { <a><style>}</style>"t"</a> }', 'component C() { <style>{a}</style> }', 'component C() { <style>x</STYLE></style> }', 'component C() { <style>x</styles></style > }',
     ],
-    reject: ['component C() { /> }', 'component C() { </a> }', 'component C() { <a> }', 'component C() { <STYLE>x</STYLE> }', 'component C() { <style>x }'],
+    reject: ['component C() { /> }', 'component C() { </a> }', 'component C() { <a> }', 'component C() { <STYLE>x</STYLE> }', 'component C() { <style>x }',
+      'component C() { <a><style>a {}</sty<b/></a> <c/> }'], // (a raw element's close tag without its end)
   },
   {
     // two element dialects with a mending lex and no literal `/`: a tag's mark is part of the tokens `</` and `/>` alone
@@ -1823,7 +1825,8 @@ export const CASES: Case[] = [
       'component C(a) { <p>@if (a) { <style>.a{}</style><style>{a}</style> } 1 < 2 /* c */ a // d\n</p>; }',
       'component C(a) { <p>@if (a) {y} @else /* {n}</p>; }',
     ],
-    reject: ['component C(a) { <p>@if (a) {y</p>; }', 'component C(a) { <p>@if (a) { </q> y }</p>; }', 'component C(a) { <p>a } b</p>; }',
+    // (first: a raw element's close tag without its end)
+    reject: ['component S() { <div><style>.x{}</sty<p>b</p></div> }', 'component C(a) { <p>@if (a) {y</p>; }', 'component C(a) { <p>@if (a) { </q> y }</p>; }', 'component C(a) { <p>a } b</p>; }',
       'component C(a) { <p>@if (<b/>) {y}</p>; }'],
   },
   {

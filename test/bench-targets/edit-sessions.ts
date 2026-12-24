@@ -37,6 +37,8 @@ export const SESSIONS: Session[] = [
   { name: 'ts-template', grammar: 'typescript', input: 'typescript.ts', kind: 'total', typed: ' x = `abcdefgh`;', rounds: 1, open: 8 },
   { name: 'html-strict', grammar: 'html', input: 'html-text.html', kind: 'doc', typed: 'hello world', rounds: 16, open: 5 },
   { name: 'html-broken', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<p>hi</p>', rounds: 1, open: 7 },
+  // A raw element: while it has no close tag the rest of the page is its body, and from `</` on the close tag is cut (lex-family.ts cutFns).
+  { name: 'html-raw', grammar: 'html', input: 'html-text.html', kind: 'total', typed: '<textarea>ab</textarea>', rounds: 1, open: 18 },
   // A tag, an attribute, a text that begins with `(` and a close tag typed into an element's text. The strict document refuses the text
   // while the tag is unfinished. Its total twin is not counted: a keystroke in that broken text costs about 50 parses of the file, past the
   // job's time limit in all three targets (run 51203932401). It belongs here as soon as recovery from an unclosed tag is cheaper:

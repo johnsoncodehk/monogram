@@ -39,7 +39,7 @@
 import { EL_INERT, EL_ROOT_FRAME, lexReadsGoal, type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids, tplPieceKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { E_CUT, E_FULL, E_LONG, TEXT_BYTES, rejectFn } from './reject-family.ts';
-import { LEX_FLAGGED_FN, LEX_FLAGS_FN, type LookPlan, lexLookPlan } from './lex-family.ts';
+import { EL_CUT_AT_FN, EL_CUT_FN, LEX_CUT_TAG_FN, LEX_FLAGGED_FN, LEX_FLAGS_FN, cutEnds, hasCut, rawKinds, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
 import { type CharSet, type Expr, type Fn, type ListTy, type Lowering, type MetaFlag, type MetaInt, type RecordDecl, type Stmt, type TokInt, type Ty, printFns } from './algo-ir.ts';
 
@@ -108,6 +108,8 @@ export interface RelexMode {
   goal?: boolean;
   // The lexer has slash forms a parse demands: the step also runs over an unchanged text (trail.algo.ts relexWin).
   again?: boolean;
+  /** A total lex ends a raw body at an unfinished close tag (lex-family.ts hasCut). */
+  cuts?: boolean;
   // The step takes the log of the parse that calls it (a slash demanded in another form: the text's lexing in the forms of the
   // log, trail.algo.ts relexWin), as the target's lexer does (Lowering.logParam); the document's relex passes none.
   log?: boolean;
@@ -130,9 +132,11 @@ export interface RelexMode {
   stop: boolean;
 }
 
+/** Whether an edit relexes a window of the text (docs/REGIONS.md "Relex"), not all of it. */
+export const relexWindow = (ir: ParserIR): boolean => (ir.indent ? indentRelexPlan(ir) !== null : (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
 export function relexMode(ir: ParserIR, leafToks?: number, stepsElements?: true): RelexMode {
   const indent = indentRelexPlan(ir);
-  const window = ir.indent ? indent !== null : (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg;
+  const window = relexWindow(ir);
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;
@@ -147,6 +151,7 @@ export function relexMode(ir: ParserIR, leafToks?: number, stepsElements?: true)
     ...(window && hasSlashSkips(ir) ? { slash: true } : {}),
     ...(lexReadsGoal(ir) ? { goal: true } : {}),
     ...(window && ir.slash !== undefined ? { again: true } : {}),
+    ...(hasCut(ir) ? { cuts: true } : {}),
     template: window && !ir.indent && !!ir.tpl,   // (an indent grammar's holes: indent-family.ts IndentRelex.holes)
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
@@ -1320,6 +1325,40 @@ const flagSpliceFn = (): Fn => ({
   ],
 });
 
+// ---- the cut raw bodies of a total lex (lex-family.ts lexElCut) ----
+// Where a raw body was cut was decided by the element's name and the text from the body's start TO THE END: whether the element's
+// close, a tag of its name or a better cut follows. So an edit anywhere behind one may move the cut, and the token reads past any
+// look end. Its token is flagged; an edit asks the question again for each cut body at or before the anchor, on the new text (the
+// name and the body before the edit are the same in both): the same end, still a cut, and the token stays; else the relex begins
+// before it. The tokens behind it are then read again as for any other edit. (An edit before the body's tag that leaves the tag's
+// tokens leaves the name and all the text behind it. An edit in the tag or in the body relexes the body: the look end holds it.)
+const CUTS_HOLD_FN = 'relexCutsHold';
+const cutsHoldFn = (ir: ParserIR): Fn => {
+  const e = ir.elements!, ids = buildLexIdPlan(ir);
+  const raw = rawKinds(ir).map((n) => eq(ti('t', 'kid'), I(kidOf(ids, n)))).reduce((a, b) => or(a, b));
+  return {
+    name: CUTS_HOLD_FN,
+    doc: 'rb, or the anchor before the first cut raw body up to it that newText ends elsewhere.',
+    params: [{ name: 'newText', ty: 'str' }, { name: 'tk', ty: 'toks' }, { name: 'flags', ty: 'ints' }, { name: 'rb', ty: 'int' }],
+    ret: ['int'],
+    body: [
+      for_('f', I(0), len('flags'), [
+        let_('i', 'int', at('flags', 'f')),
+        if_(gt('i', 'rb'), [BREAK]),
+        let_('t', 'tok', at('tk', 'i')),
+        // (a body cut to nothing in a region entered from code: its open tag's tagClose)
+        if_(cutEnds(ir) ? raw : or(raw, eq(ti('t', 'lid'), I(lidOf(ids, e.tagClose)))), [
+          ...(cutEnds(ir) ? [let_('p', 'int', ti('t', 'off'))] : [let_('p', 'int', ti('t', 'end')), if_(raw, [set('p', ti('t', 'off'))])]),
+          let_('nt', 'tok', at('tk', call(LEX_CUT_TAG_FN, 'tk', 'i'))),
+          { k: 'letCall', names: ['e', '_'], call: call(EL_CUT_FN, 'newText', ti('nt', 'off'), ti('nt', 'end'), 'p', I(0)) },
+          if_(or(ne('e', ti('t', 'end')), { k: 'not', e: call(EL_CUT_AT_FN, 'newText', ti('nt', 'off'), ti('nt', 'end'), 'e') }), [ret(sub('i', I(1)))]),
+        ]),
+      ]),
+      ret('rb'),
+    ],
+  };
+};
+
 // Whether token i is in a total document's list of flagged tokens (in order: a binary search).
 const isFlaggedFn = (): Fn => ({
   name: 'relexIsFlagged',
@@ -1406,6 +1445,12 @@ function windowRelexStepFn(m: RelexMode): Fn {
       set('rb', 'rbr'),
       let_('stepOk', 'bool', 'anchorOk'),
     );
+  }
+  // (nor did a cut raw body the edit moves)
+  if (m.cuts && m.total) anchorSearch.push(
+    set('rb', call(CUTS_HOLD_FN, 'newText', 'oldTk', 'flags', 'rb')),
+  );
+  if (looks(m) || (m.cuts && m.total)) {
     if (frames(m)) {
       anchorSearch.push(
         { k: 'comment', text: 'Back to a td == 0 token at or before it.' },
@@ -1889,7 +1934,8 @@ export const RELEX_STRICT_FN = 'relexStrict';
 function relexStrictFn(m: RelexMode): Fn {
   return {
     name: RELEX_STRICT_FN,
-    doc: 'The strict tokens of oldText after the last of its total tokens before k (the first flagged one) the lexer can be restarted after: n of them, or\nfewer where the text ends or a lexer error stops it. Returns (them, how many total tokens come before them, whether they are all, the error).',
+    doc: m.cuts ? 'n strict tokens of oldText (fewer: the end, an error) after its first total tokens, before k: (them, how many come first, whether all, the error).'
+      : 'The strict tokens of oldText after the last of its total tokens before k (the first flagged one) the lexer can be restarted after: n of them, or\nfewer where the text ends or a lexer error stops it. Returns (them, how many total tokens come before them, whether they are all, the error).',
     params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'oldTk', ty: 'toks' }, { name: 'k', ty: 'int' }, { name: 'n', ty: 'int' }, ...goalPar(m)],
     ret: ['toks', 'int', 'bool', ERR],
     body: [
@@ -1897,7 +1943,7 @@ function relexStrictFn(m: RelexMode): Fn {
       while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
       let_('scanOff', 'int', I(0)),
       ...stateLets(m),
-      if_(ge('rb', I(0)), [let_('anchor', 'meta', at('oldToks', 'rb')), let_('anchorTk', 'tok', at('oldTk', 'rb')), ...restoreFromAnchor(m)]),
+      if_(ge('rb', I(0)), [...(m.newline || m.regex || m.root ? [let_('anchor', 'meta', at('oldToks', 'rb'))] : []), let_('anchorTk', 'tok', at('oldTk', 'rb')), ...restoreFromAnchor(m)]),
       let_('scratch', 'toks', newList('toks')),
       let_('err', ERR, NO_ERR),
       while_(lt('scanOff', len('oldText')), [
@@ -1986,7 +2032,7 @@ function heldFn(m: RelexMode): Fn {
 // Its anchor rule reads the total lexer's plan (lexLookPlan(ir, true)): the functions that ask it are printed again
 // with the suffix, beside a token's flag (relexIsFlagged); the read-end routines it adds are the lex-scan family's
 // (lexScanFamily(ir, true)), and its unit tables are named apart from the strict family's.
-export function relexTotalFns(m: RelexMode, stays: boolean): { fns: Fn[]; sets: CharSet[] } {
+export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean): { fns: Fn[]; sets: CharSet[] } {
   const t: RelexMode = { ...m, total: true, stays, look: m.lookTotal };
   const u = new UnitSets('relexUnitsTotal');
   const lookFns: Fn[] = [];
@@ -2000,18 +2046,23 @@ export function relexTotalFns(m: RelexMode, stays: boolean): { fns: Fn[]; sets: 
     lookFns.push(isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
-  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(m.again && stays ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
+  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...((m.again || m.cuts) && stays ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
-const lexFlagExterns = (): Fn[] => [
+const lexFlagExterns = (cuts: boolean): Fn[] => [
   { name: LEX_FLAGGED_FN, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'], body: [], extern: true },
+  ...(cuts ? [
+    { name: LEX_CUT_TAG_FN, doc: '', params: [{ name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true },
+    { name: EL_CUT_FN, doc: '', params: [{ name: 's', ty: 'str' }, ...['a', 'b', 'p', 'look'].map((name) => ({ name, ty: 'int' as const }))], ret: ['int', 'int'], body: [], extern: true },
+    { name: EL_CUT_AT_FN, doc: '', params: [{ name: 's', ty: 'str' }, ...['a', 'b', 'e'].map((name) => ({ name, ty: 'int' as const }))], ret: ['bool'], body: [], extern: true },
+  ] satisfies Fn[] : []),
   { name: LEX_FLAGS_FN, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body: [], extern: true },
 ];
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
 export function emitRelexTotal(ir: ParserIR, lowering: Lowering, stays: boolean): string {
   const mode = relexMode(ir, lowering.leafToks, lowering.stepsElements), strict = relexFamily(mode);
-  const { fns: own, sets } = relexTotalFns(mode, stays);
+  const { fns: own, sets } = relexTotalFns(ir, mode, stays);
   // (the strict family's tables are printed with it; the total one's own here)
   const head = sets.map((c) => lowering.charSet(lowering.ident(c.name), c.ranges, c.cold === true));
-  return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');
+  return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(!!mode.cuts), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');
 }

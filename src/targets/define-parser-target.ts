@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasSomeSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, rulesNest, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, signLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
+import { type ValueParts, hasCut, cutEnds, LEX_CUT_FN, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, EL_CUT_FN, EL_CUT_AT_FN, EL_BLANKS_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, signLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
 import { META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexStays, metaLayout, type MetaLayout, relexCuts, CUT } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { emitMendFamily } from '../ir/mend-family.ts';
@@ -37,6 +37,11 @@ export interface SharedAlgorithms {
   // Whether that document's relex may stop after cutTokens() tokens (relex-family.ts THE CUT).
   relexCuts(ir: ParserIR): boolean;
   cutTokens(): number;
+  // Whether a total lex ends a raw body at an unfinished close tag, whether the body holds that tag (a root region), and the name of the test
+  // for one (lex-family.ts lexElCut, LEX_CUT_FN).
+  hasCut(ir: ParserIR): boolean;
+  cutEnds(ir: ParserIR): boolean;
+  cutTest: string;
   // Whether a total document may keep a broken text's tree over an edit (relex-family.ts relexHeld).
   relexStays(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
@@ -140,7 +145,8 @@ export interface SharedAlgorithms {
   // whether a tagOpen opens a tag (tagStart).
   // A root region's (lex-family.ts rootFns): an open tag's void name, a closeMarker that is no token,
   // the keyword id of a tag token of ElementPlan.tagKw.
-  elementFn(which: 'frame' | 'opens' | 'guess' | 'inner' | 'raw' | 'tagStart' | 'void' | 'noSelf' | 'kw' | 'root' | 'rootRaw' | 'attr' | 'inertEnd'): string;
+  // (a total lex, hasCut) whether a raw body that ended there was cut at an unfinished close tag.
+  elementFn(which: 'frame' | 'opens' | 'guess' | 'inner' | 'raw' | 'tagStart' | 'void' | 'noSelf' | 'kw' | 'root' | 'rootRaw' | 'attr' | 'inertEnd' | 'cut' | 'cutAt' | 'blanks'): string;
   // The name of the test that says beforehand that the frame step lexes nothing in a tag (lex-family.ts EL_PLAIN_FN),
   // `(frame, unit) -> bool`; null for a grammar without it.
   elementPlain(ir: ParserIR): string | null;
@@ -191,6 +197,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexHolds, metaLayout,
     relexCuts,
     cutTokens: () => CUT.tokens,
+    hasCut, cutEnds, cutTest: LEX_CUT_FN,
     relexStays,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir, stays) => emitRelexTotal(ir, lowering(), stays),
@@ -245,7 +252,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().shape) throw new Error(`defineParserTarget: target ${def.name} prints no shape values (Lowering.shape): it cannot emit a shape-building parser yet`);
       return printFns(lowering(), plan.fns);
     },
-    elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, guess: EL_GUESS_FN, inner: EL_INNER_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN, void: EL_VOID_FN, noSelf: EL_NO_SELF_FN, kw: EL_KW_FN, root: EL_ROOT_FN, rootRaw: EL_ROOT_RAW_FN, attr: EL_ATTR_FN, inertEnd: EL_INERT_END_FN }[which]),
+    elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, guess: EL_GUESS_FN, inner: EL_INNER_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN, void: EL_VOID_FN, noSelf: EL_NO_SELF_FN, kw: EL_KW_FN, root: EL_ROOT_FN, rootRaw: EL_ROOT_RAW_FN, attr: EL_ATTR_FN, inertEnd: EL_INERT_END_FN, cut: EL_CUT_FN, cutAt: EL_CUT_AT_FN, blanks: EL_BLANKS_FN }[which]),
     elementPlain: (ir) => (tagUnits(ir) ? lowering().ident(EL_PLAIN_FN) : null),
     elementInner: innerUnits,
     markupFn: (which) => lowering().ident({ same: MK_SAME_FN, optional: MK_OPTIONAL_FN, trigger: MK_TRIGGER_FN }[which]),

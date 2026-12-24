@@ -230,6 +230,29 @@ and a window restarts only where the count is 0. An embed `tag: '*'` (a block of
 
 A grammar without `elements` gets the lexer it had before regions existed, byte for byte.
 
+**A close tag that is not finished** (total parsing: `parseTotal`, `createTotalDoc`). While a person types the close tag of a raw
+element (`</`, `</tex`, `</textarea`) or after its `>` was deleted, a strict lex takes the rest of the file into the raw body. A
+total lex looks for the place where that close tag was begun and ends the body there (`src/ir/lex-family.ts`, `lexElCut`). It
+reads the body up to the element's own close tag; only where there is none does it take one of the `</` it passed, in this order:
+the one with the most letters of the element's name; then one that a blank, a line break or a `<` follows, before one that runs
+on into a word (`</texthello`), before the whole name with more letters and a `>` (`</textareas>`, in a root region only); then the
+first. A `</` with a `>` behind it is otherwise somebody else's tag (`"</b>"` in a script), and so is one that a character no name
+begins with follows (`"</"`). The search ends at a tag that opens an element of the same name: a close tag behind it is that
+element's. In a root region the body holds the unfinished tag, with one diagnostic (`unterminated RawText`), and the element is
+closed; in a region entered from code the body ends at the `</` and the parser asks for the `>`.
+
+The strict parse decides: a text it accepts keeps its tree. HTML accepts `<title>a</ti<p>b</p>` where no open element needs an end
+tag (the rest of the file is the title's text), so nothing is cut there; inside a `<div>` it is. The same holds for a top-level
+block of an SFC. What the search cannot tell: `</` alone right before a word in a root region (`</hello`), and `</` alone in a region
+entered from code, where the parser has no good repair for a close tag without a name; both take the rest of the file until the first
+letter of the name is there. A root region that has both its own raw list and names compared in any case is lexed as before
+(`hasCut`).
+
+In a document the end of a cut body depends on the element's name, on the text from the body's start to the end of the file, and
+the tree on whether the strict parse accepts. The name stands before every token kept for its sake; the end is asked again at every
+edit behind it, on the new text (`relexCutsHold`), and the lexer starts before the body when it moved; the strict parse is made
+again at every edit, from the rows before the body (`strictOfDoc`).
+
 ## Entry from code
 
 How code enters an element is a fact of the grammar, computed once by

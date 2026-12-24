@@ -25,7 +25,7 @@ import { type LexIdPlan, ESC_NOTE, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT
 import { ENGINE_WHITESPACE, JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
-import { relexMode } from './relex-family.ts';
+import { relexMode, relexWindow } from './relex-family.ts';
 import { mendQuotes } from './mend-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
@@ -992,6 +992,8 @@ export const EL_HEAD_FN = 'lexElHead';
 export const EL_INNER_FN = 'lexElInner';
 export const EL_GUESS_FN = 'lexElGuess';
 export const EL_RAW_FN = 'lexElRaw', EL_RAW_ENDS_FN = 'lexElRawEnds';
+// (a total lex) where a raw body ends when its close tag is not finished, and whether one ended there.
+export const EL_CUT_FN = 'lexElCut', EL_CUT_AT_FN = 'lexElCutAt', EL_BLANKS_FN = 'lexElBlanks';
 export const EL_TAG_START_FN = 'lexElTagStart';
 export const EL_TEXT_STOP_FN = 'lexElTextStop';
 export const EL_TRIVIA_FN = 'lexElTrivia';
@@ -1019,6 +1021,12 @@ export const EL_NOT = 0, EL_OPEN = 1;
 
 const shr = (a: Ex, b: Ex): Expr => ({ k: 'bin', op: 'shr', a: x(a), b: x(b) });
 const retN = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
+// The literal at `at`, in any ASCII case.
+const foldAt = (at: Ex, lit: string): Expr => and(le(add(at, litLen(lit)), len('s')), [...lit].reduce<Expr>((acc, ch, i) => {
+  const c = code(add(at, I(i))), lower = ch.toLowerCase(), upper = ch.toUpperCase();
+  const one = lower === upper ? eq(c, I(ch.charCodeAt(0))) : or(eq(c, I(lower.charCodeAt(0))), eq(c, I(upper.charCodeAt(0))));
+  return i === 0 ? one : and(acc, one);
+}, T));
 // Whether the name of a raw element's close tag ends at `at` (the interpreter's rawEnd; `</title-x>` in a title is body).
 const rawNameEnds = (at: Ex): Expr => call(EL_RAW_ENDS_FN, at);
 const rawEndsFn = (e: ElementPlan): Fn => ({
@@ -1043,6 +1051,137 @@ const rawRet = (e: ElementPlan, kid: Ex): Stmt[] => [
   if_(gt('r', 'look'), [set('look', 'r')]),
   retN('q', kid, 'look'),
 ];
+
+// ---- a raw element whose close tag is not finished (a total lex) ----
+// While its close tag is typed (`</`, `</tex`, `</textarea`), or after the `>` of it was deleted, a strict lex takes the rest
+// of the text into the raw body. A total lex ends the body at the CUT: of the tagOpen + closeMarker in it, the one that is most
+// likely the element's close tag. The walk goes from the body's start to the element's close (then nothing is cut), or, past a
+// cut, to a tag that opens an element of the same name (a close behind it is that element's), or to the end of the text.
+// With k the units of the element's name that follow, a cut is (its form v)
+//  3: ended: a blank or a tagOpen behind the k units, and no tagClose behind the blanks (`</`, `</tex <p>`);
+//  2: run on: a word goes on where the name was left (`</texword`, k > 0), and no tagClose behind it (`</span>` is no cut of a script);
+//  1: longer (a root region only): the whole name with more, and its tagClose (`</textareas>`).
+// The largest k wins, then the form, then the first. A `</` in a string (`"</"`, `"</b>"`) is none of them.
+// In a root region the body holds the cut close tag too, and the element ends there without a close tag (a tag that is not
+// finished would take in the next one); its whole name with blanks behind is cut so too. In a region entered from code the body
+// ends at the `</`, and what is behind it is the unfinished close tag any element may have (the mending lex ends it:
+// mend-family.ts); a `</` alone (k = 0) is no cut there, for the parser repairs a nameless close tag worse than an open body.
+// WHAT A CUT WAS COMPUTED FROM: the element's name, and the text from the body's start to the end. A total document keeps
+// one over an edit behind it only when the same question, asked of the new text, has the same answer (relex-family.ts
+// relexCutsHold); the token of one is flagged (lexFlagged). An element with its close, or a body that runs to the end, reads no
+// further than its tokens and the look end say.
+const cutFolds = (e: ElementPlan): boolean => e.rawText.some((r) => r.ignoreCase);
+/** Whether a total lex of the grammar ends a raw body at an unfinished close tag. */
+export const hasCut = (ir: ParserIR): boolean => {
+  const e = ir.elements;
+  // (a root region's own raw list is exact: beside a folded list a token would not say which of the two its name was compared by)
+  return !!e && relexWindow(ir) && (e.rawText.length > 0 || !!e.root?.raw) && !(e.root?.raw && cutFolds(e));
+};
+/** Whether the body holds the cut close tag, and the element ends there (a root region). */
+export const cutEnds = (ir: ParserIR): boolean => hasCut(ir) && !!ir.elements!.root;
+/** The kinds of a raw body. */
+export const rawKinds = (ir: ParserIR): string[] => [...new Set([...ir.elements!.rawText, ...(ir.elements!.root?.raw ?? [])].map((r) => r.token))];
+const EL_SAME_FN = 'lexElSame', EL_FOLDS_FN = 'lexElFolds';
+function cutFns(e: ElementPlan, b: LexScan): Fn[] {
+  const close = e.tagOpen + e.closeMarker, root = !!e.root, folds = cutFolds(e), mixed = folds && e.rawText.some((r) => !r.ignoreCase), sl = len('s');
+  const blanks = (e.tagBlank ?? ENGINE_WHITESPACE).filter(([lo]) => lo < 128).map(([lo, hi]): CodeRange => [lo, Math.min(hi, 127)]);
+  const WORD: CodeRange[] = [[45, 46], [48, 58], [65, 90], [95, 95], [97, 122]];   // (- . : too)
+  const low = (c: string): Stmt => if_(and(ge(c, I(65)), le(c, I(90))), [set(c, add(c, I(32)))]);
+  const tagsOf = (ic: boolean): string[] => e.rawText.filter((r) => r.ignoreCase === ic).flatMap((r) => r.tags);
+  const named = (at: (t: string) => Expr, ts: string[]): Expr => any(ts.map((t) => and(eq(sub('b', 'a'), litLen(t)), at(t))));
+  // (where every entry is folded or none is, the test is not printed)
+  const fold = mixed ? [call4(EL_FOLDS_FN, 's', 'a', 'b')] : [], same = (p: Ex): Expr => call4(EL_SAME_FN, 's', 'a', 'b', p, ...(mixed ? ['fold'] : []));
+  const foldLet: Stmt[] = fold.map((init) => ({ k: 'let', name: 'fold', ty: 'bool', init }));
+  const params: Fn['params'] = [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }];
+  // (in any ASCII case: a few other units pass it too)
+  const firstAt = (j: Ex): Expr => folds ? any([eq(code(j), 'u'), eq(add(code(j), I(32)), 'u'), eq(code(j), add('u', I(32)))]) : eq(code(j), 'u');
+  // Whether the close at q may be the first cut or the element's own.
+  const near = add('q', litLen(close));
+  const maybe = and(lt(near, sl), root ? or(firstAt(near), inRanges(code(near), [...blanks, [e.tagOpen.charCodeAt(0), e.tagOpen.charCodeAt(0)]])) : firstAt(near));
+  const look = (to: Ex): Stmt => if_(gt(to, 'look'), [set('look', to)]);
+  return [...(mixed ? [{
+    name: EL_FOLDS_FN, cold: true, doc: 'Whether the name s[a, b) of a raw element is compared in any ASCII case (an exact entry comes first: lexElRaw).',
+    params, ret: ['bool'], body: [ret(and(named((t) => foldAt('a', t), tagsOf(true)), not(named((t) => hasAt('a', t), tagsOf(false)))))],
+  } satisfies Fn] : []), {
+    name: EL_SAME_FN, cold: true, doc: 'How many units of s[a, b) follow at p.',
+    params: [...params, { name: 'p', ty: 'int' }, ...(mixed ? [{ name: 'fold', ty: 'bool' as const }] : [])], ret: ['int'],
+    body: [
+      let_('k', I(0)),
+      while_(and(lt(add('a', 'k'), 'b'), lt(add('p', 'k'), sl)), [
+        let_('c', code(add('a', 'k'))), let_('d', code(add('p', 'k'))),
+        ...(mixed ? [if_('fold', [low('c'), low('d')])] : folds ? [low('c'), low('d')] : []),
+        if_(ne('c', 'd'), [BREAK]),
+        set('k', add('k', I(1))),
+      ]),
+      ret('k'),
+    ],
+  }, {
+    name: EL_BLANKS_FN, cold: true, doc: 'The end of the blanks at p.',
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'],
+    body: [let_('q', 'p'), while_(and(lt('q', sl), inRanges(code('q'), blanks)), [set('q', add('q', I(1)))]), ret('q')],
+  }, {
+    name: EL_CUT_FN, cold: true,
+    doc: 'Where a total lex ends the raw body at p of the element named s[a, b), and the look end.',
+    params: [...params, { name: 'p', ty: 'int' }, { name: 'look', ty: 'int' }], ret: ['int', 'int'],
+    body: [
+      ...foldLet,
+      // the best cut: its rank (k * 4 + its form), where the body ends there, how far that was read
+      let_('bv', I(0)), let_('be', sl), let_('bl', sl), let_('u', code('a')),
+      let_('q', b.find('p', close)),
+      while_(lt('q', sl), [
+        while_(and(eq('bv', I(0)), and(lt('q', sl), not(maybe))), [set('q', b.find(add('q', I(1)), close))]),
+        if_(ge('q', sl), [BREAK]),
+        { k: 'let', name: 'shut', ty: 'bool', init: hasAt('q', close) },
+        let_('j', add('q', litLen(e.tagOpen))),
+        if_('shut', [set('j', add('j', litLen(e.closeMarker)))]),
+        // (a tag that does not begin as the name does: no unit of it follows, which only the first cut may lack)
+        if_(and(lt('j', sl), or(eq('bv', I(0)), firstAt('j'))), [
+          let_('k', same('j')),
+          set('j', add('j', 'k')),
+          { k: 'let', name: 'whole', ty: 'bool', init: eq('k', sub('b', 'a')) },
+          if_(and('whole', rawNameEnds('j')), [
+            // a tag of the same name behind a cut, or the element's close
+            if_(not('shut'), [BREAK]),
+            let_('m', ...[root ? call(EL_BLANKS_FN, 'j') : x('j')] as [Expr]),
+            look(add('m', litLen([e.tagClose, e.closeMarker]))),
+            ...(root ? [if_(and(gt('m', 'j'), hasAt('m', e.tagOpen)), [set('q', 'j')])] : []),
+            retN('q', 'look'),
+          ]),
+          if_(and('shut', root ? lt('j', sl) : and(lt('j', sl), gt('k', I(0)))), [
+            let_('c', code('j')), let_('m', 'j'), let_('v', I(3)),
+            if_(and(gt('k', I(0)), inRanges('c', WORD)), [
+              set('v', I(2)),
+              while_(and(lt('m', sl), and(not(hasAt('m', e.tagOpen)), and(not(hasAt('m', e.tagClose)), eq(call(EL_BLANKS_FN, 'm'), 'm')))), [set('m', add('m', I(1)))]),
+            ], [if_(and(not(hasAt('j', e.tagOpen)), eq(call(EL_BLANKS_FN, 'j'), 'j')), [set('v', I(0))])]),
+            set('m', call(EL_BLANKS_FN, 'm')),
+            ...(root ? [let_('to', 'j')] : []),
+            if_(hasAt('m', e.tagClose), root ? [
+              if_(and('whole', eq('v', I(2))), [set('v', I(1)), set('to', add('m', litLen(e.tagClose)))], [set('v', I(0))]),
+            ] : [set('v', I(0))]),
+            if_(and(gt('v', I(0)), gt(add(shl('k', I(2)), 'v'), 'bv')), [set('bv', add(shl('k', I(2)), 'v')), set('be', root ? 'to' : 'q'), set('bl', add('m', I(1)))]),
+          ]),
+        ]),
+        // (an open tag says nothing before the first cut)
+        if_(gt('bv', I(0)), [set('q', b.find(add('q', I(1)), e.tagOpen))], [set('q', b.find(add('q', I(1)), close))]),
+      ]),
+      look('bl'),
+      retN('be', 'look'),
+    ],
+  }, {
+    name: EL_CUT_AT_FN, cold: true,
+    doc: 'Whether the raw body of s[a, b) that ended at e was cut there.',
+    params: [...params, { name: 'e', ty: 'int' }], ret: ['bool'],
+    body: [
+      if_(ge('e', sl), [ret(F)]),
+      if_(not(hasAt('e', close)), [ret(T)]),
+      ...foldLet,
+      let_('j', add('e', litLen(close))),
+      if_(not(eq(same('j'), sub('b', 'a'))), [ret(T)]),
+      set('j', add('j', sub('b', 'a'))),
+      ...(root ? [let_('m', call4(EL_BLANKS_FN, 's', 'j')), ret(or(not(rawNameEnds('j')), and(gt('m', 'j'), hasAt('m', e.tagOpen))))] : [ret(not(rawNameEnds('j')))]),
+    ],
+  }];
+}
 
 // The first units of what the frame step lexes inside a tag, where a word is not among it (JSX: a tag's names, blanks and `=`
 // are the ordinary scan's): the targets ask EL_PLAIN_FN before the step, so a token it has nothing for costs one test.
@@ -1075,7 +1214,7 @@ export function innerUnits(ir: ParserIR): number[] {
   }))];
 }
 
-function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
+function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan, open: boolean): Fn[] {
   const ids = buildLexIdPlan(ir);
   const fns: Fn[] = [];
   const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name)!;
@@ -1476,7 +1615,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     body.push(headAt(['v', 're'], 'q'), retN('v', 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
-  if (e.rawText.length || e.root?.raw) fns.push(rawEndsFn(e));
+  const cuts = open && hasCut(ir);
+  if (e.rawText.length || e.root?.raw) fns.push(rawEndsFn(e), ...(cuts ? cutFns(e, b) : []));
   if (e.rawText.length) {
     // An open tag whose name token is s[a, b) ended at p: its raw body (end, kid, look), kid 0 when the
     // name is no raw-text name. The body runs to tagOpen + closeMarker + name, or to the end; finding
@@ -1486,12 +1626,6 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // a root region keeps no element frame over a raw element, so its tokens are restart points: a read
     // of the body condition (which may end where no token does) is not recorded
     if (e.root && e.rawText.some((r) => r.unless !== null)) throw new Error('portable: elements.rawText unlessBodyStarts in a root region: the body condition\'s read is not recorded for the relex');
-    const lower = (c: string) => c.toLowerCase(), upper = (c: string) => c.toUpperCase();
-    const foldAt = (at: Ex, lit: string): Expr => and(le(add(at, litLen(lit)), len('s')), [...lit].reduce<Expr>((acc, ch, i) => {
-      const c = code(add(at, I(i)));
-      const one = lower(ch) === upper(ch) ? eq(c, I(ch.charCodeAt(0))) : or(eq(c, I(lower(ch).charCodeAt(0))), eq(c, I(upper(ch).charCodeAt(0))));
-      return i === 0 ? one : and(acc, one);
-    }, T));
     for (const r of e.rawText) {
       for (const tag of r.tags) {
         if ([...tag].some((ch) => ch.charCodeAt(0) > 127)) throw new Error(`portable: elements.rawText: tag ${JSON.stringify(tag)} is not ASCII`);
@@ -2042,7 +2176,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));
     b.fns.push(...punctNotBeforeFns(ir));
-    if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b));
+    if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b, open));
     // A token that reads before its start (a lookbehind, a line-start anchor), under a windowed
     // relex: after an edit the old tokens past a resync token are adopted unread, and every one
     // of them starts at least one character after that token's start, so a read of ONE character
@@ -2189,6 +2323,66 @@ export const LEX_DIAGS_FN = 'lexDiags';
 export const LEX_FLAGS_FN = 'lexFlags';
 export const LEX_DIAG_OF_FN = 'lexDiagOf';
 export const LEX_FLAGGED_FN = 'lexFlagged';
+// (a cut raw body, lexElCut) whether the raw body before or at token i was cut; the token that carries the answer is flagged:
+// the body, or, where the body is empty (a region entered from code: `<style></sty`), the open tag's tagClose. In a root
+// region its diagnostic is an unterminated token's; in the other the parser says what the close tag lacks.
+export const LEX_CUT_FN = 'lexCutBody';
+export const LEX_CUT_TAG_FN = 'lexCutTag';
+function cutBodyFns(ir: ParserIR): Fn[] {
+  const e = ir.elements!, ids = buildLexIdPlan(ir), root = !!e.root;
+  const tok = (i: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const raw = any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n)))));
+  const is = (t: string): Expr => eq('l', I(lidOf(ids, t)));
+  const back: Stmt = set('j', sub('j', I(1)));
+  const name = (n: Ex): Stmt[] => [let_('a', tok(n, 'off')), let_('b', tok(n, 'end'))];
+  return [{
+    name: LEX_CUT_TAG_FN, doc: root ? 'The name token of the open tag before the raw body i of toks (-1: none).' : 'The name token of the open tag before the raw body i of toks, or whose tagClose i is (-1: none).',
+    params: [{ name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['int'],
+    body: [
+      let_('j', sub('i', I(1))),
+      if_(raw, [back]),
+      let_('n', I(-1)),
+      ...(root ? [] : [let_('d', I(0))]),
+      while_(ge('j', I(0)), [
+        let_('l', tok('j', 'lid')),
+        // (in a root region a tagOpen inside an open tag begins no tag: the name is the first one's)
+        ...(root ? [if_(is(e.tagClose), [BREAK]), if_(is(e.tagOpen), [set('n', add('j', I(1)))])] : [
+          // past the holes and the tags inside it
+          if_(or(is(e.tagClose), is(e.holeClose)), [set('d', add('d', I(1)))], [if_(or(is(e.tagOpen), is(e.holeOpen)), [
+            if_(eq('d', I(0)), [set('n', add('j', I(1))), BREAK]),
+            set('d', sub('d', I(1))),
+          ])]),
+        ]),
+        back,
+      ]),
+      ret('n'),
+    ],
+  }, {
+    name: LEX_CUT_FN, doc: root ? 'Whether token i is a cut raw body (lexElCut).' : 'Whether token i is a cut raw body (lexElCut), or the tagClose before an empty one.',
+    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
+    body: [
+      let_('e', tok('i', 'end')),
+      if_(not(raw), [
+        ...(root ? [ret(F)] : [
+          if_(or(ne(tok('i', 'lid'), I(lidOf(ids, e.tagClose))), not(hasAt('e', e.tagOpen + e.closeMarker))), [ret(F)]),
+          let_('n', call4(LEX_CUT_TAG_FN, 'toks', 'i')),
+          if_(or(lt('n', I(0)), ge('n', 'i')), [ret(F)]),
+          ...name('n'),
+          { k: 'letCall', names: ['_', 'rk', '_'], call: call4(EL_RAW_FN, 's', 'a', 'b', 'e', I(0)) } as Stmt,
+          if_(or(eq('rk', I(0)), not(call4(EL_CUT_AT_FN, 's', 'a', 'b', 'e'))), [ret(F)]),
+          { k: 'letCall', names: ['re', '_'], call: call4(EL_CUT_FN, 's', 'a', 'b', 'e', I(0)) } as Stmt,
+          ret(eq('re', 'e')),
+        ]),
+      ]),
+      if_(ge('e', len('s')), [ret(F)]),
+      // (with no closeMarker tag behind the body it was cut; with one, the names decide)
+      if_(not(hasAt('e', e.tagOpen + e.closeMarker)), [ret(T)]),
+      let_('t', call4(LEX_CUT_TAG_FN, 'toks', 'i')),
+      if_(lt('t', I(0)), [ret(F)]),
+      ret(call4(EL_CUT_AT_FN, 's', tok('t', 'off'), tok('t', 'end'), 'e')),
+    ],
+  }];
+}
 // `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
 export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
   const { sets, fns } = lexScanFamily(ir, true);
@@ -2244,7 +2438,9 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ]),
   ];
   // (a grammar with nothing to diagnose (no unterminated token, template or escape) has no lexDiagOf and reads no text)
-  const any = checks.length > 0;
+  const checked = checks.length > 0, cuts = hasCut(ir);
+  // a flagged raw body was cut (lexFlagged): in a root region an unterminated token
+  const cutKinds = cutEnds(ir) ? rawKinds(ir).map((n) => kidOf(ids, n)) : [];
   const diagOf: Fn = {
     name: LEX_DIAG_OF_FN, doc: 'The lexer diagnostic of the token of kind ld_kid at [ld_a, ld_b) of s, lexed totally: (its diagnostic kind, the kind it names), (-1, 0) when it has none.',
     // (only an unterminated token's check reads its end)
@@ -2253,10 +2449,14 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   };
   const flagged: Fn = {
     name: LEX_FLAGGED_FN, doc: 'Whether token i of s, lexed totally as toks, is flagged: a character no token begins with, or a token with a diagnostic (lexDiagOf).',
-    params: [{ name: any ? 's' : '_s', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
+    params: [{ name: checked || cuts ? 's' : '_s', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
     body: [
-      if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)]),
-      ...(any ? [
+      ...(cuts ? [
+        // (asked of every token: a literal has no diagnostic)
+        if_(eq(tok('i', 'kid'), I(0)), [ret(cutEnds(ir) ? eq(tok('i', 'lid'), I(0)) : or(eq(tok('i', 'lid'), I(0)), and(eq(tok('i', 'lid'), I(lidOf(ids, ir.elements!.tagClose))), call4(LEX_CUT_FN, 's', 'toks', 'i'))))]),
+        if_(and(any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n))))), call4(LEX_CUT_FN, 's', 'toks', 'i')), [ret(T)]),
+      ] : [if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)])]),
+      ...(checked ? [
         { k: 'letCall', names: ['ld_d', '_'], call: call4(LEX_DIAG_OF_FN, 's', tok('i', 'off'), tok('i', 'end'), tok('i', 'kid')) } as Stmt,
         ret(ge('ld_d', I(0))),
       ] : [ret(F)]),
@@ -2273,20 +2473,23 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   };
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
-    ...(any ? [{ k: 'for', v: 'ld_j', from: I(0), to: len('flags'), body: [
+    ...(checked || cutKinds.length ? [{ k: 'for', v: 'ld_j', from: I(0), to: len('flags'), body: [
       let_('ld_i', { k: 'at', list: x('flags'), i: x('ld_j') }),
       let_('ld_a', tok('ld_i', 'off')), let_('ld_b', tok('ld_i', 'end')),
-      { k: 'letCall', names: ['ld_d', 'ld_k'], call: call4(LEX_DIAG_OF_FN, 's', 'ld_a', 'ld_b', tok('ld_i', 'kid')) },
-      if_(ge('ld_d', I(0)), push('ld_a', 'ld_b', 'ld_k', 'ld_d')),
+      ...cutKinds.map((k) => if_(eq(tok('ld_i', 'kid'), I(k)), push('ld_a', 'ld_b', I(k), I(dk.unterm)))),
+      ...(checked ? [
+        { k: 'letCall', names: ['ld_d', 'ld_k'], call: call4(LEX_DIAG_OF_FN, 's', 'ld_a', 'ld_b', tok('ld_i', 'kid')) } as Stmt,
+        if_(ge('ld_d', I(0)), push('ld_a', 'ld_b', 'ld_k', 'ld_d')),
+      ] : []),
     ] } as Stmt] : []),
     ...gap,
     ret(out),
   ];
   const fn: Fn = {
     name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
-    params: [{ name: any || gap.length ? 's' : '_s', ty: 'str' }, { name: any || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: any ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
+    params: [{ name: checked || cutKinds.length || gap.length ? 's' : '_s', ty: 'str' }, { name: checked || cutKinds.length || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: checked || cutKinds.length ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
   };
   // (nothing to diagnose: nothing calls lexDiagOf)
-  const own = [...(any ? [diagOf] : []), flagged, flags, fn];
+  const own = [...(checked ? [diagOf] : []), ...(cuts ? [...cutBodyFns(ir)] : []), flagged, flags, fn];
   return printFns(lowering, [...fns, ...own], sets, [], [], (g) => own.includes(g), false);
 }

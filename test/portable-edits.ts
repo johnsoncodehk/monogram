@@ -16,6 +16,7 @@ import { CASES } from './portable-cases.ts';
 import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 import { hasMend } from '../src/ir/mend-family.ts';
+import { hasCut } from '../src/ir/lex-family.ts';
 import { DEPTH_LIMIT, portableIR } from '../src/ir/parser-ir.ts';
 const QUICK_EDIT_STRIDE = 3;
 // The depth of the DEEP session's tree (the calc grammar's).
@@ -643,8 +644,15 @@ const ELEMENT_KEYS: BrokenReuse[] = [
 // An edit that keeps a token's kind and makes it begin with `/` (no literal of these grammars): the recovering parse then reads the text from another
 // token list (mend-family.ts mendAsk), and a kept tree is not the fresh parse's.
 const MEND_BY_EDIT: BrokenReuse = { name: 'an unknown character that becomes the mark of an end tag', init: '<b><b<#', batches: [[[6, 7, '/']], [[6, 7, '#']], [[6, 7, '/']]] };
+// A raw body cut at its unfinished close tag (lex-family.ts cutFns): edits that make, move, name and take away the cut, one of them far behind it.
+const cutEdits = (name: string, a: string, body: string, b: string, end: string): BrokenReuse => {
+  const at = (a + body).length, far = (n: number) => at + n + b.length;
+  return { name, init: a + body + b, batches: [[[at, at, '</']], [[at + 2, at + 2, end.slice(0, 2)]], [[far(4), far(4), `</${end}>`]], [[far(4), far(4) + end.length + 3, '']], [[at + 4, at + 4, end.slice(2)]], [[at - 1, at, '']], [[at + 1, at + 1, 'q']], [[0, 0, ' ']]] };
+};
+// Many of them, of an element that needs no close tag: without the failure memo in the recording forms (target-ts.ts REC_MEMO_TS), 2^30 tries.
+const MANY_CUTS: BrokenReuse = { name: 'thirty raw elements without the end of their close tags', init: '<title>a</title <i>x</i>\n'.repeat(30), batches: [[[8, 8, 'b']], [[400, 400, '<']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  elementdialect: [MEND_BY_EDIT],
+  elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style')],
   tagdialect: [MEND_BY_EDIT],
   attrdialect: [{ ...MEND_BY_EDIT, init: '=  =<b><<~b>', batches: [[[9, 10, '/']], [[9, 10, '~']], [[9, 10, '/']]] }],
   javascriptreact: [...UNSOUND_JSX, ...ELEMENT_KEYS],
@@ -670,7 +678,7 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
-  html: [FROM_EMPTY, typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11851)],
+  html: [FROM_EMPTY, cutEdits('a raw body cut and not', '<div><textarea>a', 'b', '<p>c</p></div>', 'textarea'), MANY_CUTS, typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11851)],
 };
 // The same sessions in two targets: equal states (totalCheck gives the offsets in UTF-16 units). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).
@@ -1103,7 +1111,7 @@ const noCase = Object.entries(EDIT_TABLES).flatMap(([table, rows]) => Object.key
 if (noCase.length) { console.error(`rows of test/portable-edits.ts that never run (no such grammar in test/portable-cases.ts): ${noCase.join(', ')}`); process.exit(1); }
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => Object.values(EDIT_TABLES).some((rows) => c.grammar in rows)))) {
   const slash = slashFormsOf(grammar) !== null;
-  const mends = hasMend(portableIR(grammar));
+  const mends = hasMend(portableIR(grammar)), cuts = hasCut(portableIR(grammar));
   // The strict lex accepts the text and the total lex adds nothing to it (the tail of a hole open at the end).
   // (Not seen here: a relex window too wide on a text the strict lexer refuses and the total one reads without a diagnostic.)
   const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };
@@ -1156,15 +1164,17 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
           if (!st) return;
           if (st.d.length > 0 || unknownChar(st)) invalid++;
           // the strict Doc lexed the old text and the edited one: equal windows
+          // (so too where a total lex cuts a raw body at an unfinished close tag: parse() may accept such a text, whose cut the total document keeps)
           // (a grammar with slash forms or a mending lex: a state's tokens are its tree's, so whether the lexer's own reading, the one a
           // relex keeps, meets an error is asked of the lexer)
-          const st0 = got[i]![0]!, lexes = (q: TotalState, text: () => string): boolean => q.e < 0 && (slash || mends ? lexesClean(text()) : q.d.length === 0 && !unknownChar(q));
-          if (a && a.relexed !== undefined && lexes(st0, () => x.init) && lexes(st, () => applyEdits(x.init, [[x.e]]))) {
+          const st0 = got[i]![0]!, lexes = (q: TotalState, text: () => string): boolean => q.e < 0 && (slash || mends || cuts ? lexesClean(text()) : q.d.length === 0 && !unknownChar(q));
+          const clean = lexes(st0, () => x.init) && lexes(st, () => applyEdits(x.init, [[x.e]]));
+          if (a && a.relexed !== undefined && clean) {
             valid++;
             if (a.relexed !== st.r) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: total relex window ${st.r} ≠ the strict Doc's ${a.relexed}`);
           }
           // parsed strictly before and after: the strict Doc's reuse
-          if (a && strictTree(st0) && strictTree(st)) {
+          if (a && strictTree(st0) && strictTree(st) && (!cuts || clean)) {
             vv++;
             if (a.reused !== st.u) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: the total document reused ${st.u} entries, the strict Doc ${a.reused}`);
           }
