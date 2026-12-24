@@ -22,7 +22,7 @@
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
 import { type LexIdPlan, ESC_NOTE, kidsIn, lidFlagTable, BRACKET_PAIRS, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, innerInArm, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
-import { JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
+import { ENGINE_WHITESPACE, JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -31,7 +31,7 @@ import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
 import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
-import { oneUnit } from '../grammar/text-units.ts';
+import { TEXT_UNITS, oneUnit, unitLen } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
 const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
@@ -991,7 +991,7 @@ export const EL_PLAIN_FN = 'lexElPlain';
 export const EL_HEAD_FN = 'lexElHead';
 export const EL_INNER_FN = 'lexElInner';
 export const EL_GUESS_FN = 'lexElGuess';
-export const EL_RAW_FN = 'lexElRaw';
+export const EL_RAW_FN = 'lexElRaw', EL_RAW_ENDS_FN = 'lexElRawEnds';
 export const EL_TAG_START_FN = 'lexElTagStart';
 export const EL_TEXT_STOP_FN = 'lexElTextStop';
 export const EL_TRIVIA_FN = 'lexElTrivia';
@@ -1019,11 +1019,29 @@ export const EL_NOT = 0, EL_OPEN = 1;
 
 const shr = (a: Ex, b: Ex): Expr => ({ k: 'bin', op: 'shr', a: x(a), b: x(b) });
 const retN = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
-// A raw body ends at q, where tagOpen + closeMarker (`close`) and the open tag's name s[a, b) were found (or at the end
-// of the text, read to there): (q, kid, look) with look widened over that read.
-const rawRet = (close: string, kid: Ex): Stmt[] => [
+// Whether the name of a raw element's close tag ends at `at` (the interpreter's rawEnd; `</title-x>` in a title is body).
+const rawNameEnds = (at: Ex): Expr => call(EL_RAW_ENDS_FN, at);
+const rawEndsFn = (e: ElementPlan): Fn => ({
+  name: EL_RAW_ENDS_FN, doc: 'Whether the name of a raw element\'s close tag ends at p: an ASCII blank of the tag, the closeMarker or the tagClose is there.',
+  params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['bool'],
+  body: [ret(or(or(hasAt('p', e.tagClose), hasAt('p', e.closeMarker)), and(lt('p', len('s')),
+    inRanges(code('p'), (e.tagBlank ?? ENGINE_WHITESPACE).filter(([lo]) => lo < 128).map(([lo, hi]): CodeRange => [lo, Math.min(hi, 127)])))))],
+});
+// q at the first `end` (tagOpen + closeMarker + the name, exact) from p on whose name ends there, or the end of the text.
+const rawFind = (b: LexScan, end: string): Stmt[] => [
+  let_('q', b.find('p', end)),
+  while_(and(lt('q', len('s')), not(rawNameEnds(add('q', litLen(end))))), [set('q', b.find(add('q', I(1)), end))]),
+];
+// The longer of two texts in every target's units; both together where the targets differ on it.
+const longerIn = (a: string, b: string): string => [a, b].find((t) => TEXT_UNITS.every((u) => unitLen(t, u) === Math.max(unitLen(a, u), unitLen(b, u)))) ?? a + b;
+// A raw body ends at q, where tagOpen + closeMarker (`close`), the open tag's name s[a, b) and what ends a name were found
+// (or at the end of the text, read to there): (q, kid, look) with look widened over that read: behind the name as far as the
+// longer of the tagClose and the closeMarker (both, where it depends on the target's units which that is).
+// (A shorter record would do no harm today, and no test finds one: no token before the end of the close tag's tagClose is a
+// restart point, because all of them stand in the tag's frame.)
+const rawRet = (e: ElementPlan, kid: Ex): Stmt[] => [
   let_('r', 'q'),
-  if_(lt('q', len('s')), [set('r', add(add('q', litLen(close)), sub('b', 'a')))]),
+  if_(lt('q', len('s')), [set('r', add(add(add('q', litLen(e.tagOpen + e.closeMarker)), sub('b', 'a')), litLen(longerIn(e.tagClose, e.closeMarker))))]),
   if_(gt('r', 'look'), [set('look', 'r')]),
   retN('q', kid, 'look'),
 ];
@@ -1460,6 +1478,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     body.push(headAt(['v', 're'], 'q'), retN('v', 're'));
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
+  if (e.rawText.length || e.root?.raw) fns.push(rawEndsFn(e));
   if (e.rawText.length) {
     // An open tag whose name token is s[a, b) ended at p: its raw body (end, kid, look), kid 0 when the
     // name is no raw-text name. The body runs to tagOpen + closeMarker + name, or to the end; finding
@@ -1485,9 +1504,9 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         body.push(if_(named, [...unless, ...(r.ignoreCase ? [
           // the target's find routine walks to each tagOpen + closeMarker; only there the name is folded
           let_('q', b.find('p', close)),
-          while_(and(lt('q', len('s')), not(foldAt(add('q', litLen(close)), tag))), [set('q', b.find(add('q', I(1)), close))]),
-          ...rawRet(close, kid),
-        ] : [let_('q', b.find('p', close + tag)), ...rawRet(close, kid)])]));
+          while_(and(lt('q', len('s')), not(and(foldAt(add('q', litLen(close)), tag), rawNameEnds(add('q', litLen(close + tag)))))), [set('q', b.find(add('q', I(1)), close))]),
+          ...rawRet(e, kid),
+        ] : [...rawFind(b, close + tag), ...rawRet(e, kid)])]));
       }
     }
     body.push(retN(I(-1), I(0), 'look'));
@@ -1564,7 +1583,7 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   for (const r of raw) {
     const kid = I(kidE(r.token));
     if (r.tags) {
-      for (const tag of r.tags) body.push(if_(textIs('a', 'b', tag), [let_('q', b.find('p', close + tag)), ...rawRet(close, kid)]));
+      for (const tag of r.tags) body.push(if_(textIs('a', 'b', tag), [...rawFind(b, close + tag), ...rawRet(e, kid)]));
       continue;
     }
     // every name: the first tagOpen + closeMarker followed by the name's own units
@@ -1573,10 +1592,10 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       while_(lt('q', len('s')), [
         let_('j', add('q', litLen(close))), let_('i', 'a'),
         while_(and(and(lt('i', 'b'), lt('j', len('s'))), eq(code('j'), code('i'))), [set('i', add('i', I(1))), set('j', add('j', I(1)))]),
-        if_(eq('i', 'b'), [BREAK]),
+        if_(and(eq('i', 'b'), rawNameEnds('j')), [BREAK]),
         set('q', b.find(add('q', I(1)), close)),
       ]),
-      ...rawRet(close, kid),
+      ...rawRet(e, kid),
     );
     break;
   }

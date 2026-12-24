@@ -117,6 +117,10 @@ const lexRows: LexRow[] = [
   { src: '<title>\u0130</title><p>x</p>', tok: 'RawText' },
   { src: '<script>\u0130\u0130</SCRIPT>x', tok: 'RawText' },
   { src: '<textarea>\u0130<b></textarea>', tok: 'RawText' },
+  // a raw body's close tag has its name whole: whitespace, `/` or `>` after it (§13.2.5.17), anything else is body
+  { src: '<textarea>a</textareax>b</textarea>', tok: 'RawText' },
+  { src: '<script>f("</script" + ">")</script\f>', tok: 'RawText' },
+  { src: '<title>a</title\u00a0>b</TITLE\n>c', tok: 'RawText' },
 ];
 const tokenize = compileTokenizer(lexSpecOf(grammar));
 const lexFails: string[] = [];

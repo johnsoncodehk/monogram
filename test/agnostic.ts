@@ -24,6 +24,12 @@ const check = (label: string, cond: boolean) => { cond ? ok++ : (fail++, console
 // 1. Ordinary identifier → tagged with the DECLARED token name, not 'Ident'.
 check("ident token named 'Word'", tokenize('foo')[0].type === 'Word');
 
+// 1b. A literal that begins at U+0080, the first unit beyond ASCII, is read whatever the parser has read before.
+{
+  const p80 = createParser(defineGrammar({ name: 'u80', tokens: { Word }, rules: { Program: rule(() => [many(alt(Word, '\u0080'))]) } }));
+  check('a literal at U+0080, after another character beyond ASCII', p80.tokenize('\u00fc').length === 1 && p80.tokenize('\u0080')[0]!.type === '');
+}
+
 // 2. Unicode identifier the ASCII pattern can't match → engine's Unicode fallback
 //    must tag it with the DECLARED identifier name ('Word'), proving no hardcoded 'Ident'.
 const uni = tokenize('Ωmega');

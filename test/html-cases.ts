@@ -49,6 +49,8 @@ export const HTML_WELL_FORMED: string[] = [
   // IGNORED and the body runs as raw-text to the close tag. parse5 makes a <script> with body
   // "body"; Monogram now matches (the lexer drops the `/`, the parser raw-texts the body).
   '<script src="x"/>body</script>',
+  // Its close tag has the name whole; a longer one, or a quote after it, is body.
+  '<textarea>a</textareax>b</textarea>', '<script>f("</script" + ">")</script\n>',
   // Tag names are ASCII case-insensitive (WHATWG §13.1.2): an end tag names its element in
   // any case.
   '<a></A>', '<Foo></foo>', '<a.B></a.b>', '<a-b></A-b>',

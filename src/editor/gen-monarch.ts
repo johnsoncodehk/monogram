@@ -1350,7 +1350,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
     return {
       decl, tag, key: tag.replace(/\W/g, '_'),
       nameKey: decl.ignoreCase ? caseFoldLiteralSource(tag) : /^\w+$/.test(tag) ? tag : escapeRegex(tag),
-      closeRe: `${escapeRegex(r.tagOpen + r.closeMarker)}${decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag)}`,
+      closeRe: `${escapeRegex(r.tagOpen + r.closeMarker)}${decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag)}(?=\\s|${escapeRegex(r.closeMarker)}|${escapeRegex(r.tagClose)}|$)`,
       language: scope !== undefined ? monacoLanguageOfScope(scope) : null,
       token: tok ? scopeToMonarch(tokenRole(tok).scope) : '',
     };

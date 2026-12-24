@@ -83,7 +83,7 @@ closer.
 | code hole (`{`, template `${`) | none: ordinary scan | none | element (entry rule), template, hole | its closer at brace count 0 |
 | children | `text`, OPTIONAL: absent = children are code | `textTokens` | tag (at `tagOpen`; with `tagStart`, only before its class), hole, directive | the close tag of the last open element |
 | tag (open / close) | none: ordinary scan, no regex | `tagTokens` | hole, nested element after `=`, type-argument depth (TS) | `tagClose` / self-close |
-| raw text | ONE raw token up to `tagOpen + closeMarker + name` | none | none | after the raw token (the close tag is lexed outside) |
+| raw text | ONE raw token up to its close tag | none | none | after the raw token (the close tag is lexed outside) |
 | directive head (code) | ordinary scan | none | a hole (deeper than its own paren depth) | the body opener at its own paren depth |
 | directive body | `text` | `textTokens` | as children; a tag opens its own frame | its closer at count 0, unless a continuation follows (then a head again) |
 | root (whole-file markup) | the children state | as children | as children | never |
@@ -197,7 +197,9 @@ ordinary scan (code children: whitespace, comments, strings and every other toke
 (the tag NAME is the token after it; markup's `curTag` is the same fact). When an OPEN tag ends
 with `tagClose` (not a self-close) and its name is one of a `rawText` declaration's `tags` (in
 any case when that declaration has `ignoreCase`), the lexer finds the first
-`tagOpen + closeMarker + name` after the tag (case-insensitively under `ignoreCase`), pushes a
+`tagOpen + closeMarker + name` after the tag (case-insensitively under `ignoreCase`) whose name
+ends there: an ASCII blank of the tag, the `closeMarker` or the `tagClose` comes next, as HTML's
+end tags have it (`</titles>` and the `</script" + ">` of a string are body). It pushes a
 raw frame, pushes ONE token of the declaration's `token` over the body, and pops the frame
 (unless the declaration's `unlessBodyStarts` matches at the body's start: then the children are
 lexed as usual). An
@@ -207,8 +209,8 @@ never raw.
 
 **The root's own raw list** (`root.rawText`, a root region only). A tag opened while no element is
 open is decided by this list instead of `rawText`: the first entry whose `tags` hold the name
-(exactly; `'*'` holds every name) gives its body as one `token` up to `tagOpen + closeMarker +
-name` (exact case), unless the tag is self-closed (a `closeMarker` token right before its
+(exactly; `'*'` holds every name) gives its body as one `token` up to its close tag, found
+as above (exact case), unless the tag is self-closed (a `closeMarker` token right before its
 `tagClose`) or the entry's `unlessAttribute` holds: every attribute `name` of the tag has one of
 `values` (a value token's text without one pair of the region's `attributeQuotes` around it), or
 the tag has none and `values` holds `null`. An

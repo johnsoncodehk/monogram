@@ -237,9 +237,10 @@ export function compileTokenizer(spec: LexSpec, recovering = false): (source: st
   // outside and inside flow delimiters (null: not there), and the literals. Asked once per character.
   type Start = { word: boolean; tokens: { m: Matcher; block: RegExp | null; flow: RegExp | null }[]; puncts: typeof puncts };
   const starts: Start[] = [], beyondAscii = new Set(puncts.map((p) => p.lit.charCodeAt(0)).filter((c) => c > 127));
+  let beyond: Start | null = null;   // every character beyond ASCII that begins no literal: there the sets say only whether they admit any
   function startsAt(cc: number): Start {
-    const key = cc < 128 || beyondAscii.has(cc) ? cc : 128;   // beyond ASCII the sets say only whether they admit any
-    return starts[key] ??= startOf(cc);
+    if (cc > 127 && !beyondAscii.has(cc)) return beyond ??= startOf(cc);
+    return starts[cc] ??= startOf(cc);
   }
   function startOf(cc: number): Start {
     const admits = (f: Matcher['first']): boolean => !f || (cc > 127 ? f.nonAscii : f.ascii.has(cc));
@@ -888,13 +889,13 @@ function elementMode(s: Lexing, spec: LexSpec, el: ElementRegion, ids: Ids, matc
   const inertTokens = (inert?.tagTokens ?? []).map((e) => ({ k: ids.k(e.token), t: el.tagTokens?.some((t) => tagTokName(t) === e.token) ? KEYWORD : 0, re: reOf(e.token, 'elements.inert'), after: e.after === undefined ? null : ids.puncts([e.after]), inner: null }));
   const inertAttr = inert && new RegExp(`^(?:${tokenPatternToRegex(inert.attributeName)})$`);
   // raw-text tag names: exact ones, and ASCII-case-folded ones
-  type Raw = { k: number; unless: RegExp | null; noSelf: boolean; end: RegExp | null };
+  type Raw = { k: number; unless: RegExp | null; noSelf: boolean; fold: boolean };
   const rawExact = new Map<string, Raw>(), rawFold = new Map<string, Raw>();
   for (const r of el.rawText ?? []) {
     if (!spec.tokens.some((t) => t.name === r.token)) throw new Error(`elements.rawText: no token named '${r.token}'`);
     // unless: the body-start pattern under which its body is ordinary children, not raw. noSelf: its open tag ignores a
-    // self-close. end: a folded name in any ASCII case, tested right after each `tagOpen closeMarker`.
-    for (const tag of r.tags) (r.ignoreCase ? rawFold : rawExact).set(lower(r.ignoreCase, tag), { k: ids.k(r.token), unless: r.unlessBodyStarts === undefined ? null : sticky(r.unlessBodyStarts), noSelf: !!r.ignoreSelfClose, end: r.ignoreCase ? new RegExp(tag.toLowerCase().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'), 'iy') : null });
+    // self-close. fold: the name of its close tag may stand in any ASCII case.
+    for (const tag of r.tags) (r.ignoreCase ? rawFold : rawExact).set(lower(r.ignoreCase, tag), { k: ids.k(r.token), unless: r.unlessBodyStarts === undefined ? null : sticky(r.unlessBodyStarts), noSelf: !!r.ignoreSelfClose, fold: !!r.ignoreCase });
   }
   const noSelfCases = new Set((el.rawText ?? []).filter((r) => r.ignoreSelfClose).map((r) => !!r.ignoreCase));
   if (noSelfCases.size > 1) throw new Error('elements.rawText: ignoreSelfClose on declarations of both cases is not carried');
@@ -1018,30 +1019,38 @@ function elementMode(s: Lexing, spec: LexSpec, el: ElementRegion, ids: Ids, matc
     take(k, 0, end);
     s.frames.pop();
   }
+  // Where the raw body at the position ends: at the first tagOpen + closeMarker + name whose name ends there, that is, with
+  // an ASCII blank of the tag, the closeMarker or the tagClose after it (`</title-x>` and `</titles>` are body); else at the
+  // end of the text.
+  function rawEnd(name: string, fold: boolean): number {
+    const { source, n } = s, cased = (t: string): string => (fold ? t.replace(/[A-Z]/g, (c) => c.toLowerCase()) : t), want = cased(name);
+    for (let at = source.indexOf(close, s.pos); at >= 0; at = source.indexOf(close, at + 1)) {
+      const from = at + close.length, to = from + name.length, c = source.charCodeAt(to);
+      if (cased(source.slice(from, to)) === want && ((isBlank(c) && isBlankInTag(c)) || source.startsWith(closeMarker, to) || source.startsWith(tagClose, to))) return at;
+    }
+    return n;
+  }
   // An open tag just ended: when its name (the token after its tagOpen, if that is not the tagClose itself) is a
-  // raw-text name, the body up to tagOpen + closeMarker + name is ONE raw token, pushed inside a raw frame; the close
+  // raw-text name, the body up to its close tag (rawEnd) is ONE raw token, pushed inside a raw frame; the close
   // tag is lexed next, in the children, as any close tag.
   function rawText(top: number): void {
-    const { source, n } = s, i = tagAt[top]! + 1;
+    const { source } = s, i = tagAt[top]! + 1;
     if (!(i < s.toks.length - 1)) return;
     const name = s.toks[i]!.text, r = rawOf(name);
     if (r === undefined || (r.unless !== null && matches(r.unless, source, s.pos))) return;
-    let end = source.indexOf(r.end === null ? close + name : close, s.pos);
-    if (r.end !== null) while (end >= 0 && !matches(r.end, source, end + close.length)) end = source.indexOf(close, end + 1);
     if (r.noSelf) dropMarker();
-    pushRaw(r.k, end < 0 ? n : end);
+    pushRaw(r.k, rawEnd(name, r.fold));
   }
   // A closeMarker right before the tagClose of a name that ignores a self-close is no token (`<script/>` opens script data).
   function dropMarker(): void {
     if (isPunct(lastTok(2), tMarker)) s.toks.splice(s.toks.length - 2, 1);
   }
-  // The root's list: the first entry holding the name decides; its body runs to tagOpen + closeMarker + the name (exact),
+  // The root's list: the first entry holding the name decides; its body runs to its close tag (rawEnd, the name exact),
   // unless its attribute condition holds.
   function rootRawText(at: number): void {
     const name = s.toks[at]!.text, r = rootRaw.find((x) => x.tags === '*' || x.tags.includes(name));
     if (r === undefined || (r.unlessAttribute && attributeHolds(at))) return;
-    const end = s.source.indexOf(close + name, s.pos);
-    pushRaw(ids.k(r.token), end < 0 ? s.n : end);
+    pushRaw(ids.k(r.token), rawEnd(name, false));
   }
   // ElementRegion.root.rawText unlessAttribute, over the tag's tokens after its name (the last is its tagClose): an
   // attribute is a token of the name's text not touching the one before it, followed by the assign (its value: the next

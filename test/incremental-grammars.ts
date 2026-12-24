@@ -361,6 +361,9 @@ const FRAME_DOCS: Record<string, FrameDoc[]> = {
     // the close tag, and an empty raw body
     'component S() { <a><style k="v">.a { b: "c" } <i></style>"t"</a> <style></style> }',
   ],
+  // raw bodies in a root region, where the tokens around them are restart points: edits after the name of a close tag that
+  // make it another name or make it this one again
+  html: [{ doc: '<p>a</p><script>"</scripts>"</script><title>b</title>c', ins: [...TEXT_INS, 's', '"'] }],
   // TEXT children (test/fixtures/textdialect.ts), an `operand` entry (`<` is also relational):
   // edits that make or break a tag start (`<` before a blank, a digit, `<`, a letter, `{`), a
   // comparison next to an element, and a `<style>` raw or not by the `{` after its open tag

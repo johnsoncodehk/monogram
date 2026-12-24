@@ -958,6 +958,7 @@ export const CASES: Case[] = [
     grammar: 'vuesfc', path: './fixtures/vuesfc.ts',
     accept: [
       '<script>a < b</script>', '<style>a < b</style>', '<docs>a < b</docs>', '<template lang="pug">a < b</template>',
+      '<docs>a</docsx></docs>', '<docs>a</docsx></docs-y></docs>', '<script>"</script" + ">"</script\n>', '<template><textarea>a</textareas></textarea></template>', '<docs>a</docs',
       '<template><template v-if="x"><a></a></template></template>', '<template lang="html"><a>x</a></template>',
       '<template><Input></Input><input></template>', '<docs/>', '<template lang><a></a></template>',
       '<template lang=""><a></a></template>', "<template lang='html'><a></a></template>", '<template lang=html><a></a></template>', "<template lang=''><a></a></template>", "<template lang='pug'>a < b</template>", '<template lang=pug>a < b</template>',
@@ -973,7 +974,7 @@ export const CASES: Case[] = [
     ],
     // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
     // template that is not closed
-    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>', '<template><a></b></template>', ...inertRows(INERT_SFC, false)],
+    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<template><a></b></template>', ...inertRows(INERT_SFC, false)],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the
@@ -1749,7 +1750,7 @@ export const CASES: Case[] = [
       'component D() { <a><b>{1}</b><{t} id="d">"s"</{t}></a> }\ncomponent E() { "q" }',
       // a raw body is one token whatever it spells (a directive, a keyword, a closer, a hole), next to code children
       'component C() { <style>@if (a) { </style> }', 'component C() { <style>component</style> <a>@if (b) { <c/> }</a> }',
-      'component C() { <a><style>}</style>"t"</a> }', 'component C() { <style>{a}</style> }', 'component C() { <style>x</STYLE></style> }',
+      'component C() { <a><style>}</style>"t"</a> }', 'component C() { <style>{a}</style> }', 'component C() { <style>x</STYLE></style> }', 'component C() { <style>x</styles></style > }',
     ],
     reject: ['component C() { /> }', 'component C() { </a> }', 'component C() { <a> }', 'component C() { <STYLE>x</STYLE> }', 'component C() { <style>x }'],
   },

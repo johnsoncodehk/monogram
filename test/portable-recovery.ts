@@ -190,6 +190,12 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // per-input draw (land/recovery-gate-stable-draw), on master's engine too; owed to the markup recovery (open-ancestor).
 const P10_RAW_TEXT: Record<string, string[]> = {
   vuetpl: ['<div v-pre><script>a < b {{ c }}</ /script><style>.a{}</style></div><i :a="b">{{ z }}</i>'],
+  // The name of a close tag runs on, `</textarea<` and `</script:`: body, as in HTML, so the raw text takes the real
+  // `</template>` too and runs to the end, where the one repair is `$missing(</template>)`. To leave this list with the
+  // change of total parsing that ends such a body at the cut-off close tag, due when the repair of stalled scopes has
+  // landed; its measure besides these: `</textarea<p>`, `</textarea` before a word, and the `>` of `</textarea><p>` deleted
+  // (6 of the page's 7 elements kept, not 3).
+  vuesfc: ['<template><textarea>a</textareas></textarea</template>', '<template><script>a < b</script: ></template>'],
 };
 const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['repairs supplied into raw text', P10_RAW_TEXT]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
