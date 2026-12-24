@@ -6,33 +6,23 @@
 // "farthest" place an error names: that says how far the arms tried came, and more are tried).
 //
 // On grammars written for the shapes that once lacked something, on the lists of every grammar of
-// test/portable-cases.ts, and on random small grammars (test/random-grammar.ts, fixed seeds).
+// test/portable-cases.ts, and on random small grammars (test/random-grammar.ts, fixed seeds; the random run, test/random-run.ts, does others every night).
 // What it cannot see: the operator and level tests of a Pratt rule, the lexer, and a wrong set only an emitted parser uses.
 //   node test/start-sets.ts [--from=<seed, 1>] [--n=<random grammars, 200>] [--grammars=a,b]
 import { defineGrammar, left, many, op, oneOf, opt, noneOf, plus, range, rule, sep, seq, star, token, withHoles } from '../src/api.ts';
 import type { Grammar } from '../src/grammar/types.ts';
-import { createParser } from '../src/interpreter/interpreter.ts';
-import { canon, errText, selectedCases } from './portable-harness.ts';
+import { selectedCases } from './portable-harness.ts';
 import { build, make, texts } from './random-grammar.ts';
+import { type Parser, readBy, withAndWithoutSets } from './without-sets.ts';
 
 const arg = (name: string, or: number): number => +(process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? or);
 const FROM = arg('from', 1), N = arg('n', 200);
 let inputs = 0, accepted = 0, bad = 0;
 const complain = (what: string): void => { if (++bad <= 12) console.error(`✗ ${what}`); };
 
-type Parser = ReturnType<typeof createParser>;
-const pair = (g: Grammar): [Parser, Parser] => {
-  const sets = createParser(g);
-  process.env.MONOGRAM_START_SETS = '0';
-  try { return [sets, createParser(g)]; } finally { delete process.env.MONOGRAM_START_SETS; }
-};
-const read = (p: Parser, src: string, goal?: string): string => {
-  try { return canon(p.parse(src, goal === undefined ? undefined : { goal })); }
-  catch (e) { return `${errText(e).replace(/ \[farthest: [\s\S]*\]$/, '')} @${(e as { offset?: number }).offset}`; }
-};
 /** Both readings of a text; the one without sets. */
 const same = (name: string, [sets, none]: [Parser, Parser], src: string, goal?: string): string => {
-  const a = read(sets, src, goal), b = read(none, src, goal);
+  const a = readBy(sets, src, goal), b = readBy(none, src, goal);
   inputs++;
   if (b[0] === '{') accepted++;
   if (a !== b) complain(`${name}${goal === undefined ? '' : ` (${goal})`}: ${JSON.stringify(src.slice(0, 120))}\n    with its sets: ${a.slice(0, 160)}\n    without:       ${b.slice(0, 160)}`);
@@ -67,12 +57,12 @@ const SHAPES: [string, () => Grammar, string[]][] = [
   }, ['`t${a}u`(;', '`t${1}`(;', '`t`(;', 'a(;']],
 ];
 for (const [name, grammar, accepts] of SHAPES) {
-  const parsers = pair(grammar());
+  const parsers = withAndWithoutSets(grammar());
   for (const src of accepts) if (same(name, parsers, src)[0] !== '{') complain(`${name}: ${JSON.stringify(src)} is refused without sets too`);
 }
 
 for (const c of selectedCases()) {
-  const parsers = pair(c.parts ? (await import(c.path)).textDialect(c.parts) : (await import(c.path)).default);
+  const parsers = withAndWithoutSets(c.parts ? (await import(c.path)).textDialect(c.parts) : (await import(c.path)).default);
   for (const src of [...c.accept, ...c.reject]) same(c.grammar, parsers, src);
   for (const [goal, l] of Object.entries(c.goals ?? {})) for (const src of [...l.accept, ...l.reject]) same(c.grammar, parsers, src, goal);
 }
@@ -82,7 +72,7 @@ let refused = 0;
 for (let seed = FROM; seed < FROM + N; seed++) {
   const spec = make(seed);
   let parsers: [Parser, Parser];
-  try { parsers = pair(build(spec)); } catch { refused++; continue; }   // (a grammar the analysis refuses, by a rule of its own)
+  try { parsers = withAndWithoutSets(build(spec)); } catch { refused++; continue; }   // (a grammar the analysis refuses, by a rule of its own)
   const before = bad;
   for (const src of texts(spec, seed, 40)) same(`random grammar ${seed}`, parsers, src);
   if (bad > before && bad <= 12) console.error(`    ${JSON.stringify(spec)}`);

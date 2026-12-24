@@ -346,6 +346,31 @@ with its own parser. `test/gap-ledger.ts` operationalizes those into `KNOWN-GAPS
 (stable across commits). `.github/workflows/gap-issues.yml` projects the ledger onto GitHub issues
 idempotently (open on appearance, auto-close on fix).
 
+### The random run — `test/random-run.ts` (nightly, not a gate)
+
+The interpreter and every generated parser work from one analysis of a grammar, and the generated `check` and typed trees from one plan of a
+spec: a mistake there is the same in all of them, and no gate that compares them with each other sees it. People who write a grammar of their
+own met a dozen of these that the grammars of this repository do not have. The random run draws small grammars, checks specs and typed shapes,
+and holds what ships against a reading that has less in common with it:
+
+| part | drawn by | what ships | held against |
+|---|---|---|---|
+| `sets` | `test/random-grammar.ts` | the interpreter, the generated TypeScript parser | the interpreter without start sets |
+| `checks` | `test/random-checks.ts` | the generated `check` | the walk over the tree by the spec itself (`checkTree`) |
+| `shapes` | `test/random-shapes.ts`, with small grammars of its own | the generated typed parser | the shape itself (`evaluateShape`) |
+
+- `node test/random-run.ts --seed=20261224 [--sets=N] [--checks=N] [--shapes=N]`: the cases of a seed.
+- `node test/random-run.ts --part=sets --case=202612240017`: one case again.
+
+The first three failures of each part are cut down, text and grammar, and printed as source that can be pasted into a file, with both
+readings and the command that does the case again. A reading that does not end, and an error that is no message of ours, are failures too.
+The counts below each part say what the generator refused and why, and which faults are known and not cured yet (`KNOWN` in
+`test/random-parts.ts`). The job `random` of `fuzz-edits.yml` runs all three every night with the date as seed. The gates
+`start-sets`, `checks-emit` and `random-shapes` do a few fixed cases of each on every change.
+
+It does not see: what the interpreter without start sets shares with the others (the operator loop and its levels, the lexer, the memo), Go and
+Rust, grammars with indentation or markup, a second entry rule, assignment targets, recovery, edits.
+
 ### Why a gate AND a metric, AND a ledger — they catch DIFFERENT classes
 
 - A **metric** "Monogram-wrong" is a disagreement with the EXTERNAL oracle (tsc / the official

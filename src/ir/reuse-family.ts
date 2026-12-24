@@ -18,7 +18,9 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // DepthPlan: a bound in DEPTH_QUANT steps, bits 2-6: an adoption needs that many levels left), plus,
 // on the first row of a run of rows a parse adopted, 128 x the run's rows (siteAdopted; a row the
 // parse made holds its kind and reach alone; a row the table copied holds the flags it had, read for
-// its kind and reach only). (A run of 2^24 rows would overflow the int: a table of 100 M ints or more.) The handles are a parallel list each target keeps.
+// its kind and reach only). (A run of 2^24 rows overflows the int. A text can have one, in every target:
+// 17 MB of `;`, half the tokens one may have. Only the count an edit reports, align().reused, is then too low: no parse reads it, and a
+// row's kind and reach are the low bits, which stay.) The handles are a parallel list each target keeps.
 // A target that pushes an adopted node with its span (Lowering.rowSpans: SPAN_ROW_W ints) has the slot's after them: off, end, headOff, headEnd. Sub-rows
 // exist only under a one-handle row: the builder's shift moves that subtree in place.
 // Rows are in PRE-order: a row's slot is taken when its site opens and filled when it closes, its

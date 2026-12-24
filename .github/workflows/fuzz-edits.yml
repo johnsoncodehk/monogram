@@ -33,6 +33,10 @@ name: fuzz edits
 # (patterncalc, patterncast, patterndemand, patterndemandeager, startargets declare target contexts: no
 # total document, the strict one only.) On demand the input `native_day` (0 = Sunday ... 6) runs that
 # day's subset the same way.
+#
+# The job "random" (scheduled, on demand with the input `random`) is another fuzzer, of grammars instead of edits: test/random-run.ts draws
+# small random grammars, checks specs and typed shapes and holds what is generated for them against a reading that shares less with it.
+# Its log ends with what failed: the text and the grammar or spec cut down, both readings, and the command that does the case again.
 on:
   schedule:
     - cron: '30 3 * * *'
@@ -62,6 +66,10 @@ on:
       native_day:
         description: 'also run the scheduled Go / Rust step of this weekday (0 = Sunday ... 6; empty: none)'
         default: ''
+      random:
+        description: 'also the random grammars, checks specs and typed shapes (test/random-run.ts), from the seed'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -175,5 +183,33 @@ jobs:
               grep -E '^(MISMATCH|  REPRO|  replay:)' /tmp/fuzz-native.log
               echo '```'
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  # Random grammars, checks specs and typed shapes (see the top of this file).
+  random:
+    if: ${{ github.event_name == 'schedule' || inputs.random }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+      - name: Random grammars, specs and shapes
+        env:
+          IN_SEED: ${{ inputs.seed }}
+        run: |
+          set -o pipefail
+          seed=${IN_SEED:-$(date -u +%Y%m%d)}
+          case "$seed" in ''|*[!0-9]*) echo "not a number: $seed"; exit 1;; esac
+          status=0
+          node test/random-run.ts --seed="$seed" 2>&1 | tee /tmp/random.log || status=$?
+          {
+            echo "### random grammars, checks specs and typed shapes, seed $seed, at ${GITHUB_SHA:0:9}"
+            echo '```'
+            head -c 60000 /tmp/random.log
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status

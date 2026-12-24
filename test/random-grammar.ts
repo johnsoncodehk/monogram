@@ -74,34 +74,47 @@ export function make(seed: number): Spec {
   rules.S = p(.6) ? [[['many', ['r', 'A'], ...(p(.5) ? [['l', ';']] : [])]]] : [arm(), [['r', 'B'], ['l', ';']]];
   return { opts, prec, ledPrec, rules, ...(ladder ? { ladder: lad } : {}) };
 }
-export function build(spec: Spec): Grammar {
-  const lang = api as any, { opts } = spec, has = (o: string) => opts.includes(o);
-  const { token, plus, range, oneOf, seq, star, noneOf, altPattern, notFollowedBy, rule } = lang;
-  const T: Record<string, any> = {
-    Id: token(plus(oneOf(range('a', 'z'), range('A', 'Z'))), { identifier: true }), Num: token(plus(range('0', '9'))),
-    ...(has('tpl') ? { Tpl: token(seq('`', star(altPattern(noneOf('`', '$'), seq('$', notFollowedBy('{')))), '`'), { template: { open: '`', interpOpen: '${', interpClose: '}' } }) } : {}),
-    ...(has('rx') ? { Rx: token(seq('/', plus(noneOf('/', '\n')), '/'), { regex: true, regexContext: { divisionAfterTypes: ['Id', 'Num'], divisionAfterTexts: [')', ']'] } }) } : {}),
-    ...(has('comment') ? { Com: token(seq('#', star(noneOf('\n'))), { skip: true }) } : {}),
-    ...(has('newline') ? { Nl: token(lang.never()) } : {}),
-  };
-  const R: Record<string, any> = {};
-  const conv = (e: El, self: any): any => {
-    const many = (xs: El[]) => xs.map((x) => conv(x, self));
+/** The grammar as the text of a grammar file: what a person reads of a failing one is what was run. */
+export function source(spec: Spec): string {
+  const has = (o: string) => spec.opts.includes(o), q = (x: unknown) => JSON.stringify(x);
+  const TOKENS: [string, string, boolean][] = [
+    ['Id', `token(plus(oneOf(range('a', 'z'), range('A', 'Z'))), { identifier: true })`, true],
+    ['Num', `token(plus(range('0', '9')))`, true],
+    ['Tpl', "token(seq('`', star(altPattern(noneOf('`', '$'), seq('$', notFollowedBy('{')))), '`'), { template: { open: '`', interpOpen: '${', interpClose: '}' } })", has('tpl')],
+    ['Rx', `token(seq('/', plus(noneOf('/', '\\n')), '/'), { regex: true, regexContext: { divisionAfterTypes: ['Id', 'Num'], divisionAfterTexts: [')', ']'] } })`, has('rx')],
+    ['Com', `token(seq('#', star(noneOf('\\n'))), { skip: true })`, has('comment')],
+    ['Nl', 'token(never())', has('newline')],
+  ];
+  const seq = (xs: El[]): string => xs.map(el).join(', '), group = (xs: El[]): string => `[${seq(xs)}]`;
+  const el = (e: El): string => {
     switch (e[0]) {
-      case 'l': return e[1]; case 't': return T[e[1]]; case 'r': return R[e[1]]; case 'self': return self;
-      case 'opt': return lang.opt(...many(e.slice(1))); case 'many': return lang.many(...many(e.slice(1))); case 'many1': return lang.many1(...many(e.slice(1)));
-      case 'alt': return lang.alt(...e.slice(1).map((s: any) => many(s))); case 'sep': return lang.sep(conv(e[1], self), e[2]);
-      case 'not': return lang.not(e.length === 2 ? conv(e[1], self) : many(e.slice(1))); case 'nn': return lang.not(lang.not(conv(e[1], self)));
-      case 'sl': return lang.sameLine; case 'adj': return lang.adjacent; case 'when': return lang.when(e[1], ...many(e.slice(2))); case 'ctx': return lang.ctx(e[1], ...many(e.slice(2)));
-      case 'cap': return lang.capExpr(e[1], ...many(e.slice(2))); case 'at': return lang.atLevel(e[1], R[e[2]]); case 'above': return lang.aboveLevel(e[1], R[e[2]]);
-      case 'op': return lang.op; case 'pre': return lang.prefix; case 'post': return lang.postfix; case 'nll': return lang.notLeftLeaf(...e.slice(1)); case 'tpl': return R.E && has('params') ? lang.withHoles(T.Tpl, R.E) : lang.withHoles(T.Tpl, R.A);
+      case 'l': return q(e[1]); case 't': case 'r': return e[1]; case 'self': return '$';
+      case 'opt': case 'many': case 'many1': return `${e[0]}(${seq(e.slice(1))})`;
+      case 'alt': return `alt(${e.slice(1).map(group).join(', ')})`; case 'sep': return `sep(${el(e[1])}, ${q(e[2])})`;
+      case 'not': return `not(${e.length === 2 ? el(e[1]) : group(e.slice(1))})`; case 'nn': return `not(not(${el(e[1])}))`;
+      case 'sl': return 'sameLine'; case 'adj': return 'adjacent'; case 'when': case 'ctx': return `${e[0]}(${q(e[1])}, ${seq(e.slice(2))})`;
+      case 'cap': return `capExpr(${q(e[1])}, ${seq(e.slice(2))})`; case 'at': case 'above': return `${e[0]}Level(${q(e[1])}, ${e[2]})`;
+      case 'op': return 'op'; case 'pre': return 'prefix'; case 'post': return 'postfix'; case 'nll': return `notLeftLeaf(${e.slice(1).map(q).join(', ')})`;
+      case 'tpl': return `withHoles(Tpl, ${spec.rules.E && has('params') ? 'E' : 'A'})`;
     }
     throw new Error(`el ${e[0]}`);
   };
-  const level = ([a, ...ops]: any[]) => lang[a](...ops.map((o: any) => (Array.isArray(o) ? lang[o[0]](...o.slice(1)) : o)));
-  for (const [n, alts] of Object.entries(spec.rules)) R[n] = rule(($: any) => alts.map((a) => a.map((e) => conv(e, $))), spec.ladder?.[n] ? { prec: spec.ladder[n]!.map(level) } : undefined);
-  return lang.defineGrammar({ name: 'rnd', scopeName: 'source.rnd', tokens: T, rules: R, entry: R.S, prec: spec.prec.map(level), ledPrec: spec.ledPrec, ...(has('params') ? { params: { p: false, q: true } } : {}), ...(has('gt') ? { composeGt: true } : {}), ...(has('lt') ? { composeLt: true } : {}), ...(has('newline') ? { newline: { token: 'Nl', flowOpen: ['('], flowClose: [')'] } } : {}) });
+  const level = ([a, ...ops]: any[]): string => `${a}(${ops.map((o) => (Array.isArray(o) ? `${o[0]}(${o.slice(1).map(q).join(', ')})` : q(o))).join(', ')})`;
+  const levels = (xs: any[][]): string => `[${xs.map(level).join(', ')}]`, tokens = TOKENS.filter((t) => t[2]);
+  const lines = tokens.map(([n, x]) => `const ${n} = ${x};`);
+  for (const [n, alts] of Object.entries(spec.rules)) lines.push(`const ${n} = rule(($) => [\n${alts.map((a) => `  ${group(a)},\n`).join('')}]${spec.ladder?.[n] ? `, { prec: ${levels(spec.ladder[n]!)} }` : ''});`);
+  lines.push(`export default defineGrammar({ name: 'rnd', scopeName: 'source.rnd', tokens: { ${tokens.map(([n]) => n).join(', ')} }, rules: { ${Object.keys(spec.rules).join(', ')} }, entry: S,`,
+    `  prec: ${levels(spec.prec)}, ledPrec: ${q(spec.ledPrec)}${has('params') ? ', params: { p: false, q: true }' : ''}${has('gt') ? ', composeGt: true' : ''}${has('lt') ? ', composeLt: true' : ''}${has('newline') ? ", newline: { token: 'Nl', flowOpen: ['('], flowClose: [')'] }" : ''} });`);
+  return importing(lines.join('\n'));
 }
+export const build = (spec: Spec): Grammar => run(source(spec));
+/** What a grammar file printed as text exports, its one import (from src/api.ts) left to us. */
+export const run = (text: string): Grammar => {
+  const [head, ...rest] = text.split('\n');
+  return new Function('api', `const ${head!.slice(head!.indexOf('{'), head!.indexOf('}') + 1)} = api;\n${rest.join('\n').replace('export default', 'return')}`)(api);
+};
+/** The import line for the names of src/api.ts that the text uses, and the text. */
+export const importing = (text: string): string => `import { ${Object.keys(api).filter((n) => new RegExp(`(?<![\\w$'"])${n}\\b(?!['":])`).test(text)).join(', ')} } from './src/api.ts';\n${text}\n`;
 /** Texts: derivations that ignore the tests, their damaged copies, and short strings over the alphabet. */
 export function texts(spec: Spec, seed: number, n: number): string[] {
   const r = rng(seed * 7919 + 1), p = (x: number) => r() < x, pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)]!;

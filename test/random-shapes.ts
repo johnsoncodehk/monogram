@@ -2,11 +2,11 @@
 // tree the shape's parser builds must be the evaluator's (src/shape/shape2-eval.ts, by the arms the parse recorded) on every text. What it catches: a slot plan
 // (src/shape/shape-plan.ts) that reads the wrong slot, or a proof (slot-proof.ts) that refuses a right one, where lists, options,
 // alternations and empty items stand beside each other as in no shape of this repository. Such a tree is wrong without an error.
+// The random run (test/random-run.ts) draws thousands more of them, and cuts a failing one down.
 //   node test/random-shapes.ts [--seeds=<n>] [--from=<seed>] [--rust]     (--rust: the typed Rust parsers too, one rustc a shape)
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import * as A from '../src/api.ts';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as S from '../src/shape/shape2-schema.ts';
 import type { Term } from '../src/shape/shape2-schema.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
@@ -14,17 +14,18 @@ import { isInputError } from './input-error.ts';
 import { defineShape, evaluateShape, ShapeSpecError, type Shape } from '../src/shape/shape2-eval.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
-import { rng } from './random-grammar.ts';
+import { importing, rng, run } from './random-grammar.ts';
 import { scratchDir } from './scratch.ts';
-import { typedRustLines } from './typed-rust-run.ts';
 
 /** A grammar item as data: a failing one is printed (`show`). f: its name, v: a literal, t: a token or rule, bs: branches. */
 type It = { k: 'lit' | 'tok' | 'tmpl' | 'ref' | 'opt' | 'many' | 'many1' | 'sep' | 'alt' | 'lits'; f?: string; v?: string; t?: string; items?: It[]; bs?: [string, It[]][]; trail?: boolean; vs?: string[] };
 type Arm = { name: string; items: It[]; led?: boolean };
 const PUN = ['(', ')', '[', ']', '{', '}', ':', '=', '?', '@', '#', '%', '&', '^', '~', '|'];
 
-function draw(seed: number): { shape: Shape; texts: string[]; arms: Record<string, Arm[]> } {
-  const rnd = rng(seed * 2654435761), int = (n: number): number => Math.floor(rnd() * n), pick = <T>(xs: T[]): T => xs[int(xs.length)]!, P = (p: number): boolean => rnd() < p;
+/** A case: the rules as data, the one with operators, the shape's terms by rule and arm. */
+export type Case = { arms: Record<string, Arm[]>; pratt: string | null; map: Record<string, Record<string, Term>> };
+export function draw(seed: number): Case & { texts: string[] } {
+  const rnd = rng(Math.imul(seed, 2654435761)), int = (n: number): number => Math.floor(rnd() * n), pick = <T>(xs: T[]): T => xs[int(xs.length)]!, P = (p: number): boolean => rnd() < p;
   let fresh = 0;
   const nm = (b: string): string => `${b}${String.fromCharCode(97 + (fresh % 26))}${fresh++ >= 26 ? 'z'.repeat(Math.floor(fresh / 26)) : ''}`;
   const rules = ['A', 'B', 'C'].slice(0, 1 + int(3)), pun = [...PUN];
@@ -61,32 +62,6 @@ function draw(seed: number): { shape: Shape; texts: string[]; arms: Record<strin
   }
   const pratt = P(0.5) ? pick(rules) : null;
   if (pratt !== null && P(0.5)) arms[pratt]!.push({ name: 'led', led: true, items: [{ k: 'lit', v: '!' }, ...seq(2, 1 + int(3)), { k: 'lit', v: pick(pun) }] });
-
-  // ── the grammar ──
-  const ID = A.token(A.plus(A.oneOf(A.range('a', 'z'))), { identifier: true }), NUM = A.token(A.plus(A.oneOf(A.range('0', '9')))), WS = A.token(A.plus(A.oneOf(' ')), { skip: true });
-  const TPL = A.token(A.seq('`', A.star(A.altPattern(A.noneOf('`', '\\'), A.seq('\\', A.anyChar()))), '`'), { template: { open: '`', interpOpen: '${', interpClose: '}' } });
-  const refs: Record<string, any> = {};
-  const g1 = (x: It): any[] => {
-    const named = (y: any): any[] => [x.f ? A.field(x.f, y) : y], items = (x.items ?? []).flatMap(g1);
-    switch (x.k) {
-      case 'lit': return [x.v];
-      case 'tok': return named(x.t === 'ID' ? ID : NUM);
-      case 'tmpl': return named(A.withHoles(TPL, refs[rules[0]!]));
-      case 'ref': return named(refs[x.t!]);
-      case 'opt': return [A.opt(...items)];
-      case 'many': return [A.many(...items)];
-      case 'many1': return [A.many1(...items)];
-      case 'sep': return [A.sep(items[0], ','), ...(x.trail ? [A.opt(',')] : [])];
-      case 'lits': return named(A.alt(...x.vs!));
-      case 'alt': return named(A.alt(...x.bs!.map(([n, is]) => A.arm(n, ...is.flatMap(g1)))));
-    }
-  };
-  for (const r of rules) refs[r] = A.rule(($: any): any => {
-    const own = arms[r]!.map((a) => A.arm(a.name, ...(a.led ? [$] : []), ...a.items.flatMap(g1)));
-    return r === pratt ? [...own, [$, A.op, $], [A.prefix, $], [$, A.postfix]] : own;
-  });
-  const Entry = A.rule(() => [A.arm('program', A.many(A.field('item', refs[rules[0]!]), ';'))]);
-  const g = A.defineGrammar({ name: 'randomshape', tokens: { WS, ID, NUM, TPL }, rules: { ...refs, P: Entry }, entry: Entry, ...(pratt ? { prec: [A.left('+'), A.right('*'), A.right(A.prefix('-')), A.left(A.postfix('$'))] } : {}) });
 
   // ── the shape: one way to read each child of a scope (opt: it may not be there) ──
   const scope = (is: It[], opt: boolean): [string, Term][] => is.flatMap((x): [string, Term][] => {
@@ -130,7 +105,6 @@ function draw(seed: number): { shape: Shape; texts: string[]; arms: Record<strin
     map[r] = Object.fromEntries(arms[r]!.map((a) => [a.name, term(`${r}${a.name}`, a.items, a.led ? { left: S.child('left') } : {})]));
     if (r === pratt) Object.assign(map[r]!, { binaryOp: S.node('Bin', { op: S.text('op'), left: S.child('left'), right: S.child('right') }), prefixOp: S.node('Pre', { of: S.child('operand') }), postfixOp: S.node('Post', { of: S.child('operand') }) });
   }
-  const shape = defineShape(g, { name: 'randomshape-ast', rules: map });
 
   // ── texts: drawn from the rules, a third of them then broken ──
   let budget = 0;
@@ -159,8 +133,33 @@ function draw(seed: number): { shape: Shape; texts: string[]; arms: Record<strin
     if (P(0.35)) { const i = int(t.length), y = rnd(); if (y < 0.4) t.splice(i, 1); else if (y < 0.7) t.splice(i, 0, pick([...t, 'a', ','])); else t[i] = pick(t); }
     return t.join(' ');
   });
-  return { shape, texts, arms };
+  return { arms, pratt, map, texts };
 }
+
+/** The grammar as the text of a grammar file: what a person reads of a failing one is what was run. */
+export function source({ arms, pratt }: Case): string {
+  const q = JSON.stringify, first = Object.keys(arms)[0]!, list = (is: It[]): string => is.map(item).join(', ');
+  const item = (x: It): string => {
+    const named = (y: string): string => (x.f ? `field(${q(x.f)}, ${y})` : y);
+    switch (x.k) {
+      case 'lit': return q(x.v);
+      case 'tok': case 'ref': return named(x.t!);
+      case 'tmpl': return named(`withHoles(TPL, ${first})`);
+      case 'opt': case 'many': case 'many1': return `${x.k}(${list(x.items!)})`;
+      case 'sep': return `sep(${item(x.items![0]!)}, ',')${x.trail ? ", opt(',')" : ''}`;
+      case 'lits': return named(`alt(${x.vs!.map((v) => q(v)).join(', ')})`);
+      case 'alt': return named(`alt(${x.bs!.map(([n, is]) => `arm(${[q(n), ...is.map(item)].join(', ')})`).join(', ')})`);
+    }
+  };
+  const rules = Object.entries(arms).map(([r, as]) => `const ${r} = rule(($) => [\n${as.map((a) => `  arm(${[q(a.name), ...(a.led ? ['$'] : []), ...a.items.map(item)].join(', ')}),\n`).join('')}${r === pratt ? '  [$, op, $], [prefix, $], [$, postfix],\n' : ''}]);`);
+  return importing(`const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true }), NUM = token(plus(oneOf(range('0', '9')))), WS = token(plus(oneOf(' ')), { skip: true });
+const TPL = token(seq('\`', star(altPattern(noneOf('\`', '\\\\'), seq('\\\\', anyChar()))), '\`'), { template: { open: '\`', interpOpen: '\${', interpClose: '}' } });
+${rules.join('\n')}
+const P = rule(() => [arm('program', many(field('item', ${first}), ';'))]);
+export default defineGrammar({ name: 'randomshape', tokens: { WS, ID, NUM, TPL }, rules: { ${[...Object.keys(arms), 'P'].join(', ')} }, entry: P${pratt === null ? '' : ", prec: [left('+'), right('*'), right(prefix('-')), left(postfix('$'))]"} });`);
+}
+export const spec = ({ map }: Case): { name: string; rules: Case['map'] } => ({ name: 'randomshape-ast', rules: map });
+export const build = (c: Case): Shape => defineShape(run(source(c)), spec(c));
 
 const show = (arms: Record<string, Arm[]>): string => {
   const it = (x: It): string => (x.k === 'lit' ? JSON.stringify(x.v) : `${x.k}${x.f ? `:${x.f}` : ''}${x.t ? `=${x.t}` : ''}${x.trail ? '+' : ''}${x.items ? `(${x.items.map(it).join(' ')})` : ''}${x.bs ? `<${x.bs.map(([n, b]) => `${n}: ${b.map(it).join(' ')}`).join(' | ')}>` : ''}`);
@@ -169,37 +168,42 @@ const show = (arms: Record<string, Arm[]>): string => {
 const canon = (v: any): any => (Array.isArray(v) ? v.map(canon) : v !== null && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
 const shown = (v: unknown): string => JSON.stringify(canon(JSON.parse(JSON.stringify(v ?? null))));
 const flag = (name: string, or: number): number => +(process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? or);
-const dir = scratchDir('random-shapes'), from = flag('from', 1), seeds = flag('seeds', 120), rust = process.argv.includes('--rust');
-// What a generator may refuse a drawn shape for, each with its message (docs/SHAPE.md); any other error is a failure.
-const REFUSED = /no site is reachable from the entry rule|begin alike, and their common start|no typed form/;
-const count: Record<string, number> = { shapes: 0, accepted: 0, rejected: 0, outside: 0, refused: 0, unfit: 0, 'rust shapes': 0, 'rust texts': 0 };
-let failures = 0;
-const fail = (seed: number, what: string, arms: Record<string, Arm[]>): void => { if (failures++ < 5) console.error(`✗ seed ${seed}: ${what}\n${show(arms)}`); };
-for (let seed = from; seed < from + seeds; seed++) {
-  let drawn: ReturnType<typeof draw>;
-  try { drawn = draw(seed); } catch (e) { if (!(e instanceof ShapeSpecError)) throw e; count.unfit!++; continue; }   // (a drawn term the loader refuses: `present` of a required child)
-  const { shape, texts, arms } = drawn, file = join(dir, `s${seed}.ts`);
-  const emit = (make: () => void): boolean => { try { make(); return true; } catch (e) { if (REFUSED.test(String(e))) count.refused!++; else fail(seed, `no parser: ${String(e).slice(0, 600)}`, arms); return false; } };
-  if (!emit(() => writeFileSync(file, emitParser(shape.source, tsTarget, { shape })))) continue;
-  const built = await import(pathToFileURL(file).href), read = createParser(shape.source);
-  const want = texts.map((t): string => { let cst; try { cst = read.parse(t, { arms: true }); } catch (e) { if (isInputError(e)) return 'rejected'; throw e; } return shown(evaluateShape(shape, cst, t)); });
-  const got = texts.map((t): string => {
-    try { const v = built.parse(t); return v instanceof built.ShapeMissing ? `missing: ${v.why}` : shown(v); }
-    catch (e) { return e instanceof built.ShapeMissing ? `missing: ${(e as any).why}` : /Parse error|Unexpected/i.test(String(e)) ? 'rejected' : `threw ${e}`; }
-  });
-  const compare = (target: string, got: string[]): void => {
-    // (a value the plans do not build is said so: `unsupported`)
-    const bad = texts.flatMap((_, i) => (got[i] === want[i] ? [] : /^missing: .*unsupported/.test(got[i]!) ? (count.outside!++, []) : [i])).sort((a, b) => texts[a]!.length - texts[b]!.length);
-    if (bad.length) fail(seed, `${target}, ${bad.length} of ${texts.length} texts: ${JSON.stringify(texts[bad[0]!])}\n  built ${got[bad[0]!]!.slice(0, 900)}\n  want  ${want[bad[0]!]!.slice(0, 900)}`, arms);
-  };
-  compare('TypeScript', got);
-  count.shapes!++; for (const w of want) count[w === 'rejected' ? 'rejected' : 'accepted']!++;
-  let lines: string[] = [];
-  if (rust && emit(() => { lines = typedRustLines(`random${seed}`, shape, texts); })) {
-    compare('Rust', lines.map((l) => (l[0] === 'A' ? shown(JSON.parse(l.split('\t')[1]!)) : l[0] === 'R' ? 'rejected' : l[0] === 'M' ? `missing: ${l.slice(2)}` : l.slice(0, 900))));
-    count['rust shapes']!++; count['rust texts']! += texts.length;
+if (process.argv[1] === fileURLToPath(import.meta.url)) await gate();
+async function gate(): Promise<void> {
+  const dir = scratchDir('random-shapes'), from = flag('from', 1), seeds = flag('seeds', 120), rust = process.argv.includes('--rust');
+  // What a generator may refuse a drawn shape for, each with its message (docs/SHAPE.md); any other error is a failure.
+  const REFUSED = /no site is reachable from the entry rule|begin alike, and their common start|no typed form/;
+  const count: Record<string, number> = { shapes: 0, accepted: 0, rejected: 0, outside: 0, refused: 0, unfit: 0, 'rust shapes': 0, 'rust texts': 0 };
+  const typedRustLines = rust ? (await import('./typed-rust-run.ts')).typedRustLines : null;   // (it asks for a toolchain as it loads)
+  let failures = 0;
+  const fail = (seed: number, what: string, arms: Record<string, Arm[]>): void => { if (failures++ < 5) console.error(`✗ seed ${seed}: ${what}\n${show(arms)}`); };
+  for (let seed = from; seed < from + seeds; seed++) {
+    const drawn = draw(seed), { texts, arms } = drawn;
+    let shape: Shape;
+    try { shape = build(drawn); } catch (e) { if (!(e instanceof ShapeSpecError)) throw e; count.unfit!++; continue; }   // (a drawn term the loader refuses: `present` of a required child)
+    const file = join(dir, `s${seed}.ts`);
+    const emit = (make: () => void): boolean => { try { make(); return true; } catch (e) { if (REFUSED.test(String(e))) count.refused!++; else fail(seed, `no parser: ${String(e).slice(0, 600)}`, arms); return false; } };
+    if (!emit(() => writeFileSync(file, emitParser(shape.source, tsTarget, { shape })))) continue;
+    const built = await import(pathToFileURL(file).href), read = createParser(shape.source);
+    const want = texts.map((t): string => { let cst; try { cst = read.parse(t, { arms: true }); } catch (e) { if (isInputError(e)) return 'rejected'; throw e; } return shown(evaluateShape(shape, cst, t)); });
+    const got = texts.map((t): string => {
+      try { const v = built.parse(t); return v instanceof built.ShapeMissing ? `missing: ${v.why}` : shown(v); }
+      catch (e) { return e instanceof built.ShapeMissing ? `missing: ${(e as any).why}` : /Parse error|Unexpected/i.test(String(e)) ? 'rejected' : `threw ${e}`; }
+    });
+    const compare = (target: string, got: string[]): void => {
+      // (a value the plans do not build is said so: `unsupported`)
+      const bad = texts.flatMap((_, i) => (got[i] === want[i] ? [] : /^missing: .*unsupported/.test(got[i]!) ? (count.outside!++, []) : [i])).sort((a, b) => texts[a]!.length - texts[b]!.length);
+      if (bad.length) fail(seed, `${target}, ${bad.length} of ${texts.length} texts: ${JSON.stringify(texts[bad[0]!])}\n  built ${got[bad[0]!]!.slice(0, 900)}\n  want  ${want[bad[0]!]!.slice(0, 900)}`, arms);
+    };
+    compare('TypeScript', got);
+    count.shapes!++; for (const w of want) count[w === 'rejected' ? 'rejected' : 'accepted']!++;
+    let lines: string[] = [];
+    if (typedRustLines && emit(() => { lines = typedRustLines(`random${seed}`, shape, texts); })) {
+      compare('Rust', lines.map((l) => (l[0] === 'A' ? shown(JSON.parse(l.split('\t')[1]!)) : l[0] === 'R' ? 'rejected' : l[0] === 'M' ? `missing: ${l.slice(2)}` : l.slice(0, 900))));
+      count['rust shapes']!++; count['rust texts']! += texts.length;
+    }
   }
+  if (seeds >= 20 && (count.shapes! < seeds * 0.4 || count.accepted! < count.shapes! * 10)) { failures++; console.error(`✗ too little compared: ${JSON.stringify(count)}`); }
+  console.log(`${failures ? '✗' : '✓'} random-shapes: seeds ${from} to ${from + seeds - 1}, ${failures} failures; ${Object.entries(count).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+  process.exitCode = failures ? 1 : 0;
 }
-if (seeds >= 20 && (count.shapes! < seeds * 0.4 || count.accepted! < count.shapes! * 10)) { failures++; console.error(`✗ too little compared: ${JSON.stringify(count)}`); }
-console.log(`${failures ? '✗' : '✓'} random-shapes: seeds ${from} to ${from + seeds - 1}, ${failures} failures; ${Object.entries(count).map(([k, n]) => `${k} ${n}`).join(', ')}`);
-process.exitCode = failures ? 1 : 0;
