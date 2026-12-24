@@ -165,6 +165,7 @@ export function createParser(grammar: Grammar) {
   // MONOGRAM_MEMO_VERIFY=1 every memo hit is parsed again and must give the recorded end, cap and
   // tree, or the parse throws. Off: the hit is returned.
   const MEMO_VERIFY = env?.MONOGRAM_MEMO_VERIFY === '1';
+  const MEMO_SPARE = 65_536;   // the entries kept for logs of slash demands not in force (memoNow)
   const sameCst = (a: unknown, b: unknown): boolean => {
     if (a === b) return true;
     if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -607,8 +608,14 @@ export function createParser(grammar: Grammar) {
     // that are not bypass the memo — see parseRule). The result includes the node's
     // cap (`_prattCapped`): a hit restores it, so a construct that reads it after a
     // trailing self operand (cap propagation) sees the same flag as a fresh parse.
-    // An entry is keyed by (position, the context word masked by what the rule reads: ctxObserve).
-    const memo = new Map<string, Map<number, { node: CstNode | null; end: number; capped: boolean }>>();
+    // An entry is keyed by (position, the context word masked by what the rule reads: ctxObserve), in the memo
+    // of the log its run began with (memoNow): a demand re-lexes the text, and what was read before it holds
+    // again once it is undone. `made`: the demands an entry's run left in the log, where it left any; a hit makes them again.
+    type Entry = { node: CstNode | null; end: number; capped: boolean };
+    type Memo = Map<string, Map<number, Entry>>;
+    const memos = new Map<number, Memo>(), logIds = new Map<number, number>();   // by the log's number, the one last asked for last
+    let memo: Memo | null = null;            // the log's; null: the log changed since it was asked for
+    let made: WeakMap<Entry, [number, boolean][]> | null = null;
     // The context word in force (grammar-utils.ts CTX_PARAMS; docs/GRAMMAR.md "Contexts"): set by a
     // context marker for its body and put back after it, read by a `when`, a gated prefix operator
     // and a reserved-word guard. A rule's parse is a function of (position, word & ctxObserve).
@@ -646,7 +653,7 @@ export function createParser(grammar: Grammar) {
     // pure function of the text and the LOG of demands: a list of (offset, form); the lexer's regex
     // attempt at an offset takes the last demand there, else its context rule. A demand lexes the text
     // again whole: every index into the old stream is mapped to the new one (by offset where the
-    // streams differ), the memo is dropped (its entries are positions in the old stream) and `gen`
+    // streams differ), the memo is the new log's (its entries are positions in its stream) and `gen`
     // counts the change. Tokens below the reader's position are the same in both streams.
     // A FAILED candidate's demands are undone: a longest-match candidate's MARK is the log's length
     // at its start (the loop's BASELINE: when it opened, or when its live best was taken), and the
@@ -664,6 +671,7 @@ export function createParser(grammar: Grammar) {
     // The text lexed with the log's demands (the total lexer once the guessing one has thrown: the two
     // lex alike wherever the guessing one does not throw, so the stream stays a function of the log).
     function lexLog(): Token[] {
+      memo = null;
       const forced = new Map(log);
       if (!total) try { return tokenize(source, forced, startWord); } catch { total = true; }
       return tokenizeTotal(source, forced, startWord);
@@ -691,16 +699,42 @@ export function createParser(grammar: Grammar) {
       pos = map(pos);
       tokens = nt;
       if (lists !== null) kinds = nt.map(lists.kindOf);
-      memo.clear();
       gen++;
       return true;
+    }
+    // The last demand changed nothing: it is not one.
+    function unlog(): void { log.pop(); memo = null; }
+    // The memo of the log as it stands. The memos of the other logs hold MEMO_SPARE entries at most: past that the
+    // log asked for longest ago loses its own, which costs a second reading, never a result.
+    function memoNow(): Memo {
+      if (memo !== null) return memo;
+      let id = 0;   // the log's number: a number for each (log, demand after it)
+      for (const [o, rx] of log) {
+        const key = (id * (source.length + 1) + o) * 2 + (rx ? 1 : 0);
+        let next = logIds.get(key);
+        if (next === undefined) logIds.set(key, next = logIds.size + 1);
+        id = next;
+      }
+      const had = memos.get(id), m: Memo = had ?? new Map();
+      memos.delete(id);
+      memos.set(id, m);
+      if (had !== undefined) return memo = m;
+      const size = (x: Memo): number => { let n = 0; for (const of of x.values()) n += of.size; return n; };
+      let spare = 0;
+      for (const x of memos.values()) spare += size(x);
+      for (const [k, x] of memos) {
+        if (spare <= MEMO_SPARE) break;
+        memos.delete(k);
+        spare -= size(x);
+      }
+      return memo = m;
     }
     // Demand form rx (true: the regex) of the slash at token i (= pos): false when it does not lex
     // differently (the demand is dropped).
     function reslash(i: number, rx: boolean): boolean {
       log.push([tokens[i].offset, rx]);
       if (adopt(lexLog(), tokens[i].offset)) return true;
-      log.pop();
+      unlog();
       return false;
     }
     // A type-parameter list just read (its node), before what follows it: where the region's text token
@@ -713,7 +747,7 @@ export function createParser(grammar: Grammar) {
       sigStart!.lastIndex = t.offset;
       if (!sigStart!.test(source)) return;
       log.push([list.offset, false]);
-      if (!adopt(lexLog(), list.offset)) log.pop();
+      if (!adopt(lexLog(), list.offset)) unlog();
     }
     // An element arm at token i: `<Name>` followed by the signature's bracket is a tag the lexer guessed to be a
     // type-parameter list (in an element text follows a tag's end): an element is demanded there.
@@ -721,7 +755,7 @@ export function createParser(grammar: Grammar) {
       const el = grammar.elements!, at = (j: number, v: string): boolean => tokens[j]?.type === '' && tokens[j].text === v;
       if (!at(i, el.tagOpen) || !at(i + 2, el.tagClose) || !at(i + 3, el.typeParameters!.signature!.open)) return;
       log.push([tokens[i].offset, true]);
-      if (!adopt(lexLog(), tokens[i].offset)) log.pop();
+      if (!adopt(lexLog(), tokens[i].offset)) unlog();
     }
     // Put back the demands of mark m (the log's length then).
     function undoTo(m: number): void {
@@ -898,14 +932,20 @@ export function createParser(grammar: Grammar) {
       // position+cap dependent, so it bypasses the memo entirely.
       const capped = parseLimit >= 0;
       const start = pos;
-      let m = memo.get(name);
+      const own = capped ? null : memo ?? memoNow(), logged = log.length;
+      let m = own?.get(name);
       const key = start * CTX_SPAN + (ctxWord & ctxObserve.get(name)!);
-      const hit = !capped ? m && m.get(key) : undefined;
+      const hit = m?.get(key);
       // A hit met inside a verifying re-parse is returned: verifying it too would re-parse every
       // nesting level again (exponential in depth); each entry is still verified where it is hit
       // outside one.
       const verify = hit !== undefined && MEMO_VERIFY && !memoVerifying;
-      if (hit !== undefined && !verify) { pos = hit.end; _prattCapped = hit.capped; return hit.node; }
+      if (hit !== undefined && !verify) {
+        const again = made?.get(hit);
+        if (again !== undefined) { log.push(...again); adopt(lexLog(), Math.min(...again.map(([o]) => o))); }
+        pos = hit.end; _prattCapped = hit.capped;
+        return hit.node;
+      }
 
       let result: CstNode | null;
       if (verify) memoVerifying = true;
@@ -916,14 +956,16 @@ export function createParser(grammar: Grammar) {
       }
       if (verify) {   // MEMO_VERIFY: the entry must be what the parse it stands for returns
         const nowCapped = isPratt && result !== null && _prattCapped;
-        if (hit.end !== pos || hit.capped !== nowCapped || !sameCst(hit.node, result)) {
+        if (hit.end !== pos || hit.capped !== nowCapped || String(made?.get(hit) ?? []) !== String(log.slice(logged)) || !sameCst(hit.node, result)) {
           throw new Error(`memo: ${name} at token ${start} recorded {end ${hit.end}, capped ${hit.capped}} but re-parses to {end ${pos}, capped ${nowCapped}}${sameCst(hit.node, result) ? '' : ', another tree'}`);
         }
         return result;
       }
-      if (!capped) {
-        if (!m) { m = new Map(); memo.set(name, m); }
-        m.set(key, { node: result, end: pos, capped: isPratt && result !== null && _prattCapped });
+      if (own !== null) {
+        if (!m) { m = new Map(); own.set(name, m); }
+        const entry = { node: result, end: pos, capped: isPratt && result !== null && _prattCapped };
+        m.set(key, entry);
+        if (log.length > logged) (made ??= new WeakMap()).set(entry, log.slice(logged));
       }
       return result;
     }

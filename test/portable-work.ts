@@ -745,6 +745,9 @@ const ONE_ERROR_READS = 3;
 const INTERP_GROWTH = 1.5;
 const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
   yaml: YAML_CONSTRUCTS,
+  // A `/` after the object is re-lexed as a division in each reading of the brackets (parameters, then a group): with the
+  // memo emptied at a re-lex every level was read three times. One level more than the depth: the innermost reads nothing twice.
+  typescript: { 'slash after an object, in brackets': (d) => `x = ${wrap(d + 1, '(a = {} / 2, b = ', ')', '1')};\n` },
   python: {
     'match pattern, parenthesized': (d) => `match x:\n  case ${wrap(d, '(', ')', 'a')}:\n    pass\n`,
     'match pattern, sequence': (d) => `match x:\n  case ${wrap(d, '[', ']', 'a')}:\n    pass\n`,
