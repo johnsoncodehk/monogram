@@ -769,6 +769,14 @@ over through `Builder::workspace_mut`).
 This holds also after a parse that gave an error. The CST of the earlier parse is
 gone: its handles must not be read after the new parse.
 
+**A document and its builder.** In Go a builder given to `NewDocWith` belongs to that document from then on: the document's tree is in
+it. `ParseWith`, `ParseTotal` or a second `NewDocWith` on it panics (`the builder belongs to a document, …`), and so does a parse on the
+builder that `Doc.Tree` or `TotalDoc.Tree` gives: it would write over the tree of the document. Give the other parse a
+builder of its own. The document does not give its builder back. Once you no longer use the document, a new builder can take over the
+memory: `&CstBuilder{Nodes: b.Nodes, Kids: b.Kids, Toks: b.Toks}`. A `Builder` of your own is protected only if it has a `Workspace`
+(`WorkspaceOwner`); without one, keeping it to one document is up to you. Only Go needs this rule: a Rust document owns its builder, and
+a TypeScript builder holds no tree, so one can serve any number of documents.
+
 Cost model:
 
 - Keep the builder across parses and, in Rust and Go, a parse allocates nothing after warm-up

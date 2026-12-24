@@ -1349,6 +1349,72 @@ func main() {
 }
 `;
 
+// Go: a document's builder given to another parse (docs/TARGETS.md, the builder contract).
+const HELD_GO = `package main
+
+import (
+	"fmt"
+
+	"app/parser"
+)
+
+const one, two = "port = 8080;\\nhost = 1;\\n", "a = 1;"
+
+func panics(f func()) (said bool) {
+	defer func() { said = recover() != nil }()
+	f()
+	return
+}
+func row(ok bool, what string) {
+	if ok { fmt.Println("ok", what) } else { fmt.Println("FAILS", what) }
+}
+
+func main() {
+	json := func(b parser.Builder, h int32) string {
+		if c, is := b.(*parser.CstBuilder); is { return parser.CstJSONWith(c, h) }
+		return parser.SlimJSONWith(b.(*parser.SlimBuilder), h)
+	}
+	others := []struct { name string; run func(b parser.Builder) }{
+		{"ParseWith", func(b parser.Builder) { parser.ParseWith(two, b) }},
+		{"ParseTotal", func(b parser.Builder) { parser.ParseTotal(two, b) }},
+		{"a second NewDocWith", func(b parser.Builder) { parser.NewDocWith(two, b) }},
+	}
+	for _, kind := range []struct { name string; make func() parser.Builder }{
+		{"CstBuilder", func() parser.Builder { return &parser.CstBuilder{} }},
+		{"SlimBuilder", func() parser.Builder { return &parser.SlimBuilder{} }},
+	} {
+		for _, other := range others {
+			b := kind.make()
+			parser.ParseWith(two, b) // (a builder that only parsed is free)
+			d := parser.NewDocWith(one, b)
+			was := json(b, d.Root())
+			refused := panics(func() { other.run(b) })
+			same := !panics(func() { if json(b, d.Root()) != was { panic("another tree") } })
+			row(refused && same, kind.name+" of a document refuses "+other.name+", and the document keeps its tree")
+			fresh := kind.make()
+			root := parser.NewDocWith("port = 7080;\\nhost = 1;\\n", fresh).Root()
+			row(!panics(func() { if json(b, d.Edit([]parser.Edit{{Start: 7, End: 8, Text: "7"}})) != json(fresh, root) { panic("") } }), kind.name+": the document's next edit after "+other.name+" is a fresh parse")
+		}
+		b := kind.make()
+		parser.NewDocWith("\\x00", b)
+		row(panics(func() { parser.ParseWith(two, b) }), kind.name+" of a document whose text has no tree refuses ParseWith")
+	}
+	doc := parser.NewDoc(one)
+	b, _, _ := doc.Tree()
+	row(panics(func() { parser.ParseWith(two, b) }), "the builder that Doc.Tree gives refuses ParseWith")
+	for name, text := range map[string]string{"sound": one, "broken": "port = ;"} {
+		b, _, ok := parser.NewTotalDoc(text).Tree()
+		row(ok && panics(func() { parser.ParseWith(two, b) }), "the builder that TotalDoc.Tree gives of a "+name+" text refuses ParseWith")
+	}
+	// (docs/TARGETS.md: the memory of a document that is done)
+	next := &parser.CstBuilder{Nodes: b.Nodes, Kids: b.Kids, Toks: b.Toks}
+	h, err := parser.ParseWith(two, next)
+	fresh := &parser.CstBuilder{}
+	fh, _ := parser.ParseWith(two, fresh)
+	row(err == nil && parser.CstJSONWith(next, h) == parser.CstJSONWith(fresh, fh), "a new builder over a finished document's memory parses")
+}
+`;
+
 if (!haveGo()) {
   check('go toolchain present', false, 'go missing — go builder gates skipped');
 } else {
@@ -1392,6 +1458,11 @@ if (!haveGo()) {
     cachedGoBuild(['-o', 'main', '.'], { cwd: dir, timeout: 180_000 });
     const said = execFileSync(join(dir, 'main'), { encoding: 'utf8' });
     check('docs/PARSER.md: the Go program', said === PAGE_SAYS, said);
+    // A builder that a document has: any other parse on it is refused, and the document is as it was.
+    mkdirSync(join(dir, 'held'), { recursive: true });
+    writeFileSync(join(dir, 'held', 'main.go'), HELD_GO);
+    cachedGoBuild(['-o', 'heldbin', './held'], { cwd: dir, timeout: 180_000 });
+    for (const line of execFileSync(join(dir, 'heldbin'), { encoding: 'utf8' }).trim().split('\n')) check(`go: ${line.replace(/^\w+ /, '')}`, line.startsWith('ok '), line);
   }
 
   const goBins = new Map<string, string>();

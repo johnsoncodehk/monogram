@@ -3242,7 +3242,7 @@ func editReject(start, end, n int) {
 ${relexFamily}${reuseFamily}
 ${treeEqFn}${siteFns}
 // A Doc owns its tree: its engine (e) keeps the arena, parse stream and reuse metadata across
-// edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
+// edits, and b (the caller's CstBuilder under NewDocWith, the document's from then on: Workspace.held) is pointed at that tree after each call.
 // It keeps the lexer's tokens, which the parser reads (tk), and the lexer state after each (toks, one
 // meta per token), both made by the scan and by the relex of an edit (relex-family.ts).
 type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *SyntaxError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''}
@@ -3253,6 +3253,8 @@ func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }
 // NewDocGoal is NewDoc whose every parse, edits included, begins in goal g.
 func NewDocGoal(src string, g Goal) *Doc { return newDocCst(src, &CstBuilder{}, g) }`)}
 func newDocCst(src string, b *CstBuilder${G(', g Goal')}) *Doc {
+	b.ws.free()
+	b.ws.held = true
 	d := &Doc{text: src, b: b}${G('; d.e.goal = g')}${ir.slash && SITES ? `
 	d.e.st = &d.e.siteTab // (the table a demand drops: lgPush)` : ''}
 	defer d.publish()
@@ -3750,13 +3752,16 @@ func NewDocWithGoal(src string, b Builder, g Goal) Document {
 `)}
 func newDocWith(src string, b Builder) *DocWith {${G(` return newDocWithIn(src, b, 0) }
 func newDocWithIn(src string, b Builder, g Goal) *DocWith {`)}
+	w := workspaceOf(b)
+	w.free()
 	d := &DocWith{text: src, b: b${G(', goal: g')}}
 	var err *lexErr
 	d.toks, d.tk, err${slResGo(ir)} = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
 ${goTarget.shared.relexHolds(ir) ? '\tif err != nil { d.stuck, d.base = true, src }\n' : ''}	d.root = -1
-${ir.slash ? '' : `	if err != nil { d.toks, d.tk = nil, nil; d.lexErr = lexError(src, err); return d }\n`}	${reparseCall(ir, ENTRY_SITES, 'd.tk', '0', '0', 'err != nil', 'err')}
-${ir.slash ? '	if err != nil { d.toks, d.tk = nil, nil }\n' : ''}	return d
+${ir.slash ? '' : `	if err != nil { d.toks, d.tk = nil, nil; d.lexErr = lexError(src, err); w.held = true; return d }\n`}	${reparseCall(ir, ENTRY_SITES, 'd.tk', '0', '0', 'err != nil', 'err')}
+${ir.slash ? '	if err != nil { d.toks, d.tk = nil, nil }\n' : ''}	w.held = true // (only now: a builder that panicked in this first parse has no document)
+	return d
 }
 
 func (d *DocWith) SetValidate(v bool) { d.validate = v }
@@ -3878,7 +3883,11 @@ type Workspace struct {
 \t// The builder engine's state, with its own scratch: kept here because Go's escape analysis
 \t// moves a parserW to the heap (one allocation per parse otherwise); emptied after each parse.
 \tw parserW
+\theld bool // the builder is a document's (its tree is in the arena): no other parse may open on it
 }
+// errHeld: a parse or a second document on a builder that a document has. It would write over that document's tree, so it is refused loudly.
+const errHeld = "the builder belongs to a document, whose tree this parse would overwrite: give the parse a builder of its own"
+func (w *Workspace) free() { if w.held { panic(errHeld) } }
 // WorkspaceOwner is the optional contract by which a builder keeps a Workspace (embed one and
 // return its address); without it every ParseWith starts from new buffers.
 type WorkspaceOwner interface { Workspace() *Workspace }
@@ -4026,6 +4035,7 @@ ${wMethods}
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
 func parseWithCst(src string, b *CstBuilder${G(', g Goal')}${EN(', e Entry')}) (int32, error) {
 \tw := &b.ws
+\tw.free()
 \tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}${EN('; p.entry = e')}
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, b.Toks, &w.lex)
 ${ir.slash ? `\tp.lxBad, p.lxK${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
@@ -4048,19 +4058,18 @@ func parseWithW(src string, b Builder${G(', g Goal')}${EN(', e Entry')}) (int32,
 \tif !fr.present { panic(errNoRoot) }
 \treturn fr.h, nil
 }
+// workspaceOf: b's Workspace, or a new one for a builder that has none.
+func workspaceOf(b Builder) *Workspace {
+\t// The built-in builders by concrete type: the runtime's interface assertion may allocate (dropsOf).
+\tif s, is := b.(*SlimBuilder); is { return &s.ws }
+\tif c, is := b.(*CstBuilder); is { return &c.ws }
+\tif o, is := b.(WorkspaceOwner); is { return o.Workspace() }
+\treturn &Workspace{}
+}
 // runW: one parse of src with b in b's workspace; the caller drops p's input and builder.
 func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}${EN(', e Entry')}) (*parserW, spanned, bool, *lexErr) {
-\t// The built-in builders by concrete type: the runtime's interface assertion may allocate (dropsOf).
-\tvar w *Workspace
-\tif s, is := b.(*SlimBuilder); is {
-\t\tw = &s.ws
-\t} else if c, is := b.(*CstBuilder); is {
-\t\tw = &c.ws
-\t} else if o, is := b.(WorkspaceOwner); is {
-\t\tw = o.Workspace()
-\t} else {
-\t\tw = &Workspace{}
-\t}
+\tw := workspaceOf(b)
+\tw.free()
 \tb.Restore(0, 0)
 \tp := &w.w
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
@@ -4986,12 +4995,14 @@ func (d *TotalDoc) LexDiagnostics() []Diagnostic {
 	return lexDiagnostics(d.text, t, lexFlags(d.text, t))
 }` : `func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, d.tk, d.flags) }`}
 // Tree is the document's tree: a CstBuilder view of the arena that holds it, and its root (ok=false: none).
+// The view is for reading: a parse would write into the document's arena, so it is refused one (Workspace.held).
 func (d *TotalDoc) Tree() (*CstBuilder, int32, bool) {
-	if d.root >= 0 { return &CstBuilder{Nodes: d.e.nodes, Kids: d.e.kids, Toks: d.e.toks}, d.root, true }${REC_ROWS_GO ? `
+	if d.root >= 0 { return heldView(d.e.nodes, d.e.kids, d.e.toks), d.root, true }${REC_ROWS_GO ? `
 	// (a recovered tree of a text that lexes is in the strict run's arena: its table is the document's)
-	if d.st.rec { return &CstBuilder{Nodes: d.e.nodes, Kids: d.e.kids, Toks: d.e.toks}, d.rroot, true }` : ''}
-	return &d.rb, d.rroot, d.rtree
+	if d.st.rec { return heldView(d.e.nodes, d.e.kids, d.e.toks), d.rroot, true }` : ''}
+	return heldView(d.rb.Nodes, d.rb.Kids, d.rb.Toks), d.rroot, d.rtree
 }
+func heldView(nodes []Node, kids []int32, toks []Tok) *CstBuilder { return &CstBuilder{Nodes: nodes, Kids: kids, Toks: toks, ws: Workspace{held: true}} }
 // CstJSON renders the document's tree ("" when it has none).
 func (d *TotalDoc) CstJSON() string {
 	b, h, ok := d.Tree()

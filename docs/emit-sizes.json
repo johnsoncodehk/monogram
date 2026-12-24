@@ -34,8 +34,8 @@
  "textdialect": {
   "ts": 141578,
   "ts+recovery": 255489,
-  "go": 192860,
-  "go+recovery": 347628,
+  "go": 193625,
+  "go+recovery": 348654,
   "rust": 245394,
   "rust+recovery": 409451
  }
