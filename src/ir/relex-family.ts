@@ -96,6 +96,8 @@ export interface RelexMode {
   hard: number[];
   // The most tokens a text may have (Lowering.leafToks): a lex or an edit that ends with more is the error E_FULL.
   leafToks?: number;
+  // Lowering.stepsElements.
+  stepsElements?: true;
   // The lexer records its slash tokens (parser-ir.ts hasSlashSkips): scanMetaToks returns their list beside the tokens, so
   // a document's first bracket check does not make it by a loop over every token (2.6% of opening a 22,000-token text);
   // a window's step passes the lexer none (its tokens are not the stream's).
@@ -119,7 +121,7 @@ export interface RelexMode {
   stop: boolean;
 }
 
-export function relexMode(ir: ParserIR, leafToks?: number): RelexMode {
+export function relexMode(ir: ParserIR, leafToks?: number, stepsElements?: true): RelexMode {
   const indent = indentRelexPlan(ir);
   const window = ir.indent ? indent !== null : (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg;
   const ids = buildLexIdPlan(ir);
@@ -163,6 +165,7 @@ export function relexMode(ir: ParserIR, leafToks?: number): RelexMode {
     rxTok: regex ? ir.regexCtx!.regexToken : null,
     hard: hardLexKinds(!!ir.indent, leafToks !== undefined),
     ...(leafToks !== undefined ? { leafToks } : {}),
+    ...(stepsElements ? { stepsElements } : {}),
   };
 }
 // A family function's name in the mode: a total relex's functions carry the suffix `Total`.
@@ -171,6 +174,12 @@ const looks = (m: RelexMode): boolean => m.look.arms.length > 0 || m.look.over.l
 
 // Meta records lexer state per token only when some state field feeds the meta.
 const perToken = (m: RelexMode): boolean => m.newline || m.regex || m.template || m.elements;
+// Whether the lexer records the metas itself (lexStep `metas`): a step for each token of a text carried the lexer's whole state out and in again.
+// Not where the grammar has elements inside code (JSX) and the target asks for a step (Lowering.stepsElements, Go): that lexer is one
+// large function, and as a type-parameterised one, which is how Go keeps the test out of the plain parse, it costs the plain parse 1.4 to
+// 1.5% more instructions before it records anything (measured 2026-12). Opening such a document would take 12 to 15% fewer. Asked
+// again when Go compiles such a function as it does a plain one, or when that lexer no longer holds its whole loop in one function.
+const records = (m: RelexMode): boolean => perToken(m) && !m.indent && !(m.stepsElements && m.elements && !m.root);
 // The lexer keeps a frame stack (template holes, and element frames).
 const frames = (m: RelexMode): boolean => m.template || m.elements;
 
@@ -246,8 +255,8 @@ export const stateLets = (m: RelexMode): Stmt[] => lexState(m).map((f) => let_(f
 // The goal word a text is lexed in: the parameter, and the argument that passes it on (RelexMode.goal).
 export const goalPar = (m: RelexMode): Fn['params'] => (m.goal ? [{ name: 'gw', ty: 'int' }] : []);
 const goalArg = (m: RelexMode): string[] => (m.goal ? ['gw'] : []);
-export const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string, log?: string): Stmt =>
-  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}), ...(log ? { log } : {}), ...(m.goal ? { goal: x('gw') } : {}) });
+export const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string, log?: string, metas?: string): Stmt =>
+  ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}), ...(log ? { log } : {}), ...(records(m) ? { records: true, ...(metas ? { metas } : {}) } : {}), ...(m.goal ? { goal: x('gw') } : {}) });
 // A total step's error that is no stop (an unterminated token, an unknown character, an identifier's
 // invalid escape: each is a token, its diagnostic derived from the tokens by lexDiags) is dropped,
 // so `err` holds only the one a total lex stops at.
@@ -296,6 +305,20 @@ function metaOf(m: RelexMode, t: string): Expr {
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? call('relexFrames', depthNow(m)) : I(0),
   };
 }
+
+// The meta of a token by the lexer's state right after it, as a function: the lexers call it (lexRecords).
+export const META_AFTER = 'relexMetaAfter';
+const metaAfterParams = (m: RelexMode): Fn['params'] => {
+  const reads = [...(m.newline ? ['flowDepth'] : []), ...(m.regex ? ['parenHead', 'lastClose', 'lastBang'] : []), ...(frames(m) ? ['templateStack'] : []), ...(m.elements ? ['elEnded', 'laEnd'] : [])];
+  return [...(m.regex || m.elements ? [{ name: 't', ty: 'tok' as const }] : []), ...lexState(m).filter((f) => reads.includes(f.name)).map((f) => ({ name: f.name, ty: f.ty }))];
+};
+const metaAfterFn = (m: RelexMode): Fn => ({
+  name: META_AFTER, doc: 'The lexer\'s state right after a token.', params: metaAfterParams(m), ret: ['meta'], body: [ret(metaOf(m, 't'))],
+});
+// The same as an expression, of the token `t` a step just lexed. (A total step may have lexed tails with it, which stepToks counts: written out there.)
+const metaNow = (m: RelexMode): Expr => (records(m) && !(m.total && m.kidTpl.length) ? call(META_AFTER, ...metaAfterParams(m).map((p) => p.name)) : metaOf(m, 't'));
+/** What the lexer of ir passes META_AFTER: `t`, the token, and names of its state (lexState); null: it records no metas. */
+export const lexRecords = (ir: ParserIR, lowering: Lowering): string[] | null => { const m = relexMode(ir, undefined, lowering.stepsElements); return records(m) ? metaAfterParams(m).map((p) => p.name) : null; };
 
 // A token's depth under element regions, by the lexer state right after it (relexDepth).
 const tdOf = (t: Ex, n: Expr = len('templateStack')): Expr => call('relexDepth', n, 'elEnded', ti(t, 'off'), 'laEnd');
@@ -416,7 +439,7 @@ function scanMetaToksFn(m: RelexMode): Fn {
   }
   return {
     name: nm(m, 'scanMetaToks'),
-    doc: `${doc} One lexFrom step per token so each meta records the lexer state after it.\nBoth lists grow as tokens are pushed: their length is known only once the scan ends.${m.slash ? '\nThe last result: the indices of the slash tokens.' : ''}`,
+    doc: `${doc}${records(m) ? ' The lexer records each meta but the last one\'s.' : ' One lexFrom step per token so each meta records the lexer state after it.'}\nBoth lists grow as tokens are pushed: their length is known only once the scan ends.${m.slash ? '\nThe last result: the indices of the slash tokens.' : ''}`,
     params: [{ name: 'src', ty: 'str' }, ...goalPar(m)],
     ret: ['metas', 'toks', ERR, ...(m.slash ? ['idxs' as const] : [])],
     body: [
@@ -428,12 +451,12 @@ function scanMetaToksFn(m: RelexMode): Fn {
       ...(m.leafToks !== undefined ? [if_(failed('err'), [ret('meta', 'toks', 'err', ...(m.slash ? ['sl'] : []))])] : []),
       ...stateLets(m),
       while_(lt('pos', len('src')), [
-        let_('before', 'int', len('toks')),
-        lexStep(m, 'src', 'pos', 'toks', 'sl'),
+        lexStep(m, 'src', 'pos', 'toks', 'sl', undefined, 'meta'),
         ...softErr(m),
         if_(failed('err'), [BREAK]),
-        if_(eq(len('toks'), 'before'), [BREAK]),
-        ...stepToks(m, 'toks', m.regex || m.elements, [push('meta', metaOf(m, 't'))]),
+        if_(eq(len('toks'), len('meta')), [BREAK]),
+        ...(m.total ? [let_('before', 'int', len('meta'))] : []),
+        ...stepToks(m, 'toks', m.regex || m.elements, [push('meta', metaNow(m))]),
       ]),
       // (no tokens then: a grammar with slash forms parses those before a lexer error)
       ...(m.leafToks !== undefined ? [
@@ -1434,7 +1457,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
         ]),
         if_(eq(len('scratch'), 'before'), [BREAK]),
         ...stepToks(m, 'scratch', true, [
-          push('win', metaOf(m, 't')),
+          push('win', metaNow(m)),
           set('relexed', add('relexed', I(1))),
           // (a token inside a frame is no resync: asked before the search, which every token of an open element would make)
           if_(and(ge(ti('t', 'off'), 'editEnd'), ...(m.elements || m.template ? [eq(m.elements ? mi(last('win'), 'td') : depthNow(m), I(0))] : [])), [
@@ -1758,6 +1781,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (!perToken(m)) fns.push(toMetaFn());
   if (m.elements) fns.push(relexDepthFn()); else if (m.template) fns.push(relexFramesFn());
   if (m.root) fns.push(rootDepthFn());
+  if (records(m)) fns.push(metaAfterFn(m));
   fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));
   if (m.window) {
     fns.push(findTokAtOffKindFn());
@@ -1778,7 +1802,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
 }
 
 export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
-  const { fns, sets } = relexFamily({ ...relexMode(ir, lowering.leafToks), log: lowering.logParam === true && ir.slash !== undefined });
+  const { fns, sets } = relexFamily({ ...relexMode(ir, lowering.leafToks, lowering.stepsElements), log: lowering.logParam === true && ir.slash !== undefined });
   return printFns(lowering, [...fns, rejectFn(ir.slash !== undefined)], sets, [LEX_ERR]);
 }
 
@@ -1810,7 +1834,7 @@ const lexFlagExterns = (): Fn[] => [
 ];
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
 export function emitRelexTotal(ir: ParserIR, lowering: Lowering): string {
-  const mode = relexMode(ir, lowering.leafToks), strict = relexFamily(mode);
+  const mode = relexMode(ir, lowering.leafToks, lowering.stepsElements), strict = relexFamily(mode);
   const { fns: own, sets } = relexTotalFns(mode);
   // (the strict family's tables are printed with it; the total one's own here)
   const head = sets.map((c) => lowering.charSet(lowering.ident(c.name), c.ranges, c.cold === true));

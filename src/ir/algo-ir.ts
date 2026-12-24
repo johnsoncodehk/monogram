@@ -182,8 +182,9 @@ export type Stmt =
   // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
   // `slash`: the lexer records its slash tokens (parser-ir.ts hasSlashSkips) into a list the step passes and
   // nothing reads (a window's tokens are not the stream's). `goal`: the goal word the text is lexed in, where
-  // the lexer reads it (ParserIR.gates).
-  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string; log?: string; goal?: Expr }
+  // the lexer reads it (ParserIR.gates). `records`: the lexer takes a list of metas (relex-family.ts
+  // lexRecords); given one (`metas`), it does not stop at a token: it records the state after it and lexes on.
+  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean; slash?: boolean; sl?: string; log?: string; records?: boolean; metas?: string; goal?: Expr }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
   // or none; with an error the tokens are unspecified). `total`: a total lex (as lexStep's).
   | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean; goal?: Expr }
@@ -358,6 +359,9 @@ export interface Lowering {
   leafToks?: number;
   // The lexer takes the parse's slash log as an argument (trail.algo.ts), so what steps it inside a parse does too.
   logParam?: true;
+  // The lexer of a grammar with elements inside code does not record the states of a document's tokens itself: a step for each token does
+  // (relex-family.ts records, where the reason stands).
+  stepsElements?: true;
   // The units the target's strings are indexed in: every offset and length it prints is in them.
   units: TextUnits;
   ident(name: string): string;
@@ -533,7 +537,7 @@ export interface RelexLowering {
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
-    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null; log: string | null; goal: R | null }): Lines;
+    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean; slash: boolean; sl: string | null; log: string | null; records: boolean; metas: string | null; goal: R | null }): Lines;
     lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean; goal: R | null }): Lines;
   };
 }
@@ -882,6 +886,7 @@ class Printer implements Cx {
           for (const n of [s.pos, ...s.state, s.err]) { mutable.add(n); reassigned.add(n); }
           mutable.add(s.out);
           if (s.sl) mutable.add(s.sl);
+          if (s.metas) mutable.add(s.metas);
           if (s.log) reassigned.add(s.log);
           break;
         case 'if': scan(s.then); if (s.else) scan(s.else); break;
@@ -1046,7 +1051,7 @@ class Printer implements Cx {
       }
       case 'lexStep': {
         if (this.env.get(s.err)?.ty !== 'opt_LexErr') throw new Error(`algo-ir: lexStep err ${s.err} is no opt_LexErr local`);
-        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl), log: s.log === undefined ? null : this.id(s.log), goal: s.goal === undefined ? null : this.expr(s.goal) });
+        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true, slash: s.slash === true, sl: s.sl === undefined ? null : this.id(s.sl), log: s.log === undefined ? null : this.id(s.log), records: s.records === true, metas: s.metas === undefined ? null : this.id(s.metas), goal: s.goal === undefined ? null : this.expr(s.goal) });
       }
       case 'lexAll': {
         this.checkTy('opt_LexErr');

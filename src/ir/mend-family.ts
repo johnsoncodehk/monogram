@@ -219,6 +219,6 @@ function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
 /** The mending lex of the recovery module ('' for a grammar without one), printed after its total lexer. */
 export function emitMendFamily(ir: ParserIR, lowering: Lowering): string {
   if (!hasMend(ir)) return '';
-  const m: RelexMode = { ...relexMode(ir), total: true, log: lowering.logParam === true && ir.slash !== undefined };
+  const m: RelexMode = { ...relexMode(ir, undefined, lowering.stepsElements), total: true, log: lowering.logParam === true && ir.slash !== undefined };
   return printFns(lowering, mendFns(ir, m), [], [LEX_ERR]);
 }

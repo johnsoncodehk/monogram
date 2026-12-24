@@ -9,7 +9,7 @@ import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
-import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexCuts, CUT } from '../ir/relex-family.ts';
+import { META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexCuts, CUT } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { emitMendFamily } from '../ir/mend-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
@@ -101,6 +101,9 @@ export interface SharedAlgorithms {
   mayHoldLineTerm(token: LexTok): boolean;
   // Whether a token's scanner can answer -2 - e, an escape in a name that is no identifier character (lex-family.ts): elsewhere the test is not printed.
   readsEscapes(ir: ParserIR, token: LexTok): boolean;
+  // The metas a lexer records itself, for the open of a document (relex-family.ts lexRecords): the function that makes one, and what it is
+  // given (`t`, the last token, and the lexer's state by name). Null: the lexer has no list to record them in.
+  metaAfter(ir: ParserIR): { fn: string; args: string[] } | null;
   // What a lexer asks before it tries a gated skip token (lex-family.ts tokenAsks); null: nothing. A lexer that asks takes
   // the goal word of the text it lexes (ParserIR.gates).
   tokenAsks(ir: ParserIR, token: LexTok): { lit: string | null; next: number | null; mask: number; val: number; first: boolean } | null;
@@ -215,6 +218,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),
     triviaKinds,
     tokenLiterals: lexerLiterals,
+    metaAfter: (ir) => { const args = lexRecords(ir, lowering()); return args && { fn: META_AFTER, args }; },
     mayHoldLineTerm, readsEscapes, tokenAsks, changesState,
     readsSkippedLineTerms,
     templateLiterals,

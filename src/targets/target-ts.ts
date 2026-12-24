@@ -247,6 +247,19 @@ const sigRecTs = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashS
 // Whether token t is a slash token (the regex token or a slash literal), or a text token a signature begins in: the
 // parser may read what follows its tag's end as code (trail.algo.ts recode), whose brackets no check has seen.
 const slashToksTs = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string => [`t.kid === ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid === ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid === ${kidOf(ids, ir.elements.text!)} && ${guessFn}(_src, t.off) > 0`, `t.lid === ${lidOf(ids, ir.elements.signature.open)} && i > 2 && toks[i - 1]!.lid === ${lidOf(ids, ir.elements.tagClose)} && toks[i - 2]!.kid === ${kidOf(ids, ir.identToken!)} && toks[i - 3]!.lid === ${lidOf(ids, ir.elements.tagOpen)}`] : [])].join(' || ');
+// A lexer that records the state after each token (SharedAlgorithms.metaAfter): lexFrom takes the list of metas before toks. Given one it
+// goes on where it would have stopped at limit; the test is made there alone, so a lex without one runs no more than before.
+function recordsTs(shared: SharedAlgorithms, ir: ParserIR, text: string): string {
+  const m = shared.metaAfter(ir);
+  if (m === null) return text;
+  const args = m.args.map((a) => (a === 't' ? 'toks[toks.length - 1]' : a === 'elEnded' ? 'toks.length === elEndAt' : a));
+  const rules: [RegExp, string][] = [
+    [/(function lexFrom\([^)]*)(?=toks: Tok\[\], limit\?: number\))/, '$1metas: AlignMeta[] | null, '], [/( lexFrom\(src, [^\n]*)(?=toks\)\.err\];)/, '$1null, '],
+    [/(pos < n && \(limit === undefined \|\| toks\.length - base < limit)\)/, `$1 || metas !== null && (metas.push(${m.fn}(${args.join(', ')})), limit++, true))`],
+  ];
+  for (const [at] of rules) if (text.match(new RegExp(at, 'g'))?.length !== 1) throw new Error('ts: a lexer that records metas needs one lexFrom with a limit, and a lexAll that calls it (recordsTs)');
+  return rules.reduce((t, [at, to]) => t.replace(at, to), text);
+}
 // A grammar whose lexer records its slash tokens: lexFrom takes the list (before toks; a relex window
 // passes none), and lexAll passes a new one, kept with the tokens it indexes (_sl, _slOf), which the engine reads (slAt, slLen).
 function slashLexTs(ir: ParserIR, text: string): string {
@@ -2561,7 +2574,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
         if (!s.declare) return [`${pat} = ${s.call};`];
         return [`${s.names.some((n) => s.reassigned(n)) ? 'let' : 'const'} ${pat} = ${s.call};`];
       },
-      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}${s.goal ? `, ${s.goal.c}` : ''}, ${s.pos}, ${[...s.state, ...(s.slash ? [s.sl ?? 'null'] : []), s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
+      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}${s.goal ? `, ${s.goal.c}` : ''}, ${s.pos}, ${[...s.state, ...(s.records ? [s.metas ?? 'null'] : []), ...(s.slash ? [s.sl ?? 'null'] : []), s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
       lexAll: (_cx, s) => [`${s.total ? 'let' : 'const'} [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.goal ? `, ${s.goal.c}` : ''}${s.total ? ', true' : ''});`],
     },
   },  record: {
@@ -3006,7 +3019,7 @@ export type Leaf = { tokenType: string; offset: number; end: number };
 export type Node = { rule: string; children: Cst[]; offset: number; end: number };
 export type Cst = Node | Leaf;
 
-${tsLexErr(ir)}${goalLexTs(ir, recovery ? tsTotalParam(slashLexTs(ir, lexer(ir, ids, shared, true))) : slashLexTs(ir, lexer(ir, ids, shared, false)))}
+${tsLexErr(ir)}${goalLexTs(ir, recovery ? tsTotalParam(slashLexTs(ir, recordsTs(shared, ir, lexer(ir, ids, shared, true)))) : slashLexTs(ir, recordsTs(shared, ir, lexer(ir, ids, shared, false))))}
 
 let toks: Tok[] = [];
 let pos = 0;

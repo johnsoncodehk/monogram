@@ -1109,6 +1109,19 @@ const slashRecRs = (ir: ParserIR, name: string, lit = false): string => (hasSlas
 // The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
 const sigRecRs = (ir: ParserIR, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
   ? `if let ([.., o, n, c], Some(x)) = (&st.acc[..], tr.as_mut()) { if c.lid == _LID_EL_CLOSE && n.kid == _KID_IDENT && o.lid == _LID_EL_OPEN { x.sl.push(st.acc.len() as u32); } } ` : '');
+// A lexer that records the state after each token (SharedAlgorithms.metaAfter): lex_from takes the list of metas, ms, before acc. Given one it
+// goes on where it would have stopped at limit; the test is made there alone.
+function rsRecords(shared: SharedAlgorithms, ir: ParserIR, text: string): string {
+  const m = shared.metaAfter(ir);
+  if (m === null) return text;
+  const own: Record<string, string> = { t: 'st.acc[st.acc.len() - 1]', elEnded: 'st.acc.len() as isize == st.el_end_at', laEnd: 'st.la_end', flowDepth: 'st.flow_depth', parenHead: '&st.paren_head', lastClose: 'st.last_close', lastBang: 'st.last_bang', templateStack: '&st.template_stack' };
+  const rules: [RegExp, string][] = [
+    [/(fn lex_from<'a>\([^)]*)(?=acc: &mut Vec<Tok>, limit: usize\))/, '$1mut ms: Option<&mut Vec<AlignMeta>>, '], [/    let base = acc\.len\(\);\n/, '$&    let mut limit = limit;\n'], [/(lex_from\(src, [^\n]*)(?=toks, 0\))/, '$1None, '],
+    [/(pos < n && \(limit == 0 \|\| st\.acc\.len\(\) - base < limit)\)/, `$1 || match ms.as_deref_mut() { Some(m) => { m.push(${snake(m.fn)}(${m.args.map((a) => own[a]!).join(', ')})); limit += 1; true } None => false })`],
+  ];
+  for (const [at] of rules) if (text.match(new RegExp(at, 'g'))?.length !== 1) throw new Error('rust: a lexer that records metas needs one lex_from with a limit, and a lex_into that calls it (rsRecords)');
+  return rules.reduce((t, [at, to]) => t.replace(at, to), text);
+}
 // A grammar with slash forms: lex_from takes the parse's trail, tr (before acc): its log decides a slash's form
 // (rx_lc), and it takes the slash tokens' indices. One pointer: a relex step passes None (an empty list made there
 // cost every token of a document's open, measured +0.9% Rust instructions; a second argument would be stored at every
@@ -5112,7 +5125,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
         return [`let (${s.names.map((n, i) => (n !== '_' && s.mutable(n) ? `mut ${s.ids[i]}` : s.ids[i])).join(', ')}) = ${s.call};`];
       },
       lexStep: (cx, s) => [
-        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, ...(s.slash && s.sl !== null ? [`Some(&mut ${s.sl})`] : SLASH_RS ? [s.log === null ? 'None' : `${s.log}.as_deref_mut()`] : []), `&mut ${s.out}`].join(', ')}, 1${s.goal ? `, ${cx.coerce(s.goal, 'isize')} as u8` : ''}${s.total ? ', true' : RS_TOTAL ? ', false' : ''});`,
+        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, ...(s.records ? [s.metas ? `Some(&mut ${s.metas})` : 'None'] : []), ...(s.slash && s.sl !== null ? [`Some(&mut ${s.sl})`] : SLASH_RS ? [s.log === null ? 'None' : `${s.log}.as_deref_mut()`] : []), `&mut ${s.out}`].join(', ')}, 1${s.goal ? `, ${cx.coerce(s.goal, 'isize')} as u8` : ''}${s.total ? ', true' : RS_TOTAL ? ', false' : ''});`,
         `${s.pos} = lexed.0 as isize;`,
         ...s.state.map((n, i) => `${n} = lexed.${i + 1};`),
         `${s.err} = lexed.${s.state.length + 1};`,
@@ -5500,7 +5513,7 @@ impl Tok {
 struct Node { rule_id: u16,${VOIDS_RS ? ' void: bool,' : ''} kid_start: u32, kid_count: u32, tok_start: u32, tok_end: u32 }
 const _: () = assert!(std::mem::size_of::<Node>() == 20);
 `}${entryMetaStruct}
-${rsLexFull('lex_into', recovery ? rsTotalParam(rsGoalParam(ir, rsSlashParam(ir, lexer(ir, ids, shared, true)))) : rsGoalParam(ir, rsSlashParam(ir, lexer(ir, ids, shared, false))))}
+${rsLexFull('lex_into', recovery ? rsTotalParam(rsGoalParam(ir, rsSlashParam(ir, rsRecords(shared, ir, lexer(ir, ids, shared, true))))) : rsGoalParam(ir, rsSlashParam(ir, rsRecords(shared, ir, lexer(ir, ids, shared, false)))))}
 
 ${arenaIdTables}
 const ARENA_COMPACT_K: usize = 4;

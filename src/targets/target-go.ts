@@ -967,6 +967,26 @@ const slashRecGo = (ir: ParserIR, name: string, lit = false): string => (hasSlas
 // The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
 const sigRecGo = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
   ? `if n3 := len(*acc) - 3; sl != nil && prevLid == ${lidOf(ids, ir.elements.tagClose)} && n3 >= 0 && (*acc)[n3+1].Kid == ${kidOf(ids, ir.identToken!)} && (*acc)[n3].Lid == ${lidOf(ids, ir.elements.tagOpen)} { *sl = append(*sl, int32(len(*acc))) }; ` : '');
+// A lexer that records the state after each token (SharedAlgorithms.metaAfter): lexFrom takes the list of metas, ms, before acc. Given one it
+// goes on where it would have stopped at limit; the test is made there alone. ms is an array of no list or of one, a type parameter: the
+// compiler makes a lexFrom of each from this text, and in a parse's len(ms) is the constant 0, so nothing is left of the record there (as a
+// pointer that may be nil it cost up to 2.5% of a parse, in registers). With elements inside code (TSX) a lexFrom with a type parameter costs
+// a parse 1.5% though nothing uses it, so such a grammar's lexer records nothing (stepsElements).
+function goRecords(shared: SharedAlgorithms, ir: ParserIR, text: string): string {
+  const m = shared.metaAfter(ir);
+  if (m === null) return text;
+  const el = ir.elements !== null, full = el ? 'es[esFull]' : 'full';
+  const args = m.args.map((a) => (a === 't' ? '(*acc)[len(*acc)-1]' : a === 'elEnded' ? 'len(*acc) == elEndAt' : a === 'laEnd' ? 'es[esLook]' : a));
+  const step = `if len(*acc) >= ${full} { if len(ms) == 0 { break }; one := 0; to := ms[one]; *to = append(*to, ${m.fn}(${args.join(', ')})); ${full}++ }`;
+  const rules: [RegExp, string][] = [
+    [/func lexFrom(\([^)]*)(?=acc \*\[\]Tok, limit int\))/, 'func lexFrom[M [0]*[]alignMeta | [1]*[]alignMeta]$1ms M, '], [/( = lexFrom\([^\n]*)(?=&out, limit\))/, '$1[0]*[]alignMeta{}, '],
+    ...(el ? [[/if !\(pos < n && len\(\*acc\) < es\[esFull\]\) \{\n\t*break\n\t*\}/, `if pos >= n { break }\n\t\t${step}`] as [RegExp, string]]
+      : [[/\tbase := len\(\*acc\)\n/, '\tfull := int(^uint(0) >> 1) // no limit\n\tif limit > 0 { full = len(*acc) + limit }\n'] as [RegExp, string],
+        [/for pos < n && \(limit <= 0 \|\| len\(\*acc\)-base < limit\) \{/, `for pos < n {\n\t\t${step}`] as [RegExp, string]]),
+  ];
+  for (const [at] of rules) if (text.match(new RegExp(at, 'g'))?.length !== 1) throw new Error('go: a lexer that records metas needs one lexFrom with a limit, and a lexInto that calls it (goRecords)');
+  return rules.reduce((t, [at, to]) => t.replace(at, to), text);
+}
 // A grammar with slash forms: lexFrom takes the parse's log (its demands decide a slash's form: rxLc;
 // nil, a lex with no parse, takes the context's guess) and, where the bracket checks ask them
 // (hasSlashSkips), the list it records its slash tokens in (before acc; a relex window passes nil for
@@ -976,7 +996,7 @@ const sigRecGo = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashS
 function goSlashParam(ir: ParserIR, text: string): string {
   if (!ir.slash) return text;
   const sk = hasSlashSkips(ir);
-  const from = /(func lexFrom\([^)]*)acc \*\[\]Tok, limit int\)/;
+  const from = /(func lexFrom[^(]*\([^)]*)acc \*\[\]Tok, limit int\)/;
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n\tout := buf\[:0\]\n\tvar err \*lexErr\n)([\s\S]*?= lexFrom\([^\n]*)&out, limit\)/;
   if (!from.test(text) || !into.test(text)) throw new Error('go: a lexer with slash forms needs lexFrom and a lexInto that calls it (goSlashParam)');
   return `${text.replace(from, `$1lg *logView, ${sk ? 'sl *[]int32, ' : ''}acc *[]Tok, limit int)`).replace(into, `$1\tstk.lv = logView{lg: stk.lg}\n${sk ? '\tstk.sl = stk.sl[:0]\n' : ''}$2&stk.lv, ${sk ? '&stk.sl, ' : ''}&out, limit)`)}
@@ -1026,7 +1046,7 @@ func lexInto(src string, buf []Tok, stk *lexStacks${total ? ', total ...bool' : 
 // hold (lexStacks.gw; 0, the zero value: no goal), so every other call of lexInto is the one of a grammar without.
 function goGoalParam(ir: ParserIR, text: string): string {
   if (!lexReadsGoal(ir)) return text;
-  const from = /(func lexFrom\([^)]*limit int)\)/, call = /( = lexFrom\([^\n]*, limit)\)/;
+  const from = /(func lexFrom[^(]*\([^)]*limit int)\)/, call = /( = lexFrom\([^\n]*, limit)\)/;
   if (!from.test(text) || !call.test(text)) throw new Error('go: a lexer with gated tokens needs lexFrom and a lexInto that calls it (goGoalParam)');
   return text.replace(from, '$1, gw uint8)').replace(call, '$1, stk.gw)');
 }
@@ -1035,7 +1055,7 @@ const goStacks = (ir: ParserIR, goal: string, given = ''): string => `lexStacks{
 // The goal word as an argument of the relex family (an int), where the lexer reads it.
 const gwGo = (ir: ParserIR, goal: string): string => (lexReadsGoal(ir) ? `, int(goalWords[${goal}])` : '');
 function goTotalParam(text: string): string {
-  const from = /(func lexFrom\([^)]*limit int(?:, gw uint8)?)\) (\([^)]*\)) \{\n/;
+  const from = /(func lexFrom[^(]*\([^)]*limit int(?:, gw uint8)?)\) (\([^)]*\)) \{\n/;
   // (a total lex goes on after an error, its last one the result: in one call, not in parts)
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?if cap\(buf\) == 0)( \{\n[\s\S]*?= lexFrom\([\s\S]*?, limit(?:, stk\.gw)?)\)/;
   // (a lexer whose loop is lexInto's own: lexInto takes the flag)
@@ -4182,6 +4202,7 @@ const goIdent = (n: string): string => (GO_KEYWORDS.has(n) ? `${n}_` : n);
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   leafToks: LEAF_TOKS,
   logParam: true,
+  stepsElements: true,   // (goRecords)
   engine: (f, parse) => `${rv}.${parse ? 'p.' : ''}${f}`,
   units: UNITS,
   ident: goIdent,
@@ -4355,7 +4376,7 @@ func tab${name}Decoded() []int {
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
-      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, ...(SLASH_LC_GO ? [s.log ?? 'nil'] : []), ...(s.slash ? [s.sl === null ? 'nil' : `&${s.sl}`] : []), `&${s.out}`].join(', ')}, 1${s.goal ? `, uint8(${s.goal.c})` : ''}${s.total ? ', true' : ''})`],
+      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, ...(s.records ? [s.metas ? `[1]*[]alignMeta{&${s.metas}}` : '[0]*[]alignMeta{}'] : []), ...(SLASH_LC_GO ? [s.log ?? 'nil'] : []), ...(s.slash ? [s.sl === null ? 'nil' : `&${s.sl}`] : []), `&${s.out}`].join(', ')}, 1${s.goal ? `, uint8(${s.goal.c})` : ''}${s.total ? ', true' : ''})`],
       // (a total lex: lexInto's trailing flag, the recovery module's)
       lexAll: (_cx, s) => [s.total || s.goal ? `${s.out}, ${s.err} := lexInto(${s.text.c}, nil, &lexStacks{${s.goal ? `gw: uint8(${s.goal.c})` : ''}}${s.total ? ', true' : ''})` : `${s.out}, ${s.err} := lexAll(${s.text.c})`],
     },
@@ -5412,7 +5433,7 @@ export const goTarget = defineParserTarget({
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
     goLibUses = new Set(); goLvFns = new Map(); goCmFns = new Map(); goPathFns = new Map();
-    const lexText = goLexFull(opts.recovery ? goTotalParam(goGoalParam(ir, goSlashParam(ir, lexer(ir, ids, shared, true)))) : goGoalParam(ir, goSlashParam(ir, lexer(ir, ids, shared, false))), !!opts.recovery);
+    const lexText = goLexFull(opts.recovery ? goTotalParam(goGoalParam(ir, goSlashParam(ir, goRecords(shared, ir, lexer(ir, ids, shared, true))))) : goGoalParam(ir, goSlashParam(ir, goRecords(shared, ir, lexer(ir, ids, shared, false)))), !!opts.recovery);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
     SLASH_LC_GO = !!ir.slash;
