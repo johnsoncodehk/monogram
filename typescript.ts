@@ -40,7 +40,7 @@ import {
   Number_, String_, Template, Regex_, Decorator, PrivateField,
   notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, ecmaPunctNotBefore, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
-  memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex, codeTokenTypes,
+  memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex, codeTokenTypes, jsTextmateScopes,
   jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
 } from './javascript.ts';
 
@@ -1519,6 +1519,12 @@ export default defineGrammar({
   // `namespace`-keyword key) already match by name. (Monogram's `module-declaration` — the legacy
   // `module X {}` form the official folds into `namespace-declaration` — stays Monogram-internal; a
   // structural split, not a naming gap.)
+  textmateScopes: {
+    ...jsTextmateScopes,
+    // The brackets of a type keep the role's name behind VS Code's. Without it Catppuccin draws them in the colour it gives the whole
+    // annotation (`a: (B | C)[]`), as it does with VS Code's grammar: 8,800 pairs on 14 million tokens of real code.
+    'punctuation.bracket.round.type': 'meta.brace.round punctuation.bracket.round',
+  },
   canonicalRepoNames: {
     ...jsBaseCanonical,
     // TS-only — the type layer (no JS counterpart).

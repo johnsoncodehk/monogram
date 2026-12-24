@@ -547,7 +547,8 @@
                   "name": "variable.other.object.tsx support.class.component.tsx"
                 },
                 {
-                  "include": "#punctuation-accessor"
+                  "match": "\\.",
+                  "name": "punctuation.accessor.tsx support.class.component.tsx"
                 }
               ]
             },
@@ -602,7 +603,8 @@
                       "name": "variable.other.object.tsx support.class.component.tsx"
                     },
                     {
-                      "include": "#punctuation-accessor"
+                      "match": "\\.",
+                      "name": "punctuation.accessor.tsx support.class.component.tsx"
                     }
                   ]
                 },
@@ -1755,13 +1757,13 @@
       "begin": "\\(",
       "beginCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "end": "\\)",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "patterns": [
@@ -1786,13 +1788,13 @@
       "begin": "\\[",
       "beginCaptures": {
         "0": {
-          "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "end": "\\]|(?=;)",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+          "name": "meta.brace.square.tsx"
         }
       },
       "patterns": [
@@ -1987,13 +1989,13 @@
       "begin": "\\(",
       "beginCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "end": "\\)|^(?=\\s*\\)\\s*\\{)",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "patterns": [
@@ -2154,7 +2156,7 @@
               "name": "keyword.operator.optional.tsx"
             },
             "2": {
-              "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+              "name": "meta.brace.square.tsx"
             }
           }
         },
@@ -3468,7 +3470,7 @@
           ]
         },
         "8": {
-          "name": "meta.object-literal.key.tsx punctuation.bracket.square.tsx"
+          "name": "meta.object-literal.key.tsx meta.brace.square.tsx"
         },
         "9": {
           "patterns": [
@@ -3485,7 +3487,7 @@
           ]
         },
         "11": {
-          "name": "meta.object-literal.key.tsx punctuation.bracket.square.tsx"
+          "name": "meta.object-literal.key.tsx meta.brace.square.tsx"
         },
         "12": {
           "name": "meta.object-literal.key.tsx punctuation.separator.key-value.tsx"
@@ -3808,13 +3810,13 @@
       "begin": "(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\(|[({\\[,=:]\\(|[({\\[,=:]\\s\\(|\\basync\\(|\\bdefault\\(|\\basync\\s\\(|\\bdefault\\s\\(|\\binstanceof\\s\\(|\\bin\\s\\(|\\bnew\\s\\(|\\bextends\\s\\(|\\byield\\s\\(|\\bimplements\\s\\(|\\belse\\s\\(|\\bdo\\s\\(|\\breturn\\s\\(|\\bthrow\\s\\(|\\bof\\s\\(|\\bcase\\s\\(|\\bdeclare\\s\\()",
       "beginCaptures": {
         "1": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "end": "\\)|^(?=\\s*\\S)(?!\\s*(?:(?:/\\*\\*(?!/).*?\\*/|/\\*.*?\\*/)\\s*)*(?:$|#!|//|/\\*(?!.*?\\*/)|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))|\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)|(?=\\S)(?!#!|//|/\\*|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:)))",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "patterns": [
@@ -3869,13 +3871,13 @@
       "begin": "(\\()(?=\\s*$)(?<=^\\(|^\\s\\(|\\s\\s\\()",
       "beginCaptures": {
         "1": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "end": "\\)|^(?=\\s*\\S)(?!\\s*(?:(?:/\\*\\*(?!/).*?\\*/|/\\*.*?\\*/)\\s*)*(?:$|#!|//|/\\*(?!.*?\\*/)|(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))|\\s*(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)$)|(?=\\S)(?!#!|//|/\\*|(?:(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++\\s*(?:,|\\??\\s*:)|(?:\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*(?:,|=(?![=>])|:))|\\{\\s*$))",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "patterns": [
@@ -3930,13 +3932,13 @@
       "begin": "(\\()(?=\\s*$)(?<=[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}>\\])\"'`]\\()",
       "beginCaptures": {
         "1": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "end": "\\)|^(?=\\s*\\S)(?!\\s*(?:(?:/\\*\\*(?!/).*?\\*/|/\\*.*?\\*/)\\s*)*(?:$|#!|//|/\\*(?!.*?\\*/)|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++|\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*\\??\\s*:(?!\\s*[\"'`0-9\\-][^|]*$)))|(?=\\S)(?!#!|//|/\\*|(?:(?:\\.\\.\\.\\s*)?[a-zA-Z0-9_$\\x{80}-\\x{10FFFF}]++|\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\])\\s*\\??\\s*:(?!\\s*[\"'`0-9\\-][^|]*$))",
       "endCaptures": {
         "0": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       },
       "patterns": [
@@ -3979,7 +3981,7 @@
         },
         {
           "match": "\\(",
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         }
       ]
     },
@@ -4041,12 +4043,12 @@
           "end": "\\)",
           "beginCaptures": {
             "0": {
-              "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+              "name": "meta.brace.round.tsx"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+              "name": "meta.brace.round.tsx"
             }
           },
           "patterns": [
@@ -4060,12 +4062,12 @@
           "end": "\\]",
           "beginCaptures": {
             "0": {
-              "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+              "name": "meta.brace.square.tsx"
             }
           },
           "endCaptures": {
             "0": {
-              "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+              "name": "meta.brace.square.tsx"
             }
           },
           "patterns": [
@@ -5851,10 +5853,10 @@
           "name": "punctuation.separator.comma.tsx"
         },
         "45": {
-          "name": "meta.brace.square.tsx punctuation.bracket.square.tsx"
+          "name": "meta.brace.square.tsx"
         },
         "46": {
-          "name": "meta.brace.round.tsx punctuation.bracket.round.tsx"
+          "name": "meta.brace.round.tsx"
         },
         "47": {
           "name": "punctuation.bracket.curly.tsx"

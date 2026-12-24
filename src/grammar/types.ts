@@ -1092,6 +1092,11 @@ export interface Grammar<R extends string = string> {
   // (look up + substitute), so the engine stays language-agnostic — a grammar declaring none is
   // unaffected. REPLACES `repoAliases` (which left a redundant 2nd entry); this leaves none.
   canonicalRepoNames?: Record<string, string | string[]>;
+  // The names this language's TextMate scopes go by where they are not the roles' own: role -> TextMate scope, or several
+  // with a space between them, the one that decides the colour last; without the language suffix. Themes are written against the scopes of a language's established grammar, and a
+  // theme that colours the role's name draws the token in a colour its readers do not know. TextMate alone reads it
+  // (`nameScopes` in gen-textmate.ts): the other highlighters, and the language configuration, know the role.
+  textmateScopes?: Record<string, string>;
   // The tree-sitter `conflicts` tuples this grammar's GLR parse needs, as tree-sitter symbol names
   // (snake rule names, token names, or shared hidden treeSitterRelax rule names). The minimal set is an
   // LR(1)-table property, so it is tree-sitter's own analysis of THIS grammar (collected with

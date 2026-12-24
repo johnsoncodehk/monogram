@@ -613,12 +613,12 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     (tagPrefix ? `(?:(${identRegex})(${escapeRegex(tagPrefix.text)}))?` : '') +
     `(?:${hasMember ? `(${memberNameRe})|` : ''}${nameAlts.map(a => `(${a.re})`).join('|')})`;
   // The dotted-member capture is one name, scoped as the last name alternative (a component in JSX);
-  // inside it a name before a `.` is an object reference too and the `.` an accessor (#627). The
-  // object repeats the name's scope: it is drawn as the part of the name it is.
+  // inside it a name before a `.` is an object reference too and the `.` an accessor (#627). Both
+  // repeat the name's scope: they are drawn as the parts of the name they are.
   const memberName = nameAlts[nameAlts.length - 1].scope;
   const memberPatterns: TmPattern[] = [
     { match: `${identRegex}(?=\\s*${memberRe})`, name: `${tagObject} ${memberName}` },
-    { match: memberRe, name: tagAccessor },
+    { match: memberRe, name: `${tagAccessor} ${memberName}` },
   ];
   const nameCaptures = (base: number): Record<string, TmCapture> => {
     const caps: Record<string, TmCapture> = {};
@@ -4910,7 +4910,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // Type-paren: (...) inside type contexts for grouped types and arrow function types
   const hasParenType = facts.parenType;
   if (hasParenType && hasTypeAnnotations) {
-    const captures = (l: string) => { const scope = getScope(scopeOverrides, l); return scope ? { '0': { name: `${scope}.${langName}` } } : undefined; };
+    // (a role of their own: a theme may colour the region of a type, and a grammar say what keeps its brackets from it, `textmateScopes`)
+    const captures = (l: string) => { const scope = getScope(scopeOverrides, l); return scope ? { '0': { name: `${scope}.type.${langName}` } } : undefined; };
     repository['type-paren'] = {
       begin: '\\(',
       beginCaptures: captures('('),
@@ -8080,20 +8081,17 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     return entry === tagEntry || attrEntries.includes(entry) || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')];
   }));
-  nameBracesAsVsCode(tm);
+  if (grammar.textmateScopes) nameScopes([finalPatterns, repository], new Map(Object.entries(grammar.textmateScopes).map(([role, scope]) => [`${role}.${langName}`, scope.split(' ').map(s => `${s}.${langName}`).join(' ')])));
   return tm;
 }
 
-/** `(` `)` `[` `]` get the name VS Code's grammars give them (`meta.brace.round`, `meta.brace.square`)
- *  beside `punctuation.bracket.*`: Dracula and Night Owl have a colour for it, and without it draw the
- *  brackets of `${f(a)}` in the colour of the string around them. Ours stays the innermost, so a
- *  theme's or a user's rule for it still decides. */
-function nameBracesAsVsCode(node: unknown): void {
-  if (Array.isArray(node)) { node.forEach(nameBracesAsVsCode); return; }
+/** Every scope of the grammar's `textmateScopes` under the name it has there, wherever a rule or a capture gives it. */
+function nameScopes(node: unknown, names: ReadonlyMap<string, string>): void {
+  if (Array.isArray(node)) { for (const x of node) nameScopes(x, names); return; }
   if (!node || typeof node !== 'object') return;
   const rule = node as Record<string, unknown>;
-  if (typeof rule.name === 'string') rule.name = rule.name.replace(/^punctuation\.bracket\.((?:round|square)(?:\..*)?)$/, 'meta.brace.$1 $&');
-  Object.values(rule).forEach(nameBracesAsVsCode);
+  for (const k of ['name', 'contentName']) if (typeof rule[k] === 'string') rule[k] = rule[k].split(' ').map(s => names.get(s) ?? s).join(' ');
+  for (const x of Object.values(rule)) nameScopes(x, names);
 }
 
 // The line separators U+2028 and U+2029 in a pattern as `\x{2028}`: the form of the other code points beyond ASCII

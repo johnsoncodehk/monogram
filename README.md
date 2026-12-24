@@ -387,8 +387,8 @@ they had a variable's name beside their own, and with it another colour in Solar
 a generator, which was drawn as a multiplication, and the `a` of `import * as a`, drawn as a type. The largest groups left in TypeScript are a field with a value and no type (2,540), and the `const` of `as const` (1,367). In Dark+ alone,
 VS Code's default theme, TypeScript has 2,960 (VS Code's grammar 9,524), TSX 1,070 (2,291), JavaScript 866 (1,270) and JSX 103 (174). The files are the ones the grammars were improved on, all four sets by now.
 
-The count passes over a token when neither colour is wrong for what it is, though VS Code's own grammar gives another one. The largest such differences: in Catppuccin Mocha the round brackets (1,671,206 tokens) and the
-square ones (261,472); in One Dark Pro the name before a `.` (`a` in `a.b`), about 483,000, and the `b` of `a.b.c` (115,700). Night Owl colours by the region around a token, and 2,216,402 tokens differ there in all.
+The count passes over a token when neither colour is wrong for what it is, though VS Code's own grammar gives another one. The largest such differences: in One Dark Pro the name before a `.` (`a` in `a.b`),
+about 483,000 tokens, and the `b` of `a.b.c` (115,700). Night Owl colours by the region around a token, and 2,200,253 tokens differ there in all.
 [Theme by theme](docs/HIGHLIGHTER-EVIDENCE.md#other-colours).
 
 **While code is being typed** it is not finished, and a grammar that reads line by line may take the lines below for a part of it. An unfinished

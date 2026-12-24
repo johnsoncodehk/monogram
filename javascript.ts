@@ -1226,6 +1226,13 @@ export const jsScopes = {
   'support.variable.property': ['.length', '.prototype', '.constructor'],
 };
 
+/** The scopes VS Code's JavaScript and TypeScript grammars give a call's, a group's and a list's brackets. (A theme that colours
+ *  `punctuation` and not `meta.brace`, as Catppuccin does, would draw every one of them in another colour than people know.) */
+export const jsTextmateScopes = {
+  'punctuation.bracket.round': 'meta.brace.round',
+  'punctuation.bracket.square': 'meta.brace.square',
+};
+
 // Repository-key NAMING CONSTRAINT (官方命名「限制器」) — the SHARED ECMAScript half. For Monogram's
 // source.js to be a repository-level DROP-IN for VS Code's official JavaScript grammar (and for the
 // shared half of source.ts), the official repository KEY NAMES that external grammars `#include`
@@ -1368,6 +1375,7 @@ const javascript = defineGrammar({
   // `import('a')` is an operator beside its operand, as in VS Code's grammar, and no import declaration.
   contextualScopes: [{ literal: 'import', within: 'Expr.import_', scope: 'keyword.operator.expression.import' }],
   canonicalRepoNames: jsBaseCanonical,
+  textmateScopes: jsTextmateScopes,
 
   entry: Program,
   // The expression rule (ECMAScript's Expression, a comma list): it parses a template's `${…}`

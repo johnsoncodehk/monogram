@@ -142,7 +142,7 @@ const cases: Case[] = [
     ...drawn('a name behind it', 'variable.other.readwrite')(scope, ['export {', '  "a",', '  document,', "} from 'c';"], ['2 document']),
     ...drawn('an import below an unfinished class head', 'keyword.control')(scope, ['class A extends', 'import b from "b"', 'import { c } from "c"'], ['1 from', '2 from']),
     // A class head typed above an import ends with it, and one among the names of a pattern with the pattern.
-    ...drawn('code below a class head in a pattern', 'punctuation.bracket.square')(scope, ['a(({', '  b,', '  class A', '  c,', '}) =>', '  d([', '    e(f),', '  ]));'], ['5 [', '7 ]']),
+    ...drawn('code below a class head in a pattern', 'meta.brace.square')(scope, ['a(({', '  b,', '  class A', '  c,', '}) =>', '  d([', '    e(f),', '  ]));'], ['5 [', '7 ]']),
     ...drawn('code below an unfinished class head', 'punctuation.bracket.curly')(scope, ['class A extends', "import { a } from 'b';", 'if (c) {', '}'], ['2 {', '3 }']),
     ...drawn('the words of a list', 'keyword.control')(scope, ["import { as as a, default as b } from 'c';", 'export {', '  d as default,', '  as', '};', 'import {', '  e,', 'if (f) g;'], ['0 import', '0 default', '2 as', '2 default', '!3 as', '7 if']),
     ...drawn('labels', 'entity.name.label')(scope, ['a: for (;;) {', '  break a;', '  continue a;', '}', 'switch (b) { case c: if (d) e(); }', 'f = { g: h };'], ['0 a', '1 a', '2 a', '!4 c', '!5 g']),
@@ -263,7 +263,7 @@ const cases: Case[] = [
   // look-behind), so only a real generic arrow opens params.
   { label: '#3 false-positive: multi-line generic CALL is NOT arrow params', scope: 'source.ts',
     lines: ['const r = useMemo<Foo>(', '  fn,', ')'],
-    checks: [{ line: 0, text: '(', scope: 'punctuation.bracket.round' },
+    checks: [{ line: 0, text: '(', scope: 'meta.brace.round' },
              { line: 0, text: '(', scope: 'meta.parameters.arrow', absent: true }] },
   { label: '#3 false-positive: multi-line comparison `a > (` is NOT arrow params', scope: 'source.ts',
     lines: ['const c = a > (', '  b', ')'],
@@ -579,6 +579,9 @@ const cases: Case[] = [
     ...drawn('members of a keyword', 'support.variable.property')(scope, ['x = new.target;', 'y(import.meta);', 'f(target, meta);', 'new b.target(c);'], ['0 target', '1 meta', '!2 target', '!2 meta', '!3 target']),
     // A `(` and a `{` that each have a line to themselves begin a function's parameters.
     ...(scope === 'source.ts' || scope === 'source.tsx' ? params(scope, ['a = f(', '  (', '    {', '      b,', '    }: C,', '    d,', '  ) => e,', '  (', '    g', '  ).h,', ');', 'i(', '  {', '    j,', '  },', ');'], ['3 b', '5 d', '!6 e', '!8 g', '!13 j']) : []),
+    // The brackets have the one name people's themes know them by: a second one beside it is a colour of its own in a theme that has a rule for it.
+    ...drawn('brackets', 'meta.brace')(scope, ['a = b(c[0], { [d]: (e) });'], ['0 (', '0 [', '0 ]', '0 [', '0 ]', '0 (', '0 )']),
+    ...drawn('no second name of the brackets', 'punctuation.bracket')(scope, ['a = b(c[0], [d], (e));'], ['!0 (', '!0 [', '!0 ]', '!0 )']),
     // A template's hole is code and stands in no string: the string's scope is on the text, its quotes and the hole's signs.
     ...drawn('texts', 'string.quoted.other.template')(scope, ['a = `b $c \\q ${d.e(`f${g}h`)} i', 'j` + k;', 'l = `m${{ n: 1 }}`;'], ['0 `', '0 b $c ', '0 q ', '0 ${', '!0 d', '!0 .', '!0 e', '!0 (', '0 f', '!0 g', '0 h', '!0 )', '0  i', '1 j', '!1 k', '!2 {', '!2 n', '0 }']),
     // (and by its type: a variable's, a parameter's, a member's)
@@ -724,6 +727,8 @@ const cases: Case[] = [
     // the brackets of an array, a tuple and an index are brackets, and what stands behind `[]` goes on as before
     ['type A = [];', '[] meta.brace.square'],
     ['type A = readonly [] | B;', '[] meta.brace.square', 'B entity.name.type'],
+    // (round ones have a second name: Catppuccin gives a type's region a colour)
+    ['let a: (B | C);', '( punctuation.bracket.round', ') punctuation.bracket.round'],
     ['type A = B[C][];', '[ meta.brace.square', '] meta.brace.square', '[] meta.brace.square'],
     ['type A = (B | C)[] | D;', '[] meta.brace.square', 'D entity.name.type'],
     ['function f<A extends B[] = []>(c) {}', '[] meta.brace.square', 'c variable.parameter'],

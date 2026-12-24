@@ -42,7 +42,7 @@ A TextMate grammar written by hand has no completeness theorem — there is no e
 of "everything it should match." Monogram's does, because `generateTmLanguage` consumes a
 value of a **closed union**: `RuleExpr` has 15 constructors and `TokenPattern` has 10
 (`src/grammar/types.ts`), plus the finite config records (`TokenDecl`, `MarkupConfig`,
-`IndentConfig`, `NewlineConfig`, the Pratt tables, `scopeOverrides`, `canonicalRepoNames`,
+`IndentConfig`, `NewlineConfig`, the Pratt tables, `scopeOverrides`, `textmateScopes`, `canonicalRepoNames`,
 `aliasScopes`, `expressionRule`, `manifest`). An *obligation* is induced by a
 constructor-occurrence or a config-field-occurrence. So completeness reduces to: **for each
 obligation generator, the generator has a discharging, reachable emission** — three

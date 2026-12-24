@@ -180,12 +180,12 @@ export const tests: TestCase[] = [
     ],
   },
   {
-    label: '#770: function call parens are punctuation',
+    label: '#770: function call parens are brackets',
     input: 'foo(x)',
     checks: [
       { text: 'foo', scope: 'entity.name.function' },
-      { text: '(', scope: 'punctuation.bracket.round' },
-      { text: ')', scope: 'punctuation.bracket.round' },
+      { text: '(', scope: 'meta.brace.round' },
+      { text: ')', scope: 'meta.brace.round' },
     ],
   },
 
