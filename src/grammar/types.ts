@@ -1056,7 +1056,9 @@ export interface Grammar<R extends string = string> {
   // `{scopeName, patterns:[{include: <this.scopeName>}]}` wrappers). HTML declares
   // text.html.derivative this way — the embedded-fragment scope Vue/markdown/pug inject onto;
   // VS Code ships it as a separate grammar for the same reason. gen-textmate emits one file each.
-  aliasScopes?: { scope: string; file: string }[];
+  // `language`: an editor draws the files of the language with this one, so that what other extensions inject into its name
+  // (VS Code finds injections by the name of the grammar a file is opened with) is drawn in them.
+  aliasScopes?: { scope: string; file: string; language?: true }[];
   // Repository-key NAMING CONSTRAINT ("限制器"): a DATA map { OFFICIAL key name → the structural
   // key(s) gen-textmate derived for the SAME construct }. For Monogram's source.ts to be a repository-level
   // DROP-IN, the key NAMES external grammars `#include` (`source.ts#type`, `#qstring-double`,

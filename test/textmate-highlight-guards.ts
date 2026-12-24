@@ -24,15 +24,20 @@ const grammarFiles: Record<string, string> = {
   'source.js': 'javascript.tmLanguage.json',
   'source.js.jsx': 'javascriptreact.tmLanguage.json',
   'text.html.basic': 'html.tmLanguage.json',
+  'text.html.derivative': 'html-derivative.tmLanguage.json',
 };
 
-function makeRegistry(): InstanceType<typeof Registry> {
+/** `injected`: grammars of other extensions, given for `text.html.derivative` as their `injectTo` says. */
+function makeRegistry(injected: vsctm.IRawGrammar[] = []): InstanceType<typeof Registry> {
   return new Registry({
+    getInjections: scopeName => scopeName === 'text.html.derivative' ? injected.map(i => i.scopeName) : undefined,
     onigLib: Promise.resolve({
       createOnigScanner: (p: string[]) => new OnigScanner(p),
       createOnigString: (s: string) => new OnigString(s),
     }),
     loadGrammar: async (scopeName: string) => {
+      const other = injected.find(i => i.scopeName === scopeName);
+      if (other) return other;
       const file = grammarFiles[scopeName];
       return file ? parseRawGrammar(readFileSync(file, 'utf-8'), file) : null;
     },
@@ -827,6 +832,16 @@ for (const c of cases) {
       const base = JSON.parse(text).repository ? text : readFileSync('html.tmLanguage.json', 'utf-8');
       const scopes = [...Object.keys(g.embeddedLanguages ?? {}), ...(g.unbalancedBracketScopes ?? []), ...Object.keys(g.tokenTypes ?? {}).flatMap(k => k.split(' '))];
       for (const scope of scopes) if (!new RegExp(`[" ]${scope.replace(/\./g, '\\.')}[." ]`).test(base)) fail(`${g.scopeName}: the manifest names ${scope}, which the grammar never writes`);
+    }
+    // Other extensions draw their part of a page (a template's `{{ }}`) by an injection into `text.html.derivative`. An editor
+    // looks for injections under the name of the grammar the file was opened with, not under the names that one includes.
+    {
+      const opened: string[] = contributes.grammars.filter((g: { language?: string }) => g.language === 'html').map((g: { scopeName: string }) => g.scopeName);
+      const hole = parseRawGrammar(JSON.stringify({ scopeName: 'hole', injectionSelector: 'L:text.html.derivative -comment', patterns: [{ match: '\\{\\{.*?\\}\\}', name: 'meta.hole' }] }), 'hole.json');
+      const g = await makeRegistry([hole]).loadGrammar(opened[0]);
+      const line = '<p title="{{ a }}">{{ b }}</p><!-- {{ c }} -->';
+      const drawn = g!.tokenizeLine(line, INITIAL).tokens.filter(t => t.scopes.includes('meta.hole')).map(t => line.slice(t.startIndex, t.endIndex));
+      if (opened.length === 1 && drawn.join() === '{{ a }},{{ b }}') passed++; else fail(`html: opened with ${opened}, an injection into text.html.derivative draws ${drawn.join() || 'nothing'}`);
     }
     // The language VS Code takes at the START of a line decides which comment Ctrl+/ writes: `//` between the attributes of a
     // tag over lines, `{/* */}` between its children (which is a syntax error between attributes).

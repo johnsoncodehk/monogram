@@ -870,7 +870,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack)
   whitespace?: 'token';   // whitespace is text the tokens read, not skipped between them (Grammar.whitespace)
   expression?: RuleRef;   // the rule that produces an EXPRESSION: parses the `${…}` holes of every bare template-token reference (see withHoles), and enables a derived `#expression` sub-grammar (expression-only embeds)
-  aliasScopes?: { scope: string; file: string }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative)
+  aliasScopes?: { scope: string; file: string; language?: true }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative); `language`: the one an editor opens files with
   canonicalRepoNames?: Record<string, string | string[]>;  // official repo KEY NAME → structural key(s) for the SAME construct; gen-textmate RENAMES the structural key (or synthesises a union wrapper) to emit the official name natively (the 限制器; see Grammar.canonicalRepoNames)
   manifest?: import('./grammar/types.ts').ContributesManifest;  // VS Code `contributes` packaging (emits a pasteable snippet)
   treeSitterConflicts?: string[][];  // tree-sitter GLR conflict tuples for THIS grammar (see Grammar.treeSitterConflicts)

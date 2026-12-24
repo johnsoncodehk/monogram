@@ -2733,11 +2733,11 @@ export function generateContributes(grammar: Grammar): ContributesSnippet {
     ...(man?.unbalancedBracketScopes ? { unbalancedBracketScopes: man.unbalancedBracketScopes } : {}),
   };
   const grammars: ContributesSnippet['grammars'] = [
-    { language: grammarName, scopeName, path: `./${grammarName}.tmLanguage.json`, ...packaging },
+    { ...(grammar.aliasScopes?.some(a => a.language) ? {} : { language: grammarName }), scopeName, path: `./${grammarName}.tmLanguage.json`, ...packaging },
     // Each injection (thin stub) loads into its declared host grammars (injectTo).
     ...(man?.injections ?? []).map(inj => ({ scopeName: inj.scopeName, path: `./${inj.scopeName}.tmLanguage.json`, injectTo: inj.injectTo })),
-    // Alias grammars (e.g. text.html.derivative) — re-exports, no language/injectTo.
-    ...(grammar.aliasScopes ?? []).map(a => ({ scopeName: a.scope, path: `./${a.file}.tmLanguage.json`, ...packaging })),
+    // Alias grammars (e.g. text.html.derivative): re-exports, no injectTo; one of them may be the language's.
+    ...(grammar.aliasScopes ?? []).map(a => ({ ...(a.language ? { language: grammarName } : {}), scopeName: a.scope, path: `./${a.file}.tmLanguage.json`, ...packaging })),
   ];
   return {
     // File extensions are declared, never guessed for a grammar with no manifest.

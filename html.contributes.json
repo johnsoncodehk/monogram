@@ -12,7 +12,6 @@
     ],
     "grammars": [
       {
-        "language": "html",
         "scopeName": "text.html.basic",
         "path": "./html.tmLanguage.json",
         "embeddedLanguages": {
@@ -24,6 +23,7 @@
         }
       },
       {
+        "language": "html",
         "scopeName": "text.html.derivative",
         "path": "./html-derivative.tmLanguage.json",
         "embeddedLanguages": {
