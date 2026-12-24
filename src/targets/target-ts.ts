@@ -7,9 +7,10 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
+import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
 import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, slashReaders, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import { type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -2843,7 +2844,8 @@ function _mkSame(): boolean { return mkNames(_mk, ${lidOf(ids, m.back.open)}, ${
 // Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
 let TRAIL_VERIFY = false;
 function trailRuntimeTs(ir: ParserIR, recovery: boolean, guessFn: string): string {
-  const cap = hasRebind(ir), tf = tplCookedUsed(ir);
+  const cap = hasRebind(ir), tf = tplCookedUsed(ir), mend = recovery && hasMend(ir);
+  const gw = gwTs(ir, '_gw'), lexT = mend ? 'lexT()' : `lexAll(_src${gw}, true)[0]`, lexOf = mend ? `(_tot ? lexT() : lexAll(_src${gw})[0])` : `lexAll(_src${gw}, _tot)[0]`;
   return `${recovery ? `let _tot = false, _gid = 0;
 const _lgi: number[] = [];
 function enGen(): number { return _lg.length === 0 ? 0 : _lgi[_lg.length - 1]!; }
@@ -2881,8 +2883,8 @@ ${TRAIL_VERIFY ? `  kpOld(m, 0, 0);
 }
 function kpOld(m: number, _lo: number, _hi: number): void {
   const l = _lg.splice(m)${hasSlashSkips(ir) ? ', s = _sl, o = _slOf' : ''}; _so = [];
-  const t = lexAll(_src${gwTs(ir, '_gw')}, _tot)[0];
-  ${TRAIL_VERIFY ? `const same = (a: Tok[]): void => { const u = lexAll(_src${gwTs(ir, '_gw')}, _tot)[0]; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error('a token list is not what the text lexes to'); };\n  same(t); ` : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l); _so = [];${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''} ${hasSlashSkips(ir) ? '_sl = s; _slOf = o;' : ''}
+  const t = ${lexOf};
+  ${TRAIL_VERIFY ? 'const same = (a: Tok[]): void => { const u = ' + lexOf + '; if (a.length !== u.length || !a.every((x, i) => tok_eq(x, u[i]!))) throw new Error(\'a token list is not what the text lexes to\'); };\n  same(t); ' : ''}_kp.push({ o: 0, l: _lg.slice(), g: lgGen(m), t }); _lg.push(...l); _so = [];${TRAIL_VERIFY ? ` same(${hasRebind(ir) ? '_cc >= 0 ? _cf : toks' : 'toks'});` : ''} ${hasSlashSkips(ir) ? '_sl = s; _slOf = o;' : ''}
 }
 function kpToks(e: number): number { return _kp[e]!.t.length; }
 function kpTok(e: number, i: number): number { return _kp[e]!.t[i]!.off; }
@@ -2927,11 +2929,11 @@ function kpLen(e: number): number { return e < 0 ? _kl.length : _kp[e]!.l.length
 function kpAt(e: number, k: number): number { return e < 0 ? _kl[k]! : _kp[e]!.l[k]!; }
 function kpKeep(o: number, i: number): void { _kp.push({ o, l: _kl, g: _kg, t: toks.slice(i) }); }
 function kpTake(e: number, c: number): void { toks = toks.slice(0, c).concat(_kp[e]!.t); _kp.splice(e, 1); }
-function kpLex(): number { const u = toks; toks = lexAll(_src${gwTs(ir, '_gw')}, true)[0]; let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++; return q; }
+function kpLex(): number { const u = toks; toks = ${lexT}; let q = 0; while (q < u.length && q < toks.length && tok_eq(u[q]!, toks[q]!)) q++; return q; }
 function kpSame(i: number): number { const t = _kp[_kp.length - 1]!.t; let q = i; while (q < toks.length && q - i < t.length && tok_eq(toks[q]!, t[q - i]!)) q++; return q; }
 function kpNow(): void { _kl = _lg.slice(); _kg = enGen(); }
 function kpCut(): void { _kp.shift(); }
-${TRAIL_VERIFY ? `function kpCheck(): void { const t = lexAll(_src${gwTs(ir, '_gw')}, true)[0]; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n` : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
+${TRAIL_VERIFY ? "function kpCheck(): void { const t = " + lexT + "; if (t.length !== toks.length || !t.every((x, i) => tok_eq(x, toks[i]!))) throw new Error('a kept token list is not what the text lexes to'); }\n" : ''}` : ''}function toksNew(): void {${hasRebind(ir) ? ' rbmNew();' : ''}${hasSlashSkips(ir) ? ' _slOf = null;' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = 0;' : ''} }
 ${relexCuts(ir) ? `let _cutAsk = false, _cutOpen = false;
 // Not an error of the text: an edit's lexing stopped here, where the parser has refused the text already.
 function cutOff(e: LexErr | null): boolean { return e !== null && e.kind === ${E_CUT}; }
@@ -3172,7 +3174,7 @@ function enOpLid(): number { _ropLid = _opLid(peek()!); return _ropLid; }
 function enLeafOpN(): void { opLeafW(peek()!, _ropLid); pos += _opN; }
 function enLeafOp(): void { leafSlotW('$operator', peek()!); pos++; }
 function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++; }
-function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
+${hasElementRegion(ir) ? "function enPeekLines(): boolean { const t = peek()!; return _src.slice(t.off, t.end).includes('\\n'); }\n" : ''}function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
 ${ir.container && !ir.container.back ? `// the open containers of the interpreted frames
 let _opens: number[] = [];
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
@@ -3222,7 +3224,11 @@ ${shared.recoveryFamily(ir, undefined, verify, recRowsTs(ir))}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
-${recoveryEngineTs(ir, verify)}
+${hasMend(ir) ? `${shared.mendFamily(ir)}
+// _md: the recovering parse reads the mended lex; _mdd: it did.
+let _md = false, _mdd = false;
+function lexT(): Tok[] { return _md ? mendToks(_src${gwTs(ir, '_gw')}) : lexAll(_src${gwTs(ir, '_gw')}, true)[0]; }
+` : ''}${recoveryEngineTs(ir, verify)}
 /** A diagnostic: a span of the source, its message, and a related location (relOff >= 0). */
 export type Diagnostic = { offset: number; end: number; message: string; related?: { offset: number; end: number; message: string } };
 function diagnosticOf(src: string, d: Diag): Diagnostic {
@@ -3300,8 +3306,8 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 // the caller's: it needs a strict lex.${ir.slash ? `
 // A run that demanded a slash form began with the total lex's tokens and went on with the strict lex's. For some texts (an element that does
 // not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start (strictOf).` : ''}
-function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
-  _src = src;
+function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>${hasMend(ir) ? ', mend = true' : ''}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _src = src;${hasMend(ir) ? ' _md = _mdd = false;' : ''}
   _rwork = [0, 0, 0, 0];
   toks = ts;${ir.slash ? ` _tot = soft; kpEnd();
   // The lexer diagnostics of the stream the parse ended on: lexd, or where it demanded slash forms its own.
@@ -3314,7 +3320,12 @@ ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${i
   // (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again)
   if (toks !== ts) { toks = ts; toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} } _tot = true; kpEnd();
   _mks.length = 0; _mt = null; lgTaken = false;` : ''}
-  if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
+${hasMend(ir) ? `  const ts0 = ts, lexd0 = lexd;
+  if (mend && mendAsk(src, ts)) {
+    const mts = mendToks(src${gwTs(ir, '_gw')});
+    if (mendToks_r1) { ts = toks = mts;${ir.slash ? ' toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} _md = _mdd = true;${SITES ? ' _ob = null;' : ''} lexd = lexDiagnostics(src, ts, lexFlags(src, ts)); }
+  }
+` : ''}  if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
   lookReset();
   _builder = builder;
@@ -3325,7 +3336,7 @@ ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${i
   _steps = 0; _scanned = 0;${REC_ROWS ? `
   // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
   if (_rec) { _tn = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
-  riTotal();${REC_ROWS ? `
+  riTotal();${hasMend(ir) ? ' _md = false;' : ''}${REC_ROWS ? `
   if (_rec) { _rowsKept = _tn;${ENTRY_SITES ? ' _rcv = false;' : ''} }` : ''}
   const sole = _soleOk(0);
   const rec = sole ? _sole(0) as H : null;
@@ -3335,7 +3346,9 @@ ${ir.slash ? '  kpEnd();\n' : ''}  if (root !== null) return { root, errors: ${i
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
   _rwork = [_steps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _scanned];
   ${ir.slash ? 'kpEnd(); _lg.length = 0;   // (the lexer reads the log only during a parse)\n  const lx = lexdOf();\n  const all = lx.length === 0 ? errors : [...lx, ...errors].sort' : 'const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort'}((a, b) => a.offset - b.offset);
-  return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
+${hasMend(ir) ? `  // (a rejected text whose mended tokens need no repair: its own tokens say what is wrong)
+  if (_mdd && all.length === 0) { toks = ts0;${ir.slash ? ' toksNew();' : `${hasRebind(ir) ? ' rbmNew();' : ''}${hasBracketCells(ir) ? ' bmOpen();' : ''}`}${hasFailMemo(ir) ? ' cfmOpen();' : ''} return parseTotalToks(src, ts0, soft, lexd0, builder, false); }
+` : ''}  return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
 /** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */
 function lexDiagnostics(src: string, toks: Tok[], flags: number[]): Diagnostic[] {
@@ -3373,8 +3386,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
-  let soft = false;${ir.slash ? `
-  // The list the tree's leaves are of, where its parse demanded a slash form (else null: ts, the list an edit relexes).
+  let soft = false;${ir.slash || hasMend(ir) ? `
+  // The list the tree's leaves are of, where its parse read another than ts, the list an edit relexes (a demanded slash form, the mending lex).
   let own: Tok[] | null = null;` : ''}
   let strictOfSoft: { d: Diagnostic${ir.slash ? ' | undefined' : ''} } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
@@ -3382,7 +3395,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(${ir.goals ? 'goal' : ''}); try {
     strictOfSoft = null;
-    soft = false;${ir.slash ? ' own = null;' : ''}
+    soft = false;${ir.slash || hasMend(ir) ? ' own = null;' : ''}
     if (err !== null) {${SITES ? `
       st.tb = null; st.th = [];` : ''}
       // parseTotal's: no root, and parse()'s error (the strict lex's)
@@ -3399,8 +3412,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length, newN, text.length);
     } else siteBegin(st, false, 0, 0, 0, 0, ts.length, text.length);
-    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.slash ? ' if (_mt !== null) own = toks;' : ''}${SITES ? `
-    ${REC_ROWS ? `if (!soft) {
+    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.slash ? ` if (_mt !== null${hasMend(ir) ? ' || _mdd' : ''}) own = toks;` : hasMend(ir) ? ' if (_mdd) own = toks;' : ''}${SITES ? `
+    ${hasMend(ir) ? 'if (_mdd) { if (!soft) siteEnd(st, false); return 0; }\n    ' : ''}${REC_ROWS ? `if (!soft) {
       // (a recovered tree's table is kept too: its rows are native parses of their tokens)
       const reused = siteEnd(st, true);${ENTRY_SITES ? `
       st.rec = ${ir.slash ? 'tree.errors.length > 0' : 'tree.strict !== undefined'};` : ''}
@@ -3419,8 +3432,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
-    tokens(): Token[] { return ${ir.slash ? '(own ?? ts)' : 'ts'}.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
-    lexDiagnostics(): Diagnostic[] { return ${ir.slash ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
+    tokens(): Token[] { return ${ir.slash || hasMend(ir) ? '(own ?? ts)' : 'ts'}.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
+    lexDiagnostics(): Diagnostic[] { return ${ir.slash || hasMend(ir) ? 'own !== null ? lexDiagnostics(text, own, lexFlags(text, own)) : ' : ''}lexDiagnostics(text, ts, flags); },
     lexError(): ParseError | null { return err === null ? null : lexError(text, err); },
     root(): Cst | null { return tree.root; },
     errors(): Diagnostic[] { return tree.errors; },

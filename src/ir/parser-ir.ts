@@ -5007,6 +5007,8 @@ export const nudLowForm = (r: PrattRule, i: number): AssignForm => {
 };
 /** The grammar has a prefix-shaped NUD bracket or sequence arm (PrattRule.nudSeqForm): its form is not FORM_TARGET. */
 export const hasUnaryNud = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && (r.nudBracketForm.some((f) => f !== FORM_TARGET) || r.nudSeqForm.some((f) => f !== FORM_TARGET)));
+/** Whether elements are entered from code (JSX), not the text's root (markup): recoveryTables' attribute lists, mend-family.ts. */
+export const hasElementRegion = (ir: Pick<ParserIR, 'elements'>): boolean => !!ir.elements && ir.elements.entry !== 'root';
 export const hasRebind = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.ledRebind.some((x) => x !== null));
 /** The re-bind's brackets (the interpreter's matchMixfixLed counts `( [ {` against `) ] }`): the
  *  literal ids of those that are the grammar's literals (a text no literal has is no token's). */
@@ -5589,10 +5591,11 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 // A new kind of step or of Pratt arm is one more op / tag: the interpreter's dispatch on it is
 // an addition.
 export const REC_RD = 0, REC_PRATT = 1;
+// (REC_S_ENDED: a REC_S_STAR with two cells more, FIRST signatures: the tokens that end its list, and others no such list holds)
 // (REC_S_KEPT: a failure-memo site (planFailMemo): [id, 1 for a cut candidate's arm, its steps])
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_KEPT = 27, REC_S_RECODE = 28, REC_S_RETAG = 29;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_KEPT = 27, REC_S_RECODE = 28, REC_S_RETAG = 29, REC_S_ENDED = 30;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -5611,12 +5614,13 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // rule rid's alternatives a..b are one candidate, a's guard and then `list` = P, then LONGEST of the
 // suffixes [REC_S_LONGEST n list*] (inside the container's REC_S_MK when P ends in one), as
 // shareCond prints it; the interpreter takes it where its frame is strict (recovery-family.ts riRdIn).
+// ended: the table has a REC_S_ENDED step.
 // slash: the trailer cell of the trail's hooks (trail.algo.ts) where the grammar has slash forms and the
 // target prints the trail (`trail`), else -1: [regex kid, nLits, lid*, then per rule id -1 (it reaches no
 // read of a slash form: slashReaders) or a reference to [nud, led, then per candidate in the interpreter's
 // order: 1 where the native candidate carries the hooks (slashReaders' arm)]]; nud 1: its NUD
 // demands the regex token at a slash literal, led 1: its LED loop demands division at the regex token.
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; slash: number };
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; slash: number; ended: boolean };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:
@@ -5689,16 +5693,21 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
     return tagOpenLit !== null && r !== undefined && r.kind === 'rd' && r.altFirst.length > 0 && r.altFirst.every((f) => f !== null && f.toks.length === 0 && f.lits.length === 1 && f.lits[0] === tagOpenLit);
   };
   const shared = new Map<number, number>();
-  const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
+  // The attribute list of a tag entered from code (ElementPlan): the repetition in front of the tag's end. The lexer says where a tag
+  // ends, so between two attributes there is none of the end's tokens, nor a token of the element's children or of another tag.
+  const region = hasElementRegion(ir) ? ir.elements : null;
+  let ended = false;
+  const tagEnd = (s: Step | undefined): boolean => region !== null && s !== undefined && (s.t === 'lit' ? s.value === region.tagClose : s.t === 'tok' && s.name === region.selfClose);
+  const list = (steps: Step[]): number => { const offs = steps.map((s, i) => step(s, tagEnd(steps[i + 1]))); return emit([offs.length, ...offs.map(ref)]); };
   // An attempt's steps under its failure-memo site (planFailMemo; none: as they are), as a list of one step, or as a step.
   const keptStep = (id: number, list: number, cut = false): number => emit([REC_S_KEPT, id, cut ? 1 : 0, ref(list)]);
   const under = (id: number | null | undefined, list: number, cut = false): number => (id === null || id === undefined ? list : emit([1, ref(keptStep(id, list, cut))]));
   const kept = (id: number | null | undefined, steps: Step[], cut = false): number => under(id, list(steps), cut);
-  function step(s: Step): number {
+  function step(s: Step, ends = false): number {
     const sh = 'share' in s ? s.share : undefined;
     if (sh !== undefined) {
       let body = shared.get(sh);
-      if (body === undefined) { const { share: _, ...plain } = s as Step & { share: number }; body = step(plain as Step); shared.set(sh, body); }
+      if (body === undefined) { const { share: _, ...plain } = s as Step & { share: number }; body = step(plain as Step, ends); shared.set(sh, body); }
       return emit([REC_S_SHARED, sh, ir.forms.buildShared[sh] ? 1 : 0, ref(body)]);
     }
     switch (s.t) {
@@ -5707,7 +5716,10 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
       case 'tok': return s.hole === undefined ? emit([REC_S_TOK, kidOf(ids, s.name)]) : emit([REC_S_TPLTOK, kidOf(ids, s.name), rid(s.hole), s.lv ? 1 : 0]);
       case 'rule': return emit([REC_S_RULE, rid(s.name), tagRule(s.name) ? 1 : 0, s.lv ? 1 : 0]);
       case 'ruleBp': return emit([REC_S_RULEBP, rid(s.name), s.bp, s.lv ? 1 : 0]);
-      case 'star': { const b = s.fmemo === undefined ? step(s.step) : keptStep(s.fmemo, list([s.step])); return emit([REC_S_STAR, s.guard ?? -1, ref(b)]); }
+      case 'star': { const b = s.fmemo === undefined ? step(s.step) : keptStep(s.fmemo, list([s.step]));
+        if (region === null || !ends || s.guard === undefined) return emit([REC_S_STAR, s.guard ?? -1, ref(b)]);
+        ended = true;
+        return emit([REC_S_ENDED, s.guard, ref(b), ref(firstSig({ lits: [region.tagClose], toks: [region.selfClose] })), ref(firstSig({ lits: [region.tagOpen], toks: [region.closeTag, ...(region.text ? [region.text] : [])] }))]); }
       case 'opt': { const b = kept(s.fmemo, s.steps); return emit([REC_S_OPT, s.guard ?? -1, ref(b)]); }
       case 'sep': { const b = s.fmemo === undefined ? step(s.elem) : keptStep(s.fmemo, list([s.elem])); return emit([REC_S_SEP, s.guard ?? -1, ref(b), sepDelimLid(ids, s.delim)]); }
       case 'altlit': return emit([REC_S_ALTLIT, s.opts.length, ...s.opts.map((o) => lid(o.value))]);
@@ -5760,8 +5772,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
     const at = emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
     for (const g of altShares(r)) {
       const longest = emit([REC_S_LONGEST, g.rests.length, ...g.rests.map((b, i) => ref(kept(g.fmemos?.[i], b)))]);
-      const tail = g.mk === null ? longest : emit([REC_S_MK, ref(emit([g.mk.length + 1, ...g.mk.map(step).map(ref), ref(longest)])), 0]);
-      groups.push(rid(r.name), g.arms[0]!, g.arms[g.arms.length - 1]!, ref(under(ms.alt[g.arms[0]!]!, emit([g.pre.length + 1, ...g.pre.map(step).map(ref), ref(tail)]))));
+      const tail = g.mk === null ? longest : emit([REC_S_MK, ref(emit([g.mk.length + 1, ...g.mk.map((s) => step(s)).map(ref), ref(longest)])), 0]);
+      groups.push(rid(r.name), g.arms[0]!, g.arms[g.arms.length - 1]!, ref(under(ms.alt[g.arms[0]!]!, emit([g.pre.length + 1, ...g.pre.map((s) => step(s)).map(ref), ref(tail)]))));
     }
     return at;
   }
@@ -5901,5 +5913,5 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   }
   const head = [errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex];
   data[2 + n] = emit([...head, ...shares, ...slash]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, slash: slash.length ? head.length + shares.length : -1 };
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, slash: slash.length ? head.length + shares.length : -1, ended };
 }

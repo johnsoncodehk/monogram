@@ -196,6 +196,7 @@ export type TsLib = {
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
   createDoc(src: string, opts?: { validate?: boolean; builder?: unknown; goal?: string }): TsDoc;
   __lexTotalAs?(src: string, forms: [number, boolean][]): ReturnType<TsLib['tokenize']>;
+  __mended?(): boolean;
   /** tok-spans in process (TS_TOK_SPANS). */
   __tok_spans(src: string): string | null;
   parseTotal(src: string, builder: unknown, opts?: { goal?: string }): TsTotal;
@@ -404,6 +405,7 @@ export type Runner = {
   lexToks?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
   /** (TS target) the tokens total parsing reads (tokenizeTotal: a total lex), or null where none is emitted or it stops. */
   /** (forms: slashes read as said, by offset; true: the regex token) */
+  // (forms: as the recovering parse reads it, recovery-contract.ts lexAsOf; none: the lexer's own reading)
   lexTotal?: (src: string, forms?: [number, boolean][]) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
 };
 // One parseTotal outcome: accepted (a tree and no diagnostic), whether it gave a tree, each
@@ -698,7 +700,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs, goal) => srcs.map((src) => tsTotal(tsLib, src, goal)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
-    lexTotal: (src, forms) => { try { return (forms ? tsLib.__lexTotalAs!(src, forms) : (tsLib.tokenizeTotal ?? tsLib.tokenize)(src)).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
+    lexTotal: (src, forms) => { try { return (forms && tsLib.__lexTotalAs ? tsLib.__lexTotalAs(src, forms) : (tsLib.tokenizeTotal ?? tsLib.tokenize)(src)).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {

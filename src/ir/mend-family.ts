@@ -1,0 +1,224 @@
+// The mending lex: how the recovering parse reads a text whose elements do not close.
+//
+// The lexer of an element region (ElementPlan) leaves a tag at its tagClose and a hole at its holeClose. In a text where one of them
+// is missing it never leaves: the close tags behind it are read as code, and everything to the end of the text is misread though nothing
+// is wrong with it. mendToks lexes such a text again and closes what the text shows to be open:
+//   - a tag ends at a tagOpen that cannot stand in it (type arguments stand right behind the tag's name, an element behind the
+//     attribute assign; nothing else does, and in a close tag nothing at all);
+//   - `</name>` closes the nearest open element of that name (of the MEND_NEAR nearest elements), and what is open inside it: elements, a tag, a hole. The hole then ends at
+//     the end of its own line (the first one at the hole's level) and the text behind it is the element's again;
+//     It is stray, and closes nothing here, where what is open inside that element still ends behind it, before the element's name closes
+//     again: a tag by a tagClose before the next tagOpen (not one behind the attribute assign: `=>` in the code behind the outermost element), an element by its own close tag. Not found within MEND_AHEAD: not stray. A
+//     `</name>` in a tag that names no open element is stray where a second tagClose follows its own before the next tagOpen. In a tag
+//     that holds open type arguments none is stray: they are the next tag, and it is that one's text. The lexer reads a stray one as it
+//     does in any text;
+//   - type arguments a tag was ended behind are none: the tag ends in front of them (`<a` typed before `<b c="">`).
+//   - `/>` read as code in a tag's hole ends the hole too. A hole in a tag that is no attribute's value (it stands behind no `=`) and
+//     does not close ends right behind its holeOpen: the attributes behind it are the tag's, and a tag lexes what may begin in such a
+//     hole (a spread) as code does.
+// A hole and type arguments go back in the text, MEND_BACKS times at most.
+//
+// It runs only on a text the strict parse has rejected (a valid text can hold `</a>` in a regular expression in a hole), and only where
+// mendAsk finds a trace of it, so no other text pays. It is the lexer's own steps (relex-family.ts lexStep) with the frame stack changed
+// between two of them: the lexer knows nothing of it. A root region has no such texts: its lexer leaves every tag at the next tagClose
+// and counts no elements.
+import { type ParserIR, buildLexIdPlan, hasElementRegion, kidOf, lidOf } from './parser-ir.ts';
+import type { Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
+import { printFns } from './algo-ir.ts';
+import { LEX_ERR, type RelexMode, goalPar, lexStep, relexMode, softErr, stateLets } from './relex-family.ts';
+
+export const MEND_ASK = 'mendAsk', MEND_TOKS = 'mendToks', MEND_NAME = 'mendName', MEND_STRAY = 'mendStray';
+const MEND_BACKS = 8, MEND_NEAR = 64;
+// How many characters behind a close tag are read for the end of what it would close with it. In 7,693 real TSX files the next close tag of the
+// same name is nearer than this at 93 % of the line starts inside a `<div>` (1,024: 70 %).
+const MEND_AHEAD = 4096;
+/** Whether a grammar's recovering parse has a mending lex. */
+export const hasMend = (ir: ParserIR): boolean => hasElementRegion(ir) && relexMode(ir).window;
+
+type Ex = Expr | string;
+const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
+const I = (v: number): Expr => ({ k: 'int', v }), T: Expr = { k: 'bool', v: true }, F: Expr = { k: 'bool', v: false };
+const bin = (op: Extract<Expr, { k: 'bin' }>['op']) => (a: Ex, b: Ex): Expr => ({ k: 'bin', op, a: x(a), b: x(b) });
+const add = bin('add'), sub = bin('sub'), shr = bin('shr'), shl = bin('shl'), lt = bin('lt'), le = bin('le'), gt = bin('gt'), ge = bin('ge'), eq = bin('eq'), ne = bin('ne'), or = bin('or'), band = bin('band');
+const and = (...es: Ex[]): Expr => es.map(x).reduce((a, b) => ({ k: 'bin', op: 'and', a, b }));
+const not = (e: Ex): Expr => ({ k: 'not', e: x(e) });
+const len = (e: Ex): Expr => ({ k: 'len', e: x(e) }), at = (list: string, i: Ex): Expr => ({ k: 'at', list: x(list), i: x(i) });
+const tok = (i: Ex, f: TokInt): Expr => ({ k: 'tokInt', t: at('toks', i), f });
+const code = (i: Ex): Expr => ({ k: 'code', s: x('src'), i: x(i) }), hasAt = (i: Ex, lit: string): Expr => ({ k: 'hasAt', s: x('src'), i: x(i), lit });
+const litLen = (lit: string): Expr => ({ k: 'litLen', lit });
+const let_ = (name: string, ty: 'int' | 'bool' | 'toks' | 'ints', init: Ex): Stmt => ({ k: 'let', name, ty, init: x(init) });
+const set = (name: string, e: Ex): Stmt => ({ k: 'set', name, e: x(e) });
+const setAt = (list: string, i: Ex, e: Ex): Stmt => ({ k: 'setAt', list, i: x(i), e: x(e) });
+const if_ = (c: Ex, then: Stmt[], els?: Stmt[]): Stmt => ({ k: 'if', c: x(c), then, ...(els ? { else: els } : {}) });
+const while_ = (c: Ex, body: Stmt[]): Stmt => ({ k: 'while', c: x(c), body });
+const push = (list: string, ...es: Ex[]): Stmt[] => es.map((e): Stmt => ({ k: 'push', list, e: x(e) }));
+const cut = (list: string, n: Ex): Stmt => ({ k: 'truncate', list, n: x(n) });
+const ret = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
+const newList = (ty: 'toks' | 'ints'): Expr => ({ k: 'newList', ty });
+
+function mendFns(ir: ParserIR, m: RelexMode): Fn[] {
+  const e = ir.elements!, ids = buildLexIdPlan(ir), open = lidOf(ids, e.tagOpen);
+  // the sub-state of an element frame: 0 its children, 1 an open tag, 2 a close tag (lex-family.ts EL_FRAME_FN)
+  const inChildren = (count: Ex): Expr => add(shl(count, I(4)), I(2));
+  // els: the elements, 4 ints each: the frame, the name's span in the text, the frame's element count (0: its tag is open).
+  // holes: the open holes, 4 ints each: the frame, the token behind its holeOpen, how many ints els had, and what it is: 0 among children, 1 it
+  // ends with its line, 2 an attribute's value, 3 in a tag behind no `=`.
+  const el = (i: Ex, f: number): Expr => at('els', f ? add(i, I(f)) : i), hole = (i: Ex, f: number): Expr => at('holes', f ? add(i, I(f)) : i);
+  const lastTok = (f: TokInt): Expr => tok(sub(len('toks'), I(1)), f);
+  // the last token's literal (lexer state where a regex context reads it)
+  const prev = m.regex ? 'prevLid' : 'prev';
+  const assign = lidOf(ids, '='), selfClose = e.closeMarker + e.tagClose;
+  // Token i is the closeMarker of a selfClose read as code (it need be no literal of the grammar). The frame below frame f is an open tag's (its low 4 bits).
+  const selfClosed = (i: Ex): Expr => and(eq(sub(tok(i, 'end'), tok(i, 'off')), litLen(e.closeMarker)), hasAt(tok(i, 'off'), selfClose));
+  const inTag = (f: Ex): Expr => and(gt(f, I(0)), eq(band(at('templateStack', sub(f, I(1))), I(15)), I(6)));
+  const c0 = (lit: string): Expr => I(lit.charCodeAt(0)), names = (at: Ex, k: Ex): Expr => ({ k: 'call', fn: MEND_NAME, args: [x('src'), x(at), x('els'), x(k)] });
+  const behind = (lit: string): Expr => add('g', litLen(lit));
+  const noArgs = e.tagOpenInTag ? [set('args', I(0))] : [];
+  const nameEnds = [...new Set([e.tagOpen, e.tagClose, e.closeMarker, e.holeOpen].filter(Boolean).map((l) => l.charCodeAt(0)))];
+  return [{
+    name: MEND_ASK, doc: '',   // whether toks show an element left open
+    params: [{ name: 'src', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['bool'],
+    body: [
+      { k: 'for', v: 'i', from: I(1), to: len('toks'), body: [if_(or(and(eq(tok(sub('i', I(1)), 'lid'), I(open)), eq(tok(sub('i', I(1)), 'end'), tok('i', 'off')), hasAt(tok('i', 'off'), e.closeMarker)), selfClosed('i')), [ret(T)])] },   // (not `x </* c */ y`)
+      ret(e.text ? and(gt(len('toks'), I(0)), eq(lastTok('kid'), I(kidOf(ids, e.text)))) : F),
+    ],
+  }, {
+    name: MEND_NAME, doc: '',   // whether element k's name stands at i, a tagClose behind it (in an open tag or a blank)
+    params: [{ name: 'src', ty: 'str' }, { name: 'i', ty: 'int' }, { name: 'els', ty: 'ints' }, { name: 'k', ty: 'int' }], ret: ['bool'],
+    body: [
+      let_('z', 'int', add('i', sub(el('k', 2), el('k', 1)))),
+      ret(and(lt('z', len('src')), or(hasAt('z', e.tagClose), and(le(code('z'), I(32)), eq(code(sub('i', I(1))), c0(e.tagOpen)))), eq({ k: 'substr', s: x('src'), a: x('i'), b: x('z') }, { k: 'substr', s: x('src'), a: el('k', 1), b: el('k', 2) }))),
+    ],
+  }, {
+    name: MEND_STRAY, doc: '',   // whether a close tag closes nothing: element i has its name, which begins at p (i -1: none has); e the innermost element, tag: its tag is open
+    params: [{ name: 'src', ty: 'str' }, { name: 'els', ty: 'ints' }, { name: 'i', ty: 'int' }, { name: 'e', ty: 'int' }, { name: 'p', ty: 'int' }, { name: 'tag', ty: 'bool' }], ret: ['bool'],
+    body: [
+      let_('g', 'int', 'p'), let_('shut', 'bool', F),
+      if_(ge('i', I(0)), [set('g', add(add('g', I(1)), sub(el('i', 2), el('i', 1))))]),   // (behind its own tagClose)
+      while_(and(lt('g', len('src')), lt('g', add('p', I(MEND_AHEAD)))), [
+        let_('c', 'int', code('g')),
+        let_('close', 'bool', and(eq('c', c0(e.tagClose)), ne(code(sub('g', I(1))), c0('=')))),
+        // (no element has its name: its own tagClose first, right behind the name)
+        if_(lt('i', I(0)), [
+          if_(or(eq('c', c0(e.tagOpen)), and(not('shut'), le('c', I(32)))), [ret(F)]), if_('close', [if_('shut', [ret(T)]), set('shut', gt('g', 'p'))]),
+        ], [if_(and('tag', 'close'), [set('shut', T)]),
+          if_(eq('c', c0(e.tagOpen)), [
+            if_(and('tag', not('shut')), [ret(F)]),
+            if_(hasAt('g', e.tagOpen + e.closeMarker), [
+              if_(names(behind(e.tagOpen + e.closeMarker), 'i'), [ret('shut')]),
+              if_(names(behind(e.tagOpen + e.closeMarker), 'e'), [set('shut', T)]),
+            ], [if_(and(not('shut'), names(behind(e.tagOpen), 'e')), [ret(F)])]),
+          ])]),
+        set('g', add('g', I(1))),
+      ]),
+      ret(F),
+    ],
+  }, {
+    name: MEND_TOKS, doc: 'src/ir/mend-family.ts.',
+    params: [{ name: 'src', ty: 'str' }, ...goalPar(m), ...(m.log ? [{ name: 'log', ty: 'log' as const }] : [])], ret: ['toks', 'bool'],
+    body: [
+      let_('toks', 'toks', newList('toks')), let_('els', 'ints', newList('ints')), let_('holes', 'ints', newList('ints')),
+      let_('did', 'bool', F), let_('backs', 'int', I(MEND_BACKS)), let_('pos', 'int', I(0)), ...(e.tagOpenInTag ? [let_('args', 'int', I(0))] : []), let_('nf0', 'int', I(0)), let_('sb0', 'int', I(-1)),
+      { k: 'let', name: 'err', ty: 'opt_LexErr', init: { k: 'none', rec: 'LexErr' } }, ...stateLets(m),
+      while_(and(lt('pos', len('src')), not({ k: 'isSome', e: x('err') })), [
+        let_('nf', 'int', len('templateStack')), let_('fr', 'int', I(0)), let_('sb', 'int', I(-1)),   // (sb -1: code)
+        if_(gt('nf', I(0)), [set('fr', at('templateStack', sub('nf', I(1))))]),
+        let_('count', 'int', shr('fr', I(4))),
+        ...(m.regex ? [] : [let_('prev', 'int', I(0)), if_(gt(len('toks'), I(0)), [set('prev', lastTok('lid'))])]),
+        if_(eq(band('fr', I(3)), I(2)), [set('sb', band(shr('fr', I(2)), I(3))), ...(e.directives ? [if_(eq('sb', I(3)), [set('sb', I(-1))])] : [])]),   // (a directive: code, or a body whose tags have frames of their own)
+        // what the last token did: a tag opened, a tag ended (an open tag's element is open now, any other's gone), a hole opened
+        if_(and(eq('sb', I(1)), eq(prev, I(open)), or(ne('sb0', I(1)), gt('nf', 'nf0'))), [
+          let_('b', 'int', 'pos'),
+          while_(lt('b', len('src')), [let_('c', 'int', code('b')), if_([I(32), ...nameEnds.map(I)].map((u, k) => (k ? eq : le)('c', u)).reduce(or), [{ k: 'break' }]), set('b', add('b', I(1)))]),
+          ...push('els', sub('nf', I(1)), 'pos', 'b', I(0)), ...noArgs,
+        ], [if_(and(eq('sb', I(0)), gt('sb0', I(0)), eq('nf', 'nf0'), gt(len('els'), I(0))), [
+          if_(and(eq('sb0', I(1)), eq(prev, I(lidOf(ids, e.tagClose)))), [let_('last', 'int', sub(len('els'), I(1))), setAt('els', 'last', 'count')], [cut('els', sub(len('els'), I(4)))]),
+        ])]),
+        if_(and(eq('fr', I(1)), gt('nf', 'nf0')), [
+          let_('kind', 'int', I(0)),
+          if_(inTag(sub('nf', I(1))), [set('kind', I(3)), if_(eq(tok(sub(len('toks'), I(2)), 'lid'), I(assign)), [set('kind', I(2))])]),
+          ...push('holes', sub('nf', I(1)), len('toks'), len('els'), 'kind'),
+        ]),
+        ...['els', 'holes'].map((l) => while_(and(gt(len(l), I(0)), ge(at(l, sub(len(l), I(4))), 'nf')), [cut(l, sub(len(l), I(4)))])),
+        let_('e', 'int', len('els')), set('e', sub('e', I(4))), let_('h', 'int', I(-1)), let_('i', 'int', I(-1)), let_('end', 'bool', F), let_('back', 'int', I(0)),
+        let_('q', 'int', 'pos'), let_('line', 'int', I(-1)), let_('slash', 'bool', F),
+        while_(lt('q', len('src')), [
+          let_('c', 'int', code('q')), if_(gt('c', I(32)), [{ k: 'break' }]), if_(and(lt('line', I(0)), eq('c', I(10))), [set('line', 'q')]),
+          set('q', add('q', I(1))),
+        ]),
+        if_(and(eq('fr', I(1)), gt(len('holes'), I(0)), eq(at('holes', sub(len('holes'), I(1))), I(1)), or(ge('line', I(0)), hasAt('q', selfClose))), [
+          set('end', T), ...(m.regex ? [set('slash', T)] : []), set('pos', 'q'), if_(ge('line', I(0)), [set('pos', 'line')]), set('nf', sub('nf', I(1))), set('count', I(-1)),
+        ], [
+          if_(and(gt('backs', I(0)), gt(len('holes'), I(0)), eq(at('holes', sub(len('holes'), I(4))), sub('nf', I(1))), gt(at('holes', sub(len('holes'), I(1))), I(1)), selfClosed(sub(len('toks'), I(1)))), [set('h', sub(len('holes'), I(4)))],
+          [if_(hasAt('q', e.tagOpen), [
+            set('slash', hasAt('q', e.tagOpen + e.closeMarker)), let_('p', 'int', add('q', litLen(e.tagOpen + e.closeMarker))),
+            // the nearest open element the close tag at q names
+            if_(and('slash', or(ne('sb', I(0)), eq('q', 'pos'))), [
+              set('i', 'e'),
+              while_(ge('i', I(0)), [
+                if_(and(gt(el('i', 3), I(0)), names('p', 'i')), [{ k: 'break' }]),
+                set('i', sub('i', I(4))), if_(lt('i', sub('e', I(4 * MEND_NEAR))), [set('i', I(-1))]),
+              ]),
+            ]),
+            // (a stray one: i -2, and the lexer reads it)
+            if_(and('slash', or(e.tagOpenInTag ? and(eq('sb', I(1)), eq('args', I(0))) : eq('sb', I(1)), and(eq('sb', I(0)), ge('i', I(0)), lt('i', 'e')))), [
+              if_({ k: 'call', fn: MEND_STRAY, args: [x('src'), x('els'), x('i'), x('e'), x('p'), eq('sb', I(1))] }, [set('i', I(-2))]),
+            ]),
+            set('end', and(ge('i', I(0)), or(lt('i', 'e'), ne('sb', I(0))))),   // (else the lexer closes that one)
+            if_(and(lt('i', I(0)), ne('i', I(-2)), gt('sb', I(0))), [
+              ...(e.tagOpenInTag ? [set('end', or('slash', eq('sb', I(2)))), if_(and(not('end'), eq('tagAngle', I(0)), ne(prev, I(assign)), ge('e', I(0))), [
+                if_(and(eq(el('e', 2), 'pos'), eq('q', 'pos'), lt(el('e', 1), 'pos')), [set('args', len('toks'))], [set('end', T)]),
+              ])] : [set('end', T)]),
+            ]),
+            if_(and('end', gt('backs', I(0))), [
+              ...(e.tagOpenInTag ? [if_(and(eq('sb', I(1)), gt('args', I(0))), [set('back', 'args'), set('pos', tok('args', 'off')), set('i', I(-1)), set('slash', F)])] : []),
+              if_(ge('i', I(0)), [
+                // (the outermost hole inside that element that may still end with its line)
+                let_('j', 'int', len('holes')), set('j', sub('j', I(4))),
+                while_(and(ge('j', I(0)), gt(hole('j', 0), el('i', 0))), [if_(ne(hole('j', 3), I(1)), [set('h', 'j')]), set('j', sub('j', I(4)))]),
+              ]),
+            ]),
+          ])]),
+          if_(ge('h', I(0)), [
+            // back behind that hole's holeOpen: it ends with its line; one that is no attribute's value ends there, the tag goes on
+            set('end', T), set('back', hole('h', 1)), set('pos', tok(sub('back', I(1)), 'end')), set('nf', hole('h', 0)), set('count', I(1)),
+            cut('els', hole('h', 2)),
+            if_(eq(hole('h', 3), I(3)), [set('nf', sub('nf', I(1))), set('count', at('templateStack', 'nf'))], [setAt('holes', add('h', I(3)), I(1)), set('h', add('h', I(4)))]),
+            cut('holes', 'h'),
+            ...(m.regex ? [cut('parenHead', I(0))] : []),
+          ], [if_(ge('i', I(0)), [set('nf', el('i', 0)), set('count', inChildren(el('i', 3))), cut('els', add('i', I(4)))], [if_('end', [
+            // the tag ends here: an open one opened nothing, a close one closed its element
+            if_(ge('e', I(0)), [cut('els', 'e')]),
+            set('nf', sub('nf', I(1))), set('count', sub('count', 'sb')), if_(ge('count', I(0)), [set('count', inChildren(add('count', I(1))))]),
+          ])])]),
+        ]),
+        // the frames below nf stay, and one of count where that is one
+        if_('end', [
+          cut('templateStack', 'nf'), if_(ge('count', I(0)), [{ k: 'push', list: 'templateStack', e: x('count') }]),
+          if_(gt('back', I(0)), [
+            set('backs', sub('backs', I(1))), cut('toks', 'back'), ...(m.regex ? [set('prevLid', I(lidOf(ids, e.holeOpen))), set('prevKid', I(0)), set('hasPrev2', F)] : []),
+          ]),
+          // (what follows in code: an element where one may start, else what stands behind a value)
+          ...(m.regex ? [set('hasPrev', or(or('slash', ge('i', I(0))), ge('h', I(0))))] : []), set('elEnded', F), set('tagAngle', I(0)), ...noArgs,
+          set('did', T), set('sb0', I(-1)), set('nf0', len('templateStack')), ...(m.raw ? [
+          // (raw text: the current tag of each element frame, kept beside the stack)
+          let_('tags', 'int', I(0)),
+          { k: 'for', v: 'j', from: I(0), to: len('templateStack'), body: [if_(eq(band(at('templateStack', 'j'), I(3)), I(2)), [set('tags', add('tags', I(1)))])] } as Stmt,
+          cut('tagAt', 'tags'),
+        ] : [])], [
+          set('sb0', 'sb'), set('nf0', 'nf'), set('back', len('toks')),
+          lexStep(m, 'src', 'pos', 'toks', undefined, m.log ? 'log' : undefined), ...softErr(m),
+          if_(eq(len('toks'), 'back'), [{ k: 'break' }]),
+        ]),
+      ]),
+      ret('toks', 'did'),
+    ],
+  }];
+}
+
+/** The mending lex of the recovery module ('' for a grammar without one), printed after its total lexer. */
+export function emitMendFamily(ir: ParserIR, lowering: Lowering): string {
+  if (!hasMend(ir)) return '';
+  const m: RelexMode = { ...relexMode(ir), total: true, log: lowering.logParam === true && ir.slash !== undefined };
+  return printFns(lowering, mendFns(ir, m), [], [LEX_ERR]);
+}

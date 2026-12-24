@@ -242,16 +242,16 @@ export function lexState(m: RelexMode): StateField[] {
   return f;
 }
 
-const stateLets = (m: RelexMode): Stmt[] => lexState(m).map((f) => let_(f.name, f.ty, f.init));
+export const stateLets = (m: RelexMode): Stmt[] => lexState(m).map((f) => let_(f.name, f.ty, f.init));
 // The goal word a text is lexed in: the parameter, and the argument that passes it on (RelexMode.goal).
-const goalPar = (m: RelexMode): Fn['params'] => (m.goal ? [{ name: 'gw', ty: 'int' }] : []);
+export const goalPar = (m: RelexMode): Fn['params'] => (m.goal ? [{ name: 'gw', ty: 'int' }] : []);
 const goalArg = (m: RelexMode): string[] => (m.goal ? ['gw'] : []);
-const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string, log?: string): Stmt =>
+export const lexStep = (m: RelexMode, text: string, pos: string, out: string, sl?: string, log?: string): Stmt =>
   ({ k: 'lexStep', text: x(text), pos, out, state: lexState(m).map((f) => f.name), err: 'err', ...(m.total ? { total: true } : {}), ...(m.slash ? { slash: true, ...(sl ? { sl } : {}) } : {}), ...(log ? { log } : {}), ...(m.goal ? { goal: x('gw') } : {}) });
 // A total step's error that is no stop (an unterminated token, an unknown character, an identifier's
 // invalid escape: each is a token, its diagnostic derived from the tokens by lexDiags) is dropped,
 // so `err` holds only the one a total lex stops at.
-const softErr = (m: RelexMode): Stmt[] => (m.total
+export const softErr = (m: RelexMode): Stmt[] => (m.total
   ? [if_(and(failed('err'), ...m.hard.map((k) => ne({ k: 'field', e: { k: 'unwrap', e: x('err') }, f: 'kind' }, I(k)))), [set('err', NO_ERR)])]
   : []);
 // The tokens one step pushed, list[before, len). A total step at the end of input pushes the last

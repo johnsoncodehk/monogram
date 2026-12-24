@@ -326,9 +326,13 @@ export function slashLexOf(grammar: Grammar): SlashLex | null {
     },
   };
 }
-// (a grammar with slash forms) The total lex of src with the slash at each offset of `forms` read as said (true: the regex token).
-const TS_LEX_AS = `
-export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] { _lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); _so = []; try { return tokenizeTotal(src); } finally { _lg = []; _so = []; } }
-`;
-// (appended to a TypeScript recovery emission; nothing where the grammar has no slash forms)
-export const lexAsOf = (tsLib: string): string => (/\nlet _tot = /.test(tsLib) ? TS_LEX_AS : '');
+// The tokens the recovering parse of a rejected text reads: its total lex, (a grammar with slash forms) with the slash at each offset of
+// `forms` read as said (true: the regex token), (a grammar with a mending lex, mend-family.ts) with what the text leaves open closed.
+// __mended: whether the last parse read the mending lex's tokens.
+const lexAs = (slash: boolean, mend: boolean): string => `
+export function __lexTotalAs(src: string, forms: [number, boolean][]): Token[] {${mend ? '\n  const ask = mendAsk(src, lexAll(src, true)[0]);' : ''}
+  ${slash ? '_lg = forms.map(([o, rx]) => o * 2 + (rx ? 1 : 0)); _so = []; try { ' : ''}${mend ? 'if (ask) return mendToks(src).map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }) as Token); ' : ''}return tokenizeTotal(src);${slash ? ' } finally { _lg = []; _so = []; }' : ''}
+}
+${mend ? 'export function __mended(): boolean { return _mdd; }\n' : ''}`;
+// (appended to a TypeScript recovery emission; nothing where total parsing reads the total lex as it is)
+export const lexAsOf = (tsLib: string): string => { const slash = /\nlet _tot = /.test(tsLib), mend = /\nfunction mendToks\(/.test(tsLib); return slash || mend ? lexAs(slash, mend) : ''; };

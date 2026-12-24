@@ -339,7 +339,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       if (mutantSet.has(srcs[i]!)) mutRec++;
       if (oneEdit.has(srcs[i]!)) { singleN++, denom.add(srcs[i]!); if (isSingle(g)) singleK++, singles.add(srcs[i]!); }
       if (g.maxAttempts > RM_MAX_BARS + 1) bad.push(`recovery: a scope took ${g.maxAttempts} attempts, over ${RM_MAX_BARS + 1} — ${at(i)}`);
-      let nTok = lexTotal?.(srcs[i]!)?.length ?? 0;
+      let nTok = lexTotal?.(srcs[i]!, [])?.length ?? 0;
       if (!lexTotal) try { nTok = tokenize(srcs[i]!).length; } catch { /* counted as no token */ }
       const bound = g.attempts * (nTok + 1) * nRules;
       maxK = Math.max(maxK, g.steps / Math.max(1, bound));
@@ -349,7 +349,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       if (r.lexToks) {
         // The tokens the tree is made of (a total lex's); P5 over the repairs' diagnostics. P10 is not
         // checkable on a text a total lex found an error in: a repaired text is still no lexer's.
-        const lexd = (r.lexTotal ?? r.lexToks)(srcs[i]!)!, toks = slashLex === null ? lexd : slashLex.toks(srcs[i]!, lexd, JSON.parse(g.cst) as CstNode, r.lexTotal!);
+        const lexd = (r.lexTotal ?? r.lexToks)(srcs[i]!, [])!, toks = slashLex === null ? lexd : slashLex.toks(srcs[i]!, lexd, JSON.parse(g.cst) as CstNode, r.lexTotal!);
         const strict = r.interp([srcs[i]!], INTERP_ALL)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
           (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole, r.lexToks);
@@ -373,7 +373,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const [src, strict, diags] = deep[j]!, what = `depth: ${JSON.stringify(src.slice(0, 12))}… (${src.length} chars)`;
       const errs = t.errors.map((e) => [e[0], e[1], e[2]]), st = t.strict === null ? null : [t.strict[0], t.strict[1], t.strict[2]];
       if (t.ok !== (strict === null) || JSON.stringify(st) !== JSON.stringify(strict) || JSON.stringify(errs) !== JSON.stringify(diags)) bad.push(`${what} gives ${t.ok ? 'accepted' : 'rejected'}, strict ${JSON.stringify(st)}, ${JSON.stringify(errs)}; expected ${JSON.stringify(strict)}, ${JSON.stringify(diags)}`);
-      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src)!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], INTERP_ALL)[0]!.steps,
+      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src, [])!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], INTERP_ALL)[0]!.steps,
         samples, (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, () => false, whole, r.lexToks);
     });
     const scale = SCALE_CASES[c.grammar] ?? [];

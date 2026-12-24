@@ -115,7 +115,7 @@ async function emittedOf(name: string, grammar: Grammar): Promise<(src: string, 
     // (with slash forms: the tokens in the forms the tree states)
     const read = (guess: EmTok[]): EmTok[] => (slashLex === null || t.root === null ? guess : slashLex.toks(src, guess, t.root, em.__lexTotalAs!));
     if (t.errors.length === 0) return { ok: true, tree: t.root, toks: slashLex === null ? toks : read(em.tokenizeTotal(src)).map((k) => ({ offset: k.off, text: k.text }) as Tok) };
-    const total = read(em.tokenizeTotal(src)).map((k) => ({ offset: k.off, text: k.text }) as Tok);
+    const total = read((em.__lexTotalAs ? em.__lexTotalAs(src, []) : em.tokenizeTotal(src))).map((k) => ({ offset: k.off, text: k.text }) as Tok);
     if (!sameToks(total, toks)) totalLexDiffers++;
     return { ok: false, tree: t.root, toks: total };
   };

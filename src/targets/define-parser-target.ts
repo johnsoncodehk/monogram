@@ -11,6 +11,7 @@ import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexCuts, CUT } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
+import { emitMendFamily } from '../ir/mend-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitArenaFamily, emitCountFamily, emitJsonFamily, emitLiveFamily, emitShiftFamily, emitSpanFamily } from '../ir/arena-family.ts';
@@ -37,6 +38,8 @@ export interface SharedAlgorithms {
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
   // of its relexEdits (arguments as relexEdits').
   relexTotal(ir: ParserIR): string;
+  // The mending lex of a total parse (src/ir/mend-family.ts; '' without one), printed after relexTotal.
+  mendFamily(ir: ParserIR): string;
   relexEditsTotal(ir: ParserIR, a: Omit<RelexArgs, 'lim'> & { flags: string }): string;
   // The row table of a grammar with reuse sites (parser-ir.ts SitePlan), as methods of the engine L names.
   siteFamily(ir: ParserIR, L?: Lowering, omit?: string[]): string;
@@ -177,6 +180,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     cutTokens: () => CUT.tokens,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
+    mendFamily: (ir) => emitMendFamily(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L, recovery = false) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined, recovery && ir.slash !== undefined),
@@ -189,7 +193,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar, def.trail === true);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows, ir.elements?.signature != null);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares, hasFollowSteps(ir), hasBoundedArms(ir), ir.failMemo.n > 0, hasNudCuts(ir), hasPrefixCaps(ir), hasOperandsAt(ir), ir.goalWhen === true, rt.slash, rows, ir.elements?.signature != null, rt.ended);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

@@ -157,6 +157,23 @@ one late request. With 8 of them TypeScript takes 152 s at 1,000 levels, so the 
 one second. Another text of this kind, 50 levels of `<T a={` around `{} / 1` in TSX, takes 3.7 s with only 15 requests and about 2 lexes:
 its cause is not known. **Trigger:** a real text with more than 1,000 requests, or a report.
 
+## Known cost: an open quote in a JSX tag
+
+A quote typed into a tag (`<div className="`) takes the text up to the next quote, often many lines further on, as the attribute's
+value; what stands behind that quote is read as attributes. The total parse closes what is left open in a tag before it repairs
+(`src/ir/mend-family.ts`), but it does not close a quote: the string is a whole token, and nothing in it says where it should have ended.
+So such a key gains little or nothing. Of 72 places in real TSX files where `<div className="` was typed, the parser's steps fell from
+16,164 to 11,155 at the mean, but the dearest places cost what they did: 141 times the opening of the file in Excalidraw's
+`PublishLibrary.tsx`, 120 in MUI's `InteractiveStack.tsx` (35, 10.2 and 5.3 ms in TypeScript, Go and Rust), 84 in MUI's
+`ScrollPlayground.tsx`.
+**Exit:** in a rejected text a string in a tag that runs over a line break is read as ending with its line, where the attributes behind it
+then read as sound; not built and not counted (a sound string may run over lines too). **Trigger:** the
+next work on the total parse starts with it: of the keys typed into tags it is the one kind left above 100 times the opening.
+
+Whether a close tag that fits nowhere belongs to an outer element is judged by the text behind it, by names and by `>`. So it can still
+close an outer element, or leave an unfinished tag open, where a later element has the same name, where the code behind has a `>` of its
+own, or where it stands inside the braces of a `{…}` child; the code behind is then read wrongly.
+
 ## The engines' mechanisms, one by one
 
 Every engine runs the same plan: try a rule's alternatives, take the longest match, and on a tie take

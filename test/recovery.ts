@@ -14,6 +14,9 @@
 //      holds a zero-width $missing node (instead of an $error absorbing the rest) and every token.
 //      The exact diagnostics are the engine's own (recovered trees and messages differ between
 //      engines, docs/TARGETS.md); they are printed, not pinned.
+//   5. An element left open (src/ir/mend-family.ts): a tag, a hole or an element typed into JSX is reported where
+//      it stands, with nothing about the sound lines behind it. Pinned: a mending lex that does not run, or closes
+//      the wrong thing, is seen here only (a document and a fresh parse read the same wrong tokens).
 //
 //   node test/recovery.ts
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -24,7 +27,7 @@ import { scratchDir } from './scratch.ts';
 
 const TMP = scratchDir('recovery');
 
-const grammar = (await import('../typescript.ts')).default;
+const grammar = (await import('../typescript.ts')).default, tsxGrammar = (await import('../typescriptreact.ts')).default;
 const emPath = `${TMP}/emitted.mts`;
 writeFileSync(emPath, cachedEmit('typescript.ts', tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
 type Edit = { start: number; end: number; text: string };
@@ -162,7 +165,61 @@ for (const text of SYNTH) {
   else synthN++;
 }
 
-console.log(`recovery: valid ${validN}/${VALID.length} ≡ strict+clean · invalid ${invalidN}/${INVALID.length} total+deterministic · typing ${typedOk}/${TYPED.length} keystrokes ≡ fresh (${typedErr} rejected) · synthesis ${synthN}/${SYNTH.length} keep a $missing (expected-fail ${synthKnown})`);
+// ── 5. an element left open: its diagnostics, offsets from where it is typed ──
+const JSX_HEAD = 'const a = (\n  <p>\n    ', JSX_TAIL = '\n    <b c="d">e</b>\n  </p>\n);\nconst z = 1;\n';
+const JSX_IN = 'const a = (\n  <p>\n    <b ', JSX_ON = ' c="d" />\n  </p>\n);\nconst z = 1;\n';
+const OPEN: [string, string[], string?, string?][] = [
+  ['<', ["0 unexpected '<'"]],
+  ['<i', ["2 expected '>'", "26 expected '</i>'", "29 expected '</p>'"]],
+  ['<i a=', ["24 expected '>'", "29 expected '</i>'", "32 expected '</p>'"]],
+  ['<i a="x">', ["33 expected '</i>'", "36 expected '</p>'"]],
+  ['<i a="x">t</i', ["13 expected '>'"]],
+  ['<i<b>', ["5 expected '>'", "29 expected '</i>'", "32 expected '</p>'"]],
+  ['{', ["1 expected '}'"]],
+  ['{f(a', ["2 expected '=>'", "4 expected ')'", "4 expected '}'"]],
+  ['{a && <i', ["8 expected '>'", "32 expected '</i>'", "35 expected '}'", "35 expected '</p>'"]],
+  // ... typed in front of a tag's attribute (JSX_IN, JSX_ON): the tag goes on behind it.
+  ...([['foo() {', "3 unexpected '('"], ['foo({', "3 unexpected '('"], ['{', "0 unexpected '{'"], ['foo: {', "5 unexpected '{'"], ['{/* x */', "0 unexpected '{'"], ['{...x} (', "7 unexpected '('"]]
+    .map(([t, d]): [string, string[], string, string] => [t!, [d!], JSX_IN, JSX_ON])),
+  // ... what is wrong in one tag takes nothing of the next one, and a hole that closes is read as ever.
+  ['<i a="x" (', ["9 unexpected '('", "19 expected '>'", "36 expected '</i>'", "39 expected '</p>'"], JSX_HEAD, '\n    text <b c="d" />\n  </p>\n);\nconst z = 1;\n'],
+  ['<i', ["2 expected '>'", "26 expected '</i>'", "29 expected '</p>'"], 'const a = (\n  <p>\n    <b {...(e > f ? g : h)} c="d" />\n    '],
+  // ... a close tag closes no outer element while the tag (1, 2) or the element (3) it stands in still ends behind it.
+  ['</div>', ["0 expected '>'","1 unexpected '/'","5 unexpected '>'","40 expected '</i>'","42 expected '</p>'"], 'let v = <p>\n  <i\n    a="1"\n    ', 'b="2"\n    c="3"\n  />\n  <q>t</q>\n</p>;\nlet z = 1;\n'],
+  ['</div>', ["0 expected '>'","1 unexpected '/'","5 unexpected '>'","40 expected '</i>'","44 expected '</div>'"], 'let v = <div>\n  <i\n    a="1"\n    ', 'b="2"\n    c="3"\n  />\n  <q>t</q>\n</div>;\nlet z = 1;\n'],
+  ['</div>', ["2 expected '</p>'","25 expected '</div>'","33 expected ';'","41 unexpected '/'","46 unexpected '/'","64 expected '</div>'"], 'let v = <div>\n  <p>\n    ', '<b c="1">t</b>\n  </p>\n  <q r="1">t</q>\n</div>;\nlet z = 1;\n'],
+  // ... and does where it does not.
+  ['</div>', ["-3 expected '>'", "2 expected '</i>'", "7 expected '</div>'"], 'const A = () => (\n  <div>\n    <i a\n  ', '\n);\nconst B = (x) => (\n  <div>{x}</div>\n);\n'],
+  ['<i>', ["8 expected '</i>'", "46 expected '</div>'"], 'let v = <div>\n  <div>\n    ', '\n  </div>\n  {x ? <q r="1">t</q> : 2}\n</div>;\nlet z = 1;\nf(z);\n'],
+  // ... nor is the close tag stray that ends the element behind an unfinished tag: its own `>` is not the end of that tag.
+  ['<b', ["5 expected '>'", "8 expected '</b>'"], 'let v = {\n  k: <c r={<r>\n    ', '<i>D</i>\n  </r>} />,\n  m: <q r={<r>e</r>}>f</q>,\n};\nlet z = 1;\n'],
+  // ... nor is one that ends an element inside the tag behind the unfinished one.
+  ['<b', ["2 unexpected '<'", "78 expected '</b>'"], 'let v = <r>\n  ', '<q r={(\n    <i>D</i>\n  )}>\n    {k.map((m) => (\n      <u>{m}</u>\n    ))}\n  </q>\n</r>;\nlet z = 1;\n'],
+  // ... a comment behind a `<` between operands is no closing tag: the element left open before it is repaired as without that line.
+  ['x</*c*/y;', ["-17 expected '</p>'"], "let a = <><p>It's</>{`${<b/>}`}</>;\n", ''],
+];
+const tsxPath = `${TMP}/emitted-tsx.mts`;
+writeFileSync(tsxPath, cachedEmit('typescriptreact.ts', tsTarget.name, { recovery: true }, () => emitParser(tsxGrammar, tsTarget, { recovery: true })));
+const tsx = (await import(tsxPath + '?v=' + process.pid)) as Em;
+let openN = 0;
+for (const [typed, want, head = JSX_HEAD, tail = JSX_TAIL] of OPEN) {
+  const d = tsx.createTotalDoc(head + tail);
+  for (let i = 0; i < typed.length; i++) d.edit([{ start: head.length + i, end: head.length + i, text: typed[i]! }]);
+  const got = d.errors().map((g) => `${g.offset - head.length} ${g.message}`), fresh = tsx.parseTotal(head + typed + tail, tsx.cstBuilder);
+  if (JSON.stringify(got) !== JSON.stringify(want)) bad(`«${typed}» typed into an element: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  else if (JSON.stringify(d.root()) !== JSON.stringify(fresh.root)) bad(`«${typed}» typed into an element: edit ≠ fresh`);
+  else openN++;
+}
+// ... and a text the strict parse rejects whose tokens, closed, need no repair still has a diagnostic (here the strict parse is wrong:
+// a slash read in another form leaves the last line break an element's text).
+{
+  const text = '{x=<a>{{}<>}</a>\ny={}/(2)/3;z=<b></b>}\n', d = tsx.createTotalDoc(text);
+  let rejects = false;
+  try { tsx.parse(text); } catch { rejects = true; }
+  if (rejects !== d.errors().length > 0 || rejects !== (d.strict() !== undefined)) bad(`a rejected text without a diagnostic: strict ${rejects ? 'rejects' : 'accepts'}, ${d.errors().length} diagnostics`);
+}
+
+console.log(`recovery: open elements ${openN}/${OPEN.length} · valid ${validN}/${VALID.length} ≡ strict+clean · invalid ${invalidN}/${INVALID.length} total+deterministic · typing ${typedOk}/${TYPED.length} keystrokes ≡ fresh (${typedErr} rejected) · synthesis ${synthN}/${SYNTH.length} keep a $missing (expected-fail ${synthKnown})`);
 if (fails > 0) {
   console.error('✗ total-parsing contract violated');
   process.exit(1);

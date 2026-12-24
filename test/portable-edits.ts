@@ -14,7 +14,8 @@ import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
-import { DEPTH_LIMIT } from '../src/ir/parser-ir.ts';
+import { hasMend } from '../src/ir/mend-family.ts';
+import { DEPTH_LIMIT, portableIR } from '../src/ir/parser-ir.ts';
 const QUICK_EDIT_STRIDE = 3;
 // The depth of the DEEP session's tree (the calc grammar's).
 const DEEP = 100_000;
@@ -1008,7 +1009,9 @@ const GOAL_EDIT_SESSIONS: { goal: string; only?: string; name: string; init: str
 ];
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || c.grammar in FRAME_EDIT_DOCS || c.grammar in EDIT_SCENARIOS))) {
   const slash = slashFormsOf(grammar) !== null;
+  const mends = hasMend(portableIR(grammar));
   // The strict lex accepts the text and the total lex adds nothing to it (the tail of a hole open at the end).
+  // (Not seen here: a relex window too wide on a text the strict lexer refuses and the total one reads without a diagnostic.)
   const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };
   // The total document's states per runner, compared across the targets after the runners ran.
   const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
@@ -1059,9 +1062,9 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
           if (!st) return;
           if (st.d.length > 0 || unknownChar(st)) invalid++;
           // the strict Doc lexed the old text and the edited one: equal windows
-          // (a grammar with slash forms: a state's tokens are its tree's, so whether the lexer's own reading, the one a
+          // (a grammar with slash forms or a mending lex: a state's tokens are its tree's, so whether the lexer's own reading, the one a
           // relex keeps, meets an error is asked of the lexer)
-          const st0 = got[i]![0]!, lexes = (q: TotalState, text: () => string): boolean => q.e < 0 && (slash ? lexesClean(text()) : q.d.length === 0 && !unknownChar(q));
+          const st0 = got[i]![0]!, lexes = (q: TotalState, text: () => string): boolean => q.e < 0 && (slash || mends ? lexesClean(text()) : q.d.length === 0 && !unknownChar(q));
           if (a && a.relexed !== undefined && lexes(st0, () => x.init) && lexes(st, () => applyEdits(x.init, [[x.e]]))) {
             valid++;
             if (a.relexed !== st.r) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: total relex window ${st.r} ≠ the strict Doc's ${a.relexed}`);

@@ -349,8 +349,8 @@ const FLOOR: Record<string, number> = {
 // of the least that seeds 17, 72 and 91 counted (typescriptreact 77, typescript 33, javascript 14, regexjs 5; the most: 124, 74, 43, 22).
 const CUT_FLOOR: Record<string, number> = { typescriptreact: 25, typescript: 11, javascript: 5, regexjs: 2 };
 const WRAPS = [['{\n', '}\n'], ['<i>', '</i>\n']] as const;
-const BLOCKS = ['{', '{', '<i>', '(', '- '];
-const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n'];
+const BLOCKS = ['{', '{', '<i>', '(', '- ', '<i a=', '{a('];
+const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n', '<i a=', '<i ', '</i', '</', '{a(', '<i>{', '{a && <i'];
 type Hold = { at: number; end: number; old: string; left: number } | null;
 const cut = (text: string, [s, e, t]: Edit): string => text.slice(0, s) + t + text.slice(e);
 /** The next edit: a break of a valid text (what mends it is kept in the plan), an edit beside a break, or its repair. */
@@ -468,7 +468,7 @@ function deepEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
 }
 
 // ── the run ──
-type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; deep: number; cuts: number; cutCuts: number; ms: number; bad: number; repros: Repro[] };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; back: number; mended: number; deep: number; cuts: number; cutCuts: number; ms: number; bad: number; repros: Repro[] };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
@@ -476,7 +476,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   // whether an edit is made in one call with the next: drawn apart, so the edits of a seed are the same with and without
   let st2 = st ^ 0x5bd1e995;
   const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
-  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, deep: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, mended: 0, deep: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
   const nests = mode === 'deep' ? nestsOf(lib, P) : [];
   if (mode === 'deep' && !nests.length) { console.log(`${g.padEnd(20)} deep : no text of this grammar reaches the nesting limit by the brackets tried`); return S; }
   const t0ms = Date.now();
@@ -537,6 +537,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       const r = docs.apply(e!, more, fresh, k + 1 === perSession || S.edits + 1 >= edits);
       S.edits++;
       if (!r) continue;
+      if (lib.__mended?.()) S.mended++;
       if (r.ok) S.valid++;
       if (r.ok && ok) { S.vv++; S.reusedVv += r.reused; }
       if (N !== null && !r.ok && tooDeep(lib, docs.text)) S.deep++;
@@ -697,6 +698,7 @@ for (const g of grammars) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
     console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${mode === 'held' ? `; rows moved back ${s.back}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
+    if (lib.__mended) console.log(`${g.padEnd(20)} ${mode.padEnd(5)} edits whose recovering parse read the mending lex: ${s.mended}`);
     if (mode === 'deep' && s.edits) console.log(`${g.padEnd(20)} deep  ${s.deep} of the edits left a text past the nesting limit`);
     if (s.cuts) console.log(`${g.padEnd(20)} ${mode.padEnd(5)} texts cut ${s.cuts}, ${s.cutCuts} of them typed into a text cut and not asked about`);
     bad += s.bad;

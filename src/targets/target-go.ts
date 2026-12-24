@@ -11,8 +11,9 @@
 // warmed parser allocates ~nothing per parse.
 import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
+import { hasMend } from '../ir/mend-family.ts';
 import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -1818,7 +1819,7 @@ const trailFieldsGo = (ir: ParserIR, recovery: boolean): string => `\tlg []int /
 \trlx int
 \tgm, mt []alignMeta // the states and long readers of a document's list (gm, gl), and the parse's own from its first demand on (mt, ml)
 \tgl, ml []int
-${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int\n\tlgi []int\n\tgid int\n\tlim *lexErr // set where a list a demand lexed has too many tokens (tooMany)\n' : ''}`;
+${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''}${recovery ? '\ttot bool // the list is a total lex\'s\n\tkp []keptToks\n\tkl []int\n\tkg int' + (hasMend(ir) ? '\n\tmd bool // the recovering parse reads the mending lex (mend-family.ts)' : '') + '\n\tlgi []int\n\tgid int\n\tlim *lexErr // set where a list a demand lexed has too many tokens (tooMany)\n' : ''}`;
 // The trail's externs (trail.algo.ts) and the parse's edges, in Go (the family's receiver is `cu`: the
 // algorithm names a local p). In a document's parse a demand relexes a window (winLex: the document's own step over
 // copies of its states and long readers); in any other, or where the window meets a lex error, the WHOLE text with the
@@ -1833,13 +1834,16 @@ ${SITES ? '\tst *siteTab\n' : ''}${hasRebind(ir) ? '\tcf []Tok\n\tcc int\n' : ''
 // Whether the emission checks each re-lex (trail.algo.ts `verify`; set by emitParser).
 let TRAIL_VERIFY = false;
 function trailRuntimeGo(ir: ParserIR, recovery: boolean, guessFn: string): string {
-  const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir);
-  return `${recovery ? `func (p *cursor) enGen() int { if len(p.lg) == 0 { return 0 }; return p.lgi[len(p.lg)-1] }
+  const rb = hasRebind(ir), sk = hasSlashSkips(ir), tf = tplCookedUsed(ir), mend = recovery && hasMend(ir);
+  // the text's tokens in the forms of the log: the mending lex's in a recovering parse that reads it (md)
+  const lexLg = (lg: string, tot: string): string => (mend ? `p.lexT(${lg}, ${tot})` : `lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', `lg: ${lg}`)}, ${tot})`);
+  return `${mend ? `func (p *cursor) lexT(lg []int, tot bool) ([]Tok, *lexErr) { if p.md { t, _ := mendToks(p.tx${gwGo(ir, 'p.goal')}, &logView{lg: lg}); return t, nil }; return lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: lg')}, tot) }
+` : ''}${recovery ? `func (p *cursor) enGen() int { if len(p.lg) == 0 { return 0 }; return p.lgi[len(p.lg)-1] }
 func (p *cursor) enOff(i int) int { l := p.toks; ${rb ? 'if p.cc >= 0 { l = p.cf; for _, h := range p.hid { if i >= 0 && i < len(l) && h.at == &l[i] { return int(h.t.Off) } } }; ' : ''}if i < 0 { return -1 }; if i < len(l) { return int(l[i].Off) }; return 2147483647 }
 func (p *cursor) enAt(o int) int { a, b := 0, len(p.toks); for a < b { m := (a + b) >> 1; if int(p.toks[m].Off) < o { a = m + 1 } else { b = m } }; return a }
 func (p *cursor) lgGen(m int) int { if m == 0 { return 0 }; return p.lgi[m-1] }
 func (p *cursor) kpGen(e int) int { return p.kp[e].g }
-func (p *cursor) kpOld(m, _, _ int) { t, _ := lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg[:m:m]')}, p.tot); p.kp = append(p.kp, keptToks{0, append([]int(nil), p.lg[:m]...), p.lgGen(m), t}) }
+func (p *cursor) kpOld(m, _, _ int) { t, _ := ${lexLg('p.lg[:m:m]', 'p.tot')}; p.kp = append(p.kp, keptToks{0, append([]int(nil), p.lg[:m]...), p.lgGen(m), t}) }
 func (p *cursor) kpToks(e int) int { return len(p.kp[e].t) }
 func (p *cursor) kpTok(e, i int) int { return int(p.kp[e].t[i].Off) }
 ` : ''}func (p *cursor) lgLen() int { return len(p.lg) }${recovery ? '\nfunc (p *cursor) lgNow() int { return len(p.lg) }' : ''}
@@ -1898,11 +1902,11 @@ func (p *cursor) kpTake(e, c int) {
 	t := make([]Tok, 0, max(c+len(p.kp[e].t)+1, len(p.te))); t = append(t, p.toks[:c]...); p.setToks(append(t, p.kp[e].t...))
 	p.kp = append(append([]keptToks(nil), p.kp[:e]...), p.kp[e+1:]...)
 }
-func (p *cursor) kpLex() int { u, q := p.toks, 0; t, _ := lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}, true); p.setToks(t); for q < len(u) && q < len(p.toks) && u[q] == p.toks[q] { q++ }; return q }
+func (p *cursor) kpLex() int { u, q := p.toks, 0; t, _ := ${lexLg('p.lg', 'true')}; p.setToks(t); for q < len(u) && q < len(p.toks) && u[q] == p.toks[q] { q++ }; return q }
 func (p *cursor) kpSame(i int) int { t, q := p.kp[len(p.kp)-1].t, i; for q < len(p.toks) && q-i < len(t) && p.toks[q] == t[q-i] { q++ }; return q }
 func (p *cursor) kpNow() { p.kl, p.kg = append([]int(nil), p.lg...), p.enGen() }
 func (p *cursor) kpCut() { p.kp = append([]keptToks(nil), p.kp[1:]...) }
-${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := lexIntoAll(p.tx, nil, &${goStacks(ir, 'p.goal', 'lg: p.lg')}, true); if len(t) != len(p.toks) { panic("a kept token list is not what the text lexes to") }; for i := range t { if t[i] != p.toks[i] { panic("a kept token list is not what the text lexes to") } } }\n` : ''}` : ''}func (p *cursor) toksNew() {${rb ? ' p.rbmNew();' : ''}${hasBracketCells(ir) ? ` p.${goLib('bmOpen')}();` : ''}${sk ? ' p.slLo, p.slHi, p.slOk = 0, 0, false' : ''} }
+${TRAIL_VERIFY ? `func (p *cursor) kpCheck() { t, _ := ${lexLg('p.lg', 'true')}; if len(t) != len(p.toks) { panic("a kept token list is not what the text lexes to") }; for i := range t { if t[i] != p.toks[i] { panic("a kept token list is not what the text lexes to") } } }\n` : ''}` : ''}func (p *cursor) toksNew() {${rb ? ' p.rbmNew();' : ''}${hasBracketCells(ir) ? ` p.${goLib('bmOpen')}();` : ''}${sk ? ' p.slLo, p.slHi, p.slOk = 0, 0, false' : ''} }
 ${rb ? `func (p *cursor) capCut(full []Tok) []Tok { p.cf, p.toks = full, full; k := p.rbAt(p.cc); p.hide(k); return full[:k] }
 func (p *cursor) capOpen(i int) (full []Tok, c, r int) { full, c, r = p.toks, p.cc, p.rlx; if c < 0 { p.cf = full }; p.cc = p.rbOff(i); p.hide(i); p.toks = full[:i]; return }
 func (p *cursor) capClose(full []Tok, c, r int) { p.cc = c; p.show(); if p.rlx == r { p.toks = full } else if c < 0 { p.toks = p.cf } else { p.toks = p.capCut(p.cf) } }
@@ -4607,7 +4611,7 @@ func (rv *recovE) enLeafOp() { p := rv.p; p.${goLib('pushLeaf')}(${ttIdOf(ar, '$
 func (rv *recovE) enLeafKid() { p := rv.p; p.${goLib('pushLeaf')}(uint8(p.toks[p.pos].Kid), uint32(p.pos)); p.pos++ }` : `func (rv *recov) enLeafOpN() { p := rv.p; t := &p.toks[p.pos]; p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, rv.opEnd); p.pos += rv.opN }
 func (rv *recov) enLeafOp() { p := rv.p; t := &p.toks[p.pos]; p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++ }
 func (rv *recov) enLeafKid() { p := rv.p; t := &p.toks[p.pos]; p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++ }`}
-func (rv *${RV}) enHeadLid(sb int) int {
+${hasElementRegion(ir) ? `func (rv *${RV}) enPeekLines() bool { t := &rv.p.toks[rv.p.pos]; return strings.IndexByte(rv.p.src[t.Off:t.End], '\\n') >= 0 }\n` : ''}func (rv *${RV}) enHeadLid(sb int) int {
 	if sb >= len(rv.p.scratch) { return 0 }
 	return int(lidOf(${E ? `rv.p.${goLib('headLeafText')}(rv.p.scratch[sb])` : `rv.p.${goLib('headLeafTextW')}(spanned{h: rv.p.scratch[sb], present: true})`}))
 }
@@ -4745,7 +4749,13 @@ ${shared.recoveryFamily(ir, undefined, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
-${recoveryEngineGo(ir, shared, verify)}${REC_ROWS_GO ? `
+${hasMend(ir) ? `${shared.mendFamily(ir)}
+// mendedOf is the mending lex of a text the strict parse rejected (toks: its total lex), nil where it closes nothing.
+func mendedOf(src string, toks []Tok${lexReadsGoal(ir) ? ', gw int' : ''}) []Tok {
+	if mendAsk(src, toks) { if t, did := mendToks(src${lexReadsGoal(ir) ? ', gw' : ''}${ir.slash ? ', nil' : ''}); did { return t } }
+	return nil
+}
+` : ''}${recoveryEngineGo(ir, shared, verify)}${REC_ROWS_GO ? `
 // ---- the recovering interpreter again, over the direct engine: a total document's recovering parse (REC_ROWS_GO) ----
 ${shared.recoveryFamily(ir, true, verify, recRowsGo(ir), goLoweringFor('rv', 'recovE'))}
 ${recoveryEngineGo(ir, shared, verify, true)}` : ''}
@@ -4850,7 +4860,7 @@ func (d *TotalDoc) Align() *TotalAlign { return d.align }
 func (d *TotalDoc) LexError() *SyntaxError { return d.lexErr }
 // Tokens is the document's tokens: a fresh slice the caller owns.
 func (d *TotalDoc) Tokens() []Token {
-	toks := ${ir.slash ? 'd.treeToks()' : 'd.tk'}
+	toks := ${ir.slash || hasMend(ir) ? 'd.treeToks()' : 'd.tk'}
 	out := make([]Token, len(toks))
 	for i := range toks {
 		t := &toks[i]
@@ -4858,7 +4868,7 @@ func (d *TotalDoc) Tokens() []Token {
 	}
 	return out
 }
-${ir.slash ? `// treeToks is the list the tree's leaves are of: where its parse demanded a slash form not d.tk, the list an edit relexes.
+${ir.slash || hasMend(ir) ? `// treeToks is the list the tree's leaves are of: where its parse demanded a slash form${hasMend(ir) ? ' or read the mending lex' : ''} not d.tk, the list an edit relexes.
 func (d *TotalDoc) treeToks() []Tok { if b, _, ok := d.Tree(); ok { return b.Toks }; return d.tk }
 func (d *TotalDoc) LexDiagnostics() []Diagnostic {
 	t := d.treeToks()
@@ -4937,7 +4947,7 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 		d.errs = hardErrs(d.text, d.hard${ir.slash || lexReadsGoal(ir) ? G(', d.e.goal') : ''})
 		return 0
 	}
-	toks := d.tk
+	toks := d.tk${hasMend(ir) && REC_ROWS_GO ? '\n	var mts []Tok' : ''}
 	lexd := lexDiagnostics(d.text, toks, d.flags)
 	d.soft = len(d.flags) > 0 || len(lexd) > 0${REC_ROWS_GO ? `
 	// (a soft text's tree keeps no table)
@@ -4958,7 +4968,11 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 			// The recovering parse records and adopts too, in this engine (its arena holds the old tree an adopted
 			// row's node is in): the strict run's nodes are cut back (a parse afresh began at an empty arena) and
 			// its table starts again (the strict run's rows are not the tree's).
-			${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
+			${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}${hasMend(ir) ? `
+			// (a mended text's tree is of other tokens than the list an edit relexes: it keeps no table, and is made in rb)
+			mts = mendedOf(d.text, toks${gwGo(ir, 'd.e.goal')})
+		}
+		if d.root < 0 && mts == nil {` : ''}
 			if fresh { p.nodes, p.kids = p.nodes[:0], p.kids[:0] } else { p.nodes, p.kids = p.nodes[:nb], p.kids[:kb] }
 			p.tn, p.rHint, p.rb, p.rcv = 0, 0, 0, true
 			d.rroot, d.errs = p.recoverE(d.text, lexd)
@@ -4973,7 +4987,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		d.liveOk = p.liveAfter(oldRoot, d.root, nb, d.validate)
 		if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 {${REC_ROWS_GO ? ' if d.validate { p.assertRows(&d.st, d.root) };' : ''} return n }` : `		d.root = p.parse(d.text, toks)
 		if d.root >= 0 { return 0 }`}
-		${ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
+		${REC_ROWS_GO && hasMend(ir) ? 'd.st.rec = false' : ir.slash ? 'if !p.lgAny { d.strict = rejectedLx(d.text, &p.cursor, p.eok) }' : 'd.strict = rejected(d.text, &p.cursor, p.eok)'}
 	}
 	// the recovery, in rb (a soft text's strict run is here: it may accept)
 	b := &d.rb
@@ -4988,7 +5002,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		d.rroot, d.errs, _, _ = pw.totalFrom(d.text, b, fr, ok, true, lexd)
 	} else {
 		pw.begin(d.text, toks, b${G(', d.e.goal')})
-		d.rroot, d.errs, _ = pw.recoverFrom(d.text, b, lexd)
+		d.rroot, d.errs, _ = pw.${hasMend(ir) ? `recoverMend(d.text, b, lexd, toks, ${REC_ROWS_GO ? 'mts' : `mendedOf(d.text, toks${gwGo(ir, 'd.e.goal')})`})` : 'recoverFrom(d.text, b, lexd)'}
 	}
 	d.rtree = true
 	return 0
@@ -5136,10 +5150,25 @@ func totalErrs(src string, toks []Tok, rm []int, lexd []Diagnostic) (errs []Diag
 	return errs
 }
 // recoverFrom is the recovering parse of p's tokens (after begin or a strict run).
-func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {
+func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {${hasMend(ir) ? `${ir.slash ? `
+	if p.lgAny { t, _ := lexInto(src, nil, ${lexReadsGoal(ir) ? 'p.lexIn()' : '&lexStacks{}'}, true); p.setToks(t); recordToks(b, p.toks); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}; p.lgAny = false }` : ''}
+	return p.recoverMend(src, b, lexd, p.toks, mendedOf(src, p.toks${gwGo(ir, 'p.goal')}))
+}
+// recoverMend is recoverFrom of toks, the text's total lex (in p), or of mts, its mending lex, where that is not nil. A rejected text
+// whose mended tokens need no repair is parsed again on its own: they say what is wrong.
+func (p *parserW) recoverMend(src string, b Builder, lexd []Diagnostic, toks, mts []Tok) (h int32, errs []Diagnostic, w TotalWork) {
+	if mts != nil {
+		p.begin(src, mts, b${G(', p.goal')})
+		${ir.slash ? 'p.md = true\n\t\t' : ''}h, errs, w = p.recoverToks(src, b, lexDiagnostics(src, mts, lexFlags(src, mts)))
+		if len(errs) > 0${ir.slash ? ' || p.lim != nil' : ''} { return }
+		p.begin(src, toks, b${G(', p.goal')})
+	}
+	return p.recoverToks(src, b, lexd)
+}
+func (p *parserW) recoverToks(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {` : ''}
 	b.Restore(0, 0)${ir.slash ? `
-	// (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again: the tree's, also where it demands none)
-	if p.lgAny { t, _ := lexInto(src, nil, ${lexReadsGoal(ir) ? 'p.lexIn()' : '&lexStacks{}'}, true); p.setToks(t); recordToks(b, p.toks); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }
+	// (the recovering parse demands slash forms as the strict run does, from the total lex's tokens again: the tree's, also where it demands none)${hasMend(ir) ? '' : `
+	if p.lgAny { t, _ := lexInto(src, nil, ${lexReadsGoal(ir) ? 'p.lexIn()' : '&lexStacks{}'}, true); p.setToks(t); recordToks(b, p.toks); p.toksNew()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''} }`}
 	p.lgOpen(src); p.tot, p.kg = true, 0` : ''}
 	p.pos = 0
 	p.scratch = p.scratch[:0]
