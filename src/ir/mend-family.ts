@@ -32,7 +32,7 @@
 // mendAsk finds a trace of it, so no other text pays. It is the lexer's own steps (relex-family.ts lexStep) with the frame stack changed
 // between two of them: the lexer knows nothing of it. A root region has no such texts: its lexer leaves every tag at the next tagClose
 // and counts no elements.
-import { type ParserIR, buildLexIdPlan, kidOf, lidOf } from './parser-ir.ts';
+import { type LexTok, type ParserIR, buildLexIdPlan, kidOf, lidOf } from './parser-ir.ts';
 import type { CharSet, Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
 import { printFns } from './algo-ir.ts';
 import type { TokenPattern } from '../grammar/types.ts';
@@ -45,21 +45,23 @@ const MEND_BACKS = 8, MEND_NEAR = 64;
 const MEND_AHEAD = 4096;
 /** Whether a grammar's recovering parse has a mending lex: its elements are entered from code (JSX), not the text's root (markup). */
 export const hasMend = (ir: ParserIR): boolean => !!ir.elements && ir.elements.entry !== 'root' && relexMode(ir).window;
-/** The quoted tokens of a tag whose end the mending lex judges (a quote, a run of anything else, the quote), one row per quote. */
-export function mendQuotes(ir: ParserIR): { token: string; quote: string }[] {
-  if (!hasMend(ir)) return [];
-  return ir.elements!.tagTokens.flatMap((token) => {
-    const t = ir.tokens.find((d) => d.name === token), p = t?.kind === 'pattern' ? t.pattern : '';
-    const rows = (typeof p !== 'string' && p.type === 'alt' ? p.items : [p]).map((f) => {
-      if (typeof f === 'string' || f.type !== 'seq' || f.items.length !== 3) return null;
-      const [q, run, end] = f.items as [TokenPattern, TokenPattern, TokenPattern];
-      if (typeof q !== 'string' || q.length !== 1 || q !== end || typeof run === 'string' || run.type !== 'repeat' || run.min > 0 || run.max !== undefined) return null;
-      const u = run.body;
-      return typeof u !== 'string' && u.type === 'charClass' && u.negate && u.items.length === 1 && u.items[0]!.type === 'char' && u.items[0]!.value === q ? { token, quote: q } : null;
-    });
-    return rows.every((r) => r !== null) ? rows : [];
+/** What stands between an attribute's name and its value. */
+export const ASSIGN = '=';
+/** The quotes of a token that is a quote, a run of anything else, and the quote, one row per quote; none for another token. */
+export function quoteRows(t: LexTok | undefined): { token: string; quote: string }[] {
+  const token = t?.name ?? '', p = t?.kind === 'pattern' ? t.pattern : '';
+  const rows = (typeof p !== 'string' && p.type === 'alt' ? p.items : [p]).map((f) => {
+    if (typeof f === 'string' || f.type !== 'seq' || f.items.length !== 3) return null;
+    const [q, run, end] = f.items as [TokenPattern, TokenPattern, TokenPattern];
+    if (typeof q !== 'string' || q.length !== 1 || q !== end || typeof run === 'string' || run.type !== 'repeat' || run.min > 0 || run.max !== undefined) return null;
+    const u = run.body;
+    return typeof u !== 'string' && u.type === 'charClass' && u.negate && u.items.length === 1 && u.items[0]!.type === 'char' && u.items[0]!.value === q ? { token, quote: q } : null;
   });
+  return rows.every((r) => r !== null) ? rows : [];
 }
+/** The quoted tokens of a tag whose end the mending lex judges, one row per quote. */
+export const mendQuotes = (ir: ParserIR): { token: string; quote: string }[] =>
+  (hasMend(ir) ? ir.elements!.tagTokens.flatMap((token) => quoteRows(ir.tokens.find((d) => d.name === token))) : []);
 // What a name holds, and what an attribute's name does.
 const WORD = 'mendWord', ATTR = 'mendAttr';
 const MEND_SETS: CharSet[] = [

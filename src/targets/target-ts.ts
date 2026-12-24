@@ -384,7 +384,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if (total) { e = -2 - e; err = { kind: 1, off: pos, end: e }; ${ext}${push}pos = e; continue; } ` : '';
   const escErr = shared.readsEscapes(ir, t) ? ` if (e < -1) { ${escTotal}${tsFail('1', 'pos', '-2 - e')} }` : '';
-  const scan = `{ let e = ${shared.scanner(name)}(src, pos); if (e >= 0) { ${ext}${slashRecTs(ir, name)}${push}pos = e; continue; }${escErr} }`;
+  const cut = recovery ? shared.quoteCut(ir, name) : null, cutE = cut === null ? '' : `if (total && (e < 0 || src.charCodeAt(e) > 32 && src.charCodeAt(e) !== ${cut.end})) { const z = ${cut.fn}(src, pos, e); if (z >= 0) { e = z; err = { kind: 4, off: pos, end: e }; } } `;
+  const scan = `{ let e = ${shared.scanner(name)}(src, pos); ${cutE}if (e >= 0) { ${ext}${slashRecTs(ir, name)}${push}pos = e; continue; }${escErr} }`;
   // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt).
   const demanded = 'rxAt(pos, !prevIsValue())';
   const g = shared.tokenAsks(ir, t);

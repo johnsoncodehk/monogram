@@ -309,7 +309,7 @@ The COMPARATIVE numbers (Monogram **vs the official** grammar / parser) the READ
   (`test/style-roles.ts`); how it counts is in
   [HIGHLIGHTER-EVIDENCE.md](HIGHLIGHTER-EVIDENCE.md#reading-the-coverage-table).
 
-- **Highlighter, one theme at a time** (`test/style-kinds.ts`) — the tokens at least one of ten themes shows wrong, where
+- **Highlighter, one theme at a time** (`test/style-kinds.ts`) — the tokens that in at least one of ten themes one grammar draws wrong and the other does not, or draws in two looks, where
   `style-grade.ts` asks for a default theme or four of ten. Its judge is the gate `highlighter/kinds-judge` (`--cases`); its counts are no gate.
 
 The parser metric needs the external corpora (the TS repo, Test262, yaml-test-suite), the highlighter

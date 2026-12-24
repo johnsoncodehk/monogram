@@ -26,7 +26,7 @@ import { ENGINE_WHITESPACE, JS_WS, SIGNATURE_ENDS, SIGNATURE_LOOK } from '../gra
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode, relexWindow } from './relex-family.ts';
-import { mendQuotes } from './mend-family.ts';
+import { ASSIGN, mendQuotes, quoteRows } from './mend-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
@@ -817,7 +817,7 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
   // Only the windowed relex keeps tokens before an edit (an indent grammar's has a rule of its own: indentRelexPlan).
   if (!relexMode(ir).window || ir.indent) return plan;
   const toks = scannedTokens(ir);
-  const opens = total ? openTokens(ir) : [];
+  const opens = total ? openScans(ir) : [], cut = new Set(total ? quoteToks(ir) : []);
   plan.opens = opens.map((t) => t.name);
   // The candidate order of every target's dispatch: the scanned tokens, (a total lex) the unterminated forms,
   // then the punctuation (target-*.ts buildLexCandidates).
@@ -825,12 +825,13 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
   const looks = cands.map(tokLook);
   const firsts = [...cands.map(lexTokFirstBytes), ...ir.puncts.map(punctFirstBytes)];
   const { arms, fallbackIndices } = buildLexDispatchPlan(firsts);
+  // (a quoted value that a total lex may end early, cutQuotes, always gives a token, and relexCutsHold asks again how far it goes)
   let reachSet: CSet = [];
   // A failed candidate decides a token only if another one may still match after it: a later
   // candidate of the arm, or, for a non-ASCII unit, the Unicode identifier fallback; in a total lex
   // always (the character no token begins with is a token).
   const armOf = (units: number[] | null, idx: number[], after: boolean): void => {
-    const noted = idx.map((i, k) => i < cands.length && looks[i]!.failRead > FREE_FAIL && (k < idx.length - 1 || after || total));
+    const noted = idx.map((i, k) => i < cands.length && looks[i]!.failRead > FREE_FAIL && !cut.has(cands[i]!.name) && (k < idx.length - 1 || after || total));
     const lastNoted = noted.lastIndexOf(true);
     if (lastNoted < 0) return;
     plan.arms.push({
@@ -1081,6 +1082,75 @@ export const hasCut = (ir: ParserIR): boolean => {
 export const cutEnds = (ir: ParserIR): boolean => hasCut(ir) && !!ir.elements!.root;
 /** The kinds of a raw body. */
 export const rawKinds = (ir: ParserIR): string[] => [...new Set([...ir.elements!.rawText, ...(ir.elements!.root?.raw ?? [])].map((r) => r.token))];
+// ---- a quoted value whose closing quote is missing (a total lex of a root region) ----
+// While `class="` is typed, or with one quote too many in a tag, a strict lex takes the text up to the next quote for the value: in a
+// page that is the quote that opens the value of a later attribute, and every quote behind it is then read the wrong way round. A total
+// lex asks what stands behind the second quote. The value is OPEN where
+//  - a name goes on right behind it (`class="a id="x"`: the value would be `"a id="`, and `x` behind it) that is no attribute with a
+//    quoted value itself (`a="b"c="d"` is two), or
+//  - the value ends in the assign and no blank, tagClose or selfClose follows (`class=" id=""`; `href="?q="` is whole), or
+//  - there is no second quote.
+// It then ends at its first line break, tagOpen or tagClose (not the one of `=>`), or in front of the first attribute with a quoted value of
+// its own in it, whichever comes first (with neither in it is left whole); the blanks before that are not its own. Its token is an
+// unterminated one: its own scanner ends it elsewhere (lexDiagOf).
+// A value whose second quote is followed by anything else is whole, whatever it holds: `title="a > b"`, `style` over many lines.
+// WHAT THE END WAS COMPUTED FROM: the text from the value's first quote to its second (none: to the end), and behind that the name, and two
+// characters more. A total document asks again for each open one before an edit (relex-family.ts relexCutsHold). A whole one read no
+// further than its own tag, and a relex begins before the tag the edit is in (its anchor has no open frame).
+export const QUOTE_CUT_FN = 'lexQuoteCut';
+/** The quoted tokens a total lex may end so, one row per quote. (A value the element frames lex, behind the assign alone, is not judged:
+ *  such a grammar reads a stray quote as a name.) */
+export const cutQuotes = (ir: ParserIR): { token: string; quote: string }[] => (cutEnds(ir) ? scannedTokens(ir).flatMap((t) => quoteRows(t)) : []);
+/** The tokens a total lex tries in their unterminated form (openTokens): lexQuoteCut ends the others. */
+export const openScans = (ir: ParserIR): LexTok[] => { const cut = new Set(quoteToks(ir)); return openTokens(ir).filter((t) => !cut.has(t.name)); };
+function quoteCutFn(ir: ParserIR, b: LexScan): Fn {
+  const e = ir.elements!, quotes = [...new Set(cutQuotes(ir).map((q) => q.quote))], at0 = (lit: string): number => lit.charCodeAt(0);
+  const word = b.charSet('LEX_QUOTE_WORD', [[36, 36], [48, 57], [65, 90], [95, 95], [97, 122]]), attr = b.charSet('LEX_QUOTE_ATTR', [[36, 36], [45, 46], [48, 58], [65, 90], [95, 95], [97, 122]]);
+  const isIn = (set: string, i: Ex): Expr => or(inSet(set, code(i)), ge(code(i), I(128))), quoteAt = (i: Ex): Expr => any(quotes.map((q) => hasAt(i, q)));
+  return {
+    name: QUOTE_CUT_FN,
+    cold: true, doc: 'Where a total lex ends the quoted value at p, whose scanner ends it at e (-1: it finds no second quote), if it is open; -1 if it is whole.',
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'e', ty: 'int' }], ret: ['int'],
+    body: [
+      let_('b', len('s')),
+      if_(ge('e', I(0)), [
+        if_(or(eq('e', 'b'), or(le(code('e'), I(32)), eq(code('e'), I(at0(e.tagClose))))), [NONE]),
+        if_(isIn(word, 'e'), [
+          let_('n', 'e'),
+          while_(and(lt('n', 'b'), isIn(attr, 'n')), [set('n', add('n', I(1)))]),
+          if_(and(hasAt('n', ASSIGN), quoteAt(add('n', I(1)))), [NONE]),
+        ], [if_(or(le(sub('e', I(2)), 'p'), or(not(hasAt(sub('e', I(2)), ASSIGN)), hasAt('e', e.closeMarker + e.tagClose))), [NONE])]),
+        set('b', sub('e', I(1))),
+      ]),
+      let_('z', add('p', I(1))),
+      while_(lt('z', 'b'), [
+        let_('c', code('z')),
+        if_(or(eq('c', I(10)), eq('c', I(at0(e.tagOpen)))), [BREAK]),
+        if_(and(eq('c', I(at0(e.tagClose))), not(hasAt(sub('z', I(1)), ASSIGN))), [
+          // (the closeMarker of a self-closing end is the tag's)
+          if_(and(hasAt(sub('z', I(1)), e.closeMarker + e.tagClose), or(eq(sub('z', I(2)), 'p'), le(code(sub('z', I(2))), I(32)))), [set('z', sub('z', I(1)))]),
+          BREAK,
+        ]),
+        if_(and(eq('c', I(at0(ASSIGN))), quoteAt(add('z', I(1)))), [
+          let_('m', 'z'),
+          while_(and(gt(sub('m', I(1)), 'p'), and(gt(code(sub('m', I(1))), I(32)), and(ne(code(sub('m', I(1))), I(at0(ASSIGN))), not(quoteAt(sub('m', I(1))))))), [set('m', sub('m', I(1)))]),
+          if_(and(lt('m', 'z'), or(eq(sub('m', I(1)), 'p'), le(code(sub('m', I(1))), I(32)))), [set('z', 'm'), BREAK]),
+        ]),
+        set('z', add('z', I(1))),
+      ]),
+      if_(and(eq('z', 'b'), ge('e', I(0))), [NONE]),
+      while_(and(gt(sub('z', I(1)), 'p'), le(code(sub('z', I(1))), I(32))), [set('z', sub('z', I(1)))]),
+      ret('z'),
+    ],
+  };
+}
+/** What a relex asks of the open quote at p: where a total lex of s ends it. */
+export const QUOTE_END_FN = 'lexQuoteEnd';
+const quoteEndFns = (ir: ParserIR, fnOf: (name: string) => Fn): Fn[] => quoteToks(ir).map((n, i) => ({
+  ...sig(QUOTE_END_FN + (i || ''), 'Where a total lex ends the quoted value at p (-1: with its scanner).', [...inlineFn(fnOf(scannerName(n)), ['s', 'p'], 'qe', UNSET), ret(call4(QUOTE_CUT_FN, 's', 'p', 'qe'))]), cold: true,
+}));
+/** The names of the tokens cutQuotes lists. */
+export const quoteToks = (ir: ParserIR): string[] => [...new Set(cutQuotes(ir).map((q) => q.token))];
 const EL_SAME_FN = 'lexElSame', EL_FOLDS_FN = 'lexElFolds';
 function cutFns(e: ElementPlan, b: LexScan): Fn[] {
   const close = e.tagOpen + e.closeMarker, root = !!e.root, folds = cutFolds(e), mixed = folds && e.rawText.some((r) => !r.ignoreCase), sl = len('s');
@@ -2195,9 +2265,10 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     if (open) {
       const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd));
       for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
-      for (const t of openTokens(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
+      for (const t of openScans(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
     }
-    if (open) for (const t of openTokens(ir)) {
+    if (open && cutQuotes(ir).length) b.fns.push(quoteCutFn(ir, b), ...quoteEndFns(ir, (name) => b.fns.find((f) => f.name === name)!));
+    if (open) for (const t of openScans(ir)) {
       const doc = `${t.name} without its closer (an unterminated ${t.name}): where it ends.`;
       // A form that runs to the end of input needs only its opener (and guard) matched.
       const toEnd = (lead: Stmt[]): Fn => ({ ...sig(openScannerName(t.name), doc, [if_(lt('p', I(0)), [NONE]), ...lead, ret(len('s'))]), cold: true });
@@ -2328,7 +2399,7 @@ export const LEX_FLAGGED_FN = 'lexFlagged';
 // (`<style></sty`): a document alone lists it, with the frames it keeps (relex-family.ts relexCutBody).
 export const LEX_CUT_FN = 'lexCutBody';
 export const LEX_CUT_TAG_FN = 'lexCutTag';
-function cutBodyFns(ir: ParserIR): Fn[] {
+function cutBodyFns(ir: ParserIR, fnOf: (name: string) => Fn): Fn[] {
   const e = ir.elements!, ids = buildLexIdPlan(ir), root = !!e.root;
   const tok = (i: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
   const raw = any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n)))));
@@ -2357,10 +2428,12 @@ function cutBodyFns(ir: ParserIR): Fn[] {
       ret('n'),
     ],
   }, ...(root ? [{
-    name: LEX_CUT_FN, doc: 'Whether token i is a cut raw body (lexElCut).',
+    name: LEX_CUT_FN, doc: `Whether token i is a cut raw body (lexElCut)${cutQuotes(ir).length ? ', or an open quote with a second one behind it (lexQuoteCut)' : ''}.`,
     params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
     body: [
       let_('e', tok('i', 'end')),
+      // (an open quote: a strict lex ends it at its second one)
+      ...quoteToks(ir).map((n) => if_(eq(tok('i', 'kid'), I(kidOf(ids, n))), [let_('sp', tok('i', 'off')), ...inlineFn(fnOf(scannerName(n)), ['s', 'sp'], 'se', UNSET), ret(and(ge('se', I(0)), ne('se', 'e')))])),
       if_(not(raw), [ret(F)]),
       if_(ge('e', len('s')), [ret(F)]),
       // (with no closeMarker tag behind the body it was cut; with one, the names decide)
@@ -2478,6 +2551,6 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     params: [{ name: checked || cutKinds.length || gap.length ? 's' : '_s', ty: 'str' }, { name: checked || cutKinds.length || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: checked || cutKinds.length ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
   };
   // (nothing to diagnose: nothing calls lexDiagOf)
-  const own = [...(checked ? [diagOf] : []), ...(hasCut(ir) ? cutBodyFns(ir) : []), flagged, flags, fn];
+  const own = [...(checked ? [diagOf] : []), ...(hasCut(ir) ? cutBodyFns(ir, fnOf) : []), flagged, flags, fn];
   return printFns(lowering, [...fns, ...own], sets, [], [], (g) => own.includes(g), false);
 }

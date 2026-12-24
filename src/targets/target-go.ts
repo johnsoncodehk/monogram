@@ -967,7 +967,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if total { e = -2 - e; err = &lexErr{Kind: 1, Off: pos, End: e}; ${ext}${push}pos = e; continue }; ` : '';
   const escErr = shared.readsEscapes(ir, t) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
-  const scan = ['{', ...goBlock([...body, `if e >= 0 { ${ext}${slashRecGo(ir, name)}${push}pos = e; continue }`, ...escErr]), '}'];
+  const cut = recovery ? shared.quoteCut(ir, name) : null, cutE = cut === null ? [] : [`if total && (e < 0 || e < len(src) && src[e] > 32 && src[e] != ${cut.end}) { if z := ${cut.fn}(src, pos, e); z >= 0 { e = z; err = &lexErr{Kind: 4, Off: pos, End: e} } }`];
+  const scan = ['{', ...goBlock([...body, ...cutE, `if e >= 0 { ${ext}${slashRecGo(ir, name)}${push}pos = e; continue }`, ...escErr]), '}'];
   // With slash forms the parser's demand at this offset, if any, decides instead (trail.algo.ts rxAt),
   const g = shared.tokenAsks(ir, t);
   if (g) {

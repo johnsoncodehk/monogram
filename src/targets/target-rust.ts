@@ -1254,7 +1254,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if total { let e = (-2 - e) as usize; ${errAt} = Some(LexErr { kind: 1, off: pos as isize, end: e as isize }); ${ext}${push}pos = e; continue; } ` : '';
   const escErr = shared.readsEscapes(ir, t) ? ` if e < -1 { ${escTotal}${rsFail(errAt, '1', 'pos as isize', '-2 - e')} }` : '';
-  const scan = `{ let e = ${shared.scanner(name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${ext}${slashRecRs(ir, name)}${push}pos = e; continue; }${escErr} }`;
+  const cut = recovery ? shared.quoteCut(ir, name) : null, cutE = cut === null ? '' : `let e = if total && (e < 0 || b.get(e as usize).map_or(false, |c| *c > 32 && *c != ${cut.end})) { let z = ${cut.fn}(src, pos as isize, e); if z >= 0 { ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: z }); z } else { e } } else { e }; `;
+  const scan = `{ let e = ${shared.scanner(name)}(src, pos as isize); ${cutE}if e >= 0 { let e = e as usize; ${ext}${slashRecRs(ir, name)}${push}pos = e; continue; }${escErr} }`;
   const g = shared.tokenAsks(ir, t);
   if (g) {
     const asks = [...(g.next !== null ? [`pos + 1 < b.len() && b[pos + 1] == ${g.next}`] : []), ...(g.mask ? [`gw & ${g.mask} == ${g.val}`] : []), ...(g.first ? ['(st.pending_nl || !st.prev().0)'] : [])];

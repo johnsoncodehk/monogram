@@ -39,7 +39,7 @@
 import { EL_INERT, EL_ROOT_FRAME, lexReadsGoal, type ParserIR, VALUE_FN, buildLexIdPlan, hasSlashSkips, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lexTokFirstBytes, lidOf, regionKids, tplEndKids, tplPieceKids } from './parser-ir.ts';
 import { IND_AT, IND_AT_HEAD, IND_FROM, IND_LINE, IND_META, IND_NEXT, IND_TAIL, type IndentRelex, hardLexKinds, indentRelexFns, indentRelexPlan } from './indent-family.ts';
 import { E_CUT, E_FULL, E_LONG, TEXT_BYTES, rejectFn } from './reject-family.ts';
-import { EL_CUT_AT_FN, EL_CUT_FN, EL_RAW_FN, LEX_CUT_TAG_FN, LEX_FLAGGED_FN, LEX_FLAGS_FN, cutEnds, hasCut, rawKinds, type LookPlan, lexLookPlan } from './lex-family.ts';
+import { EL_CUT_AT_FN, EL_CUT_FN, EL_RAW_FN, LEX_CUT_TAG_FN, LEX_FLAGGED_FN, LEX_FLAGS_FN, QUOTE_END_FN, cutEnds, hasCut, quoteToks, rawKinds, type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
 import { type CharSet, type Expr, type Fn, type ListTy, type Lowering, type MetaFlag, type MetaInt, type RecordDecl, type Stmt, type TokInt, type Ty, printFns } from './algo-ir.ts';
 
@@ -1376,6 +1376,7 @@ const cutNoneFns = (ir: ParserIR, ids = buildLexIdPlan(ir), e = ir.elements!): F
 // name and the body before the edit are the same in both): the same end, still a cut, and the token stays; else the relex begins
 // before it. The tokens behind it are then read again as for any other edit. (An edit before the body's tag that leaves the tag's
 // tokens leaves the name and all the text behind it. An edit in the tag or in the body relexes the body: the look end holds it.)
+// So it is with an open quote (lexQuoteCut), which was decided by the text from it to its second quote and a few characters more, or to the end.
 const CUTS_HOLD_FN = 'relexCutsHold';
 const cutsHoldFn = (ir: ParserIR): Fn => {
   const e = ir.elements!, ids = buildLexIdPlan(ir);
@@ -1390,6 +1391,7 @@ const cutsHoldFn = (ir: ParserIR): Fn => {
         let_('i', 'int', at('flags', 'f')),
         if_(gt('i', 'rb'), [BREAK]),
         let_('t', 'tok', at('tk', 'i')),
+        ...quoteToks(ir).map((n, j) => if_(and(eq(ti('t', 'kid'), I(kidOf(ids, n))), ne(call(QUOTE_END_FN + (j || ''), 'newText', ti('t', 'off')), ti('t', 'end'))), [ret(sub('i', I(1)))])),
         // (a body cut to nothing in a region entered from code: its open tag's tagClose)
         if_(cutEnds(ir) ? raw : or(raw, eq(ti('t', 'lid'), I(lidOf(ids, e.tagClose)))), [
           ...(cutEnds(ir) ? [let_('p', 'int', ti('t', 'off'))] : [let_('p', 'int', ti('t', 'end')), if_(raw, [set('p', ti('t', 'off'))])]),
@@ -2108,7 +2110,7 @@ export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean, strict
   return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [...(t.cutNone ? cutNoneFns(ir) : []), flagSpliceFn(ir, t), flagsOkFn(t), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(strictPart ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
-const lexFlagExterns = (cuts: boolean): Fn[] => [
+const lexFlagExterns = (cuts: boolean, quotes: number): Fn[] => [
   { name: LEX_FLAGGED_FN, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'], body: [], extern: true },
   ...(cuts ? [
     { name: EL_RAW_FN, doc: '', params: [{ name: 's', ty: 'str' }, ...['a', 'b', 'p', 'look0'].map((name) => ({ name, ty: 'int' as const }))], ret: ['int', 'int', 'int'], body: [], extern: true },
@@ -2116,6 +2118,7 @@ const lexFlagExterns = (cuts: boolean): Fn[] => [
     { name: EL_CUT_FN, doc: '', params: [{ name: 's', ty: 'str' }, ...['a', 'b', 'p', 'look'].map((name) => ({ name, ty: 'int' as const }))], ret: ['int', 'int'], body: [], extern: true },
     { name: EL_CUT_AT_FN, doc: '', params: [{ name: 's', ty: 'str' }, ...['a', 'b', 'e'].map((name) => ({ name, ty: 'int' as const }))], ret: ['bool'], body: [], extern: true },
   ] satisfies Fn[] : []),
+  ...Array.from({ length: quotes }, (_, i): Fn => ({ name: QUOTE_END_FN + (i || ''), doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true })),
   { name: LEX_FLAGS_FN, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body: [], extern: true },
 ];
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls.
@@ -2125,5 +2128,5 @@ export function emitRelexTotal(ir: ParserIR, lowering: Lowering, stays: boolean,
   const { fns: own, sets } = relexTotalFns(ir, mode, stays, strictPart);
   // (the strict family's tables are printed with it; the total one's own here)
   const head = sets.map((c) => lowering.charSet(lowering.ident(c.name), c.ranges, c.cold === true));
-  return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(!!mode.cuts), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');
+  return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(!!mode.cuts, quoteToks(ir).length), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');
 }

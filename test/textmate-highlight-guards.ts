@@ -601,6 +601,7 @@ const cases: Case[] = [
     ...objects(scope, ['window.a; f(window);', 'b.c(d);'], ['0 window', '1 b', '!1 d']),
     // (a word of the language that is a name there is one as well)
     ...objects(scope, ['a = source.b === from?.c;', 'd = [target.e, meta.f];', 'get.g(set);'], ['0 source', '0 from', '1 target', '1 meta', '2 get', '!2 set']),
+    ...(scope === 'source.ts' || scope === 'source.tsx' ? objects(scope, ['global.a = b;'], ['0 global']) : []),
     // (an element read by `?.[` is no member by name)
     ...objects(scope, ['a?.[b]; c?.d;'], ['!0 a', '0 c']),
     ...drawn('names Node provides', 'support.variable')(scope, ['a=b,exports.c=d;'], ['0 exports']),
@@ -616,9 +617,13 @@ const cases: Case[] = [
     // (and by its type: a variable's, a parameter's, a member's)
     ...(scope === 'source.ts' || scope === 'source.tsx' ? drawn('names of functions', 'entity.name.function')(scope, ['let a: () => void;', 'function b(c: (d: E) => F, g?: () => H, i: (J | K)[]) {}', 'interface L {', '  m?: (n: O) => P;', '  q: (', '    r: S,', '  ) => T;', '  u: (V | W)[];', '}', 'class X { y: <Z>(a1: Z) => void; b1: () => void }'],
       ['0 a', '1 c', '1 g', '!1 i', '3 m', '4 q', '!7 u', '9 y', '9 b1']) : []),
-    // A name in capitals is a constant where it is used, not where it is listed, declared or a key.
+    // A name in capitals is a constant where it is used, not where it is imported, declared or a key.
     ...drawn('names in capitals', 'variable.other.constant')(scope, ['a = MAX_A + B.MIN_B?.C;', 'f(D, E, [F], G ? H : I);', "import { J, K, L } from 'm';", 'n = { O, P, Q: R };', 'class S {', '  static T = `${U}`;', '}', 'let V = aB, Bc = W1;', 'switch (X) { case Y.Z: }'],
-      ['0 MAX_A', '0 B', '0 MIN_B', '0 C', '1 D', '1 E', '1 F', '1 G', '1 H', '1 I', '!2 J', '!2 K', '!2 L', '!3 O', '!3 Q', '3 R', '!5 T', '5 U', '!7 V', '!7 aB', '!7 Bc', '7 W1', '8 X', '8 Y', '8 Z']),
+      ['0 MAX_A', '0 B', '0 MIN_B', '0 C', '1 D', '1 E', '1 F', '1 G', '1 H', '1 I', '!2 J', '!2 K', '!2 L', '3 O', '3 P', '!3 Q', '3 R', '!5 T', '5 U', '!7 V', '!7 aB', '!7 Bc', '7 W1', '8 X', '8 Y', '8 Z']),
+    // (alone on its line, in a list or an object that goes on there, and as the value of an attribute)
+    ...(scope === 'source.js' || scope === 'source.js.jsx' ? drawn('constants', 'variable.other.constant')(scope, ['const a = ('], ['0 a']) : []),
+    ...drawn('names in capitals', 'variable.other.constant')(scope, ['f({', '  A,', '  B', '}, [C, D], [', '  E,', ']);', "import {", '  F,', "} from 'g';"], ['1 A', '2 B', '3 C', '3 D', '4 E', '!7 F']),
+    ...(scope === 'source.js.jsx' || scope === 'source.tsx' ? drawn('names in capitals', 'variable.other.constant')(scope, ['a = <b c={D} />;'], ['0 D']) : []),
     // (a clause, a label, a pattern of a declaration)
     ...keys(scope, ['switch (a) {', '  case b:', "  case 'c': d();", '  default:', '  case B.e: f();', '}', 'outer: for (;;) {}', 'const { a: b } = c;', 'function f({ a: b }) {}'], ['!1 :', '!2 :', '!3 :', '!4 :', '!6 :', '!7 :', '!8 :']),
   ]),
@@ -806,7 +811,11 @@ const cases: Case[] = [
     ['const a: B = async ({', 'a entity.name.function'],
     ['const a: B = (c + d);', 'a variable.other.constant'],
     ['const a: B = c, d = (e) => f;', 'a variable.other.constant'],
-    ['const a = (', 'a variable.other.constant'],
+    // (most such lines begin a function in TypeScript, and as often an element in brackets in TSX: openParenIsFunction)
+    ['const a = (', scope === 'source.ts' ? 'a entity.name.function' : 'a variable.other.constant'],
+    ['const a: B = (', scope === 'source.ts' ? 'a entity.name.function' : 'a variable.other.constant'],
+    ['const a = <B extends C<D>>(', 'a entity.name.function'],
+    ['const a = async <B>(', 'a entity.name.function'],
     ['interface A { b?: ((c: D) => E) | F }', 'b entity.name.function'],
     ['interface A { b: ((c: D) => E)[] }', 'b variable.object.property'],
     ['interface A { b: ((', 'b variable.object.property'],

@@ -187,8 +187,8 @@ supplied as `$missing`, because no text put in their place lexes as that token. 
 a container arm the recovery has three repairs scoped by a tag instead (recovery-family.ts, "Repairs
 scoped by a tag"): a tag that does not parse is one `$error` in its element's place (where an attribute
 could stand, a run of tokens that fits none is one `$error` inside the tag instead: `<a "x" =y b>` keeps `a`
-and `b`. So is a `/` that no `>` follows. A second such run in the tag, `<a "x" b "y">`, makes the tag one `$error`
-in HTML, Vue and XML); a container whose
+and `b`. So is a `/` that no `>` follows. A second such run in the tag, `<a "x" b "y">`, is a second
+`$error` in it, found by a repair of its own); a container whose
 end tag is missing ends at the end of input or at an end tag naming an open ancestor, with its end tag
 supplied as ONE `$missing` and one diagnostic `expected '</a>'`; an end tag naming no open element is
 an `$error`, never read as an element. `<a>x</b>` gives `Element(<a> x Node($error(</b>)) $missing)`

@@ -1015,8 +1015,8 @@ const CLOSES_EXTERNS: Fn[] = [pext('closesBefore', [['open', 'lid'], ['close', '
 // is the other reading of the tokens there, in the element's place: it stands where the call failed with its failure
 // inside the tag, and where the call matched with two repairs or more (the skip is one) without ending past the tag,
 // once the call's farthest failure has its bar (no later attempt reaches further into the tag; before that, the next
-// attempt's bar may let one token repair match: `<a (e)= ="1">` keeps its element with `$error(=)`): the two compete
-// by their end, then by fewer repairs, as a longest match's candidates do (riCand). An end tag of an
+// attempt's bar may repair what it failed at: `<a (e)= ="1">` keeps its element with `$error(=)`, `<a "x" b "y">` its
+// with two): the two compete by their end, then by fewer repairs, as a longest match's candidates do (riCand). An end tag of an
 // open container is neither reading: the call fails (the list it stands in ends, and the container's end tag follows).
 const tagCall = (mk: MkIds): Stmt[] => [
   let_('pt', POS),
@@ -1036,9 +1036,10 @@ const tagCall = (mk: MkIds): Stmt[] => [
   let_('fe', rm(RM_FAIL)),
   let_('ee', n(-1)),
   let_('lb', rmAt(add(n(RM_BARS - 1), rm(RM_NB)))),
-  if_(and(v('ok'), ge(call('riRepN', v('th'), RM_LEN), n(2)), or(bin('le', v('fe'), v('lb')), call('riMkLast', v('pt')))), [set('ee', POS)]),
+  let_('lt', or(bin('le', v('fe'), v('lb')), call('riMkLast', v('pt'))), 'bool'),
+  if_(and(v('ok'), ge(call('riRepN', v('th'), RM_LEN), n(2))), [set('ee', POS)]),
   let_('tc', n(0)),
-  if_(or(ge(v('ee'), n(0)), and(not(v('ok')), gt(v('fe'), v('pt')))), [set('tc', call('riMkTagOk', v('pt'), v('fe'), v('ee')))]),
+  if_(and(v('lt'), or(ge(v('ee'), n(0)), and(not(v('ok')), gt(v('fe'), v('pt'))))), [set('tc', call('riMkTagOk', v('pt'), v('fe'), v('ee')))]),
   if_(gt(v('tc'), n(0)), [run('enReset', v('kt'))]),
   run('enUnmark', v('kt')),
   if_(gt(v('tf'), rm(RM_FAIL)), [rmSet(n(RM_FAIL), v('tf'))]),
