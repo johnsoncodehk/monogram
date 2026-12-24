@@ -1101,9 +1101,11 @@ export const CASES: Case[] = [
       '¦str¦ → x;', '¦a\\¦b¦;', '¦é→🜂¦;', 'a ※ comment → 🜂\n→ b;', '« block → » a;', '«é»a«»;',
       '‖tpl‖;', '‖a¤⟨x⟩b‖;', '‖¤⟨‖¤⟨a⟩‖⟩‖;', '‖é¤x¤⟨a → b⟩🜂‖;',
       '^°;', '^°°;', '^°°°;', '^°° ;', '^ ;', '^ °;', 'a° → ^°;', '^°° → b°;',
+      '@;', '@ab;', '@abab;', '%ab;', '%ababab;', '#;', '#ab;', '&;', '&𝒳;', '&𝒳𝒳𝒳;', '@abab → &𝒳𝒳;',
     ],
     reject: ['→;', 'a →;', 'a ≠≠ b;', '§;', '§ x', '→ a;', 'a -→ b;', 'a > → b;', 'a ≠ = b;', '🜂 a;', 'a 🜂🜂 b;', 'a ¬ b;', 'a →→ b;',
-      '¦unterminated;', '«open a;', '‖a¤⟨x‖;', '^;', '^°°;;', '°;', '^° °° ;'],
+      '¦unterminated;', '«open a;', '‖a¤⟨x‖;', '^;', '^°°;;', '°;', '^° °° ;',
+      '@a;', '@abb;', '%;', '%a;', '%abb;', '#a;', '#abab;', '𝒳𝒳&;'],
   },
   {
     // An identifier token that declares Python's Unicode classes (see the fixture): the lexer's

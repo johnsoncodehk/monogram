@@ -367,7 +367,7 @@ const Prec = {
 type Prec = typeof Prec[keyof typeof Prec];
 
 function emit(pattern: TokenPattern, parentPrec: Prec): string {
-  if (typeof pattern === 'string') return escapeRegexLiteral(pattern);
+  if (typeof pattern === 'string') return wrap(escapeRegexLiteral(pattern), pattern.length === 1 ? Prec.Atom : Prec.Seq, parentPrec);
   switch (pattern.type) {
     case 'anyChar': return '[\\s\\S]';
     case 'charClass': return emitCharClass(pattern);

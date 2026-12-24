@@ -133,9 +133,9 @@ export function tokenEdgeTexts(decl: TokenDecl): string[] {
   const out: string[] = [];
   for (const t of uniq(texts)) {
     out.push(t);
-    if (t.length > 1) out.push(t.slice(0, -1));
-    const mid = Math.ceil(t.length / 2);
-    if (t.length >= 2) for (const lt of LINE_TERMINATORS) out.push(t.slice(0, mid) + lt + t.slice(mid));
+    const cs = [...t], mid = Math.ceil(cs.length / 2);   // (characters: half of a surrogate pair is no text in UTF-8)
+    if (cs.length > 1) out.push(cs.slice(0, -1).join(''));
+    if (cs.length >= 2) for (const lt of LINE_TERMINATORS) out.push(cs.slice(0, mid).join('') + lt + cs.slice(mid).join(''));
   }
   return uniq([...out, ...followed]).filter((t) => t.length > 0);
 }

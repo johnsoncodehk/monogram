@@ -10,9 +10,11 @@
 //   - a token whose pattern gives back repeats of a literal beyond ASCII (`^°*(?!;)`): the repeats
 //     end one literal apart, two bytes in Go / Rust, so `^°;` is the Deg `^` then `°` `;` there
 //     too, never a Deg ending inside the `°`.
+//   - tokens that repeat a text of more than one unit, whole each time: `@` and any number of `ab`, `%` and one or more,
+//     `#` and one at most, `&` and any number of `𝒳` (one character, two units or four bytes).
 import {
   token, rule, defineGrammar, left, right, op, prefix, postfix,
-  seq, oneOf, range, star, many, altPattern, noneOf, notFollowedBy, anyChar,
+  seq, oneOf, range, star, plus, optPattern, many, altPattern, noneOf, notFollowedBy, anyChar,
 } from '../../src/api.ts';
 
 const digit = range('0', '9');
@@ -30,6 +32,8 @@ const Template = token(
 );
 const Deg = token(seq('^', star('°'), notFollowedBy(';')), { scope: 'constant.other' });
 
+const Stars = token(seq('@', star('ab'))), Pluses = token(seq('%', plus('ab'))), Maybe = token(seq('#', optPattern('ab'))), Wide = token(seq('&', star('𝒳')));
+
 const prec = [
   left('→', '≠', '≠=', '±', '🜂', '🜂='),
   left('>', '>→'),
@@ -39,7 +43,7 @@ const prec = [
 ];
 
 const Expr = rule(($) => [
-  Number_, Str, Template, Deg, Ident,
+  Number_, Str, Template, Deg, Ident, Stars, Pluses, Maybe, Wide,
   ['(', $, ')'],
   [prefix, $],
   [$, op, $],
@@ -59,7 +63,7 @@ const Program = rule(() => [many(Stmt)]);
 export default defineGrammar({
   name: 'unilits',
   scopeName: 'source.unilits',
-  tokens: { Ident, Number: Number_, Str, Template, Deg, LineComment, BlockComment },
+  tokens: { Ident, Number: Number_, Str, Template, Deg, Stars, Pluses, Maybe, Wide, LineComment, BlockComment },
   prec,
   // `>` is a statement's leading literal as well as an operator: the composed-`>` path, declared.
   composeGt: true,
