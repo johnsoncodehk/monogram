@@ -200,15 +200,20 @@ class Lowering {
     return { name: scope, patterns: Lowering.contentPatterns(e, close), patternsRole: Lowering.listRole(e, close) };
   }
   // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
-  // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
+  // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string: true`; `open`: the
   // value's open quote, absent for an undelimited value). A `valueScope` that is the content's own scope (its language)
   // is that scope as written, a language's scope taking no suffix: the quotes are in it too.
   private frame(e: EmbedOf, open?: string): string | undefined {
     if (!('when' in e && e.when)) return undefined;
-    const string = e.string && open !== undefined ? quoteScope(open) : undefined;
+    const string = e.string === true && open !== undefined ? quoteScope(open) : undefined;
     const names = [e.valueScope, string].filter((x): x is string => x !== undefined)
       .map(x => x === Lowering.contentScope(e) ? x : this.scoped(x));
     return names.length ? names.join(' ') : undefined;
+  }
+  // An embed's delimiter: with `string: 'quotes'` the string scope is over it, and over it alone.
+  private embedDelim(t: TokenDecl, e: EmbedOf, text: string, side: 'begin' | 'end'): TmCapture {
+    const scope = this.delimScope(t, text, side), string = 'when' in e && e.when && e.string === 'quotes' ? quoteScope(text) : undefined;
+    return string ? { name: [this.scoped(string), scope.name].filter(Boolean).join(' ') } : scope;
   }
   // The scopes of an embed's content inside its value's frame: the frame, then the content's own scope unless the frame
   // already states it (a `valueScope` that is the content's scope: the content is in it once).
@@ -237,7 +242,7 @@ class Lowering {
       // the content's capture names the frame again: vscode-textmate re-tokenizes a capture with patterns under the rule's
       // scopes, not the enclosing capture's
       const content = this.contentCapture(e, p.close);
-      caps.push(...(frame ? [{ name: frame }] : []), this.delimScope(t, p.open, 'begin'), { ...content, name: Lowering.inFrame(frame, content.name!) }, this.delimScope(t, p.close, 'end'));
+      caps.push(...(frame ? [{ name: frame }] : []), this.embedDelim(t, e, p.open, 'begin'), { ...content, name: Lowering.inFrame(frame, content.name!) }, this.embedDelim(t, e, p.close, 'end'));
     }
     return { re: `(?:${res.join('|')})`, caps };
   }
@@ -270,14 +275,14 @@ class Lowering {
       const roles = e && { role: `${what} lines${lead.re === '\\s*' ? ' continued' : ''}`, patternsRole: `${what} lines content` };
       if (e && frame) return { at: lead.caps.length + 2, rule: {
         ...roles,
-        begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
-        end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
+        begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.embedDelim(t, e, p.open, 'begin')]),
+        end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.embedDelim(t, e, p.close, 'end')]),
         contentName: Lowering.inFrame(frame, Lowering.contentScope(e)), patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
         ...roles,
-        begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
-        end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
+        begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.embedDelim(t, e, p.open, 'begin')]),
+        end: `(${close})`, endCaptures: { '1': this.embedDelim(t, e, p.close, 'end') },
         contentName: Lowering.contentScope(e), patterns: content,
       } };
       const string = { name: this.scoped(quoteScope(p.open)!) };

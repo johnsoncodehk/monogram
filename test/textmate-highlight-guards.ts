@@ -113,6 +113,8 @@ const cases: Case[] = [
   ...drawn('a quoted text below its key', 'string.quoted.single')('source.yaml', ['a:', "  'b c", '', '  d e', "    f: g'", 'h: i'], ['1 b c', '3 d e', '4   f: g']),
   // A handler over lines ends at its quote, whatever the script grammar leaves open there.
   ...drawn('tags behind a handler over lines', 'entity.name.tag')('text.html.basic', ['<b onclick="if (a) {', '  c();', '}">d</b>', "<i onclick='return e(1,", " 2)'>f</i>", '<p>g</p>'], ['2 b', '4 i', '5 p']),
+  // The quotes of `style="…"` are those of every other value; the style sheet between them is no string.
+  ...drawn('the quotes of a style sheet', 'string.quoted.double')('text.html.basic', ['<p style="color: red">a</p>', '<p style="color: red;', ' top: 1px">b</p>'], ['0 "', '!0 color', '1 "', '2 "']),
   // A start tag still open at a line that begins with a tag is one being typed, and so is a title or a textarea: the lines
   // below keep their colours. A quoted value over lines may hold such a line, and a finished textarea still ends at its close.
   ...['<title', '<title>', '<textarea rows="2"', '<textarea rows="2">', '<div class', '<div class="a"', '<script', '<style media="b"'].flatMap(typed =>

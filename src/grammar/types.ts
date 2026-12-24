@@ -234,10 +234,11 @@ export interface AttributeEmbed {
   // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...). An entry may be a region
   // (`ValueRegion`): a foreign region restated so that it ends where the value ends (html.ts's `styleValuePatterns`).
   valuePatterns?: ValuePattern[];
-  // Attribute value, TextMate only: the quoted value keeps the string scope an unembedded value has
-  // (`string.quoted.double.<suffix>`) over its quotes and the embedded content, as VS Code's HTML draws an
-  // event handler (`onclick="…"`) and not a `style="…"`. ABSENT: the quotes are punctuation only.
-  string?: true;
+  // Attribute value, TextMate only: where the string scope of an unembedded value (`string.quoted.double.<suffix>`) stays.
+  // `true`: over the quotes and the embedded content, as VS Code's HTML draws an event handler (`onclick="…"`). `'quotes'`:
+  // over the quotes alone, for a content whose punctuation would take a string's colour from it (`style="…"`): its quotes
+  // look like those of every other value of the tag. ABSENT: the quotes are punctuation only (a Vue directive's).
+  string?: true | 'quotes';
   // Attribute value, TextMate only: the scope over the VALUE, its quotes and its content, as `scope` is over the whole
   // attribute and `language` over the content: Vue's `generic="…"` is `meta.type.parameters.vue`. Beside `string`, it
   // is the outer of the two. Equal to `language`, it puts the content's scope over the quotes too, drawn once (Vue's

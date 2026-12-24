@@ -203,7 +203,7 @@ export const embeds: EmbedDecl[] = [
   scriptEmbed,
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true, forceClose: true },
-  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
+  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, string: 'quotes', scope: 'meta.attribute.style' },
 ];
 // HTML's named character references: the table, as data (its `source` names where it comes from).
 const references: { names: string[]; legacy: string[] } = JSON.parse(readFileSync(new URL('./html-character-references.json', import.meta.url), 'utf8'));

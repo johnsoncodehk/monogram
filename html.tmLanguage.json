@@ -1393,7 +1393,7 @@
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
-                  "name": "punctuation.definition.string.begin.html"
+                  "name": "string.quoted.double.html punctuation.definition.string.begin.html"
                 },
                 "3": {
                   "name": "source.css",
@@ -1404,10 +1404,10 @@
                   ]
                 },
                 "4": {
-                  "name": "punctuation.definition.string.end.html"
+                  "name": "string.quoted.double.html punctuation.definition.string.end.html"
                 },
                 "5": {
-                  "name": "punctuation.definition.string.begin.html"
+                  "name": "string.quoted.single.html punctuation.definition.string.begin.html"
                 },
                 "6": {
                   "name": "source.css",
@@ -1418,7 +1418,7 @@
                   ]
                 },
                 "7": {
-                  "name": "punctuation.definition.string.end.html"
+                  "name": "string.quoted.single.html punctuation.definition.string.end.html"
                 },
                 "8": {
                   "name": "string.unquoted.html"
@@ -1432,13 +1432,13 @@
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
-                  "name": "punctuation.definition.string.begin.html"
+                  "name": "string.quoted.double.html punctuation.definition.string.begin.html"
                 }
               },
               "end": "(\")",
               "endCaptures": {
                 "1": {
-                  "name": "punctuation.definition.string.end.html"
+                  "name": "string.quoted.double.html punctuation.definition.string.end.html"
                 }
               },
               "contentName": "source.css",
@@ -1455,13 +1455,13 @@
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
-                  "name": "punctuation.definition.string.begin.html"
+                  "name": "string.quoted.single.html punctuation.definition.string.begin.html"
                 }
               },
               "end": "(')",
               "endCaptures": {
                 "1": {
-                  "name": "punctuation.definition.string.end.html"
+                  "name": "string.quoted.single.html punctuation.definition.string.end.html"
                 }
               },
               "contentName": "source.css",
@@ -1484,7 +1484,7 @@
                   "match": "(?:(?:(\")([^\"]*)(\")|(')([^']*)('))|([^\\t\\n\\f\\r \"'<>=`]+))",
                   "captures": {
                     "1": {
-                      "name": "punctuation.definition.string.begin.html"
+                      "name": "string.quoted.double.html punctuation.definition.string.begin.html"
                     },
                     "2": {
                       "name": "source.css",
@@ -1495,10 +1495,10 @@
                       ]
                     },
                     "3": {
-                      "name": "punctuation.definition.string.end.html"
+                      "name": "string.quoted.double.html punctuation.definition.string.end.html"
                     },
                     "4": {
-                      "name": "punctuation.definition.string.begin.html"
+                      "name": "string.quoted.single.html punctuation.definition.string.begin.html"
                     },
                     "5": {
                       "name": "source.css",
@@ -1509,7 +1509,7 @@
                       ]
                     },
                     "6": {
-                      "name": "punctuation.definition.string.end.html"
+                      "name": "string.quoted.single.html punctuation.definition.string.end.html"
                     },
                     "7": {
                       "name": "string.unquoted.html"
@@ -1520,13 +1520,13 @@
                   "begin": "\\s*(\")",
                   "beginCaptures": {
                     "1": {
-                      "name": "punctuation.definition.string.begin.html"
+                      "name": "string.quoted.double.html punctuation.definition.string.begin.html"
                     }
                   },
                   "end": "(\")",
                   "endCaptures": {
                     "1": {
-                      "name": "punctuation.definition.string.end.html"
+                      "name": "string.quoted.double.html punctuation.definition.string.end.html"
                     }
                   },
                   "contentName": "source.css",
@@ -1540,13 +1540,13 @@
                   "begin": "\\s*(')",
                   "beginCaptures": {
                     "1": {
-                      "name": "punctuation.definition.string.begin.html"
+                      "name": "string.quoted.single.html punctuation.definition.string.begin.html"
                     }
                   },
                   "end": "(')",
                   "endCaptures": {
                     "1": {
-                      "name": "punctuation.definition.string.end.html"
+                      "name": "string.quoted.single.html punctuation.definition.string.end.html"
                     }
                   },
                   "contentName": "source.css",
