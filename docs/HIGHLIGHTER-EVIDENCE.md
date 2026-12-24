@@ -121,20 +121,20 @@ carries the records.
   - *two looks*: a grammar draws the same thing in two styles, by the form it is written in alone.
 
   A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
-  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 32 places known to be right or wrong.
+  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 33 places known to be right or wrong.
 
   The table with the figures is in the [README](../README.md#conformance). By theme, the sum of the four languages over the four sets, on 2026-12-24:
 
   | Theme | Before | Now | VS Code's grammars |
   |---|---:|---:|---:|
-  | Dark+ (Light+ the same) | 14,447 | 4,999 | 13,259 |
-  | Monokai | 40,989 | 5,007 | 18,741 |
-  | Solarized Dark | 55,173 | 5,590 | 17,445 |
-  | GitHub Dark (GitHub Light the same) | 45,960 | 9,977 | 33,926 |
-  | One Dark Pro | 66,759 | 5,760 | 52,185 |
-  | Dracula | 72,535 | 3,297 | 19,197 |
-  | Night Owl | 101,015 | 11,493 | 37,765 |
-  | Catppuccin Mocha | 59,244 | 3,644 | 19,338 |
+  | Dark+ (Light+ the same) | 14,493 | 4,999 | 13,259 |
+  | Monokai | 41,035 | 5,007 | 18,741 |
+  | Solarized Dark | 399,823 | 5,171 | 17,393 |
+  | GitHub Dark (GitHub Light the same) | 46,006 | 9,977 | 33,926 |
+  | One Dark Pro | 66,805 | 5,760 | 52,696 |
+  | Dracula | 72,581 | 3,297 | 19,197 |
+  | Night Owl | 158,192 | 11,464 | 37,774 |
+  | Catppuccin Mocha | 59,276 | 3,644 | 19,340 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
 
@@ -145,6 +145,24 @@ carries the records.
   | Many shapes of a few tokens each | 1,993 | 85 | None is worth a rule that every file pays for. |
 
   The first two are looked at again when a report names one.
+
+  *Left out for its price*: the name before a `.` (`a` in `a.b`) as `variable.other.object`, which is its name in VS Code's grammar. In One Dark Pro 483,116 names over the four sets would get the colour VS Code gives them.
+  Built and measured twice on 2026-12-24: colouring takes 0.93% more instructions over nine files with names in capitals and 1.03% more without them, and one of the files 2.07% more, over the 1.0% and 1.8% we allow.
+  With names in capitals it also gives `FOO.bar` a second look in Dracula and Catppuccin Mocha, 7,306 tokens each in TypeScript alone.
+
+  <a id="other-colours"></a>
+  *In another colour than VS Code's, right or wrong*, tokens of 14,028,906 over the four sets, counted on 2026-12-24 without a judge. In the first four rows many of them are places where VS Code's grammar has lost its way:
+
+  | Theme | Tokens | The largest group |
+  |---|---:|---|
+  | Dark+ (Light+ 30,023) | 30,024 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
+  | Monokai | 37,199 | parameters, 4,058, VS Code's wrong in 3,955 |
+  | GitHub Dark (GitHub Light the same) | 82,407 | the `.` before a member, 12,936, VS Code's wrong in all |
+  | Dracula | 145,618 | names of types, 80,293, VS Code's wrong in 80,244 |
+  | Solarized Dark | 105,134 | the `${` and `}` of a template, 28,308 each: the region around them |
+  | One Dark Pro | 643,679 | the name before a `.`, see above |
+  | Catppuccin Mocha | 2,045,410 | `(` and `)`, 835,603 each: `punctuation.bracket.round` here, `meta.brace.round` there |
+  | Night Owl | 2,216,402 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
 
   *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
   as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.

@@ -108,7 +108,7 @@ export function kindOf(t: RoleToken, text: string): Kind {
   // A declared field or member has a name of its own, `variable.object.property`; what STATES also takes (`variable.other.property`) is the `b` of `a.b`,
   // which GitHub's themes leave plain where they draw the declaration in orange.
   if (role === 'property.decl' && (place === 'field' || place === 'member of a type')) return as(place, ['variable.object.property'], place === 'field' ? fieldForm(n) : '');
-  if (role === 'property.decl' && place) return as(place);
+  if (role === 'property.decl' && place) return as(place, ['meta.object-literal.key']);
   if (role === 'property.fn' && place) return as(`${place} with a function`, undefined, place !== 'member of a type' && isFunction((p as ts.PropertyDeclaration).initializer) ? functionForm(n) : 'the type of a function');
   if (role === 'type.decl') return as(`${role} [${t.parent}]`);
   if (role === 'import.binding' && (ts.isImportSpecifier(p) || ts.isExportSpecifier(p)) && p.propertyName) return as(p.name === n ? 'the name after `as`' : 'the name before `as`');
@@ -156,6 +156,16 @@ function named(d: Drawing, id: number, accepted: string[]): boolean {
   return leaves.some((l) => accepted.some((s) => l === s || (s !== '' && l.startsWith(`${s}.`))));
 }
 const differs = (d: Drawing, a: number, b: number): number => THEMES.reduce((m, _, k) => (style(k, d.chain(a)) === style(k, d.chain(b)) ? m : m | 1 << k), 0);
+/** The themes in which a second name of the token, a variable's before the true one (`variable.other.readwrite meta.object-literal.key`), gives it its colour. */
+function second(d: Drawing, id: number): number {
+  const c = d.chain(own(d, id));
+  if (!c[c.length - 2]?.startsWith('variable.')) return 0;
+  let m = seconds.get(d), x = m?.get(id);
+  if (!m) seconds.set(d, (m = new Map()));
+  if (x === undefined) { d.chains.push([...c.slice(0, -2), c[c.length - 1]!]); m.set(id, (x = differs(d, own(d, id), d.chains.length - 1))); }
+  return x;
+}
+const seconds = new WeakMap<Drawing, Map<number, number>>();
 /** The themes in which the token is drawn wrong by its own scope, and those in which the region around it is the reason. A true name that
  *  a theme has no colour for, or another than for the usual name (`support.variable` for `console`), is neither. */
 function wrong(d: Drawing, at: Int32Array, text: string, t: RoleToken, kind: Kind): [own: number, region: number] {
@@ -167,7 +177,7 @@ function wrong(d: Drawing, at: Int32Array, text: string, t: RoleToken, kind: Kin
     last = id;
     const w = by(id);
     if (!w) continue;
-    const o = !accepted ? w : named(d, id, accepted) ? 0 : w & by(own(d, id));
+    const o = !accepted ? w : named(d, id, accepted) ? w & second(d, id) : w & by(own(d, id));
     mine |= o;
     around |= w & ~o & differs(d, id, own(d, id));
   }
@@ -255,6 +265,7 @@ const CASES: [lang: Lang, code: string, token: string, scopes: string, other: st
   ['ts', 'function* a() {}', '*', 'keyword.operator.arithmetic', 'keyword.generator.asterisk', 'dark-plus light-plus one-dark-pro catppuccin-mocha'],
   ['ts', 'type A = [...B];', '...', '', 'keyword.operator.rest', 'monokai solarized-dark github-dark github-light dracula night-owl catppuccin-mocha'],
   ['ts', 'a++;', '++', 'keyword.operator.increment-decrement', 'keyword.operator.increment', 'one-dark-pro night-owl'],
+  ['ts', 'x = { a: 1 };', 'a:', 'variable.other.readwrite meta.object-literal.key', 'meta.object-literal.key', 'solarized-dark'],
   // the other way round the one that is right has lost nothing
   ['ts', 'x = new A();', 'new', 'keyword.operator.new', 'keyword.operator.expression', ''],
   ['ts', "import * as a from 'a';", 'a ', 'variable.other.readwrite.alias', 'entity.name.type', ''],

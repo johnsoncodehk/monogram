@@ -166,6 +166,7 @@ async function compare(lang: string, files: { name: string; code: string }[]) {
     if (lastStr >= 0 && lastStr > lastExpr) return 'string';
     for (let i = s.length - 1; i >= 0; i--) {
       if (s[i].startsWith('meta.brace.')) return 'punct';   // the brackets of a type have this name alone, as in VS Code's grammar
+      if (s[i].startsWith('meta.object-literal.key')) return 'name';   // and an object's key this one
       if (s[i].startsWith('meta.') || s[i].startsWith('source.')) continue;
       return family(scopeToMonarch(s[i].replace(langSuffix, '')));
     }

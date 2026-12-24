@@ -61,6 +61,9 @@ const drawn = (what: string, wanted: string) => (scope: string, lines: string[],
   checks: texts.map((n) => { const [, not, line, text] = /^(!?)(\d+) (.*)$/.exec(n)!; return { line: Number(line), text, scope: wanted, absent: not === '!' }; }) }];
 const params = drawn('parameters', 'variable.parameter'), types = drawn('types', 'entity.name.type'), callees = drawn('called names', 'entity.name.function');
 const names = drawn('names', 'variable.other.readwrite'), keys = drawn('keys', 'meta.object-literal.key');
+/** Keys whose name is a word of the language or a constant elsewhere: drawn as a key, and as nothing beside it. */
+const plainKeys = (scope: string, lines: string[], texts: string[]): Case[] =>
+  [...keys(scope, lines, texts), ...['keyword', 'storage', 'constant', 'support', 'variable'].flatMap((w) => drawn(`no ${w} among the keys`, w)(scope, lines, texts.map((t) => `!${t}`)))];
 const typeBrackets = drawn('type-argument brackets', 'punctuation.definition.typeparameters.begin'), comparisons = drawn('comparisons', 'keyword.operator.relational');
 
 const cases: Case[] = [
@@ -153,7 +156,7 @@ const cases: Case[] = [
     ...drawn('strings', 'string.quoted')(scope, ['a = "b \\', '  let c \\', '  d"; e(f);', "g = 'h", 'i;'], ['1   let c ', '1 \\', '2   d', '!2 e', '!4 i']),
     ...drawn('constants', 'variable.other.constant')(scope, ['const a = b(1),', '  { c, d } = b(2),', '  [e] = f;'], ['1 c', '1 d', '2 e']),
     ...drawn('names in capitals', 'variable.other.constant')(scope, ['let A, b; return B;'], ['!0 A', '0 B']),
-    ...names(scope, ['x = { code: "a => b" };'], ['0 code']),
+    ...plainKeys(scope, ['x = { code: "a => b" };'], ['0 code']),
     ...callees(scope, ['a = [...new B, ...new C(d)];'], ['0 B', '0 C']),
     ...names(scope, ['a = b !== set[c] && get[d];'], ['0 set', '0 get']),
     ...drawn('constants', 'variable.other.constant')(scope, ['const{ a, b } = c;'], ['0 a', '0 b']),
@@ -190,7 +193,7 @@ const cases: Case[] = [
     ...drawn('`import.meta`', 'support.variable.property.importmeta')(scope, ['a = import.meta.b;', 'c.meta;'], ['0 meta', '!1 meta']),
     ...drawn('the number constants', 'constant.language')(scope, ['a = b ? -Infinity : NaN;', 'c.NaN;'], ['0 Infinity', '0 NaN', '!1 NaN']),
     // a constant's word as a member's name: a key, a field, a method
-    ...names(scope, ['a = { NaN: 1, Infinity: 2 };', 'b = {', '  undefined: 3,', '  true: 4,', '};'], ['0 NaN', '0 Infinity', '2 undefined', '3 true']),
+    ...plainKeys(scope, ['a = { NaN: 1, Infinity: 2 };', 'b = {', '  undefined: 3,', '  true: 4,', '};'], ['0 NaN', '0 Infinity', '2 undefined', '3 true']),
     ...names(scope, ['class A {', '  NaN = 1;', '  static Infinity = 2;', '  undefined = 3;', '}'], ['1 NaN', '2 Infinity', '3 undefined']),
     ...callees(scope, ['a = {', '  NaN() {},', '  undefined() {},', '  arguments() {},', '};'], ['1 NaN', '2 undefined', '3 arguments']),
     ...drawn('the constants before a `:` or a `=`', 'constant.language')(scope, ['a = b ? NaN : c;', 'd = b ? -Infinity: c;', 'switch (a) { case undefined: c; }', 'e = b ?', '  undefined :', '  c;', 'f = null == g;'], ['0 NaN', '1 Infinity', '2 undefined', '4 undefined', '6 null']),
@@ -528,8 +531,8 @@ const cases: Case[] = [
   ]),
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
     ...params(scope, ['a(accessor => accessor.g(b)).find(window => c); const d = async => 1; get => { e; };'], ['0 accessor', '0 window', '0 async', '0 get']),
-    ...names(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
-    ...names(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
+    ...plainKeys(scope, ['a = { export: 1, function: 2, import: 3, in: 4, break: 5, return: 6 };'], ['0 export', '0 function', '0 import', '0 in', '0 break', '0 return']),
+    ...plainKeys(scope, ['a = {', '  extends: "./b",', '  export: { c: 1 },', '};'], ['1 extends', '2 export']),
     ...names(scope, ['if (a) accessor.get(b); accessor.c = d;'], ['0 accessor']),
     ...drawn('the class element keyword', 'storage.modifier')(scope, ['class A { accessor b = 1; accessor [c] = 2; static d; }'], ['0 accessor', '0 static']),
     ...drawn('the word before an operator', 'keyword.')(scope, ['switch (a) { case -1: return !b; case +c: throw -d; case ~e: f = typeof !g; h = [void -1]; }'], ['0 case', '0 return', '0 throw', '0 typeof', '0 void']),
@@ -543,7 +546,7 @@ const cases: Case[] = [
   ...(['source.ts', 'source.tsx', 'source.js', 'source.js.jsx'] as const).flatMap(scope => [
     ...keys(scope, ['a = {', '  b: 1,', "  'c': 2,", '  3: d,', '  [e.f]: 4,', '  default: 5,', '  g:', '    h,', '  i: () => j,', '};'], ['1 b', '1 :', '2 c', '2 :', '3 3', '3 :', '4 [', '4 ]', '4 :', '5 default', '5 :', '6 g', '6 :', '8 i', '8 :']),
     ...keys(scope, ['a = { b: 1 };', 'f({c: d});', "return { ...e, 'g': 1 };", '({ h: i } = j);', 'k = { l:', 'm();'], ['0 :', '1 :', '2 :', '3 :', '4 :', '!5 m']),
-    ...names(scope, ['a = { b: 1, [c]: 2 };', 'f({'], ['0 b', '0 c']), ...callees(scope, ['a = { b: () => c, d: function () {} };'], ['0 b', '0 d']),
+    ...plainKeys(scope, ['a = { b: 1, [c]: 2 };'], ['0 b']), ...names(scope, ['a = { b: 1, [c]: 2 };', 'f({'], ['0 c']), ...callees(scope, ['a = { b: () => c, d: function () {} };'], ['0 b', '0 d']),
     // (a conditional, its branch on a line of its own too)
     ...keys(scope, ['a = b ? c : d;', 'a = b ?', '  c : d;', 'a = b ?', "  'c' : d;", 'a = b ?', '  { c: d }', '  : e;', 'a = b ? f(', '  c) : d;', 'a = { b: c ?', '  d : e, f };'], ['!0 :', '!2 :', '!4 :', '6 :', '!7 :', '!9 :', '10 :', '!11 :']),
     // (a clause's word before a function without a name)
@@ -743,7 +746,7 @@ const cases: Case[] = [
     label: `${scope}: words of ${JSON.stringify(line)}`, scope, lines: [line!],
     checks: wants.map(w => ({ line: 0, text: w.slice(0, w.indexOf(' ')), scope: w.slice(w.indexOf(' ') + 1) })),
   }))),
-  // The `*` of a generator and of an import is no product, and the name behind `* as` no type.
+  // The `*` of a generator and of an import is no product, the name behind `* as` no type, and the key of an object no variable.
   ...(['source.ts', 'source.js'] as const).flatMap(scope => ([
     ['function* a() {}', '* keyword.generator.asterisk'],
     ['  yield* b;', '* keyword.generator.asterisk'],
@@ -751,8 +754,9 @@ const cases: Case[] = [
     ['a = { async *b() {} };', '* keyword.generator.asterisk', 'b entity.name.function'],
     ['a = b.yield * c;', '* keyword.operator.arithmetic'],
     ["import * as b from 'c';", '* constant.language.import-export-all', 'as keyword.control.as', 'b variable.other.readwrite.alias'],
+    ['a = { b: c };', 'b meta.object-literal.key', 'c variable.other.readwrite'],
   ] as string[][]).map(([line, ...wants]) => ({
-    label: `${scope}: the \`*\` of ${JSON.stringify(line)}`, scope, lines: [line!],
+    label: `${scope}: names and marks of ${JSON.stringify(line)}`, scope, lines: [line!],
     checks: wants.map(w => ({ line: 0, text: w.slice(0, w.indexOf(' ')), scope: w.slice(w.indexOf(' ') + 1) })),
   }))),
   // A constant with a type is a function where its value on the line is one, and so is a member with such a type in brackets.

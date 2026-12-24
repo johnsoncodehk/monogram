@@ -376,19 +376,20 @@ the way it is written. All four sets, Monogram before and after 2026-12-24, and 
 
 | Language | Tokens | Before | Now | VS Code's grammar |
 |---|---:|---:|---:|---:|
-| TypeScript | 7,148,700 | 116,190 (1.63%) | 8,608 (0.12%) | 44,026 (0.62%) |
-| TSX | 2,916,664 | 17,073 (0.59%) | 1,873 (0.06%) | 15,919 (0.55%) |
-| JavaScript | 3,385,780 | 23,442 (0.69%) | 3,674 (0.11%) | 13,929 (0.41%) |
-| JSX | 577,762 | 1,958 (0.34%) | 1,074 (0.19%) | 3,542 (0.61%) |
-| All four | 14,028,906 | 158,663 (1.13%) | 15,229 (0.11%) | 77,416 (0.55%) |
+| TypeScript | 7,148,700 | 291,199 (4.07%) | 8,608 (0.12%) | 44,510 (0.62%) |
+| TSX | 2,916,664 | 86,201 (2.96%) | 1,872 (0.06%) | 15,945 (0.55%) |
+| JavaScript | 3,385,780 | 108,151 (3.19%) | 3,678 (0.11%) | 13,931 (0.41%) |
+| JSX | 577,762 | 17,813 (3.08%) | 1,074 (0.19%) | 3,542 (0.61%) |
+| All four | 14,028,906 | 503,364 (3.59%) | 15,232 (0.11%) | 77,928 (0.56%) |
 
-So the generated grammars had about twice as many of these faults as VS Code's, and now have fewer in each of the four languages. The tokens gone were first
-words with a scope that themes do not know (`new`, `typeof`, `extends`, `undefined`, `++`), then the `[]` behind a type, which had the colour of an operator, and the `.` and `...` in one, which had no scope. The last were the `*` of
+So the generated grammars had about six times as many of these faults as VS Code's, and now have fewer in each of the four languages. Two thirds of the tokens gone were the keys of objects (`a` in `{ a: 1 }`):
+they had a variable's name beside their own, and with it another colour in Solarized Dark, and in JavaScript in Night Owl. Then came words with a scope that themes do not know (`new`, `typeof`, `extends`, `undefined`, `++`), then the `[]` behind a type, which had the colour of an operator, and the `.` and `...` in one, which had no scope. The last were the `*` of
 a generator, which was drawn as a multiplication, and the `a` of `import * as a`, drawn as a type. The largest groups left in TypeScript are a field with a value and no type (2,540), and the `const` of `as const` (1,367). In Dark+ alone,
 VS Code's default theme, TypeScript has 2,960 (VS Code's grammar 9,524), TSX 1,070 (2,291), JavaScript 866 (1,270) and JSX 103 (174). The files are the ones the grammars were improved on, all four sets by now.
 
-The count leaves out two differences in which neither colour is wrong for what the token is, though VS Code's own grammar gives another one: the name before a `.` (`a` in `a.b`), about 473,000 tokens, has another colour in
-One Dark Pro, and in JavaScript also in Night Owl; and the key of an object, about 344,000 tokens, has one in Solarized Dark and in part of Night Owl.
+The count passes over a token when neither colour is wrong for what it is, though VS Code's own grammar gives another one. The largest such differences: in Catppuccin Mocha the round brackets (1,671,206 tokens) and the
+square ones (261,472); in One Dark Pro the name before a `.` (`a` in `a.b`), about 483,000, and the `b` of `a.b.c` (115,700). Night Owl colours by the region around a token, and 2,216,402 tokens differ there in all.
+[Theme by theme](docs/HIGHLIGHTER-EVIDENCE.md#other-colours).
 
 **While code is being typed** it is not finished, and a grammar that reads line by line may take the lines below for a part of it. An unfinished
 piece of code (`const a = <`, `foo(`, `<div className=`, a line cut short) was put into files of all four sets, 176,940 times, and the lines below it,

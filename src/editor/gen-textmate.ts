@@ -6555,7 +6555,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   // by a statement's word after its `:`. It is a match: whatever the line goes on to, nothing stays open.
   const keyScope = `meta.object-literal.key.${langName}`;
   const functionKey = { name: `${keyScope} entity.name.function.${langName}` };
-  const plainKey = { name: `variable.other.readwrite.${langName} ${keyScope}` }, keyColon = { name: `${keyScope} punctuation.separator.key-value.${langName}` };
+  const plainKey = { name: keyScope }, keyColon = { name: `${keyScope} punctuation.separator.key-value.${langName}` };
   const keyBefore = keys?.before.map(escapeForCharClass).join('');
   const keyStart = `(?<=^|^\\s|\\s\\s|[${keyBefore}]|[${keyBefore}]\\s)`, keyName = `(?![0-9])${wholeName}`;
   if (keys) {
