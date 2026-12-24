@@ -690,11 +690,12 @@ const PAST_READS = 10, ARROW_READS = 6;
     check('javascript ts: a slash between two tokens — found in any order of questions', wrong === 0, `${wrong} of ${asked} answers wrong`);
   }
   // With elements a token is also asked by the tokens before it (a `(` behind `<T>`): the slashes found by index are those the lexer lists.
-  // A loop that tested one token and looked before another passed the edit fuzz of all four grammars with a slash.
+  // A loop that tested one token and looked before another passed the edit fuzz of all four grammars with a slash. A text a parameter
+  // list could begin in counts behind a tag's end alone: behind a hole or a close brace the list of a document had it, the lexer's not.
   {
     const file = join(dir, 'typescriptreact-slashes.ts');
     writeFileSync(file, `${emitParser((await import('../typescriptreact.ts')).default, tsTarget)}\nexport const slashLists = (s: string): number[][] => { const [, ts, , sl] = scanMetaToks(s); _src = s; setToks(ts); toksNew(); slLen(); return [sl, _sl]; };\n`);
-    const [lexer, found] = (await import(file)).slashLists('let a = b / 2, f = <T>(x: T) => x / 1; a /= (g<T>(a), h(a)); r = /[(]/; e = <p>(a) => b</p>; e = <p>(a / b)</p>; (c);'.repeat(3));
+    const [lexer, found] = (await import(file)).slashLists('q = <p>{a}(b) => c</p>; let a = b / 2, f = <T>(x: T) => x / 1; a /= (g<T>(a), h(a)); r = /[(]/; e = <p>(a) => b</p>; e = <p>(a / b)</p>; (c);'.repeat(3));
     check('typescriptreact ts: the slashes found by index are those the lexer lists', lexer.length > 20 && lexer.join() === found.join(), `lexer ${lexer.join()}, found ${found.join()}`);
   }
   // The tokens a bracket check asks whether they are a slash (cursor.algo.ts slashSeek), in one key. After an edit it listed the slashes

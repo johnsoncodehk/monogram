@@ -11,7 +11,7 @@
 // parser allocates ~nothing per parse. Rule fns return `i32` (-1 = fail); sub-sequence
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
-import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.ts';
+import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
@@ -1116,8 +1116,8 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 // pushes it onto tr.sl (rsSlashParam); a grammar with slash forms lexes statefully (its regex context).
 const slashRecRs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `if let Some(x) = tr.as_mut() { x.sl.push(st.acc.len() as u32); } ` : '');
 // The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
-const sigRecRs = (ir: ParserIR, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
-  ? `if let ([.., o, n, c], Some(x)) = (&st.acc[..], tr.as_mut()) { if c.lid == _LID_EL_CLOSE && n.kid == _KID_IDENT && o.lid == _LID_EL_OPEN { x.sl.push(st.acc.len() as u32); } } ` : '');
+const sigRecRs = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
+  ? `{ let n = st.acc.len(); if ${beforeTest(slashToks(ir, ids).at(-1)!, { tok: (k, f) => `st.acc[n - ${k}].${f}`, eq: '==', room: 'n > 2' })} { if let Some(x) = tr.as_mut() { x.sl.push(n as u32); } } } ` : '');
 // A lexer that records the state after each token (SharedAlgorithms.metaAfter): lex_from takes the list of metas, ms, before acc. Given one it
 // goes on where it would have stopped at limit; the test is made there alone.
 function rsRecords(shared: SharedAlgorithms, ir: ParserIR, text: string): string {
@@ -1757,7 +1757,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   };
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `(pos + ${tlen(p)}) as isize`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${sigRecRs(ir, p)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
+    `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${sigRecRs(ir, ids, p)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
@@ -4759,7 +4759,7 @@ ${rsCursorFns((f) => ((f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent
         let toks = &self.toks;${hasRebind(ir) ? ' let cf = &self.tr.cf;' : ''}
         let at = |k: usize| ${hasRebind(ir) ? 'if k < toks.len() { &toks[k] } else { &cf[k - toks.len()] }' : '&toks[k]'};
         let t = at(i);
-        ${[`t.kid == ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `t.lid == ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`t.kid == ${kidOf(ids, ir.elements.text!)} && ${shared.elementFn('guess')}(self.src, t.off as isize).0 > 0`, `t.lid == ${lidOf(ids, ir.elements.signature.open)} && i > 2 && at(i - 1).lid == _LID_EL_CLOSE && at(i - 2).kid == _KID_IDENT && at(i - 3).lid == _LID_EL_OPEN`] : [])].join(' || ')}
+        ${slashTokTest(ir, ids, { tok: (k, f) => (k === 0 ? `t.${f}` : `at(i - ${k}).${f}`), eq: '==', room: 'i > 2', guess: `${shared.elementFn('guess')}(self.src, t.off as isize).0 > 0` })}
     }
     fn sl_len(&mut self) -> isize {
         if !self.tr.sl_ok {

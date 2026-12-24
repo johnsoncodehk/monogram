@@ -5,7 +5,7 @@
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, IND_FROM, IND_TAIL, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
-import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { beforeTest, emitCursorFamily, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
@@ -280,10 +280,9 @@ function goalLexTs(ir: ParserIR, text: string): string {
 const slashRecTs = (ir: ParserIR, name: string, lit = false): string => (hasSlashSkips(ir) && (lit ? ir.slash!.lits.includes(name) : name === ir.slash!.regex) ? `sl?.push(${TL.n()}); ` : '');
 // The record of the bracket after `<Name>`: a signature's, or a tag's text the lexer guessed to be one (retag).
 const sigRecTs = (ir: ParserIR, ids: LexIdPlan, p: string): string => (hasSlashSkips(ir) && ir.elements?.signature?.open === p
-  ? `if (prevLid === ${lidOf(ids, ir.elements.tagClose)} && ${TL.n()} > 2 && ${TL.last(2, 'kid')} === ${kidOf(ids, ir.identToken!)} && ${TL.last(3, 'lid')} === ${lidOf(ids, ir.elements.tagOpen)}) sl?.push(${TL.n()}); ` : '');
-// Whether token t is a slash token (the regex token or a slash literal), or a text token a signature begins in: the
-// parser may read what follows its tag's end as code (trail.algo.ts recode), whose brackets no check has seen.
-const slashToksTs = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string => [`${T.kid('t')} === ${kidOf(ids, ir.slash!.regex)}`, ...ir.slash!.lits.map((l) => `${T.lid('t')} === ${lidOf(ids, l)}`), ...(ir.elements?.signature ? [`${T.kid('t')} === ${kidOf(ids, ir.elements.text!)} && ${guessFn}(_src, ${T.off('t', 'i')}) > 0`, `${T.lid('t')} === ${lidOf(ids, ir.elements.signature.open)} && i > 2 && ${T.of('i - 1', 'lid')} === ${lidOf(ids, ir.elements.tagClose)} && ${T.of('i - 2', 'kid')} === ${kidOf(ids, ir.identToken!)} && ${T.of('i - 3', 'lid')} === ${lidOf(ids, ir.elements.tagOpen)}`] : [])].join(' || ');
+  ? `if (${beforeTest(slashToks(ir, ids).at(-1)!, { tok: (k, f) => (k === 1 && f === 'lid' ? 'prevLid' : TL.last(k, f)), eq: '===', room: `${TL.n()} > 2` })}) sl?.push(${TL.n()}); ` : '');
+// Whether token i, in t, is a slash token (cursor-family.ts slashToks).
+const slashToksTs = (ir: ParserIR, ids: LexIdPlan, guessFn: string): string => slashTokTest(ir, ids, { tok: (k, f) => (k === 0 ? T[f]('t') : T.of(`i - ${k}`, f)), eq: '===', room: 'i > 2', guess: `${guessFn}(_src, ${T.off('t', 'i')}) > 0` });
 // A lexer that records the state after each token (SharedAlgorithms.metaAfter): lexFrom takes the list of metas before toks. Given one it
 // goes on where it would have stopped at limit; the test is made there alone, so a lex without one runs no more than before.
 function recordsTs(shared: SharedAlgorithms, ir: ParserIR, text: string): string {

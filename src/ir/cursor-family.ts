@@ -4,7 +4,7 @@
 
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as CU from './cursor.algo.gen.ts';
-import { type LexIdPlan, type ParserIR, prattOpRow, tokenSetBits } from './parser-ir.ts';
+import { kidOf, type LexIdPlan, lidOf, type ParserIR, prattOpRow, tokenSetBits } from './parser-ir.ts';
 
 /* THE END TOKEN. A target with one (Rust, Go) keeps it behind the last token of the list its parser reads, outside the list's
    length, so the token at the position is read without asking whether there is one: every test of it fails as it fails for "no
@@ -33,6 +33,27 @@ export function checkEndToken(ir: ParserIR, ids: LexIdPlan): void {
   if (ids.lids[END_TOKEN.lid] !== '') throw new Error(`portable: the literal ${JSON.stringify(ids.lids[END_TOKEN.lid])} has the end token's id`);
   for (const r of ir.rules) if (r.kind === 'pratt' && (prattOpRow(r, ids).rows[END_TOKEN.lid] ?? 0) !== 0) throw new Error(`portable: ${r.name}: an operator row for the end token`);
 }
+
+/* WHAT A SLASH TOKEN IS (cursor.algo.ts slashTok): the one definition, which the lexers record by and the parsers find by. The token
+   itself (its kind or its literal), for some the tokens before it (nearest first; at least three stand there), and `guess`: a parameter
+   list can begin in it (lex-family.ts EL_GUESS_FN). They are the tokens a demand may give another reading: the regex token, the slash
+   literals, and what follows a tag's end, which trail.algo.ts recode and retag may read again, as code or as an element's text. */
+type TokId = { f: 'kid' | 'lid'; id: number };
+export type SlashTok = { at: TokId; before: TokId[]; guess: boolean };
+export function slashToks(ir: ParserIR, ids: LexIdPlan): SlashTok[] {
+  const kid = (k: string): TokId => ({ f: 'kid', id: kidOf(ids, k) }), lid = (l: string): TokId => ({ f: 'lid', id: lidOf(ids, l) });
+  const el = ir.elements, one = (at: TokId): SlashTok => ({ at, before: [], guess: false });
+  return [one(kid(ir.slash!.regex)), ...ir.slash!.lits.map((l) => one(lid(l))), ...(el?.signature ? [
+    { at: kid(el.text!), before: [lid(el.tagClose)], guess: true },
+    { at: lid(el.signature.open), before: [lid(el.tagClose), kid(ir.identToken!), lid(el.tagOpen)], guess: false },
+  ] : [])];
+}
+// Its test as a target's text. `tok(k, f)`: field f of the token k before the asked one (0: that one); `eq`: the target's equality;
+// `room`: three tokens stand before it; `guess`: the call. beforeTest: the part about the tokens before it alone, which a lexer asks.
+export type SlashTokText = { tok: (k: number, f: 'kid' | 'lid') => string; eq: string; room: string; guess: string };
+export const beforeTest = (t: SlashTok, x: Omit<SlashTokText, 'guess'>): string => [x.room, ...t.before.map((b, k) => `${x.tok(k + 1, b.f)} ${x.eq} ${b.id}`)].join(' && ');
+export const slashTokTest = (ir: ParserIR, ids: LexIdPlan, x: SlashTokText): string => slashToks(ir, ids).map((t) =>
+  [`${x.tok(0, t.at.f)} ${x.eq} ${t.at.id}`, ...(t.before.length > 0 ? [beforeTest(t, x)] : []), ...(t.guess ? [x.guess] : [])].join(' && ')).join(' || ');
 
 // `slash`: the grammar has slash forms (ParserIR.slash): the bracket checks ask slashIn before a skip. `end`: the target keeps END_TOKEN.
 const cursorFns = (slash: boolean, end: boolean): Fn[] => [CU.back(), CU.lookEnd(), CU.lookReset(), ...(end ? [CU.here()] : []), CU.matchLitR({ end }), CU.matchTokR({ end }), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt(), { ...CU.follow({ slash }), inline: slash }, CU.closesBefore({ slash }), ...(slash ? [CU.cutEnd(), CU.slAt(), CU.slLen(), CU.slHas(), CU.slashTok(), CU.slashIn(), CU.slashFrom(), CU.slashSeek()] : []), CU.mkText(), CU.mkNames(), CU.cutAt()];
