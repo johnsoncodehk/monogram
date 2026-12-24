@@ -45,6 +45,12 @@ if (typeof run !== 'string') {
   check('a rule as a string', outcome(() => parse(TEXT, any('Tag'))), 'TypeError: parse: the second argument is an object of options; to parse the text as a rule: parse(text, { entry: "Tag" })');
   check('an option that is not there', outcome(() => parse(TEXT, any({ rule: 'Tag' }))), "TypeError: parse: unknown option 'rule' (known: entry, goal, arms)");
   check('a goal that is not there, in total parsing', outcome(() => parseTotal(TEXT, { goal: 'module' })), "Error: goal 'module': the grammar declares no goal");
+  // `at`, the place to underline: a target that cannot be assigned to refuses the `=` behind it, not what follows the `=`.
+  // Caught: the interpreter named the token after the `=`, which nothing had asked for.
+  const { createParser } = await import('../src/interpreter.ts'), targets = createParser((await import('./fixtures/startargets.ts')).default);
+  const at = (text: string): number | undefined | string => { try { targets.parse(text); return 'no error'; } catch (e) { return (e as { at?: number }).at; } };
+  const PLACES: [string, number][] = [['a + b = x;', 6], ['f() = x;', 4], ['[a, b] += x;', 7], ['a = f() = x;', 8], ['(a, f()) = x;', 9], ['del *a;', 6], ['a = = x;', 4], ['a = 1', 5]];
+  check('the place of a refused target', PLACES.map(([text]) => [text, at(text)]), PLACES);
   check('no options', [outcome(() => parse(TEXT)), outcome(() => parse(TEXT, {})), outcome(() => parseTotal(TEXT))], ['no error', 'no error', 'no error']);
 }
 

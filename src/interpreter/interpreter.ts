@@ -676,7 +676,7 @@ export function createParser(grammar: Grammar) {
         while (k < b && nt[k].offset < tokens[j].offset) k++;
         return k;
       };
-      maxPos = map(maxPos);
+      maxPos = map(maxPos); nodeReach = map(nodeReach);
       if (tplFailTok >= 0) tplFailTok = map(tplFailTok);
       if (parseLimit >= 0) parseLimit = map(parseLimit);
       pos = map(pos);
@@ -817,6 +817,9 @@ export function createParser(grammar: Grammar) {
     // The node before the item the current sequence is matching, for a target check that opens an
     // opt / alternation branch (matchSeqAssignTargets); undefined at a rule's start.
     let assignTargetPrev: CstChild | undefined;
+    // `maxPos` when the last node had been read. A target check has only literals between itself and that node
+    // (assign-targets.ts), and where it refuses the node, nothing could take those literals.
+    let nodeReach = 0;
 
     // A reference to the template token, matched at the current position: the token itself (a
     // template with no holes), or a head·hole·(middle·hole)*·tail chain whose holes are parsed
@@ -1432,7 +1435,7 @@ export function createParser(grammar: Grammar) {
       const rule = ruleNamed(expr.name);   // parseRule, without its frame
       const node = memoized.has(expr.name) ? parseMemo(rule) : parseNonRec(rule);
       assignTargetPrev = outerPrev;
-      if (node && tw) tw.produced(node, expr);
+      if (node && tw) { tw.produced(node, expr); nodeReach = maxPos; }
       return found(node);
     }
 
@@ -1485,7 +1488,7 @@ export function createParser(grammar: Grammar) {
             if (!canBegin(r)) return false;
             const outerPrev = assignTargetPrev; assignTargetPrev = undefined;
             const node = parsePratt(ruleByName.get(r)!, lvl);
-            assignTargetPrev = outerPrev;
+            assignTargetPrev = outerPrev; nodeReach = maxPos;
             return found(node);
           }
           // A `when` group exists only where its condition holds over the word in force.
@@ -1590,7 +1593,7 @@ export function createParser(grammar: Grammar) {
       for (const item of items) {
         if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
         if (item.type === 'assignTarget') {
-          if (!tw!.passes(last(), item.ctx, source)) { pos = saved; cut(from); return false; }
+          if (!tw!.passes(last(), item.ctx, source)) { maxPos = nodeReach; pos = saved; cut(from); return false; }
           continue;
         }
         assignTargetPrev = last();
