@@ -1620,10 +1620,10 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     const v = region.voidTags;
     if (v && !v.tags.every(ascii)) throw new Error('portable: elements.voidTags: only ASCII names are carried');
     if (region.rawText?.some((r) => r.ignoreSelfClose && !r.ignoreCase)) throw new Error('portable: elements.rawText: ignoreSelfClose on an exact-case declaration is not carried');
-    // The interpreter extends an identifier over the units beyond ASCII after it only where no
-    // token matched there; in a root region the ordinary scan runs in tags only, where the frame
-    // tries the tag tokens first: a tag token that may begin with every unit beyond ASCII takes them
-    // all, and the portable lexers, which extend at once, then extend none (identLike scanners).
+    // Every lexer extends an identifier over the units beyond ASCII after it in its own match, but not in a root region:
+    // its ordinary scan runs in tags only, where the frame tries the tag tokens first, so a tag token that may begin
+    // with every unit beyond ASCII takes them all. The interpreter extends one there only where no token matched; the
+    // portable lexers extend none (identLike scanners), which is the same only with such a tag token.
     if (grammar.tokens.some((t) => t.identifier || t.identifierPrefix)) {
       const wide = (region.tagTokens ?? []).filter((t): t is string => typeof t === 'string')
         .some((n) => { const f = info(grammar.tokens.find((t) => t.name === n)!.pattern).first; return f.some(([a, b]) => a <= 128 && b >= 0xffff); });

@@ -311,10 +311,10 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
            : newline ? [newline.token] : [],
   );
   // The structural (non-content) token types: a push of one leaves `emittedContent` /
-  // `atLineLead` untouched. Block-scalar and raw-block tokens count as structural here while
-  // still being regular scan matchers.
+  // `atLineLead` untouched. A block scalar counts as structural here while still being a regular
+  // scan matcher; a raw block is content, so the line after one that begins the text gets its Newline.
   const structTokenNames = new Set<string>([...lineTokenNames,
-    ...(indent?.blockScalar ? [indent.blockScalar.token] : []), ...(indent?.rawBlock ? [indent.rawBlock.token] : [])]);
+    ...(indent?.blockScalar ? [indent.blockScalar.token] : [])]);
   const flowOpen = (indent ?? newline)?.flowOpen ?? [];
   const flowClose = (indent ?? newline)?.flowClose ?? [];
   const lineComment = indent?.comment;
@@ -526,6 +526,11 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (indent && plainContDecl) emit(`const LX_PLAIN_FLOW = new RegExp(${J(`^(?:${tokenPatternSource(plainContDecl)})`)});`);
 
   const kwFirstCcs = new Set([...st.kwLitKind.keys()].map(k => k.charCodeAt(0)));
+  // An identifier the ASCII pattern cut short goes on in the same match, before another token or literal is asked at that
+  // place. Not in a root region: its scan runs in tags, whose own tokens take what is beyond ASCII first (parser-ir.ts
+  // elementPlanOf); there the shared tail extends a name only where nothing matched.
+  const extendsAtOnce = (m: { identLike: boolean }): boolean => m.identLike && !root;
+  if (identLike.size > 0 && !root) emit(`function lxNameEnd(source, e) { if (!(source.charCodeAt(e) > 127)) return e; LX_UNI_CONT.lastIndex = e; return LX_UNI_CONT.test(source) ? LX_UNI_CONT.lastIndex : e; }`);
   const canBeKw = (first: FirstSet) => !first || [...first.ascii].some(cc => kwFirstCcs.has(cc));   // keywords are ASCII-initial
   const kIdent = identTokenName ? kOf(identTokenName) : 0;
   const tRParen = tOf(')');
@@ -786,6 +791,9 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   } : null;
   if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, punctIs, textTokens, dirs, dirCtx, inert, doubled: composed.has(el.tagOpen + el.tagOpen) });
   const CONT = `continue;`;
+  // In a template's hole the indentation is suspended: a line break is white space there and no block construct begins.
+  const inHole = !indent || !templateToken ? '' : el ? 'templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 0' : 'templateStack.length > 0';
+  const notInHole = inHole && ` && !(${inHole})`;
   emit(`  while (pos < n) {`);
   emit(`    const cc = source.charCodeAt(pos);`);
   if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs, inert, tokens: spec.tokens,
@@ -802,7 +810,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       // A TAB between a block indicator and the nested block-structural node it introduces is
       // the nested node's indentation (§6.1).
       const indicatorLits = [...compactIndicators, keyValueSep];
-      emit(`      if (flowDepth === 0 && tokN > 0 && ${punctIs('tokN - 1', indicatorLits)}) {`);
+      emit(`      if (flowDepth === 0${notInHole} && tokN > 0 && ${punctIs('tokN - 1', indicatorLits)}) {`);
       emit(`        let q = pos; while (q < n && (source.charCodeAt(q) === 32 || source.charCodeAt(q) === 9)) q++;`);
       emit(`        if (source.slice(pos, q).includes('\\t') && lxStartsBlock(source, q, tkT[tokN - 1] !== ${puT(keyValueSep)})) {`);
       emit(`          throw lexFail('Tab character used in indentation at offset ' + pos, pos);`);
@@ -821,6 +829,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`    }`);
     } else {
       emit(`      pos++; if (cc === 13 && source.charCodeAt(pos) === 10) pos++;`);
+      if (inHole) emit(`      if (${inHole}) continue;`);
       emit(`      if (flowDepth === 0) lineStart = true;`);
       emit(`      else {`);
       emit(`        flowSawNewline = true;`);
@@ -855,8 +864,8 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`    }`);
     emit(`${nonAsciiWsConsume('cc', true, '    ')}`);
   }
-  if (indent?.blockScalar) emitBlockScalar(emit, indent, kOf(indent.blockScalar.token));
-  if (indent?.rawBlock) emitRawBlock(emit, indent, kOf(indent.rawBlock.token));
+  if (indent?.blockScalar) emitBlockScalar(emit, indent, kOf(indent.blockScalar.token), notInHole);
+  if (indent?.rawBlock) emitRawBlock(emit, indent, kOf(indent.rawBlock.token), notInHole);
   if (el?.hole) {
     // an element hole: its closer at brace count 0 ends it (the token is pushed inside the frame)
     emit(`    if (templateStack.length > 0 && (templateStack[templateStack.length - 1] & 3) === 1) {`);
@@ -1013,7 +1022,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`${i2}pos += m[0].length;`);
     } else {
       const first = re === m.blockRe ? m.blockFirst : m.first;
-      emit(`${i2}const _e = pos + m[0].length;`);
+      emit(`${i2}const _e = ${extendsAtOnce(m) ? 'lxNameEnd(source, pos + m[0].length)' : 'pos + m[0].length'};`);
       emit(`${i2}tkPush(${m.k}, ${canBeKw(first) ? 'lexKwT(source, pos, _e)' : '0'}, pos, _e);`);
       emit(`${i2}pos = _e;`);
     }
@@ -1156,6 +1165,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       emit(`        while (${ccCond('c', lp.cont)}) { p++; c = source.charCodeAt(p); }`);
       if (bails.length === 0) {
         // nothing stops the loop short: the token is always taken, the rest is unreachable
+        if (extendsAtOnce(m0)) emit(`        p = lxNameEnd(source, p);`);
         emit(`        tkPush(${m0.k}, ${canBeKw(m0.first) ? 'lexKwT(source, pos, p)' : '0'}, pos, p);`);
         emit(`        pos = p;`);
         emit(`        ${CONT}`);
@@ -1163,6 +1173,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
         continue;
       }
       emit(`        if (!(${bails.join(' || ')})) {`);
+      if (extendsAtOnce(m0)) emit(`          p = lxNameEnd(source, p);`);
       emit(`          tkPush(${m0.k}, ${canBeKw(m0.first) ? 'lexKwT(source, pos, p)' : '0'}, pos, p);`);
       emit(`          pos = p;`);
       emit(`          ${CONT}`);
@@ -1193,8 +1204,8 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`        break;`);
   emit(`      }`);
   emit(`    }`);
-  // Shared tail: identifier extension → Unicode identifier fallback → prefixed → error.
-  if (identLike.size > 0) {
+  // Shared tail: identifier extension (root region) → Unicode identifier fallback → prefixed → error.
+  if (identLike.size > 0 && root) {
     emit(`    if (tokN > 0) {`);
     emit(`      const _li = tokN - 1;`);
     const likeKs = [...identLike].map(kOf);
@@ -1450,10 +1461,10 @@ function emitLineStart(emit: (s?: string) => void, indent: IndentConfig,
 // Block scalar (YAML | / >): from the introducer line, all following lines more indented than
 // the parent node (or at/above an explicit indentation indicator's pinned column) form ONE
 // verbatim token; a col-0 document marker ends it.
-function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok: number) {
+function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok: number, notInHole: string) {
   const bs = indent.blockScalar!;
   const intro = [...new Set(bs.introducers.filter(c => c.length === 1).map(c => c.charCodeAt(0)))];
-  emit(`    if (flowDepth === 0 && (${intro.length ? intro.map(c => `cc === ${c}`).join(' || ') : 'false'}) && ((LX_BS_SIG.lastIndex = pos), LX_BS_SIG.test(source))) {`);
+  emit(`    if (flowDepth === 0${notInHole} && (${intro.length ? intro.map(c => `cc === ${c}`).join(' || ') : 'false'}) && ((LX_BS_SIG.lastIndex = pos), LX_BS_SIG.test(source))) {`);
   emit(`      const startPos = pos;`);
   emit(`      LX_BS_IND.lastIndex = startPos + 1;`);
   emit(`      const indMatch = LX_BS_IND.exec(source);`);
@@ -1501,9 +1512,9 @@ function emitBlockScalar(emit: (s?: string) => void, indent: IndentConfig, kTok:
 
 // Raw content block: a line-TRAILING introducer glued to the line's content (or at the line
 // lead) captures the following more-indented lines as ONE verbatim token.
-function emitRawBlock(emit: (s?: string) => void, indent: IndentConfig, kTok: number) {
+function emitRawBlock(emit: (s?: string) => void, indent: IndentConfig, kTok: number, notInHole: string) {
   const ch = indent.rawBlock!.introChar ?? ':';
-  emit(`    if (flowDepth === 0 && ${ch.length === 1 ? `cc === ${ch.charCodeAt(0)}` : 'false'} && ((LX_RB_SIG.lastIndex = pos), LX_RB_SIG.test(source))) {`);
+  emit(`    if (flowDepth === 0${notInHole} && ${ch.length === 1 ? `cc === ${ch.charCodeAt(0)}` : 'false'} && ((LX_RB_SIG.lastIndex = pos), LX_RB_SIG.test(source))) {`);
   emit(`      let lineBegin = pos; while (lineBegin > 0 && source.charCodeAt(lineBegin - 1) !== 10) lineBegin--;`);
   emit(`      const beforeText = source.slice(lineBegin, pos);`);
   emit(`      let glued = beforeText.length > 0 && /\\S/.test(beforeText);`);

@@ -280,7 +280,10 @@ An `identifier` token whose own pattern does not take an ASCII member of Identif
 unit in every lexer: the interpreter extends an identifier the pattern cut short only when it stopped
 at a unit beyond ASCII (`LX_UNI_CONT`), as the portable lexers do (`lxExt`), so the token's pattern
 decides where an ASCII run ends; an extension, once begun, takes the whole IdentifierPart run
-(`na|ïve`, `aé$`). The Unicode fallback likewise begins only at a unit beyond ASCII, so such an
+(`na|ïve`, `aé$`). The extension is part of the name's own match, so another token that could begin
+at that unit is not asked (fixture `twowords`: `aé` is one name beside a token "anything but a
+space"). A root region is the exception in every lexer: its names stand in tags, whose own tokens
+take what is beyond ASCII first. The Unicode fallback likewise begins only at a unit beyond ASCII, so such an
 ASCII unit starts no token either. Witness: an identifier `[a-z_][a-z0-9_]*` and the text `a$` (every
 lexer: `a`, then a lex error at `$`; rows in `test/lexer-verify.ts`). No shipped grammar shows it: every
 real identifier pattern takes `$` and all ASCII identifier characters.

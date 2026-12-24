@@ -64,6 +64,15 @@ reference takes the grammar's `expression` rule, and `withHoles(Template, rule)`
 reference with neither is a `defineGrammar` error; no engine guesses the rule from where the
 reference was reached ([`test/template-holes.ts`](../test/template-holes.ts)).
 
+In a grammar with `indent`, a hole suspends the indentation: a line break inside `${…}` is white
+space, no indentation or newline token stands there, no block scalar or raw block begins there, and
+the lines after the template go on from the indentation before it. Tokens marked `blockOnly` are
+read in a hole as on the line outside it
+([`test/indent-extensions.ts`](../test/indent-extensions.ts), part 6). One check is not suspended:
+in a grammar that also declares `blockScalar`, the further lines of a quoted scalar inside a hole must
+still be indented more than the node outside. This limit is to be settled with
+the first grammar that has `indent`, a template token and block scalars.
+
 Whether a template's escapes must be well formed is also a fact of the reference, not of the
 token. ECMAScript gives an untagged template a cooked value, so a `NotEscapeSequence` (`\u`
 without hex digits, `\x1`, `\u{110000}`, a legacy octal `\01`, `\8`) is a syntax error in any

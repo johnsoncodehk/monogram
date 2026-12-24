@@ -1105,6 +1105,13 @@ export const CASES: Case[] = [
     reject: ['ͺ = a;', 'aͺ = b;', '$ = a;', 'é$ = a;', 'ำ = a;'],
   },
   {
+    // A name goes on beyond ASCII in its own match, before a token that could begin there is asked (the file's head).
+    // Red in the interpreter before land/name-extension: it read `aé` as a Name and a Text.
+    grammar: 'twowords', path: './fixtures/twowords.ts',
+    accept: ['aé;', 'a in bé;', 'aéB9 in x;', 'a\u{1d4b3} in x;', 'ae\u0301 in x;', 'iné;', 'a in iné;', 'é;', 'aé é;', 'éa;', 'a +;', 'a+;', ''],
+    reject: ['a in é;', 'é in a;', 'aé é é;', 'aé b;', 'a iné b;', 'aé in;'],
+  },
+  {
     // A capped prefix (`not`) and atLevel references (see the fixture): `not` is never the operand
     // of a tighter operator, a level-read operand admits only its level and tighter ones.
     grammar: 'cappedcalc', path: './fixtures/cappedcalc.ts',

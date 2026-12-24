@@ -21,9 +21,11 @@
 //                                    value is recognized structurally (issue
 //                                    #44 (C)). Default ':'.
 //
+// And one that is no option: a template's hole suspends the indentation (6).
+//
 // All default OFF / neutral — a grammar declaring none (YAML opts in field-by-
 // field) tokenizes byte-identically, which the yaml gates already enforce.
-import { token, rule, defineGrammar, alt, many, opt, seq, noneOf, range, star, plus, never } from '../src/api.ts';
+import { token, rule, defineGrammar, alt, many, opt, seq, noneOf, range, star, plus, never, withHoles } from '../src/api.ts';
 import type { IndentConfig } from '../src/grammar/types.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 
@@ -279,7 +281,46 @@ const Str = token(seq('"', star(noneOf('"')), '"'), { string: true });
     t2.some(tk => tk.type === 'Val' && tk.text === 'b c'));
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. a template's hole — the indentation is suspended in it: a line break is white space there, and the lines after the
+//    template go on from where the indentation was. (`blockOnly` tokens stay what the line outside the hole reads.)
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  const Indent = token(never(), {}), Dedent = token(never(), {}), Newline = token(never(), {}), Rest = token(never(), {}), Pipe = token(never(), {});
+  const Quasi = token(never(), { template: { open: '`', interpOpen: '${', interpClose: '}' } });
+  const Hole = rule(() => [[Word]]), Q = withHoles(Quasi, Hole);
+  const Item = rule(() => [[Word, '=', Q], [Word, '(', Q, ')'], [Word], [Word, '-'], [Rest], [Pipe]]);
+  const Doc = rule(() => [[many(alt(Item, Newline, Indent, Dedent))]]);
+  const g = defineGrammar({
+    name: 'tinyhole', tokens: { Indent, Dedent, Newline, Rest, Pipe, Quasi, Word }, rules: { Hole, Item, Doc }, entry: Doc,
+    indent: { indentToken: 'Indent', dedentToken: 'Dedent', newlineToken: 'Newline', flowOpen: ['('], flowClose: [')'], compactIndicators: ['-'],
+      blockScalar: { token: 'Pipe', introducers: ['|'] }, rawBlock: { token: 'Rest', introChar: ':' } } as IndentConfig,
+  });
+  const kinds = (src: string): string => { try { return lexed(g, src).map((t) => t.type.replace('$template', '') || t.text).join(' '); } catch (e) { return (e as Error).message; } };
+  const rows: [string, string][] = [
+    ['a=`x${b}`\nc', 'Word = Head Word Tail Newline Word'],
+    ['a=`x${\nb}`\nc', 'Word = Head Word Tail Newline Word'],
+    ['a=`x${\n  b\n}`\nc', 'Word = Head Word Tail Newline Word'],
+    ['a=`x${b\n  }`\n  c', 'Word = Head Word Tail Indent Word Dedent'],
+    ['a\n  d=`x${\nb}`\n  e', 'Word Indent Word = Head Word Tail Newline Word Dedent'],
+    ['a=`x${\r\n\n b}y${\nc}`\nd', 'Word = Head Word Middle Word Tail Newline Word'],
+    ['a(`x${\nb}`)\nc', 'Word ( Head Word Tail ) Newline Word'],
+    // no block construct begins in a hole
+    ['a=`${b|\n  c}`', "Unexpected character at offset 6: '|'"],
+    ['a=`${b:\n  c}`', "Unexpected character at offset 6: ':'"],
+    ['a=`${b -\t- c}`', 'Word = Head Word - - Word Tail'],
+    // a raw block is content: the line after one that begins the text gets its Newline, one that ends the text has none
+    [':md\n  x\n:css\n  y', 'Rest Newline Rest'],
+    [':md\n  x\na', 'Rest Newline Word'],
+    [':md\n  x', 'Rest'],
+    [':md\n  x\n', 'Rest'],
+    ['a\n:md\n  x\n:css\n  y', 'Word Newline Rest Newline Rest'],
+    ['  :md\n  x', 'Indent Rest Newline Word Dedent'],
+  ];
+  for (const [src, want] of rows) { const got = kinds(src); check(`hole ${JSON.stringify(src)}: ${got}, want ${want}`, got === want); }
+}
+
 console.log(fail === 0
-  ? `\n${ok}/${ok} indent-extension checks pass — commentExcept / rawBlock / flowSeparatorAfterTokens / foldTokens / keyValueSeparator behave as specified`
+  ? `\n${ok}/${ok} indent-extension checks pass — commentExcept / rawBlock / flowSeparatorAfterTokens / foldTokens / keyValueSeparator / template holes behave as specified`
   : `\n${fail} FAILED`);
 process.exit(fail === 0 ? 0 : 1);
