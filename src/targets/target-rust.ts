@@ -1004,6 +1004,12 @@ function lidCall(lits: string[], bytes: string): string {
   if (lits.length === 0) return '0';
   return lits.every((l) => lidWordByte(firstUnit(l, UNITS))) ? `lid_of_word(${bytes})` : `lid_of(${bytes})`;
 }
+// The same for a token of kind t, by the literal-id rule (lex-family.ts signLiterals): a sign's id is not its own. A word begins with
+// a word's byte, so only words are looked up here, and the one table holds the signs that begin with such a byte: `@`.
+function tokLidRs(shared: SharedAlgorithms, ir: ParserIR, t: LexTok, ids: LexIdPlan, bytes: string): string {
+  const lits = ids.lids.slice(1), inWords = (l: string): boolean => lidWordByte(firstUnit(l, UNITS)), words = shared.tokenLiterals(ir, t, lits), call = lidCall(words, bytes);
+  return words.length && shared.signLiterals(ir, t, lits).some(inWords) ? `(match ${call} { l if l < LID_KW => 0, l => l })` : call;
+}
 
 // The push of a token that can be one of lits: `emit` where the lexer keeps state for one of them.
 const pushAtRs = (shared: SharedAlgorithms, ir: ParserIR, lits: readonly string[]): string => (shared.changesState(ir, lits) ? 'st.emit' : 'st.push');
@@ -1093,7 +1099,7 @@ const rsUnexpected = (at: string, recovery = false, stateful = false): string =>
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, errAt: string): string {
   const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
   const kid = kidOf(ids, t.name);
-  const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
+  const lid = tokLidRs(shared, ir, t, ids, '&b[pos..e]');
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
@@ -1225,7 +1231,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const name = t.name;
   const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
   const kid = kidOf(ids, name);
-  const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
+  const lid = tokLidRs(shared, ir, t, ids, '&b[pos..e]');
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
@@ -1688,7 +1694,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   // grammars keep the flow-aware whitespace arms (flow_depth) and do NOT use the folded arms.
   const identKid0 = ir.identToken ? kidOf(ids, ir.identToken) : 0;
   const identTok0 = ir.tokens.find((t) => t.name === ir.identToken);
-  const identLid0 = identTok0 ? lidCall(shared.tokenLiterals(ir, identTok0, ids.lids.slice(1)), '&b[pos..e]') : 'lid_of(&b[pos..e])';
+  const identLid0 = identTok0 ? tokLidRs(shared, ir, identTok0, ids, '&b[pos..e]') : 'lid_of(&b[pos..e])';
   const nonAsciiColdCall = `        let (e, k) = _lex_non_ascii(src, pos);
         if k == 2 { ${stateful ? `${pushAtRs(shared, ir, identTok0 ? shared.tokenLiterals(ir, identTok0, ids.lids.slice(1)) : [])}(pos, e, ${identKid0}, ${identLid0});` : `put(toks, mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0}), pos, n, 2); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${recovery ? `if total { let e = pos + src[pos..].chars().next().map_or(1, |ch| ch.len_utf8()); ${errAt} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); ${stateful ? 'st.emit(pos, e, 0, 0);' : 'put(toks, mk_tok(pos, e, pending_nl, 0, 0), pos, n, 2); pending_nl = false;'} pos = e; continue; } ` : ''}${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
         pos = e; continue;
@@ -1779,7 +1785,7 @@ const _LID_INTERP_CLOSE: u16 = ${lidOf(ids, tpl.interpClose)};
   const identKid = identName ? kidOf(ids, identName) : 0;
   const uniClassRs = shared.uniClass(ir);
   const identTok = ir.tokens.find((t) => t.name === identName);
-  const identLid = identTok ? lidCall(shared.tokenLiterals(ir, identTok, ids.lids.slice(1)), '&b[pos..e]') : 'lid_of(&b[pos..e])';
+  const identLid = identTok ? tokLidRs(shared, ir, identTok, ids, '&b[pos..e]') : 'lid_of(&b[pos..e])';
   // Unicode ID_Start fallback (mirrors lexer uniIdentReY) before unmatched-byte panic.
   const uniIdentEmit = stateful
     ? `${pushAtRs(shared, ir, identTok ? shared.tokenLiterals(ir, identTok, ids.lids.slice(1)) : [])}(pos, e, ${identKid}, ${identLid});`

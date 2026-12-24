@@ -775,6 +775,11 @@ func lidOfWord(text string) uint16 {
 \tif !lidKeyIsLiteral(text) { return 0 }
 \treturn lidOfKw(text)
 }
+`)}${goLibFn('wordLid', `// wordLid is the literal id of a named token: a word's, never a sign's (free text spelled like one).
+func wordLid(lid uint16) uint16 {
+\tif lid < lidKw { return 0 }
+\treturn lid
+}
 `)}func lidOfKw(text string) uint16 {
 \tswitch text {
 ${cases(tables.word)}\t}
@@ -805,6 +810,12 @@ ${goLibFn('litTt', `func litTt(lid uint16) uint16 { if lid >= lidKw { return ${t
 // The literal id of a token whose text is `text`, given the literals its kind can be
 // (shared.tokenLiterals): 0 when it can be none.
 const lidCallGo = (lits: string[], text: string): string => (lits.length === 0 ? '0' : lits.every((l) => lidWordByte(firstUnit(l, UNITS))) ? `${goLib('lidOfWord')}(${text})` : `lidOf(${text})`);
+// The same for a token of kind t, by the literal-id rule (lex-family.ts signLiterals): a sign's id is not its own. A word begins with
+// a word's byte, so only words are looked up here, and the one table holds the signs that begin with such a byte: `@`.
+const tokLidGo = (shared: SharedAlgorithms, ir: ParserIR, t: LexTok, ids: LexIdPlan, text: string): string => {
+  const lits = ids.lids.slice(1), inWords = (l: string): boolean => lidWordByte(firstUnit(l, UNITS)), words = shared.tokenLiterals(ir, t, lits), call = lidCallGo(words, text);
+  return words.length && shared.signLiterals(ir, t, lits).some(inWords) ? `${goLib('wordLid')}(${call})` : call;
+};
 
 // Whether a skipped token's text holds a line terminator (LF, CR, U+2028, U+2029): byte searches,
 // no decode.
@@ -913,7 +924,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // hold a line terminator (a line comment: lex-family.ts mayHoldLineTerm) is not read for one.
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; ` : '')
-    : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
+    : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${tokLidGo(shared, ir, t, ids, 'src[pos:e]')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   // (A root region extends none: its tag tokens take every unit beyond ASCII first, parser-ir.ts elementPlanOf.)
@@ -956,7 +967,7 @@ ${goBlock(shared.scanInline(ir, t.name, { s: 'src', p: 'pos', out: 'e' })).join(
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; ` : '')
-    : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
+    : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${tokLidGo(shared, ir, t, ids, 'src[pos:e]')}); `;
   const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { err = &lexErr{Kind: 4, Off: pos, End: e}; ${slashRecGo(ir, t.name)}${push}pos = e; continue } }`;
   return `\t\t${scan}`;
 }

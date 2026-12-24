@@ -922,15 +922,14 @@ export function changesState(ir: Parameters<typeof stateLiterals>[0], lits: read
 // text only when that text is a keyword literal, and 0 otherwise: a plain scalar `-`, a text token
 // `=`, a key `:` are not the punctuation. These are the literals a lexer looks a named token's text
 // up among (every target's lexer, through SharedAlgorithms.tokenLiterals, and the indent lexer):
-// tokenLiterals' keywords. OWED: a kind that can be a keyword is looked up in the whole literal
-// table (each target's lid_of), so a token of it whose text were a punctuation literal's would get
-// that id. tokenLiterals is a superset (it says an identifier may be any non-ASCII literal), so
-// this cannot be refused here without refusing grammars it never happens in; the exact form is a
-// keyword-only lookup in each printer. The corpus gate's literal-id check states the rule for
-// every token of every grammar and fails on such a token.
+// tokenLiterals' keywords. A target's table holds the signs too, so where a token that can be a
+// keyword can also be spelled like a sign (signLiterals: free text `if` and `=`), the lexer keeps a
+// keyword's id alone (an id below LexIdPlan.kwLid is a sign's).
 export function lexerLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t: LexTok, lits: readonly string[]): string[] {
-  const kw = tokenLiterals(ir, t, lits).filter(isKeywordLiteral);
-  return kw;
+  return tokenLiterals(ir, t, lits).filter(isKeywordLiteral);
+}
+export function signLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t: LexTok, lits: readonly string[]): string[] {
+  return tokenLiterals(ir, t, lits).filter((l) => !isKeywordLiteral(l));
 }
 
 // The line terminators (ECMAScript LineTerminator: LF, CR, U+2028, U+2029), as code units.

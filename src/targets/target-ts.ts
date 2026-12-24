@@ -149,7 +149,7 @@ const candTs = (c: Cand, m: Mode, win: string) => m === 'r'
 
 /** Emit kid/lid lookup tables into generated lexer source. */
 // indent: the grammar's Tok carries `fl` (an indent grammar's token flags beyond nl; mk_tok gives 0).
-function renderIdTablesTS(ids: LexIdPlan, indent = false): string {
+function renderIdTablesTS(ids: LexIdPlan, indent = false, wordLid = false): string {
   const pf = buildLidPrefilter(ids, UNITS);
   const bitsLit = [...pf.firstByLenBits].join(', ');
   return `const KIND_STR: string[] = ${J(ids.kids)};
@@ -168,7 +168,7 @@ function lid_of(text: string): number {
   if ((_LID_FIRST_BITS[n * 32 + (b0 >> 3)]! & (1 << (b0 & 7))) === 0) return 0;
   return _LID_MAP.get(text) ?? 0;
 }
-function tok_kind(t: Tok): string { return KIND_STR[t.kid]!; }
+${wordLid ? `// The literal id of a named token: a word's, never a sign's (free text spelled like one).\nfunction word_lid(lid: number): number { return lid < _LID_KW ? 0 : lid; }\n` : ''}function tok_kind(t: Tok): string { return KIND_STR[t.kid]!; }
 function tok_text(src: string, t: Tok): string { return src.slice(t.off, t.end); }
 function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number): Tok { return { off, end, nl, kid, lid${indent ? ', fl: 0' : ''} }; }
 `;
@@ -177,6 +177,11 @@ function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number)
 // The literal id of a token whose text is `text`, given the literals its kind can be
 // (shared.tokenLiterals): 0 when it can be none.
 const lidCallTs = (lits: string[], text: string): string => (lits.length === 0 ? '0' : `lid_of(${text})`);
+// The same for a token of kind t, by the literal-id rule (lex-family.ts signLiterals): a sign's id is not its own.
+const tokLidTs = (shared: SharedAlgorithms, ir: ParserIR, t: LexTok, ids: LexIdPlan, text: string): string => {
+  const lits = ids.lids.slice(1), call = lidCallTs(shared.tokenLiterals(ir, t, lits), text);
+  return call !== '0' && shared.signLiterals(ir, t, lits).length ? `word_lid(${call})` : call;
+};
 
 // Whether a skipped token's text holds a line terminator (LF, CR, U+2028, U+2029), read in place.
 const TS_HAS_LINE_TERM = `function lexHasLineTerm(s: string, a: number, b: number): boolean {
@@ -226,7 +231,7 @@ const tsTotalParam = (text: string): string => text
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
-    : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
+    : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${tokLidTs(shared, ir, t, ids, 'src.slice(pos, e)')}); `;
   return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${slashRecTs(ir, t.name)}${push}pos = e; continue; } }`;
 }
 // The goal word handed to the lexer, where it reads one (ParserIR.gates).
@@ -279,7 +284,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const kid = kidOf(ids, name);
   const push = t.skip
     ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
-    : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
+    : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${tokLidTs(shared, ir, t, ids, 'src.slice(pos, e)')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   // (A root region extends none: its tag tokens take every unit beyond ASCII first, parser-ir.ts elementPlanOf.)
@@ -788,9 +793,10 @@ ${pushHooks}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = fa
     // JS line terminators LF/CR/LS/PS set newline-before, matching the interpreter (lexer.ts).
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}`;
-  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
+  const wordLid = ir.tokens.some((t) => !t.skip && tokLidTs(shared, ir, t, ids, '').startsWith('word_lid'));
+  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
   if (rxOnly) {
-    return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
+    return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
@@ -805,7 +811,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 }`;
   }
   if (tplOnly) {
-    return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, templateStack: number[], toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; templateStack: number[]; err: LexErr | null } {
+    return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, templateStack: number[], toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; templateStack: number[]; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
@@ -820,7 +826,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 }`;
   }
   if (rxTpl) {
-    return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, templateStack: number[], toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; templateStack: number[]; err: LexErr | null } {
+    return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, templateStack: number[], toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; templateStack: number[]; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
@@ -835,7 +841,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 }`;
   }
   if (rxOrTpl) {
-    return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexAll(src: string): [Tok[], LexErr | null] {
+    return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
   const n = src.length;
   let pos = 0;
@@ -848,7 +854,7 @@ ${tpl ? tplEof(false) : ''}  return [toks, err];
 }`;
   }
   if (newlineOnly) {
-    return `${renderIdTablesTS(ids)}${lxUniIdentConst}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, flowDepth: number, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; flowDepth: number; err: LexErr | null } {
+    return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, flowDepth: number, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; flowDepth: number; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;
@@ -862,7 +868,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
   return [toks, lexFrom(src, 0, false, 0, toks).err];
 }`;
   }
-  return `${renderIdTablesTS(ids)}${lxUniIdentConst}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; err: LexErr | null } {
+  return `${renderIdTablesTS(ids, false, wordLid)}${lxUniIdentConst}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; err: LexErr | null } {
   const n = src.length;
   const base = toks.length;
   let err: LexErr | null = null;

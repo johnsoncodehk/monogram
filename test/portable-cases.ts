@@ -1112,6 +1112,13 @@ export const CASES: Case[] = [
     reject: ['a in é;', 'é in a;', 'aé é é;', 'aé b;', 'a iné b;', 'aé in;'],
   },
   {
+    // Free text spelled like a sign of the grammar is not that sign (the file's head): the generated parsers accepted the first two
+    // rejects, TypeScript both, Go and Rust the one with `@`.
+    grammar: 'freeword', path: './fixtures/freeword.ts',
+    accept: ['', 'if 1;', 'do;', 'do x;', 'do = @ if do 1;', 'do if1;', 'do a=b @c;', 'if1;'],
+    reject: ['1 = 2;', '1 @ 2;', 'if = ;', '= 1;', '@ 1;', 'do'],
+  },
+  {
     // A capped prefix (`not`) and atLevel references (see the fixture): `not` is never the operand
     // of a tighter operator, a level-read operand admits only its level and tighter ones.
     grammar: 'cappedcalc', path: './fixtures/cappedcalc.ts',
