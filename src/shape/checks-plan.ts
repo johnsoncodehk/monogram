@@ -389,7 +389,7 @@ export function planChecks(checks: Checks, ids: LexIdPlan, ar: ArenaIdPlan): Che
     return r;
   };
   const isBag = (t: number): boolean => D[t] === OP.name || D[t] === OP.repeated || D[t] === OP.union || D[t] === OP.within || D[t] === OP.without || D[t] === OP.synAll || D[t] === OP.inhBag
-    || (D[t] === OP.syn || D[t] === OP.synSelf) && syns[D[t + 1]!]![1].type === 'names' || (D[t] === OP.if || D[t] === OP.match || D[t] === OP.branch || D[t] === OP.fold) && partsOf(t).terms.some((x) => isBag(D[x]!));
+    || (D[t] === OP.syn || D[t] === OP.synSelf) && syns[D[t + 1]!]![1].type === 'names' || (D[t] === OP.if || D[t] === OP.match || D[t] === OP.orElse || D[t] === OP.branch || D[t] === OP.fold) && partsOf(t).terms.some((x) => isBag(D[x]!));
   /** Term t where only its being true (a bag: not empty) is asked: the names a bag is made of, without what can only be some of them. */
   const lone = (t: number): number => {
     if ((D[t] === OP.and || D[t] === OP.or) && D[t + 1] === 1) return lone(D[t + 2]!);
