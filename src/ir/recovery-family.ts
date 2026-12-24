@@ -19,8 +19,8 @@ import { type Expr, type Fn, type Lowering, type EngineField, type Num, type Rec
 import { SLASH_CONFLICT } from '../grammar/grammar-analysis.ts';
 import { REJECT_END, rejectDeep } from './reject-family.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
-import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_S_SOME, REC_S_ENDED, REC_S_RETAG, REC_S_RECODE, REC_S_CUT, REC_S_KEPT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
+import { type ArenaIdPlan, type LexIdPlan, type ParserIR, type RecoveryTables, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
+import { REC_S_SOME, REC_S_SHUT, REC_S_ENDED, REC_S_RETAG, REC_S_RECODE, REC_S_CUT, REC_S_KEPT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW, REC_S_GWHEN } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
 // missing diagnostic's expected text has a part that is source text, its range in the source (-1: none). Only a
@@ -1046,7 +1046,9 @@ const tagCall = (mk: MkIds): Stmt[] => [
   if_(eq(v('tc'), n(2)), [ret(fls)]),
   ret(v('ok')),
 ];
-const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean, goalWhen: boolean, kept: boolean, slash: boolean, recode: boolean, ended: boolean, some: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
+// RecoveryTables.ended: the table has lists that say what ends them.
+type EndedLists = NonNullable<RecoveryTables['ended']>;
+const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean, goalWhen: boolean, kept: boolean, slash: boolean, recode: boolean, ended: EndedLists | null, some: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   bump('steps'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
@@ -1096,6 +1098,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     ]),
     ret(tru),
   ]),
+  ...(ended && ended.marker >= 0 ? [op(REC_S_SHUT, [if_(not(call('riStep', S1R, v('d'))), [ret(fls)]), if_(not(call('riShut')), [ret(tru)]), run('riFail', POS), ret(fls)])] : []),
   op(REC_S_OPT, [guarded([ret(tru)]), ret(or(call('riTry', S2R, v('d'), tru, tru), tru))]),
   // elem (delim elem)*: a trailing delimiter stays matched. Recovering, where the delimiter is not
   // there and a repair fires (riRep): the token there is extra when the delimiter follows it (an
@@ -2025,11 +2028,12 @@ const LIST_RUNS = 5;
 // not explain it: the tokens up to the next element (it parses strictly, as in riSkip's probe) or to the list's end are extra, ONE `$error`
 // node. Whether the list goes on. Where a token no list holds comes first the end is missing: that is another repair's. A token over
 // several lines (enPeekLines) is no typed one: behind an open quote the text up to the next quote is read as one, and what follows is no list.
-const riRunOf = (slash: number): Fn => method('riRun', [['s', 'int']], ['bool'], [
+const riRunOf = (slash: number, marker: number): Fn => method('riRun', [['s', 'int']], ['bool'], [
   let_('p', POS),
+  ...(marker < 0 ? [] : [let_('m', eq(call('enPeekLid'), n(marker)), 'bool')]),
   let_('c', call('enSh')),
   let_('el', not(call('enPeekWide')), 'bool'),
-  while_(and(not(v('el')), not(call('riSig', S3R))), [
+  while_(and(not(v('el')), not(call('riSig', S3R)), ...(marker < 0 ? [] : [not(call('riShut'))])), [
     if_(or(or(lt(call('enPeekKid'), n(0)), call('riSig', S4R)), call('enPeekLines')), [ret(fls)]),
     run('enLeafKid'),
     if_(call('ahead', S1, tru), [
@@ -2042,8 +2046,22 @@ const riRunOf = (slash: number): Fn => method('riRun', [['s', 'int']], ['bool'],
     ]),
   ]),
   if_(eq(POS, v('p')), [ret(fls)]),
+  // (a closeMarker, one token, the tagClose: that token is extra in the self-closing end, a repair for the arm that has one)
+  ...(marker >= 0 ? [if_(and(v('m'), and(eq(POS, add(v('p'), n(2))), call('riSig', S3R))), [ret(fls)])] : []),
   ...skipped,
   ret(tru),
+]);
+// Whether a self-closing tag's end stands at the position, a closeMarker and the tagClose: a list of attributes ends there, though a
+// closeMarker alone is a misfit in it.
+const riShutOf = (e: EndedLists): Fn => method('riShut', [], ['bool'], [
+  if_(ne(call('enPeekLid'), n(e.marker)), [ret(fls)]),
+  let_('q', POS),
+  setE('pos', add(v('q'), n(1))),
+  let_('c', e.touch ? and(eq(call('enPeekLid'), n(e.close)), call('adjacent')) : eq(call('enPeekLid'), n(e.close)), 'bool'),
+  let_('x', LOOK_END),
+  setE('pos', v('q')),
+  run('enLookSet', v('x')),
+  ret(v('c')),
 ]);
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
 const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int']], [], [
@@ -3215,7 +3233,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, ended = false, arena = true, nests = true, some = false, loops = false): Fn[] {
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, ended: EndedLists | null = null, arena = true, nests = true, some = false, loops = false): Fn[] {
   // (the tag repairs keep token indices ahead of the position; an indent grammar's total lex can stop)
   const root = markup !== null && markup.back < 0 ? markup : null;
   // Outcomes kept across attempts (RM_KEEP): not in a grammar with a root region, whose tag repairs read the last bar and the attempt cap.
@@ -3224,13 +3242,13 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
   const dry = across && nests;
   if (slash >= 0 && (root !== null || flags)) throw new Error('recovery: a grammar with slash forms and a root region\'s markup container or indentation is not supported');
   return [rejectDiagOf(cooked !== null, markup !== null, slash), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup, slash), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(across), riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasureOf(slash)] : []), riMoAtt, riMoHeadOf(across), riMoWinOf(slash), riWinDup, riMoFloorOk, riMoFindOf(root !== null, across), riMoKeepOf(root !== null, across), riMoReplayOf(root !== null, slash, across), ...(across ? [riMoRunOf(whole), riMoBarsKeepOf(slash), riMoBarsSameOf(slash)] : []), riMemoOf(verify, root !== null, measure, slash, across), ...(verify ? [riMoCheckOf(root !== null, across, dry)] : []), riUndo, riBestSet, ...(dry ? [riDryOf(whole, rebind), riOnly] : []), riTryOf(dry, whole), riCandOf(slash), ...slFns(slash), riFrameOf(whole, slash, dry), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, slash, dry), riListOf(slash >= 0 && follow), ...(kept ? CFM_EXTERNS(cuts) : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts, goalWhen, kept, slash >= 0, recode, ended, some), ...(root ? [riMkNameOf(root), riMkIsEndOf(root), riMkOpenIs, riMkPastOf(slash), riMkLast, riMkEndOk, riMkEnd, riMkExtOf(root), riMkTagOk, riMkTagDo] : markup ? [riMkPastOf(slash), riEndName, riMkKid] : []), riOperandOf(whole, across), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, cuts, slash), riNudOf(cappedSeq, unaryNud, whole, cooked, cuts, preCaps, slash, dry), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, opAt, slash, dry, loops),
-    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, ...(ended ? [riRunOf(slash), riSkipped, extR('enPeekLines', [], ['bool'])] : []), riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash, across, dry, verify), riNatKeepOf(slash), riUnitOf(whole, slash), riAttemptsOf(slash, across, dry, verify), riSkipOf(slash), riIter, riWbAdvOf(slash), riTotalOf(slash, across, dry, verify), riErrTokOf(flags, ended), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarInOf(slash), riBarMinOf(slash), ...riFailFns(slash), riMatch, riRep, riWinOf(slash), riWinSet, riCtxArg, riCoversOf(slash), riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOkOf(slash)] : []), riErrNode, ...(ended ? [riRunOf(slash, ended.marker), ...(ended.marker >= 0 ? [riShutOf(ended)] : []), riSkipped, extR('enPeekLines', [], ['bool'])] : []), riRepNode, riMissOf(stateKinds, flags), riKeptOf(slash), riNatOf(slash, across, dry, verify), riNatKeepOf(slash), riUnitOf(whole, slash), riAttemptsOf(slash, across, dry, verify), riSkipOf(slash), riIter, riWbAdvOf(slash), riTotalOf(slash, across, dry, verify), riErrTokOf(flags, ended !== null), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...engineFns(slash >= 0), ...markFns(rows !== null, slash >= 0, arena), ...rowFns(rows, rebind, slash >= 0, arena), ...(markup ? MARKUP_EXTERNS.slice(0, root ? 2 : 1) : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(slash >= 0 && follow ? [FOLLOW_LEX] : []), ...(bounded ? CLOSES_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED(slash >= 0), rbBracketFn(ids!), ...REBIND_EXTERNS(slash >= 0).filter((f) => f.name !== 'rbMark' && f.name !== 'rbReset').map((f): Fn => ({ ...f, of: 'parse' })), ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, ended = false, nests = true, some = false, loops = false): string {
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, kept = false, cuts = false, preCaps = false, opAt = false, goalWhen = false, slash = -1, rows: RecRows = null, recode = false, ended: EndedLists | null = null, nests = true, some = false, loops = false): string {
   return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, kept, cuts, preCaps, opAt, goalWhen, slash, rows, recode, ended, !L.noArena, nests, some, loops), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true, ENGINE_FIELDS);
 }

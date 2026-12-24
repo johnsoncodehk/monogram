@@ -111,6 +111,13 @@ const mine = join(cli, 'grammar.ts'), text = readFileSync(at('./fixtures/calc.ts
 writeFileSync(mine, text);
 const exitOf = (file: string): number => spawnSync('node', [at('../src/cli.ts'), mine, '--parser', file], { stdio: 'ignore' }).status!;
 check('the CLI leaves a file it did not write', [exitOf(mine), readFileSync(mine, 'utf8') === text], [1, true]);
+// A rule nothing calls is not in the parser: said, unless it is a start of its own.
+const spare = join(cli, 'spare.ts'), said = (...args: string[]): string => spawnSync('node', [at('../src/cli.ts'), spare, '--parser', join(cli, 'spare-parser.ts'), ...args], { encoding: 'utf8' }).stderr;
+writeFileSync(spare, `import { defineGrammar, many, plus, range, rule, token } from '${at('../src/api.ts')}';
+const Id = token(plus(range('a', 'z'))), Inner = rule(() => [Id]), Args = rule(() => [['(', Inner, ')']]), File = rule(() => [many(Id)]);
+export default defineGrammar({ name: 'spare', scopeName: 'source.spare', tokens: { Id }, rules: { Inner, Args, File }, entry: File });\n`);
+check('the CLI names the rules nothing calls', [said(), said('--entries', 'Inner'), said('--entries', 'Args')], [
+  `${spare}: not in the parser, as nothing calls them from File: Inner, Args (--entries Inner keeps one)\n`, `${spare}: not in the parser, as nothing calls it from File, Inner: Args (--entries Args keeps it)\n`, '']);
 writeFileSync(join(cli, 'empty.ts'), '');
 check('and writes over an empty one and its own', [exitOf(join(cli, 'empty.ts')), exitOf(join(cli, 'empty.ts'))], [0, 0]);
 const head = readFileSync(written, 'utf8').split('\n', 1)[0]!;

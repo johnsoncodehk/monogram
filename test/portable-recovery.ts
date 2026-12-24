@@ -687,8 +687,8 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
   ],
   // The tag repairs (recovery-family.ts "Repairs scoped by a tag"): each was the whole text one `$error` before them.
   html: [
-    // (a) a tag that does not parse is one `$error` in its element's place (its end tag is then stray: (c))
-    ['<div><a ="1">x</a><p>b</p></div>', [[5, 13, "unexpected '<'"], [14, 18, "unexpected '<'"]]],
+    // (a) a tag that does not parse is one `$error` in its element's place (an end tag of it is then stray: (c))
+    ['<div><i =x</i><p>b</p></div>', [[5, 10, "unexpected '<'"], [10, 14, "unexpected '<'"]]],
     // (b) a missing end tag is supplied at the end of input, one `$missing` each, named as the grammar writes it
     ['<div><span>x', [[12, 12, "expected '</span>'"], [12, 12, "expected '</div>'"]]],
     // (c) an end tag naming no open element is one `$error`; (b) at the end of input
@@ -700,21 +700,30 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     ['<div><title>a</titles><p>b</p></div>', [[12, 22, "unterminated RawText"]]],
     // (the `</` in a string is none; the longest name is)
     ['<div><script>"</b>" + "</"</script\n<p>b</p></div>', [[13, 34, "unterminated RawText"]]],
+    // What fits nowhere in a start tag, up to the next attribute or the tag's end, is one `$error` in it: a lone `/` with it
+    ['<div><i =x>z</i><p>a</p></div>', [[8, 10, "unexpected '='"]]],
+    ['<div><i a/="x">z</i><p>a</p></div>', [[9, 14, "unexpected '/'"]]],
   ],
   vuesfc: [
     ['<template><textarea>a</te<p>b</p><i>c</i></template>', [[20, 25, "unterminated RawText"]]],
     ['<template><a></a></template><docs>a</docs <x/>', [[34, 41, "unterminated BlockText"]]],
+    // (a tag that ends itself still does behind them: what follows is not its content)
+    ['<template><C a="x"=y /><p>a</p></template>', [[18, 20, "unexpected '='"]]],
+    ['<template><C a/ /><p>a</p></template>', [[14, 15, "unexpected '/'"]]],
   ],
   xml: [
     // names compare exactly in a repair too: `</A>` names no open `a`, and closes an outer `A`
     ['<a>x</A>', [[4, 8, "unexpected '<'"], [8, 8, "expected '</a>'"]]],
     ['<A><a></A>', [[6, 6, "expected '</a>'"]]],
+    // (`/ >` ends no tag here, XML's empty-element tag has nothing between the two)
+    ['<a><b x="1" "2" "3"/><c/></a>', [[12, 19, "unexpected '\"'"]]],
+    ['<a><b x="1" / ><c/></a>', [[12, 13, "unexpected '/'"], [19, 19, "expected '</b>'"]]],
   ],
   vuetpl: [
     // (b) at an end tag naming an open ancestor
     ['<div><p>a<b>u</div>', [[13, 13, "expected '</b>'"], [13, 13, "expected '</p>'"]]],
-    // (a) a directive's damage: the tag one `$error`, the content and the next element kept
-    ['<div><p v-if= :a.="x">{{ a + b }}</p><b>u</b></div>', [[5, 22, "unexpected '<'"], [33, 37, "unexpected '<'"]]],
+    // a directive's damage stays in its tag
+    ['<div><p v-if= :a.="x">{{ a + b }}</p><b>u</b></div>', [[17, 21, "unexpected '='"]]],
   ],
   wholeentry: [
     // The entry matches `a:` short and leaves `(b`; the attempt that stops there recorded a failure
@@ -789,13 +798,16 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
     // unclosed 3 -> 2 attempts, 17.06 -> 10.53 (land/recovery-bar-at-failure): the first bar goes to the strict parse's
     // examined extent (token 126) and the first repaired attempt matches; master's first bar was at token 0 (the strict
-    // attempt recorded no ordinary failure past it), its second at 124; 2,200 -> 1,358 steps.
-    ['unclosed', '<main>' + '<b>'.repeat(40) + 'x</main>', 2, 40, 10.53],
+    // attempt recorded no ordinary failure past it), its second at 124; 2,200 -> 1,358 steps. 11.17 since a list of attributes asks
+    // where it ends whether a self-closing end stands there (REC_S_SHUT, two steps a tag).
+    ['unclosed', '<main>' + '<b>'.repeat(40) + 'x</main>', 2, 40, 11.17],
     // malformed 14.81 -> 15.51 (the same landing): the same 33 attempts and 200 diagnostics; the first tag's bar is
     // its own failure (bars 5, 6, 15, 16, ..., 156), not a bar at token 0 that repairs nothing first (master: 0, 5, 6, ...,
     // 155), so the 32 bars reach one tag position further and every attempt from the second on carries one bar more: each costs what master's next
     // one cost (attempt 32: 779 steps, master's 747); 14,923 -> 15,629 steps.
-    ['malformed', '<div>' + '<a ="1">x</a>'.repeat(100) + '</div>', 33, 200, 15.51],
+    // 200 -> 168 diagnostics, 15.51 -> 25.31 (land/start-tag): the 32 tags that get a bar keep their elements, one diagnostic each, so an
+    // attempt interprets their attributes and content and not one `$error`.
+    ['malformed', '<div>' + '<a ="1">x</a>'.repeat(100) + '</div>', 33, 168, 25.31],
   ],
 };
 

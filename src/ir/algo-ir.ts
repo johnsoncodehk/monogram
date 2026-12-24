@@ -77,8 +77,9 @@ export type Expr =
   // Only as a str local's initial value: the local starts as the string e, lent (no copy of e is
   // made), and may later be assigned a string the function made (copy on write).
   | { k: 'lend'; e: Expr }
-  // `cap` is an exact final length; a list without one grows as it is pushed to.
-  | { k: 'newList'; ty: ListTy; cap?: Expr }
+  // `cap` is an exact final length; a list without one grows as it is pushed to. `text`: the text whose tokens
+  // the list will hold, for a target that takes its room by it.
+  | { k: 'newList'; ty: ListTy; cap?: Expr; text?: Expr }
   | { k: 'falses'; n: Expr }
   | { k: 'noLog' }
   // A new list of n ints, each 0.
@@ -297,7 +298,9 @@ export const recName = (t: RecTy | RecListTy | OptTy): string => t.slice(t.index
 // Printed expression: `c` has native type `nat`. `prec` is the lowering's own binding strength
 // (the printer only compares it with ATOM, "never needs grouping"); `owned` marks values the
 // expression owns (meaningful for lowerings with `owns`); `lit` marks untyped numeric literals.
-export interface R { c: string; ty: Ty; nat: string; prec: number; lit?: boolean; owned?: boolean }
+// `parts`: a token value where the lowering has no token objects (`splitToks`): its off, end and word.
+// `eng`: the value is an engine field's.
+export interface R { c: string; ty: Ty; nat: string; prec: number; lit?: boolean; owned?: boolean; parts?: readonly [string, string, string]; eng?: true }
 export type Printed = { c: string; prec: number };
 interface VarInfo { ty: Ty; owned: boolean; lent?: boolean }
 
@@ -346,6 +349,7 @@ export interface Cx {
   type(t: Ty, role: Role, owned?: boolean): string;
   str(r: R): string;
   ref(r: R): string;
+  tokR(parts: readonly [string, string, string]): R;
 }
 
 // Children of block statements arrive as printed lines relative to the statement; the lowering
@@ -449,6 +453,9 @@ export interface Lowering {
   // `inline` fns are not printed as functions; each call site prints `inlineFn` of the body
   // instead (for compilers that cannot be told to inline a function).
   spliceInline?: boolean;
+  // A token is no value of its own: a local, a parameter or a result of type `tok` is three ints, off, end and
+  // the word of the token's other fields (R.parts), copied out of the list where it is bound, as a struct is.
+  splitToks?: (parts: readonly [string, string, string]) => string;   // the three in an argument list
   // The token-stream constructs (metas, tokens, edits, lists) the relex family is written in.
   relex?: RelexLowering;
   // Family-declared records (`RecordDecl`): `type` spells `rec_` / `recs_` types too.
@@ -531,16 +538,16 @@ export interface RelexLowering {
     metaEq(cx: Cx, a: R, b: R): R;
     tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
-    newList(cx: Cx, ty: ListTy, cap?: R): R;
+    newList(cx: Cx, ty: ListTy, cap?: R, text?: R): R;
     // No log (`log`): what steps the lexer outside a parse passes.
     noLog(cx: Cx): R;
     falses(cx: Cx, n: R): R;
     zeros(cx: Cx, n: R): R;
   };
   stmt: {
-    setAt(id: string, i: string, val: string): Lines;
+    setAt(id: string, i: string, val: string, elem: Ty): Lines;
     push(cx: Cx, list: string, rs: R[]): Lines;
-    truncate(cx: Cx, list: string, n: R): Lines;
+    truncate(cx: Cx, list: string, n: R, ty: Ty): Lines;
     // list = list with [a, b) replaced by from[0, n) (in place where the target can); a token list's [from..] moved by delta (it
     // runs for every token after an edit).
     spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
@@ -651,6 +658,10 @@ class Printer implements Cx {
   private list(r: R): string { return this.L.borrowList ? this.L.borrowList(r) : r.c; }
   ref(r: R): string { return this.L.borrowVal ? this.L.borrowVal(r) : r.c; }
   atom(c: string, ty: Ty, nat: string, extra: Partial<R> = {}): R { return { c, ty, nat, prec: ATOM, ...extra }; }
+  // A token as its three ints (`splitToks`), which is also how it is spelled in an argument list.
+  tokR(parts: readonly [string, string, string]): R { return this.atom(this.L.splitToks!(parts), 'tok', this.nat('tok'), { parts }); }
+  // A function's result types, a token among them split.
+  private retTys(f: Fn): Ty[] { return this.L.splitToks ? f.ret.flatMap((t): Ty[] => (t === 'tok' ? ['int', 'int', 'int'] : [t])) : f.ret; }
 
   expr(e: Expr): R {
     const X = this.L.expr;
@@ -662,6 +673,7 @@ class Printer implements Cx {
       case 'var': {
         const v = this.env.get(e.name);
         if (!v) throw new Error(`algo-ir: unknown variable ${e.name}`);
+        if (v.ty === 'tok' && this.L.splitToks) return this.tokR(tokParts(this.id(e.name)));
         if (v.lent && this.L.lent) return { ...this.L.lent.read(this.id(e.name)), ty: 'str', nat: 'str', owned: false };
         return this.atom(this.id(e.name), v.ty, this.nat(v.ty), { owned: v.owned });
       }
@@ -672,7 +684,7 @@ class Printer implements Cx {
       }
       case 'eng': {
         const g = this.eng(e.f);
-        return this.atom(g.c, g.ty, this.nat(g.ty));
+        return this.atom(g.c, g.ty, this.nat(g.ty), { eng: true });
       }
       case 'bin': return this.bin(e.op, this.expr(e.a), this.expr(e.b));
       case 'not': return { ...X.not(this.expr(e.e)), ty: 'bool', nat: 'bool' };
@@ -742,7 +754,7 @@ class Printer implements Cx {
       }
       case 'splice': return RX().splice(this, this.expr(e.s), this.expr(e.a), this.expr(e.b), this.expr(e.ins));
       case 'lend': throw new Error('algo-ir: lend() is only the initial value of a str local');
-      case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap));
+      case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap), e.text && this.expr(e.text));
       case 'noLog': this.checkTy('log'); return RX().noLog(this);
       case 'falses': return RX().falses(this, this.expr(e.n));
       case 'zeros': return RX().zeros(this, this.expr(e.n));
@@ -940,6 +952,7 @@ class Printer implements Cx {
         const lend = s.init.k === 'lend';
         if (lend && s.ty !== 'str') throw new Error(`algo-ir: let ${s.name}: lend() of a non-string`);
         if (lend && L.owns && !L.lent) throw new Error('algo-ir: an owning lowering that lends needs lent');
+        if (s.ty === 'tok' && L.splitToks) return this.letTok(s, body.slice(at + 1));
         let r = this.expr(s.init.k === 'lend' ? s.init.e : s.init);
         const lent = lend && L.owns;
         if (lent) r = { ...r, c: L.lent!.init(r), owned: false };
@@ -969,14 +982,14 @@ class Printer implements Cx {
         const elem = elemOf(l.ty);
         const i = this.expr(s.i), r = this.expr(s.e);
         const val = isNum(elem) ? this.coerce(r, this.nat(elem)) : r.c;
-        return this.rx().stmt.setAt(l.id, this.coerce(i, this.rx().index), val);
+        return this.rx().stmt.setAt(l.id, this.coerce(i, this.rx().index), val, elem);
       }
       case 'push': {
         // a numeric element is coerced to the list's element type, as setAt does
         const l = this.listAt(s), elem = elemOf(l.ty);
         return this.rx().stmt.push(this, l.id, [s.e, ...(s.more ?? [])].map((e) => { const r = this.expr(e); return isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r; }));
       }
-      case 'truncate': return this.rx().stmt.truncate(this, this.listAt(s).id, this.expr(s.n));
+      case 'truncate': { const l = this.listAt(s); return this.rx().stmt.truncate(this, l.id, this.expr(s.n), l.ty); }
       case 'vPush': {
         if (!isValList(this.env.get(s.list)?.ty ?? 'int')) throw new Error(`algo-ir: vPush onto ${s.list}, not a value list`);
         return this.shapeL().vPush(this, this.id(s.list), this.valR(s.e));
@@ -1046,15 +1059,16 @@ class Printer implements Cx {
           if (e.k !== 'var' || !this.env.get(e.name)?.owned) return;
           if (s.es.some((o, j) => j > i && refs(o).has(e.name))) throw new Error(`algo-ir: return moves ${e.name} before a later element reads it`);
         });
-        const vals = s.es.map((e, i) => {
+        const vals = s.es.flatMap((e, i) => {
           const r = this.expr(e), t = fn.ret[i];
+          if (r.parts) return [...r.parts];
           if (isNum(t)) return this.coerce(r, this.nat(t));
           if (L.owns && e.k === 'var' && this.env.get(e.name)?.lent) return L.lent!.into(this.id(e.name));
           if (L.owns && t === 'str' && !r.owned) return this.own(r).c;
           if (L.owns && isList(t) && !r.owned) throw new Error(`algo-ir: return of borrowed list in ${fn.name}`);
           return r.c;
         });
-        return S.return(vals, { name: this.id(fn.name), ret: fn.ret, calls: s.es.some(hasCall) });
+        return S.return(vals, { name: this.id(fn.name), ret: this.retTys(fn), calls: s.es.some(hasCall) });
       }
       case 'letCall': case 'setCall': {
         const fn = this.sigs.get(s.call.fn);
@@ -1079,6 +1093,18 @@ class Printer implements Cx {
         return this.rx().stmt.lexAll(this, { text, out: this.id(s.out), err: this.id(s.err), mutable: this.mutable.has(s.out), total: s.total === true, goal });
       }
     }
+  }
+
+  // A token bound to a local: the ints of it the rest reads, each a local.
+  private letTok(s: Stmt & { k: 'let' }, rest: Stmt[]): Lines {
+    if (this.reassigned.has(s.name)) throw new Error(`algo-ir: ${s.name}: a token local is bound once`);
+    const ids = tokParts(this.id(s.name)), used = tokReads(rest, s.name), names = ids.map((n, i) => (used[i] ? n : '_'));
+    this.env.set(s.name, { ty: 'tok', owned: false });
+    const fn = s.init.k === 'call' ? this.sigs.get(s.init.fn) : undefined;
+    if (s.init.k === 'call') return this.rx().stmt.destructure(this, { declare: true, names, ids: names, call: this.callCode(s.init), callee: { name: this.id(fn!.name), ret: this.retTys(fn!) }, mutable: () => false, reassigned: () => false });
+    const r = this.expr(s.init);
+    if (!r.parts) throw new Error(`algo-ir: ${s.name}: a token without its ints`);
+    return ids.flatMap((id, i) => (used[i] ? this.L.stmt.let(this, { id, ty: 'int', r: this.atom(r.parts![i]!, 'int', this.nat('int')), owned: false, mutable: false, reassigned: false, emptyList: false, infer: true, deadInit: false, twice: false }) : []));
   }
 
   private cur: Fn | null = null;
@@ -1110,12 +1136,16 @@ class Printer implements Cx {
     f.ret.forEach((t) => this.checkTy(t));
     return this.L.stmt.fn({
       name: this.id(f.name),
-      retTys: f.ret,
-      params: f.params.map((p) => {
+      retTys: this.retTys(f),
+      params: f.params.flatMap((p) => {
+        if (p.ty === 'tok' && this.L.splitToks) {
+          const used = tokReads(f.body, p.name);
+          return tokParts(this.id(p.name)).map((name, i) => ({ name: used[i] ? name : `_${name}`, type: this.type('int', 'param'), mut: false }));
+        }
         if (p.ref && !isRec(p.ty)) throw new Error(`algo-ir: ${f.name}: only a record is passed by reference`);
         return { name: this.id(p.name), type: p.ref ? this.recL().refType(recName(p.ty as RecTy)) : this.type(p.ty, p.take ? 'local' : 'param'), mut: p.take ? this.mutable.has(p.name) : p.ref !== true && this.reassigned.has(p.name) };
       }),
-      rets: f.ret.map((t) => this.type(t, 'ret')),
+      rets: this.retTys(f).map((t) => this.type(t, 'ret')),
       // An empty doc prints no comment.
       doc: f.doc === '' ? [] : f.doc.split('\n'),
       body: this.block(f.body, 1),
@@ -1127,6 +1157,24 @@ class Printer implements Cx {
     });
   }
 }
+
+// The names of a split token's ints (Lowering.splitToks), and which of them the statements read.
+const tokParts = (id: string): [string, string, string] => [`${id}_o`, `${id}_e`, `${id}_w`];
+function tokReads(rest: Stmt[], name: string): [boolean, boolean, boolean] {
+  const u: [boolean, boolean, boolean] = [false, false, false], is = (e: unknown): boolean => (e as Expr)?.k === 'var' && (e as Expr & { k: 'var' }).name === name;
+  const walk = (x: unknown): void => {
+    if (typeof x !== 'object' || x === null) return;
+    const e = x as Expr;
+    if (e.k === 'tokInt' && is(e.t)) { u[e.f === 'off' ? 0 : e.f === 'end' ? 1 : 2] = true; return; }
+    if (e.k === 'tokNl' && is(e.t)) { u[2] = true; return; }
+    if (e.k === 'tokText' && is(e.t)) { u[0] = u[1] = true; walk(e.text); return; }
+    if (e.k === 'shiftTok' || e.k === 'retok' || e.k === 'tokEq' || is(e)) { if (mentionsVar(e, name)) u.fill(true); return; }
+    for (const v of Object.values(x)) walk(v);
+  };
+  walk(rest);
+  return u;
+}
+const mentionsVar = (x: unknown, name: string): boolean => typeof x === 'object' && x !== null && (((x as Expr).k === 'var' && (x as Expr & { k: 'var' }).name === name) || Object.values(x).some((v) => mentionsVar(v, name)));
 
 // Statements printed in a caller's scope, where `vars` are already bound; `fns` are the callable
 // signatures.

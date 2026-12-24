@@ -148,7 +148,9 @@ const flag = (name: string, or: number): number => +(process.argv.find((a) => a.
 let specs = 0, raised = 0;
 if (!test262) {
   const own = random.grammar, read = createParser(own).parse, from = flag('from', 1);
-  for (let seed = from; seed < from + flag('specs', 16); seed++, specs++) {
+  // (and by number: an `if` on the context between two `orElse` of names, which a check then never said)
+  for (const seed of [...Array.from({ length: flag('specs', 16) }, (_, i) => from + i), 202612301127]) {
+    specs++;
     const spec = random.spec(seed), table = defineChecks(own, spec), at = join(dir, `random${seed}.ts`);
     try { writeFileSync(at, emitParser(own, tsTarget, { checks: table })); } catch (e) { fail(`random spec ${seed}: ${(e as Error).message}`); continue; }
     const p = (await import(pathToFileURL(at).href)) as Emitted;

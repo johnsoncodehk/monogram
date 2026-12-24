@@ -548,10 +548,10 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
 const READS_GROWTH = 1.5;
 {
   const file = join(dir, 'yaml-reads.ts');
-  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  const read = 'function peek(): Tok { peekEnd = pos + 1;';
   const src = emitParser((await import('../yaml.ts')).default, tsTarget);
   if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
-  writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+  writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok { reads.n++; peekEnd = pos + 1;')}`);
   const m = await import(file);
   const perToken = (s: string): number | null => { m.reads.n = 0; try { m.parse(s); } catch { return null; } return m.reads.n / m.tokenize(s).length; };
   let worst = 0;
@@ -647,12 +647,12 @@ const TOTAL_LEXES = 4;   // per level of nesting
 const PAST_READS = 10, ARROW_READS = 6;
 {
   const file = join(dir, 'javascript-past-reads.ts');
-  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  const read = 'function peek(): Tok { peekEnd = pos + 1;';
   const src = emitParser((await import('../javascript.ts')).default, tsTarget, { recovery: true });
   if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
   const slashRun = 'slRan += i - a;';
   if (!src.includes(slashRun)) throw new Error('portable-work: the TS parser\'s slashFrom() is not where the slash count expects it');
-  writeFileSync(file, `export const reads = { n: 0 }, slashes = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;').replace(slashRun, `${slashRun} slashes.n += Math.min(i + 1, lim) - a;`)}\nexport const slashAsk = (list: Tok[] | null, a: number, b: number): boolean => { if (list !== null) { setToks(list); toksNew(); } return slashIn(a, b); };\n`);
+  writeFileSync(file, `export const reads = { n: 0 }, slashes = { n: 0 };\n${src.replace(read, 'function peek(): Tok { reads.n++; peekEnd = pos + 1;').replace(slashRun, `${slashRun} slashes.n += Math.min(i + 1, lim) - a;`)}\nexport const slashAsk = (list: Token[] | null, a: number, b: number): boolean => { if (list !== null) { const ts = toks_new(0); for (const t of list) tok_push(ts, t.off, t.end, (t.nl ? 8193 : 8192) | t.kid << 3 | t.lid << 14); setToks(ts); toksNew(); } return slashIn(a, b); };\n`);
   const m = await import(file);
   const perToken = (s: string): [number, number] => { m.reads.n = 0; const t = m.parseTotal(s, m.cstBuilder); return [m.reads.n / m.tokenizeTotal(s).length, t.errors.length]; };
   const ladder = 'a || a && a | a ^ a & a == a < a << a + a * (';
@@ -721,13 +721,13 @@ const PAST_READS = 10, ARROW_READS = 6;
 // parse of the same statements (strayclose NOTES.md). parseTotal runs the strict parse first, so 2x is the floor.
 const ONE_ERROR_READS = 3;
 {
-  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  const read = 'function peek(): Tok { peekEnd = pos + 1;';
   let worst = 0;
   for (const g of ['javascript', 'typescript']) {
     const file = join(dir, `${g}-one-error-reads.ts`);
     const src = emitParser((await import(`../${g}.ts`)).default, tsTarget, { recovery: true });
     if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
-    writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+    writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok { reads.n++; peekEnd = pos + 1;')}`);
     const m = await import(file);
     const text = 'x; '.repeat(400);
     m.reads.n = 0; let ok = true; try { m.parse(text); } catch { ok = false; } const strict = m.reads.n / m.tokenize(text).length;

@@ -32,7 +32,7 @@
 // mendAsk finds a trace of it, so no other text pays. It is the lexer's own steps (relex-family.ts lexStep) with the frame stack changed
 // between two of them: the lexer knows nothing of it. A root region has no such texts: its lexer leaves every tag at the next tagClose
 // and counts no elements.
-import { type ParserIR, buildLexIdPlan, hasElementRegion, kidOf, lidOf } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, kidOf, lidOf } from './parser-ir.ts';
 import type { CharSet, Expr, Fn, Lowering, Stmt, TokInt } from './algo-ir.ts';
 import { printFns } from './algo-ir.ts';
 import type { TokenPattern } from '../grammar/types.ts';
@@ -43,8 +43,8 @@ const MEND_BACKS = 8, MEND_NEAR = 64;
 // How many characters behind a close tag are read for the end of what it would close with it. In 7,693 real TSX files the next close tag of the
 // same name is nearer than this at 93 % of the line starts inside a `<div>` (1,024: 70 %).
 const MEND_AHEAD = 4096;
-/** Whether a grammar's recovering parse has a mending lex. */
-export const hasMend = (ir: ParserIR): boolean => hasElementRegion(ir) && relexMode(ir).window;
+/** Whether a grammar's recovering parse has a mending lex: its elements are entered from code (JSX), not the text's root (markup). */
+export const hasMend = (ir: ParserIR): boolean => !!ir.elements && ir.elements.entry !== 'root' && relexMode(ir).window;
 /** The quoted tokens of a tag whose end the mending lex judges (a quote, a run of anything else, the quote), one row per quote. */
 export function mendQuotes(ir: ParserIR): { token: string; quote: string }[] {
   if (!hasMend(ir)) return [];

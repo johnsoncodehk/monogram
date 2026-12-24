@@ -185,7 +185,10 @@ four tests, a passed `more` leaving its two-token window). There is one rule of 
 the markup lexer gives by its state (an element's name, a void element's name, raw text) are never
 supplied as `$missing`, because no text put in their place lexes as that token. In a grammar with
 a container arm the recovery has three repairs scoped by a tag instead (recovery-family.ts, "Repairs
-scoped by a tag"): a tag that does not parse is one `$error` in its element's place; a container whose
+scoped by a tag"): a tag that does not parse is one `$error` in its element's place (where an attribute
+could stand, a run of tokens that fits none is one `$error` inside the tag instead: `<a "x" =y b>` keeps `a`
+and `b`. So is a `/` that no `>` follows. A second such run in the tag, `<a "x" b "y">`, makes the tag one `$error`
+in HTML, Vue and XML); a container whose
 end tag is missing ends at the end of input or at an end tag naming an open ancestor, with its end tag
 supplied as ONE `$missing` and one diagnostic `expected '</a>'`; an end tag naming no open element is
 an `$error`, never read as an element. `<a>x</b>` gives `Element(<a> x Node($error(</b>)) $missing)`
@@ -788,6 +791,10 @@ Cost model:
   In Rust and Go a buffer over 1024 elements grows by what the rest of the input needs at the
   density read so far (`src/ir/room.algo.ts`), tokens at most to twice their room and nodes to
   eight times, so what a parse leaves allocated for them is within about a tenth of what they take.
+- A TypeScript parser holds its tokens as three 32-bit integers each, in one array. Between two plain
+  parses the module keeps an array of at most 1,024 tokens (12 KB); a larger one is let go when the
+  parse ends. An open document has an array of its own. A grammar with more than 1,023 kinds of token
+  or 262,143 literals is refused when the parser is emitted.
 
 The CLI shape `test/portable-targets.ts` runs (stdin → CST JSON) is a *harness* wrapper,
 `target.emitRunner()`, written next to the library by the gate; it is not part of the parser.

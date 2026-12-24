@@ -148,6 +148,8 @@ ones to show to a person. Without `--recovery` the file is smaller and has `pars
 - `--entries Setting` (several: `--entries Setting,File`) lets `parse` take a text that is one such rule, not a whole file:
   `parse('port = 8080;', { entry: 'Setting' })`. In Go `ParseWithEntry(src, b, EntrySetting)`, in Rust
   `parse_with_entry(src, &mut b, Entry::Setting)`. A document (`createDoc`) and `parseTotal` read the grammar's `entry` alone.
+- A rule that nothing calls from the grammar's `entry` or from `--entries` is not in the file. The command names each such rule on stderr: it
+  may be one you have not used yet, or a reference that is missing or misspelt.
 - A generated parser reads texts nested up to 145 levels, and says so in its error beyond them. The grammar has two limits, the same for
   the three languages: 8 context parameters (`params`), and 253 rules that are repeated and hold such repeated rules themselves
   (a grammar with neither `params` nor a repeated main rule has no such limit). The command refuses a grammar over one of them and names it.
