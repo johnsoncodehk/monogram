@@ -1009,6 +1009,9 @@ export const hasEntrySites = (ir: ParserIR): boolean => ir.sites !== null && ir.
 export type ParserIR = {
   grammarName: string;
   entry: string;
+  /** The other rules a parse can begin at (EmitOptions.entries). Absent: none, and no entry point takes one.
+   *  A document and total parsing begin at `entry`. */
+  entries?: string[];
   tokens: LexTok[];      // for the char scanner, tried in declaration order
   puncts: string[];      // punctuation literals the lexer scans, longest-first (maximal munch)
   /** A punctuation literal's declared lookahead (Grammar.punctNotBefore, punctNotBeforeOf): the ASCII
@@ -1274,9 +1277,9 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // `facts`: what a target's compiler makes a step cost, where the plan's choice depends on it (each
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
-export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }): ParserIR {
+export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }, entries: readonly string[] = []): ParserIR {
   if (grammar.whitespace) throw new Error("portable: `whitespace: 'token'` is out of scope (the portable lexers skip whitespace between tokens)");
-  const ir = buildIR(grammar, facts);
+  const ir = buildIR(grammar, facts, entries);
   const slash = slashFormsOf(grammar);
   if (slash !== null) slashCheck(ir, slash);
   return ir;
@@ -1771,7 +1774,26 @@ function isNeverPat(p: TokenPattern): boolean {
   return typeof p !== 'string' && p.type === 'never';
 }
 
-function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
+// The rules beside the grammar's entry a parse can begin at (EmitOptions.entries), in the order they are asked for. Any rule may
+// stand there, as in the interpreter's `{ entry }`: none but the grammar's entry matches the empty text (defineGrammar refuses it).
+// In a root region (html) a text begins among an element's children, where the lexer gives a tag's opening literal, the text run and the
+// text tokens alone: a rule that begins with none of them (an attribute) stands inside a tag, and no text would parse as it. `firsts`: a
+// rule's first literals and token names (grammar-analysis.ts firstSets; null: not known, taken).
+function extraEntries(grammar: Grammar, entry: string, asked: readonly string[], root: ElementPlan | null, firsts: ReadonlyMap<string, ReadonlySet<string> | null>): string[] {
+  for (const name of asked) if (!grammar.rules.some((r) => r.name === name)) throw new Error(`emitParser: entries: the grammar has no rule '${name}' (its rules: ${grammar.rules.map((r) => r.name).join(', ')})`);
+  if (root !== null) for (const name of asked) {
+    const tokens = [...(root.text !== null ? [root.text] : []), ...root.textItems], first = firsts.get(name) ?? null;
+    if (first !== null && !first.has(root.tagOpen) && !tokens.some((t) => first.has(t))) throw new Error(`emitParser: entries: a text cannot begin with the rule '${name}': it stands inside a tag, and outside one the lexer gives only ${[`'${root.tagOpen}'`, ...tokens].join(', ')}`);
+  }
+  return [...new Set(asked)].filter((name) => name !== entry);
+}
+/** The names of a target's entry constants (Go, Rust), the grammar's entry first: each rule's name with a capital. */
+export function entryNames(ir: ParserIR): string[] {
+  const names = [ir.entry, ...ir.entries!], capital = names.map((n) => n[0]!.toUpperCase() + n.slice(1));
+  capital.forEach((n, i) => { if (n === 'Self' || capital.indexOf(n) !== i) throw new Error(`emitParser: entries: the rule '${names[i]}' cannot be named beside ${n === 'Self' ? "Rust's Self" : `'${names[capital.indexOf(n)]}'`} (names with a capital)`); });
+  return capital;
+}
+function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[]): ParserIR {
 
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
@@ -2656,7 +2678,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   };
   const failMemo = planFailMemo(rules, shared, { first: anyFirst, apart: disjoint, nullable: nullableList });
   const entry = findEntryRule(grammar);
-  const forms = formsOf(rules, lookaheads, shared.length, entry, sites);
+  const entries = extraEntries(grammar, entry, asked, elements?.root ? elements : null, a.firstSets);
+  const forms = formsOf(rules, lookaheads, shared.length, entry, sites, entries);
   const identPrefix = Object.fromEntries(identLike.map((n) => [n, grammar.tokens.find((t) => t.name === n)?.identifierPrefix ?? '']));
   // An entry group with the entry's empty alternative (RdRule.emptyAlt) is not proven: refused, not mis-parsed.
   if (group0 && entryEmpty) throw new Error(`portable: an entry rule that matches the empty input (${entry}) with an entry group is not supported`);
@@ -2683,7 +2706,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     for (const b of [...(assignTargets?.demand?.twins ?? []).map((t) => t.steps), ...lookaheads, shared]) b.forEach(settle);
   }
   const gates = tokenGates(grammar);
-  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
+  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -4198,7 +4221,7 @@ export const hasCtxSteps = (ir: ParserIR): boolean => {
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
 
-function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string, sites: SitePlan | null): Forms {
+function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string, sites: SitePlan | null, entries: readonly string[]): Forms {
   const byName = new Map(rules.map((r) => [r.name, r]));
   const build = new Set<string>(), recognize = new Set<string>();
   const buildShared = new Array<boolean>(nShared).fill(false), recognizeShared = new Array<boolean>(nShared).fill(false);
@@ -4232,6 +4255,7 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
     for (const k of stepKids(s)) recognizeStep(k);
   };
   buildRule(entry);
+  entries.forEach(buildRule);
   for (const body of lookaheads) for (const s of body) recognizeStep(s);
   // A recognize-then-build frame (RdRule.pick) recognizes its candidates' steps.
   for (const r of rules) if (r.kind === 'rd' && r.pick !== undefined && build.has(r.name)) for (const alt of r.alts) for (const s of alt) recognizeStep(s);

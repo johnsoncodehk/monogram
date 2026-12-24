@@ -16,7 +16,7 @@ import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { lexReadsGoal, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasNudCuts, pickShell, prattTail, hasElementRegion, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -635,6 +635,25 @@ pub enum Goal { ${gs.map((g, i) => `${g.name[0]!.toUpperCase()}${g.name.slice(1)
 // each goal's word (parser-ir.ts ParserIR.goals), by \`Goal as usize\`
 const GOAL_WORDS: [u8; ${gs.length + 1}] = [0, ${gs.map((g) => g.word).join(', ')}];
 fn goal_word(g: Option<Goal>) -> u8 { g.map_or(0, |g| GOAL_WORDS[g as usize]) }
+`;
+}
+// The entries a parse can begin at beside the grammar's (ParserIR.entries): the Entry enum and parse_with_entry, likewise; EN as G.
+let ENTRIES_RS = false;
+const EN = (s: string, f = ''): string => (ENTRIES_RS ? s : f);
+function entriesRs(ir: ParserIR): string {
+  const [main, ...rest] = entryNames(ir);
+  return `/// A rule parse_with_entry can begin at: the text is then one such rule (${main}: the grammar's entry).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Entry { #[default] ${[main, ...rest].join(', ')} }
+`;
+}
+function entryRootRs(ir: ParserIR): string {
+  const [main, ...rest] = entryNames(ir);
+  return `    fn parse_entry(&mut self, e: Entry) -> ${rsRuleTy()} {
+        match e {
+            Entry::${main} => self.parse_${ir.entry}(),
+${ir.entries!.map((x, i) => `            Entry::${rest[i]} => self.parse_${x}(),\n`).join('')}        }
+    }
 `;
 }
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
@@ -4714,7 +4733,7 @@ ${ir.elements?.signature ? `            let toks = &self.toks;${hasRebind(ir) ? 
         false
     }
 ` : ''}
-${matchTemplate}${lookSharedFns}${ruleFns}
+${matchTemplate}${lookSharedFns}${ENTRIES_RS ? entryRootRs(ir) : ''}${ruleFns}
 }
 `;
 }
@@ -4722,7 +4741,7 @@ ${matchTemplate}${lookSharedFns}${ruleFns}
 function emitParseWithHelpers(ir: ParserIR): string {
   return `
 // Inlined: built in the caller's frame, so the parser is never moved.
-${GOALS_RS ? goalsRs(ir) : ''}${RS_INLINE}
+${GOALS_RS ? goalsRs(ir) : ''}${ENTRIES_RS ? entriesRs(ir) : ''}${RS_INLINE}
 fn parse_begin<'x, ${rsLt()}B: Builder + Default, const X: bool>(${rsLt() ? "src: &'a str, " : ''}b: &'x mut B${G(', gw: u8')}) -> ParseGuard<'x, ${rsLt()}B, X> {
     // A builder that parsed before is reused: its token buffer, arena and workspace are emptied
     // (capacity kept), so nothing of the previous parse stays reachable and nothing is allocated
@@ -4739,7 +4758,9 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default, const X: bool>(${rsLt() ? "src
 /// The tree of src, built with b: its root's handle, or the error of a text the grammar does not derive.
 ${rsCstPub()}fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Result<B::H, SyntaxError> {${G(` parse_with_goal(src, b, None) }
 /// parse_with of a parse that begins in \`goal\`.
-${rsCstPub()}fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}
+${rsCstPub()}fn parse_with_goal<'a, B: Builder + Default>(src: &'a str, b: &mut B, goal: Option<Goal>) -> Result<B::H, SyntaxError> {`)}${EN(` parse_with_entry(src, b, Entry::default()${G(', goal')}) }
+/// parse_with of a text that is one rule \`entry\`${G(' (a parse that begins in \`goal\`)')}. A document is always the grammar's entry.
+${rsCstPub()}fn parse_with_entry<'a, B: Builder + Default>(src: &'a str, b: &mut B, entry: Entry${G(', goal: Option<Goal>')}) -> Result<B::H, SyntaxError> {`)}
     // (nothing reads a plain parse's look extent: Parser's X)
     let mut g = parse_begin::<B, false>(${rsLt() ? 'src, ' : ''}b${G(', goal_word(goal)')});
 ${ir.noteEscapes ? '    _ESC.with(|c| c.set(false));\n' : ''}    let (p, lex) = (&mut g.p, &mut g.lex);
@@ -4747,7 +4768,7 @@ ${ir.noteEscapes ? '    _ESC.with(|c| c.set(false));\n' : ''}    let (p, lex) = 
     std::mem::swap(&mut p.tr, &mut lex.tr);
     p.tr.lx_e = e;` : 'if let Some(e) = p.toks.edit(|t| lex_into(src, t, lex)) { return Err(lex_error(src, e)); }'}${ir.noteEscapes ? '\n    p.b.lexed();' : ''}
     p.scratch.clear();
-    let r = p.${rsRootCall(ir)}();
+    let r = p.${EN('parse_entry(entry)', `${rsRootCall(ir)}()`)};
     p.verdict(src, r)
 }
 
@@ -5346,7 +5367,8 @@ export const rustTarget = defineParserTarget({
   ext: 'rs',
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const ir = portableIR(grammar, FACTS, opts.entries);
+    ENTRIES_RS = ir.entries !== undefined;
     ENTRY_SITES_RS = hasEntrySites(ir);
     GOALS_RS = ir.goals !== undefined; GOAL_CTX_RS = ir.goalCtx ?? 0;
     ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
@@ -6527,7 +6549,22 @@ ${opts.recovery ? (opts.goals ? goalTotalRs(RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT
         print!("{}", out);
         return;
     }
-    // batch-doc: as batch, but each input is typed into an empty Doc (one edit), so the whole text
+${opts.entries ? `    // batch-entry <rule>: as batch, each input parsed as that rule, by parse_with_entry.
+    if args.get(1).map(|a| a.as_str()) == Some("batch-entry") {
+        let e = match args[2].as_str() {${opts.entries.map((n) => ` ${J(n)} => Entry::${n[0]!.toUpperCase()}${n.slice(1)},`).join('')} n => panic!("unknown entry {}", n) };
+        let mut out = String::new();
+        let mut cb = CstBuilder::new();
+        for s in src.split('\\0') {
+            match parse_with_entry(s, &mut cb, e${RG(', None')}) {
+                Ok(root) => out.push_str(&cst_json_with(&cb, root)),
+                Err(e) => { out.push('!'); out.push_str(&e.message.replace('\\n', " ")); }
+            }
+            out.push('\\n');
+        }
+        print!("{}", out);
+        return;
+    }
+` : ''}    // batch-doc: as batch, but each input is typed into an empty Doc (one edit), so the whole text
     // is parsed from tokens the Doc rebuilds from its metadata — the CST JSON, or "-" when that
     // Doc rejects (a lexer error included).
     if args.get(1).map(|a| a.as_str()) == Some("batch-doc") {

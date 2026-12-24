@@ -114,7 +114,7 @@ check('a stray `allowNullableRules: true` is refused as an unknown key, and exem
   check('a RegExp as a token pattern names the token', refusal(of({ WS, IDENT: token(/a+/ as any) })).startsWith("token 'IDENT': its pattern is not a token pattern"));
   check('a RegExp inside a pattern too', refusal(of({ WS, IDENT: token(plus(/a/ as any)) })).startsWith("token 'IDENT': its pattern is not a token pattern"));
   check('a token `tokens` does not list names the rule', refusal(of({ WS }, { Program })).startsWith("rule 'Program': it reads a token that `tokens` of defineGrammar does not list"));
-  check('an unknown emit option names the known ones', refusal(() => emitParser(inlined(), tsTarget, { recover: true } as any)) === "emitParser: unknown option 'recover' (known: recovery, trivia, shape, checks)");
+  check('an unknown emit option names the known ones', refusal(() => emitParser(inlined(), tsTarget, { recover: true } as any)) === "emitParser: unknown option 'recover' (known: recovery, trivia, shape, checks, entries)");
   check('the target refuses it too, asked directly', refusal(() => tsTarget.emitParser(inlined(), { check: 1 } as any)).startsWith("emitParser: unknown option 'check'"));
   // The interpreter's error says where, as the emitted parsers' SyntaxError does: a lexer's and a parser's.
   const at = (src: string): unknown => { try { createParser(inlined()).parse(src); return null; } catch (e) { return (e as { offset?: unknown }).offset; } };

@@ -127,9 +127,9 @@ export function runTokSpans(cmd: string, args: string[], src: string): string | 
 // A native runner's `batch` mode: NUL-separated inputs in, one line per input out — the CST
 // JSON, or "!" and the message of the error. An input holding a NUL
 // cannot travel that way and runs alone.
-export function runBatch(cmd: string, srcs: string[], goal?: string): Outcome[] {
+export function runBatch(cmd: string, srcs: string[], goal?: string, entry?: string): Outcome[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, ['batch', ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnSync(cmd, [...(entry !== undefined ? ['batch-entry', entry] : ['batch']), ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) {
     throw new Error(`${cmd} batch: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
@@ -191,7 +191,7 @@ export function editSessionBatch(cmd: string, jsons: string[], fast: boolean): E
 // node start per input. Go/Rust run their emitted CLI runner per input (a native start is ~1 ms).
 export type TsDoc = { edit(edits: { start: number; end: number; text: string }[]): unknown; align(): unknown; root(): unknown };
 export type TsLib = {
-  parse(src: string, opts?: { goal?: string }): unknown; tokenize(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
+  parse(src: string, opts?: { goal?: string; entry?: string }): unknown; tokenize(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   tokenizeTotal?(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
   createDoc(src: string, opts?: { validate?: boolean; builder?: unknown; goal?: string }): TsDoc;
@@ -268,9 +268,9 @@ export const TS_PROBE_BUILDER = { leaf: () => 1, node: () => 1, shift: (h: numbe
 /** The interpreter's error as an emitted parse() gives it: for a template's invalid escape, the place the parse stopped at (docs/TARGETS.md). */
 export const parseErr = (e: unknown) => { const c = (e as Error).cause; return errText(c instanceof Error ? c : e); };
 export const errText = (e: unknown) => String((e as Error)?.message ?? e);
-export function tsRun(lib: TsLib, src: string, goal?: string): Outcome {
+export function tsRun(lib: TsLib, src: string, goal?: string, entry?: string): Outcome {
   try {
-    const root = goal !== undefined ? lib.parse(src, { goal }) : lib.parse(src);
+    const root = goal !== undefined ? lib.parse(src, { goal }) : entry !== undefined ? lib.parse(src, { entry }) : lib.parse(src);
     return { ok: true, cst: canon(root) };
   } catch (e) { return { ok: false, err: errText(e) }; }
 }
@@ -373,8 +373,8 @@ export type Runner = {
   run: (src: string) => Outcome;
   /** The demand re-parses so far (the TS library's demandRestarts; a grammar with a demand context). */
   demandRestarts?: () => { restarts: number; overBound: number } | undefined;
-  /** `run` over a whole corpus: one outcome per input, in order (goal: each parsed in that goal; Case.goals). */
-  batch: (srcs: string[], goal?: string) => Outcome[];
+  /** `run` over a whole corpus: one outcome per input, in order (goal: each parsed in that goal, Case.goals; entry: as that rule, Case.entries). */
+  batch: (srcs: string[], goal?: string, entry?: string) => Outcome[];
   /** The lexer alone over a whole corpus. */
   tokens: (srcs: string[]) => TokStream[];
   /** Each input typed into an empty CST Doc ("-" rejected, else its CST JSON). */
@@ -622,7 +622,7 @@ export const ECMASCRIPT = new Set(['javascript', 'typescript']);
 // ── One grammar, ready to run: the oracle and a runner per target ──
 export type Prepared = {
   c: Case; grammar: Grammar; dir: string; runners: Runner[];
-  oracleOut: (src: string, goal?: string) => Outcome;
+  oracleOut: (src: string, goal?: string, entry?: string) => Outcome;
   /** The oracle lexer (compileTokenizer of the grammar's lex spec). */
   tokenize: (s: string) => Tok[];
   /** The emitted sources, without and with the recovery option (the default-prefix property). */
@@ -665,11 +665,11 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const grammar: Grammar = c.parts ? (await import(c.path)).textDialect(c.parts) : (await import(c.path)).default;
     const oracle = createParser(grammar);
     const memo = new Map<string, Outcome>();
-    const oracleOut = (src: string, goal?: string): Outcome => {
-      const key = goal === undefined ? src : `${goal}\0${src}`;
+    const oracleOut = (src: string, goal?: string, entry?: string): Outcome => {
+      const key = goal === undefined && entry === undefined ? src : `${goal}\0${entry}\0${src}`;
       let o = memo.get(key);
       if (o === undefined) {
-        try { o = { ok: true, cst: canon(oracle.parse(src, goal !== undefined ? { goal } : undefined)) }; } catch (e) { o = { ok: false, err: errText(e), stop: parseErr(e) }; }
+        try { o = { ok: true, cst: canon(oracle.parse(src, { goal, entry })) }; } catch (e) { o = { ok: false, err: errText(e), stop: parseErr(e) }; }
         memo.set(key, o);
       }
       return o;
@@ -687,14 +687,14 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
-    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
+    const plain = c.entries ? { entries: Object.keys(c.entries) } : {}, rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia, ...plain };
     const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}), slash: slashFormsOf(grammar) !== null, lexGoal: lexReadsGoal({ gates: tokenGates(grammar) ?? undefined }) };
     const tsLibSrc = emit(tsTarget, rec);
-    const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
+    const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget, plain), rec: tsLibSrc }];
     writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS + lexAsOf(tsLibSrc));
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
     const runners: Runner[] = [{
-      label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs, goal) => srcs.map((src) => tsRun(tsLib, src, goal)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
+      label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs, goal, entry) => srcs.map((src) => tsRun(tsLib, src, goal, entry)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
       doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok),
       edit: (json, fast) => tsEditSession(tsLib, json, fast), deepEdit: (json, final) => tsDeepEdit(tsLib, json, final), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
       spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs, goal) => srcs.map((src) => tsTotal(tsLib, src, goal)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
@@ -705,7 +705,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {
       const goSrc = emit(goTarget, rec);
-      emitted.push({ label: 'go', def: () => emit(goTarget), rec: goSrc });
+      emitted.push({ label: 'go', def: () => emit(goTarget, plain), rec: goSrc });
       const files: Record<string, string> = { 'parser.go': asGoMain(goSrc), 'runner.go': goTarget.emitRunner?.(runnerOpts) ?? '', 'go.mod': 'module p\n\ngo 1.21\n' };
       native.push({ label: 'go', build: {
         key: buildKey('go', GO_VERSION, ...Object.entries(files).flat()),
@@ -718,7 +718,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     }
     if (HAS_RUST && nativeFor(c, 'rust') && (!TARGETS_ONLY || TARGETS_ONLY.includes('rust'))) {
       const rsSrc = emit(rustTarget, rec);
-      emitted.push({ label: 'rust', def: () => emit(rustTarget), rec: rsSrc });
+      emitted.push({ label: 'rust', def: () => emit(rustTarget, plain), rec: rsSrc });
       const main = rsSrc + (rustTarget.emitRunner?.(runnerOpts) ?? '');
       native.push({ label: 'rust', build: {
         key: buildKey('rust', RUSTC_VERSION, RUSTC_PATH, 'remap-path-prefix', main),
@@ -742,12 +742,12 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       const out = dirs[i++]!;
       const bin = n.label === 'go' ? `${out}/p` : `${out}/pr`;
       p.runners.push(n.label === 'go' ? {
-        label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs, goal) => runBatch(bin, srcs, goal), tokens: (srcs) => tokBatch(bin, srcs),
+        label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs, goal, entry) => runBatch(bin, srcs, goal, entry), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs, goal) => totalBatch(bin, srcs, goal), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       } : {
-        label: 'rust', run: (src) => runProc(bin, [], src), runOnStack: (src, kb) => runProc('sh', ['-c', `ulimit -s ${kb} && exec "$0"`, bin], src), batch: (srcs, goal) => runBatch(bin, srcs, goal), tokens: (srcs) => tokBatch(bin, srcs),
+        label: 'rust', run: (src) => runProc(bin, [], src), runOnStack: (src, kb) => runProc('sh', ['-c', `ulimit -s ${kb} && exec "$0"`, bin], src), batch: (srcs, goal, entry) => runBatch(bin, srcs, goal, entry), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs, goal) => totalBatch(bin, srcs, goal), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),

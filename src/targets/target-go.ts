@@ -13,7 +13,7 @@ import { checkEndToken, emitCursorFamily, END_TOKEN } from '../ir/cursor-family.
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { lexReadsGoal, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasNudCuts, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasElementRegion, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
@@ -118,6 +118,9 @@ let ENTRY_SITES = false;
 // declares goals; G(s) is s for such a grammar and '' (or f) for every other, whose emission is unchanged.
 let GOALS = false;
 const G = (s: string, f = ''): string => (GOALS ? s : f);
+// The entries a parse can begin at beside the grammar's (ParserIR.entries): the Entry type and ParseWithEntry, likewise; EN as G.
+let ENTRIES = false;
+const EN = (s: string, f = ''): string => (ENTRIES ? s : f);
 const goCap = (n: string): string => n[0]!.toUpperCase() + n.slice(1);
 function goalsGo(ir: ParserIR): string {
   const gs = ir.goals!;
@@ -131,6 +134,22 @@ var goalWords = [...]uint8{0, ${gs.map((g) => g.word).join(', ')}}
 ${lexReadsGoal(ir) ? `// lexIn: the stacks of a lex in the parse's goal
 func (c *cursor) lexIn() *lexStacks { return &${goStacks(ir, 'c.goal')} }\n` : ''}func (c *cursor) enterGoal() { c.gw = goalWords[c.goal]; c.ctx = c.gw & ${ir.goalCtx} }
 `;
+}
+function entriesGo(ir: ParserIR): string {
+  const names = entryNames(ir);
+  const root = (recv: string, w: string, ty: string): string => `func (p *${recv}) parseRoot${w}(${w ? 'e Entry' : ''}) ${ty} {
+	switch ${w ? 'e' : 'p.entry'} {
+${ir.entries!.map((x, i) => `	case Entry${names[i + 1]}: return p.parse${x}${w}()`).join('\n')}
+	}
+	return p.parse${ir.entry}${w}()
+}
+`;
+  return `// Entry is a rule ParseWithEntry can begin at: the text is then one such rule. 0 is ${ir.entry}, the grammar's entry.
+type Entry uint16
+const (
+${names.map((n, i) => `	Entry${n}${i === 0 ? ' Entry = iota' : ''}`).join('\n')}
+)
+${root('engine', '', 'int32')}${root('parserW', 'W', '(spanned, bool)')}`;
 }
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
@@ -3925,9 +3944,9 @@ ${wMethods}
 // parseWithCst: concrete hot path — the native engine building into the builder's arena.
 // Keeps ParseWith(CstBuilder) within the additive-prefix / byte-equal contract
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
-func parseWithCst(src string, b *CstBuilder${G(', g Goal')}) (int32, error) {
+func parseWithCst(src string, b *CstBuilder${G(', g Goal')}${EN(', e Entry')}) (int32, error) {
 \tw := &b.ws
-\tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}
+\tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}${EN('; p.entry = e')}
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, b.Toks, &w.lex)
 ${ir.slash ? `\tp.lxBad, p.lxK${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
 \th := p.parse(src, toks)
@@ -3940,8 +3959,8 @@ ${ir.slash ? `\tp.lxBad, p.lxK${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err
 // parseWithW: a builder that parsed before is reused as parse_with does in the Rust target: its
 // arena is emptied, its token buffer (the built-in builders') and Workspace are emptied and reused
 // (capacity kept), so nothing of the previous parse stays reachable and nothing is allocated again.
-func parseWithW(src string, b Builder${G(', g Goal')}) (int32, error) {
-\tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''}${G(', g')})
+func parseWithW(src string, b Builder${G(', g Goal')}${EN(', e Entry')}) (int32, error) {
+\tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''}${G(', g')}${EN(', e')})
 \tvar bad error
 \tif err != nil || !ok || p.pos != len(p.toks) { bad = p.failed(src, err) }
 \tp.toks, p.te, p.src, p.b = nil, nil, "", nil // the workspace keeps buffers, not the input or the builder
@@ -3950,7 +3969,7 @@ func parseWithW(src string, b Builder${G(', g Goal')}) (int32, error) {
 \treturn fr.h, nil
 }
 // runW: one parse of src with b in b's workspace; the caller drops p's input and builder.
-func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}) (*parserW, spanned, bool, *lexErr) {
+func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}${EN(', e Entry')}) (*parserW, spanned, bool, *lexErr) {
 \t// The built-in builders by concrete type: the runtime's interface assertion may allocate (dropsOf).
 \tvar w *Workspace
 \tif s, is := b.(*SlimBuilder); is {
@@ -3966,13 +3985,13 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}
 \tp := &w.w
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 ${ir.slash ? (recovery && hardLexTest(!!ir.indent, 'err.Kind', '==', true) !== null ? `\tif err != nil && total && ${hardLexTest(!!ir.indent, 'err.Kind', '==', true)} { return p, spanned{}, false, err }\n` : '') : `\tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==', true) === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==', true)})`}` : ''} { return p, spanned{}, false, err }\n`}\t*p = parserW{cursor: cursor{${hasBracketCells(ir) ? 'bm: p.bm, bmLog: p.bmLog, ' : ''}${hasSlashSkips(ir) ? 'sl: w.lex.sl, ' : ''}${hasFailMemo(ir) ? 'cfmStore: p.cfmStore, ' : ''}bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
-${ir.slash ? `\tp.lgOpen(src); p.lxK = err; p.lxBad = err != nil${recovery ? ' && !total; p.tot = err != nil && total' : ''}${ENTRY_SITES ? '; p.st, p.dem = &p.siteTab, false' : ''}${hasSlashSkips(ir) ? '; p.slOk = true' : ''}\n` : ''}\tfr, ok := p.parse${ir.entry}W()
+${ir.slash ? `\tp.lgOpen(src); p.lxK = err; p.lxBad = err != nil${recovery ? ' && !total; p.tot = err != nil && total' : ''}${ENTRY_SITES ? '; p.st, p.dem = &p.siteTab, false' : ''}${hasSlashSkips(ir) ? '; p.slOk = true' : ''}\n` : ''}\tfr, ok := ${EN('p.parseRootW(e)', `p.parse${ir.entry}W()`)}
 \tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
 ${ir.slash ? '\tif !p.lexEnd() { return p, fr, false, p.lxE }\n' : ''}${recovery ? `\tif err != nil${ir.slash ? ' && total' : ''} { return p, fr, ok, err }\n` : ''}\treturn p, fr, ok, nil
 }
 
-// errNoRoot: an accepted parse whose builder kept no node for the root (the entry rule). Accepting
+${ENTRIES ? entriesGo(ir) + '\n' : ''}// errNoRoot: an accepted parse whose builder kept no node for the root (the entry rule). Accepting
 // or rejecting is the parser's verdict, never the builder's, so this is no reject: it is a builder
 // that breaks the contract (the built-in builders always keep the root), reported loudly.
 const errNoRoot = "the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)"
@@ -3982,11 +4001,13 @@ const errNoRoot = "the builder kept no node for the root rule of an accepted par
 // A text the grammar does not derive has no root (0) and a *SyntaxError.
 func ParseWith(src string, b Builder) (h int32, err error) {${G(` return ParseWithGoal(src, b, 0) }
 // ParseWithGoal is ParseWith of a parse that begins in goal g.
-func ParseWithGoal(src string, b Builder, g Goal) (h int32, err error) {`)}
+func ParseWithGoal(src string, b Builder, g Goal) (h int32, err error) {`)}${EN(` return ParseWithEntry(src, b, 0${G(', g')}) }
+// ParseWithEntry is ParseWith of a text that is one rule e${G(' (a parse that begins in goal g)')}. A document is always the grammar's entry.
+func ParseWithEntry(src string, b Builder, e Entry${G(', g Goal')}) (h int32, err error) {`)}
 \tif cb, is := b.(*CstBuilder); is {
-\t\treturn parseWithCst(src, cb${G(', g')})
+\t\treturn parseWithCst(src, cb${G(', g')}${EN(', e')})
 \t}
-\treturn parseWithW(src, b${G(', g')})
+\treturn parseWithW(src, b${G(', g')}${EN(', e')})
 }
 
 // writeJSONWith: the tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
@@ -4709,7 +4730,7 @@ func diagsEq(a, b []Diagnostic) bool {
 // on every input. steps: the interpreted steps it took. The native parse runs first (runW: the
 // setup and the lex); the interpreter then parses again from the first token.
 func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps int) {
-	p, _, _, err := runW(src, b, false${G(', 0')})
+	p, _, _, err := runW(src, b, false${G(', 0')}${EN(', 0')})
 	${ir.slash ? '_ = err // (with slash forms the tokens before a lex error are parsed: below)' : 'if err != nil { return 0, false, 0 }'}
 	b.Restore(0, 0)${ir.slash ? `
 	// (with slash forms: on the tokens before a lex error, the log empty, as runW parses: the trail's hooks in its steps)
@@ -5041,7 +5062,7 @@ func rejected(src string, p *cursor, entryOk bool) *Diagnostic {
 // strict parse's over its tokens (a strict parse that accepts would be a total lex that changed a
 // valid text's tokens: loud), run in b's workspace.
 func strictOfW(src string, b Builder${G(', g Goal')}) *Diagnostic {
-	ps, _, okS, se := runW(src, b, false${G(', g')})
+	ps, _, okS, se := runW(src, b, false${G(', g')}${EN(', 0')})
 	if se != nil {
 		end := se.End
 		if end < se.Off { end = se.Off }
@@ -5053,7 +5074,7 @@ func strictOfW(src string, b Builder${G(', g Goal')}) *Diagnostic {
 // hardErrs is ParseTotal's diagnostics of a text it gives no root for (e: why): Parse's one error.
 func hardErrs(src string, e *lexErr${ir.slash || lexReadsGoal(ir) ? G(', g Goal') : ''}) []Diagnostic {
 ${ir.slash ? `	// (the lexer's in the forms the parse demands, or where it stopped before that)
-	ps, _, okS, se := runW(src, &CstBuilder{}, false${G(', g')})
+	ps, _, okS, se := runW(src, &CstBuilder{}, false${G(', g')}${EN(', 0')})
 	if se != nil { e = se } else if !okS || ps.pos != len(ps.toks) { return []Diagnostic{*rejected(src, &ps.cursor, okS)} }
 ` : `	if _, se := ${lexReadsGoal(ir) ? "lexInto(src, nil, &lexStacks{gw: goalWords[g]})" : 'lexAll(src)'}; se != nil { e = se }
 `}	end := e.End
@@ -5073,7 +5094,7 @@ func rejectedLx(src string, p *cursor, entryOk bool) *Diagnostic {
 // strictAcceptW: with slash forms parse() parses a text whose strict lex fails on the tokens before the error
 // (the forms it demands may lex): where that accepts, its root (ParseTotal's, with no errors); else its error, of the same run.
 func strictAcceptW(src string, b Builder${G(', g Goal')}) (h int32, ok bool, d *Diagnostic) {
-	ps, fr, okS, se := runW(src, b, false${G(', g')})
+	ps, fr, okS, se := runW(src, b, false${G(', g')}${EN(', 0')})
 	if se != nil { return 0, false, lexDiag(src, se) }
 	if !okS || ps.pos != len(ps.toks) { return 0, false, rejected(src, &ps.cursor, okS) }
 	if !fr.present { panic(errNoRoot) }
@@ -5084,7 +5105,7 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	return parseTotalWork(src, b, 0)
 }
 func parseTotalWork(src string, b Builder, g Goal) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {`)}
-	p, fr, entryOk, err := runW(src, b, true${G(', g')})
+	p, fr, entryOk, err := runW(src, b, true${G(', g')}${EN(', 0')})
 ${hardLexTest(!!ir.indent, 'err.Kind', '==', true) === null ? '' : `	if err != nil && ${ir.slash ? 'err != p.lxE && (' : ''}${hardLexTest(!!ir.indent, 'err.Kind', '==', true)}${ir.slash ? ')' : ''} {
 		// A lexer error a total lex does not continue past: no root, and Parse's error.
 		return 0, false, hardErrs(src, err${ir.slash || lexReadsGoal(ir) ? G(', g') : ''}), nil, w
@@ -5097,12 +5118,12 @@ ${hardLexTest(!!ir.indent, 'err.Kind', '==', true) === null ? '' : `	if err != n
 ${ir.slash ? `		h, ok, d := strictAcceptW(src, b${G(', g')})
 		if ok { return h, true, nil, nil, w }
 		strict = d` : `		strict = strictOfW(src, b${G(', g')})`}
-		p, fr, entryOk, _ = runW(src, b, true${G(', g')})
+		p, fr, entryOk, _ = runW(src, b, true${G(', g')}${EN(', 0')})
 		lexd = lexDiagnostics(src, p.toks, lexFlags(src, p.toks))
 	}${ir.slash ? ` else if p.lgAny && !(entryOk && p.pos == len(p.toks)) {
 		// The run began with the total lex's tokens and went on, from its first demand, with the strict lex's. For some texts (an element
 		// that does not end) the two differ, and what it noted before is an index into the first: its error is a strict run's from the start.
-		ps, fs, okS, se := runW(src, b, false${G(', g')})
+		ps, fs, okS, se := runW(src, b, false${G(', g')}${EN(', 0')})
 		if se == nil && okS && ps.pos == len(ps.toks) {
 			if !fs.present { panic(errNoRoot) }
 			return fs.h, true, nil, nil, w
@@ -5380,7 +5401,8 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const ir = portableIR(grammar, FACTS, opts.entries);
+    ENTRIES = ir.entries !== undefined;
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
@@ -5472,7 +5494,7 @@ type postOp struct{ lbp int; tgt bool; ok bool }
 // may have to undo what it tries starts from (engine.mark / reset, parserW.mark / reset).
 type mark struct{ pos, sb, nb, kb int }
 type engine struct {
-\tcursor
+\tcursor${EN('\n\tentry Entry // the rule the text is parsed as (parseRoot)')}
 \tcapped bool
 \tform uint8 // assignment-target form of the node the last nud_/bp_ call returned${targetFieldsGo(ir)}
 \ttail bool  // whether the node the last nud_ call returned closes the access tail
@@ -5623,10 +5645,10 @@ ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq
 \tif !p.held { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0${VOIDS_GO ? '; p.voids = false' : ''} }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
 \tvar root int32
-\tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }
+\tif p.rec { root = p.sparse${ir.entry}() } else { root = ${EN('p.parseRoot()', `p.parse${ir.entry}()`)} }
 \tif !p.held { p.arenaBaseline = len(p.nodes) }
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
-\troot := p.parse${ir.entry}()
+\troot := ${EN('p.parseRoot()', `p.parse${ir.entry}()`)}
 \tp.arenaBaseline = len(p.nodes)
 `}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}${ir.slash ? '\tif !p.lexEnd() { return -1 } // (a lex error in the forms the parse demanded: the entry reports it, lxE)\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
@@ -5768,7 +5790,22 @@ ${opts.recovery ? RG(goalTotalGo(GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT), GO_BATCH
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-\t// batch-doc: as batch, but each input is typed into an empty Doc (one edit), so the whole text
+${opts.entries ? `\t// batch-entry <rule>: as batch, each input parsed as that rule, by ParseWithEntry.
+\tif len(os.Args) > 1 && os.Args[1] == "batch-entry" {
+\t\te := map[string]Entry{${opts.entries.map((n) => `${J(n)}: Entry${goCap(n)}`).join(', ')}}[os.Args[2]]
+\t\tvar b strings.Builder
+\t\tcb := &CstBuilder{}
+\t\tfor _, s := range strings.Split(src, "\\x00") {
+\t\t\troot, err := ParseWithEntry(s, cb, e${RG(', 0')})
+\t\t\tif err != nil { b.WriteString("!" + strings.ReplaceAll(err.Error(), "\\n", " ") + "\\n"); continue }
+\t\t\t// (a builder of another type takes the other engine: the same root)
+\t\t\tif _, err := ParseWithEntry(s, docProbeBuilder{&CstBuilder{}}, e${RG(', 0')}); err != nil { panic("the builder engine rejects " + s) }
+\t\t\tb.WriteString(CstJSONWith(cb, root)); b.WriteByte('\\n')
+\t\t}
+\t\tos.Stdout.WriteString(b.String())
+\t\treturn
+\t}
+` : ''}\t// batch-doc: as batch, but each input is typed into an empty Doc (one edit), so the whole text
 \t// is parsed from tokens the Doc rebuilds from its metadata — the CST JSON, or "-" when that
 \t// Doc rejects. batch-doc-builder: the same through a builder Doc (DocWith), "+" or "-".
 \tif len(os.Args) > 1 && (os.Args[1] == "batch-doc" || os.Args[1] == "batch-doc-builder") {

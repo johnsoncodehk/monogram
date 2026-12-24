@@ -141,6 +141,26 @@ The tokenizer entries (`tokenize`, `Tokenize`) take no goal, so they read such t
 The test runners take a goal too (`batch <goal>`, `batch-total <goal>`, `goal` in an edit session), and the lists gate runs each goal's rows
 (test/portable-cases.ts `Case.goals`) in every target.
 
+## Entries
+
+A parse begins at the grammar's `entry` rule. The emit option `entries: ['Tag', 'Attribute']` names other rules a text can be parsed as (the
+interpreter's `parse(src, { entry })` takes any). Without the option a target prints none of this.
+
+| target | the entry | entry points that take it |
+| --- | --- | --- |
+| `tsTarget` | `type Entry = 'Document' \| 'Tag' \| 'Attribute'` | `parse(src, { entry })`, `parseWith(src, b, { entry })`; an unknown name throws |
+| `goTarget` | `type Entry uint16`: `EntryDocument` (0), `EntryTag`, `EntryAttribute` | `ParseWithEntry(src, b, e)` |
+| `rustTarget` | `enum Entry { Document, Tag, Attribute }` | `parse_with_entry(src, b, entry)` |
+
+In a grammar with goals they take both: `{ entry, goal }`, `ParseWithEntry(src, b, e, g)`, `parse_with_entry(src, b, entry, goal)`.
+
+- The whole text is one such rule, with the interpreter's verdict and tree.
+- The text is lexed as a document is, from its start. In a grammar with `indent` a rule that stands on an indented line is given without that
+  indentation; in a grammar with `elements` a text outside a tag is an element's text. Where the whole file is
+  markup (html), `emitParser` refuses to name a rule that stands inside a tag (an attribute): no text could begin with it.
+- A document (`createDoc`, `Doc`) and total parsing read the grammar's entry alone. Not with the option `shape`.
+- A rule the grammar's entry does not reach can be named too. Its functions are then in the file.
+
 ## What each target accepts
 
 The targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,

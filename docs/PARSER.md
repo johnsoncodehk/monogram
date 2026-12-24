@@ -12,7 +12,7 @@ call it, how to show an error to your own user, and what to change when you come
 | When the grammar changes | nothing to do | write the file again |
 | In a page whose Content Security Policy forbids `unsafe-eval` | does not run: its lexer is made with `new Function` | runs |
 | Grammars | every one `defineGrammar` accepts | most ([list](TARGETS.md#what-each-target-accepts)); a refusal names what is missing |
-| Beside `parse` | `{ entry }`, `{ arms }` | documents that follow edits, recovery with several errors ([TARGETS](TARGETS.md)) |
+| Beside `parse` | `{ entry }`: any rule; `{ arms }` | `{ entry }`: the rules you name when you write it; documents that follow edits, recovery with several errors ([TARGETS](TARGETS.md)) |
 | Load it, and parse a first text of 20 lines | 28 to 34 ms | 5 to 6 ms |
 | Its size in a page, compressed | 59 KB | 10 to 11 KB |
 
@@ -22,8 +22,8 @@ parser is 3.4 to 4.3 times faster.)
 Both give the same tree and stop at the same place. **Ship the generated parser** to your users. Take the interpreter while the
 grammar still changes from day to day, and for a grammar your program makes at run time.
 
-What a generated parser cannot do yet: parse a text as another rule than the grammar's `entry`; and, in a grammar with `indent`, have
-an `identifier` token, a `template` token or `rawBlock`. `emitParser` refuses these three by name; the interpreter has them all.
+What a generated parser cannot do yet: in a grammar with `indent`, have an `identifier` token, a `template` token or `rawBlock`.
+`emitParser` refuses these three by name; the interpreter has them all.
 
 ## The whole way, for a small language
 
@@ -139,6 +139,9 @@ ones to show to a person. Without `--recovery` the file is smaller and has `pars
 
 - In a clone of Monogram the command is `node src/cli.ts mini.ts --parser mini-parser.ts`.
 - The file's ending names the language: `.ts`, `.go` or `.rs`. A file that is already there is replaced only if this command wrote it.
+- `--entries Setting` (several: `--entries Setting,File`) lets `parse` take a text that is one such rule, not a whole file:
+  `parse('port = 8080;', { entry: 'Setting' })`. In Go `ParseWithEntry(src, b, EntrySetting)`, in Rust
+  `parse_with_entry(src, &mut b, Entry::Setting)`. A document (`createDoc`) and `parseTotal` read the grammar's `entry` alone.
 - `emitParser(grammar, tsTarget, options)` of `monogram/emit` gives the same text to a script of yours, with a few more options
   ([TARGETS](TARGETS.md)).
 
@@ -220,7 +223,7 @@ If you pinned a commit of before December 2026:
 | `monogram/src/gen-tm.ts`, `gen-vscode-config.ts` | `monogram/textmate`, `monogram/language-configuration` |
 | `gen-monarch.ts`, `gen-treesitter.ts`, `gen-cst-match.ts` | `node src/cli.ts <grammar.ts>` writes their files |
 | `gen-ast-types.ts` | `<name>.cst-match.ts`, which `src/cli.ts` writes |
-| `parse(text, 'Tag')` | `parse(text, { entry: 'Tag' })`; the old form is an error that says so |
+| `parse(text, 'Tag')` | `parse(text, { entry: 'Tag' })`; the old form is an error that says so. A generated parser takes the rules named with `--entries` |
 | the place of an error, read out of its message | `e.at ?? e.offset` |
 | the empty text as a rule that needs a token: an empty node | an error, as any text the rule does not derive |
 | a template token without a rule for its holes | name the rule: `expression` in `defineGrammar` |

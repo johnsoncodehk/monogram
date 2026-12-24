@@ -23,9 +23,11 @@ const inertRows = (rows: [string, string][], accepted: boolean): string[] => row
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
+// entries: per rule the texts that parse and those that do not when a caller parses them as that rule (the parsers are then
+// emitted with EmitOptions.entries).
 // goals: per goal the grammar declares (Grammar.goals), the texts that parse and those that do not when a caller names
 // it; accept / reject are the reading with no goal named.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }> };
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }> };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -1887,6 +1889,21 @@ export const CASES: Case[] = [
     grammar: 'outline', path: './fixtures/outline.ts',
     accept: ['', 'a', 'a b c', 'a.b.c(x="1" y) t u', 'a(\n  x="1"\n y\n) t\nb', 'a\n  b\n    c\n  //! n\n  // q\nd', '| a.b', 'a(x="(")', 'a(\n x\n)\n  b(\nc)\n', 'a.b=c', '//! x\n//y\na', 'a(x="1\n 2") t', 'a(x = y.z // q\n)\n  |', 'a\n\n  b\n\nc\n'],
     reject: ['a\n  b\n c', 'a(', 'a(x="1', '  a', 'a)', 'a (x)', 'a |', '"a"', 'a\n  |\n    b', 'a(\n'],
+    entries: {
+      Tag: { accept: ['a.b(x="1" y) t u', 'a\n  b\n  c'], reject: ['', '| a', 'a\nb', '(x)'] },
+      Pairs: { accept: ['()', '(x="1" y\n z=w)'], reject: ['', 'a', '(x'] },
+    },
+  },
+  {
+    // Rules parsed on their own (fixtures/startrules.ts; EmitOptions.entries): with operators, one the entry does not reach.
+    grammar: 'startrules', path: './fixtures/startrules.ts',
+    accept: ['', 'a=1;', 'a=1; b=(2+a)*3;'], reject: ['a', 'a=? x;', 'where a'],
+    goals: { query: { accept: ['a=? x;', ''], reject: ['a', '? x'] } },
+    entries: {
+      Expr: { accept: ['a', '1+2*3', '(a+1)*b'], reject: ['', ' ', '? x', 'a=1;', '1+', '1 2'] },
+      Item: { accept: ['a=1;'], reject: ['', 'a', 'a=1; b=2;'] },
+      Query: { accept: ['where a', 'a=1; b=2; where a+b', 'where ! x'], reject: ['', 'a=1;', 'where'] },
+    },
   },
   {
     // A regular expression and no brackets (fixtures/filter.ts).

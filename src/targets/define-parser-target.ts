@@ -243,6 +243,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     emitParser: (grammar, opts = {}) => {
       checkEmitOptions(opts);
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
+      if (opts.entries && opts.shape) throw new Error('portable: the emit options `entries` and `shape` together: a shape builds the value of the grammar\'s entry rule alone');
       if (opts.checks && opts.shape) throw new Error('portable: the emit options `checks` and `shape` together: the checks read the tree, which a shape-building parser does not build');
       if (opts.checks && opts.checks.shape.source !== grammar) throw new Error('portable: the checks were defined on another grammar object than the one emitted');
       // (what the checks do not find is said under the file's first line)

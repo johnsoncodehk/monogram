@@ -39,6 +39,31 @@ function _goalWord(goal: Goal | undefined): number {
 }`;
 }
 const goalOptTs = (ir: ParserIR): string => (ir.goals ? ', opts?: { goal?: Goal }' : '');
+// The entries a parse can begin at beside the grammar's (ParserIR.entries): `parse` and `parseWith` take one, and hold it in
+// _entry while they run; every other parse of the module (a document's, total parsing's) begins at the grammar's entry.
+const parseOptTs = (ir: ParserIR): string => (ir.entries ? `, opts?: { ${ir.goals ? 'goal?: Goal; ' : ''}entry?: Entry }` : goalOptTs(ir));
+const parseCheckTs = (ir: ParserIR, fn: string): string => (ir.entries ? checkOptsTs(fn, [...goalNameTs(ir), 'entry']) : goalCheckTs(ir, fn));
+const entrySetTs = (ir: ParserIR): string => (ir.entries ? '  _entry = _entryOf(opts?.entry);\n' : '');
+const entryEndTs = (ir: ParserIR): string => (ir.entries ? ' _entry = undefined;' : '');
+const rootTs = (ir: ParserIR): string => (ir.entries ? 'parseRootW()' : `parse${ir.entry}W()`);
+function entriesTs(ir: ParserIR): string {
+  const names = [ir.entry, ...ir.entries!];
+  return `
+/** A rule parse and parseWith can begin at: the text is then one such rule. None named: ${ir.entry}, the grammar's entry. */
+export type Entry = ${names.map((n) => J(n)).join(' | ')};
+let _entry: Entry | undefined;   // the running parse's
+function _entryOf(entry: Entry | undefined): Entry | undefined {
+  if (entry !== undefined && ![${names.map((n) => J(n)).join(', ')}].includes(entry)) throw new Error(\`unknown entry '\${String(entry)}' (this parser's entries: ${names.join(', ')})\`);
+  return entry;
+}
+function parseRootW(): boolean {
+  switch (_entry) {
+${ir.entries!.map((e) => `    case ${J(e)}: return parse${e}W();`).join('\n')}
+    default: return parse${ir.entry}W();
+  }
+}
+`;
+}
 // An entry's options, read by name: another name, or no object at all, is an error (types do not hold a caller in JavaScript).
 const checkOptsTs = (fn: string, known: readonly string[]): string => `  if (opts) _opts('${fn}', opts, [${known.map((k) => `'${k}'`).join(', ')}]);\n`;
 const goalCheckTs = (ir: ParserIR, fn: string): string => (ir.goals ? checkOptsTs(fn, ['goal']) : '');
@@ -2000,7 +2025,7 @@ function runW<H>(builder: Builder<H>): H | null {
   ${sites ? `_tn = 0;
   // A document's strict parse (_rec) runs the recording forms; parse / parseWith the building ones.
   // (past the nesting limit the parse is rejected, whatever the entry rule matched)
-  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length && _deepAt < 0;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length && _deepAt < 0;`}
+  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : ${rootTs(ir)}) && pos === toks.length && _deepAt < 0;` : `const ok = ${recovery ? `(_eok = ${rootTs(ir)})` : rootTs(ir)} && pos === toks.length && _deepAt < 0;`}
   _ok = ok;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
@@ -2026,12 +2051,12 @@ function verdict<T>(root: T | null): T {
  * Handles are opaque — the parser never reads offset/end/tok* from H.
  * Builder must be pure; backtracking drops handles without notifying the builder.
  */
-export function parseWith<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): H {
-${goalCheckTs(ir, 'parseWith')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
-  _src = src;
+export function parseWith<H>(src: string, builder: Builder<H>${parseOptTs(ir)}): H {
+${parseCheckTs(ir, 'parseWith')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${entrySetTs(ir)}  _src = src;
   toks = ${ir.slash ? 'lexP' : 'lex'}(src);
   return verdict(runW(builder));
-  } finally { _busy = false; }
+  } finally { _busy = false;${entryEndTs(ir)} }
 }
 
 /** Parse with builder over a document's own tokens (the lexer's, kept across edits: relex-family.ts); the caller sets _src. */
@@ -2682,7 +2707,7 @@ export const tsTarget = defineParserTarget({
   lowering: tsLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = portableIR(grammar, FACTS);
+    const ir = portableIR(grammar, FACTS, opts.entries);
     if (opts.shape) {
       if (opts.recovery) throw new Error('tsTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('tsTarget: the shape was defined on another grammar object than the one emitted');
@@ -3002,7 +3027,7 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 // its entry value). A \`ctx\` step sets it for its body and puts back what it found, so outside
 // every such body it is 0.
 let _ctx = 0;${ir.goals ? `
-${goalsTs(ir)}` : ''}
+${goalsTs(ir)}` : ''}${ir.entries ? entriesTs(ir) : ''}
 let _src = '';
 let _busy = false;
 ${OPTS_TS}
@@ -3067,11 +3092,11 @@ ${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   return root;
   } finally { _busy = false; }
 }
-${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Node {
-${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
-  _src = src;
+${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${parseOptTs(ir)}): Node {
+${parseCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
+${entrySetTs(ir)}  _src = src;
   return verdict(parseTokens(${ir.slash ? 'lexP' : 'lex'}(src))) as Node;
-  } finally { _busy = false; }
+  } finally { _busy = false;${entryEndTs(ir)} }
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
 function parseTokens(tokens: Tok[]): Cst | null {
