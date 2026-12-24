@@ -84,7 +84,7 @@ const JSX_HIGHLIGHT = {
   ],
   text: [{
     match: seq('&', altPattern(seq('#', plus(range('0', '9'))), seq('#', oneOf('x', 'X'), plus(hex)), seq(oneOf(range('a', 'z'), range('A', 'Z')), star(alnum))), ';'),
-    scope: 'constant.character.entity', delimiters: 'punctuation.definition.entity',
+    scope: 'constant.character.entity', delimiters: 'punctuation.definition.entity', inStrings: true,
   }],
   childrenScope: 'meta.jsx.children',
   nameJoiners: [{ text: ':', scope: 'punctuation.separator.namespace', prefix: 'namespace' }],

@@ -97,6 +97,9 @@ carries the records.
     | TSX, fourth sample, today and first count | 3 -> 4 | 888 -> 887 |
 
     JavaScript and JSX did not move: they have no such `!`. The figures of the third and fourth samples further up in this list are the ones of their day.
+
+    The generated grammar draws such a name as a called one since later that day: TypeScript 100 -> 26 on the first set, 230 -> 124 on the second, 155 -> 153 on the third sample,
+    8 -> 3 on the fourth; TSX 25 -> 3, 32 -> 19, 1 -> 0 and 4 -> 3. 224 tokens became right and none wrong.
   - *What is left, by cause* (counted on 2026-12-23 over the four samples, in TypeScript, TSX, JavaScript and JSX): 792 tokens drawn wrong.
 
     | What tells the right colour | Tokens | Projects | What they are |

@@ -690,7 +690,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
 
   // ── text patterns: scope-only patterns inside the children's text run (`highlight.text`) ──
   // A pattern `lit … lit` with `delimiters` scopes its leading and trailing literal apart.
-  const textKeys: string[] = [];
+  const textKeys: string[] = [], inStrings: { include: string }[] = [];
   for (const t of hl.text ?? []) {
     const m = t.match;
     const parts = typeof m !== 'string' && m.type === 'seq' ? m.items : [];
@@ -706,6 +706,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
       };
     } else result[key] = { match: tokenPatternToRegex(m), name: `${t.scope}.${langName}` };
     textKeys.push(key);
+    if (t.inStrings) inStrings.push({ include: `#${key}` });
   }
   // ── text tokens (`textTokens`): scanned tokens tried in the children before the text run ──
   // Each is the token's own pattern under its own scope. With an `after` class it stops a run
@@ -840,6 +841,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
         beginCaptures: { '0': { name: strBegin } },
         end: escapeRegex(q),
         endCaptures: { '0': { name: strEnd } },
+        ...inStrings.length ? { patterns: inStrings } : {},
       };
       stringKeys.push(key);
     }
@@ -3331,7 +3333,9 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     ? jsxDisambigDelims(grammar, identPattern, angleBracket.separator, facts.arrowParamDelims, angleBracket.innerRuleName, view?.closeTagText ?? null)
     : null;
 
-  // What follows a called name: `(`, `?.(` or a tagged template, or type arguments and `(`.
+  // What follows a called name: `(`, `?.(` or a tagged template, or type arguments and `(`; and before any of them the mark
+  // that only a value has behind it (`a.b!(c)`).
+  const calleeMark = (facts.regexLiteral?.postfixAmbiguousChars ?? []).map(c => `${escapeRegex(c)}?`).join('');
   const { access: callAccess, quotes: tagQuotes } = facts.callMarks;
   const callStart = `${callAccess.length ? `(?:(?:${callAccess.map(escapeRegex).join('|')})\\s*)?` : ''}\\(${tagQuotes.map(q => `|${escapeRegex(q)}`).join('')}`;
   // (a comment may stand between: `gql /* GraphQL */ \`…\``, `from /* a */ 'b'`)
@@ -3342,10 +3346,10 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
   const overComment = `\\s*${aComment && `(?:${aComment}\\s*)?`}`;
   // (for a name alone: a member with a comment behind it, `a.b /* c */ (d)`, is not worth the pattern in every rule of members)
   const overCommentAhead = aComment ? `(?=\\s*${aComment}\\s*(?:${callStart}))|` : '';
-  let callAhead = `(?=\\s*${tagQuotes.length ? `(?:${callStart})` : callStart})`;
+  let callAhead = `(?=${calleeMark}\\s*${tagQuotes.length ? `(?:${callStart})` : callStart})`;
   if (angleBracket) {
     const { patterns, callee, text, quotes } = generateAngleBracketPatterns(angleBracket, grammar, langName, identPattern, identToken, l => getScope(scopeOverrides, l));
-    callAhead = `(?=\\s*(?:${callStart})|${callee})`;
+    callAhead = calleeMark ? `(?=${calleeMark}(?:\\s*(?:${callStart})|${callee}))` : `(?=\\s*(?:${callStart})|${callee})`;
     for (const [key, pattern] of Object.entries(patterns)) {
       repository[key] = pattern;
     }
@@ -5281,6 +5285,8 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     repository['type-object-type'].patterns = [
       { include: '#type-object-member' },
       ...repository['type-member-key'] ? [{ include: '#type-member-key' }, { include: '#type-computed-key' }] : [],
+      // (the sign of a mapped type's modifier, `-readonly [K in T]`; the one before a `?` is the key's)
+      ...facts.optionalMarkSigns.length ? [{ match: `[${facts.optionalMarkSigns.map(escapeForCharClass).join('')}](?=\\s*(?![0-9])[${nameChars}])`, name: `keyword.operator.type.modifier.${langName}` }] : [],
       // (a member without a type, `{ a; b }`: the type of one stands in a region of its own)
       { match: `(?:^\\s*|(?<=[{;,]|[{;,]\\s))((?![0-9])${wholeName})(?=\\s*(?:[;,}]|$))`, captures: { '1': { name: `variable.object.property.${langName}` } } },
       { include: '#type-inner' },

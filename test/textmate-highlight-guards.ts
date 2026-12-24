@@ -127,6 +127,8 @@ const cases: Case[] = [
   // A primitive's name behind an object's key is a value (`object` is a variable there), and a type in a member's place.
   ...names('source.ts', ['f({', '  a: object,', '  b: { c: symbol },', '});'], ['1 object', '2 symbol']),
   ...drawn('a primitive in a type', 'support.type.primitive')('source.ts', ['let a: { b: object, c: symbol };', 'x = {} as {', '  b: object,', '};'], ['0 object', '0 symbol', '2 object']),
+  // JSX reads a reference in a tag's value as in its text; a string of the code has none.
+  ...(['source.tsx', 'source.js.jsx', 'source.js'] as const).flatMap(scope => drawn('references', 'constant.character.entity')(scope, ['a = <b c="d &rarr;" e=\'&#10;\'>&amp;</b>;', 'f = "&lt;";'], ['0 rarr', '0 #10', '0 amp', '!1 &lt;'])),
   ...drawn('fields of a class', 'variable.object.property')('source.js', ['class A extends B {', '  static a = { b };', '  #c = 1;', '  d;', '  e = () => { f; };', '  [g] = 2;', '}', 'enum;'], ['1 a', '!1 b', '2 #c', '3 d', '!4 e', '!4 f', '!5 g']),
   // A comma ends a method in a type as a `;` does: what stands behind it is the next member.
   ...drawn('members behind a method', 'variable.object.property')('source.ts', ['type A = { b(c: d): any, e: any, f: g };', 'interface A { b(): any, e: any }'], ['0 e', '0 f', '1 e']),
@@ -191,6 +193,8 @@ const cases: Case[] = [
     // (a body still being written: the rest of a statement holds no fields, and a bracket not yet closed ends where a member begins)
     ...drawn('fields of a body being written', 'variable.object.property')(scope, ['class A {', '  return undefined;', '  b(C, undefined, d);', '  f = (', '  private g = 1;', '  h;', '  i = (', '  constructor(j = 1) {', '  }', '  k;', '}'],
       ['!1 undefined', '!2 undefined', '4 g', '5 h', '9 k']),
+    ...callees(scope, ['a.b!(c); d!(e); f?.g!<H>(i);', 'j.k!;', 'l.m != (n);'], ['0 b', '!0 c', '0 d', '0 g', '!0 i', '!1 k', '!2 m']),
+    ...drawn('the sign of a modifier', 'keyword.operator.type.modifier')(scope, ['type A = { -readonly [B in C]: D; +readonly [E in F]: G };', 'type H = {', '  i:-1 };'], ['0 -', '0 +', '!2 -']),
     ...drawn('fields without a type', 'variable.object.property')(scope, ['class A {', '  private a = 1; b!;', '  declare c', '  static', '  d = e(', '    f,', '  );', '  g = (h) => h;', '  i = {', '    j,', '  };', '  return;', '}', 'interface B { k?; l }'],
       ['1 a', '1 b', '2 c', '3 static', '4 d', '!4 e', '!5 f', '!7 g', '8 i', '!9 j', '!11 return', '13 k', '13 l']),
     // (the body of a namespace holds statements, not members)

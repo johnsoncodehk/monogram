@@ -456,8 +456,9 @@ export interface ElementHighlight {
   // (Vue's `<template>` body: a component is Vue's, `<div>` is HTML's).
   tagName?: { match?: TokenPattern; scope: string; withName?: true }[];
   // Scope-only patterns inside the children's text run (the lexer does not tokenize them, e.g. an
-  // `&entity;`). `delimiters`: a scope for the pattern's leading and trailing literal.
-  text?: { match: TokenPattern; scope: string; delimiters?: string }[];
+  // `&entity;`). `delimiters`: a scope for the pattern's leading and trailing literal. `inStrings`: the tag's quoted
+  // values hold it too (JSX reads `title="a&amp;b"` as it reads its text).
+  text?: { match: TokenPattern; scope: string; delimiters?: string; inStrings?: boolean }[];
   // A scope over an element's children (the TextMate `contentName` of the children region).
   childrenScope?: string;
   // A literal of a tag or attribute name shape that splits the name into a PREFIX and the name

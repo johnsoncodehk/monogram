@@ -344,16 +344,16 @@ Their columns hold the first count of each, on 2026-12-23. Tokens drawn wrong, c
 
 | Grammar | Fourth sample, code nobody had looked at: Monogram vs official | Third sample, first count: Monogram vs official | First set, today: Monogram vs official | Second set, at `2663b79b`: Monogram vs official |
 |---|---|---|---|---|
-| TypeScript | 23 (0.007%) vs 1,027 (0.307%) of 334,890 | 407 (0.089%) vs 2,132 (0.467%) of 456,724 | 100 vs 2,814 of 3,409,725 | 1,133 vs 7,746 of 2,947,361 |
-| TSX | 4 (0.001%) vs 887 (0.278%) of 319,173 | 6 (0.003%) vs 438 (0.191%) of 229,820 | 25 vs 2,390 of 1,037,493 | 140 vs 2,945 of 1,330,178 |
+| TypeScript | 23 (0.007%) vs 1,027 (0.307%) of 334,890 | 407 (0.089%) vs 2,132 (0.467%) of 456,724 | 26 vs 2,814 of 3,409,725 | 1,133 vs 7,746 of 2,947,361 |
+| TSX | 4 (0.001%) vs 887 (0.278%) of 319,173 | 6 (0.003%) vs 438 (0.191%) of 229,820 | 3 vs 2,390 of 1,037,493 | 140 vs 2,945 of 1,330,178 |
 | JavaScript | 11 (0.003%) vs 140 (0.042%) of 337,034 | 14 (0.003%) vs 133 (0.025%) of 539,979 | 15 vs 331 of 1,087,340 | 516 vs 1,050 of 1,421,427 |
 | JSX | 4 (0.011%) vs 50 (0.144%) of 34,799 | 0 vs 26 (0.042%) of 62,261 | 19 vs 97 of 145,496 | 5 vs 321 of 335,206 |
 
 The fourth sample was counted with the grammars as they were after everything found in the other three had been worked on. Of its 23 in TypeScript 13 were one thing, a comment between a tag
-and its template (``gql /* GraphQL */ `…` ``), corrected since: 8 are left.
+and its template (``gql /* GraphQL */ `…` ``), corrected since: 3 are left.
 
 In the third sample's first count the share for TypeScript was about twenty times that of the first set. Of the 407, 210 were in `using a = b` and `await using a = b`, where the grammar drew the name
-like a variable's and `await` like that of `await f()`; 117 more are in one file of type tests. The 210 are corrected since, and 155 are left. The column keeps the first count:
+like a variable's and `await` like that of `await f()`; 117 more are in one file of type tests. The 210 are corrected since, and 153 are left. The column keeps the first count:
 once its errors are worked on, a sample no longer shows how the grammars do on code nobody had looked at.
 
 **Until 2026-12-23 these figures were too good.** The count took the name in `using a = b` for a variable, though it cannot be assigned again,
@@ -364,13 +364,13 @@ Later that day two more places were corrected, `require` in `import a = require(
 and the table got its new figures (2,141 -> 2,135, 2,915 -> 2,894, 7,870 -> 7,854).
 
 **Until 2026-12-24 they were too good once more**, for TypeScript and TSX. The count took `f` in `f!(x)` for a variable, though it is called: `!` changes the type and nothing else.
-VS Code's grammar draws it like the `f` of `f(x)`, ours does not yet. With the same grammars, counted again, ours has 222 more wrong tokens over the four sets and VS Code's 226 fewer.
-Every column of the table above has the new figures, the first counts too
+VS Code's grammar draws it like the `f` of `f(x)`, and ours does too since later that day. With the same grammars, counted again, ours has 222 more wrong tokens over the four sets and VS Code's 226 fewer.
+Every column of the table above is counted so, the first counts too
 ([all of them, before and after](docs/HIGHLIGHTER-EVIDENCE.md#called-through-a-mark)).
 
 The second set comes from 47 other projects. Its column is the count at commit `2663b79b`, before any error found there was worked on, and is not updated.
 
-The second set today: 230 wrong in TypeScript, 32 in TSX, 406 in JavaScript and none in JSX.
+The second set today: 124 wrong in TypeScript, 19 in TSX, 406 in JavaScript and none in JSX.
 
 Of the 516 in JavaScript 341 are in prettier's own tests of Flow, a type syntax the JavaScript grammar does not have.
 
