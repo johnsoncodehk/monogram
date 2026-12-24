@@ -243,6 +243,28 @@ indent grammars, which the portable engine refuses (emit option `recovery`; an i
 document constructors throw). Python's offside rule is not the indent lexer's yet: its row comes when
 `python.ts` reaches the portable engine (the lists and conformance/cpython).
 
+## How far a kept tree looks
+
+After an edit a document keeps the parts of its tree the edit cannot have changed. For a statement
+that means more than its own text: a parser also looks at what follows, to know where the statement
+ends. No fixed number of tokens is enough for that, in TypeScript itself and not only in this
+project's grammar for it:
+
+```ts
+a ? (b) : keyof
+x => z + (1, 2, 3)
+```
+
+These are two statements. With ` : 9` added at the very end they are one: `(b) : keyof x => …` is then
+an arrow function with a return type, the middle of the conditional, and `9` is its last part. So
+whether the first statement ends after `keyof` is decided behind an expression of any length.
+
+A document therefore does not rely on a number worked out from the grammar. Each parse records how
+far it really looked (a row's `ext`, `src/ir/reuse-family.ts`), and a part before the edit is kept
+only where all it looked at lies before the edit too. What a part reads BESIDE the tokens (the
+context it stands in, a register, the space before it) is worked out from the grammar:
+`src/ir/reads.ts`.
+
 ## Where the record of each file lives
 
 - JavaScript against its specification: test262's syntax tests, file by file:

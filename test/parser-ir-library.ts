@@ -154,6 +154,7 @@ const dir = scratchDir('portable-library');
 // state one with an indent section, so the step is put into the planned rules here).
 {
   const { portableIR, planSites } = await import('../src/ir/parser-ir.ts');
+  const { readsOf } = await import('../src/ir/reads.ts');
   const api = await import('../src/api.ts');
   const { token, rule, defineGrammar, many, opt, plus, range, never, when, ctx } = api;
   const toy = (word: boolean) => {
@@ -167,10 +168,30 @@ const dir = scratchDir('portable-library');
   const plain = portableIR(toy(false)), word = portableIR(toy(true));
   check('sites: an indent grammar whose steps read tokens is planned', plain.sites?.rules.includes('Item') === true && plain.sites.word === false, json(plain.sites));
   check('sites: one whose steps read the context word has the word in its key', word.sites?.rules.includes('Item') === true && word.sites.word === true, json(word.sites));
+  // Each way an operator can depend on its left operand's form, alone, makes its rule read `node`: unnamed, a kept result would not hold it.
+  {
+    const base = { op: '=', lbp: 1, rbp: 1, requireAssignTarget: false, noUnaryLhs: false }, js = portableIR((await import('./fixtures/minijs.ts')).default), pratt = js.rules.find((r) => r.kind === 'pratt')!;
+    const rest = { nudForm: undefined, binForm: undefined, prefix: [], postfix: [], leds: [], nudBrackets: [], nudSeqs: [], nudCapped: [], ledNames: [] };
+    const readsNode = (o: object): boolean => { const x = readsOf({ ...js, rules: [{ ...pratt, ...rest, binary: [{ ...base, ...o }] } as typeof pratt] }).get(pratt.name)!; return x.inside.has('node') || x.before.has('node'); };
+    check('reads: a plain operator reads no form', !readsNode({}), '');
+    const readsPower = (capBp?: number): boolean => readsOf({ ...js, rules: [{ ...pratt, ...rest, binary: [], ledLbp: [], nudOrder: [{ kind: 'seq', index: 0, ...(capBp !== undefined ? { capBp } : {}) }] } as unknown as typeof pratt] }).get(pratt.name)!.before.has('power');
+    check('reads: an arm that is a candidate only below a level reads the binding power asked for, another does not', readsPower(4) && !readsPower());
+    for (const o of [{ requireAssignTarget: true }, { noUnaryLhs: true }, { operandsAt: true }, { assignTargetCtx: true }, { needCtx: 16 }, { accLeft: 16 }]) check(`reads: an operator with ${Object.keys(o)[0]} reads its left operand's form`, readsNode(o), '');
+  }
+  // A rule that reads the context word only in a lookahead's body: without the word in its key, a document kept `( no ; )` when `deep ` was
+  // typed before its block, a text a fresh parse refuses.
+  {
+    const Word = token(plus(range('a', 'z')), { identifier: true, scope: 'variable.other' });
+    const Item: ReturnType<typeof rule> = rule(() => [[api.not([when('+deep', 'no'), ';']), Word, ';'], ['(', many(Item), ')']]);
+    const Block = rule(() => [['{', many(Item), '}'], ['deep', '{', ctx({ deep: true }, many(Item)), '}']]);
+    const Doc = rule(() => [[Block]]);
+    const look = portableIR(defineGrammar({ name: 'lookword', scopeName: 'source.lookword', tokens: { Word }, prec: [], params: { deep: false }, rules: { Doc, Item, Block }, entry: Doc }));
+    check('sites: a rule that reads the context word only in a lookahead has the word in its key', look.sites?.rules.includes('Item') === true && look.sites.word === true, json(look.sites));
+  }
   for (const [what, step] of [['the element-name register', { t: 'mkTest', op: 'same' }], ['a step it does not know', { t: 'column' }]] as const) {
     const rules = structuredClone(plain.rules);
     (rules.find((r) => r.name === 'Block') as unknown as { alts: unknown[][] }).alts[0]!.unshift(step);
-    const got = planSites(rules, null, null, 'Doc');
+    const got = planSites(rules, null, null, 'Doc', readsOf({ ...plain, rules }));
     check(`sites: an indent grammar whose block reads ${what} is refused`, got !== null && got.rules.length === 0 && got.refused.some((x) => x.rule === 'Item'), json(got));
   }
 }
