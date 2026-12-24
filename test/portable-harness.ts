@@ -610,7 +610,7 @@ export function primaryErr(err: string, src: string, utf8: boolean): string {
   return err.replace(FARTHEST_HINT, '').replace(/ at offset (\d+)/, (_, n: string) => ` at offset ${utf8 ? at(Number(n)) : n}`).replaceAll('\n', ' ');
 }
 
-/** Primary lexer-error text shared with the generated lexer (lexer.ts). */
+/** Primary lexer-error text shared with the interpreter's lexer (lexer.ts). */
 export function primaryLexMsg(err?: string): string | null {
   if (!err) return null;
   const u = err.match(/Unterminated template literal at offset \d+|Invalid escape sequence in template at offset \d+|Invalid identifier escape at offset \d+: '[^']*'/);

@@ -72,7 +72,7 @@ const GATES: Gate[] = [
   { group: 'core', name: 'grammar-names', args: ['test/grammar-names-transparent.ts'] },
   { group: 'core', name: 'shape2-eval', args: ['--stack-size=7000', 'test/shape2-eval.ts'] },
   { group: 'emit-parity', name: 'emit-reject-messages', args: ['test/emit-reject-messages.ts'] },
-  { group: 'emit-parity', name: 'lexer-verify', args: ['test/lexer-verify.ts'] },
+  { group: 'emit-parity', name: 'lexer-verify', args: ['--disallow-code-generation-from-strings', 'test/lexer-verify.ts'] },
   { group: 'emit-parity', name: 'emit-standalone', args: ['test/emit-standalone.ts'] },
   // `monogram/interpreter` where there is no Node, and options that are checked (docs/PARSER.md)
   { group: 'emit-parity', name: 'parser-entry', args: ['--stack-size=7000', 'test/parser-entry.ts'] },

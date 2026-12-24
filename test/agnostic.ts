@@ -7,7 +7,6 @@ import { tokenPatternStartsWithDecimal } from '../src/grammar/token-pattern.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { generateLanguageConfig } from '../src/editor/gen-vscode-config.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
-import { emitTokenizerModule, lexSpecOf } from '../src/interpreter/lexer.ts';
 
 const Word = token(plus(range('a', 'z')), { identifier: true });   // identifier token, ASCII-only on purpose, NOT named "Ident"
 const digit = range('0', '9');
@@ -170,8 +169,6 @@ check('gen-textmate no-comma constraint keyword derived from type-param rule (su
   check('element region: text lexed as the declared text token', toks.some((t) => t.type === 'Prose' && t.text === "it's 50% & <b> "));
   check('element region: close / self-close tokens by their declared names', toks.some((t) => t.type === 'Shut') && toks.some((t) => t.type === 'Solo'));
   check('element region: parses on the shared engine', pr.parse("[p]it's (x)[q!][!p]").rule !== undefined);
-  const lexSrc = emitTokenizerModule(lexSpecOf(gr));
-  check('element region without typeParameters: no type-parameter rewind emitted', !lexSrc.includes('lxSpecRewind') && !lexSrc.includes('LX_TP_'));
 
   // The same toy with CODE children: no text token, so an element's children are lexed by the
   // ordinary scan (here `Word`s and `(…)` holes), while `[!` / `!]` stay region tokens.
@@ -186,7 +183,6 @@ check('gen-textmate no-comma constraint keyword derived from type-param rule (su
   check('element region, code children: children lexed by the ordinary scan', ctoks.filter((t) => t.type === 'Word').map((t) => t.text).join(' ') === 'p one two x q p');
   check('element region, code children: close / self-close tokens by their declared names', ctoks.some((t) => t.type === 'Shut') && ctoks.some((t) => t.type === 'Solo'));
   check('element region, code children: parses on the shared engine', pc.parse('[p] one (x) [q!] [!p]').rule !== undefined);
-  check('element region, code children: no text scan emitted', !emitTokenizerModule(lexSpecOf(gc)).includes('LX_EL_TEXT'));
   check('element region, code children: `[!` outside an element is no token', (() => { try { pc.tokenize('[!p]'); return false; } catch { return true; } })());
 
   // Raw-text elements by declared names: `[code]…[!code]` in any case (`ignoreCase`), `[pre]`

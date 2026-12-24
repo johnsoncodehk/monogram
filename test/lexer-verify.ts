@@ -1,4 +1,4 @@
-// Gate: the generated lexer (lexer.ts — the only lexer implementation) reproduces
+// Gate: the interpreter's lexer (lexer.ts) reproduces
 // the frozen behavioural baseline in test/golden/lexer/. Each golden file holds one lexer
 // spec (tokens, literals, markup / indent / newline config) and the token streams — or the
 // exact error message — the former data-driven lexer (createLexer) produced for every input the
@@ -9,7 +9,9 @@
 // compileTokenizer on their parity corpus, the yaml and markup goldens' inputs included
 // (test/portable-corpus.ts), and the TS / Go / Rust `tokenize` against the golden in
 // test/parser-ir-library.ts.
-//   node test/lexer-verify.ts
+// It runs with code generation from strings forbidden, as in a page with a strict Content Security Policy: the
+// interpreter's lexer reads the grammar and makes no program of it.
+//   node --disallow-code-generation-from-strings test/lexer-verify.ts
 import { readdirSync, readFileSync } from 'node:fs';
 import { compileTokenizer, type LexSpec, type Token } from '../src/interpreter/lexer.ts';
 
@@ -79,4 +81,4 @@ for (const { file, g } of goldens) bad += check(`compileTokenizer ${file}`, g, c
 }
 
 if (bad > 0) process.exit(1);
-console.log('✓ generated lexer ≡ golden token streams + error messages');
+console.log('✓ interpreter\'s lexer ≡ golden token streams + error messages');

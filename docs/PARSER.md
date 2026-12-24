@@ -10,17 +10,21 @@ call it, how to show an error to your own user, and what to change when you come
 | What it is | `createParser(grammar)` from `monogram/interpreter`: reads the grammar at run time | one TypeScript, Go or Rust file, written by one command |
 | Your program depends on | Monogram's source and your grammar | the written file alone |
 | When the grammar changes | nothing to do | write the file again |
-| In a page whose Content Security Policy forbids `unsafe-eval` | does not run: its lexer is made with `new Function` | runs |
+| In a page whose Content Security Policy forbids `unsafe-eval` | runs | runs |
 | Grammars | every one `defineGrammar` accepts | most ([list](TARGETS.md#what-each-target-accepts)); a refusal names what is missing |
 | Beside `parse` | `{ entry }`: any rule; `{ arms }` | `{ entry }`: the rules you name when you write it; documents that follow edits, recovery with several errors ([TARGETS](TARGETS.md)) |
-| Load it, and parse a first text of 20 lines | 28 to 34 ms | 5 to 6 ms |
-| Its size in a page, compressed | 59 KB | 10 to 11 KB |
+| Load it, and parse a first text of 20 lines | 13 to 18 ms | 3 to 4 ms |
+| Its size in a page, compressed | 48 to 49 KB | 8 to 12 KB |
 
-(Three grammars of the size of a small language, minified bundles, Node 24, AMD EPYC 7763, 24 December 2026. Once warm, the generated
-parser is 3.4 to 4.3 times faster.)
+(Four grammars of the size of a small language, minified bundles, Node 24, AMD EPYC 9V74, 24 December 2026. Once warm, the generated
+parser reads 1,000 lines 2.5 to 4.7 times faster.)
 
-Both give the same tree and stop at the same place. **Ship the generated parser** to your users. Take the interpreter while the
-grammar still changes from day to day, and for a grammar your program makes at run time.
+Both give the same tree and stop at the same place. Which one to take:
+
+- **The generated parser** for a program you ship: it starts about five times sooner and is a quarter to a sixth of the size. Also wherever long texts
+  or many texts are parsed, where a document is parsed again after each edit, and where you want every error of a text, not the first.
+- **The interpreter** while the grammar still changes from day to day, for a grammar your program makes at run time, for one the
+  generator refuses (below), and where a few short texts are parsed and a build step is not worth it.
 
 What a generated parser cannot do yet: in a grammar with `indent`, have an `identifier` token whose pattern takes a backslash, or a `rawBlock` with a
 `signature` or `introChar` of its own.
