@@ -627,6 +627,16 @@
   "x let = <a b=\"c\" d={e}>t {f} <g/> h</a>;",
   "yield x = <a>{b, c}</a>;"
  ],
+ "leaf": [
+  ":md\n\n\n: a",
+  "a\n  b:\n   x\n  c\n: d",
+  "a \"x y\":\n  : z",
+  "a \"x y\":\n  z(",
+  "a b:\n  : c",
+  "a:\n\tx\n: b",
+  "a:\n: b",
+  "a:md!\n  x) "
+ ],
  "menu": [
   " 1",
   " 𝒳",

@@ -755,6 +755,7 @@ export type IndentPlan = {
   flowSepAfter: string[];     // IndentConfig.flowSeparatorAfterTokens
   foldTokens: string[];
   blockScalar: { introducers: string[]; token: string; documentMarkers: string[] } | null;
+  rawBlock: string | null;   // the token of `indent.rawBlock` with its default signature (`:mode` at the end of a line)
   compactIndicators: string[];
   tagScope: { tagToken: string; directiveTokens: string[]; activateTokens: string[]; resetTokens: string[]; builtinHandles: string[]; handle: TokenPattern; directiveLead: TokenPattern } | null;
   // Per scanned token that has one: its pattern outside flow delimiters (TokenDecl.blockPattern),
@@ -4448,7 +4449,7 @@ function takesUnit(p: TokenPattern, c: number): boolean {
 
 function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): IndentPlan {
   const no = (what: string): never => { throw new Error(`portable: an indent grammar with ${what} is not supported (src/ir/indent-family.ts)`); };
-  if (c.rawBlock) no('`indent.rawBlock` (its signature is a regex source; no shipped grammar declares one)');
+  if (c.rawBlock && ((c.rawBlock.introChar ?? ':') !== ':' || c.rawBlock.signature !== undefined)) no('an `indent.rawBlock` whose `signature` or `introChar` is not the default (a regular expression\'s source; the default works: `:mode` or `:` at the end of a line)');
   if (grammar.newline) no('`newline`');
   if (grammar.elements) no('an element region');
   for (const t of grammar.tokens) {
@@ -4471,6 +4472,7 @@ function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): Inde
     keyValueSep: c.keyValueSeparator ?? ':',
     flowSepAfter: [...(c.flowSeparatorAfterTokens ?? [])], foldTokens: [...(c.foldTokens ?? [])],
     blockScalar: c.blockScalar ? { introducers: [...c.blockScalar.introducers], token: c.blockScalar.token, documentMarkers: [...(c.blockScalar.documentMarkers ?? [])] } : null,
+    rawBlock: c.rawBlock?.token ?? null,
     compactIndicators: [...(c.compactIndicators ?? [])],
     tagScope: c.tagScope ? { ...c.tagScope } : null,
     variants,
@@ -4898,10 +4900,12 @@ function collectStepLitTexts(steps: Step[], out: Set<string>): void {
  *  token, an indent grammar's structural tokens and its block scalar, the pieces of an
  *  interpolated template. The one list of them: the kid table and the commit analysis' "every
  *  kind a parser can buffer" both read it. */
+/** The tokens the indent lexer makes itself (no pattern of theirs is matched). */
+const indentKinds = (c: IndentPlan): string[] => [c.indentToken, c.dedentToken, c.newlineToken, ...(c.blockScalar ? [c.blockScalar.token] : []), ...(c.rawBlock !== null ? [c.rawBlock] : [])];
 export function engineKinds(ir: { newlineCfg: NewlineCfg | null; indent?: IndentPlan | undefined; tpl: ParserIR['tpl'] }): string[] {
   return [
     ...(ir.newlineCfg ? [ir.newlineCfg.token] : []),
-    ...(ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : []),
+    ...(ir.indent ? indentKinds(ir.indent) : []),
     ...(ir.tpl ? ['$templateHead', '$templateMiddle', '$templateTail'] : []),
   ];
 }
@@ -5861,7 +5865,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
   //   its tests compare;
   // - indent (IndentPlan): the layout tokens and the block scalar: the indent stack decides them.
   const stateKinds = ir.elements?.root ? [...new Set([...(ir.container?.nameKinds ?? []), ...(ir.elements.root.voids ? [ir.elements.root.voids.token] : []), ...ir.elements.rawText.map((r) => r.token), ...(ir.elements.root.raw ?? []).map((r) => r.token)])]
-    : ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : [];
+    : ir.indent ? indentKinds(ir.indent) : [];
   const states = stateKinds.length ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   // The literals whose text changes how the text AROUND them lexes (indent: IndentPlan). A repair is
   // a text edit, so such a literal is supplied, or taken out as the extra token, only where the

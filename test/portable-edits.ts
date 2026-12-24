@@ -238,6 +238,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   menu: [{ doc: 'when cafe\n  e(b=$n): [o "x"]\n  entre 1\n\n    u\nz', ins: [' ', '\n', 'é', '\u0301', '𝒳', '😀', '$', '(', ']', '"', '#', 'a', '9'] }],
   // templates over lines: a backquote, a hole's ends and line breaks typed in and around them (fixtures/card.ts)
   card: [{ doc: 'a(b=`x${c}`)\n  d = `y ${ {e: 1} }\n z` + f\n  g\nh', ins: [' ', '\n', '`', '$', '{', '}', '${', '\\', '(', ')', 'x', '/'] }],
+  // raw blocks: what opens one and ends one, typed (fixtures/leaf.ts)
+  leaf: [{ doc: 'a(b "c d"):md\n  x\n\n   y\nb\n  c:\n    z\n  d\ne', ins: [' ', '\n', '\t', ':', '-', '(', ')', '"', "'", '1', 'x', '\r'] }],
   // brackets that suspend the indentation, comments of which one form is a node, a string over lines (fixtures/outline.ts)
   outline: [{ doc: 'a.b(x="1"\n y) t\n  b\n  //! n\n  | c // q\nd', ins: [' ', '\n', '/', '!', '(', ')', '"', '|', '.', '=', 'x', '\t'] }],
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted

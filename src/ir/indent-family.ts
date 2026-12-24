@@ -28,6 +28,8 @@ import { punctNotBeforeName, templateLiterals, tokLook, TPL_SPAN, tplSpanStrict,
 
 // Whether the lexer keeps the column of the node that holds the one begun last (`par`): a node of several lines is measured against it.
 const keepsNode = (c: IndentPlan): boolean => c.foldTokens.length > 0 || c.blockScalar !== null;
+// The tokens that hold a whole block of lines: a block scalar, a raw block.
+const blockToks = (c: IndentPlan): string[] => [...(c.blockScalar ? [c.blockScalar.token] : []), ...(c.rawBlock !== null ? [c.rawBlock] : [])];
 export const INDENT_LEX_FN = 'lexIndent';
 // The lexer errors of indent mode (LexErr kinds; 0..4 are the token-stream lexer's): the message
 // is `head` + ' at offset ' + the error's start; `quote`: the text start..end stands, quoted, after
@@ -88,9 +90,10 @@ const sig = (name: string, doc: string, params: string[], retTy: 'int' | 'bool',
 
 const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepAt', FOLD_END = 'lexIndFoldEnd',
   STARTS_BLOCK = 'lexIndStartsBlock', COMPACT_NESTS = 'lexIndCompactNests', FLOW_KEY = 'lexIndFlowKey', MARKER_AT = 'lexIndMarkerAt',
-  BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', WORD_LID = 'lexIndWordLid', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen', CH_WIDTH = 'lexIndCharWidth';
+  BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', WORD_LID = 'lexIndWordLid', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen', CH_WIDTH = 'lexIndCharWidth', RAW_OPENS = 'lexIndRawOpens';
 const A = (i: Ex): Expr => call(AT, 's', i);   // the unit at i, or -1 outside s (the interpreter's charCodeAt giving NaN)
 const WS = [32, 9], EOL = [10, 13];
+const inLetters = (c: Ex): Expr => any(all(ge(c, I(65)), le(c, I(90))), all(ge(c, I(97)), le(c, I(122))));
 const MAX_RANGES = 4;   // of the first units a token's scan is tested for (canBegin)
 
 export type IndentHost = {
@@ -213,6 +216,29 @@ function sniffs(c: IndentPlan): Fn[] {
       if_(ge('j', n), [ret(T)]),
       ret(any(eq(code('j'), I(10)), all(eq(code('j'), I(13)), eq(A(add('j', I(1))), I(10))))),
     ]),
+    // /:(?:[A-Za-z][A-Za-z0-9-]*)?[ \t]*(?:\r?\n|$)/y at p, and what stands before it on its line
+    sig(RAW_OPENS, "Whether the ':' at p opens a raw block: a name at most, then white space, to the end of its line; before it on the line nothing but\nwhite space, or text it touches with no white space outside round brackets and quotes.", ['p'], 'bool', [
+      let_('i', add('p', I(1))),
+      if_(inLetters(A('i')), [inc('i'), while_(any(inLetters(A('i')), all(ge(A('i'), I(48)), le(A('i'), I(57))), eq(A('i'), I(45))), [inc('i')])]),
+      while_(isOne(A('i'), WS), [inc('i')]),
+      if_(all(lt('i', n), ne(code('i'), I(10)), not(all(eq(code('i'), I(13)), eq(A(add('i', I(1))), I(10))))), [ret(F)]),
+      let_('b', 'p'), while_(all(gt('b', I(0)), ne(code(sub('b', I(1))), I(10))), [set('b', sub('b', I(1)))]),
+      while_(all(lt('b', 'p'), isOne(code('b'), WS)), [inc('b')]),
+      if_(eq('b', 'p'), [ret(T)]),
+      if_(call(BLANK, 's', 'b', 'p'), [ret(F)]),
+      let_('depth', I(0)), let_('quote', I(0)),
+      while_(lt('b', 'p'), [
+        let_('c', code('b')),
+        if_(ne('quote', I(0)), [if_(eq('c', 'quote'), [set('quote', I(0))])], [
+          if_(isOne('c', [34, 39, 96]), [set('quote', 'c')]),
+          if_(eq('c', I(40)), [inc('depth')]),
+          if_(all(eq('c', I(41)), gt('depth', I(0))), [set('depth', sub('depth', I(1)))]),
+          if_(all(isOne('c', WS), eq('depth', I(0))), [ret(F)]),
+        ]),
+        inc('b'),
+      ]),
+      ret(T),
+    ]),
     // String.prototype.trim's white space: the ASCII units and the wide characters, as literals.
     sig(BLANK, 'Whether s[a, b) is white space only (what trim removes).', ['a', 'b'], 'bool', [
       let_('i', 'a'),
@@ -264,9 +290,10 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   const fns: Fn[] = [];
   let uid = 0;
   const u = (name: string): string => `${name}${uid++}`;
-  const toks = ir.tokens.filter((t) => !(c.blockScalar && t.name === c.blockScalar.token) && t.name !== ir.tpl?.token);
+  const toks = ir.tokens.filter((t) => !blockToks(c).includes(t.name) && t.name !== ir.tpl?.token);
   const anyKeyword = ids.lids.slice(1).some(isKeywordLiteral);
   const kIndent = kid(c.indentToken), kDedent = kid(c.dedentToken), kNewline = kid(c.newlineToken);
+  // (a raw block is content: the line after one that begins the text has its NEWLINE)
   const structKids = new Set([kIndent, kDedent, kNewline, ...(c.blockScalar ? [kid(c.blockScalar.token)] : [])]);
   const foldKids = c.foldTokens.map(kid), flowSepKids = c.flowSepAfter.map(kid);
   const plainCont = c.foldTokens.length ? c.foldTokens[c.foldTokens.length - 1]! : null;
@@ -298,8 +325,8 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t);
   const litsOf = (name: string): string[] => litsOfTok(ir.tokens.find((t) => t.name === name)!);
   // Where a token that can be a word can be a punctuation literal's text too, the id is taken only from the words' range (a free text `=`
-  // beside the literal `=`; the word can be a template's `${`).
-  const exactLid = ir.tokens.some((t) => litsOfTok(t).length > 0 && host.mayBePunct(t));
+  // beside the literal `=`; the word can be a template's `${`; a raw block without a mode or a body is a `:`).
+  const exactLid = ir.tokens.some((t) => litsOfTok(t).length > 0 && host.mayBePunct(t)) || (c.rawBlock !== null && anyKeyword);
   const kwLid = (a: Ex, b: Ex): Expr => (exactLid ? call(WORD_LID, 's', a, b) : { k: 'lidOf', s: substr(a, b) });
   if (exactLid) fns.push({
     name: WORD_LID, doc: 'The literal id of the text s[a, b) of a named token: a word\'s (they are the ids from the first word on), else 0.',
@@ -538,6 +565,24 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ])];
   };
 
+  // ── a raw block: `:mode` at the end of a line, glued to what the line holds (or alone on it), and every following line that is
+  // indented more than the block, as one token ──
+  const rawBlock = (): Stmt[] => (c.rawBlock === null ? [] : [
+    if_(all(eq('h', I(0)), eq('flow', I(0)), ...noHole, eq('cc', I(58)), call(RAW_OPENS, 's', 'pos')), [
+      set('h', I(1)),
+      let_('rp', 'pos'), while_(all(lt('rp', n), ne(code('rp'), I(10))), [inc('rp')]), if_(lt('rp', n), [inc('rp')]),
+      while_(lt('rp', n), [
+        let_('rq', 'rp'), while_(eq(A('rq'), I(32)), [inc('rq')]),
+        if_(isOne(A('rq'), EOL), [set('rp', add('rq', I(1))), if_(all(eq(code('rq'), I(13)), eq(A('rp'), I(10))), [inc('rp')])], [
+          // (white space that ends the text is the block's too)
+          if_(all(lt('rq', n), le(sub('rq', 'rp'), top)), [BREAK]),
+          set('rp', 'rq'), while_(all(lt('rp', n), ne(code('rp'), I(10))), [inc('rp')]), if_(lt('rp', n), [inc('rp')]),
+        ]),
+      ]),
+      ...tok(kid(c.rawBlock), lidFor(anyKeyword, 'pos', 'rp'), 'pos', 'rp'), set('pos', 'rp'), set('ls', I(1)),
+    ]),
+  ]);
+
   // ── the flow `key: value` separator glued to a quoted key or a flow close ──
   const flowSep = (): Stmt[] => (flowSepKids.length === 0 ? [] : [
     if_(all(eq('h', I(0)), gt('flow', I(0)), gt(tokN, I(0)), has('pos', kv), any(isOne(prevKid, flowSepKids), prevPunctIs(flowCloseLids))), [
@@ -747,7 +792,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       let_('h', I(0)), let_('mstop', I(0)),
       ...lineStart(),
       let_('cc', A('pos')),
-      ...blank(), ...blockScalar(), ...flowSep(), ...templates(), ...matchers(), ...puncts(), ...names(), ...midScalar(),
+      ...blank(), ...blockScalar(), ...rawBlock(), ...flowSep(), ...templates(), ...matchers(), ...puncts(), ...names(), ...midScalar(),
       // the turn's last stage: the error ends the loop (`ok`), so h is not set (Rust refuses a dead store)
       if_(eq('h', I(0)), total ? [if_('total', [
         // (a token of its line, as any other: its line's content)
@@ -833,7 +878,7 @@ export function indentRelexPlan(ir: ParserIR): IndentRelex | null {
   if (!c) return null;
   const ids = buildLexIdPlan(ir);
   const kid = (name: string): number => kidOf(ids, name);
-  const toks = ir.tokens.filter((t) => !(c.blockScalar && t.name === c.blockScalar.token) && t.name !== ir.tpl?.token);
+  const toks = ir.tokens.filter((t) => !blockToks(c).includes(t.name) && t.name !== ir.tpl?.token);
   // each token's scans: its pattern, and the one outside flows
   const forms = toks.map((t): LexTok[] => { const b = c.variants[t.name]?.blockPattern; return [t, ...(b !== undefined ? [{ kind: 'pattern', name: t.name, pattern: b, skip: t.skip } as LexTok] : [])]; });
   const passes = (t: LexTok): boolean => {
@@ -995,7 +1040,7 @@ export function indentRelexFns(r: IndentRelex): Fn[] {
                 if_(isOne('k', kids(ts.activateTokens)), [set('hs', 'hp'), set('hp', I(0))]),
                 if_(isOne('k', kids(ts.resetTokens)), [set('hs', I(0)), set('hp', I(0))]),
               ] : []),
-              if_(all(...clear, lt('sp', I(65536)), ...(c.blockScalar ? [ne('k', I(kidOf(ids, c.blockScalar.token)))] : [])), [set('td', I(0))]),
+              if_(all(...clear, lt('sp', I(65536)), ...blockToks(c).map((t) => ne('k', I(kidOf(ids, t))))), [set('td', I(0))]),
             ]),
           ]),
         ]),

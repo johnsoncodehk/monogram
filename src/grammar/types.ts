@@ -742,6 +742,7 @@ export interface IndentConfig {
   // `:(?:[A-Za-z][A-Za-z0-9-]*)?[ \t]*(?:\r?\n|$)`); `introChar` is its first char (a cheap
   // pre-filter, default ':'). The introducer must be GLUED to the line's content (no top-level
   // whitespace before it — whitespace inside balanced parens/quotes is fine) or sit at line lead.
+  // A raw block is content: the line after one that begins the text has its NEWLINE, as after any line.
   rawBlock?: { token: string; signature?: string; introChar?: string };
   // Compact-notation indicators (YAML `-` / `?`): a block entry indicator whose nested node begins
   // INLINE on the same line (`- item: a`, `? - x`). The node's true indentation is then the column

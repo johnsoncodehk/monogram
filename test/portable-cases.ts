@@ -1926,6 +1926,16 @@ export const CASES: Case[] = [
     reject: ['`', 'a = `x', 'a = `x${b', 'a = `x${b}', 'a = `x${b}y\n  c\nd', 'a\n  b = `x\n  c\nd', 'a = `${}`', 'a = `${b c}`', 'a = \\`x`', 'a = `x`y`', 'a = }`', 'a(`x`)', 'a = `${ {b: 1 }`', 'a(b=`${c)}`', 'a = `${`x}`', 'a = `\\', 'a = `${b\\}`', 'a = `x`// n\nb'],
   },
   {
+    // An indentation language with raw blocks (fixtures/leaf.ts): what opens one, tabs, CRLF, blank lines, a block that ends the text.
+    grammar: 'leaf', path: './fixtures/leaf.ts',
+    accept: ['', ':', ':md\n  x', ':md\n  x\n', 'a:', 'a:\n  x', 'a:md\n  x { } é𝒳\n    y\nb', 'a:md  \t\n  x\nb', 'a\n  :md\n    x\n  b\nc', 'a(b "c d" e):\n  x', 'a(b:\n c):\n  x', 'a b:\n  c', 'a: b\n  c', 'a "x y":\n  z',
+      'a:\n\n  x\n\n\n  y\n\nb', 'a:\n  x\n\n', 'a:\n  x\n   ', 'a:\n\tx\nb', 'a:\n  \tx\n  y\nb', 'a:\r\n  x\r\n\r\n  y\r\nb\r\n', 'a:\r\n  x', 'a:\nb', 'a:\n\nb', 'a\n  b:\n   x\n  c\nd', 'a\n  b:md\nc', 'a:m-1\n  x',
+      'a:md!\n  x', 'a(:md\n  x)', 'a:\n  "\n  (\nb', 'a:\n x\r y\nb', 'a(b) :\n  x', 'a\n:md\n  x\n:css\n  y',
+      // a raw block that begins the text is a line as any other
+      ':md\n  x\n:css\n  y', ':md\n  x\na', ':\n x\n\n:\n x\nb', ':md\n\n\na'],
+    reject: ['a"x y":\n  z', "a'b c':\n  x", "a'b:\n  x", 'a:1\n  x', 'a::\n  x', 'a:b:c\n  x', '  :md\n  x', 'a!b:\n  x', 'a(b:\n c'],
+  },
+  {
     // A free text spelled as a punctuation literal is not that literal (fixtures/freetext.ts).
     grammar: 'freetext', path: './fixtures/freetext.ts',
     accept: ['', 'a(b=c d=`x ${e} y`)', 'if a', '= = ${', '=\n  if b\n  = `x`', '1 `x ${b}`'],
