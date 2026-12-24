@@ -47,7 +47,7 @@ export interface SharedAlgorithms {
   relexStays(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
   // of its relexEdits (arguments as relexEdits').
-  relexTotal(ir: ParserIR, stays: boolean): string;
+  relexTotal(ir: ParserIR, stays: boolean, strictPart: boolean): string;
   // The mending lex of a total parse (src/ir/mend-family.ts; '' without one), printed after relexTotal.
   mendFamily(ir: ParserIR): string;
   relexEditsTotal(ir: ParserIR, a: Omit<RelexArgs, 'lim'> & { flags: string; stay?: string }): string;
@@ -201,7 +201,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     hasCut, cutEnds, cutTest: LEX_CUT_FN,
     relexStays,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
-    relexTotal: (ir, stays) => emitRelexTotal(ir, lowering(), stays),
+    relexTotal: (ir, stays, strictPart) => emitRelexTotal(ir, lowering(), stays, strictPart),
     mendFamily: (ir) => emitMendFamily(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),

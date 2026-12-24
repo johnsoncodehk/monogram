@@ -76,6 +76,7 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'emit-reject-messages', args: ['test/emit-reject-messages.ts'] },
   { group: 'emit-parity', name: 'lexer-verify', args: ['--disallow-code-generation-from-strings', 'test/lexer-verify.ts'] },
   { group: 'emit-parity', name: 'emit-standalone', args: ['test/emit-standalone.ts'] },
+  { group: 'emit-parity', name: 'undefined-names', args: ['test/undefined-names.ts'], tier: 'ci' },
   // `monogram/interpreter` where there is no Node, and options that are checked (docs/PARSER.md)
   { group: 'emit-parity', name: 'parser-entry', args: ['--stack-size=7000', 'test/parser-entry.ts'] },
   { group: 'emit-parity', name: 'parser-ir-library', args: ['test/parser-ir-library.ts'] },
@@ -200,7 +201,7 @@ const CI_JOBS: Record<string, string[]> = {
   // typescript's and javascript's edits, javascript's wide corpus, recovery-3, test262
   'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-3', 'emit-parity/portable-targets/wide-1', 'conformance/test262', 'conformance/checks-emit', 'conformance/checks-emit/test262'],
   // the small grammars, whose Go / Rust builds corpus-2 and lists share
-  'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
+  'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists', 'emit-parity/undefined-names'],
   // gates that build their own Go / Rust programs
   'native-a': ['emit-parity/shape-typed-rust', 'conformance/shape-typed-tsc', 'emit-parity/builder-reuse', 'emit-parity/alloc-work', 'emit-parity/parser-ir-library', 'emit-parity/look-extent'],
   'native-b': ['emit-parity/portable-targets/edits-small', 'core/cst-text-invariant', 'core/incremental-grammars', 'conformance/shape2-oracle', 'emit-parity/portable-work',

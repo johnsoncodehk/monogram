@@ -1279,6 +1279,8 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
   if (params.length > CTX_PARAMS) throw new Error(`portable: ${params.length} context parameters (params: ${params.join(', ')}): a generated parser holds ${CTX_PARAMS}`);
   const ir = buildIR(grammar, facts, entries);
   const slash = slashFormsOf(grammar);
+  // (each slash form a parse demands is lexed again in a window, and the lexer has none here: relex-family.ts relexMode)
+  if (slash !== null && grammar.newline) throw new Error(`portable: a generated parser cannot have both \`newline\` (line ends are tokens) and a regular expression token, ${slash.regex}, that begins like an operator (${slash.lits.join(' ')}). The interpreter reads such a grammar (createParser of monogram/interpreter). For a generated parser, leave out \`newline\` and put \`sameLine\` in the rules where a line end matters, or have no operator that begins like ${slash.regex}`);
   if (slash !== null) slashCheck(ir, slash);
   checkKept(ir);
   return ir;

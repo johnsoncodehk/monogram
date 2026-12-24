@@ -675,6 +675,8 @@ const judgesRs = (ir: ParserIR, shared: SharedAlgorithms): boolean => REC_ROWS_R
 let STAY_RS = false;
 // (target-ts.ts HOLD)
 let HOLD_RS = false;
+// A total document reads parse()'s verdict of a broken text from its first wrong token on (relex-family.ts relexStrict).
+let PART_RS = false;
 // The entry repetition's iteration body (entryStepsRs), which the recovering parse's en_iter runs through site.
 let ENTRY_ITER_RS = '';
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
@@ -5466,7 +5468,7 @@ export const rustTarget = defineParserTarget({
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
-    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined; STAY_RS = REC_ROWS_RS && shared.relexStays(ir);
+    REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined; PART_RS = REC_ROWS_RS && (ir.slash !== undefined || shared.hasCut(ir)); STAY_RS = REC_ROWS_RS && shared.relexStays(ir);
     ENTRY_ITER_RS = '';
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
@@ -5847,7 +5849,7 @@ fn rule_text(x: isize) -> &'static str { RULE_NAMES[x as usize] }
 ${shared.recoveryFamily(ir, false, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
-${shared.relexTotal(ir, STAY_RS)}
+${shared.relexTotal(ir, STAY_RS, PART_RS)}
 ${mend ? `${shared.mendFamily(ir)}
 type Mended = ${ir.slash ? '(Vec<Tok>, Vec<isize>)' : 'Vec<Tok>'};
 fn mended_of(src: &str, toks: &[Tok]${lexReadsGoal(ir) ? ', gw: isize' : ''}) -> Option<Mended> {
@@ -5943,7 +5945,7 @@ pub struct TotalDoc {
     mo: Vec<isize>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked${ir.slash ? `; so is
     // that of a text whose strict run demanded a slash form` : ''}${/* (its rows' extents are indices of a token list that is gone) */ ''}
-    soft: bool, soft_strict: Option<Diagnostic>,${REC_ROWS_RS && (ir.slash || cut) ? `
+    soft: bool, soft_strict: Option<Diagnostic>,${PART_RS ? `
     // soft_strict is the parse's: the strict lex was not read to its end
     soft_more: bool,` : ''}${sitesRs() ? `
     // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
@@ -5965,7 +5967,7 @@ struct Stay { rep: Vec<isize>, lx: Vec<isize>, no: Option<Diag>, voids: Option<V
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${STAY_RS ? ' stay: None, held: None,' : ''}${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false,${G(' gw: goal_word(goal),')} b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${ir.slash ? ` tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'},` : mend || cut ? ' own: None,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${REC_ROWS_RS && (ir.slash || cut) ? ', soft_more: false' : ''}${sitesRs() ? ', live_ok: true' : ''}${J ? ', whole: None' : ''} };
+        let mut d = TotalDoc { text, toks,${STAY_RS ? ' stay: None, held: None,' : ''}${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false,${G(' gw: goal_word(goal),')} b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${ir.slash ? ` tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'},` : mend || cut ? ' own: None,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${PART_RS ? ', soft_more: false' : ''}${sitesRs() ? ', live_ok: true' : ''}${J ? ', whole: None' : ''} };
         d.reparse(None);${J ? '\n        d.judge();' : ''}
         d
     }
@@ -5993,7 +5995,7 @@ struct Stay { rep: Vec<isize>, lx: Vec<isize>, no: Option<Diag>, voids: Option<V
             let mut cb = CstBuilder::default();
             let mut g = parse_begin::<_, true>(${rsLt() ? '&text, ' : ''}&mut cb${G(', self.gw')});
             ${ir.slash || cut ? 'self.soft_strict = strict_in(&mut g.p, &mut g.lex, &text).err();' : 'let d = strict_in(&mut g.p, &mut g.lex, &text);\n            self.soft_strict = Some(d);'}
-        }${REC_ROWS_RS && (ir.slash || cut) ? `
+        }${PART_RS ? `
         if self.soft_more {
             // (the strict lex did not end: a lexer error after what the parse read is parse()'s error)
             self.soft_more = false;
@@ -6070,7 +6072,7 @@ ${J ? `    /// parse()'s verdict of a text whose first token a strict lex does n
         // (a demand left the table no rows: a parse afresh)
         let old_root = if self.st.ok { old_root } else { None };` : ''}
         self.live_ok = true;` : 'self.root = None;'}
-        self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;${REC_ROWS_RS && (ir.slash || cut) ? ' self.soft_more = false;' : ''}
+        self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;${PART_RS ? ' self.soft_more = false;' : ''}
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)${REC_ROWS_RS ? `
             self.st.ok = false; self.st.rec_tree = false;` : ''}
@@ -6247,7 +6249,7 @@ ${REC_ROWS_RS ? '' : `${ir.slash || cut ? `        if self.soft {
         0
 `}    }
 }
-${REC_ROWS_RS && (ir.slash || cut) ? `/// A lexer error as parse()'s diagnostic.
+${PART_RS ? `/// A lexer error as parse()'s diagnostic.
 fn lex_diag(src: &str, e: LexErr) -> Diagnostic {
     let le = lex_error(src, e);
     Diagnostic { offset: le.offset, end: std::cmp::max(e.end as usize, le.offset), message: le.message, related: None }

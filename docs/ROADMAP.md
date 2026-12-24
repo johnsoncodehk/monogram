@@ -241,6 +241,9 @@ being moved into the shared layer first (item 1), and after that a new target is
 - **Incremental lex for stateful grammars**: token-stream, markup and indent grammars re-lex a local
   window around an edit; a grammar with both a newline token and a regex context or templates re-lexes from
   the file head on every edit (`relexMode`, `src/ir/relex-family.ts`).
+- **Generated parsers for a language whose line ends are tokens and whose `/` both divides and begins a regular expression**
+  (awk, Ruby): refused by name (`portableIR`, `src/ir/parser-ir.ts`); the interpreter reads them. A parse that asks for the
+  other meaning of a `/` lexes a window again, and that lexer has no window (the item above). Trigger: somebody asks for one.
 - **Highlighter long tail**: where a construct provably exceeds the TextMate model, the derived
   tree-sitter target resolves it ([HIGHLIGHTER-EVIDENCE.md](HIGHLIGHTER-EVIDENCE.md#the-ceiling-and-the-bar-for-claiming-it)).
 - **JavaScript productions still accepted against the specification** and the remaining

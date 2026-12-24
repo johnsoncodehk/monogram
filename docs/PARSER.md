@@ -27,8 +27,9 @@ Both give the same tree and stop at the same place. Which one to take:
   generator refuses (below), and where a few short texts are parsed and a build step is not worth it.
 
 What a generated parser cannot do yet: in a grammar with `indent`, have an `identifier` token whose pattern takes a backslash, or a `rawBlock` with a
-`signature` or `introChar` of its own.
-`emitParser` refuses both by name; the interpreter has them.
+`signature` or `introChar` of its own; and have `newline` (line ends are tokens) together with a regular expression token whose first character
+also begins an operator, as in awk or Ruby, where `/` divides and begins a pattern.
+`emitParser` refuses each by name; the interpreter has them.
 
 ## The whole way, for a small language
 

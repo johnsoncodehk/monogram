@@ -177,6 +177,8 @@ let REC_ROWS_GO = false;
 const judgesGo = (ir: ParserIR, shared: SharedAlgorithms): boolean => REC_ROWS_GO && !ir.slash && shared.hasCut(ir);
 // (target-ts.ts HOLD)
 let HOLD_GO = false;
+// A total document reads parse()'s verdict of a broken text from its first wrong token on (relex-family.ts relexStrict).
+let PART_GO = false;
 // A total document keeps a broken text's whole tree over an edit that leaves its tokens as they were (relex-family.ts relexHeld).
 let STAY_GO = false;
 // The entry repetition's iteration body (entrySteps), which the recovering parse's enIter runs through site.
@@ -4870,7 +4872,7 @@ func ruleText(x int) string { return RULE_NAMES[x] }
 ${shared.recoveryFamily(ir, undefined, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
-${shared.relexTotal(ir, STAY_GO)}
+${shared.relexTotal(ir, STAY_GO, PART_GO)}
 ${hasMend(ir) ? `${shared.mendFamily(ir)}
 // mendedOf is the mending lex of a text the strict parse rejected (toks: its total lex), nil where it closes nothing.
 func mendedOf(src string, toks []Tok${lexReadsGoal(ir) ? ', gw int' : ''}) *mended {
@@ -4962,7 +4964,7 @@ type TotalDoc struct {
 	errs []Diagnostic; strict *Diagnostic
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked${ir.slash ? `; so is
 	// that of a text whose strict run demanded a slash form` : ''}${/* (its rows' extents are indices of a token list that is gone) */ ''}
-	soft bool; softStrict *Diagnostic${REC_ROWS_GO && (ir.slash || shared.hasCut(ir)) ? "\n\tsoftMore bool // softStrict is the parse's: the strict lex was not read to its end" : ""}${STAY_GO ? `
+	soft bool; softStrict *Diagnostic${PART_GO ? "\n\tsoftMore bool // softStrict is the parse's: the strict lex was not read to its end" : ""}${STAY_GO ? `
 	// stay: the tree is a broken text's, and an edit may keep it whole (none of its parses demanded a slash form): its repairs, its
 	// lexer diagnostics (lexDiags), and where the strict parse stopped (not soft)
 	stay bool; rep, lx []int; no diag
@@ -5026,7 +5028,7 @@ func (d *TotalDoc) Errors() []Diagnostic { ${judgesGo(ir, shared) ? 'if d.whole 
 // Strict is ParseTotal's strict error of the text (nil for a text that parses strictly).
 func (d *TotalDoc) Strict() *Diagnostic {
 	if ${ir.slash ? 'd.strict != nil || len(d.errs) == 0 || d.hard != nil' : judgesGo(ir, shared) ? '!d.soft || d.whole >= 0' : shared.hasCut(ir) ? '!d.soft || len(d.errs) == 0' : '!d.soft'} { return d.strict }
-	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}${G(', d.e.goal')}) }${REC_ROWS_GO && (ir.slash || shared.hasCut(ir)) ? `
+	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}${G(', d.e.goal')}) }${PART_GO ? `
 	if d.softMore {
 		// (the strict lex did not end: a lexer error after what the parse read is parse()'s error)
 		k := len(d.toks)
@@ -5066,7 +5068,7 @@ ${STAY_GO ? `	reused := -1
 	}
 	d.align = al
 }
-${REC_ROWS_GO && (ir.slash || shared.hasCut(ir)) ? `${!ir.slash ? `// strictOfDoc is parse()'s error of the document's text; nil: it accepts (whole). The tokens and rows (adopt) before the first flagged one, k, are
+${PART_GO ? `${!ir.slash ? `// strictOfDoc is parse()'s error of the document's text; nil: it accepts (whole). The tokens and rows (adopt) before the first flagged one, k, are
 // parse()'s too; the strict lexer goes on from there only as far as the parse examines (relexStrict).
 ` : `// strictOfDoc is parse()'s error of the document's text, of which its total lex found an error; nil: ask over the whole text (the parse
 // demanded a slash form${shared.hasCut(ir) ? ', or accepts' : ''}). Before the first token with an error (k) the total lex's tokens are the strict one's: the strict lexer goes on
@@ -5157,7 +5159,7 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 	// (or the recovered tree, whose table the document keeps: its rows are native parses of their tokens)
 	if oldRoot < 0 && d.st.rec { oldRoot = d.rroot }${ir.slash ? `
 	// (a demand left the document no table: a parse afresh, over the old tree's arena)
-	if !d.st.ok { oldRoot = -1 }` : ''}` : ''}\n\td.liveOk = true\n` : ''}	${STAY_GO ? 'd.stay, d.found = false, false\n\t' : ''}d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil${REC_ROWS_GO && (ir.slash || shared.hasCut(ir)) ? "\n\td.softMore = false" : ""}
+	if !d.st.ok { oldRoot = -1 }` : ''}` : ''}\n\td.liveOk = true\n` : ''}	${STAY_GO ? 'd.stay, d.found = false, false\n\t' : ''}d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil${PART_GO ? "\n\td.softMore = false" : ""}
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)${REC_ROWS_GO ? `
 		d.st.ok, d.st.rec = false, false` : ''}
@@ -5654,7 +5656,7 @@ export const goTarget = defineParserTarget({
     SITE_WORD = ir.sites !== null && ir.sites.word;
     TRAIL_VERIFY = opts.recovery === 'verify';
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
-    REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI; HOLD_GO = REC_ROWS_GO && ir.slash !== undefined; STAY_GO = REC_ROWS_GO && shared.relexStays(ir);
+    REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI; HOLD_GO = REC_ROWS_GO && ir.slash !== undefined; PART_GO = REC_ROWS_GO && (ir.slash !== undefined || shared.hasCut(ir)); STAY_GO = REC_ROWS_GO && shared.relexStays(ir);
     ENTRY_ITER_GO = '';
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {

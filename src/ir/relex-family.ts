@@ -839,7 +839,8 @@ const ownCand = (m: RelexMode, c: { tok: string; open: boolean }): Expr => {
 // nothing past its end; taken for a failed regex it would read its whole line, and an edit anywhere behind it on the line, in a
 // minified file the rest of the file, would lex from there. (In a tag, and after the token that ended an element, the lexer tries
 // none either, which the kept state does not say: taken for tried, as is a slash whose form the parse demanded.)
-const triesRx = (m: RelexMode): boolean => m.rxTok !== null && m.look.arms.some((a) => a.cands.some((c) => c.readEnd && c.tok === m.rxTok));
+// (relexRxTried and its calls are printed under this and nothing else; VALUE_FN, which it calls, under relexAsksValue.)
+const triesRx = (m: RelexMode): boolean => m.window && m.rxTok !== null && m.look.arms.some((a) => a.cands.some((c) => c.readEnd && c.tok === m.rxTok));
 const rxArgs = (m: RelexMode, toks: string, tk: string, w: Ex): Ex[] => (triesRx(m) ? [toks, tk, w] : []);
 const rxParams = (m: RelexMode): Fn['params'] => (triesRx(m) ? [{ name: 'toks', ty: 'metas' }, { name: 'tk', ty: 'toks' }, { name: 'w', ty: 'int' }] : []);
 // The document's two lists where a function asks the tokens' reads: the metas for the regex rule alone.
@@ -1697,14 +1698,14 @@ export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; tk
  * (`flags`, relexFlagSplice; a mode without a window counts them afresh). `stay`: whether to ask relexHeld, in a target whose documents do (relexStays). */
 export const relexEditsTotalArgs = (ir: ParserIR, a: Omit<Parameters<typeof relexEditsArgs>[1], 'lim'> & { flags: string; stay?: string }): string[] =>
   [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, ...(a.stay === undefined ? [] : [a.stay]), a.check] : [a.text, a.tkRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
-/** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
 /** Whether a document's relex asks VALUE_FN (relexRxTried): a strict one, or with `recovery` the total one beside it. A lexer whose document does
  * not ask prints no such function. */
 export const relexAsksValue = (ir: ParserIR, recovery: boolean): boolean => {
   const m = relexMode(ir);
-  return m.window && (triesRx(m) || (recovery && triesRx({ ...m, look: m.lookTotal })));
+  return triesRx(m) || (recovery && triesRx({ ...m, look: m.lookTotal }));
 };
 
+/** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
 export const relexTakes = (ir: ParserIR): boolean => relexMode(ir).window;
 
 /** Whether a strict document keeps its tokens and its tree while its text does not lex: they are those of the last text that did (its
@@ -2039,7 +2040,7 @@ function heldFn(m: RelexMode): Fn {
 // Its anchor rule reads the total lexer's plan (lexLookPlan(ir, true)): the functions that ask it are printed again
 // with the suffix, beside a token's flag (relexIsFlagged); the read-end routines it adds are the lex-scan family's
 // (lexScanFamily(ir, true)), and its unit tables are named apart from the strict family's.
-export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean): { fns: Fn[]; sets: CharSet[] } {
+export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean, strictPart: boolean): { fns: Fn[]; sets: CharSet[] } {
   const t: RelexMode = { ...m, total: true, stays, look: m.lookTotal };
   const u = new UnitSets('relexUnitsTotal');
   const lookFns: Fn[] = [];
@@ -2051,10 +2052,10 @@ export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean): { fns
     // (the matches' reads, relexOverEnd, are the strict family's: a total lex's own tokens add none, lexLookPlan)
     if (JSON.stringify(t.look.over) !== JSON.stringify(m.look.over)) throw new Error('relex-family: the total lexer\'s plan checks other matches than the strict one\'s');
     // (the strict family prints it where a strict lex can fail a regex past its end: one that must close on its line does not)
-    lookFns.push(...(triesRx(t) && !(looks(m) && triesRx(m)) ? [valueExtern(), rxTriedFn(t)] : []), isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
+    lookFns.push(...(triesRx(t) && !triesRx(m) ? [valueExtern(), rxTriedFn(t)] : []), isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
-  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...((m.again || m.cuts) && stays ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
+  return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...(strictPart ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };
 }
 // The flagged tokens' functions of a total lex (lex-family.ts emitLexDiags), printed in the same module.
 const lexFlagExterns = (cuts: boolean): Fn[] => [
@@ -2066,10 +2067,11 @@ const lexFlagExterns = (cuts: boolean): Fn[] => [
   ] satisfies Fn[] : []),
   { name: LEX_FLAGS_FN, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body: [], extern: true },
 ];
-/** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
-export function emitRelexTotal(ir: ParserIR, lowering: Lowering, stays: boolean): string {
+/** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls.
+ * strictPart: the condition under which the target prints its calls of relexStrict; the function is printed under no other. */
+export function emitRelexTotal(ir: ParserIR, lowering: Lowering, stays: boolean, strictPart: boolean): string {
   const mode = relexMode(ir, lowering.leafToks, lowering.stepsElements), strict = relexFamily(mode);
-  const { fns: own, sets } = relexTotalFns(ir, mode, stays);
+  const { fns: own, sets } = relexTotalFns(ir, mode, stays, strictPart);
   // (the strict family's tables are printed with it; the total one's own here)
   const head = sets.map((c) => lowering.charSet(lowering.ident(c.name), c.ranges, c.cold === true));
   return [...head, printFns(lowering, [...strict.fns, ...lexFlagExterns(!!mode.cuts), ...own], [...strict.sets, ...sets], [LEX_ERR], [], (f) => own.includes(f), false)].join('\n');

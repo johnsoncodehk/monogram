@@ -57,7 +57,7 @@ if (typeof run !== 'string') {
 // The emitted parser: outline has no goals (`parse` takes the text alone), javascript has.
 const { emitParser } = await import('../src/targets/target.ts') as { emitParser: typeof Emit }, { tsTarget } = await import('../src/targets/target-ts.ts');
 const { goTarget } = await import('../src/targets/target-go.ts'), { rustTarget } = await import('../src/targets/target-rust.ts');
-const { alt, ctx, defineGrammar, many, plus, range, rule, token, when } = await import('../src/api.ts');
+const { alt, ctx, defineGrammar, left, many, never, noneOf, op, opt, plus, range, rule, seq, token, when } = await import('../src/api.ts');
 const dir = scratchDir('parser-entry');
 const emitted = async (name: string, grammar: Parameters<typeof Emit>[0], opts: EmitOptions) => {
   const file = join(dir, `${name}.ts`);
@@ -83,15 +83,22 @@ check('an entry that is no rule', outcome(() => emitParser(calc0, tsTarget, { en
 check('an entry that stands inside a tag', outcome(() => emitParser(html, tsTarget, { entries: ['Element', 'Attr'] })), "Error: emitParser: entries: a text cannot begin with the rule 'Attr': it stands inside a tag, and outside one the lexer gives only '<', Text, Comment, Doctype");
 
 // What a generated parser has no room for is refused, by name and for every target alike: nine context parameters did not compile in Go and
-// Rust and shared a bit past 32 in TypeScript, and an edited document could keep a node of rule n for one of rule n + 256.
+// Rust and shared a bit past 32 in TypeScript, and an edited document could keep a node of rule n for one of rule n + 256. Line ends that are tokens
+// beside a `/` of two meanings: the TypeScript parser was generated and threw a ReferenceError at `(a) /`, Go and Rust named a function of their own.
 const Ident = token(plus(range('a', 'z')), { identifier: true });
 const contexts = (n: number) => { const on = (i: number) => rule(() => [[`w${i}`, when(`+p${i}`, '!')]]); const P = Array.from({ length: n }, (_, i) => on(i)), File = rule(() => [many(alt(...P.map((p, i) => [`k${i}`, ctx({ [`p${i}`]: true }, p)])))]);
   return defineGrammar({ name: 'contexts', scopeName: 'source.contexts', tokens: { Ident }, params: Object.fromEntries(P.map((_, i) => [`p${i}`, false])), rules: { ...Object.fromEntries(P.map((p, i) => [`P${i}`, p])), File }, entry: File }); };
 const blocks = (n: number) => { const R: ReturnType<typeof rule>[] = Array.from({ length: n }, (_, i) => rule(() => [[Ident, ';'], ['{', many(R[i]!), '}'], [when('+c', 'yes', ';')]])), Stmt = rule(() => R.flatMap((r, i) => [[`k${i}`, '{', many(r), '}'], [`c${i}`, '{', ctx({ c: true }, many(r)), '}']])), File = rule(() => [many(Stmt)]);
   return defineGrammar({ name: 'blocks', scopeName: 'source.blocks', tokens: { Ident }, params: { c: false }, rules: { File, Stmt, ...Object.fromEntries(R.map((r, i) => [`R${i}`, r])) }, entry: File }); };
+const { createParser: reader } = await import('../src/interpreter.ts');
+const awk = (() => { const Newline = token(never(), {}), Regex = token(seq('/', plus(noneOf('/', '\n')), '/'), { regex: true, regexContext: { divisionAfterTypes: ['Ident'], divisionAfterTexts: [')'] } });
+  const Expr = rule(($) => [Ident, Regex, ['(', $, ')'], [$, op, $]]), File = rule(() => [[opt(Expr), many(Newline, opt(Expr))]]);
+  return defineGrammar({ name: 'awk', scopeName: 'source.awk', tokens: { Ident, Regex, Newline }, prec: [left('~'), left('/')], newline: { token: 'Newline', flowOpen: ['('], flowClose: [')'] }, rules: { Expr, File }, entry: File }); })();
+check('line ends as tokens and a `/` of two meanings: the interpreter', ['a / b', 'a ~ /b/\n/c/ ~ a', '(a) / b'].map((t) => outcome(() => reader(awk).parse(t))), ['no error', 'no error', 'no error']);
 for (const [name, target] of [['TypeScript', tsTarget], ['Go', goTarget], ['Rust', rustTarget]] as const) {
   check(`${name}: 8 context parameters`, outcome(() => emitParser(contexts(8), target)), 'no error');
   check(`${name}: 9 context parameters`, outcome(() => emitParser(contexts(9), target)), 'Error: portable: 9 context parameters (params: p0, p1, p2, p3, p4, p5, p6, p7, p8): a generated parser holds 8');
+  check(`${name}: line ends as tokens and a \`/\` of two meanings`, outcome(() => emitParser(awk, target)), 'Error: portable: a generated parser cannot have both `newline` (line ends are tokens) and a regular expression token, Regex, that begins like an operator (/). The interpreter reads such a grammar (createParser of monogram/interpreter). For a generated parser, leave out `newline` and put `sameLine` in the rules where a line end matters, or have no operator that begins like Regex');
 }
 check('too many repeated rules', outcome(() => emitParser(blocks(254), tsTarget)).replace(/: R\d+.*/, ''), 'Error: portable: 256 kinds of nodes that a document keeps for reuse: a key holds 255 (rules called in a repetition that hold such calls themselves');
 check('as many as fit', outcome(() => emitParser(blocks(253), tsTarget)), 'no error');

@@ -395,10 +395,13 @@ function heldEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
 /** A nest: open and close repeated around core, head before and tail after it; max: the most levels a parse accepts. */
 type Nest = { head: string; open: string; close: string; core: string; tail: string; max: number };
 const NESTERS = [['(', ')'], ['[', ']'], ['{', '}'], ['<i>', '</i>'], ['- ', ''], ['if (a) ', ''], ['<b><i>', '</i></b>']] as const;
+// A nest a grammar is not given: the repair of `if () ` before n times `if (a) ` calls a recognizer about n³ times (630,321 calls at 96 levels, 62,381 at
+// 48; near the nesting limit one edit took 15 s), and a night's run stopped at it. It comes back when 96 levels take about twice the calls of 48.
+const NOT_NESTED: Record<string, string> = { pickword: 'if (a) ' };
 const nested = (n: Nest, levels: number): string => n.head + n.open.repeat(levels) + n.core + n.close.repeat(levels) + n.tail;
 const tooDeep = (lib: TsLib, text: string): boolean => { try { lib.parse(text); return false; } catch (e) { return /nesting/.test(String(e)); } };
 /** The grammar's nests: brackets and elements around a token or a snippet that a parse accepts at three levels and refuses for the limit at more. */
-function nestsOf(lib: TsLib, P: Pools): Nest[] {
+function nestsOf(g: string, lib: TsLib, P: Pools): Nest[] {
   const out: Nest[] = [], deep = (text: string): boolean => tooDeep(lib, text);
   const cores = ['', ...new Set([...P.byKind.values()].flatMap((x) => x.slice(0, 3))), ...P.units.map((u) => u.trim()).filter((u) => u.length <= 12)].slice(0, 60);
   const add = (n: Nest): boolean => {
@@ -415,6 +418,7 @@ function nestsOf(lib: TsLib, P: Pools): Nest[] {
     if (z >= 0 && seen.size < 4 && !seen.has(close) && add({ head: u.slice(0, m.index), open: m[0], close, core: u.slice(m.index, z + close.length), tail: u.slice(z + close.length), max: 3 })) seen.add(close);
   }
   for (const [open, close] of NESTERS) {
+    if (NOT_NESTED[g] === open) continue;
     let found = 0;
     for (const core of cores) for (const tail of ['', ';', '\n']) {
       if (found >= 2 || !add({ head: '', open, close, core, tail, max: 3 })) continue;
@@ -481,7 +485,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
   let st2 = st ^ 0x5bd1e995;
   const rnd2 = (n: number) => { st2 = (Math.imul(st2, 1664525) + 1013904223) >>> 0; return Math.floor(st2 / 4294967296 * n); };
   const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, back: 0, mended: 0, deep: 0, cuts: 0, cutCuts: 0, ms: 0, bad: 0, repros: [] };
-  const nests = mode === 'deep' ? nestsOf(lib, P) : [];
+  const nests = mode === 'deep' ? nestsOf(g, lib, P) : [];
   if (mode === 'deep' && !nests.length) { console.log(`${g.padEnd(20)} deep : no text of this grammar reaches the nesting limit by the brackets tried`); return S; }
   const t0ms = Date.now();
   // (within the edits, then up to CUT_MORE times them where the cut texts asked for are not drawn yet)
