@@ -86,6 +86,10 @@ seen to meet any but the first).
 | `<a><a>…` | 55 | 183 | 658 |
 | `const f = <T extends A<T extends A<…` | 20 | 55 | 141 |
 | `class A extends B<B<…` | 60 | 210 | 781 |
+| `function f(a: B<C>, a: B<C>, …` | 32 | 73 | 185 |
+| `a<b.c, a<b.c, …` | 52 | 547 | 2083 |
+
+The last two rows are of 2026-12-24. At 8,000 characters they cost 526 and 8106, and VS Code's grammar 119 and 284.
 
 | YAML: a line or file of | cost |
 |---|---|

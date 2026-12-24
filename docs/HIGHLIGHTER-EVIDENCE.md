@@ -612,22 +612,25 @@ They are records, not targets; each moves only with a generator change that says
 
 ## Known differences from the official highlighter
 
-A handful of token patterns are scoped differently from VS Code's official TypeScript grammar
-on purpose. These are *deliberate divergences*, distinct from the bug-class fixes the ledger
-measures:
+Scoped differently from VS Code's official TypeScript grammar on purpose, a *deliberate divergence*, distinct from the bug-class
+fixes the ledger measures:
 
 | Token | Monogram | Official | Why we keep ours |
 |---|---|---|---|
 | `console` in `console.log` | `support.variable` | `variable.other.object` | We highlight built-in globals (`console`, `window`, …) distinctly — a deliberate, common choice. |
-| `transform` (a function parameter) | `variable.parameter` | `entity.name.function` | It **is** a parameter. Official's heuristic mis-reads `name: (…) => T` as a function definition; we're more correct. |
-| `error` (the method in `console.error(…)`) | `entity.name.function` | `variable.other.readwrite` | We scope a called method as a function name — arguably more informative. |
 
-Built-in class names in **type** position (`Error` in `extends Error`) emit
-`entity.name.type`, matching official; in **value** position (`new Error()`) they remain
-`support.class`, also matching official.
+The metric counts these as differences, not defects.
 
-Matching the official grammar *exactly* would, in cases like `transform`, make the output
-worse. The metric counts these as differences, not defects.
+Two things the generated HTML grammar leaves plain, because the standard calls them parse errors and the parser refuses them
+(docs/CORRECTNESS.md, "Known gaps: HTML"):
+
+- From the first `=` inside an unquoted value to the value's end (`href=d.php?p=2`); VS Code's grammar marks the `=` as illegal and
+  draws the rest as the value. The next attribute and the tags behind are drawn as ever. None of 29,352 unquoted values in 6,385 public
+  pages holds a `=`.
+- `<?xml version="1.0"?>` above a page, which VS Code's grammar draws as a tag (51 of the 6,385 pages, in two projects). A rule for it
+  was built and measured: every HTML page would pay for it, 1.7% and 1.5% more regular-expression instructions to colour two real pages,
+  because any further pattern at the top of the grammar is one more search on every line. Folded into the doctype's pattern it still cost
+  1.0% and 1.2%. Look again when somebody reports it, or when the top-level search gets cheaper.
 
 Two things the generated HTML grammar draws wrong so that a page keeps its colours while it is being typed:
 
@@ -643,6 +646,16 @@ And two that are left as they are, until someone reports a page with one:
 
 In 11,628 public pages 59 scripts have code on the line of `</script>`, none of them with such a string, and no style sheet has code on the line of
 `</style>`.
+
+The body of `<script type="importmap">` or `<script type="application/ld+json">` is plain, as with VS Code's grammar. Drawing it as
+JSON by one more dialect of the script element was measured: two more patterns at the top of the grammar, and 5 to 9% more
+regular-expression instructions to colour real pages that have neither. 618 of 6,385 public pages hold such a script, all of one
+project.
+
+In TypeScript and JavaScript, `default:` alone on its line with no `switch` above it, a few lines of a `switch` pasted by
+themselves, is drawn as an object's key; VS Code's grammar draws the keyword. The line cannot tell: of 1,898 such lines in 37,901
+public files at least 11 are a key whose string stands on the line below, and they would turn into keywords. None of 76 TypeScript
+code blocks in the Markdown files looked at is such an excerpt.
 
 In TypeScript, a statement typed between the members of a type ends that type, and the members below it are drawn as code until the
 type's end. This is where the generated grammar is still well behind VS Code's in `test/style-typing.ts`. In six kinds of unfinished line

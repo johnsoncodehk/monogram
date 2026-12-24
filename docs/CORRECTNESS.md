@@ -105,6 +105,14 @@ inputs that the productions reject. The parser rejects both:
   The generated highlighter reads them so too, so what follows is drawn as that body's text. The grammar has no fact yet for the
   foreign elements, inside which a `/>` closes any element. In 406 pages of five public projects no such element occurs.
 
+Refused on purpose, because the standard calls each a parse error, although a browser shows the page:
+
+- **An unquoted attribute value that holds `=`** (`<a href=d.php?p=2>`): §13.1.2.3 does not let it be written so, and reading it is a parse
+  error (§13.2.5.38, unexpected-character-in-unquoted-attribute-value) although the character stays in the value. None of 29,352 unquoted
+  values in 6,385 public pages holds one.
+- **`<?xml …?>` in an HTML file** (§13.2.5.6, unexpected-question-mark-instead-of-tag-name: the standard reads a comment up to the next
+  `>`). 51 of the 6,385 pages have one, all in two projects.
+
 ## Known gaps: YAML
 
 - **A block scalar does not end at its content's column.** YAML 1.2.2 §8.1.1.1 takes the column from the first line of the content; a line
