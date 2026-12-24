@@ -651,8 +651,13 @@ const cutEdits = (name: string, a: string, body: string, b: string, end: string)
 };
 // Many of them, of an element that needs no close tag: without the failure memo in the recording forms (target-ts.ts REC_MEMO_TS), 2^30 tries.
 const MANY_CUTS: BrokenReuse = { name: 'thirty raw elements without the end of their close tags', init: '<title>a</title <i>x</i>\n'.repeat(30), batches: [[[8, 8, 'b']], [[400, 400, '<']]] };
+// Two comparisons that read as a tag with a body cut to nothing: edits behind its `>`, in a name and far before the `>` (relex-family.ts relexFlagged).
+const NOT_CUT: BrokenReuse = { name: 'comparisons that read as a raw element cut to nothing', init: 'T<style a b c></s<b>', batches: [[[17, 17, 'Y']], [[17, 18, '']], [[6, 7, '']], [[6, 6, 'e']], [[17, 20, '']], [[17, 17, 'Y']]] };
+// An edit in a close tag's name that makes the cut and takes it away: the tokens are the same, the strict lex is not.
+const CUT_IN_NAME: BrokenReuse = { name: 'a raw body cut to nothing by an edit in the close tag\'s name', init: '<style a></style ', batches: [[[13, 13, 'e']], [[13, 14, '']], [[15, 15, 'e']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style')],
+  elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME],
+  'textdialect-tagstart': [NOT_CUT],
   tagdialect: [MEND_BY_EDIT],
   attrdialect: [{ ...MEND_BY_EDIT, init: '=  =<b><<~b>', batches: [[[9, 10, '/']], [[9, 10, '~']], [[9, 10, '/']]] }],
   javascriptreact: [...UNSOUND_JSX, ...ELEMENT_KEYS],

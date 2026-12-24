@@ -791,7 +791,11 @@ and its lexer diagnostics are those of the listed tokens, so an edit of a text w
 window. An edit keeps the entries up to the anchor, asks the window's tokens, and moves the entries after the window by
 the token delta. A kept token keeps its flag: its diagnostic's re-match is a read the lexer made when it took the token
 (an unflagged one's own match; a flagged one's failed scan of its kind before the unterminated form, or the scan whose
-match had the invalid escape), and the anchor rule proves none of them reached the edit. With validation on, the list
+match had the invalid escape), and the anchor rule proves none of them reached the edit. One flag is of another kind:
+where elements begin inside code, the tagClose before a raw body cut to nothing (`<style></sty`) is listed too
+(`relexFlagged`). Its tokens alone do not tell it from an operator (`T<style></s` is two comparisons), so the frames
+decide: every token from the tag's `<` on has one open. The relex starts, and joins the old tokens, only after a token
+with none open, so what a kept flag was computed from is kept with it. With validation on, the list
 is compared with a fresh count and the soft flag with the walks over every token (`hasUnknownTok`, the lexer
 diagnostics of every token); a difference is `streamEq` false.
 

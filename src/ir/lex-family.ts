@@ -2326,6 +2326,9 @@ export const LEX_FLAGGED_FN = 'lexFlagged';
 // (a cut raw body, lexElCut) whether the raw body before or at token i was cut; the token that carries the answer is flagged:
 // the body, or, where the body is empty (a region entered from code: `<style></sty`), the open tag's tagClose. In a root
 // region its diagnostic is an unterminated token's; in the other the parser says what the close tag lacks.
+// The tokens alone do not say whether such a tagClose ends a tag or is an operator (`T<style></s`: two comparisons); a document
+// asks it with the frames it keeps (relex-family.ts relexFlagged). The answer reads the tokens back to the tag's name, one token
+// on, and the close tag's name.
 export const LEX_CUT_FN = 'lexCutBody';
 export const LEX_CUT_TAG_FN = 'lexCutTag';
 function cutBodyFns(ir: ParserIR): Fn[] {
@@ -2365,13 +2368,13 @@ function cutBodyFns(ir: ParserIR): Fn[] {
       if_(not(raw), [
         ...(root ? [ret(F)] : [
           if_(or(ne(tok('i', 'lid'), I(lidOf(ids, e.tagClose))), not(hasAt('e', e.tagOpen + e.closeMarker))), [ret(F)]),
+          // (a body that is a token: the question is that token's)
+          if_(lt(add('i', I(1)), len('toks')), [if_(any(rawKinds(ir).map((n) => eq(tok(add('i', I(1)), 'kid'), I(kidOf(ids, n))))), [ret(F)])]),
           let_('n', call4(LEX_CUT_TAG_FN, 'toks', 'i')),
           if_(or(lt('n', I(0)), ge('n', 'i')), [ret(F)]),
           ...name('n'),
           { k: 'letCall', names: ['_', 'rk', '_'], call: call4(EL_RAW_FN, 's', 'a', 'b', 'e', I(0)) } as Stmt,
-          if_(or(eq('rk', I(0)), not(call4(EL_CUT_AT_FN, 's', 'a', 'b', 'e'))), [ret(F)]),
-          { k: 'letCall', names: ['re', '_'], call: call4(EL_CUT_FN, 's', 'a', 'b', 'e', I(0)) } as Stmt,
-          ret(eq('re', 'e')),
+          ret(and(ne('rk', I(0)), call4(EL_CUT_AT_FN, 's', 'a', 'b', 'e'))),
         ]),
       ]),
       if_(ge('e', len('s')), [ret(F)]),
@@ -2453,7 +2456,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     body: [
       ...(cuts ? [
         // (asked of every token: a literal has no diagnostic)
-        if_(eq(tok('i', 'kid'), I(0)), [ret(cutEnds(ir) ? eq(tok('i', 'lid'), I(0)) : or(eq(tok('i', 'lid'), I(0)), and(eq(tok('i', 'lid'), I(lidOf(ids, ir.elements!.tagClose))), call4(LEX_CUT_FN, 's', 'toks', 'i'))))]),
+        if_(eq(tok('i', 'kid'), I(0)), [ret(eq(tok('i', 'lid'), I(0)))]),
         if_(and(any(rawKinds(ir).map((n) => eq(tok('i', 'kid'), I(kidOf(ids, n))))), call4(LEX_CUT_FN, 's', 'toks', 'i')), [ret(T)]),
       ] : [if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)])]),
       ...(checked ? [

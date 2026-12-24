@@ -3545,7 +3545,7 @@ ${checkOptsTs('createTotalDoc', ['validate', ...goalNameTs(ir)])}  const validat
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
   // the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
-  let flags: number[] = err === null ? lexFlags(src, ts) : [];
+  let flags: number[] = err === null ? ${shared.flagsFn(ir) ? `${shared.flagsFn(ir)}(src, meta, ts)` : 'lexFlags(src, ts)'} : [];
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
@@ -3688,7 +3688,7 @@ ${STAY ? `      let reused = held.length > 0 ? move(kept!, held[0]!, held[1]!, t
 ` : `      const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
 `}${shared.hasCut(ir) && !ir.slash ? '      judge();\n' : ''}      align = { oldN, newN: meta.length, relexed, reused };
       // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text${gwTs(ir, '_gw')})[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts${gwTs(ir, '_gw')}) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0${shared.hasCut(ir) && !shared.cutEnds(ir) ? ' || lexFlags(text, ts).length > 0' : ''});${REC_ROWS ? `
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text${gwTs(ir, '_gw')})[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts${gwTs(ir, '_gw')}) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0${shared.flagsFn(ir) ? ` || ${shared.flagsFn(ir)}(text, meta, ts).length > 0` : ''});${REC_ROWS ? `
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
         const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});

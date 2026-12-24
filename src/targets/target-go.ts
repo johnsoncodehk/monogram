@@ -4982,7 +4982,7 @@ func NewTotalDocGoal(src string, g Goal) *TotalDoc {`)}
 	var err *lexErr
 	d.toks, d.tk, err${slResGo(ir, 'd.e.sl')} = scanMetaToksTotal(src${gwGo(ir, 'd.e.goal')})
 	if err != nil { d.toks, d.tk = nil, nil; d.hard = err; d.lexErr = lexError(src, err) }
-	d.flags = lexFlags(src, d.tk)
+	d.flags = ${shared.flagsFn(ir) ? `${shared.flagsFn(ir)}(src, d.toks, d.tk)` : 'lexFlags(src, d.tk)'}
 	d.reparse("", 0, 0, 0, false)${judgesGo(ir, shared) ? '\n\td.judge()' : ''}
 	return d
 }
@@ -5054,7 +5054,7 @@ ${STAY_GO ? `	reused := -1
 	if d.validate {
 		var v bool
 		// (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-		if err != nil { _, _, e${slResGo(ir)} := scanMetaToksTotal(d.text${gwGo(ir, 'd.e.goal')}); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk${gwGo(ir, 'd.e.goal')}) && d.soft == (hasUnknownTok(d.tk) || len(lexDiagnostics(d.text, d.tk, lexFlags(d.text, d.tk))) > 0${shared.hasCut(ir) && !shared.cutEnds(ir) ? ' || len(lexFlags(d.text, d.tk)) > 0' : ''}) }
+		if err != nil { _, _, e${slResGo(ir)} := scanMetaToksTotal(d.text${gwGo(ir, 'd.e.goal')}); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk${gwGo(ir, 'd.e.goal')}) && d.soft == (hasUnknownTok(d.tk) || len(lexDiagnostics(d.text, d.tk, lexFlags(d.text, d.tk))) > 0${shared.flagsFn(ir) ? ` || len(${shared.flagsFn(ir)}(d.text, d.toks, d.tk)) > 0` : ''}) }
 		// (StreamEq also holds the alignment's check${SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
 		${SITES ? 'v = v && d.liveOk\n\t\t' : ''}al.StreamEq = &v${REC_ROWS_GO ? `
 		// (the tree an edit reused rows for against a fresh ParseTotal's: tree, diagnostics, and the strict error of a

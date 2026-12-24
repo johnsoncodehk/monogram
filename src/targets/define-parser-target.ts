@@ -9,7 +9,7 @@ import { checkEmitOptions, type EmitOptions, type Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasSomeSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, rulesNest, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { type ValueParts, hasCut, cutEnds, LEX_CUT_FN, valueRule, valueTables, lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_PLAIN_FN, EL_INNER_FN, tagUnits, innerUnits, EL_OPENS_FN, EL_RAW_FN, EL_GUESS_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, EL_CUT_FN, EL_CUT_AT_FN, EL_BLANKS_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, UNI_EXT, emitLexScan, readsUniIdent, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, signLiterals, mayHoldLineTerm, readsSkippedLineTerms, tokenAsks, changesState, readsEscapes } from '../ir/lex-family.ts';
-import { META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexStays, metaLayout, type MetaLayout, relexCuts, CUT, relexAsksValue } from '../ir/relex-family.ts';
+import { RELEX_FLAGS_FN, META_AFTER, lexRecords, RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes, relexHolds, relexStays, metaLayout, type MetaLayout, relexCuts, CUT, relexAsksValue } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { emitMendFamily } from '../ir/mend-family.ts';
 import { type RecRows, DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
@@ -39,10 +39,12 @@ export interface SharedAlgorithms {
   relexCuts(ir: ParserIR): boolean;
   cutTokens(): number;
   // Whether a total lex ends a raw body at an unfinished close tag, whether the body holds that tag (a root region), and the name of the test
-  // for one (lex-family.ts lexElCut, LEX_CUT_FN).
+  // for one (lex-family.ts lexElCut, LEX_CUT_FN). flagsFn: where a body may be cut to nothing, what makes a document's flagged tokens
+  // anew, of its text, metas and tokens (relex-family.ts relexFlagged); null: lexFlags does.
   hasCut(ir: ParserIR): boolean;
   cutEnds(ir: ParserIR): boolean;
   cutTest: string;
+  flagsFn(ir: ParserIR): string | null;
   // Whether a total document may keep a broken text's tree over an edit (relex-family.ts relexHeld).
   relexStays(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
@@ -199,6 +201,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexCuts,
     cutTokens: () => CUT.tokens,
     hasCut, cutEnds, cutTest: LEX_CUT_FN,
+    flagsFn: (ir) => hasCut(ir) && !cutEnds(ir) ? lowering().ident(RELEX_FLAGS_FN) : null,
     relexStays,
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir, stays, strictPart) => emitRelexTotal(ir, lowering(), stays, strictPart),
