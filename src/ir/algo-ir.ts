@@ -456,6 +456,8 @@ export interface Lowering {
   // The access to engine field `name` (already an identifier) from a method. Absent: a family
   // that reads engine fields cannot be printed for the target. `parse`: the parse's (EngineField.of).
   engine?(name: string, parse: boolean): string;
+  // The length of an engine list, where it is not that of the spelling (null: it is).
+  engineLen?(name: string, parse: boolean): string | null;
   // A field whose write is not an assignment to that spelling: the statement that stores v (null: it is).
   engineSet?(name: string, parse: boolean, v: string): string[] | null;
   // Shape values (`val_` / `vals_` types and the shape constructs). Absent: a shape-building plan
@@ -674,7 +676,11 @@ class Printer implements Cx {
       }
       case 'bin': return this.bin(e.op, this.expr(e.a), this.expr(e.b));
       case 'not': return { ...X.not(this.expr(e.e)), ty: 'bool', nat: 'bool' };
-      case 'len': return X.len(this, this.expr(e.e));
+      case 'len': {
+        const n = e.e.k === 'eng' ? this.L.engineLen?.(this.id(e.e.f), this.engs.get(e.e.f)?.of === 'parse') ?? null : null;
+        if (n !== null) this.eng((e.e as Expr & { k: 'eng' }).f);   // (the method and the declaration are checked)
+        return n === null ? X.len(this, this.expr(e.e)) : this.atom(n, 'int', this.nat('int'));
+      }
       case 'at': {
         const l = this.expr(e.list), i = this.expr(e.i);
         if (!isList(l.ty)) throw new Error('algo-ir: at() on non-list');

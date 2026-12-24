@@ -681,7 +681,9 @@ const SLASH_FORMS = {
     // a demand inside a conditional's capped operand: the arrow candidate of `(p = …)` fails after the inner
     // conditional's greedy operand (`(b = …): d => e`) demanded `/`; the expression candidate re-enters it,
     // finds its end in the re-bind memo and reads the slash first in the capped operand
-    'x = a ? (p = c ? (b = {} / 1 / 2) : d => e) : z;'],
+    'x = a ? (p = c ? (b = {} / 1 / 2) : d => e) : z;',
+    // a demand in the capped operand itself: the cap must hold in the tokens lexed again, or the operand takes `: c => d` again
+    'x = a ? (b = await / 1) : c => d;'],
   tsReject: ['x as A<B>\n/re/.test(s);'],
 };
 // An end tag spells its start tag's name, token by token as tsc and acorn-jsx compare them (`elements.tagName`, jsx.ts).

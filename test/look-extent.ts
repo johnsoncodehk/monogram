@@ -88,12 +88,12 @@ type Session = { init: string; batches: Batch[] };
 // bound; a scan stopped by the bound read nothing there, and a caller that concludes from the scan's
 // reaching the end of the stream tests that itself: follow's guard below).
 const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
-  { test: 'pos < toks.length', index: 'pos' },             // peek
-  { test: 'pos + 1 < toks.length', index: 'pos + 1' },     // secondIn
-  { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
-  { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
-  { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
-  { test: 'i < toks.length', index: 'i' },                 // follow: the token after the close (src/ir/cursor.algo.ts)
+  { test: 'pos < _te', index: 'pos' },             // peek
+  { test: 'pos + 1 < _te', index: 'pos + 1' },     // secondIn
+  { test: 'j < _te', index: 'j' },                 // _opLid: the tokens a '>' composes with
+  { test: 'save < _te', index: 'save' },           // branch / finishNodeW: an empty node's offset
+  { test: 'i >= _te', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
+  { test: 'i < _te', index: 'i' },                 // follow: the token after the close (src/ir/cursor.algo.ts)
   { test: 'i < lim', index: 'i', below: 'lim' },                         // bmScan: the bracket check's scan (src/ir/cursor.algo.ts)
 ];
 // The bracket matches' cells (cursor.algo.ts bmAt) compare the stream's LENGTH with a kept match (a capped
@@ -102,13 +102,18 @@ const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
 // token after the close (guarded above), so the extent is the scan's. Only these functions may read it.
 // slashSeek (the stretch between slash tokens, cursor.algo.ts) ends one at the stream's end where no
 // slash token follows: a length, no token.
-const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek'];
+// The capped operand's open and close (rbCapped, riRbCapped) put the count back as it was; a pick memo
+// names its stream by it (_pickIn, _memo).
+const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek', 'rbCapped', 'riRbCapped', '_pickIn', '_memo'];
+// The count the parse reads (a capped operand's stream: fewer than `toks` holds), read, not set.
+const LENGTH_READ = /\b_te\b(?! = )/g;
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
 // which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
 // candidate's end, which it examined: within the extent already, so they need no note; and the
 // token tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
-const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx'];
+// (capCut finds the capped count again in a re-lexed list, by offset; slLen lists the slash tokens of the whole text.)
+const TRAIL_BOOKKEEPING = ['relexWin', 'lgConflict', 'relexAt', 'tkOff', 'mapIdx', 'capCut', 'slLen'];
 // The re-bind's scan under slash forms keeps its candidate and its end as text offsets (rebind.algo.ts
 // `relex`): rbOff(i), where token i begins, and rbAt(o), the first token at or past offset o, a binary
 // search. The tokens the search probes on its way may lie past the extent, but its answer r is a fact
@@ -140,7 +145,7 @@ function oracleSource(lib: string): string {
   // The trail's re-lex bookkeeping (src/ir/trail.algo.ts, target-ts.ts trailRuntimeTs): a demand re-lexes
   // a slash the parse has read (pos, inside the extent) and maps the parse's indices by the offsets of
   // tokens it read; a conflict's token is found by offset. No token test: what they read is no extent
-  // (renamed before the guards are: tkOff's `j < toks.length` is no token test).
+  // (renamed before the guards are: tkOff's `j < _te` is no token test).
   const rebinds = engine.includes('\nfunction rbAt(');
   if (rebinds) engine = engine.replace('\nconst rbOff = tkOff;', '').replace('\nfunction rbAt(', '\nfunction _rbSearch(');
   for (const f of [...TRAIL_BOOKKEEPING, '_rbSearch']) {
@@ -148,22 +153,22 @@ function oracleSource(lib: string): string {
     if (at < 0) continue;
     const line = engine.indexOf('\n', at + 1);
     const end = engine.slice(at, line).endsWith('}') ? line : engine.indexOf('\n}\n', at);
-    engine = engine.slice(0, at) + engine.slice(at, end).replace(/\btoks(?=\.length|\[)/g, '_trailToks()') + engine.slice(end);
+    engine = engine.slice(0, at) + engine.slice(at, end).replace(/\btoks(?=\.length|\[)/g, '_trailToks()').replace(LENGTH_READ, '_toksLen()') + engine.slice(end);
   }
   for (const g of GUARDS) engine = engine.split(g.test).join(g.below !== undefined ? `_sawBelow(${g.index}, ${g.below})` : `${g.past ? '!' : ''}_saw(${g.index})`);
   for (const f of LENGTH_ONLY) {
     const at = engine.indexOf(`\nfunction ${f}(`);
     if (at < 0) continue;
-    const end = engine.indexOf('\n}\n', at);
-    engine = engine.slice(0, at) + engine.slice(at, end).split('toks.length').join('_toksLen()') + engine.slice(end);
+    const line = engine.indexOf('\n', at + 1), end = engine.slice(at, line).endsWith('}') ? line : engine.indexOf('\n}\n', at);
+    engine = engine.slice(0, at) + engine.slice(at, end).replace(LENGTH_READ, '_toksLen()') + engine.slice(end);
   }
   engine += '\nfunction _trailToks(): Tok[] { return toks; }';
   if (rebinds) engine += REBIND_OFFSETS;
   // With slash forms a parse may demand a slash in the form the lexer did not give it (_mt, the
   // re-lexed lists, then set): a document keeps no row of such a parse (target-ts.ts siteEnd).
   const trail = /\nfunction lgPush\(/.test(lib);
-  engine += '\nfunction _toksLen(): number { return toks.length; }';
-  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])/g) ?? []);
+  engine += '\nfunction _toksLen(): number { return _te; }';
+  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])|\b_te\b(?! = )/g) ?? []);
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
@@ -192,7 +197,7 @@ function oracleSource(lib: string): string {
   const ents = starts.map((tokStart, j) => ({ tokStart, tokEnd: j + 1 < starts.length ? starts[j + 1]! : all.length, head: j === 0 && headFirst }));`;
   return `${lib.slice(0, a)}
 let _seen = 0;
-function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < toks.length; }
+function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < _te; }
 function _sawBelow(i: number, lim: number): boolean { if (i < lim) _saw(i); return i < lim; }
 ${engine}${lib.slice(b)}
 export function __oracle(src: string): [number, number, number][] | null {
@@ -201,7 +206,7 @@ export function __oracle(src: string): [number, number, number][] | null {
   ${entsOf}
   const out: [number, number, number][] = [];
   for (const e of ents) {
-    toks = all; pos = e.tokStart; _seen = 0; _n = 0;
+    setToks(all); pos = e.tokStart; _seen = 0; _n = 0;
     ${resets}
     ${reruns}
     if (!n || pos !== e.tokEnd) throw new Error('oracle: entry at token ' + e.tokStart + ' did not parse alone to token ' + e.tokEnd + ' (' + JSON.stringify(src.slice(0, 80)) + ')');
@@ -217,7 +222,7 @@ export function __oracleRow(src: string, tokStart: number, key: number): [number
   if (_rowSrc !== src) { ${/\nlet _src\b/.test(lib) ? '_src = src; ' : ''}_rowToks = lex(src); _rowSrc = src; }
   const F = _siteFn[key & ${(1 << SITE_WORD_SHIFT) - 1}];
   if (F === undefined) throw new Error('oracle: no site of row id ' + (key & ${(1 << SITE_WORD_SHIFT) - 1}));
-  toks = _rowToks; pos = tokStart; _seen = 0; _n = 0; _tn = 0; _ctx = key >> ${SITE_WORD_SHIFT};
+  setToks(_rowToks); pos = tokStart; _seen = 0; _n = 0; _tn = 0; _ctx = key >> ${SITE_WORD_SHIFT};
   ${resets}
   if (!F() || _n !== 1) return null;
   return [pos, Math.max(pos, _seen), JSON.stringify(_hs[0])];

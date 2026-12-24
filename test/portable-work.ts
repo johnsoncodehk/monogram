@@ -594,7 +594,7 @@ const TOTAL_GROWTH = 1.5;
 const TOTAL_LEXES = 4;   // per level of nesting
 {
   const file = join(dir, 'total-lexes.ts');
-  const lex = 'toks = lexAll(_src, true)[0];';
+  const lex = 'setToks(lexAll(_src, true)[0]);';
   const src = emitParser((await import('../typescript.ts')).default, tsTarget, { recovery: true });
   if (src.split(lex).length !== 2) throw new Error('portable-work: the total parse\'s re-lex is not where the lex count expects it');
   writeFileSync(file, `export const lexes = { n: 0 };\n${src.replace(lex, `lexes.n++; ${lex}`)}`);
