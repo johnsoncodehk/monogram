@@ -1800,7 +1800,11 @@ export function createParser(grammar: Grammar) {
       while (body.type === 'seq' && body.cutAhead === undefined && body.items.length === 1 && !tw && !isMarker(body.items[0]!)) body = body.items[0]!;
       const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr) => boolean;
       if (kind === '?') { match(body); return true; }
-      if (kind === '+' && !match(body)) return false;
+      if (kind === '+') {   // (a first one that took nothing would be the same again: not tried twice, at each level of a nest)
+        const saved = pos, before = list.length;
+        if (!match(body)) return false;
+        if (list.length === before && pos === saved) return true;
+      }
       while (true) {
         const saved = pos, before = list.length;
         if (!match(body)) { pos = saved; break; }

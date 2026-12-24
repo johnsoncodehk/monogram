@@ -2227,6 +2227,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     dfix: (call) => `{ let _m = ${recv}.pos as isize; let _ok = ${call}; ${recv}.dfix(_m, _ok) }`,
     // (what a match of no token left: a shape's markers of a `sep`'s empty items)
     moved: (cond) => (SHAPE_RS && !r ? `{ let q = ${recv}.pos; let c = ${recv}.scratch.len(); (${cond}) && (${recv}.pos > q || { ${recv}.scratch.truncate(c); false }) }` : `{ let q = ${recv}.pos; (${cond}) && ${recv}.pos > q }`),
+    some: (cond, more) => `{ let q = ${recv}.pos;${SHAPE_RS && !r ? ` let c = ${recv}.scratch.len();` : ''} (${cond}) && (if ${recv}.pos > q { ${more} } else { ${SHAPE_RS && !r ? `${recv}.scratch.truncate(c); ` : ''}true }) }`,
     assignTarget: (mask) => `(${recv}.form & ${mask}) != 0`,
     accRun: (cond, af) => `{ let _a = ${recv}.acc; ${recv}.acc = ${af.init}; let _r = (${cond}); if _r { ${recv}.acc_out(${af.low}, ${af.last}); } ${recv}.acc = _a; _r }`,
     // A body guard (parser-ir.ts annotateSteps): star tests it before each attempt inside an

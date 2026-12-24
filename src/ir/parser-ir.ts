@@ -147,7 +147,7 @@ type StepOp =
   | { t: 'look'; id: number; is: boolean; pair?: { first: number; second: number } }   // zero-width: whether ParserIR.lookaheads[id] matches here (is) or does not (!is); pair: it does not where the next token is in tokenSets[first] and the one after it in tokenSets[second] (token-paths.ts lookRefusals)
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
-  | { t: 'seq'; steps: Step[]; share?: number }                 // a grouped sub-sequence (e.g. a star body `(',' Expr)`)
+  | { t: 'seq'; steps: Step[]; share?: number; some?: true }    // some: an `x x*` whose x can match no token (plusOf): after an x that took none, no x* is tried. A grouped sub-sequence (e.g. a star body `(',' Expr)`)
   | { t: 'adjacent' }                                                     // zero-width: the next token begins where the token before it ends (no trivia between; RuleExpr 'adjacent')
   | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
@@ -3080,6 +3080,8 @@ export type StepLowering = {
   fmemo?(id: Kept<number>, cond: string): string;
   // cond, and it took a token: one that took none leaves nothing behind and is no match (an iteration of a repetition, Step.empty).
   moved(cond: string): string;
+  // cond, and after it `more` where it took a token; where it took none it leaves nothing behind (Step.some).
+  some(cond: string, more: string): string;
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
   tokenIs(by: 'lid' | 'kid', id: number, choice: boolean): string;   // the next token has the id: as a choice read it (peekChoice), or as a predictive choice or rule bound it
   peekChoice: string;                            // reads the next token for a choice's guards (before the first try that has one)
@@ -3191,7 +3193,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'look': return s.pair ? `(${L.ahead(s.pair.first, true)} && ${L.second(s.pair.second)} || !${L.look(s.id)})` : `${s.is ? '' : '!'}${L.look(s.id)}`;
     case 'ahead': return L.ahead(s.set, s.is);
     case 'aheadCtx': return s.is ? `(${L.ahead(s.set, true)} || ${L.ctxWord()})` : `(${L.ahead(s.set, false)} && !${L.ctxWord()})`;
-    case 'seq': return `(${conjOf(s.steps, L)})`;
+    case 'seq': return isSome(s) ? L.some(stepExpr(s.steps[0]!, L), stepExpr(s.steps[1]!, L)) : `(${conjOf(s.steps, L)})`;
     case 'sameLine': return L.sameLine(s.flag);
     case 'adjacent': return L.adjacent();
     case 'when': return s.goal ? L.goalWhen(s.mask, s.val) : L.when(s.mask, s.val);
@@ -4261,10 +4263,15 @@ function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: 
 /** Whether a parse ever sets the context word (a `ctx` step anywhere): else it is 0 throughout. */
 /** Whether any step of the plan is an `adjacent` test: the run time it needs (the cursor's
  *  `adjacent`, the recovery engine's REC_S_ADJ, the reuse alignment's gap compare) is printed only then. */
-export const hasAdjacentSteps = (ir: ParserIR): boolean => {
-  const has = (s: Step): boolean => s.t === 'adjacent' || stepKids(s).some(has);
+export const hasAdjacentSteps = (ir: ParserIR): boolean => hasStep(ir, (s) => s.t === 'adjacent');
+const hasStep = (ir: ParserIR, is: (s: Step) => boolean): boolean => {
+  const has = (s: Step): boolean => is(s) || stepKids(s).some(has);
   return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
+/** An `x x*` that tries the x* only after an x that took a token (plusOf). */
+const isSome = (s: Step): boolean => s.t === 'seq' && s.some === true && s.steps.length === 2;
+/** Whether the recovery engine meets one (REC_S_SOME). */
+export const hasSomeSteps = (ir: ParserIR): boolean => hasStep(ir, isSome);
 // The BRACKET CHECK's run time: the cursor's `follow` and `closeAt` (a follow step), `closesBefore` (a bounded arm's test).
 export const hasFollowSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'follow' || stepKids(s).some(has);
@@ -4642,9 +4649,14 @@ function codesToRanges(codes: number[]): CharRange[] {
   return out;
 }
 
-/** `x+`: `x x*`. An x that can match no token: `x*`, which matches the same and tries an x once where it stands. (Twice, a text that
- * fails inside it is read twice again at each level it is nested.) */
-const plusOf = (a: { exprNullable(e: RuleExpr): boolean }, x: RuleExpr, stepOf: (e: RuleExpr) => Step): Step => (a.exprNullable(x) ? { t: 'star', step: stepOf(x) } : { t: 'seq', steps: [stepOf(x), { t: 'star', step: stepOf(x) }] });
+// Whether a step matches wherever it stands. One that can match no token need not: a lookahead, a `sameLine`, a condition can fail.
+const matches = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'ctx') && s.steps.every(matches)) || (s.t === 'alt' && s.branches.some((b) => b.every(matches)));
+/** `x+`: `x x*`. An x that can match no token is tried once where it stands (twice, a text that fails inside it is read twice again at each
+ * level it is nested): where it matches whatever follows, `x*` is the same; where it can fail, the x* is tried only after an x that took a token. */
+const plusOf = (a: { exprNullable(e: RuleExpr): boolean }, x: RuleExpr, stepOf: (e: RuleExpr) => Step): Step => {
+  const star: Step = { t: 'star', step: stepOf(x) };
+  return !a.exprNullable(x) ? { t: 'seq', steps: [stepOf(x), star] } : matches(star.step) ? star : { t: 'seq', steps: [stepOf(x), star], some: true };
+};
 
 // A Pratt rule's alternatives → NUD atoms/brackets/prefix + binary + mixfix LEDs.
 // Binding powers come from the analysis (opTable/prefixOps), single-sourced with the interpreter.
@@ -5646,7 +5658,7 @@ export const REC_RD = 0, REC_PRATT = 1;
 // (REC_S_KEPT: a failure-memo site (planFailMemo): [id, 1 for a cut candidate's arm, its steps])
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_KEPT = 27, REC_S_RECODE = 28, REC_S_RETAG = 29, REC_S_ENDED = 30;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26, REC_S_KEPT = 27, REC_S_RECODE = 28, REC_S_RETAG = 29, REC_S_ENDED = 30, REC_S_SOME = 31;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -5807,7 +5819,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, tr
         return g !== null && g.t === 'sameLine' ? emit(g.flag === undefined ? [REC_S_SAMELINE, s.is ? 1 : 0] : [REC_S_FLAG, g.flag, s.is ? 1 : 0]) : emit([REC_S_LOOK, s.id, s.is ? 1 : 0]); }
       case 'ahead': return emit([REC_S_AHEAD, s.set, s.is ? 1 : 0]);
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
-      case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
+      case 'seq': { if (isSome(s)) { const x = step(s.steps[0]!), more = step(s.steps[1]!); return emit([REC_S_SOME, ref(x), ref(more)]); } const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
       case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE, 1] : [REC_S_FLAG, s.flag, 1]);
       case 'adjacent': return emit([REC_S_ADJ]);
       case 'when': return emit([s.goal ? REC_S_GWHEN : REC_S_WHEN, s.mask, s.val]);

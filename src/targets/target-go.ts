@@ -506,6 +506,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     // expression left to right).
     dfix: (call) => `p.dfix(p.rpPos(), ${call})`,
     moved: (cond) => `func() bool { q := p.pos; return (${cond}) && p.pos > q }()`,
+    some: (cond, more) => `func() bool { q := p.pos; return (${cond}) && (p.pos == q || ${more}) }()`,
     assignTarget: (mask) => `(p.form & ${mask}) != 0`,
     accRun: (cond, af) => `p.accEnd(p.accSwap(${af.init}), ${cond}, ${af.low}, ${af.last})`,
     // A clean body (Step.clean) is attempted without a mark (starC / optC / sepByC). A body that

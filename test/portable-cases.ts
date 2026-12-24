@@ -1858,6 +1858,12 @@ export const CASES: Case[] = [
       ...[['(', '!', ')'], ['<', '!', '>'], ['&', '#', '.']].map(([open, core, close]) => open!.repeat(60) + core + close!.repeat(60))],
   },
   {
+    // `many1` of what can match no token and can still fail: a parser that forgets "once" accepts `=a.`, `[\n]`, `< >` and `%a.`.
+    grammar: 'failsempty', path: './fixtures/failsempty.ts', timed: true,
+    accept: ['', 'a;', '=.;', '[];', '[a b];', '<>;', '<#>;', '<# >;', '<<>;', '<<##>;', '%.;', '%#.;', '%##.;', '();', '(a [b] (=.));', `${'('.repeat(60)}a${')'.repeat(60)};`],
+    reject: ['=a.;', '[\n];', '[\na];', '< >;', '<< #>;', '%a.;', '[a\nb];', '<<# #>;', '%#a.;', '(#);', '(a #);', '(', '=.', ...['#', '=a.', ''].map((x) => `${'('.repeat(60)}${x}${')'.repeat(x ? 60 : 0)};`)],
+  },
+  {
     // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
     // empty entry node (the interpreter's rule: ParserIR.entryEmpty); with tokens, an alternative
     // must advance.
