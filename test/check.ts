@@ -298,8 +298,13 @@ if (!filter && !listOnly && (!job || job === TYPECHECK_JOB)) {
 if (changedMode) {
   const { gateTargetDeps, gateDeps } = await import('./gate-deps.ts');
   const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8' }).split('\n').filter(Boolean);
+  // Where HEAD left `base`: a shallow checkout has no such ref.
+  const forkPoint = (): string => {
+    try { return execFileSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+    catch { console.error(`    The gates are chosen by what changed since ${base}, and git finds no common commit with it here: fetch ${base}, or run the full tier (node test/check.ts).`); process.exit(1); }
+  };
   const changed = new Set(commit ? git('diff', '--name-only', `${commit}^`, commit) : [
-    ...git('diff', '--name-only', `${git('merge-base', base, 'HEAD')[0]}`),
+    ...git('diff', '--name-only', forkPoint()),
     ...git('ls-files', '--others', '--exclude-standard'),
   ]);
   // A change to the runner, the package manifest or the TypeScript setup can affect every gate.

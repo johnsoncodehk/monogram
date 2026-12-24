@@ -850,10 +850,11 @@ export function createParser(grammar: Grammar) {
         // dedicated path that honours optional end tags — content stops at a trigger
         // sibling and the close tag may be omitted (see matchMarkupContainer). For all
         // OTHER elements it reproduces the plain sequence match byte-for-byte.
-        const children = (markupContainer && alt === markupContainer.arm)
+        const from = list.length;
+        const ok = (markupContainer && alt === markupContainer.arm)
           ? matchMarkupContainer()
           : isSeq(alt) ? matchSeq(alt.items) : matchExpr(alt);
-        const node = children && nodeOf(rule, children, alt);
+        const node = ok ? nodeOf(rule, taken(from), alt) : null;
         if (node !== null) settle(saved, bestPos);
         if (node !== null && pos > bestPos) {
           bestNode = node;
@@ -893,8 +894,9 @@ export function createParser(grammar: Grammar) {
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
       const run = (atom: RuleExpr): CstNode | null => {
         pos = saved;
-        const children = matchExpr(atom);
-        if (children === null) return null;
+        const from = list.length;
+        if (!matchExpr(atom)) return null;
+        const children = taken(from);
         const startOff = children.length > 0 ? childOffset(children[0]) : offset();
         const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
         const n: CstNode = { rule: rule.name, children, offset: startOff, end: endOff };
@@ -928,23 +930,22 @@ export function createParser(grammar: Grammar) {
           const nll = contNotLeftLeaf.get(cont);
           if (nll !== undefined && nll.has(headLeafText(node))) continue;
           pos = contSaved;
-          let children = matchSeq(cont);
+          const from = list.length;
+          add(node);
+          let ok = matchSeq(cont);
           // Mixfix operand re-bind (same fix parsePratt uses): a continuation of the
           // shape `<lit> $self <lit> …` (e.g. the conditional type `extends $ ? $ : $`)
           // can have its inner operand over-consume the separator the operator needs
           // (an `infer U extends T ? …` swallowing the conditional's `?`). Retry it
           // capped so the operand stops before that separator.
-          if (children === null) {
+          if (!ok) {
             const mix = contMixfix.get(cont);
-            if (mix) { pos = contSaved; children = matchMixfixLed({ items: cont }, rule.name, mix); }
+            if (mix) { pos = contSaved; ok = matchMixfixLed({ items: cont }, rule.name, mix); }
           }
-          if (children !== null) {
-            node = {
-              rule: rule.name,
-              children: [node, ...children],
-              offset: node.offset,
-              end: children.length > 0 ? childEnd(children[children.length - 1]) : node.end,
-            };
+          if (!ok) cut(from);
+          else {
+            const children = taken(from);
+            node = { rule: rule.name, children, offset: node.offset, end: childEnd(children[children.length - 1]) };
             built(node, contAlts[ci]!);
             if (tailClosingLeds.has(cont)) tailClosed = true;
             continue outer;
@@ -1053,7 +1054,8 @@ export function createParser(grammar: Grammar) {
       const runCut = (nud: RuleExpr): CstChild[] | null => {
         const prev = cutHit; cutHit = false;
         const bp = nudBpOf.get(nud), cut = nud.cut!;
-        const ch = bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp);
+        const from = list.length;
+        const ch = (bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp)) ? taken(from) : null;
         const hit = cutHit; cutHit = prev;
         if (hit) committed = nud;
         return ch;
@@ -1113,9 +1115,10 @@ export function createParser(grammar: Grammar) {
 
         const nudBp = nudBpOf.get(nud), r = ran.get(nud);
         let children: CstChild[] | null;
+        const from = list.length;
         if (r !== undefined && r[2] === gen) { pos = r[1]; children = r[0]; }
         else if (r !== undefined) children = runCut(nud);
-        else children = nudBp === undefined ? isSeq(nud) ? matchSeq(nud.items) : matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
+        else children = (nudBp === undefined ? isSeq(nud) ? matchSeq(nud.items) : matchExpr(nud) : matchSeqAtBp(items, rule, nudBp)) ? taken(from) : null;
         if (children === null) return null;
         const startOff = children.length > 0 ? childOffset(children[0]) : offset();
         const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
@@ -1191,27 +1194,26 @@ export function createParser(grammar: Grammar) {
           if (!canStart(ledFirst.get(led), tok)) continue;   // first-token dispatch for LED continuations
 
           pos = ledSaved;
-          let children: CstChild[] | null;
+          const from = list.length;
+          add(lhs);
+          let ok: boolean;
           if (lp !== undefined && lp.rhsBp !== null) {
             // Chain-rhs led ('in'/'instanceof'): the trailing self-operand parses at the
             // level's bp (left-chaining like a ladder op), not as a full expression.
-            children = matchSeqAtBp(led.items, rule, lp.rhsBp);
+            ok = matchSeqAtBp(led.items, rule, lp.rhsBp);
           } else {
-            children = matchSeq(led.items);
+            ok = matchSeq(led.items);
           }
           // Mixfix operand re-bound: if a `<L1> $ <L2> …` LED failed, the inner
           // operand may have over-consumed the L2 it needs — retry it capped.
-          if (children === null && ledMixfix.has(led)) {
+          if (!ok && ledMixfix.has(led)) {
             pos = ledSaved;
-            children = matchMixfixLed(led, rule.name, ledMixfix.get(led)!);
+            ok = matchMixfixLed(led, rule.name, ledMixfix.get(led)!);
           }
-          if (children !== null) {
-            lhs = {
-              rule: rule.name,
-              children: [lhs, ...children],
-              offset: lhs.offset,
-              end: children.length > 0 ? childEnd(children[children.length - 1]) : lhs.end,
-            };
+          if (!ok) cut(from);
+          else {
+            const children = taken(from);
+            lhs = { rule: rule.name, children, offset: lhs.offset, end: childEnd(children[children.length - 1]) };
             built(lhs, led.expr);
             // CAP PROPAGATION through a trailing operand: a node whose rightmost child is a
             // self operand parsed as a full expression that returned capped is itself capped
@@ -1315,66 +1317,79 @@ export function createParser(grammar: Grammar) {
 
     // A sequence ending in a self operand read at `bp` (a chain-rhs led; a NUD of a rule ladder):
     // the items before it as written, then the operand at that bp. A failure leaves `pos` as it was.
-    function matchSeqAtBp(items: RuleExpr[], rule: RuleDecl, bp: number): CstChild[] | null {
-      const saved = pos;
-      const head = matchSeq(items.slice(0, -1));
-      const rhs = head !== null ? parsePratt(rule, bp) : null;
-      if (rhs === null) { pos = saved; return null; }
-      return [...head!, rhs];
+    function matchSeqAtBp(items: RuleExpr[], rule: RuleDecl, bp: number): boolean {
+      const saved = pos, from = list.length;
+      const rhs = matchSeq(items.slice(0, -1)) ? parsePratt(rule, bp) : null;
+      if (rhs === null) { pos = saved; cut(from); return false; }
+      add(rhs);
+      return true;
+    }
+
+    // What the match functions below find goes to one list, in the order of the text. A match adds its children and is true,
+    // or is false and leaves the list as it found it; whoever builds a node takes what was added since its start.
+    const list: CstChild[] = [];
+    function add(child: CstChild): void { list.push(child); }
+    function found(child: CstChild | null): boolean { if (child === null) return false; list.push(child); return true; }
+    // Back to `from` members. A child left above the mark would be held for as long as the parse runs.
+    function cut(from: number): void { while (list.length > from) list.pop(); }
+    function taken(from: number): CstChild[] {
+      const n = list.length - from;     // most nodes have one or two children
+      const children = n === 1 ? [list[from]!] : n === 2 ? [list[from]!, list[from + 1]!] : list.slice(from);
+      cut(from);
+      return children;
     }
 
     // A rule's reference
-    function matchRule(expr: RuleExpr & { type: 'ref' }): CstChild[] | null {
+    function matchRule(expr: RuleExpr & { type: 'ref' }): boolean {
       // Skip the rule entirely if the lookahead can't begin it (and it can't
       // match empty) — avoids speculatively parsing+failing rules like
       // DecoratorExpr/TypeParams at every position.
-      if (!ruleMightStart(expr.name, peek())) return null;
+      if (!ruleMightStart(expr.name, peek())) return false;
       const outerPrev = assignTargetPrev; assignTargetPrev = undefined;   // a rule's body starts with no node before it
       const rule = ruleNamed(expr.name);   // parseRule, without its frame
       const node = memoized.has(expr.name) ? parseMemo(rule) : parseNonRec(rule);
       assignTargetPrev = outerPrev;
       if (node && tw) tw.produced(node, expr);
-      return node ? [node] : null;
+      return found(node);
     }
 
-    // Match a RuleExpr, return children or null.
+    // Match a RuleExpr.
     // How deep a text may nest is how many frames of the native stack a level takes: what only wraps
     // one expression (a group, a sequence of one) is read in place, and the cases that never recurse
     // through a rule are in matchTest, so that their locals are not in every level's frame. A sequence and
     // a rule's reference go past this function where the caller can tell them (isSeq, isRule).
-    function matchExpr(expr: RuleExpr): CstChild[] | null {
+    function matchExpr(expr: RuleExpr): boolean {
       for (;;) switch (expr.type) {
         case 'literal': {
           const leaf = matchLiteral(expr.value);
-          return leaf ? [leaf] : null;
+          return found(leaf);
         }
         case 'ref': {
           if (tokenNames.has(expr.name)) {
             // A template reference (it carries its hole rule): also an interpolated template
             if (expr.hole !== undefined) {
               const tmpl = parseTemplateExpr(expr.hole, expr.cooked);
-              return tmpl ? [tmpl] : null;
+              return found(tmpl);
             }
             // templateStart: the one token a template begins with (the whole literal, or its head)
             const leaf = matchToken(expr.name) ?? (expr.head ? matchToken('$templateHead') : null);
-            return leaf ? [leaf] : null;
+            return found(leaf);
           }
           return matchRule(expr);
         }
         case 'seq':
           // A commit point (RuleExpr.cutAhead): zero-width; sets cutHit where its `ahead` follows.
-          if (expr.cutAhead !== undefined) { const at = pos; if (matchSeq(expr.cutAhead) !== null) cutHit = true; pos = at; return []; }
+          if (expr.cutAhead !== undefined) { const at = pos, from = list.length; if (matchSeq(expr.cutAhead)) cutHit = true; pos = at; cut(from); return true; }
           if (expr.items.length === 1 && !tw && !isMarker(expr.items[0]!)) { expr = expr.items[0]!; continue; }
           return matchSeq(expr.items);
         case 'alt': {
           const saved = pos;
           for (const item of expr.items) {
             pos = saved;
-            const result = isRule(item) ? matchRule(item) : matchExpr(item);
-            if (result !== null) return result;
+            if (isRule(item) ? matchRule(item) : matchExpr(item)) return true;
           }
           pos = saved;
-          return null;
+          return false;
         }
         case 'quantifier':
           return matchQuantifier(expr.body, expr.kind);
@@ -1384,14 +1399,14 @@ export function createParser(grammar: Grammar) {
           const lvl = atLevelBp(expr);
           if (lvl !== null) {
             const r = (expr.body as { name: string }).name;
-            if (!ruleMightStart(r, peek())) return null;
+            if (!ruleMightStart(r, peek())) return false;
             const outerPrev = assignTargetPrev; assignTargetPrev = undefined;
             const node = parsePratt(ruleByName.get(r)!, lvl);
             assignTargetPrev = outerPrev;
-            return node ? [node] : null;
+            return found(node);
           }
           // A `when` group exists only where its condition holds over the word in force.
-          if (expr.when !== undefined) { const w = whenOf(expr.when); if ((ctxWord & w.mask) !== w.val) return null; }
+          if (expr.when !== undefined) { const w = whenOf(expr.when); if ((ctxWord & w.mask) !== w.val) return false; }
           // A `ctx` group parses its body in the word its equations make, then puts back the one in force.
           if (expr.ctx !== undefined) {
             const e = eqOf(expr.ctx);
@@ -1412,99 +1427,95 @@ export function createParser(grammar: Grammar) {
     const isMarker = (e: RuleExpr): boolean => e.type === 'op' || e.type === 'prefix' || e.type === 'postfix';
 
     // The zero-width tests
-    function matchTest(expr: RuleExpr): CstChild[] | null {
+    function matchTest(expr: RuleExpr): boolean {
       switch (expr.type) {
         case 'not': {
-          // Zero-width negative lookahead: succeed (no children) iff the body
+          // Zero-width negative lookahead: succeed (nothing added) iff the body
           // does NOT match here; never consume input either way.
           const kw = notKwSet(expr);
           if (kw) {                                              // fast path: one membership test
             const tok = peek();
             const hit = !!tok && tok.type !== '' && tokenNames.has(tok.type) && (kw.kw.has(tok.text) || kw.ctxw.some((w) => (ctxWord & w.mask) === w.val && w.text === tok.text));
-            return hit ? null : [];
+            return !hit;
           }
-          const saved = pos;
-          const m = matchExpr(expr.body);
-          pos = saved;
-          return m === null ? [] : null;
+          const saved = pos, from = list.length;
+          const hit = matchExpr(expr.body);
+          pos = saved; cut(from);
+          return !hit;
         }
         case 'sameLine': {
-          // Zero-width "no LineTerminator here": succeed (no children) iff the
+          // Zero-width "no LineTerminator here": succeed (nothing added) iff the
           // next token isn't preceded by a newline. At EOF there's no token to
           // continue onto, so the assertion fails (nothing same-line follows).
           const tok = peek();
-          return tok && !tok.newlineBefore ? [] : null;
+          return !!tok && !tok.newlineBefore;
         }
         case 'adjacent': {
-          // Zero-width "nothing between": succeed (no children) iff the next token begins where the
+          // Zero-width "nothing between": succeed (nothing added) iff the next token begins where the
           // token before it ended (no white space, no comment between). With no token before (the
           // first) or none after (end of input) nothing is adjacent: it fails.
           const tok = peek();
-          if (!tok || pos === 0) return null;
+          if (!tok || pos === 0) return false;
           const prev = tokens[pos - 1];
-          return prev.offset + prev.text.length === tok.offset ? [] : null;
+          return prev.offset + prev.text.length === tok.offset;
         }
         case 'noCommentBefore': {
-          // Zero-width "no comment was skipped before the next token": succeed (no children) iff the
+          // Zero-width "no comment was skipped before the next token": succeed (nothing added) iff the
           // next token isn't flagged `commentBefore`. At EOF there is no continuation, so it fails.
           const tok = peek();
-          return tok && !tok.commentBefore ? [] : null;
+          return !!tok && !tok.commentBefore;
         }
         case 'noMultilineFlowBefore': {
-          // Zero-width "the flow collection that just closed was single-line": succeed (no children)
+          // Zero-width "the flow collection that just closed was single-line": succeed (nothing added)
           // iff the next token isn't flagged `multilineFlowBefore`. At EOF there is no continuation,
           // so it fails (a multi-line flow can't be an implicit block key — yaml-test-suite C2SP).
           const tok = peek();
-          return tok && !tok.multilineFlowBefore ? [] : null;
+          return !!tok && !tok.multilineFlowBefore;
         }
         case 'notLeftLeaf':
           // The head-leaf LED gate is applied in the Pratt LED loop (not here); the marker is
           // stripped from the LED arm's items, so it never reaches here. As a leaf-position no-op
-          // it consumes nothing and succeeds (returns no children).
-          return [];
+          // it consumes nothing and succeeds (nothing added).
+          return true;
         default:
           // op / prefix / postfix markers are handled by the Pratt parser.
-          return null;
+          return false;
       }
     }
 
-    function matchSeq(items: RuleExpr[]): CstChild[] | null {
-      const saved = pos;
-      const children: CstChild[] = [];
-      if (tw) return matchSeqAssignTargets(items, saved, children);
+    function matchSeq(items: RuleExpr[]): boolean {
+      if (tw) return matchSeqAssignTargets(items);
+      const saved = pos, from = list.length;
       for (const item of items) {
         // Skip op/prefix/postfix markers in sequence (handled by Pratt)
         if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
-        const result = isRule(item) ? matchRule(item) : matchExpr(item);
-        if (result === null) { pos = saved; return null; }
-        children.push(...result);
+        if (!(isRule(item) ? matchRule(item) : matchExpr(item))) { pos = saved; cut(from); return false; }
       }
-      return children;
+      return true;
     }
     // matchSeq in a grammar that declares target contexts (Grammar.assignTargets): a target check
     // reads the last NODE before it, in this sequence or, through an opt / alternation branch /
     // group, in the one enclosing it (`assignTargetPrev`: what the enclosing sequence had matched when
     // it entered the item this sequence belongs to). assign-targets.ts admits a target only
     // where that node is statically one rule's and the portable engine's form register holds it.
-    function matchSeqAssignTargets(items: RuleExpr[], saved: number, children: CstChild[]): CstChild[] | null {
-      const outer = assignTargetPrev;
+    function matchSeqAssignTargets(items: RuleExpr[]): boolean {
+      const saved = pos, from = list.length, outer = assignTargetPrev;
       const last = (): CstChild | undefined => {
-        for (let k = children.length - 1; k >= 0; k--) if (!('tokenType' in children[k]!)) return children[k];
+        for (let k = list.length - 1; k >= from; k--) if (!('tokenType' in list[k]!)) return list[k];
         return outer;
       };
       for (const item of items) {
         if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
         if (item.type === 'assignTarget') {
-          if (!tw!.passes(last(), item.ctx, source)) { pos = saved; return null; }
+          if (!tw!.passes(last(), item.ctx, source)) { pos = saved; cut(from); return false; }
           continue;
         }
         assignTargetPrev = last();
-        const result = isRule(item) ? matchRule(item) : matchExpr(item);
+        const ok = isRule(item) ? matchRule(item) : matchExpr(item);
         assignTargetPrev = outer;
-        if (result === null) { pos = saved; return null; }
-        children.push(...result);
+        if (!ok) { pos = saved; cut(from); return false; }
       }
-      return children;
+      return true;
     }
 
     // The markup container arm (`<tag …> content </tag>`), honouring optional end tags.
@@ -1513,32 +1524,29 @@ export function createParser(grammar: Grammar) {
     // start tag and the close tag may be omitted. Reproduces the exact flat child list the
     // generic match would (open punctuation + name + attrs + content nodes + close), so the
     // CST — and every test that walks it — is unchanged for already-supported input.
-    function matchMarkupContainer(): CstChild[] | null {
+    function matchMarkupContainer(): boolean {
       const c = markupContainer!;
-      const saved = pos;
-      const children: CstChild[] = [];
+      const saved = pos, from = list.length;
 
       // The tokens items[i] matched, as the names are compared: one text per token (blanks and comments
       // between them do not count), lowercased where the grammar says so (ElementRegion.ignoreNameCase).
-      const name = (from: number) => tokens.slice(from, pos).map((t) => (c.ignoreCase ? t.text.toLowerCase() : t.text));
+      const name = (first: number) => tokens.slice(first, pos).map((t) => (c.ignoreCase ? t.text.toLowerCase() : t.text));
       // items[from .. to-1] in order; the name read at items[at].
-      const run = (from: number, to: number, at: number): string[] | null => {
+      const run = (first: number, to: number, at: number): string[] | null => {
         let named: string[] = [];
-        for (let i = from; i < to; i++) {
+        for (let i = first; i < to; i++) {
           const item = c.items[i];
           if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
           const start = pos;
-          const result = matchExpr(item);
-          if (result === null) return null;
+          if (!matchExpr(item)) return null;
           if (i === at) named = name(start);
-          children.push(...result);
         }
         return named;
       };
 
       // Open tag: items[0 .. contentIdx-1]  (tagOpen, Name, many(Attr), …, tagClose).
       const openName = run(0, c.contentIdx, c.openNameIdx);
-      if (openName === null) { pos = saved; return null; }
+      if (openName === null) { pos = saved; cut(from); return false; }
 
       const triggers = c.optionalEnd.get(openName.join(''));
 
@@ -1550,27 +1558,25 @@ export function createParser(grammar: Grammar) {
       const contentBody = (c.items[c.contentIdx] as { body: RuleExpr }).body;
       while (true) {
         if (triggers && atTriggerStartTag(triggers)) break;
-        const before = pos;
-        const result = matchExpr(contentBody);
-        if (result === null) { pos = before; break; }
-        if (result.length === 0 && pos === before) break;
-        children.push(...result);
+        const before = pos, listedBefore = list.length;
+        if (!matchExpr(contentBody)) { pos = before; break; }
+        if (list.length === listedBefore && pos === before) break;
       }
 
       // Close tag: items[closeStart .. end]  (tagOpen, closeMarker, Name, tagClose). Match
       // the whole sequence, but only ACCEPT it when the close-tag name is the open-tag name. A
       // mismatched close belongs to an ANCESTOR, so an optional-end element must not greedily consume
       // it (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul).
-      const beforeClose = pos, kept = children.length;
+      const beforeClose = pos, kept = list.length;
       const closeName = run(c.closeStart, c.items.length, c.closeNameIdx);
-      if (closeName !== null && closeName.length === openName.length && closeName.every((t, i) => t === openName[i])) return children;
-      children.length = kept;
+      if (closeName !== null && closeName.length === openName.length && closeName.every((t, i) => t === openName[i])) return true;
+      cut(kept);
       // No (matching) close tag here. Allowed only for an optional-end element (it was closed
       // by a trigger sibling or an ancestor end tag); a normal element still REQUIRES its close.
       pos = beforeClose;
-      if (triggers) return children;
-      pos = saved;
-      return null;
+      if (triggers) return true;
+      pos = saved; cut(from);
+      return false;
     }
 
     // Is the lookahead a start tag `tagOpen Name…` whose name is in `triggers`? (Used to
@@ -1591,28 +1597,30 @@ export function createParser(grammar: Grammar) {
     // the inner `$self` operand with a position cap so it stops before a `sepLit`
     // token at the *same* bracket depth as `openLit`, freeing that token for the
     // operator's own separator, then match `sepLit` and the rest uncapped.
-    // `pos` is at `openLit` on entry. Returns the LED children or null (restored).
-    function matchMixfixLed(led: { items: RuleExpr[] }, ruleName: string, info: MixfixInfo): CstChild[] | null {
+    // `pos` is at `openLit` on entry, and again where it fails.
+    function matchMixfixLed(led: { items: RuleExpr[] }, ruleName: string, info: MixfixInfo): boolean {
       const parseOperand = (): CstNode | null => {
         if (info.eq === null) return parseRule(ruleName);
         const outer = ctxWord; ctxWord = (ctxWord & info.eq.keep) | info.eq.set;
         try { return parseRule(ruleName); } finally { ctxWord = outer; }
       };
-      const saved = pos;
-      if (info.pre.length > 0 && matchSeq(info.pre) === null) { pos = saved; return null; }
+      const saved = pos, from = list.length;
+      const none = (): boolean => { pos = saved; cut(from); return false; };
+      if (info.pre.length > 0 && !matchSeq(info.pre)) return none();
       const openLeaf = matchLiteral(info.openLit);
-      if (!openLeaf || (info.mid.length > 0 && matchSeq(info.mid) === null)) { pos = saved; return null; }
+      if (!openLeaf || (info.mid.length > 0 && !matchSeq(info.mid))) return none();
+      cut(from);   // what the retry makes is the opener, the operand, the separator and the rest
       const afterOpen = pos;
 
       // Greedy parse of the operand, to (a) confirm the separator is missing right
       // after it (otherwise the failure is elsewhere → don't apply) and (b) bound
       // the scan window.
       const operand = parseOperand();
-      if (!operand) { pos = saved; return null; }
+      if (!operand) return none();
       const greedyEnd = pos;
       // If the separator DOES match here, the LED's failure was later in `rest`,
       // not operand over-consumption — re-bounding wouldn't help.
-      if (matchLiteral(info.sepLit)) { pos = saved; return null; }
+      if (matchLiteral(info.sepLit)) return none();
 
       // Candidate separator positions: `sepLit` tokens at bracket depth 0 within
       // (afterOpen, greedyEnd). A nested same-shape operator (e.g. a nested
@@ -1641,65 +1649,39 @@ export function createParser(grammar: Grammar) {
           i = at(oi);
           if (reOperand && pos === i) {
             const sepLeaf = matchLiteral(info.sepLit);
-            const rest = sepLeaf ? matchSeq(led.items.slice(info.restAt)) : null;
-            if (rest !== null) return [openLeaf, reOperand, sepLeaf!, ...rest];
+            if (sepLeaf) { add(openLeaf); add(reOperand); add(sepLeaf); if (matchSeq(led.items.slice(info.restAt))) return true; cut(from); }
           }
           i = at(oi + 1) - 1;
           end = at(oEnd);
         }
       }
 
-      pos = saved;
-      return null;
+      return none();
     }
 
-    function matchQuantifier(body: RuleExpr, kind: '*' | '+' | '?'): CstChild[] | null {
+    function matchQuantifier(body: RuleExpr, kind: '*' | '+' | '?'): boolean {
       while (body.type === 'seq' && body.cutAhead === undefined && body.items.length === 1 && !tw && !isMarker(body.items[0]!)) body = body.items[0]!;
-      const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr) => CstChild[] | null;
-      if (kind === '?') {
-        const result = match(body);
-        return result ?? [];
-      }
-      if (kind === '*') {
-        const children: CstChild[] = [];
-        while (true) {
-          const saved = pos;
-          const result = match(body);
-          if (result === null) { pos = saved; break; }
-          if (result.length === 0 && pos === saved) break;
-          children.push(...result);
-        }
-        return children;
-      }
-      // kind === '+'
-      const first = match(body);
-      if (first === null) return null;
-      const children: CstChild[] = [...first];
+      const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr) => boolean;
+      if (kind === '?') { match(body); return true; }
+      if (kind === '+' && !match(body)) return false;
       while (true) {
-        const saved = pos;
-        const result = match(body);
-        if (result === null) { pos = saved; break; }
-        if (result.length === 0 && pos === saved) break;
-        children.push(...result);
+        const saved = pos, before = list.length;
+        if (!match(body)) { pos = saved; break; }
+        if (list.length === before && pos === saved) break;
       }
-      return children;
+      return true;
     }
 
-    function matchSep(element: RuleExpr, delimiter: string): CstChild[] | null {
+    function matchSep(element: RuleExpr, delimiter: string): boolean {
       // sep = (element (delimiter element)*)?
       const saved = pos;
-      const first = matchExpr(element);
-      if (first === null) { pos = saved; return []; }
-      const children: CstChild[] = [...first];
+      if (!matchExpr(element)) { pos = saved; return true; }
       while (true) {
         const delimSaved = pos;
-        const delimLeaf = matchLiteral(delimiter);
-        if (!delimLeaf) { pos = delimSaved; break; }
-        const next = matchExpr(element);
-        if (next === null) { children.push(delimLeaf); break; }   // trailing delimiter OK
-        children.push(delimLeaf, ...next);
+        if (!found(matchLiteral(delimiter))) { pos = delimSaved; break; }
+        if (!matchExpr(element)) break;   // trailing delimiter OK
       }
-      return children;
+      return true;
     }
 
     // Entry
