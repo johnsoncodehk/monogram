@@ -123,7 +123,7 @@ export function kindOf(t: RoleToken, text: string): Kind {
   if (role === 'property.access' && ts.isBindingElement(p)) return as('key of a pattern');
   if (role.startsWith('value.') || role === 'property.access' || role === 'type.qualifier' || role === 'class.heritage') {
     // two places a theme may tell apart (`a` alone, and the `a` of `a.b`), and the names their writer marked as constants
-    const object = (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p.parent) && p.parent.expression === p) || (ts.isQualifiedName(p) && p.left === n);
+    const object = (ts.isPropertyAccessExpression(p) && (p.expression === n || (ts.isPropertyAccessExpression(p.parent) && p.parent.expression === p))) || (ts.isQualifiedName(p) && p.left === n);
     // (one capital letter is a constant to some and a type or a component to others)
     const letter = /^[A-Z]$/.test(word), capitals = !letter && /^[A-Z][A-Z0-9_$]+$/.test(word);
     return as(`${role}${letter ? ', one letter' : capitals ? ' in capitals' : ''}${object ? ', with a member read from it' : ''}`, undefined, capitals && !object ? t.parent : '', !letter);
@@ -277,6 +277,7 @@ const CASES: [lang: Lang, code: string, token: string, scopes: string, other: st
   // both are true, though many themes draw them differently
   ['ts', 'a.b;', 'a', 'variable.other.readwrite', 'variable.other.object', ''],
   ['ts', 'a(b);', '(', 'punctuation.bracket.round', 'meta.brace.round', ''],
+  ['ts', 'f(a.b).c;', 'a', 'entity.name.function', 'variable.other.object', 'dark-plus light-plus monokai github-dark github-light one-dark-pro dracula night-owl catppuccin-mocha'],       // (the object of a member drawn as a call is lost all the same)
   ['tsx', 'x = <A.B />;', '.', 'punctuation.accessor', 'support.class.component', ''],
   ['ts', 'console.log(a);', 'console', 'support.variable', 'variable.other.object', ''],            // plain in One Dark Pro: the theme has no colour for it
   ['ts', '@a class B {}', 'a', 'entity.name.function.decorator', 'variable.other.readwrite', ''],
@@ -294,6 +295,12 @@ const ALIKE: [lang: Lang, a: string, tokenA: string, b: string, tokenB: string, 
   ['ts', 'a.b!();', 'b', 'a.b();', 'b', true],
   ['ts', 'let a: B.C;', '.', 'a = b.c;', '.', true],
   ['ts', 'f(a);', 'a', 'a.b;', 'a', false],                      // themes may tell an object from a plain variable
+  // (a member is read from the call, the element, the bracket, the text; not from the name in it)
+  ...['f(a).b;', 'f(a)?.b;', 'new A(a).c;', 'c[a].d;', 'a[0].c;', '(a).b;', '[a].b;', '`${a}`.b;'].flatMap((code): [Lang, string, string, string, string, boolean][] =>
+    [['ts', code, 'a', 'f(a);', 'a', true], ['ts', code, 'a', 'a.b;', 'a', false]]),
+  // (and it is read from the name here, wherever the name stands)
+  ...['f(a.b).c;', 'a?.b;', 'c[a.b].d;', '`${a.b}`.c;', '(a.b).c;'].map((code): [Lang, string, string, string, string, boolean] => ['ts', code, 'a', 'a.b;', 'a', true]),
+  ['ts', 'a.b.c;', 'b', 'a.b;', 'b', false],
   ['ts', 'f(MIN);', 'MIN', 'f({ a: MAX });', 'MAX', true],
   ['ts', 'f(a);', 'a', 'f(MAX);', 'MAX', false],                 // a constant, its writer says
   ['ts', 'a(b);', '(', 'function a() {}', '(', false],           // punctuation is asked for nothing

@@ -376,11 +376,11 @@ the way it is written. All four sets, Monogram before and after 2026-12-24, and 
 
 | Language | Tokens | Before | Now | VS Code's grammar |
 |---|---:|---:|---:|---:|
-| TypeScript | 7,148,700 | 291,199 (4.07%) | 6,819 (0.10%) | 44,510 (0.62%) |
-| TSX | 2,916,664 | 86,201 (2.96%) | 1,498 (0.05%) | 15,945 (0.55%) |
-| JavaScript | 3,385,780 | 108,151 (3.19%) | 1,877 (0.06%) | 13,931 (0.41%) |
-| JSX | 577,762 | 17,813 (3.08%) | 260 (0.05%) | 3,542 (0.61%) |
-| All four | 14,028,906 | 503,364 (3.59%) | 10,454 (0.07%) | 77,928 (0.56%) |
+| TypeScript | 7,148,700 | 291,199 (4.07%) | 6,819 (0.10%) | 30,437 (0.43%) |
+| TSX | 2,916,664 | 86,201 (2.96%) | 1,498 (0.05%) | 9,902 (0.34%) |
+| JavaScript | 3,385,780 | 108,151 (3.19%) | 1,877 (0.06%) | 6,128 (0.18%) |
+| JSX | 577,762 | 17,813 (3.08%) | 260 (0.05%) | 2,134 (0.37%) |
+| All four | 14,028,906 | 503,364 (3.59%) | 10,454 (0.07%) | 48,601 (0.35%) |
 
 So the generated grammars had about six times as many of these faults as VS Code's, and now have fewer in each of the four languages. Two thirds of the tokens gone were the keys of objects (`a` in `{ a: 1 }`):
 they had a variable's name beside their own, and with it another colour in Solarized Dark, and in JavaScript in Night Owl. Then came words with a scope that themes do not know (`new`, `typeof`, `extends`, `undefined`, `++`), then the `[]` behind a type, which had the colour of an operator, and the `.` and `...` in one, which had no scope. The last were the `*` of
