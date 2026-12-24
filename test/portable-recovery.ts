@@ -769,11 +769,14 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // 328,133 -> 331,716 (n = 1,024), TS and Go (Rust 73,674 -> 74,569 at n = 256; lane job 49058854687): the
   // statement-level repairs the attempts walk try the switch's clause lists. With the switch change alone reverted the
   // steps were master's (lane job 49050018931), so it is that change, not the optional chain's; per token flat in n.
+  // brace, records scanned 168 -> 178.2 (land/recovery-measure-first): the memo's key holds the open windows as a set, and looking for a
+  // window that stands in the list twice walks the windows before it. 425,218 -> 453,407 (n = 256) and 1,823,903 (n = 1,024): flat in n.
+  // The same attempts, diagnostics and steps; the whole counted work of these texts rises by 0.46 %.
   javascript: [
     ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.5, 10.1],
     ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.5, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.4, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.4, 168],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.4, 178.2],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.4, 178.2],
     // methods: each damaged method doubled the work of one attempt (5,833,734 steps, 905,020 records scanned per token) until a scope kept
     // its matches from the 8th bar on (recovery-family.ts KEEP_AT): the text is short because the failure is exponential.
     ['methods 14', `{\n${'a(p) { b; }\n'.repeat(14)}z(max;`, 31, 72, 175.3, 4190],

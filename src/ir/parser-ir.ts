@@ -5663,6 +5663,23 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // order: 1 where the native candidate carries the hooks (slashReaders' arm)]]; nud 1: its NUD
 // demands the regex token at a slash literal, led 1: its LED loop demands division at the regex token.
 export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; slash: number; ended: boolean };
+/** Whether a rule can stand inside itself. Where none can, a parse nests to a fixed depth, and the work a build undoes cannot double with the
+ * text: the recovery interpreter then has no measured build (recovery-family.ts PASS_PICK). A Pratt rule counts as one that can. */
+export function rulesNest(ir: ParserIR): boolean {
+  // (every object under a body, a lookahead's own steps with them)
+  const into = (x: unknown, out: Set<string>, seen: Set<object>): void => {
+    if (typeof x !== 'object' || x === null || seen.has(x)) return;
+    seen.add(x);
+    const s = x as Partial<Step> & { name?: string; hole?: string };
+    if ((s.t === 'rule' || s.t === 'ruleBp') && s.name !== undefined) out.add(s.name);
+    if (s.t === 'tok' && s.hole !== undefined) out.add(s.hole);
+    for (const y of Object.values(x)) into(y, out, seen);
+  };
+  const at = new Map(ir.rules.map((r) => { const out = new Set<string>(); into(ruleBodies(r), out, new Set()); return [r.name, out] as const; }));
+  const open = new Set<string>(), done = new Set<string>();
+  const back = (n: string): boolean => { if (open.has(n)) return true; if (done.has(n)) return false; open.add(n); const b = [...at.get(n) ?? []].some(back); open.delete(n); done.add(n); return b; };
+  return ir.rules.some((r) => r.kind === 'pratt' || back(r.name));
+}
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:

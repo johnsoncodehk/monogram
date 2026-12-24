@@ -587,6 +587,36 @@ const TOTAL_GROWTH = 1.5;
   }
   summary.push(`nestedentry ts total parsing: ${Object.keys(NESTED).length} shapes, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
 }
+// ── Total parsing where every level or sibling doubled the work (recovery-family.ts KEEP_STEPS, riDry, riWinDup) ──
+// `<div className=>` typed over a list of elements read every later element twice at each second one, and a file of 5,872 characters
+// did not end; the other shapes did the same per level of nesting. The trees were right, so only a count sees it: the parser is
+// stopped at the limit, since without the cure the text does not end.
+const TOTAL_STEPS = 60_000, TOTAL_SCANNED = 15_000_000;
+{
+  const file = join(dir, 'typescriptreact-total.ts');
+  const step = '  _steps = _steps + 1;';
+  const src = emitParser((await import('../typescriptreact.ts')).default, tsTarget, { recovery: true });
+  if (src.split(step).length !== 2) throw new Error('portable-work: the interpreter\'s step count is not where the limit expects it');
+  writeFileSync(file, src.replace(step, `${step} if (_steps > ${TOTAL_STEPS} || _scanned > ${TOTAL_SCANNED}) throw new Error('past the limit');`));
+  const m = await import(file);
+  const DOUBLED: [string, string][] = [
+    ['32 elements after `<div className=>`', `f(){<div className=>\n${'<a/>\n'.repeat(32)}</div>\n}\n`],
+    ['`(a=` 32 deep', `x=${'(a='.repeat(32)}`],
+    ['`({a=` 32 deep', `x=${'({a='.repeat(32)}`],
+    ['`{[a<` 32 deep', `x=${'{[a<'.repeat(32)}`],
+    ['`<a>{(yield` 16 deep', `x=${'<a>{(yield '.repeat(16)}`],
+    ['`async` 32 times', `x=${'async '.repeat(32)}`],
+    ['`{(a:` 10 deep', `x=${'{(a:'.repeat(10)}${')=>b}'.repeat(10)}`],
+    ['`<a b={(c, ` 16 deep', '<a b={(c, '.repeat(16)],
+    ['nested JSX with arrows in its attributes, 8 deep', '<A b={(\n  <C d={(e) => (\n'.repeat(8)],
+  ];
+  for (const [n, text] of DOUBLED) {
+    let said = '';
+    try { const t = m.parseTotal(text, m.cstBuilder); if (t.root === null || t.errors.length === 0) said = 'not recovered'; } catch (e) { said = (e as Error).message; }
+    check(`typescriptreact ts: ${n}, broken — total parsing ends within ${TOTAL_STEPS} steps`, said === '', said);
+  }
+  summary.push(`typescriptreact ts total parsing: ${DOUBLED.length} shapes that doubled per level or sibling, each within ${TOTAL_STEPS} steps`);
+}
 // ── Total parsing's re-lexes (trail.algo.ts relexKept) ──
 // A demand re-lexes the text, and the attempts of a text with an error undo their demands and make them again: the
 // token lists they go between are few and kept. Where they are not found again every answer is the same and only the
