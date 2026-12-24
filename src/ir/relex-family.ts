@@ -1540,7 +1540,10 @@ function windowRelexStepFn(m: RelexMode): Fn {
     ...(m.total && m.regex ? [if_(gt(len('carried'), I(0)), [set('newToks', call('relexCarried', 'newToks', 'carried', sub(add('rb', len('win')), oIdx)))])] : []),
     ...(m.total && m.stays && m.cutNone ? [let_('flagN', 'int', len('flags'))] : []),
     ...(m.total ? [let_('newFlags', 'ints', call(FLAG_SPLICE_FN, 'newText', ...(m.cutNone ? ['newToks'] : []), 'newTk', 'flags', 'rb', oIdx, len('win')))] : []),
-    // (a body was cut to nothing, or is no more: the tokens the parse reads are the same, the strict lex is not)
+    // A raw body was cut to nothing, or is no more (relexCutBody): the document's strict error is another one, so it parses again. The kept TREE is
+    // right even then: the recovering parse reads the total tokens alone, by relexHeld's list of what it reads of them, and such a cut makes
+    // no token and no diagnostic; a text the strict parse accepts is judged at every edit (the documents' judge). Whatever the tree is made to
+    // read besides (the cut itself, say, for an error of its own) has to be asked here or in relexHeld too.
     ...(m.total && m.stays && m.cutNone ? [if_(ne(len('newFlags'), 'flagN'), [set('held', newList('ints'))])] : []),
     ...(L ? [
       let_('newLook', 'ints', call(nm(m, 'relexLookSplice'), 'newText', ...readLists(m, 'newToks', 'newTk'), ...(m.total ? ['newFlags'] : []), 'look1', 'rb', oIdx, len('win'))),
