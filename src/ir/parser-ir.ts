@@ -27,7 +27,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { typeParameterLists, KIND, kindKey, kindOfKey, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, tokenGates, type TokenGate, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, literalsOf, notCtxWords, notStaticBody, punctNotBeforeOf, tokenGates, type TokenGate, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -867,8 +867,8 @@ function entryGroupOf(rules: RuleIR[], entryName: string, keep: Keep): EntryGrou
   if (!entry || entry.kind !== 'rd' || entry.alts.length !== 1) return null;
   if (rules.some((r) => ruleBodies(r).some((b) => callsNamed(b, entryName)))) return null;
   const alt = entry.alts[0]!;
-  const last = alt[alt.length - 1]!;
-  if (last.t !== 'star' || alt.length > 2) return null;
+  const last = alt.at(-1);
+  if (last?.t !== 'star' || alt.length > 2) return null;
   // Plan B's iteration: the loop token, then the loop rule when it follows.
   const seg = (st: Step): Step | null => (st.t === 'seq' && st.steps.length === 2 && st.steps[0]!.t === 'tok' && st.steps[1]!.t === 'opt' && st.steps[1]!.steps.length === 1 && st.steps[1]!.steps[0]!.t === 'rule' ? st.steps[1]!.steps[0]! : null);
   let calls: Step[], group: EntryGroup;
@@ -924,8 +924,19 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
       else for (const b of subSteps(s)) find(b, false, inRule);
     }
   };
+  // Only a recording form records, and one is called only from the entry rule's and from one such form to the next (formsOf's
+  // siteRules): what only a Pratt rule, a template hole or a lookahead reaches, or nothing does, holds no site.
+  const records = new Set<string>();
+  const enter = (name: string): void => {
+    const r = byName.get(name);
+    if (r?.kind !== 'rd' || records.has(name)) return;
+    records.add(name);
+    const walk = (s: Step): void => { if (s.t === 'rule') enter(s.name); stepKids(s).forEach(walk); };
+    for (const a of r.alts) a.forEach(walk);
+  };
+  enter(entryName);
   // (the entry group's repetition is one site per iteration already: its calls are not sites of their own)
-  for (const r of rds) if (entry === null || r.name !== entryName) for (const a of r.alts) find(a, false, r.name);
+  for (const r of rds) if (records.has(r.name) && (entry === null || r.name !== entryName)) for (const a of r.alts) find(a, false, r.name);
   // Granularity: a row is kept for a CONTAINER only, a callee whose own parse can reach a site (the
   // reuse tree's inner nodes: an element, not an attribute). A callee that holds none is re-parsed
   // with the node around it, reading only its own tokens; a row per such node would cost every
@@ -1639,7 +1650,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
   const tagTokens = (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens'));
   // a tag token whose first units hold a keyword's first carries the keyword's literal id (as the
   // interpreter's lexKwT): the keywords of the grammar's rules
-  const kwFirst = new Set([...grammar.rules.flatMap((r) => collectLiterals(r.body)), ...grammar.precs.flatMap((l) => l.operators.map((o) => o.value))].filter(isKeywordLiteral).map((k) => k.charCodeAt(0)));
+  const kwFirst = new Set(literalsOf(grammar).filter(isKeywordLiteral).map((k) => k.charCodeAt(0)));
   const tagKw = tagTokens.filter((n) => info(grammar.tokens.find((t) => t.name === n)!.pattern).first.some(([a, b]) => [...kwFirst].some((c) => c >= a && c <= b)));
   return {
     tagOpen: el.tagOpen, tagClose: el.tagClose, closeMarker: el.closeMarker,
@@ -1794,11 +1805,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   // Engine-emitted tokens (`never()` pattern — NEWLINE in newline mode) are excluded from the
   // char scanner; the target lexer state machine emits them instead.
   const tokens: LexTok[] = grammar.tokens.filter((t) => !isNeverPat(t.pattern)).map((t) => lexTok(t));
-  const lits = new Set<string>();
-  for (const r of grammar.rules) for (const l of collectLiterals(r.body)) lits.add(l);
-  for (const lv of grammar.precs) for (const o of lv.operators) lits.add(o.value);
   const gtComps = gtComposites(grammar);
-  const puncts = [...lits].filter((l) => !isKeywordLiteral(l) && !gtComps.includes(l)).sort((x, y) => y.length - x.length);
+  const puncts = literalsOf(grammar).filter((l) => !isKeywordLiteral(l) && !gtComps.includes(l)).sort((x, y) => y.length - x.length);
 
   const litTtype = (v: string): '$keyword' | '$punct' => (isKeywordLiteral(v) ? '$keyword' : '$punct');
 
@@ -2677,7 +2685,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     }
     return { lits: [...lits], toks: [...toks] };
   };
-  const failMemo = planFailMemo(rules, shared, { first: anyFirst, apart: disjoint, nullable: nullableList }, keep);
+  const failMemo = planFailMemo(rules, lookaheads, shared, { first: anyFirst, apart: disjoint, nullable: nullableList }, keep);
   const entry = findEntryRule(grammar);
   const entries = extraEntries(grammar, entry, asked, elements?.root ? elements : null, a.firstSets);
   const forms = formsOf(rules, lookaheads, shared.length, entry, sites, entries);
@@ -2698,9 +2706,20 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   const depth = depthPlan(rules, lookaheads, shared, assignTargets?.demand);
   // A guard only some targets take (ruleGuard) does not stand before a counted call: where it refuses, no level is
   // entered, and the target would hold one level more than the others, which enter it before the rule refuses the token.
+  // Nor before a rule that looks further than the token it refuses (`[not(withHoles(Text, Value)), Name, …]`): the strict
+  // error names the furthest token read (rejectDiag), and the others read it.
   if (facts.calleeFirstGuards) {
+    // Whether a lookahead of the steps, or of the rule they begin with, can go on from a token the guard refuses.
+    const looksPast = (steps: readonly Step[], guard: TokenSet, seen = new Set<string>()): boolean => {
+      for (const s of steps) {
+        if (s.t === 'look') { const f = anyFirst(lookaheads[s.id]!); if (f === null || f.lits.some((x) => !guard.lits.includes(x)) || f.toks.some((x) => !guard.toks.includes(x))) return true; }
+        else if (s.t === 'rule' && !seen.has(s.name)) { seen.add(s.name); const r = rules.find((x) => x.name === s.name); return r?.kind === 'rd' && r.alts.some((b, i) => (r.alts.length === 1 || (r.altGuard[i]?.first ?? null) === null) && looksPast(b, guard, seen)); }
+        else if (!zeroWidth(s)) return false;
+      }
+      return false;
+    };
     const settle = (s: Step): void => {
-      if (s.t === 'star' || s.t === 'opt' || s.t === 'sep') { const body = stepKids(s); if (countsFirst(body) && seqFirst(body) === null) delete s.guard; }
+      if (s.t === 'star' || s.t === 'opt' || s.t === 'sep') { const body = stepKids(s); if (s.guard !== undefined && seqFirst(body) === null && (countsFirst(body) || looksPast(body, tokenSets[s.guard]!))) delete s.guard; }
       stepKids(s).forEach(settle);
     };
     for (const b of [...rules, ...(assignTargets?.demand?.rd ?? [])].flatMap(ruleBodies)) b.forEach(settle);
@@ -3158,7 +3177,8 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'tok': {
       const t = L.tok(kidOf(L.ids, s.name));
       if (s.hole === undefined) return t;
-      const c = L.template(s.hole, s.fmemo!, s.tpl);
+      if (s.fmemo === undefined) throw new Error(`failure memo: a template with holes of ${s.hole} has no site: a fault of the generator`);
+      const c = L.template(s.hole, s.fmemo, s.tpl);
       return `(${t.includes(' && ') ? `(${t})` : t} || ${s.lv ? L.level(c) : c})`;
     }
     case 'rule': case 'ruleBp': {
@@ -3516,7 +3536,11 @@ export type MemoSites = { alt: MemoSite[]; nud: MemoSite[]; led: MemoSite[]; tpl
 export type FailMemoPlan = { n: number; of: Map<string, MemoSites>; tpl: Map<string, Kept<number>> };
 const tplKey = (hole: string, cooked: boolean): string => `${hole} ${cooked}`;
 /** The site of a template whose holes `hole` parses; `cooked`: each piece must have a cooked value. */
-export const tplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked = false): Kept<number> => ir.failMemo.tpl.get(tplKey(hole, cooked))!;
+export const tplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked = false): Kept<number> => {
+  const site = ir.failMemo.tpl.get(tplKey(hole, cooked));
+  if (site === undefined) throw new Error(`failure memo: a template with holes of ${hole} has no site: a fault of the generator`);
+  return site;
+};
 const callsRule = (s: Step): boolean => s.t === 'rule' || s.t === 'ruleBp' || (s.t === 'tok' && s.hole !== undefined) || stepKids(s).some(callsRule);
 const canFail = (s: Step): boolean => (s.t === 'star' || s.t === 'opt' || s.t === 'sep' || s.t === 'cut' || s.t === 'recode' || s.t === 'retag' ? false : s.t === 'seq' || s.t === 'ctx' || s.t === 'mk' ? s.steps.some(canFail) : true);
 const failsLate = (steps: readonly Step[]): boolean => {
@@ -3604,7 +3628,7 @@ function followOf(rules: readonly RuleIR[], F: FirstFacts, after: (s: Step, rest
   return new Map([...out].map(([k, x]) => [k, x.any ? null : { lits: [...x.lits], toks: [...x.toks] }]));
 }
 type FirstFacts = { first: (steps: Step[]) => FirstSig; apart: (a: FirstSig, b: FirstSig) => boolean; nullable: (steps: Step[]) => boolean };
-function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: FirstFacts, keep: Keep): FailMemoPlan {
+function planFailMemo(rules: readonly RuleIR[], lookaheads: readonly Alt[], shared: readonly Step[], F: FirstFacts, keep: Keep): FailMemoPlan {
   const twice = twiceEntered(rules, F.nullable), ends = operandEnds(rules, F.nullable);
   let n = 0;
   const of = new Map<string, MemoSites>(), tpls = new Map<string, Kept<number>>(), ids = new Map<string, Kept<number>>();
@@ -3738,6 +3762,9 @@ function planFailMemo(rules: readonly RuleIR[], shared: readonly Step[], F: Firs
     for (const c of r.kind === 'pratt' ? r.nudCut ?? [] : []) if (c.run !== undefined) mark(c.run);
   }
   shared.forEach(mark);
+  // (a template that is only looked at is read by its building form too, which is a site)
+  const looked = (s: Step): void => { if (s.t === 'tok' && s.hole !== undefined) s.fmemo = tpl(s.hole)!; stepKids(s).forEach(looked); };
+  lookaheads.forEach((b) => b.forEach(looked));
   return { n, of, tpl: tpls };
 }
 /** A SHARED START: two leds one after the other in the loop that begin with the same steps, one of them a rule call (`a<…>(…)`
@@ -5382,7 +5409,6 @@ export function lidWordByte(b: number): boolean {
  *  than given a type of its own. */
 export function sepDelimLid(plan: LexIdPlan, delim: string): number {
   const lid = lidOf(plan, delim);
-  if (lid >= plan.kwLid) throw new Error(`sep delimiter ${JSON.stringify(delim)} is a word: the portable targets match a delimiter as punctuation`);
   if (plan.gtComps.includes(delim)) throw new Error(`sep delimiter ${JSON.stringify(delim)} is a composed '>' literal: the portable targets match a delimiter as one token`);
   return lid;
 }

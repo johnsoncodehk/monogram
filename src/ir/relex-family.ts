@@ -1698,6 +1698,13 @@ export const relexEditsArgs = (ir: ParserIR, a: { text: string; toks: string; tk
 export const relexEditsTotalArgs = (ir: ParserIR, a: Omit<Parameters<typeof relexEditsArgs>[1], 'lim'> & { flags: string; stay?: string }): string[] =>
   [...(relexMode(ir).window ? [a.text, a.toks, a.tk, a.look, a.flags, a.edits, ...(a.stay === undefined ? [] : [a.stay]), a.check] : [a.text, a.tkRead, a.edits]), ...(lexReadsGoal(ir) ? [a.goal] : [])];
 /** Whether the grammar's relexEdits takes the document's lists (a windowed relex: it changes them in place). */
+/** Whether a document's relex asks VALUE_FN (relexRxTried): a strict one, or with `recovery` the total one beside it. A lexer whose document does
+ * not ask prints no such function. */
+export const relexAsksValue = (ir: ParserIR, recovery: boolean): boolean => {
+  const m = relexMode(ir);
+  return m.window && (triesRx(m) || (recovery && triesRx({ ...m, look: m.lookTotal })));
+};
+
 export const relexTakes = (ir: ParserIR): boolean => relexMode(ir).window;
 
 /** Whether a strict document keeps its tokens and its tree while its text does not lex: they are those of the last text that did (its
@@ -2043,7 +2050,8 @@ export function relexTotalFns(ir: ParserIR, m: RelexMode, stays: boolean): { fns
     }
     // (the matches' reads, relexOverEnd, are the strict family's: a total lex's own tokens add none, lexLookPlan)
     if (JSON.stringify(t.look.over) !== JSON.stringify(m.look.over)) throw new Error('relex-family: the total lexer\'s plan checks other matches than the strict one\'s');
-    lookFns.push(isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
+    // (the strict family prints it where a strict lex can fail a regex past its end: one that must close on its line does not)
+    lookFns.push(...(triesRx(t) && !(looks(m) && triesRx(m)) ? [valueExtern(), rxTriedFn(t)] : []), isFlaggedFn(), ...(t.look.arms.length ? [readsBeforeFn(t)] : []), ...(reachIsEveryUnit(t.look.reach) ? [] : [inReachFn(t, u)]));
     lookFns.push(readToFn(t), walkReadsFn(t), readsAnchorFn(t), lookSpliceFn(t), lookOkFn(t));
   }
   return { fns: [scanMetaToksFn(t), checkStreamEqFn(t), ...lookFns, ...(t.cuts ? [cutsHoldFn(ir)] : []), ...(t.window ? [flagSpliceFn(), flagsOkFn(), ...(t.indent ? [indFromExtern(t), indentRelexStepFn(t)] : [windowRelexStepFn(t)])] : []), relexEditsFn(t), ...((m.again || m.cuts) && stays ? [relexStrictFn(m)] : []), ...(stays ? [heldFn(m)] : [])], sets: u.sets };

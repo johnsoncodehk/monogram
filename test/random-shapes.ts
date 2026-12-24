@@ -22,10 +22,11 @@ type It = { k: 'lit' | 'tok' | 'tmpl' | 'ref' | 'opt' | 'many' | 'many1' | 'sep'
 type Arm = { name: string; items: It[]; led?: boolean };
 const PUN = ['(', ')', '[', ']', '{', '}', ':', '=', '?', '@', '#', '%', '&', '^', '~', '|'];
 
-/** A case: the rules as data, the one with operators, the shape's terms by rule and arm. */
-export type Case = { arms: Record<string, Arm[]>; pratt: string | null; map: Record<string, Record<string, Term>> };
+/** A case: the rules as data, what stands between a list's items (a sign, or a word), the one with operators, the shape's terms by rule and arm. */
+export type Case = { delim: string; arms: Record<string, Arm[]>; pratt: string | null; map: Record<string, Record<string, Term>> };
 export function draw(seed: number): Case & { texts: string[] } {
   const rnd = rng(Math.imul(seed, 2654435761)), int = (n: number): number => Math.floor(rnd() * n), pick = <T>(xs: T[]): T => xs[int(xs.length)]!, P = (p: number): boolean => rnd() < p;
+  const delim = rng(seed)() < 0.15 ? 'and' : ',';   // (drawn apart: the rest of a seed's case is as it was)
   let fresh = 0;
   const nm = (b: string): string => `${b}${String.fromCharCode(97 + (fresh % 26))}${fresh++ >= 26 ? 'z'.repeat(Math.floor(fresh / 26)) : ''}`;
   const rules = ['A', 'B', 'C'].slice(0, 1 + int(3)), pun = [...PUN];
@@ -131,13 +132,13 @@ export function draw(seed: number): Case & { texts: string[] } {
   const texts = Array.from({ length: 60 }, () => {
     const t = Array.from({ length: 1 + int(3) }).flatMap(() => { budget = 0; return [...one(rules[0]!, 4), ';']; });
     if (P(0.35)) { const i = int(t.length), y = rnd(); if (y < 0.4) t.splice(i, 1); else if (y < 0.7) t.splice(i, 0, pick([...t, 'a', ','])); else t[i] = pick(t); }
-    return t.join(' ');
+    return t.map((w) => (w === ',' ? delim : w)).join(' ');
   });
-  return { arms, pratt, map, texts };
+  return { delim, arms, pratt, map, texts };
 }
 
 /** The grammar as the text of a grammar file: what a person reads of a failing one is what was run. */
-export function source({ arms, pratt }: Case): string {
+export function source({ delim, arms, pratt }: Case): string {
   const q = JSON.stringify, first = Object.keys(arms)[0]!, list = (is: It[]): string => is.map(item).join(', ');
   const item = (x: It): string => {
     const named = (y: string): string => (x.f ? `field(${q(x.f)}, ${y})` : y);
@@ -146,7 +147,7 @@ export function source({ arms, pratt }: Case): string {
       case 'tok': case 'ref': return named(x.t!);
       case 'tmpl': return named(`withHoles(TPL, ${first})`);
       case 'opt': case 'many': case 'many1': return `${x.k}(${list(x.items!)})`;
-      case 'sep': return `sep(${item(x.items![0]!)}, ',')${x.trail ? ", opt(',')" : ''}`;
+      case 'sep': return `sep(${item(x.items![0]!)}, ${q(delim)})${x.trail ? `, opt(${q(delim)})` : ''}`;
       case 'lits': return named(`alt(${x.vs!.map((v) => q(v)).join(', ')})`);
       case 'alt': return named(`alt(${x.bs!.map(([n, is]) => `arm(${[q(n), ...is.map(item)].join(', ')})`).join(', ')})`);
     }

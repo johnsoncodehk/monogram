@@ -1797,12 +1797,12 @@ ${rsBoolArr('_PAV', lidFlagTable(ids, rx.postfixAfterValue))}
 const _KID_IDENT: u16 = ${kidOf(ids, rx.identToken)};
 const _LID_LPAREN: u16 = ${lidOf(ids, '(')};
 const _LID_RPAREN: u16 = ${lidOf(ids, ')')};
-// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+${shared.relexAsksValue(ir, recovery) ? `// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
 fn ${rustLowering.ident(VALUE_FN)}(kid: isize, lid: isize, bp: isize, lc: bool, lb: bool) -> bool {
     let (kid, lid) = (kid as u16, lid as u16);
     ${valueRs(shared, 'kid', 'lid', rsFlag('_MEM', 'bp'), 'lc', 'lb')}
 }
-` : '';
+` : ''}` : '';
   const tplLidConsts = tpl ? `const _LID_BRACE_OPEN: u16 = ${lidOf(ids, tpl.braceOpen)};
 const _LID_INTERP_CLOSE: u16 = ${lidOf(ids, tpl.interpClose)};
 ` : '';

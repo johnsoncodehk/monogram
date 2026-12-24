@@ -11,7 +11,7 @@
 // NEWLINE spans its line break). test/lexer-verify.ts gates it against the golden token streams.
 import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, inertPlanOf, type CodeElementRegion, type InertPlan } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { collectLiterals, gtComposites, isKeywordLiteral, punctNotBeforeOf, tokenGates, type TokenGate } from '../grammar/grammar-utils.ts';
+import { gtComposites, isKeywordLiteral, literalsOf, punctNotBeforeOf, tokenGates, type TokenGate } from '../grammar/grammar-utils.ts';
 import { type Directives, SIGNATURE_ENDS, SIGNATURE_LOOK, directivesOf, signatureStart, triviaPattern, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar } from '../grammar/lex-match-plan.ts';
@@ -67,16 +67,13 @@ export interface LexSpec {
 }
 
 export function lexSpecOf(grammar: Grammar): LexSpec {
-  const lits = new Set<string>();
-  for (const rule of grammar.rules) for (const l of collectLiterals(rule.body)) lits.add(l);
-  for (const level of grammar.precs) for (const op of level.operators) lits.add(op.value);
   // a root region (a markup file) is lexed as it is declared; a region entered from code also gets
   // its derived entry and directives
   const root = grammar.elements?.entry === 'root' ? grammar.elements : undefined;
   if (grammar.markup && !root) markupOf(grammar);  // refuses markup facts without a root region, by name
   if (root) rootRawTextOf(grammar);  // the root's own raw list, checked
   const region = root ? undefined : codeRegionOf(grammar);
-  return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
+  return { tokens: grammar.tokens, literals: literalsOf(grammar), composed: gtComposites(grammar),
     ...(grammar.punctNotBefore ? { punctNotBefore: grammar.punctNotBefore } : {}),
     ...(tokenGates(grammar) ? { gates: tokenGates(grammar)! } : {}),
     ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),

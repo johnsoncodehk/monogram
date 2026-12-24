@@ -16,7 +16,7 @@ import { computeNullableRules } from '../src/grammar/grammar-analysis.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { defineShape, shapeCoverage, child, node } from '../src/shape.ts';
-import { token, rule, defineGrammar, many, opt, plus, oneOf, range } from '../src/api.ts';
+import { token, rule, defineGrammar, left, many, op, opt, plus, oneOf, range, seq, star, withHoles } from '../src/api.ts';
 import type { RuleExpr } from '../src/grammar/types.ts';
 import { scratchDir } from './scratch.ts';
 
@@ -109,6 +109,14 @@ check('the inlined form parses what the filler form silently rejected', (() => {
   }
 }
 
+// An entry that is nothing but the empty text: the generator stopped with a TypeError.
+{
+  const g = defineGrammar({ name: 'nothing', tokens: { WS, IDENT }, rules: { Program: rule(() => [[]]) } } as any), file = join(scratchDir('nullable-rules'), 'nothing.ts');
+  writeFileSync(file, emitParser(g, tsTarget));
+  const { parse } = await import(file + '?v=' + Date.now()), reads = (f: (s: string) => any, s: string): boolean => { try { return f(s).rule === 'Program'; } catch { return false; } };
+  check('an entry with one empty arm reads the empty text and no other, in both', [parse, createParser(g).parse].every((f) => reads(f, '') && !reads(f, 'a')));
+}
+
 // ── 3. What nothing reads is refused by name: a key, a RegExp for a pattern, an emit option ──
 // (Node runs a grammar without type-checking it: a misspelling was dropped without a word.)
 const refusal = (run: () => unknown): string => { try { run(); return ''; } catch (e) { return (e as Error).message; } };
@@ -123,6 +131,16 @@ check('a stray `allowNullableRules: true` is refused as an unknown key, and exem
   check('a token `tokens` does not list names the rule', refusal(of({ WS }, { Program })).startsWith("rule 'Program': it reads a token that `tokens` of defineGrammar does not list"));
   check('an unknown emit option names the known ones', refusal(() => emitParser(inlined(), tsTarget, { recover: true } as any)) === "emitParser: unknown option 'recover' (known: recovery, trivia, shape, checks, entries)");
   check('the target refuses it too, asked directly', refusal(() => tsTarget.emitParser(inlined(), { check: 1 } as any)).startsWith("emitParser: unknown option 'check'"));
+  const Tpl = token(seq('`', star(oneOf(range('a', 'z'))), '`'), { template: { open: '`', interpOpen: '${', interpClose: '}' } });
+  check('a token given for the rule of a template\'s holes is refused, with what to write', refusal(of({ WS, IDENT, Tpl }, { Program: rule(() => [withHoles(Tpl, IDENT as any)]) })) === 'withHoles(Tpl, …): the holes are parsed by a rule, and IDENT is none: name a rule, such as `rule(() => [IDENT])`');
+  // An operator composed from `>` or `<` is read a character at a time, as long as what is read is an operator: one it can never read.
+  const composed = (...ops: string[]) => { const E = rule(($: any) => [IDENT, [$, '=>', $], [$, op, $]]); const g = defineGrammar({ name: 'c', tokens: { WS, IDENT }, rules: { E }, prec: [left(...ops)], composeGt: true, composeLt: true } as any); return [refusal(() => createParser(g)), refusal(() => emitParser(g, tsTarget))]; };
+  for (const [ops, says] of [
+    [['>>='], "'>>=' is composed from single characters under composeGt, but its beginning '>>' is no operator: give '>>' a level in prec too, or leave the option out"],
+    [['<=', '<=>'], "'<=>' is composed from single characters under composeLt, but the grammar also has '=>', which is read as one token there: '<=>' would never match. Spell one of the two another way, or leave the option out"],
+    [['>in'], "'>in' is composed from single characters under composeGt, but 'i' is a letter of a word: write an operator of punctuation only, or leave the option out"],
+    [['>>', '>>=', '<='], ''],
+  ] as const) check(`composed ${ops.join(' ')}: ${says || 'accepted'}`, composed(...ops).every((m) => m === says));
   // The interpreter's error says where, as the emitted parsers' SyntaxError does: a lexer's and a parser's.
   const at = (src: string): unknown => { try { createParser(inlined()).parse(src); return null; } catch (e) { return (e as { offset?: unknown }).offset; } };
   check('the interpreter\'s parse error has its offset', at('a,b ,') === 4);

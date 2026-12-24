@@ -641,6 +641,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
         + `declare the grammar's \`expression\` rule (the hole rule of a bare reference), or reference the token as \`withHoles(${name}, rule)\`.`,
       );
     }
+    if (!(names.expression instanceof RuleRef)) throw new Error("`expression` of defineGrammar is not a rule: name the rule that parses a template's holes");
     const hole = names.get(names.expression);
     if (!hole) throw new Error('The `expression` rule is not registered in defineGrammar');
     return { type: 'ref', name, hole };
@@ -664,6 +665,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
     if (!el.token.opts.template) {
       throw new Error(`withHoles(${name}, …): '${name}' is not a template token (it declares no \`template\` delimiters), so it has no holes to parse`);
     }
+    if (!(el.rule instanceof RuleRef)) throw new Error(`withHoles(${name}, …): the holes are parsed by a rule, and ${names.get(el.rule) ?? 'what is given'} is none: name a rule, such as \`rule(() => [${names.get(el.rule) ?? 'Name'}])\``);
     const hole = names.get(el.rule);
     if (!hole) throw new Error(`withHoles(${name}, …): the hole rule is not registered in defineGrammar`);
     return { type: 'ref', name, hole };

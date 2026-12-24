@@ -1520,12 +1520,12 @@ ${goBoolArr('_pav', lidFlagTable(ids, rx.postfixAfterValue))}
 const kidIdent uint16 = ${kidOf(ids, rx.identToken)}
 const lidLParen uint16 = ${lidOf(ids, '(')}
 const lidRParen uint16 = ${lidOf(ids, ')')}
-// ${VALUE_FN}: whether a token is a value, after which a slash divides (k, l: its kind and literal id; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+${shared.relexAsksValue(ir, recovery) ? `// ${VALUE_FN}: whether a token is a value, after which a slash divides (k, l: its kind and literal id; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
 func ${VALUE_FN}(k int, l int, bp int, lc bool, lb bool) bool {
 	kid, lid := uint16(k), uint16(l)
 	return ${valueGo('kid', 'lid', '_mem[bp]', 'lc', 'lb')}
 }
-` : '';
+` : ''}` : '';
   const tplLidConsts = tpl ? `const lidBraceOpen uint16 = ${lidOf(ids, tpl.braceOpen)}
 const lidInterpClose uint16 = ${lidOf(ids, tpl.interpClose)}
 ` : '';

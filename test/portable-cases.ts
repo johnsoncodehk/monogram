@@ -1867,6 +1867,13 @@ export const CASES: Case[] = [
     reject: ['=a.;', '[\n];', '[\na];', '< >;', '<< #>;', '%a.;', '[a\nb];', '<<# #>;', '%#a.;', '(#);', '(a #);', '(', '=.', ...['#', '=a.', ''].map((x) => `${'('.repeat(60)}${x}${')'.repeat(x ? 60 : 0)};`)],
   },
   {
+    // Settings whose values are expressions that hold lists of lists: the generator stopped at each of the fixture's five facts
+    // (its head), and the interpreter refused every `>=`.
+    grammar: 'limits', path: './fixtures/limits.ts',
+    accept: ['', 'a = 1;', 'ports = [80, [8000, 8080]];', 'a = [];', 'a = [1, [], [[2]]] + max(b, [3]) >= n;', 'ok = n >= 3; no = n <= 3;', 'a = (b >= [1])(2);', 'a = max(b,);', 'a = b + c + (d <= [[1], 2]);', 'a = 1 when b >= 2 and [3];', 'a = 1 when b and;', 'a = 1 when;', 'and = and when and and and;', 'path = /^a+$/; q = [/b/, 2]; r = n >= /c d/;'],
+    reject: ['a = b > 3;', 'a = b > = 3;', '`x${b}y` = 1;', '`x` = 1;', 'a = [1 2];', 'a = [1,];', 'a = 1', 'a = [b];', '= 1;', 'a = 1 when b, c;', 'a = 1 when b and and c;', 'a = 1 and b;', 'a = b /c/;', 'a = /b;\n/;'],
+  },
+  {
     // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
     // empty entry node (the interpreter's rule: ParserIR.entryEmpty); with tokens, an alternative
     // must advance.

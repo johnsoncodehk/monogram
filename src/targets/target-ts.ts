@@ -706,11 +706,11 @@ ${tsFlagTable('_pav', lidFlagTable(ids, rx.postfixAfterValue))}
 const KID_IDENT = ${kidOf(ids, rx.identToken)};
 const LID_LPAREN = ${lidOf(ids, '(')};
 const LID_RPAREN = ${lidOf(ids, ')')};
-// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
+${shared.relexAsksValue(ir, recovery) ? `// Whether a token is a value, after which a slash divides (kid, lid; bp: the literal id of the token before it, 0: none; lc, lb: what the lexer knew after it).
 function ${VALUE_FN}(kid: number, lid: number, bp: number, lc: boolean, lb: boolean): boolean {
   return ${valueTs('kid', 'lid', '(_mem[bp] === 1)', 'lc', 'lb')};
 }
-` : '';
+` : ''}` : '';
   const tplLidConsts = tpl ? `const LID_BRACE_OPEN = ${lidOf(ids, tpl.braceOpen)};
 const LID_INTERP_CLOSE = ${lidOf(ids, tpl.interpClose)};
 ` : '';

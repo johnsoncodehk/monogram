@@ -14,7 +14,7 @@
 // here and both engines skip work by them, so no comparison of the two sees a set that lacks
 // something: test/start-sets.ts does, with an interpreter that skips nothing.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
-import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, gtComposites, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
+import { ZERO_WIDTH_MARKERS, collectLiterals, ctxObserves, gtComposites, isKeywordLiteral, isZeroWidthMarker, literalsOf, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern } from './types.ts';
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
@@ -1219,7 +1219,7 @@ function analyze(grammar: Grammar) {
 // in any form, and a symbol set holds every slash form or none (closeSlash, at each leaf).
 export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[]; slash: SlashForms | null };
 export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGrammar>, lex: ConcreteLex) {
-  const literals = new Set<string>();
+  const literals = new Set<string>();   // (a lookahead's too)
   const collect = (e: RuleExpr): void => {
     if (e.type === 'literal') literals.add(e.value);
     else if (e.type === 'sep') { literals.add(e.delimiter); collect(e.element); }
@@ -1227,8 +1227,8 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     else if (e.type === 'quantifier' || e.type === 'group' || e.type === 'not') collect(e.body);
   };
   grammar.rules.forEach((r) => collect(r.body));
-  for (const lv of grammar.precs) for (const o of lv.operators) literals.add(o.value);
-  const litSym = (v: string): string => (lex.gtComps.includes(v) ? '>' : v);
+  literalsOf(grammar).forEach((l) => literals.add(l));
+  const litSym = (v: string): string => (lex.gtComps.includes(v) ? v[0]! : v);
   const ofKind = new Map<string, string[]>();
   for (const l of literals) for (const k of lex.kindsOf(l)) (ofKind.get(k) ?? ofKind.set(k, []).get(k)!).push(l);
   const close = (syms: string[]): string[] => closeSlash(syms, lex.slash, (n) => KIND + n, (l) => l);
@@ -1638,14 +1638,13 @@ export const SLASH_CONFLICT = 'the slash is read both as division and as a regul
 // no regex token, or none of the grammar's literals (its rules' and its operators', the lexer's
 // literal set) begins where it does.
 export type SlashForms = { regex: string; lits: readonly string[] };
-export function slashFormsOf(grammar: Pick<Grammar, 'tokens' | 'rules' | 'precs'>): SlashForms | null {
+export function slashFormsOf(grammar: Pick<Grammar, 'tokens' | 'rules' | 'precs' | 'composeGt' | 'composeLt'>): SlashForms | null {
   const rx = grammar.tokens.filter((t) => t.flags.includes('regex'));
   if (rx.length === 0) return null;
   if (rx.length > 1) throw new Error(`slash forms: ${rx.length} regex tokens (${rx.map((t) => t.name).join(', ')}); a grammar has at most one`);
   const first = tokenPatternFirstCharSet(rx[0]);
   if (first === null || first.nonAscii) throw new Error(`slash forms: the regex token ${rx[0].name} must begin with ASCII characters`);
-  const literals = new Set([...grammar.rules.flatMap((r) => collectLiterals(r.body)), ...grammar.precs.flatMap((lv) => lv.operators.map((o) => o.value))]);
-  const lits = [...literals].filter((l) => l.length > 0 && !isKeywordLiteral(l) && first.ascii.has(l.charCodeAt(0))).sort();
+  const lits = literalsOf(grammar).filter((l) => l.length > 0 && !isKeywordLiteral(l) && first.ascii.has(l.charCodeAt(0))).sort();
   return lits.length === 0 ? null : { regex: rx[0].name, lits };
 }
 /** A slash token read in any of its forms: a set test of one of them must read all of them (the

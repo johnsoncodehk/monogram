@@ -41,7 +41,6 @@ const said = (value: () => unknown): string => {
 export const where = (e: unknown): string => String((e as Error).stack ?? e).replace(/data:text\/javascript;base64,[\w+/=]*/g, 'generated.js').split('\n').slice(0, 4).join(' ');
 /** Faults of the generator that are known and not cured yet: counted by name, not failures. An entry goes out with its cure. */
 const KNOWN: [RegExp, string][] = [
-  [/cfmIn is not defined/, 'a template with holes that is only looked at (`not(withHoles(…))`): the generated parser lacks a function it calls'],
   // (`sep(alt(arm('x', '@', opt(C), ID)), ',')`, then `opt('@', …)`, on `@ a , b`: the parser's item fails, as C takes the `a`; the tree does not say so)
   [/the recorded arm \w+ of \w+ does not match the CST node/, 'evaluateShape matches a tree against its arm again, and takes for an item of a list what the parser read after the list'],
 ];
@@ -81,7 +80,7 @@ const checksPart: Part = {
 
 // (its own small grammars: a shape names its children, so theirs have a name each, which the grammars of the other two parts have not)
 const shapes: Part = {
-  fixed: ['arms', 'pratt', 'map', 'map.P', 'map.P.program'],
+  fixed: ['delim', 'arms', 'pratt', 'map', 'map.P', 'map.P.program'],
   who: ['the shape itself (evaluateShape)', 'generated typed parser'],
   draw: (n) => { const { texts, ...data } = typed.draw(n); return { data, inputs: texts.map((src) => ({ src })) }; },
   source: (data: typed.Case) => `import { defineShape } from './src/shape/shape2-eval.ts';\n${typed.source(data).replace('export default', 'const grammar =')}export default defineShape(grammar, ${print(typed.spec(data))});\n`,

@@ -244,6 +244,14 @@ export function collectLiterals(expr: RuleExpr): string[] {
   }
 }
 
+/** The grammar's literals, the ones its lexer forms tokens of or composes: its rules', its operators', and the characters of
+ *  each composed operator (gtComposites: `a >= b` is read from the tokens `>` and `=`), which no rule needs to name. */
+export function literalsOf(grammar: Pick<Grammar, 'rules' | 'precs' | 'composeGt' | 'composeLt'>): string[] {
+  const own = [...grammar.rules.flatMap((r) => collectLiterals(r.body)), ...grammar.precs.flatMap((lv) => lv.operators.map((o) => o.value))];
+  const leads = compositeLeads(grammar);
+  return [...new Set([...own, ...own.filter((l) => l.length > 1 && leads.includes(l[0]!)).flatMap((l) => [...l])])];
+}
+
 /** Every literal inside a `not(...)` lookahead of a rule expression. */
 function lookaheadLiterals(expr: RuleExpr, out: Set<string>, inNot = false): void {
   switch (expr.type) {
@@ -289,6 +297,15 @@ export function gtComposites(grammar: Grammar): string[] {
   for (const r of grammar.rules) lookaheadLiterals(r.body, look);
   for (const l of look) {
     if (led(l) && !ops.has(l)) throw new Error(`'${l}' in a lookahead is a '${l[0]}'-led punctuator that is not an operator, so it is never composed`);
+  }
+  // An operator is read from tokens of one character each, and goes on as long as what is read is an operator.
+  const forms = literalsOf(grammar).filter((l) => l.length > 1 && !led(l) && !isKeywordLiteral(l));
+  for (const o of ops) {
+    const by = `'${o}' is composed from single characters under ${o[0] === '>' ? 'composeGt' : 'composeLt'}`;
+    const word = /[\w$]/.exec(o), whole = forms.find((l) => o.includes(l, 1));
+    if (word) throw new Error(`${by}, but '${word[0]}' is a letter of a word: write an operator of punctuation only, or leave the option out`);
+    if (o.length > 2 && !ops.has(o.slice(0, -1))) throw new Error(`${by}, but its beginning '${o.slice(0, -1)}' is no operator: give '${o.slice(0, -1)}' a level in prec too, or leave the option out`);
+    if (whole !== undefined) throw new Error(`${by}, but the grammar also has '${whole}', which is read as one token there: '${o}' would never match. Spell one of the two another way, or leave the option out`);
   }
   return [...ops].sort((a, b) => b.length - a.length);
 }
