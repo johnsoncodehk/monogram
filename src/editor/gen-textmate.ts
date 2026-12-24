@@ -6513,9 +6513,11 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     const placed = (w: string) => ({ name: `${scopedPlaces.find(p => p.word === w && !p.ahead.length)?.scope ?? getScope(scopeOverrides, w) ?? 'keyword.other'}.${langName}` });
     if (equals) {
       repository['placed-word-equals'] = {
-        match: `\\b(${any(equals.heads)})\\s+${equals.modifiers.length ? `(?:(${any(equals.modifiers)})\\s+)?` : '()'}((?![0-9])${wholeName})\\s*(=)(?:\\s*(${any(equals.words)})(?=\\s*\\())?`,
+        match: `\\b(${any(equals.heads)})\\s+${equals.modifiers.length ? `(?:(${any(equals.modifiers)})\\s+)?` : '()'}((?![0-9])${wholeName})\\s*(=)(?:\\s*(?:(${any(equals.words)})(?=\\s*\\()|((?![0-9])${wholeName})(?=\\s*\\.)))?`,
         captures: { '1': placed(equals.heads[0]), ...equals.modifiers.length ? { '2': placed(equals.modifiers[0]) } : {}, '3': { name: `variable.other.readwrite.${langName}` },
-          '4': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` }, '5': placed(equals.words[0]) },
+          '4': { name: `${getScope(scopeOverrides, '=') ?? 'keyword.operator.assignment'}.${langName}` }, '5': placed(equals.words[0]),
+          // (`import a = B.C`: a namespace, no object)
+          '6': { name: `variable.other.readwrite.${langName}` } },
       };
       topPatterns.push({ include: '#placed-word-equals' });
     }
@@ -6779,6 +6781,12 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
       topPatterns.push({ include: '#optional-property-access' });
     }
 
+    // What stands behind the object of a member, where a grammar tells a name's kind apart as VS Code's do (`spelledName`).
+    // (`a?.[b]` and `a?.(b)` read no member by its name.)
+    // (It stands in several rules: `\\??\\.` takes less to load than `(?:\\.|\\?\\.)`.)
+    const [access, longer] = [...facts.memberAccessTexts].sort((a, b) => a.length - b.length), optional = longer?.endsWith(access) && facts.memberAccessTexts.length === 2;
+    const accessText = optional ? `(?:${escapeRegex(longer.slice(0, -access.length))})?${escapeRegex(access)}`.replace(/^\(\?:(\\?.)\)/, '$1') : `(?:${facts.memberAccessTexts.map(escapeRegex).join('|')})`;
+    const beforeMember = spelledName && access ? `(?=${accessText}(?![0-9\\[(]))` : undefined;
     if (spelledName) {
       // (what stands before a name that is listed or declared, with what follows it then)
       const mutable = [...facts.varDeclarationKeywords].filter(w => !(scopeOverrides.get(w) ?? []).some(x => /(^|\.)const$/.test(x)));
@@ -6788,11 +6796,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         [`[${nameChars}][ \\t]`, `=(?![=>])`],
         ...mutable.length ? [[`\\b(?:${mutable.map(escapeRegex).join('|')})[ \\t]`, `[,;]|$`]] : [],
       ].map(([before, after]) => `(?!(?<=${before})${spelling}\\s*(?:${after}))`).join('');
+      // A name before a `.` of its line is an object, `variable.other.object`, as in VS Code's grammar; one spelled as a constant
+      // stays one. (White space between the two is not looked for: it is rare, and would be asked about behind every name.)
       // (in the identifier's own rule, the spelling asked first: a rule more would be looked for at every place)
       const name = repository[identToken!.name.toLowerCase()];
       repository[identToken!.name.toLowerCase()] = {
-        match: `((?=${spelledName})${elsewhere}${spelling})|(${identPattern})`,
-        captures: { '1': { name: `${spelled!.scope}.${langName}` }, '2': { name: name.name! } },
+        match: `((?=${spelledName})${elsewhere}${spelling})|((?![0-9])${wholeName})${beforeMember ?? '(?!)'}|(${identPattern})`,
+        captures: { '1': { name: `${spelled!.scope}.${langName}` }, '2': { name: `variable.other.object.${langName}` }, '3': { name: name.name! } },
       };
     }
 
@@ -6801,11 +6811,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     // (`{ type: … }`, `return out;`, `set('k', v)`, `accessor.get()`). Scoped as the name it is (a
     // callee as a function, else a plain variable); ranked before every keyword group.
     const kwNames = facts.keywordNameGroups;
-    // (A group that a `(` may follow lists its words once for both: a list costs to compile, and is read at every word.)
-    const kwNamePats: TmPattern[] = kwNames.map(({ words, always, ahead }) => always.includes('(') && words.every(w => /^\w+$/.test(w)) ? {
-      match: `\\b(?=(?:${words.map(escapeRegex).join('|')})\\b)(?:(\\w++)(?=\\s*\\()|(\\w++)(?=\\s*${ahead}))`,
-      captures: { '1': { name: `entity.name.function.${langName}` }, '2': { name: `variable.other.readwrite.${langName}` } },
-    } : { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` });
+    // (The same name right before a `.` is an object, as any other is: `source.id`, `target?.value`. Asked only in the groups whose
+    // words are mostly not reserved: in every group it took 1.4% more to load.)
+    const namesObject = (words: string[], ahead: string): boolean => !!beforeMember && words.filter(w => facts.reservedWords.has(w)).length * 2 < words.length && new RegExp(`^(?:${ahead})`).test('.a');
+    const kwNamePats: TmPattern[] = kwNames.map(({ words, always, ahead }) => always.includes('(') && words.every(w => /^\w+$/.test(w)) ? ((object: boolean) => ({
+      match: `\\b(?=(?:${words.map(escapeRegex).join('|')})\\b)(?:(\\w++)(?=\\s*\\()|${object ? `(\\w++)${beforeMember}|` : ''}(\\w++)(?=\\s*${ahead}))`,
+      captures: Object.fromEntries(['entity.name.function', ...object ? ['variable.other.object'] : [], 'variable.other.readwrite'].map((scope, i) => [String(i + 1), { name: `${scope}.${langName}` }])),
+    }))(namesObject(words, ahead)) : { match: `${keywordAlternation(words)}(?=\\s*${ahead})`, name: `variable.other.readwrite.${langName}` });
     // … and what comes after it is an operator written as a word, with its operand (`type as T`: namesBeforeWords).
     // (The operator is asked for ahead of the words: most words have none behind them, and that is one test for all. A
     // grammar without types goes without: up to 1.5% of the work on a file, and none of its names was drawn wrong for it in 2,283 files.)
@@ -7371,11 +7383,13 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           ? `(?!\\s*(?:${valuePosOpeners.join('|')}))`
           : '';
         // A library's variable or class is a name like another where the file declares one of its own (`var document = …`),
-        // and so is the variable before the arrow (`document => …`) and where it is called.
+        // and so is the variable before the arrow (`document => …`) and where it is called,
+        // and right behind a comma, as in a list of declarations without spaces (`var define,module,exports`), if no member of it is read there.
         const isLibraryVariable = scope === 'support.variable', called = callOpener();
         const introducers = isBuiltinClass || isLibraryVariable ? [...new Set(facts.varDeclarationKeywords)].map(escapeRegex) : [];
         const otherName = [...isLibraryVariable && facts.bareArrowParam ? ['=>'] : [], ...isLibraryVariable && called ? [called] : []];
         const declared = introducers.length ? `(?<!${introducers.map(w => `\\b${w}\\s`).join('|')})` : '';
+        const listed = (words: string[]): string => (isLibraryVariable && introducers.length && facts.memberAccessTexts.length ? `(?:(?<!${words.map(w => `,${escapeRegex(w)}`).join('|')})|(?=${facts.memberAccessTexts.map(escapeRegex).join('|')}))` : '');
         // Behind an operator the word is a name, whatever stands behind it (`a !== set[b]`: namesAfter). A grammar with types has a rule for it.
         const memberOnly = (words: string[]): string => {
           const place = hasTypeAnnotations || words.some(w => facts.wordsBehind.has(w) || facts.varDeclarationKeywords.has(w)) ? undefined : facts.namesAfter.find(p => words.every(w => p.words.includes(w)));
@@ -7386,7 +7400,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
         const named = grammar.textmateScopes?.[scope], byName = typeof named === 'object' ? Object.entries(named) : undefined, captures: { name: string }[] = [];
         const alternation = (words: string[]): string => {
           if (!byName) return keywordAlternation(words);
-          const groups = byName.map(([name, some]) => ({ name: suffixedNames(name, langName), held: words.filter(w => some.includes(w)) })).filter(x => x.held.length);
+          const groups = byName.map(([name, some]) => ({ name: suffixedNames(name, langName), held: words.filter(w => some.includes(w)), drawn: !!name })).filter(x => x.held.length && x.drawn);
           const none = words.filter(w => !byName.some(([, some]) => some.includes(w)));
           if (none.length) throw new Error(`textmateScopes['${scope}']: no name for ${none.join(', ')}`);
           captures.push(...groups.map(x => ({ name: x.name })));
@@ -7397,7 +7411,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
           if (last && last.length < words.length) return apart(last);
           if (placed && words.length > 1) return apart([placed]);
           return !valueAbstain && constantAbstains(scope, kws) ? constantMatch([words])
-          : `${declared}${alternation(words)}${behind(words)}${valueAbstain || (otherName.length ? `(?!\\s*(?:${otherName.join('|')}))` : '')}${last ? '(?!\\s*$)' : ''}${infixGuard(words.filter(w => facts.infixWords.includes(w)))}${memberOnly(words)}`;
+          : `${declared}${alternation(words)}${listed(words)}${behind(words)}${valueAbstain || (otherName.length ? `(?!\\s*(?:${otherName.join('|')}))` : '')}${last ? '(?!\\s*$)' : ''}${infixGuard(words.filter(w => facts.infixWords.includes(w)))}${memberOnly(words)}`;
         };
         // Literals the lexer gives another named token: one pattern per such token, ranked just
         // ahead of that token's pattern (see lexedByToken).

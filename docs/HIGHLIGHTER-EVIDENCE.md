@@ -152,14 +152,14 @@ carries the records.
 
   | Theme | Before | Now | VS Code's grammars |
   |---|---:|---:|---:|
-  | Dark+ (Light+ the same) | 14,493 | 4,999 | 13,259 |
-  | Monokai | 41,035 | 3,266 | 18,765 |
-  | Solarized Dark | 399,823 | 5,171 | 17,393 |
-  | GitHub Dark (GitHub Light the same) | 46,006 | 9,977 | 33,926 |
-  | One Dark Pro | 66,805 | 5,760 | 23,927 |
-  | Dracula | 72,581 | 3,297 | 18,641 |
-  | Night Owl | 158,192 | 6,686 | 28,702 |
-  | Catppuccin Mocha | 59,276 | 3,644 | 18,870 |
+  | Dark+ (Light+ the same) | 14,493 | 4,748 | 13,259 |
+  | Monokai | 41,035 | 2,992 | 18,765 |
+  | Solarized Dark | 399,823 | 1,092 | 17,393 |
+  | GitHub Dark (GitHub Light the same) | 46,006 | 5,657 | 33,926 |
+  | One Dark Pro | 66,805 | 7,941 | 23,927 |
+  | Dracula | 72,581 | 2,999 | 18,641 |
+  | Night Owl | 158,192 | 6,487 | 28,702 |
+  | Catppuccin Mocha | 59,276 | 3,372 | 18,870 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):
 
@@ -171,23 +171,24 @@ carries the records.
 
   The first two are looked at again when a report names one.
 
-  *Left out for its price*: the name before a `.` (`a` in `a.b`) as `variable.other.object`, which is its name in VS Code's grammar. In One Dark Pro 483,116 names over the four sets would get the colour VS Code gives them.
-  Built and measured twice on 2026-12-24: colouring takes 0.93% more instructions over nine files with names in capitals and 1.03% more without them, and one of the files 2.07% more, over the 1.0% and 1.8% we allow.
-  With names in capitals it also gives `FOO.bar` a second look in Dracula and Catppuccin Mocha, 7,306 tokens each in TypeScript alone.
+  *The name before a `.`* (`a` in `a.b`) is `variable.other.object` since 2026-12-24, as in VS Code's grammar. In One Dark Pro 490,529 more tokens have the colour VS Code gives them. It was left out at first for its price, over
+  the 1.0% (nine files together) and 1.8% (the dearest file) more instructions to colour that we allowed. For this one we allow 1.3% and 2.5%. It takes 0.46% and 2.13%, and 0.54% to load, where the usual bar is 0.3%: that is paid once for each file type opened.
+  A name whose `.` stands on the next line stays a plain variable, 2,241 tokens in One Dark Pro. And a variable called `as` or `constructor` before a `.` stays plain in One Dark Pro, as do `global` and `require` in TypeScript: with a few others 267 tokens.
+  A name in capitals before a `.` keeps the name of a constant. With VS Code's `variable.other.constant.object`, `FOO.bar` had a second look in Dracula and Catppuccin Mocha, 7,306 tokens each in TypeScript alone.
 
   <a id="other-colours"></a>
   *In another colour than VS Code's, right or wrong*, tokens of 14,028,906 over the four sets, counted on 2026-12-24 without a judge. In the first four rows many of them are places where VS Code's grammar has lost its way:
 
   | Theme | Tokens | The largest group |
   |---|---:|---|
-  | Dark+ (Light+ 30,023) | 30,024 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
-  | Monokai | 35,458 | parameters, 4,058, VS Code's wrong in 3,955 |
-  | GitHub Dark (GitHub Light the same) | 82,407 | the `.` before a member, 12,936, VS Code's wrong in all |
-  | Dracula | 145,618 | names of types, 80,293, VS Code's wrong in 80,244 |
-  | Solarized Dark | 48,518 | `process`, `window` and the like before a `.`, 11,615, of which ours is wrong in 11,411 |
-  | One Dark Pro | 639,125 | the name before a `.`, see above |
-  | Catppuccin Mocha | 124,740 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
-  | Night Owl | 2,072,898 | names before a `.`, 251,843, then commas, constants and keys, most with the same name in both grammars and another region around them |
+  | Dark+ (Light+ 27,462) | 27,463 | names of types, 3,431, of which the judge finds VS Code's colour wrong in 3,370 |
+  | Monokai | 32,838 | parameters, 4,058, VS Code's wrong in 3,955 |
+  | GitHub Dark (GitHub Light the same) | 65,453 | the `.` before a member, 12,936, VS Code's wrong in all |
+  | Dracula | 130,286 | names of types, 80,293, VS Code's wrong in 80,244 |
+  | Solarized Dark | 29,455 | parameters, 4,160, VS Code's wrong in 3,838 |
+  | One Dark Pro | 148,337 | the `b` of `a.b.c`, 116,445: `variable.other.property` here, `variable.other.object.property` there |
+  | Catppuccin Mocha | 122,098 | among them `(` and `)` around a type, about 6,000 each: a bracket's colour here, that of the whole annotation there |
+  | Night Owl | 1,899,433 | the `{` and `}` of blocks and objects, 221,872, then constants, commas and names; VS Code's grammar draws nearly all of these in the colour of the region around them, and the judge finds that wrong |
 
   *Drawn otherwise than by VS Code's grammar on purpose*: a member, a parameter or a variable whose type is a function in brackets, `when?: ((a: A) => B) | undefined`, has the colour of a function,
   as one with the bare type has. That is 534 names over the four sets. And `const a: B = function () { … }()` is drawn as a function though it holds what the call returns, because the call may stand many lines below.
@@ -612,15 +613,6 @@ They are records, not targets; each moves only with a generator change that says
 
 ## Known differences from the official highlighter
 
-Scoped differently from VS Code's official TypeScript grammar on purpose, a *deliberate divergence*, distinct from the bug-class
-fixes the ledger measures:
-
-| Token | Monogram | Official | Why we keep ours |
-|---|---|---|---|
-| `console` in `console.log` | `support.variable` | `variable.other.object` | We highlight built-in globals (`console`, `window`, …) distinctly — a deliberate, common choice. |
-
-The metric counts these as differences, not defects.
-
 Two things the generated HTML grammar leaves plain, because the standard calls them parse errors and the parser refuses them
 (docs/CORRECTNESS.md, "Known gaps: HTML"):
 
@@ -701,10 +693,9 @@ a form is found that stays under the bar.
 ### Open: inline templates of a decorator
 
 With our TypeScript grammar, Angular's extension does not colour the template in ``@Component({ template: `…` })``. It looks for the
-scope `meta.decorator.ts`, which we do not give. The scope waits for two others. A key of an object has `variable.other.readwrite`
-beside `meta.object-literal.key`, and so has a name before a `.`, where VS Code's grammar has `variable.other.object`. Themes such as
-Ayu, Dracula and Nord colour `variable.other.readwrite` inside `meta.decorator`, so words that have the right colour today would lose
-it. When those two scopes are VS Code's, the scope can come.
+scope `meta.decorator.ts`, which we do not give. The scope waited for two others: a key of an object and a name before a `.` had
+`variable.other.readwrite`, which themes such as Ayu, Dracula and Nord colour inside `meta.decorator`, so words that had the right
+colour would have lost it. Both have VS Code's names since 2026-12-24, so the scope can come now. It is not built or measured yet.
 
 ### Open: a dot in the start tag of a Vue block
 
