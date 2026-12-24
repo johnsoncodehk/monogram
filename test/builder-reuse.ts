@@ -673,6 +673,18 @@ const WALK_GO = readFileSync(new URL('./fixtures/walk-tree.go', import.meta.url)
 const TARGETS_MD = readFileSync(new URL('../docs/TARGETS.md', import.meta.url), 'utf8');
 for (const [name, lang, code] of [['own-builder.rs', 'rust', OWN_RS], ['walk-tree.rs', 'rust', WALK_RS], ['walk-tree.go', 'go', WALK_GO]] as const)
   check(`docs/TARGETS.md shows test/fixtures/${name}`, TARGETS_MD.includes('```' + lang + '\n' + code + '```'));
+// The programs of docs/PARSER.md, as printed there: compiled (without a warning) and run beside the parser of the page's grammar.
+const PARSER_MD = readFileSync(new URL('../docs/PARSER.md', import.meta.url), 'utf8');
+const pageBlock = (lang: string, at: number): string => [...PARSER_MD.matchAll(new RegExp('```' + lang + '\\n([^]*?)```', 'g'))][at]![1]!;
+check('docs/PARSER.md shows test/fixtures/settings.ts', readFileSync(new URL('./fixtures/settings.ts', import.meta.url), 'utf8').replace('../../src/api.ts', 'monogram/api') === pageBlock('ts', 0));
+const SETTINGS: Grammar = (await import('./fixtures/settings.ts')).default, PAGE_SAYS = 'port = 8080;\nhost = "localhost";\napp.settings:2:7: expected \'=\'\n';
+{
+  const dir = scratchDir('parser-page');
+  writeFileSync(join(dir, 'settings-parser.ts'), emitParser(SETTINGS, tsTarget, { recovery: true }));
+  writeFileSync(join(dir, 'main.ts'), pageBlock('ts', 1));
+  const said = execFileSync('node', ['main.ts'], { cwd: dir, encoding: 'utf8' });
+  check('docs/PARSER.md: the TypeScript program', said === PAGE_SAYS.replace(/(app.*)/, '[ "$1" ]'), said);
+}
 const OUTSIDE = CASES.filter((c) => c.grammar === 'calc' || c.grammar === 'javascript');
 type Outside = { label: string; files: string[]; want: Record<string, string[]> };
 /** The accepted seeds of a case as files in dir, and what each example prints of them, from the interpreter's trees. */
@@ -1012,17 +1024,18 @@ if (!haveRustc()) {
   {
     const shape = (await import('./fixtures/shape-namedcalc.ts')).default, named = (await import('./fixtures/namedcalc.ts')).default;
     const calc: Grammar = (await import(OUTSIDE.find((c) => c.grammar === 'calc')!.path)).default;
-    for (const [name, code, call] of [['tree', emitParser(calc, rustTarget, { recovery: true }), 'let mut b = parser::CstBuilder::new(); let _ = parser::parse_with("", &mut b);'],
-      ['shape', emitParser(named, rustTarget, { shape }), '']] as const) {
+    for (const [name, code, call, main] of [['page', emitParser(SETTINGS, rustTarget, { recovery: true }), '', pageBlock('rust', 0)], ['tree', emitParser(calc, rustTarget, { recovery: true }), 'let mut b = parser::CstBuilder::new(); let _ = parser::parse_with("", &mut b);', ''],
+      ['shape', emitParser(named, rustTarget, { shape }), '', '']] as const) {
       const dir = join(RUST_TMP, `quiet-${name}`);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'parser.rs'), code);
-      writeFileSync(join(dir, 'main.rs'), `mod parser;\nfn main() { ${call} }\n`);
+      writeFileSync(join(dir, 'main.rs'), main || `mod parser;\nfn main() { ${call} }\n`);
       for (const [as, args] of [['a library', ['--crate-type', 'lib', '--crate-name', 'parser', 'parser.rs']], ['a module', ['main.rs', '-o', 'main']]] as const) {
         let said = '';
         try { cachedRustc(['-D', 'warnings', '--edition', '2021', ...args], { cwd: dir, stdio: 'pipe', timeout: 120_000 }); } catch (e) { said = String((e as { stderr?: unknown }).stderr ?? e); }
         check(`rust ${name}: ${as} compiles without a warning`, said === '', said.slice(0, 600));
       }
+      if (main) { const said = execFileSync(join(dir, 'main'), { encoding: 'utf8' }); check('docs/PARSER.md: the Rust program', said === PAGE_SAYS, said); }
     }
   }
 
@@ -1368,6 +1381,17 @@ if (!haveGo()) {
     writeFileSync(join(dir, 'cmd/doc/main.go'), fromDoc);
     texts.want.doc = texts.want.walk!;
     checkOutside('go', texts, dir, () => {}, ['walk', 'slim', 'doc'], (name) => cachedGoBuild(['-o', name, `./cmd/${name}`], { cwd: dir, timeout: 180_000 }));
+  }
+
+  {
+    const dir = join(GO_TMP, 'page');
+    mkdirSync(join(dir, 'parser'), { recursive: true });
+    writeFileSync(join(dir, 'go.mod'), 'module app\n\ngo 1.21\n');
+    writeFileSync(join(dir, 'parser', 'parser.go'), emitParser(SETTINGS, goTarget, { recovery: true }));
+    writeFileSync(join(dir, 'main.go'), pageBlock('go', 0));
+    cachedGoBuild(['-o', 'main', '.'], { cwd: dir, timeout: 180_000 });
+    const said = execFileSync(join(dir, 'main'), { encoding: 'utf8' });
+    check('docs/PARSER.md: the Go program', said === PAGE_SAYS, said);
   }
 
   const goBins = new Map<string, string>();

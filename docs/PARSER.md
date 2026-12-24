@@ -7,16 +7,16 @@ call it, how to show an error to your own user, and what to change when you come
 
 | | The interpreter | A generated parser |
 |---|---|---|
-| What it is | `createParser(grammar)` from `monogram/interpreter`: reads the grammar at run time | `emitParser(grammar, tsTarget)` from `monogram/emit`: one TypeScript, Go or Rust file |
+| What it is | `createParser(grammar)` from `monogram/interpreter`: reads the grammar at run time | one TypeScript, Go or Rust file, written by one command |
 | Your program depends on | Monogram's source and your grammar | the written file alone |
 | When the grammar changes | nothing to do | write the file again |
 | In a page whose Content Security Policy forbids `unsafe-eval` | does not run: its lexer is made with `new Function` | runs |
 | Grammars | every one `defineGrammar` accepts | most ([list](TARGETS.md#what-each-target-accepts)); a refusal names what is missing |
 | Beside `parse` | `{ entry }`, `{ arms }` | documents that follow edits, recovery with several errors ([TARGETS](TARGETS.md)) |
 | Load it, and parse a first text of 20 lines | 28 to 34 ms | 5 to 6 ms |
-| Its size in a page, compressed | 59 KB | 10 KB |
+| Its size in a page, compressed | 59 KB | 10 to 11 KB |
 
-(Two grammars of the size of a small language, minified bundles, Node 24, AMD EPYC 7763, 24 December 2026. Once warm, the generated
+(Three grammars of the size of a small language, minified bundles, Node 24, AMD EPYC 7763, 24 December 2026. Once warm, the generated
 parser is 3.4 to 4.3 times faster.)
 
 Both give the same tree and stop at the same place. **Ship the generated parser** to your users. Take the interpreter while the
@@ -24,6 +24,123 @@ grammar still changes from day to day, and for a grammar your program makes at r
 
 What a generated parser cannot do yet: parse a text as another rule than the grammar's `entry`; and, in a grammar with `indent`, have
 an `identifier` token, a `template` token or `rawBlock`. `emitParser` refuses these three by name; the interpreter has them all.
+
+## The whole way, for a small language
+
+A settings file: `port = 8080;`. This is `settings.ts`, in a project that depends on a linked clone (next section):
+
+```ts
+import { alt, defineGrammar, many, noneOf, oneOf, plus, range, rule, seq, star, token } from 'monogram/api';
+
+const letter = range('a', 'z'), digit = range('0', '9');
+const Name = token(plus(letter), { identifier: true });
+const Number = token(plus(digit));
+const String = token(seq('"', star(noneOf('"', '\n')), '"'));
+const Space = token(plus(oneOf(' ', '\n')), { skip: true });
+
+const Setting = rule(() => [[Name, '=', alt(Number, String), ';']]);
+const File = rule(() => [many(Setting)]);
+
+export default defineGrammar({
+  name: 'settings', tokens: { Name, Number, String, Space }, rules: { File, Setting }, entry: File,
+});
+```
+
+One command writes its parser:
+
+```bash
+node node_modules/monogram/src/cli.ts settings.ts --parser settings-parser.ts --recovery
+```
+
+`settings-parser.ts` needs nothing else, to compile or to run. Commit it, or write it in your build. Its first line names the commit of
+Monogram and the grammar file it is from. Your program imports it:
+
+```ts
+import { parse, parseTotal } from './settings-parser.ts';
+
+const text = 'port = 8080;\nhost = "localhost";';
+for (const setting of parse(text).children) console.log(text.slice(setting.offset, setting.end));
+// port = 8080;
+// host = "localhost";
+
+function errorsOf(file: string, source: string): string[] {
+  return parseTotal(source).errors.map(({ offset, message }) => {
+    const before = source.slice(0, offset).split('\n');
+    return `${file}:${before.length}:${before.at(-1)!.length + 1}: ${message}`;
+  });
+}
+console.log(errorsOf('app.settings', 'port = 8080;\nhost  "localhost";'));
+// [ "app.settings:2:7: expected '='" ]
+```
+
+The same program in Go. The file is a package of its own, `parser`:
+
+```go
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"app/parser" // written with: --parser parser/parser.go --recovery
+)
+
+func main() {
+	b := &parser.CstBuilder{}
+	text := "port = 8080;\nhost = \"localhost\";"
+	root, err := parser.ParseWith(text, b)
+	if err != nil {
+		panic(err)
+	}
+	file := b.Nodes[root]
+	for _, setting := range b.Kids[file.KidStart : file.KidStart+file.KidCount] {
+		off, end := b.SpanOf(setting, b.Toks)
+		fmt.Println(text[off:end])
+	}
+
+	text = "port = 8080;\nhost  \"localhost\";"
+	_, _, errors, _ := parser.ParseTotal(text, b)
+	for _, e := range errors {
+		before := text[:e.Offset]
+		fmt.Printf("app.settings:%d:%d: %s\n", strings.Count(before, "\n")+1, len(before)-strings.LastIndex(before, "\n"), e.Message)
+	}
+}
+```
+
+And in Rust, where it is a module:
+
+```rust
+mod parser; // written with: --parser src/parser.rs --recovery
+use parser::{parse_total, parse_with, Cst, CstBuilder};
+
+fn main() {
+    let mut b = CstBuilder::new();
+    let text = "port = 8080;\nhost = \"localhost\";";
+    let root = parse_with(text, &mut b).unwrap();
+    if let Cst::Node(file) = b.cst(root) {
+        for setting in file.children() {
+            if let Cst::Node(s) = setting { println!("{}", &text[s.offset() as usize..s.end() as usize]); }
+        }
+    }
+
+    let text = "port = 8080;\nhost  \"localhost\";";
+    let (_, errors, _) = parse_total(text, &mut b);
+    for e in errors {
+        let before = &text[..e.offset];
+        println!("app.settings:{}:{}: {}", before.matches('\n').count() + 1, before.len() - before.rfind('\n').map_or(0, |i| i + 1) + 1, e.message);
+    }
+}
+```
+
+Go and Rust count offsets, and so these columns, in bytes. How to walk a whole tree in them: [TARGETS](TARGETS.md#reading-the-tree).
+
+`parse` throws at the first error. `parseTotal`, which `--recovery` adds, gives a tree and a list of errors for every text; its messages are the
+ones to show to a person. Without `--recovery` the file is smaller and has `parse` alone.
+
+- In a clone of Monogram the command is `node src/cli.ts mini.ts --parser mini-parser.ts`.
+- The file's ending names the language: `.ts`, `.go` or `.rs`. A file that is already there is replaced only if this command wrote it.
+- `emitParser(grammar, tsTarget, options)` of `monogram/emit` gives the same text to a script of yours, with a few more options
+  ([TARGETS](TARGETS.md)).
 
 ## Getting it
 
@@ -87,9 +204,9 @@ function report(source: string, e: ParseError) {
 }
 ```
 
-`offset` counts UTF-16 units, as `source.slice` does. A generated TypeScript parser throws a `SyntaxError` with `offset`. One written
-with `{ recovery: true }` has `parseTotal` too: a tree for any text, and a list of errors that say what was expected
-(`expected ')'`), each with its `offset` and `end`.
+`offset` counts UTF-16 units, as `source.slice` does. A generated TypeScript parser throws a `SyntaxError` with `offset`. Where `parse` stopped is
+often not where the mistake is: for `host  "localhost";` above it is the start of the line, and the message `unexpected 'host'`. `parseTotal` of
+a parser written with `--recovery` says `expected '='` at the right place.
 
 ## Upgrading
 

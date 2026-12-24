@@ -391,7 +391,7 @@ register moves at the lexer loop's merges, not element work.
   recovery module's strict entries lex as the default module does; the TypeScript module also has
   the helpers and variables only the region reads, which the default one leaves out; without the
   option the entry below does not exist). It adds TS
-  `parseTotal(src, builder) -> { root, errors, strict? }`, Go `ParseTotal(src, b) (h, ok, errs, strict)`, Rust
+  `parseTotal(src, builder = cstBuilder) -> { root, errors, strict? }`, Go `ParseTotal(src, b) (h, ok, errs, strict)`, Rust
   `parse_total(src, &mut b) -> (Option<H>, Vec<Diagnostic>, Option<Diagnostic>)`; `strict` is the error `parse` gives, absent for a text it accepts. It never throws or panics on input:
   an accepted text gives `parseWith`'s root and no errors; a text the parser rejects gives a tree
   all the same, with its repairs: zero-width `$missing` nodes where a literal, a token or an

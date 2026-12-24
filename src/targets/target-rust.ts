@@ -1713,7 +1713,10 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `(pos + ${tlen(p)}) as isize`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
     `        if ${startByteEq('pos', p)}${notBefore(p)} { ${braceStep(p)}${slashRecRs(ir, p, true)}${sigRecRs(ir, p)}${stateful ? `${pushAtRs(shared, ir, [p])}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `put(toks, mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)}), pos, n, 2); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
-  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
+  const { codes: lexCodes, firsts: allFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
+  // wsNlArms take every whitespace byte before a candidate is asked: an arm of a skip token of them would be an unreachable pattern,
+  // which rustc says to whoever compiles the file.
+  const lexFirsts = nlRs ? allFirsts : allFirsts.map((f) => f && { ...f, bytes: f.bytes.filter((b) => b !== 32 && (b < 9 || b > 13)) });
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
   const nonAsciiCold = !nlRs && !!ir.identToken && buildLexDispatchPlan(lexFirsts).fallbackIndices.length === 0;

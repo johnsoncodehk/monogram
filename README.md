@@ -212,7 +212,14 @@ node src/cli.ts mini.ts
 TS target's `parse` output, or the interpreter's CST) and returns which alternative of `Expr` the
 node matched (`arm`) with its children bound to named fields. It imports nothing.
 
-The parsers (`npm run gen` regenerates the committed artifacts of every grammar the same way):
+A parser for your program, one file without imports (Go and Rust by the ending, `.go` or `.rs`):
+
+```bash
+node src/cli.ts mini.ts --parser mini-parser.ts                # `parse` throws at the first error
+node src/cli.ts mini.ts --parser mini-parser.ts --recovery     # and `parseTotal` gives a tree and a list of errors for any text
+```
+
+The same from a script (`npm run gen` regenerates the committed artifacts of every grammar the same way):
 
 ```ts
 import { writeFileSync } from 'node:fs';
@@ -236,7 +243,7 @@ Monogram, types, an error with its line and column, and what to change when you 
 | Output | How | Status |
 |---|---|---|
 | Interpreter parser (CST) | `createParser(grammar)` of `monogram/interpreter` ([use it](docs/PARSER.md)) | The reference. Every other parser is gated against it. All six grammars. |
-| Portable parsers: TypeScript, Go, Rust | `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects. Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
+| Portable parsers: TypeScript, Go, Rust | `node src/cli.ts <grammar.ts> --parser <file>`, or `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects. Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
 | Incremental `Doc` | TS `createDoc`, Go `NewDoc`, Rust `Doc` | Every edited re-parse equals a fresh parse, gated. |
 | Total parsing with diagnostics | `emitParser(grammar, target, { recovery: true })`: TS `parseTotal` / `createTotalDoc`, and the Go / Rust equivalents: a tree plus diagnostics for every text, also after an edit | All six grammars ([TARGETS](docs/TARGETS.md)). |
 | Checks (JavaScript's early errors) | `emitParser(grammar, target, { checks })`: one more function, `check`, over the finished tree | JavaScript ([`javascript.checks.ts`](javascript.checks.ts)); TypeScript, Go and Rust, each checked against the reference evaluator on every test262 test. The regular expressions' check is not emitted yet ([TARGETS](docs/TARGETS.md#checks)). |

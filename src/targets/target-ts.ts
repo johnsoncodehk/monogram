@@ -3067,10 +3067,10 @@ ${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   return root;
   } finally { _busy = false; }
 }
-${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Cst {
+${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Node {
 ${goalCheckTs(ir, 'parse')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
-  return verdict(parseTokens(${ir.slash ? 'lexP' : 'lex'}(src)));
+  return verdict(parseTokens(${ir.slash ? 'lexP' : 'lex'}(src))) as Node;
   } finally { _busy = false; }
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
@@ -3295,7 +3295,7 @@ export function tokenizeTotal(src: string): Token[] {
  * lexer's, or the strict parse's). A lexer error a total lex does not yet continue past (an
  * invalid escape in a template) gives no root and that error.
  */
-export function parseTotal<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+export function parseTotal<H = Node>(src: string, builder: Builder<H> = cstBuilder as Builder<any>${goalOptTs(ir)}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
 ${goalCheckTs(ir, 'parseTotal')}  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _rwork = [0, 0, 0, 0];
