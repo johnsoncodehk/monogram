@@ -8,7 +8,7 @@ import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts'
 import type { ContextualScope, Grammar, ElementHighlight, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralText, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
-import { escapeRegex, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { escapeRegex, isZeroWidthMarker, table } from '../grammar/grammar-utils.ts';
 import { armGraph, armsFrom } from './arm-graph.ts';
 import { quoteScope } from './highlight-roles.ts';
 
@@ -311,7 +311,7 @@ export function attributePlan(grammar: Grammar, view: RegionView): AttributePlan
   const rules = new Map(grammar.rules.map((r) => [r.name, r]));
   const tokens = new Map(grammar.tokens.map((t) => [t.name, t]));
   const elementRules = new Set(grammar.rules.filter((r) => { const alts = r.body.type === 'alt' ? r.body.items : [r.body]; return alts.some((a) => isLit(a.type === 'seq' ? a.items[0] : a, region.tagOpen) && (a.type === 'seq' ? a.items : []).some((x) => x.type === 'ref' && (x.name === region.closeTag || x.name === region.selfClose))); }).map((r) => r.name));
-  const CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}', [region.hole.open]: region.hole.close };
+  const CLOSE = table({ '(': ')', '[': ']', '{': '}', [region.hole.open]: region.hole.close });
   /** The index of the literal that closes the bracket literal items[i], or -1. */
   const closerOf = (items: readonly RuleExpr[], i: number): number => {
     const open = items[i];

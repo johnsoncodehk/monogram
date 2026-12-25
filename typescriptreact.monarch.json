@@ -514,6 +514,7 @@
             "yield": "keyword",
             "implements": "keyword",
             "let": "keyword",
+            "constructor": "keyword",
             "NaN": "keyword",
             "Infinity": "keyword",
             "arguments": "keyword",

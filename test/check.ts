@@ -156,6 +156,7 @@ const GATES: Gate[] = [
   { group: 'highlighter', name: 'tree-sitter-assertions', args: ['test/tree-sitter-assertions.ts'] },
   { group: 'highlighter', name: 'angle-depth', args: ['test/angle-depth-probe.ts'] },
   { group: 'highlighter', name: 'monarch-dialect', args: ['test/monarch-dialect.ts'] },
+  { group: 'highlighter', name: 'object-names', args: ['test/object-names.ts'] },
   { group: 'highlighter', name: 'monarch-dialect/agreement', args: ['test/monarch-dialect.ts', '--agreement'], tier: 'ci' },
   { group: 'highlighter', name: 'raw-text-case-sites', args: ['test/raw-text-case-sites.ts'] },
   { group: 'core', name: 'indent-extensions', args: ['test/indent-extensions.ts'] },

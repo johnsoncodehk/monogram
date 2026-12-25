@@ -3,7 +3,7 @@ import { declarationWords, markupOf, noScope } from '../grammar/markup-view.ts';
 import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, markupTokenPattern, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern, ContributesManifest } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf, table } from '../grammar/grammar-utils.ts';
 import { directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, operandEntry, attributePlan, joinedParts, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
@@ -2024,7 +2024,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const assign = escapeRegex(m.attributeAssign ?? '=');
   const attrQuotes = m.attributeQuotes ?? ['"', "'"], quoteCc = attrQuotes.map(escapeForCharClass).join('');
 
-  const repository: Record<string, TmPattern> = {};
+  const repository = table<TmPattern>();
   const top: { include: string }[] = [];
 
   // Comment — `<!-- … -->`: its scope ends with the language of where it is drawn, and its delimiters are the comment's
@@ -3182,7 +3182,7 @@ function drawnRules(grammar: Grammar, notices: Set<NoticeId>): TmRules {
     return generateMarkupTm(grammar, grammarName, scopeName, notices);
   }
   const langName = scopeName.replace(/^source\./, '');
-  const repository: Record<string, TmPattern> = {};
+  const repository = table<TmPattern>();
   const topPatterns: { include: string }[] = [];
   let decorated: { include: string } | undefined;   // a decorator with its arguments, in a language that has types
   // repository key of a keyword pattern → repository key of the token pattern it must precede.

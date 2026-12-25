@@ -2046,6 +2046,13 @@ export const CASES: Case[] = [
     },
   },
   {
+    // Keywords and rules called as what every JavaScript object answers to: `constructor`, `toString`, `__proto__` (fixtures/objectnames.ts).
+    grammar: 'objectnames', path: './fixtures/objectnames.ts',
+    accept: ['', 'hasOwnProperty a: constructor toString = 1;', '__proto__ T = valueOf<a | toString>[];', 'constructor (a) { toString; }', '@m isPrototypeOf f(a: { b: c; }, d): e { toString toString 1; }',
+      'a.b(1, "c") valueOf T __proto__ U | V;', 'isPrototypeOf(a, 2) + toString b * c;'],
+    reject: ['a', '__proto__ T = ;', 'constructor (a)', 'hasOwnProperty a: = 1;', '@m f(a) { }', 'toString toString'],
+  },
+  {
     // A free text spelled as a punctuation literal is not that literal (fixtures/freetext.ts).
     grammar: 'freetext', path: './fixtures/freetext.ts',
     accept: ['', 'a(b=c d=`x ${e} y`)', 'if a', '= = ${', '=\n  if b\n  = `x`', '1 `x ${b}`'],

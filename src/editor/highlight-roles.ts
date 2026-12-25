@@ -3,7 +3,7 @@
 // `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
 // role from here; an engine difference lives only in its mapping function.
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { contextFreeView, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { contextFreeView, isKeywordLiteral, isZeroWidthMarker, table } from '../grammar/grammar-utils.ts';
 import { hasMarker } from '../grammar/grammar-analysis.ts';
 import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
@@ -143,10 +143,10 @@ export function scopeToMonarch(scope: string): string {
   if (scope.startsWith('string')) return 'string';
   if (scope.startsWith('constant.numeric')) {
     const kind = scope.slice('constant.numeric.'.length);
-    const map: Record<string, string> = {
+    const map = table({
       hex: 'number.hex', octal: 'number.octal', binary: 'number.binary',
       float: 'number.float', integer: 'number', bigint: 'number',
-    };
+    });
     return map[kind] ?? 'number';
   }
   if (scope.startsWith('constant.language')) return 'keyword';      // true/false/null

@@ -382,11 +382,11 @@ The table compares the two grammars; it is not a count of all faults:
 
 | Language | Tokens | Wrong only here, or in two colours: Monogram before | Monogram now | VS Code's grammar |
 |---|---:|---:|---:|---:|
-| TypeScript | 7,148,700 | 291,199 (4.07%) | 3,038 (0.04%) | 30,374 (0.42%) |
-| TSX | 2,916,664 | 86,201 (2.96%) | 953 (0.03%) | 9,902 (0.34%) |
-| JavaScript | 3,385,780 | 108,151 (3.19%) | 1,293 (0.04%) | 6,128 (0.18%) |
-| JSX | 577,762 | 17,813 (3.08%) | 380 (0.07%) | 2,134 (0.37%) |
-| All four | 14,028,906 | 503,364 (3.59%) | 5,664 (0.04%) | 48,538 (0.35%) |
+| TypeScript | 7,148,700 | 291,199 (4.07%) | 3,037 (0.04%) | 30,302 (0.42%) |
+| TSX | 2,916,664 | 86,201 (2.96%) | 953 (0.03%) | 9,818 (0.34%) |
+| JavaScript | 3,385,780 | 108,151 (3.19%) | 1,293 (0.04%) | 6,110 (0.18%) |
+| JSX | 577,762 | 17,813 (3.08%) | 380 (0.07%) | 2,129 (0.37%) |
+| All four | 14,028,906 | 503,364 (3.59%) | 5,663 (0.04%) | 48,359 (0.34%) |
 
 So the generated grammars had about ten times as many of these as VS Code's, and now have fewer in each of the four languages. Two thirds of the tokens gone were the keys of objects (`a` in `{ a: 1 }`):
 they had a variable's name beside their own, and with it another colour in Solarized Dark, and in JavaScript in Night Owl. Then came words with a scope that themes do not know (`new`, `typeof`, `extends`, `undefined`, `++`), then the `[]` behind a type, which had the colour of an operator, and the `.` and `...` in one, which had no scope. The last were the `*` of
@@ -394,9 +394,9 @@ a generator, which was drawn as a multiplication, and the `a` of `import * as a`
 about 2,200 tokens in One Dark Pro: a TextMate grammar cannot see the next line, and VS Code's draws them the same. In Dark+ alone,
 VS Code's default theme, TypeScript has 1,130 (VS Code's grammar 9,461), TSX 405 (2,291), JavaScript 312 (1,270) and JSX 31 (174). The files are the ones the grammars were improved on, all four sets by now.
 
-The table leaves out what both grammars draw wrong: 21,817 tokens in at least one theme, 127 in Dark+. Most are the `?.` in Night Owl (15,567) and the `!` of `a!` in One Dark Pro and Night Owl (5,696).
-Tokens that a theme colours by the region around them are not in it either: with them it is 432,732, most of them commas in Night Owl.
-63 of the 21,817 are such since 2026-12-24: the `a` of `const a = (` in TypeScript, when the bracket at the line's end holds a value and no parameters. Both grammars take it for a function, which it is in 91% of such lines.
+The table leaves out what both grammars draw wrong: 6,247 tokens in at least one theme, 127 in Dark+. Most are the `!` of `a!` (5,696): both grammars draw it like a negation, which two themes show, One Dark Pro and Night Owl.
+Tokens that a theme colours by the region around them are not in it either: with them it is 422,333, most of them commas in Night Owl.
+63 of the 6,247 are such since 2026-12-24: the `a` of `const a = (` in TypeScript, when the bracket at the line's end holds a value and no parameters. Both grammars take it for a function, which it is in 91% of such lines.
 Today's figures above count these 63 as wrong.
 
 The count passes over a token when neither colour is wrong for what it is, though VS Code's own grammar gives another one. The largest such difference is in One Dark Pro the `b` of `a.b.c`,

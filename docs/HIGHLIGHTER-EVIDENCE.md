@@ -146,19 +146,19 @@ carries the records.
   - *two looks*: a grammar draws the same thing in two styles, by the form it is written in alone.
 
   A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
-  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 61 places known to be right or wrong.
+  VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 62 places known to be right or wrong.
 
   The table with the figures is in the [README](../README.md#conformance). What both grammars draw wrong is in neither, and the README says how much that is. By theme, the sum of the four languages over the four sets, on 2026-12-24:
 
   | Theme | Wrong only here, or in two colours: before | Now | VS Code's grammars |
   |---|---:|---:|---:|
   | Dark+ (Light+ the same) | 14,493 | 1,878 | 13,196 |
-  | Monokai | 41,035 | 2,075 | 18,702 |
+  | Monokai | 41,035 | 2,075 | 18,703 |
   | Solarized Dark | 399,823 | 1,092 | 17,393 |
-  | GitHub Dark (GitHub Light the same) | 46,006 | 2,787 | 33,863 |
-  | One Dark Pro | 66,805 | 4,972 | 23,864 |
-  | Dracula | 72,581 | 2,082 | 18,578 |
-  | Night Owl | 158,192 | 3,617 | 28,639 |
+  | GitHub Dark (GitHub Light the same) | 46,006 | 2,787 | 33,684 |
+  | One Dark Pro | 66,805 | 4,972 | 23,865 |
+  | Dracula | 72,581 | 2,078 | 18,579 |
+  | Night Owl | 158,192 | 3,616 | 28,640 |
   | Catppuccin Mocha | 59,276 | 1,875 | 18,808 |
 
   *Left as they are*, with the tokens over the four sets and the projects they are in (a project counts once a set):

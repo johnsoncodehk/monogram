@@ -384,3 +384,7 @@ export function punctRegexOf(grammar: Pick<Grammar, 'punctNotBefore'>, puncts: r
 export function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/** A table that is asked for a word of a text or of a grammar. It answers with its own entries alone: every object literal answers to
+ *  `constructor`, `toString` and `__proto__` too, and a language may have a keyword, a token or a rule of that name. */
+export const table = <T>(entries: Record<string, T> = {}): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, entries);

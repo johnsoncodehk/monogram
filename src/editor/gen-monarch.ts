@@ -9,7 +9,7 @@ import { highlightedGrammar, highlightFacts, type TypeContext } from './highligh
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { info as patternInfo, type CSet } from '../grammar/lex-match-plan.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf, table } from '../grammar/grammar-utils.ts';
 import {
   caseFoldLiteralSource,
   tokenEscapePatternSource,
@@ -447,7 +447,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     genericGuard = `(?=\\s*${list}\\s*>${after})`;
   }
 
-  const tokenizer: Record<string, MonarchRule[]> = {};
+  const tokenizer = table<MonarchRule[]>();
 
   // Action builders for the two-mode (expression/value) flip via `switchTo`.
   const toValue = (token: string): MonarchAction => ({ token, switchTo: '@value' });
@@ -720,7 +720,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     const tok = (lit: string, dflt = 'delimiter') => symbolToken.get(lit) ?? dflt;
     // the words of a type: its keywords (typeContextKeywords: `keyof`, `void`, `infer` … a
     // keyword there, whatever the expression reads), the scoped built-ins; every other word names a type
-    const typeCases: Record<string, MonarchAction> = {};
+    const typeCases = table<MonarchAction>();
     // a word scoped for both readings (`void`: an operator, a primitive type) takes its type
     // scope (`support.type…`) there, as TextMate's type rules do
     for (const w of facts.typeContextKeywords) {
@@ -823,7 +823,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     //    where what begins a type follows it on the line (`is.filter(…)` is a name)
     const symStarts = tbody.starts.filter(l => !isKeywordLiteral(l)).map(escapeRegex);
     const typeAhead = `(?=\\s*(?:${[ident, ...symStarts].join('|')}))`;
-    const openerCases: Record<string, MonarchAction> = {};
+    const openerCases = table<MonarchAction>();
     for (const { word, elsewhere, ambiguous } of openerWords) {
       const ss = sites.filter(s => s.opener === word);
       if (ambiguous) refuse(`type after \`${word}\`: not entered (elsewhere the word is followed by an expression)`);
@@ -875,7 +875,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   // Plain identifiers → value. Words that re-enter expression position
   // (typeof/return/new/…) → root. Built-in values (this/Promise/…) → value.
   // Generic keywords → expression position (operands follow).
-  const identCases: Record<string, MonarchAction> = {};
+  const identCases = table<MonarchAction>();
   for (const [word, tok] of identKeywordToken) {
     identCases[word] = exprWords.has(word) ? toExpr(tok)
       : valueWords.has(word) ? toValue(tok)
@@ -883,7 +883,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   }
   // Variant used inside interpolation holes (single-mode → no switchTo, which
   // would clobber the hole frame; just emit the token, stay in the hole).
-  const identCasesInterp: Record<string, MonarchAction> = {};
+  const identCasesInterp = table<MonarchAction>();
   for (const [word, tok] of identKeywordToken) identCasesInterp[word] = tok;
 
   const identRule: MonarchRule = [
@@ -1172,7 +1172,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   const id = `(?:${anchoredSource(cx.identRegex)})`;
   const D = 'delimiter.tag', B = 'delimiter.bracket';
   const alt = (xs: readonly string[]) => xs.length === 1 ? escapeRegex(xs[0]) : `(?:${xs.map(escapeRegex).join('|')})`;
-  const states: Record<string, MonarchRule[]> = {};
+  const states = table<MonarchRule[]>();
   const trivia: MonarchRule[] = [cx.wsRule, ...cx.commentRules];
 
   // ── entry ──

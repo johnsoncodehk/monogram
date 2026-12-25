@@ -12,7 +12,7 @@
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { placeBody } from '../grammar/grammar-names.ts';
-import { collectLiterals, escapeRegex, goalFreeView, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, goalFreeView, isKeywordLiteral, isZeroWidthMarker, table } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, findEntryRule, kindKey, kindOfKey, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
@@ -51,7 +51,7 @@ export function isModifier(overrides: Map<string, string[]>, word: string): bool
 // `.type.alias`, and a `namespace`/`module` name is `.type.module`. Driven by the
 // scope subtype, not by any specific keyword — a grammar gets the finer name for
 // free by scoping its declaration keyword `storage.type.<kind>`.
-export const TYPE_NAME_LEAF: Record<string, string> = { type: 'alias', namespace: 'module', module: 'module' };
+export const TYPE_NAME_LEAF = table({ type: 'alias', namespace: 'module', module: 'module' });
 
 const INHERITED = 'entity.other.inherited-class';
 
@@ -139,7 +139,7 @@ export function hasColonTypeAnnotation(grammar: Grammar, typeRuleNames: Set<stri
 }
 
 /** The closing bracket of an opening one. */
-const PAIR: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+const PAIR = table({ '{': '}', '[': ']', '(': ')' });
 
 /**
  * Derive the CLOSE brackets that terminate a destructuring BINDING PATTERN
@@ -2880,7 +2880,7 @@ export interface TypeBody {
   valueAfter: string[];
 }
 
-const OPEN_CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
+const OPEN_CLOSE = table({ '(': ')', '[': ']', '{': '}', '<': '>' });
 const zeroWidthItem = (e: RuleExpr) => ['sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf'].includes(e.type);
 const longestFirstOf = (xs: Iterable<string>) => [...new Set(xs)].sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
 
