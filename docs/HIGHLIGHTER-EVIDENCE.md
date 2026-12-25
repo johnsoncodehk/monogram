@@ -1,12 +1,12 @@
 # Highlighter evidence
 
 How the derived highlighters (TextMate, tree-sitter, Monarch) compare with the hand-written
-official ones, and where the comparison stops. The README carries the summary; this file
+official ones, and where the comparison stops. [RESULTS.md](RESULTS.md) carries the summary; this file
 carries the records.
 
 ## Two questions, two measures
 
-- **Real code** (the coverage table in the [README](../README.md#evidence)): someone opens ordinary
+- **Real code** (the coverage table in the [results](RESULTS.md#conformance)): someone opens ordinary
   files; how much of what they see is coloured wrong with the generated grammar, and how much with
   VS Code's official one? This is the measure that decides whether swapping the grammar is a gain.
   Today it is not one for TypeScript, TSX, JavaScript and JSX, where the generated grammars draw
@@ -41,19 +41,19 @@ carries the records.
     lines below change colour: YAML 157 of 3,312 (VS Code's 375), HTML 540 of 2,340 (568). The sample has a fifth of
     the tokens of the second set.
   - *Third sample* of TypeScript, TSX, JavaScript and JSX (`--third`): 450, 405, 440 and 88 files of 10, 9, 10 and 8 further projects,
-    chosen by the projects' names and their number of files alone, and counted once on 2026-12-23. These figures stay in the README
+    chosen by the projects' names and their number of files alone, and counted once on 2026-12-23. These figures stay in RESULTS.md
     whatever is corrected in the grammars later: 405 of 456,724 tokens wrong in TypeScript (VS Code's grammar 2,141), 5 of 229,820 in TSX (439),
     14 of 539,979 in JavaScript (133), 0 of 62,261 in JSX (26). In TypeScript that is 0.089% of the tokens, where the first set has 0.004%: a set
     the grammars were improved on says little about other code. Regions that did not end: 0, 4, 0 and 0 (VS Code's 16, 23, 0 and 0).
     Two JavaScript files are left out because `tsc`'s parser rejects them, and 72 of the 160 taken for JSX because no element is in them.
     Of the 405, 210 were in `using` declarations: the name in `using a = b` (66) and in `await using a = b` (72), and that `await` (72).
-    They are corrected since, and so is what a line tells of the rest: 155 are left there, and in the second set 131 of 674. The README keeps the first count, because this sample has been worked on now.
+    They are corrected since, and so is what a line tells of the rest: 155 are left there, and in the second set 131 of 674. RESULTS.md keeps the first count, because this sample has been worked on now.
     149 of the 155 are `x.toEqualTypeOf<` with its type arguments on the lines below, in type tests of one project: it is
     drawn as a call, and that it is none is only said below, by `>;`.
   - *Fourth sample* of TypeScript, TSX, JavaScript and JSX (`--fourth`): 450, 405, 418 and 66 files of 10, 9, 10 and 8 further projects, chosen like the third,
     from no project or organisation of the other three, and first counted on 2026-12-23, when the errors of the other three had been worked on. 18 of 334,890 tokens were wrong in TypeScript
     (VS Code's grammar 1,032), 3 of 319,173 in TSX (888), 11 of 337,034 in JavaScript (140), 4 of 34,799 in JSX (50). Regions that did not end: 0 in all four (VS Code's 82, 2, 8 and 0).
-    The README keeps this first count too. 13 of the 18 were one error, a comment between a tag and its template, and are corrected since: 5, 3, 8 and 4 are left.
+    RESULTS.md keeps this first count too. 13 of the 18 were one error, a comment between a tag and its template, and are corrected since: 5, 3, 8 and 4 are left.
   - *Figures from before 2026-12-23 are too good for the generated grammars.* The third sample's first count gave TypeScript 267 (VS Code's grammar 2,279). Looking at the
     errors showed that `test/style-roles.ts` treated the two forms of one declaration differently, each time in favour of the generated grammar:
     - the name in `using a = b` was judged a variable, and the one in `await using a = b` a constant. Neither can be assigned again, so both are constants now.
@@ -148,7 +148,7 @@ carries the records.
   A difference where both looks are true (`this.a.b`: is `a` a property or an object?) is no fault of either, and what a region around the token colours is counted apart.
   VS Code's names decide what a word is, because the themes are written for them. `--cases`, the gate `highlighter/kinds-judge`, holds the judge to 62 places known to be right or wrong.
 
-  The table with the figures is in the [README](../README.md#conformance). What both grammars draw wrong is in neither, and the README says how much that is. By theme, the sum of the four languages over the four sets, on 2026-12-24:
+  The table with the figures is in the [results](RESULTS.md#conformance). What both grammars draw wrong is in neither, and that page says how much that is. By theme, the sum of the four languages over the four sets, on 2026-12-24:
 
   | Theme | Wrong only here, or in two colours: before | Now | VS Code's grammars |
   |---|---:|---:|---:|
@@ -205,7 +205,7 @@ carries the records.
 - **Code being typed** ([`test/style-typing.ts`](../test/style-typing.ts), not in the table): an unfinished line is put into
   a file (`const a = b /`, `foo(`, `<div className=`), and the untouched lines below it are compared with how the same
   grammar drew them before. The gate `highlighter/real-code-style` counts the edits that change more than three
-  of them; `npm run metric:style:ts` prints the count for both grammars. The README's table is that count over the four sets
+  of them; `npm run metric:style:ts` prints the count for both grammars. RESULTS.md's table is that count over the four sets
   (`--unseen`, `--third`, `--fourth`), files under 60,000 characters, 12 edits a file at most, 2026-12-24: of 176,940 edits in the four script languages 6.9 % change more than three lines
   below with the generated grammars and 23.6 % with VS Code's; 4.5 % and 20.7 % change everything to the end of the file.
   `node test/style-grade.ts --typing` counts it kind of edit by kind of edit, against

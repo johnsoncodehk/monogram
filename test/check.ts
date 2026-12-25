@@ -6,7 +6,7 @@
 //  (gate / metric / ledger / bench); this runs the GATE tier (the CI-blocking pass/fail
 //  checks). Gates that need a pinned external corpus (the TypeScript corpus at /tmp/ts-repo, the
 //  test262 checkout at /tmp/test262) say NOT RUN without it and fail, they never pass unrun.
-//  Metrics live in the README coverage table (`npm run coverage:table`), findings in the
+//  Metrics live in docs/RESULTS.md's coverage table (`npm run coverage:table`), findings in the
 //  gap ledger (`docs/KNOWN-GAPS.md`).
 //
 //  Assumes the generated grammars are current (`npm run gen`), as CI does before this.

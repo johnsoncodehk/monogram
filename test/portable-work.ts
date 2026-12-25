@@ -753,7 +753,8 @@ const ONE_ERROR_READS = 3;
 // that reads a rule twice at one place doubles them per level, unless the parse keeps what it reads again (interpreter.ts isKept).
 // So each construct, however deep, takes at most INTERP_MOST entries a token (the most today is 5.5, of Python's parenthesized
 // pattern); one that passes it is stopped there.
-const INTERP_MOST = 7, INTERP_DEPTHS = [1, DEEP, 32, 200];
+// (No deeper than 100: the interpreter reads about 190 levels of the first of them before the stack is full, and how many exactly changes from run to run.)
+const INTERP_MOST = 7, INTERP_DEPTHS = [1, DEEP, 32, 100];
 const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
   'test/fixtures/readtwice': {
     'a list of pairs or values': (d) => `${wrap(d, '[', ']', 'a')};`,

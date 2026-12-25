@@ -1,9 +1,9 @@
 name: README auto-regen
 
-# Auto-refreshes the generated regions of README.md and docs/HIGHLIGHTER-EVIDENCE.md and commits
+# Auto-refreshes the generated regions of docs/RESULTS.md and docs/HIGHLIGHTER-EVIDENCE.md and commits
 # them back to master in a SINGLE commit:
 #   - the cross-language bug ledger (<!-- issues:start/end -->: the full ledger in
-#     docs/HIGHLIGHTER-EVIDENCE.md, its summary line in README.md), via `npm run bench:issues`
+#     docs/HIGHLIGHTER-EVIDENCE.md, its summary line in docs/RESULTS.md), via `npm run bench:issues`
 #     (test/issue-table.ts) — Monogram's DERIVED grammars vs each hand-written OFFICIAL one on
 #     real reported bugs across TS / TSX / HTML / CSS / JS. Corpus-free: in-repo issue
 #     cases + the official grammars only.
@@ -19,14 +19,14 @@ name: README auto-regen
 # Both grade against the official grammars, so every one must be present or the run refuses to
 # write (issue-table.ts aborts on a partial table; coverage-table.ts exits non-zero rather than
 # clobber a cell with "—"). A failure in either regen aborts the job before the commit, so the
-# README is never left half-updated.
+# page is never left half-updated.
 #
-# Determinism: same inputs → same README. The official grammars, the themes and the real code are
+# Determinism: same inputs → same pages. The official grammars, the themes and the real code are
 # pinned in test/real-code.ts; the parser corpora are pinned to commits below (the TS tests/cases
 # count alone swings the parser numbers).
 # Bump a pin deliberately to re-baseline.
 #
-# No infinite loop: the bot commit touches only README.md and docs/, which are NOT in the paths filter, so
+# No infinite loop: the bot commit touches only docs/, which is NOT in the paths filter, so
 # it can't re-trigger ([skip ci] is a backstop). One workflow = one committer = no push race.
 
 on:
@@ -134,15 +134,15 @@ jobs:
       - name: Regenerate the allocation report (docs/ALLOCATIONS.md)
         run: node test/alloc-work.ts --write
 
-      - name: Commit the refreshed README (if it changed)
+      - name: Commit the refreshed pages (if it changed)
         run: |
           set -euo pipefail
-          if git diff --quiet -- README.md docs/HIGHLIGHTER-EVIDENCE.md docs/ALLOCATIONS.md; then
-            echo "README already current — nothing to commit."
+          if git diff --quiet -- docs/RESULTS.md docs/HIGHLIGHTER-EVIDENCE.md docs/ALLOCATIONS.md; then
+            echo "pages already current — nothing to commit."
             exit 0
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md docs/HIGHLIGHTER-EVIDENCE.md docs/ALLOCATIONS.md
-          git commit -m "chore: refresh README ledger + coverage table + allocation report [skip ci]"
+          git add docs/RESULTS.md docs/HIGHLIGHTER-EVIDENCE.md docs/ALLOCATIONS.md
+          git commit -m "chore: refresh ledger + coverage table + allocation report [skip ci]"
           git push
