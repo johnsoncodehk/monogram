@@ -687,7 +687,7 @@ let FLAT_RS = false;
 let SITE_WORD_RS = false;
 // A total parser of a grammar with a `cooked` template and nested sites: no row while the refused-piece register is past the row's first token.
 let SITE_TF_RS = false;
-let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[]; edits: number } = { rules: new Set(), shared: [], edits: 0 };
+let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 let SITE_PRATT_RS = new Set<string>();
 // (target-ts.ts onEditTs: what stands below an operator rule records in an edit's parse only)
 const onEditRs = (recv: string, plain: string, rec: string): string => `(if ${recv}.st.held { ${rec} } else { ${plain} })`;
@@ -2273,7 +2273,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     level: (call) => levelRs(recv, call),
     rule: (name, s) => (r ? `${recv}.rec_${name}()` : s && SITE_PRATT_RS.has(name) ? onEditRs(recv, `${recv}.${rsLib('call_rule')}(Parser::parse_${name})`, `${recv}.${rsLib('call_rule')}(Parser::sparse_${name})`) : `${recv}.${rsLib('call_rule')}(Parser::${s ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
-    ...(rec ? { site: (name: string, rid: number, run?: boolean) => { const at = `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})`; return rid < SITE_FORMS_RS.edits ? at : onEditRs(recv, `${recv}.${rsLib('call_rule')}(Parser::parse_${name})`, at); } } : {}),
+    ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (r ? rsDropRs(recv, `p.${name}_bp(${bp})`, `${recv}.${name}_bp(${bp})`) : rec && SITE_FORMS_RS.rules.has(name) ? onEditRs(recv, `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`, `${recv}.${rsLib('call_rule')}(|p| p.${name}_sbp(${bp}))`) : `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`),
     // Declared target contexts (assign-targets.ts). A container arm's steps run in a fresh accumulator,
@@ -5563,7 +5563,7 @@ export const rustTarget = defineParserTarget({
     FLAT_RS = ENTRY_SITES_RS && !hasSites(ir);
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
-    SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared, edits: ir.sites?.edits ?? 0 }; SITE_PRATT_RS = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
+    SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared }; SITE_PRATT_RS = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
     REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined; PART_RS = REC_ROWS_RS && (ir.slash !== undefined || shared.hasCut(ir)); STAY_RS = REC_ROWS_RS && shared.relexStays(ir);
     ENTRY_ITER_RS = '';
     if (opts.shape) {
@@ -5815,8 +5815,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
     for (const [k, name] of nc.rule) if (SITE_FORMS_RS.rules.has(name)) {
       const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
-      const at = rid > 0 ? `self.p.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, false)` : `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`;
-      arms.push(`${k} => return ${rid >= ir.sites!.edits ? onEditRs('self.p', `self.p.${rsLib('call_rule')}(Parser::parse_${name})`, at) : at},`);
+      arms.push(`${k} => return ${rid > 0 ? `self.p.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, false)` : `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`},`);
     }
     if (arms.length) recRule = `\n        if self.p.st.rec && self.p.st.rb == 0 { match r { ${arms.join(' ')} _ => {} } }\n       `;
   }

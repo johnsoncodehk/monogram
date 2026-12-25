@@ -847,7 +847,7 @@ export type IndentPlan = {
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
 export type EntryGroup = { gid: Kept<number>; rules: string[]; head: Kept<number> | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { records: ReadonlySet<string>; edits: number; rules: Kept<string>[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
+export type SitePlan = { records: ReadonlySet<string>; rules: Kept<string>[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
 /** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
 export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
@@ -893,7 +893,7 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
   // (a multi-slot entry group's iterations are its only sites)
-  if (off !== null) return entry !== null ? { records: new Set(), edits: base + 1, rules: [], refused: [], entry, base, word: false } : null;
+  if (off !== null) return entry !== null ? { records: new Set(), rules: [], refused: [], entry, base, word: false } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
   // The rules a rule calls (a template token's hole rule included).
@@ -968,16 +968,14 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   const plainly = sitesOf(edgesOver((c) => c.kind === 'rd'));
   const plainCalls: Edges = new Map(rds.map((r) => [r.name, new Set([...calls.get(r.name)!].filter((c) => byName.get(c)?.kind === 'rd'))]));
   const edges = edgesOver((c, rep) => rep || (c.kind === 'rd' && [...reach(c.name, plainCalls)].some((x) => plainly.holders.has(x))));
-  const { cands, kept } = sitesOf(edges);
-  const plan: SitePlan = { records: new Set(edges.keys()), edits: base + 1, rules: [], refused: [], entry, base, word: false };
-  // Rows below an operator rule are made in an edit's parse only (SitePlan.edits), and so are those of a rule that is a container by what
-  // stands below an operator rule alone (a declarator, a parameter): their ids come last, from `edits` on.
-  const late = (c: Cand): boolean => !plainly.kept.has(c.step.name);
-  for (const c of [...cands.filter((c) => !late(c)), ...cands.filter(late)]) {
+  // Rows are kept for the rules that are containers without an operator rule between. One that is a container only by what stands below an
+  // operator rule (a declarator, a parameter) gets none: counted, its rows made the first edit in a statement dearer and no later one cheaper.
+  const { cands } = sitesOf(edges), kept = plainly.kept;
+  const plan: SitePlan = { records: new Set(edges.keys()), rules: [], refused: [], entry, base, word: false };
+  for (const c of cands) {
     if (!kept.has(c.step.name)) { refuse(c.step.name, 'holds no site itself (not a container)'); continue; }
     if (rowIdOf(plan, c.step.name) === null) plan.rules.push(keep('rows', c.step.name, callOf(c.step.name)));
     c.step.site = rowIdOf(plan, c.step.name)!;
-    if (!late(c)) plan.edits = base + plan.rules.length + 1;
   }
   // The same call in a Pratt rule's repetition carries the mark too, also where that rule has no recording
   // form: a marked step is another step to shareSteps, and the plain forms of a grammar must not depend on

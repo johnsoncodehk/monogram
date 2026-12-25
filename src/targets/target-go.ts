@@ -111,7 +111,7 @@ type GoUndo = { take: string; undo: string; sb: string; save: string };
 let SITES = false;
 // Whether a node without a token can be a child of the module's trees (Node.Void): ParserIR.voids, or its recovery.
 let VOIDS_GO = false;
-let SITE_FORMS: { rules: Set<string>; shared: boolean[]; edits: number } = { rules: new Set(), shared: [], edits: 0 };
+let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 let SITE_PRATT_GO = new Set<string>();
 // (target-ts.ts onEditTs: what stands below an operator rule records in an edit's parse only)
 const onEditGo = (plain: string, rec: string): string => `(p.held && ${rec} || !p.held && ${plain})`;
@@ -514,7 +514,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     ...(f !== 'R' && (!rec || REC_MEMO_GO) ? { fmemo: (id: number, cond: string) => (rec ? memoRecGo(id, cond) : memoFnGo(recv, id, cond)) } : {}),
     rule: (name, r) => (r && SITE_PRATT_GO.has(name) ? onEditGo(`p.${goLib('callRule')}(p.parse${name}())`, `p.${goLib('callRule')}(p.sparse${name}())`) : f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.${r ? 's' : ''}parse${name}())`),
     // A reuse site (the direct engine's recording form): the rule's site function (siteFnsGo).
-    ...(rec ? { site: (name: string, rid: number, run?: boolean) => { const at = `p.site(func() bool { return p.${goLib('callRule')}(p.sparse${name}()) }, ${rid}, ${run === true})`; return rid < SITE_FORMS.edits ? at : onEditGo(`p.${goLib('callRule')}(p.parse${name}())`, at); } } : {}),
+    ...(rec ? { site: (name: string, rid: number, run?: boolean) => `p.site(func() bool { return p.${goLib('callRule')}(p.sparse${name}()) }, ${rid}, ${run === true})` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (f === 'R' ? e.bpFound(name, bp) : f === 'W' ? `p.${goLib('callRuleW')}(p.bpW_${name}(${bp}))` : rec && SITE_FORMS.rules.has(name) ? onEditGo(`p.${goLib('callRule')}(p.bp_${name}(${bp}))`, `p.${goLib('callRule')}(p.sbp_${name}(${bp}))`) : `p.${goLib('callRule')}(p.bp_${name}(${bp}))`),
     // Declared target contexts (assign-targets.ts). A container arm's steps run in a fresh
@@ -4756,9 +4756,7 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
       const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
       const c = `p.${goLib('callRule')}(p.sparse${name}())`;
-      // (an operator rule, and a site whose rows an edit alone makes: SitePlan.edits)
-      const at = rid > 0 ? `p.site(func() bool { return ${c} }, ${rid}, false)` : c;
-      arms.push(`\n\t\tcase ${k}: return ${rid >= ir.sites!.edits ? onEditGo(`p.${goLib('callRule')}(p.parse${name}())`, at) : at}`);
+      arms.push(`\n\t\tcase ${k}: return ${rid > 0 ? `p.site(func() bool { return ${c} }, ${rid}, false)` : c}`);
     }
     if (arms.length) recRule = `\n\tif p := rv.p; p.rec${hasRebind(ir) ? ' && p.rb == 0' : ''} {\n\t\tswitch r {${arms.join('')}\n\t\t}\n\t}`;
   }
@@ -5777,7 +5775,7 @@ export const goTarget = defineParserTarget({
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI; HOLD_GO = REC_ROWS_GO && ir.slash !== undefined; PART_GO = REC_ROWS_GO && (ir.slash !== undefined || shared.hasCut(ir)); STAY_GO = REC_ROWS_GO && shared.relexStays(ir);
     ENTRY_ITER_GO = '';
-    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared, edits: ir.sites?.edits ?? 0 }; SITE_PRATT_GO = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
+    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared }; SITE_PRATT_GO = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRuleGo(r, ir, ids, ar, ENGINE_GO);
       return rdRuleGo(r, ir, ids, ar, ENGINE_GO);
