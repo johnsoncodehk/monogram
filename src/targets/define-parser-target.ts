@@ -67,7 +67,7 @@ export interface SharedAlgorithms {
   // spells a method's receiver per form (default: the target's lowering).
   rebindFamily(ir: ParserIR, part: 'free' | 'methods', L?: Lowering, recovery?: boolean): string;
   // The demand form's re-parse (src/ir/reparse-family.ts): its method for one engine form.
-  reparseFamily(L?: Lowering): string;
+  reparseFamily(went: boolean, L?: Lowering): string;
   // The compaction of a document's arena when its reclaim rule fires (src/ir/arena-family.ts): its
   // method arCompact over the receiver L names (Go and Rust; the externs are the target's).
   arenaFamily(voids: boolean, L?: Lowering): string;
@@ -212,7 +212,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsTotalArgs(ir, a)),
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L, recovery = false) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part, ir.slash !== undefined, recovery && ir.slash !== undefined),
-    reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
+    reparseFamily: (went, L) => emitReparseFamily(L ?? lowering(), went),
     arenaFamily: (voids, L) => emitArenaFamily(L ?? lowering(), voids),
     walkFamily: (part, L) => ({ live: emitLiveFamily, count: emitCountFamily, json: emitJsonFamily })[part](L ?? lowering()),
     spanFamily: (part, voids, L) => ({ shift: emitShiftFamily, span: emitSpanFamily })[part](L ?? lowering(), voids),

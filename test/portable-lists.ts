@@ -3,6 +3,7 @@
 // and, when it accepts, the oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, and the recovery emission's default prefix.
+import { uncount, uncountedCycles } from './counted-cycles.ts';
 import { spawnSync } from 'node:child_process';
 import { SLASH_CONFLICT } from '../src/grammar/grammar-analysis.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
@@ -225,6 +226,13 @@ for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
       const dead = goUncalled(src);
       if (dead.length) { gate.failures++; console.log(`  ${c.grammar}/go ${mode}: ${dead.length} function(s) nothing calls: ${dead.join(' ')}`); }
     }
+    // A cycle of rule calls past the calls counted for the nesting limit: no nesting may go round one (test/counted-cycles.ts). The check is
+    // tried on the same parser with one call not counted.
+    if (e.label === 'typescript') {
+      const ts = e.def(), { cycles, counted } = uncountedCycles(ts);
+      if (cycles.length) { gate.failures++; console.log(`  ${c.grammar}: ${cycles.length} cycle(s) of rule calls that no counted call is on: ${cycles[0]}`); }
+      if (counted > 0 && ![0, 1, 2, 3].some((n) => uncountedCycles(uncount(ts, n)).cycles.length > 0)) { gate.failures++; console.log(`  ${c.grammar}: a call left uncounted is not found by the check for cycles`); }
+    }
     if (hasInOrder(e.rec.replace(RESERVED_NAMES, ''), e.def())) continue;
     gate.failures++;
     console.log(`  ${c.grammar}/${e.label}: the recovery emission does not begin with the default emission`);
@@ -388,6 +396,11 @@ for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
       if (!want.ok && !got.ok) { rej++; continue; }
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
+    }
+    const deepOut = c.tooDeep ? outs(c.tooDeep) : [];
+    for (const [i, got] of deepOut.entries()) if (got.ok || !got.err?.includes('nesting: deeper than')) {
+      gate.failures++;
+      console.log(`  ${c.grammar}/${r.label}: a text past the nesting limit is ${got.ok ? 'accepted' : `refused with ${JSON.stringify(got.err)}`}: ${JSON.stringify(c.tooDeep![i])}`);
     }
     console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} CST differs` : ''}`);
     // Each goal's lists (Case.goals), and each rule's a text can be parsed as (Case.entries): parsed in that goal or as that rule, the

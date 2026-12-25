@@ -3,120 +3,140 @@ import type { EngineField, Fn } from './algo-ir.ts';
 import { authoredIn, type Rename } from './algo-ts-runtime.ts';
 import type { int, bool } from './algo-ts-prelude.ts';
 
-export type Gen = { ctx: bool; bits: int; quant: int; reach: bool; cell: int };
+export type Gen = { ctx: bool; bits: int; quant: int; reach: bool; cell: int; calls: bool };
 const at = authoredIn("src/ir/pick.algo.ts");
 
 // The engine fields the methods read and write (`declare let`).
-export const ENGINE_FIELDS: EngineField[] = [{ name: "pos", ty: "idx" }, { name: "maxLook", ty: "idx" }, { name: "far", ty: "idx" }, { name: "cfmReach", ty: "int" }, { name: "looking", ty: "int" }, { name: "peekEnd", ty: "idx" }, { name: "bud", ty: "int" }, { name: "room", ty: "int" }, { name: "pkEpoch", ty: "int" }];
+export const ENGINE_FIELDS: EngineField[] = [{ name: "pos", ty: "idx" }, { name: "maxLook", ty: "idx" }, { name: "far", ty: "idx" }, { name: "cfmReach", ty: "int" }, { name: "looking", ty: "int" }, { name: "peekEnd", ty: "idx" }, { name: "bud", ty: "int" }, { name: "room", ty: "int" }, { name: "pkEpoch", ty: "int" }, { name: "cfmOn", ty: "int" }];
+
+export function cfmBud(r: Rename = {}): Fn {
+  return at(43, 1, { name: r.cfmBud ?? "cfmBud", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
+}
+
+export function cfmUse(r: Rename = {}): Fn {
+  return at(45, 1, { name: r.cfmUse ?? "cfmUse", doc: "", params: [{ name: "b", ty: "int" }], ret: [], body: [], method: true, extern: true });
+}
 
 export function mmGet(r: Rename = {}): Fn {
-  return at(38, 1, { name: r.mmGet ?? "mmGet", doc: "", params: [{ name: "at", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(49, 1, { name: r.mmGet ?? "mmGet", doc: "", params: [{ name: "at", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function mmPut(r: Rename = {}): Fn {
-  return at(40, 1, { name: r.mmPut ?? "mmPut", doc: "", params: [{ name: "at", ty: "int" }, { name: "v", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(51, 1, { name: r.mmPut ?? "mmPut", doc: "", params: [{ name: "at", ty: "int" }, { name: "v", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function mmCtx(r: Rename = {}): Fn {
-  return at(42, 1, { name: r.mmCtx ?? "mmCtx", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(53, 1, { name: r.mmCtx ?? "mmCtx", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function reachIn(r: Rename = {}): Fn {
-  return at(46, 1, { name: r.reachIn ?? "reachIn", doc: "", params: [], ret: [], body: [], method: true, extern: true });
+  return at(57, 1, { name: r.reachIn ?? "reachIn", doc: "", params: [], ret: [], body: [], method: true, extern: true });
 }
 
 export function reachOut(r: Rename = {}): Fn {
-  return at(48, 1, { name: r.reachOut ?? "reachOut", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
+  return at(59, 1, { name: r.reachOut ?? "reachOut", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
 }
 
-export function pickHit($: Pick<Gen, "bits" | "ctx" | "reach" | "cell">, r: Rename = {}): Fn {
-  return at(52, 1, { name: r.pickHit ?? "pickHit", doc: "", params: [{ name: "at", ty: "int" }], ret: ["int"], body: [
-    at(53, 3, { k: "let", name: "b", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "var", name: "at" }] }, b: { k: "bin", op: "shl", a: { k: "eng", f: "pkEpoch" }, b: { k: "int", v: $.bits } } } }),
-    at(54, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "b" }, b: { k: "bin", op: "add", a: { k: "eng", f: "bud" }, b: { k: "eng", f: "room" } } } }, then: [
-      at(54, 32, { k: "return", es: [{ k: "int", v: -1 }] }),
+export function pickHit($: Pick<Gen, "bits" | "ctx" | "calls" | "reach" | "cell">, r: Rename = {}): Fn {
+  return at(63, 1, { name: r.pickHit ?? "pickHit", doc: "", params: [{ name: "at", ty: "int" }], ret: ["int"], body: [
+    at(64, 3, { k: "let", name: "b", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "var", name: "at" }] }, b: { k: "bin", op: "shl", a: { k: "eng", f: "pkEpoch" }, b: { k: "int", v: $.bits } } } }),
+    at(65, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "gt", a: { k: "var", name: "b" }, b: { k: "bin", op: "add", a: { k: "eng", f: "bud" }, b: { k: "eng", f: "room" } } } }, then: [
+      at(65, 32, { k: "return", es: [{ k: "int", v: -1 }] }),
     ] }),
     ...($.ctx ? [
-      at(56, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 4 } }] }, b: { k: "call", fn: r.mmCtx ?? "mmCtx", args: [] } }, then: [
-        at(56, 36, { k: "return", es: [{ k: "int", v: -1 }] }),
+      at(67, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 4 } }] }, b: { k: "call", fn: r.mmCtx ?? "mmCtx", args: [] } }, then: [
+        at(67, 36, { k: "return", es: [{ k: "int", v: -1 }] }),
       ] }),
     ] : []),
-    at(58, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "b" }, b: { k: "eng", f: "bud" } }, then: [
-      at(59, 5, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "eng", f: "room" }, b: { k: "bin", op: "sub", a: { k: "var", name: "b" }, b: { k: "eng", f: "bud" } } } }),
-      at(60, 5, { k: "setEng", f: "bud", e: { k: "var", name: "b" } }),
+    ...($.calls ? [
+      at(70, 5, { k: "run", call: { k: "call", fn: r.cfmUse ?? "cfmUse", args: [{ k: "var", name: "b" }] } }),
+    ] : [
+      at(72, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "b" }, b: { k: "eng", f: "bud" } }, then: [
+        at(73, 7, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "eng", f: "room" }, b: { k: "bin", op: "sub", a: { k: "var", name: "b" }, b: { k: "eng", f: "bud" } } } }),
+        at(74, 7, { k: "setEng", f: "bud", e: { k: "var", name: "b" } }),
+      ] }),
+    ]),
+    at(77, 3, { k: "let", name: "l", ty: "idx", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 2 } }] } }),
+    at(78, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "l" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(78, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "l" } }),
     ] }),
-    at(62, 3, { k: "let", name: "l", ty: "idx", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 2 } }] } }),
-    at(63, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "l" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(63, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "l" } }),
-    ] }),
-    at(64, 3, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 3 } }] } }),
+    at(79, 3, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 3 } }] } }),
     ...($.reach ? [
-      at(66, 5, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: $.cell } }] } }),
-      at(67, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
-        at(67, 18, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
+      at(81, 5, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: $.cell } }] } }),
+      at(82, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
+        at(82, 18, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
       ] }),
     ] : []),
-    at(69, 3, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 1 } }] } }),
-    at(70, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, then: [
-      at(70, 14, { k: "return", es: [{ k: "int", v: 0 }] }),
+    at(84, 3, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.mmGet ?? "mmGet", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 1 } }] } }),
+    at(85, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "e" }, b: { k: "int", v: 0 } }, then: [
+      at(85, 14, { k: "return", es: [{ k: "int", v: 0 }] }),
     ] }),
-    at(71, 3, { k: "setEng", f: "pos", e: { k: "var", name: "e" } }),
-    at(72, 3, { k: "return", es: [{ k: "int", v: 1 }] }),
+    at(86, 3, { k: "setEng", f: "pos", e: { k: "var", name: "e" } }),
+    at(87, 3, { k: "return", es: [{ k: "int", v: 1 }] }),
   ], method: true });
 }
 
-export function pickLend($: Pick<Gen, "reach" | "quant">, r: Rename = {}): Fn {
-  return at(78, 1, { name: r.pickLend ?? "pickLend", doc: "", params: [], ret: ["int"], body: [
+export function pickLend($: Pick<Gen, "reach" | "calls" | "quant">, r: Rename = {}): Fn {
+  return at(93, 1, { name: r.pickLend ?? "pickLend", doc: "", params: [], ret: ["int"], body: [
     ...($.reach ? [
-      at(80, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
-        at(80, 22, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
+      at(95, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
+        at(95, 22, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
       ] }),
     ] : []),
-    at(82, 3, { k: "let", name: "b0", ty: "int", init: { k: "eng", f: "bud" } }),
-    at(83, 3, { k: "let", name: "r", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "b0" }, b: { k: "eng", f: "room" } } }),
-    at(84, 3, { k: "let", name: "n", ty: "int", init: { k: "var", name: "r" } }),
-    at(85, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "n" }, b: { k: "int", v: $.quant } }, then: [
-      at(85, 20, { k: "set", name: "n", e: { k: "int", v: $.quant } }),
+    ...($.calls ? [
+      at(98, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
+        at(98, 22, { k: "return", es: [{ k: "int", v: 0 }] }),
+      ] }),
+    ] : []),
+    at(100, 3, { k: "let", name: "b0", ty: "int", init: { k: "eng", f: "bud" } }),
+    at(101, 3, { k: "let", name: "r", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "b0" }, b: { k: "eng", f: "room" } } }),
+    at(102, 3, { k: "let", name: "n", ty: "int", init: { k: "var", name: "r" } }),
+    at(103, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "n" }, b: { k: "int", v: $.quant } }, then: [
+      at(103, 20, { k: "set", name: "n", e: { k: "int", v: $.quant } }),
     ] }),
-    at(86, 3, { k: "setEng", f: "bud", e: { k: "var", name: "n" } }),
-    at(87, 3, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "var", name: "r" }, b: { k: "var", name: "n" } } }),
-    at(88, 3, { k: "return", es: [{ k: "var", name: "b0" }] }),
+    at(104, 3, { k: "setEng", f: "bud", e: { k: "var", name: "n" } }),
+    at(105, 3, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "var", name: "r" }, b: { k: "var", name: "n" } } }),
+    at(106, 3, { k: "return", es: [{ k: "var", name: "b0" }] }),
   ], method: true });
 }
 
-export function pickKeep($: Pick<Gen, "reach" | "bits" | "ctx" | "cell">, r: Rename = {}): Fn {
-  return at(94, 1, { name: r.pickKeep ?? "pickKeep", doc: "", params: [{ name: "at", ty: "int" }, { name: "ok", ty: "bool" }, { name: "ml", ty: "idx" }, { name: "b0", ty: "int" }], ret: [], body: [
+export function pickKeep($: Pick<Gen, "reach" | "calls" | "bits" | "ctx" | "cell">, r: Rename = {}): Fn {
+  return at(112, 1, { name: r.pickKeep ?? "pickKeep", doc: "", params: [{ name: "at", ty: "int" }, { name: "ok", ty: "bool" }, { name: "ml", ty: "idx" }, { name: "b0", ty: "int" }], ret: [], body: [
     ...($.reach ? [
-      at(96, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
-        at(96, 22, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
+      at(114, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
+        at(114, 22, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
       ] }),
     ] : []),
-    at(98, 3, { k: "let", name: "b", ty: "int", init: { k: "eng", f: "bud" } }),
-    at(99, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, then: [
-      at(100, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "var", name: "at" }, { k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "eng", f: "pkEpoch" }, b: { k: "int", v: $.bits } }, b: { k: "var", name: "b" } }] } }),
-      at(101, 5, { k: "let", name: "e", ty: "int", init: { k: "int", v: -1 } }),
-      at(102, 5, { k: "if", c: { k: "var", name: "ok" }, then: [
-        at(102, 13, { k: "set", name: "e", e: { k: "eng", f: "pos" } }),
+    at(116, 3, { k: "let", name: "b", ty: "int", init: { k: "eng", f: "bud" } }),
+    ...($.calls ? [
+      at(117, 16, { k: "set", name: "b", e: { k: "call", fn: r.cfmBud ?? "cfmBud", args: [] } }),
+    ] : []),
+    at(118, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, then: [
+      at(119, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "var", name: "at" }, { k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "eng", f: "pkEpoch" }, b: { k: "int", v: $.bits } }, b: { k: "var", name: "b" } }] } }),
+      at(120, 5, { k: "let", name: "e", ty: "int", init: { k: "int", v: -1 } }),
+      at(121, 5, { k: "if", c: { k: "var", name: "ok" }, then: [
+        at(121, 13, { k: "set", name: "e", e: { k: "eng", f: "pos" } }),
       ] }),
-      at(103, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 1 } }, { k: "var", name: "e" }] } }),
-      at(104, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 2 } }, { k: "eng", f: "maxLook" }] } }),
-      at(105, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 3 } }, { k: "eng", f: "peekEnd" }] } }),
+      at(122, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 1 } }, { k: "var", name: "e" }] } }),
+      at(123, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 2 } }, { k: "eng", f: "maxLook" }] } }),
+      at(124, 5, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 3 } }, { k: "eng", f: "peekEnd" }] } }),
       ...($.ctx ? [
-        at(106, 16, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 4 } }, { k: "call", fn: r.mmCtx ?? "mmCtx", args: [] }] } }),
+        at(125, 16, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: 4 } }, { k: "call", fn: r.mmCtx ?? "mmCtx", args: [] }] } }),
       ] : []),
       ...($.reach ? [
-        at(108, 7, { k: "let", name: "f", ty: "int", init: { k: "int", v: 0 } }),
-        at(109, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
-          at(109, 24, { k: "set", name: "f", e: { k: "eng", f: "cfmReach" } }),
+        at(127, 7, { k: "let", name: "f", ty: "int", init: { k: "int", v: 0 } }),
+        at(128, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "looking" }, b: { k: "int", v: 0 } }, then: [
+          at(128, 24, { k: "set", name: "f", e: { k: "eng", f: "cfmReach" } }),
         ] }),
-        at(110, 7, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: $.cell } }, { k: "var", name: "f" }] } }),
+        at(129, 7, { k: "run", call: { k: "call", fn: r.mmPut ?? "mmPut", args: [{ k: "bin", op: "add", a: { k: "var", name: "at" }, b: { k: "int", v: $.cell } }, { k: "var", name: "f" }] } }),
       ] : []),
-      at(112, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "b0" }, b: { k: "var", name: "b" } }, then: [
-        at(113, 7, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "eng", f: "room" }, b: { k: "bin", op: "sub", a: { k: "var", name: "b0" }, b: { k: "var", name: "b" } } } }),
-        at(114, 7, { k: "setEng", f: "bud", e: { k: "var", name: "b0" } }),
+      at(131, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "b0" }, b: { k: "var", name: "b" } }, then: [
+        at(132, 7, { k: "setEng", f: "room", e: { k: "bin", op: "sub", a: { k: "eng", f: "room" }, b: { k: "bin", op: "sub", a: { k: "var", name: "b0" }, b: { k: "var", name: "b" } } } }),
+        at(133, 7, { k: "setEng", f: "bud", e: { k: "var", name: "b0" } }),
       ] }),
     ] }),
-    at(117, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(117, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
+    at(136, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(136, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
     ] }),
   ], method: true });
 }

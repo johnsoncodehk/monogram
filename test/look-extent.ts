@@ -104,7 +104,7 @@ const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
 // slash token follows: a length, no token.
 // The capped operand's open and close (rbCapped, riRbCapped) put the count back as it was; a pick memo
 // names its stream by it (_pickIn, _memo).
-const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek', 'rbCapped', 'riRbCapped', '_pickIn', '_memo'];
+const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt', 'slashSeek', 'rbCapped', 'riRbCapped', '_pickIn', '_memo', 'cfmMay'];
 // The count the parse reads (a capped operand's stream: fewer than `toks` holds), read, not set.
 const LENGTH_READ = /\b_te\b(?! = )/g;
 // A read of a token is `_tk[<its index> * 3 + <which of its ints>]`: the tokens read by index are those below.
