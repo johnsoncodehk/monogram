@@ -11,7 +11,7 @@ makes them thin.
 
 The direction, in order. Each item says why, and what "done" means, so a pull request can say
 which item it advances and a reader can check when an item is finished. What exists today is
-in the [README](../README.md#what-you-get).
+in the [outputs](OUTPUTS.md).
 
 ## 1. One portable engine, one shared runtime description
 
