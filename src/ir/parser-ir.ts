@@ -31,6 +31,7 @@ import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtCompos
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
+import { leftBySites } from './leaves.ts';
 import { readsOf, type Body, type Reads } from './reads.ts';
 import { callOf, checkKept, keeper, keptAs, KEPT, unheld, type Keep, type Kept, type KeptBody } from './kept.ts';
 import { lookRefusals, tokenPaths, type PathNode } from './token-paths.ts';
@@ -888,7 +889,7 @@ function entryGroupOf(rules: RuleIR[], entryName: string, keep: Keep): EntryGrou
   for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${entryName} calls ${c.name} as a target-context child or a demand twin`);
   return group;
 }
-export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, reads: ReadonlyMap<string, Reads>, keep: Keep): SitePlan | null {
+export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, reads: ReadonlyMap<string, Reads>, keep: Keep, lookaheads: Alt[] = [], left: ReadonlyMap<string, string> = new Map()): SitePlan | null {
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
   // (a multi-slot entry group's iterations are its only sites)
@@ -906,6 +907,7 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
     if (r.altForm !== undefined) return 'carries an assignment-target form';
     if (r.pick !== undefined) return 'a pick rule';
     if (r.emptyAlt !== undefined) return 'has the entry\'s empty alternative';
+    if (left.has(name)) return left.get(name)!;
     const no = unheld(KEPT.rows, reads.get(name)!);
     return no === null ? null : `reads ${no.what}, which a row does not hold (kept.ts)`;
   };
@@ -920,15 +922,15 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   const refusedBy = new Map<string, string>();
   const refuse = (rule: string, w: string): void => { if (!refusedBy.has(rule)) refusedBy.set(rule, w); };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
-  const find = (steps: Step[], inStar: boolean, inRule: string, out: Cand[], no: typeof refuse): void => {
+  const find = (steps: Step[], inStar: boolean, inRule: string, out: Cand[]): void => {
     for (const s of steps) {
       if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined) {
         const w = why(s.name);
-        if (w === null) out.push({ step: s, inRule }); else no(s.name, w);
+        if (w === null) out.push({ step: s, inRule }); else refuse(s.name, w);
       }
-      if (s.t === 'star') find([s.step], true, inRule, out, no);
-      else if (s.t === 'seq' || s.t === 'alt') for (const b of subSteps(s)) find(b, inStar, inRule, out, no);
-      else for (const b of subSteps(s)) find(b, false, inRule, out, no);
+      if (s.t === 'star') find([s.step], true, inRule, out);
+      else if (s.t === 'seq' || s.t === 'alt') for (const b of subSteps(s)) find(b, inStar, inRule, out);
+      else for (const b of subSteps(s)) find(b, false, inRule, out);
     }
   };
   // Granularity: a row is kept for a CONTAINER only, a callee whose own parse can reach a site (the
@@ -936,10 +938,10 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // with the node around it, reading only its own tokens; a row per such node would cost every
   // parse and save none of it. (Over the recorded calls: a template's hole runs the plain form, so a list in one records nothing.)
   const reach = (name: string, by: Edges = calls, seen = new Set<string>()): Set<string> => { if (!seen.has(name)) { seen.add(name); for (const c of by.get(name) ?? []) reach(c, by, seen); } return seen; };
-  const sitesOf = (edges: Edges, no: typeof refuse): { cands: Cand[]; kept: Set<string>; holders: Set<string> } => {
+  const sitesOf = (edges: Edges): { cands: Cand[]; kept: Set<string>; holders: Set<string> } => {
     const cands: Cand[] = [];
     // (the entry group's repetition is one site per iteration already: its calls are not sites of their own)
-    for (const r of rds) if (edges.has(r.name) && (entry === null || r.name !== entryName)) for (const a of r.alts) find(a, false, r.name, cands, no);
+    for (const r of rds) if (edges.has(r.name) && (entry === null || r.name !== entryName)) for (const a of r.alts) find(a, false, r.name, cands);
     for (let kept = new Set(cands.map((c) => c.step.name));;) {
       const holders = new Set(cands.filter((c) => kept.has(c.step.name)).map((c) => c.inRule));
       const next = new Set([...kept].filter((n) => [...reach(n, edges)].some((r) => holders.has(r))));
@@ -963,10 +965,10 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
     enter(entryName);
     return new Map([...names].map((n) => { const out = new Set<string>(); callsOf(n, (c) => { if (names.has(c.name)) out.add(c.name); }); return [n, out]; }));
   };
-  const plainly = sitesOf(edgesOver((c) => c.kind === 'rd'), () => {});
+  const plainly = sitesOf(edgesOver((c) => c.kind === 'rd'));
   const plainCalls: Edges = new Map(rds.map((r) => [r.name, new Set([...calls.get(r.name)!].filter((c) => byName.get(c)?.kind === 'rd'))]));
   const edges = edgesOver((c, rep) => rep || (c.kind === 'rd' && [...reach(c.name, plainCalls)].some((x) => plainly.holders.has(x))));
-  const { cands, kept } = sitesOf(edges, refuse);
+  const { cands, kept } = sitesOf(edges);
   const plan: SitePlan = { records: new Set(edges.keys()), edits: base + 1, rules: [], refused: [], entry, base, word: false };
   // Rows below an operator rule are made in an edit's parse only (SitePlan.edits), and so are those of a rule that is a container by what
   // stands below an operator rule alone (a declarator, a parameter): their ids come last, from `edits` on.
@@ -1002,6 +1004,13 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
     }
   };
   for (const r of rules) if (entry === null || r.name !== entryName) for (const body of ruleBodies(r)) cross(body);
+  // A callee that leaves something its caller reads behind it (leaves.ts) gets no rows: planned again without it.
+  const more = leftBySites(rules, lookaheads, (r, i) => { const a = r.nudOrder[i]!; return a.kind === 'bracket' || a.kind === 'seq' || a.kind === 'capped' ? nudBody(r, a) : null; });
+  if (more.size > 0) {
+    const unmark = (s: Step): void => { if (s.t === 'rule') delete s.site; stepKids(s).forEach(unmark); };
+    for (const r of rules) for (const body of ruleBodies(r)) body.forEach(unmark);
+    return planSites(rules, off, entry, entryName, reads, keep, lookaheads, new Map([...left, ...more]));
+  }
   // The whole word, not the bits the row's rule reads (Reads.word): masking it was counted on 3,421 edits of TypeScript and TSX and saved
   // no token, since every site there reads all its parameters but one that never changes alone. To count again: a grammar in which a
   // parameter some sites do not read changes without the rest.
@@ -2699,7 +2708,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
   const group0 = entryGroupOf(rules, findEntryRule(grammar), keep);
-  const sites = planSites(rules, group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar), readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(slash ? { slash } : {}) }), keep);
+  const sites = planSites(rules, group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar), readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(slash ? { slash } : {}) }), keep, lookaheads);
   // A cut candidate printed at several keys runs its arm as one step (PrattRule.nudCut's run), printed once per key.
   const runs = rules.flatMap((r) => (r.kind === 'pratt' ? (r.nudCut ?? []).flatMap((c) => (c.keys!.length > 1 ? c.keys!.map(() => [(c.run ??= { t: 'seq', steps: cutRunSteps(r, c.arm) })]) : [])) : []));
   const shared = shareSteps([
