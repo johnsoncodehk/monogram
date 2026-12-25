@@ -4553,8 +4553,8 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
     // A document's parse enters the entry rule's recording form; a site no parse reaches would be a plan that does nothing.
     if (!siteRules.has(entry)) throw new Error(`reuse sites: no site is reachable from the entry rule ${entry}`);
     for (const n of sites.rules) if (!siteRules.has(n)) throw new Error(`reuse sites: rule ${n} has rows and no recording form`);
-    // A recording form is called from a recording form only (a Pratt rule, a template hole and a lookahead call the plain
-    // one): the rules the entry's recording form reaches through rd rules' calls; no other is printed.
+    // A recording form is called from a recording form only (a template hole, a lookahead and a re-bind's operands call the
+    // plain one): the rules the entry's recording form reaches through such calls; no other is printed.
     const live = new Set<string>();
     const reachS = (name: string): void => {
       if (live.has(name) || !siteRules.has(name)) return;
