@@ -902,13 +902,13 @@ const readsBeforeFn = (m: RelexMode): Fn => {
 
 const overEndFn = (m: RelexMode, u: UnitSets): Fn => ({
   name: 'relexOverEnd',
-  doc: 'Where the match of the token of kind kid that ends at e read to (exclusive), when it can be past e + 1: through the units\nits pattern can pass, from a unit its match can read further at; 0 otherwise.',
+  doc: 'Where the match of the token of kind kid that ends at e read to (exclusive), when it can be past e + 1: through the units\nits pattern can pass, from a unit its match can read further at; 0 otherwise.' + (m.look.over.some((o) => o.fn !== null) ? '\n(A token whose reads a line feed does not end has a routine of its own.)' : ''),
   params: [{ name: 'text', ty: 'str' }, { name: 'e', ty: 'int' }, { name: 'kid', ty: 'int' }],
   ret: ['int'],
   body: [
     if_(ge('e', len('text')), [ret(I(0))]),
-    let_('c', 'int', code('text', 'e')),
-    ...m.look.over.map((o) => if_(and(eq('kid', I(m.kidOf(o.tok))), u.test('c', o.trig)), [
+    ...(m.look.over.some((o) => o.fn === null) ? [let_('c', 'int', code('text', 'e'))] : []),
+    ...m.look.over.map((o) => (o.fn !== null ? if_(eq('kid', I(m.kidOf(o.tok))), [ret(call(o.fn, 'text', 'e'))]) : if_(and(eq('kid', I(m.kidOf(o.tok))), u.test('c', o.trig)), [
       let_('q', 'int', 'e'),
       while_(lt('q', len('text')), [
         let_('u', 'int', code('text', 'q')),
@@ -916,7 +916,7 @@ const overEndFn = (m: RelexMode, u: UnitSets): Fn => ({
         set('q', add('q', I(1))),
       ]),
       ret(add('q', I(1))),
-    ])),
+    ]))),
     ret(I(0)),
   ],
 });
@@ -1969,7 +1969,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn(), relexCarryFn(m), relexCarriedFn());
     if (looks(m)) {
       // The read-end routines are the lex-scan family's, printed with the scanners.
-      for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd !== null && 'fn' in c.readEnd ? [c.readEnd.fn] : []))))) {
+      for (const name of new Set([...m.look.over.flatMap((o) => o.fn ?? []), ...m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd !== null && 'fn' in c.readEnd ? [c.readEnd.fn] : [])))])) {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
       fns.push(...(triesRx(m) ? [valueExtern(), rxTriedFn(m)] : []), ...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), ...(reachIsEveryUnit(m.look.reach) ? [] : [inReachFn(m, u)]));

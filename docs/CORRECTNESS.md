@@ -281,6 +281,19 @@ context it stands in, a register, the space before it) is worked out from the gr
 `src/ir/reads.ts`. `src/ir/kept.ts` says for everything a parse keeps how it holds each of these, and the
 generator refuses a grammar in which something is kept that reads what it does not hold.
 
+The same holds one level down. Which tokens before an edit are kept depends on how far the lexer read to
+decide them: the end of a string, the `=` behind a name. That is not kept but asked again from the text
+where a token ends, so an edit in what a token looked at lexes that token again although its own text is
+the same, and so does text typed at the end of the file. Where a token's pattern can only read on within
+its line, the characters it can hold bound the read. Where a line end is one of them (a value that goes on
+behind a backslash, a string that may), the generator follows the pattern itself from that place
+(`readWalk`, `src/grammar/lex-match-plan.ts`). It prints at most 12 states for one token: strings, line
+values and names need 1 to 11, while a whole XML declaration in one token needs 29 to 66, which would
+print kilobytes for one token. Beyond the limit the read counts as far as the characters allow, which may
+be the end of the file. The tokens are right all the same. What the grammar's author sees is that a key
+behind such a token, left unfinished, lexes everything from that token on. Splitting the token into
+smaller ones avoids it.
+
 ## Where the record of each file lives
 
 - JavaScript against its specification: test262's syntax tests, file by file:
