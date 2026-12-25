@@ -1310,10 +1310,12 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         if (!refused) same++;
         if (a?.reused === undefined || a.reused > st.u || (!refused && a.reused !== st.u)) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
       });
-      if (same === 0) tb.push('typing trace: no character before the first refused text was compared');
+      // (the text is TypeScript: the javascript grammar refuses it, and compares the states above alone)
+      const parses = strictTree(ts[0]![0]!);
+      if (parses && same === 0) tb.push('typing trace: no character before the first refused text was compared');
       // ... the counts are the same in every target, and in the parser that makes those rows on opening too (EmitOptions.openRows) both documents' are one.
       if ((traceReuse ??= both.join(' ')) !== both.join(' ')) tb.push(`typing trace: the strict and the total document reused ${both.join(' ')}, in the first target ${traceReuse}`);
-      if (r.label === 'typescript') {
+      if (r.label === 'typescript' && parses) {
         const file = `${TMP}/open-rows-${c.grammar}.ts`;
         writeFileSync(file, emitParser(grammar, tsTarget, { recovery: true, openRows: true }));
         const lib = await import(file) as TsLib, strict = lib.createDoc(trace.init), total = lib.createTotalDoc(trace.init);
