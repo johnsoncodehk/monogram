@@ -16,7 +16,7 @@ import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { lexReadsGoal, rowIdOf, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasAdjacentSteps, hasFollowSteps, looksFirst, looksFlat, refuses, looksOne, looksWanted } from '../ir/parser-ir.ts';
+import { hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasAdjacentSteps, hasFollowSteps, NO_PLACE, looksFirst, looksFlat, refuses, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
@@ -2216,7 +2216,7 @@ const rsBestRs = (): string => (SHAPE_RS ? 'self.push_best(best)' : 'best');
 // the typed build's callee pushed it, so `built` pops it again (rec_built); `call` is over `p`.
 const rsDropRs = (recv: string, call: string, direct: string): string => (SHAPE_RS ? `${recv}.${rsLib('rec_built')}(|p| ${call})` : `${direct}.is_some()`);
 // The method a root read calls: the entry rule (its node returned), or parse_root (popped).
-const placeInitRs = (ir: ParserIR): string => (PLACE ? ` far: 0,${keepsReach(ir) ? ' fs: Vec::new(), cfm_reach: 0, looking: 0,' : ''}${hasFollowSteps(ir) ? ' placing: 0,' : ''}${ir.entries ? ' began: Entry::default(),' : ''}` : '');
+const placeInitRs = (ir: ParserIR, doc = false): string => (PLACE ? ` far: ${doc ? NO_PLACE : 0},${keepsReach(ir) ? ' fs: Vec::new(), cfm_reach: 0, looking: 0,' : ''}${hasFollowSteps(ir) ? ' placing: 0,' : ''}${ir.entries ? ' began: Entry::default(),' : ''}` : '');
 const rsRootCall = (ir: ParserIR): string => (SHAPE_RS ? 'parse_root' : `parse_${ir.entry}`);
 // The failure-memo site of a template by its hole's rule id (the recovery engine's native calls).
 const tplSitesRs = (ir: ParserIR, cases: [number, string][], ck: boolean): string => cases.length === 1 ? `${tplSite(ir, cases[0]![1], ck)}` : `match hole { ${cases.slice(1).map(([k, h]) => `${k} => ${tplSite(ir, h, ck)}, `).join('')}_ => ${tplSite(ir, cases[0]![1], ck)} }`;
@@ -3615,7 +3615,7 @@ ${sitesRs() ? `        // A new builder where nothing is adopted: no table, no s
         let old_root = self.root;
         ${rowToksRs() ? `if let Some(held_tk) = &self.held_tk { ${rowCheckRs('self.b', 'held_tk')} }` : rowCheckRs('self.b')}
         let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim && self.st.ok;
-` : '        let adopt = false;\n'}        let mut p = Parser::<_, true> { toks: Toks::new(ntoks), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt || first { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+` : '        let adopt = false;\n'}        let mut p = Parser::<_, true> { toks: Toks::new(ntoks), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir, true)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if adopt || first { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
 ${ir.slash ? `        if err.is_none() { p.tr.win = Some(Box::new(Win { step: Some(|s, w, t, o, tr${lexReadsGoal(ir) ? ', gw' : ''}| { let (u, q, e); (w.mt, u, w.ml, _, q, _, _, e, _) = window_relex_step(s, std::mem::take(&mut w.mt), t, std::mem::take(&mut w.ml), s, o, o + 1, "/", false${relexCuts(ir) ? ', 0, false' : ''}, Some(tr)${gwRs(ir, 'gw')}); (u, q, e) }), gm: std::mem::take(&mut self.toks), gl: std::mem::take(&mut self.look), mt: Vec::new(), ml: Vec::new() })); }
         p.tr.lx_e = err;${hasSlashSkips(ir) ? ' p.tr.sl_ok = first;   // (the opening lex records its slash tokens; an edit keeps no list)' : ''}
 ` : ''}${sitesRs() ? `        if let (true, Some(o)) = (adopt, old_root) { p.b.edit_room(o, self.baseline); }
@@ -6168,7 +6168,7 @@ ${REC_ROWS_RS ? `                // (a broken text's tree is often a small part 
             }
             ${rowToksRs() ? `let old_tk: &[Tok] = match old { Some((_, t, ..)) => t, None => &[] };
             ` : ''}${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
-            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir, true)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             if let (Some(_), Some(o)) = (edit, old_root) { p.b.edit_room(o, self.baseline); }
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
@@ -6283,7 +6283,7 @@ ${mend ? `            }
             }
             ${ir.slash ? 'if !p.tr.any { self.strict = Some(rejected(&p, &self.text, entry_ok)); }' : 'self.strict = Some(rejected(&p, &self.text, entry_ok));'}
             ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
-`}` : `            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+`}` : `            let mut p = Parser::<_, true> { toks: Toks::new(std::mem::take(&mut toks)), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir, true)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             ${hasSlashSkips(ir) ? 'p.tr.sl_ok = _old.is_none();   // (the opening lex records its slash tokens; an edit keeps no list)\n            ' : ''}let fr = p.parse_${ir.entry}();${ir.slash ? '\n            let lexes = p.lex_end();' : ''}
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if ${ir.slash ? 'lexes && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 {
@@ -6295,7 +6295,7 @@ ${mend ? `            }
             ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}${ir.slash ? 'toks = p.tr.gs.take().unwrap_or(p.toks.v); self.tr = p.tr;' : 'toks = p.toks.v;'}
 `}        }
 ${REC_ROWS_RS && !mend ? '' : `        // the recovery (${REC_ROWS_RS ? 'over the mended tokens' : "a soft text's strict run is here: it may accept"})
-        let mut p = Parser::<_, true> { toks: Toks::new(toks), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
+        let mut p = Parser::<_, true> { toks: Toks::new(toks), pos: 0, max_look: 0, peek_end: 0,${placeInitRs(ir, true)}${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
 ${REC_ROWS_RS ? '' : `${ir.slash || cut ? `        if self.soft {
             // parse()'s verdict first, as parse_total's: a soft text it accepts keeps its tree, no strict error
             let tk = p.toks.take();

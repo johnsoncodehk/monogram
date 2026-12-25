@@ -3229,6 +3229,9 @@ export const looksFlat = (body: Step[]): boolean => body.every((s) => (s.t === '
 export const looksFirst = (body: Step[]): boolean => body.length > 1 && (body[0]!.t === 'lit' || body[0]!.t === 'altlit' || body[0]!.t === 'ahead' || (body[0]!.t === 'tok' && body[0]!.hole === undefined));
 /** A printed test, denied. */
 export const refuses = (test: string): string => (/ (\|\||&&) /.test(test) ? `!(${test})` : `!${test}`);
+/** Where the furthest position (cursor.algo.ts `far`) begins in a document: behind every token, so that nothing is ever further. A document
+ *  never asks for the place: its strict error is where the parse stopped. (No token list comes near: it would not fit in memory.) */
+export const NO_PLACE = '1 << 30';
 /** A lookahead that reads the token at the position alone. */
 export const looksOne = (body: Step[]): boolean => looksFlat(body) && body.every((s) => s.t !== 'look' && s.t !== 'seq') && body.slice(0, -1).every((s) => s.t === 'ahead' || s.t === 'sameLine' || s.t === 'adjacent');
 /** The lookaheads that say what is WANTED: one the parse goes on only where it matches, or one denied inside another (and that other). */
@@ -5218,9 +5221,10 @@ export type TokenSetBits = { width: number; kidBase: number; words: number[] };
 // bytes) a target computes in one address step: 2^j, 3·2^j, 5·2^j or 9·2^j words (x86: one lea with a scaled
 // index, or a shift). Seven words took three instructions per row instead of one (the emitted Rust's
 // in_token_set: 15 instructions at 7 words, 11 at 5, 6, 9 and 10, 10 at 8), and the test runs in every first-set
-// dispatch; the padding words are zeros, never read as a set.
+// dispatch; the padding words are zeros, never read as a set. From 8 on no power of two either: a shift overwrites
+// the index it scales, so an index read again is copied first, which an lea spares (docs/MEASUREMENT.md).
 function rowWords(n: number): number {
-  for (let w = n; ; w++) { let a = w; while (a % 2 === 0) a /= 2; if (a === 1 || a === 3 || a === 5 || a === 9) return w; }
+  for (let w = n; ; w++) { let a = w; while (a % 2 === 0) a /= 2; if ((a === 1 && w < 8) || a === 3 || a === 5 || a === 9) return w; }
 }
 export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenSetBits {
   const kidBase = lidCount(plan);

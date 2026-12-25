@@ -10,7 +10,7 @@ import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
 import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering, looksFirst, looksFlat, refuses, looksOne, looksWanted } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering, NO_PLACE, looksFirst, looksFlat, refuses, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -2179,8 +2179,8 @@ function siteHold(st: SiteDoc): boolean {
 }
 ` : ''}${recovery || PLACE ? `let _eok = false;   // the last runW: its entry rule matched${recovery ? ' (rejectOf)' : ''}
 ` : ''}let _ok = false;
-function runW<H>(builder: Builder<H>): H | null {
-  pos = 0;${PLACE ? ' far = 0;' : ''}${keepsReach(ir) ? ' _fn = 0; looking = 0;' : ''}${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
+function runW<H>(builder: Builder<H>${PLACE ? `, from = ${NO_PLACE}` : ''}): H | null {
+  pos = 0;${PLACE ? ' far = from;' : ''}${keepsReach(ir) ? ' _fn = 0; looking = 0;' : ''}${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
   lookReset();
   _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = slRan = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
@@ -2222,7 +2222,7 @@ export function parseWith<H>(src: string, builder: Builder<H>${parseOptTs(ir)}):
 ${parseCheckTs(ir, 'parseWith')}  return verdict(_door(${goalArgTs(ir, 'opts?.goal, ')}() => {
 ${entrySetTs(ir)}  _src = src;${ir.indent ? '' : ' _ta = _ts;'}
   setToks(${ir.slash ? 'lexP' : 'lex'}(src));
-  return ${PLACE ? '_placed(runW(builder))' : 'runW(builder)'};
+  return ${PLACE ? '_placed(runW(builder, 0))' : 'runW(builder)'};
   }));
 }
 
@@ -3327,7 +3327,7 @@ ${goalCheckTs(ir, 'parse')}  const root = verdict(_door(${goalArgTs(ir, 'opts?.g
   _src = src;
   _iv = _IV0.slice();${ir.noteEscapes ? '\n  _esc = false;' : ''}
   ${ir.indent ? '' : '_ta = _ts; '}setToks(${ir.slash ? 'lexP' : 'lex'}(src));
-  return ${PLACE ? '_placed(runW(_shapeBuilder))' : 'runW(_shapeBuilder)'};
+  return ${PLACE ? '_placed(runW(_shapeBuilder, 0))' : 'runW(_shapeBuilder)'};
   }));
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
@@ -3341,7 +3341,7 @@ ${entrySetTs(ir)}  _src = src;
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
 function parseTokens(tokens: Toks): Cst | null {
   setToks(tokens);
-  return ${PLACE ? '_placed(runW(cstBuilder))' : 'runW(cstBuilder)'};
+  return ${PLACE ? '_placed(runW(cstBuilder, 0))' : 'runW(cstBuilder)'};
 }
 `}
 ${docEditBlock(ir, shared, recovery)}

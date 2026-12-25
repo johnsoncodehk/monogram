@@ -100,6 +100,15 @@ to -1.2%) because of what that load buys: the loop's cost no longer depends on l
 how many composite leads and flags a grammar has. A second lead (`<`, `composeLt`) is the same bit
 21 set on one more lid, with no new compare in the loop.
 
+### A table row of eight words costs more than one of nine (2026-12-25)
+
+The emitted Rust looks a token up in a table of sets, one row per token id. Widening TypeScript's rows from six words to eight, with
+nothing else changed, cost 0.27 to 0.42 % of a parse; widening them to nine cost 0.00 % on the same five files (jobs 51701439400 and
+51702813848, master `52bdcc6dd`). The instructions that ran say why (job 51705689746, `typescript.d.ts`): the compiler scales an index by
+6 or 9 words with an `lea`, which leaves the index as it was, and by 8 with a shift, which overwrites it, so an index that is read again is
+copied first: 157,442 fewer `lea`, 156,641 more shifts and 57,132 more `mov`. It is work, not layout. `rowWords` (parser-ir.ts) therefore
+takes no power of two from eight on. Four words, where the JavaScript grammars stand, are a shift too; five were not tried.
+
 ### Large functions at the edge of the register budget
 The same symptom showed in the lexer. Making `@` a punctuator (one more punctuator site in
 `lex_from`) cost +0.35% of a checker.ts parse with identical work and token counts. Per line, the
