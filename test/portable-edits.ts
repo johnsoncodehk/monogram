@@ -13,7 +13,9 @@ import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { CASES } from './portable-cases.ts';
-import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
+import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, TMP, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState, type TsLib } from './portable-harness.ts';
+import { emitParser } from '../src/targets/target.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
 import { QUICK } from './check-targets.ts';
 import { hasMend } from '../src/ir/mend-family.ts';
 import { hasCut } from '../src/ir/lex-family.ts';
@@ -118,6 +120,37 @@ const NEST_SCENARIOS: EditScenario[] = [
   // not reused although its tokens are unchanged; `d;` `e;` after it and `h();` are.
   { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], reused: 3 },
 ];
+// The same block inside an expression, once per way a file wraps its text in one. The first edit in it makes the
+// statements' rows (opening the document makes none there), the second parses its own statement again and keeps the
+// others: a way that lost its rows keeps the one or two nodes outside and fails here.
+const WRAPS: [string, string][] = [
+  ['(function () {', '})();'], ["it('x', () => {", '});'], ["it('x', async function () {", '});'], ['x = function () {', '};'], ['const x = (a) => {', '};'],
+  ['(() => {', '})();'], ['x = [() => {', '}];'], ['x = { m: () => {', '} };'], ['x = { m() {', '} };'], ['new P(() => {', '});'], ['a.f(() => {', '}).g(1);'], ['x = class { m() {', '} };'],
+];
+// The rows an operator rule takes back (fixtures/operatorrows.ts), one text for each place. The first edit makes the rows of `a`, `b`, `c`, the second
+// looks at them: one that was not taken back is a second row for the same tokens (more entries reused, and the validator's error).
+const OPERATOR_ROWS: EditScenario[] = [
+  '#({a b c})! ;',        // the second candidate wins over the first one's rows
+  '#({a b c} ;',          // both candidates fail
+  '#[{a b c} ;',          // an arm that is alone at its token fails
+  '#@{a b c}. ;',         // an arm fails past its commit point
+  '#x:{a b c} ;',         // an operator with steps of its own fails
+  '%-{a b c}:x: ;',       // the prefix operator wins over a candidate's rows
+  '%-{a b c} ;',          // the prefix operator is no longer than the candidate
+  '%x+ ++ ++{a b c} ;',   // the right operand is refused, its rows left to the loop
+  '%++ ++{a b c} ;',      // an operand is refused, its rows left to the choice around it
+  '&{a b c} ++ ++{x} ;', // ... and to the repetition around it
+].map((t) => { const init = `x ${t} y`, at = init.indexOf(' b ') + 1; return { init, batches: [[[at, at + 1, 'd']], [[at, at + 1, 'e']]], reused: 4 }; });
+const WRAPPED_SCENARIOS: EditScenario[] = [
+  ...WRAPS.map(([open, close]): EditScenario => {
+    const init = `${open}\n${nestLets(30)}${close}\n`, at = init.indexOf('g(15)') + 2;
+    return { init, batches: [[[at, at + 2, '71']], [[at, at + 1, '2']]], minReused: 29 };
+  }),
+  // The operands of `?` … `:` that are read again up to an earlier `:` make no rows: an arrow function's body read as one
+  // of them is not the one that stays when the `:` is typed.
+  { init: 'r?(b)c=>{1}', batches: [[[11, 11, ':']], [[12, 12, 'd']]] },
+  { init: 'x = a ? (b = function () { c; d; }) : e => f;', batches: [[[27, 28, 'g']], [[27, 28, 'h']]] },
+];
 // ── A statement whose parse refused a template piece in an attempt it undid ──
 // `await` / `declare` tried as a keyword over a template with an invalid escape (refused: an untagged
 // template needs a cooked value), then the statement parsed with the word as the template's tag. The
@@ -158,6 +191,8 @@ const NEST_EDIT_DOCS_JSX: { doc: string; ins: string[] }[] = [
 ];
 const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some text</p><img src="a.png"></div>\n'.repeat(60);
 const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
+const htmlRows = (tag: string, n: number): string => `<div>${`<${tag}>a</${tag}>`.repeat(20)}</div>`.repeat(n);
+const htmlRowsInit = `<div>${htmlRows('p', 35)}</div>`, htmlRowsPaste = htmlRows('i', 60);
 const vuesfcLargeInit = `<template>\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</template>\n`;
 const vuesfcLargeEdit = vuesfcLargeInit.indexOf('some', vuesfcLargeInit.length / 2) + 2;
 const sfcLargeInit = `<tpl>\n${'<div class="a" v-bind:id="x"><p v-if="ok">some text</p><img src="a.png"></div>\n'.repeat(60)}</tpl>\n`;
@@ -686,8 +721,8 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
     // a declaration that fails after it asked for a division, and a statement that ends before that slash: the document's parse left
     // the slash read as a division, the fresh one as the regex the lexer guessed, and the skipped tokens show it
     { name: 'a slash asked for by a declaration that failed', init: 'declare class C{x=B<>=', batches: [[[21, 21, '/e/']], [[25, 25, ' ']]] },
-    FROM_EMPTY, ...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2342)],
-  javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2246)],
+    FROM_EMPTY, ...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 3006)],
+  javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2910)],
   // (Go's parseTotal, not the edit: the strict parse reads the text after the last `>` in the form it needs, the recovery skips all of
   // it, and the tree named the strict parse's tokens: it ended a byte early. The document of the same text was right.)
   typescriptreact: [{ name: 'a text the recovery skips past the nesting limit', init: `${'<i>'.repeat(DEPTH_LIMIT + 1)}${'</i>'.repeat(DEPTH_LIMIT + 1)}\ninterface I{<>()`, batches: [[[3 * (DEPTH_LIMIT + 1), 3 * (DEPTH_LIMIT + 1), '{}']]] }, ...ELEMENT_KEYS],
@@ -904,16 +939,20 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     ...REFUSED_PIECE_ROWS.javascript!,
   ],
   // The same edits of the [Await]/[Yield] context (test/context-cases.ts) on the typescript grammar.
   typescript: [
     ...CTX_EDITS,
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     ...REFUSED_PIECE_ROWS.typescript!,
   ],
+  javascriptreact: WRAPPED_SCENARIOS,
   typescriptreact: [
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     // One of an element's two names renamed (rejected), then the other (accepted again), around and inside another element.
     { init: 'x = <a.b k="1"><c>t</c>{y}</a.b>;\nz = 1;', batches: [[[7, 8, 'd']], [[30, 31, 'd']], [[16, 17, 'e']], [[21, 22, 'e']], [[5, 6, 'f']], [[28, 29, 'f']]] },
     // A text `(` behind a fragment's `<>`: the guess at `<Name>(` is not made there, so its read may not count for the `<`
@@ -1016,6 +1055,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x ; (a : b c)! ; y', batches: [[[0, 0, 'z ']]], reused: 5 },
     { init: 'x ; [t a : (b : c d)! e]! ; y', batches: [[[0, 0, 'z ']], [[26, 27, '']], [[22, 23, '']]], longSession: true, reused: 7 },
   ],
+  operatorrows: OPERATOR_ROWS,
   // An entry rule that a rule calls (fixtures/nestedprogram.ts). Its rows were taken as the entry's: the statement after the edit
   // inside a block, and with it all that follows, over the `}`, so the document refused a text a fresh parse accepts.
   nestedprogram: [
@@ -1057,6 +1097,11 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[5, 5, '<script>']], [[5, 13, '']]], reused: 0 },
     // A typing session inside one element: each edit adopts from the table the edit before it left.
     { init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']], [[htmlLargeEdit + 1, htmlLargeEdit + 1, 'y']], [[htmlLargeEdit, htmlLargeEdit + 2, '']], [[htmlLargeInit.length - 1, htmlLargeInit.length - 1, '<a>k</a>']]], longSession: true, minReused: SITE_ROW_MIN },
+    // A paste that makes more rows of its own than the page has: the parse's table grows to eight times the rows it needs, then past the page's own
+    // table (siteRoom). Rows that found no room are not seen in the tree, only in the nodes the next step reuses.
+    { init: htmlRowsInit, batches: [[[5, 5, htmlRowsPaste]]], reused: 1433 },
+    // The keys after it need few rows: that table is let go (siteEnd), the next key fills a new one, and a second paste grows it again.
+    { init: htmlRowsInit, batches: [[[5, 5, htmlRowsPaste]], [[14, 14, 'b']], [[14, 15, '']], [[htmlRowsInit.length - 6, htmlRowsInit.length - 6, htmlRowsPaste]], [[14, 14, 'b']]], longSession: true, minReused: 6000 },
   ],
   // The same inside a Vue SFC's template block (the root word holds the block's element count there).
   vuesfc: [
@@ -1160,6 +1205,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
   // (Not seen here: a relex window too wide on a text the strict lexer refuses and the total one reads without a diagnostic.)
   const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };
   // The total document's states per runner, compared across the targets after the runners ran.
+  let traceReuse: string | undefined;   // the typing trace's reuse counts, of the first target
   const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
   for (const r of runners) {
     // Every one-character insertion and deletion at every offset of small documents with template
@@ -1275,16 +1321,41 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`, slash);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
       const states = ts[0]!.slice(1);
-      // the strict Doc over each prefix of the trace: where the text parses strictly before and after
-      // the last edit, the total document reused what the strict Doc reused
+      // The strict Doc over each prefix of the trace: where the text parses strictly before and after the last edit, the total document
+      // reused what the strict Doc reused, or more: the rows below an operator rule are made in an edit's parse and not on opening
+      // (onEditTs), and in a text that is refused the total document has parsed more of it again (behind an unclosed template: all the rest),
+      // where the strict Doc kept the rows it opened with. Up to the first such text: the same.
       const strictRuns = r.editBatch(trace.batches.map((_, k) => JSON.stringify({ init: trace.init, batches: trace.batches.slice(0, k + 1) })), true);
-      const vvu: number[] = [];
+      const vvu: number[] = [], both: string[] = [];
+      let refused = false, same = 0;
       states.forEach((st, k) => {
         const prev = ts[0]![k]!, a = strictRuns[k]!.align;
+        refused ||= !strictTree(st);
         if (!strictTree(prev) || !strictTree(st)) return;
         vvu.push(st.u);
-        if (a?.reused !== st.u) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
+        both.push(`${k + 1}: ${a?.reused}/${st.u}`);
+        if (!refused) same++;
+        if (a?.reused === undefined || a.reused > st.u || (!refused && a.reused !== st.u)) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
       });
+      // (the text is TypeScript: the javascript grammar refuses it, and compares the states above alone)
+      const parses = strictTree(ts[0]![0]!);
+      if (parses && same === 0) tb.push('typing trace: no character before the first refused text was compared');
+      // ... the counts are the same in every target, and in the parser that makes those rows on opening too (EmitOptions.openRows) both documents' are one.
+      if ((traceReuse ??= both.join(' ')) !== both.join(' ')) tb.push(`typing trace: the strict and the total document reused ${both.join(' ')}, in the first target ${traceReuse}`);
+      if (r.label === 'typescript' && parses) {
+        const file = `${TMP}/open-rows-${c.grammar}.ts`;
+        writeFileSync(file, emitParser(grammar, tsTarget, { recovery: true, openRows: true }));
+        const lib = await import(file) as TsLib, strict = lib.createDoc(trace.init), total = lib.createTotalDoc(trace.init);
+        let ok = true, n = 0;
+        trace.batches.forEach((b, k) => {
+          const edits = b.map(([start, end, text]) => ({ start, end, text })), was = ok;
+          ok = strict.edit(edits) !== null;
+          total.edit(edits);
+          const s = (strict.align() as Align | null)?.reused, t = (total.align() as Align | null)?.reused;
+          if (was && ok && (n++, s !== t)) tb.push(`typing trace, rows made on opening too, character ${k + 1}: the total document reused ${t} entries, the strict Doc ${s}`);
+        });
+        if (n === 0) tb.push('typing trace, rows made on opening too: no character was compared');
+      }
       // the edit relexed to the end of input when its window holds every token from the edit on
       const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;
       const rs = states.map((st) => st.r), n = states.map((st) => st.t.length / 5);

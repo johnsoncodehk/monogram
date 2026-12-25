@@ -31,7 +31,7 @@ import { scratchDir } from './scratch.ts';
 import { cachedGoBuild, cachedRustc, RUSTC_LINTS } from './build-cache.ts';
 import { QUICK } from './check-targets.ts';
 import { cachedEmit } from './emit-cache.ts';
-import type { Step } from '../src/ir/parser-ir.ts';
+import type { PrattRule, RdRule, RuleIR, Step } from '../src/ir/parser-ir.ts';
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean, detail = '') => {
@@ -224,6 +224,22 @@ const dir = scratchDir('portable-library');
     const find = (x: unknown): void => { if (typeof x !== 'object' || x === null) return; const y = x as Step; if ((y.t === 'star' || y.t === 'opt' || y.t === 'sep') && JSON.stringify(x).includes('"acc":')) steps.push(y); Object.values(x).forEach(find); };
     targets.rules.forEach(find);
     refused('a failure inside an arm that reads assignment targets', { ...targets, kept: [...targets.kept, { store: 'failmemo', body: { name: 'a body', steps: steps.slice(0, 1), inner: true } }] }, KEPT, /: failmemo .* reads the form of the node before it/);
+  }
+  // What a call leaves behind for the frame around it (src/ir/leaves.ts): an operator rule's arm that ends in a block of statements reads, once its
+  // steps are done, what a statement parsed last would have left and an adopted one would not. The plan as it stands has no such place.
+  {
+    const { leftBySites } = await import('../src/ir/leaves.ts'), { nudBody } = await import('../src/ir/parser-ir.ts');
+    const ts = portableIR(grammar);
+    const left = (change: (expr: PrattRule, arm: number, rules: RuleIR[]) => void): string => {
+      const rules = structuredClone(ts.rules), expr = rules.find((r): r is PrattRule => r.kind === 'pratt' && r.name === 'Expr')!, body = (r: PrattRule, i: number): Step[] | null => { const a = r.nudOrder[i]!; return a.kind === 'seq' || a.kind === 'bracket' || a.kind === 'capped' ? nudBody(r, a) : null; };
+      const arm = expr.nudOrder.findIndex((a, i) => a.kind === 'bracket' && JSON.stringify(body(expr, i)!.at(-1)).includes('"Block"'));
+      change(expr, arm, rules);
+      return json([...leftBySites(rules, ts.lookaheads, body)]);
+    };
+    const same = left(() => {}); check('left: no rule with rows leaves what is read behind it', same === '[]', same);
+    const capped = left((e, i) => { e.nudBracketCapsFromTail[(e.nudOrder[i] as { index: number }).index] = true; }); check('left: an arm that takes its cap from a block', /"Stmt","leaves its operand's capped to /.test(capped), capped);
+    const form = left((e, i) => { (e.nudForm ??= [])[i] = { k: 'unit' }; }); check('left: an arm that takes its form from a block', /"Stmt","leaves its operand's form to /.test(form), form);
+    const cut = left((e, i, rules) => { (e.nudCut ??= []).push({ arm: i, keys: [] } as never); (rules.find((r) => r.name === 'Stmt') as RdRule).alts[0]!.push({ t: 'cut', test: { t: 'adjacent' }, ahead: [] }); }); check('left: a commit point around a block whose statements have one', /"Stmt","leaves the commit flag to /.test(cut), cut);
   }
   for (const [what, step] of [['the element-name register', { t: 'mkTest', op: 'same' }], ['a step it does not know', { t: 'column' }]] as const) {
     const rules = structuredClone(plain.rules);

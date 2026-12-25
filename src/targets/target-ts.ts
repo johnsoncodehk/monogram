@@ -9,7 +9,7 @@ import { beforeTest, emitCursorFamily, slashToks, slashTokTest } from '../ir/cur
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
-import { allOf, lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { allOf, lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type RuleIR, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -187,7 +187,8 @@ const biTs = (l: CandList) => (l.ties ? ', bi = -1' : '');
 type Mode = 'w' | 'r' | 's';
 // ── The two frames of a construct that may have to undo what it tried ──
 // Every one is printed by one of these, so what a frame costs in the output is decided here. The
-// checkpoint (position; when building, the child stack's height) and the undo back to it.
+// checkpoint (position; when building, the child stack's height; when recording, the row table's length, which an operator rule that
+// refuses an operand leaves to its caller: parser-ir.ts cleanRules) and the undo back to it.
 const ckptTs = (m: Mode) => `const sp = pos;${m !== 'r' ? ' const bk = _n;' : ''}${m === 's' ? ' const tm = _tn;' : ''}`;
 const undoTs = (m: Mode) => `back(sp);${m !== 'r' ? ' _n = bk;' : ''}${m === 's' ? ' _tn = tm;' : ''}`;
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
@@ -1101,6 +1102,11 @@ let ENTRY_ALONE = '';
 // The rules that can read a slash (slashReaders).
 let SLASH_RULES: ReadonlySet<string> = new Set();
 let ENTRY_RULE = '';
+let SITE_PRATT = new Set<string>();
+// A call of an operator rule from a recording form: what stands below it records in an edit's parse only. (At a document's opening those rows cost
+// 2 to 6 % of it where the whole file is one wrapped function, and most are never asked for; the first edit in a statement makes them.)
+let OPEN_ROWS = false;   // EmitOptions.openRows
+const onEditTs = (plain: string, rec: string): string => (OPEN_ROWS ? rec : `(_ob === null ? ${plain} : ${rec})`);
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
@@ -1164,7 +1170,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     ...(m === 'w' && (!rec || REC_MEMO_TS) ? { fmemo: (id: number, cond: string) => (rec ? memoRecTs(id, cond) : memoFnTs(ids, id, cond)) } : {}),
     level: rec ? (call) => levelTs(call) : levelTs,
     ...(KEPT_TS && !rec ? { went: KEPT_TS.counted.list } : {}),
-    rule: (name, r) => `parse${name}${r ? 'S' : S}()`,
+    rule: (name, r) => (r && SITE_PRATT.has(name) ? onEditTs(`parse${name}W()`, `parse${name}S()`) : `parse${name}${r ? 'S' : S}()`),
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `_site(parse${name}S, ${rid}, ${run === true})` } : {}),
     acc: (call, mask) => `(${call} && _accK(${mask}))`,
@@ -1177,7 +1183,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     assignTarget: (mask, since) => (PLACE ? `((_form & ${mask}) !== 0 || untake(${since}))` : `(_form & ${mask}) !== 0`),
     accRun: (cond, f) => `_accEnd(_accSwap(${f.init}), ${cond}, ${f.low}, ${f.last})`,
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
-    ruleBp: (name, bp) => (m === 'r' ? `_drop(_n, ${name}_bpW(${bp}))` : `${name}_bpW(${bp})`),
+    ruleBp: (name, bp) => (m === 'r' ? `_drop(_n, ${name}_bpW(${bp}))` : rec && SITE_FORMS.rules.has(name) ? onEditTs(`${name}_bpW(${bp})`, `${name}_bpS(${bp})`) : `${name}_bpW(${bp})`),
     // A clean body (Step.clean) is attempted without a mark (starC / sepByC; an opt's attempt is the body
     // itself). A body that fails with leaves only (MarkForm 'leaves') takes the full mark: this target's
     // mark is already the position and the stack height (`_n`, its scratch list); it has no builder checkpoint.
@@ -1385,7 +1391,12 @@ const ${r.name}_PRE_TGT = ${set(ops.pre)};`;
  *  and `finP` finishes them all into slot `b`, the new left operand. */
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRuleW's nudClose).
 const NUD_FAIL_TS = '{ return nudNone(); }';
-function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
+function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, m: 'w' | 's' = 'w'): string {
+  // (rec: the recording form: the row table's length kept where an attempt is undone and the parse goes on, or where a rule that fails clean
+  // fails. Where an operator refuses its operand it is left to the callers: parser-ir.ts cleanRules.)
+  const rec = m === 's', X = rec ? 'S' : 'W', keepT = rec ? ' const tn = _tn;' : '', undoT = rec ? ' _tn = tn;' : '', down = rec ? '_rowsDown(t0, tn); ' : '', dropT = rec ? '{ _n = c; _tn = tn; }' : '_n = c;';
+  // (a parse that records rows keeps no call: candmemo.algo.ts cfmOn)
+  const tplLv: typeof tplLvTs = rec ? (on, _r, _k, _s, call) => lvTs(on, call) : tplLvTs;
   // Slash forms (trail.algo.ts): a rule that reaches a read hooks its NUD candidates (candTs) and puts
   // the log back when its NUD fails.
   const sl = slashReaders(ir)?.rules.has(r.name) ?? false;
@@ -1408,7 +1419,8 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
   // A committed arm's state (NudState), set as it returns.
   const setNud = (s: NudState) => `${s.capKept ? '' : ` _capped = ${s.capped};`} _form = ${s.form}; _tail = ${s.tail};`;
   const L: PrattLowering = {
-    steps: tsSteps(ids, 'w'),
+    steps: tsSteps(ids, m),
+    bare: tsSteps(ids, 'w'),
     ifAll: ifTs,
     kidIs: (k) => `${T.kid('t')} === ${k}`,
     lidIs: (l) => `${T.lid('t')} === ${l}`,
@@ -1420,24 +1432,24 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (c) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(c, leafFin(c))} ${PLACE ? 'pos = save;' : 'back(save);'} }`,
     tplCooked: `tplCooked(${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (c, hole, ck, w) => `  if (${T.kid('t')} === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${tplLvTs(r.lv?.nudTpl, hole, ck ? 'cooked' : 'template', c.site!, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? tplLvTs(r.lv?.nudTpl, hole, ck ? 'cooked' : 'template', c.site!, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${leaveTs(c.went, backTs(c), 'save')} }`,
-    nudSeq: (c) => candTs(c, 'w', won(c, seqFin(c))),
+    nudTpl: (c, hole, ck, w) => `  if (${T.kid('t')} === ${kidOf(ids, '$templateHead')}) { const c = ${markTs(c)}; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${tplLv(r.lv?.nudTpl, hole, ck ? 'cooked' : 'template', c.site!, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? tplLv(r.lv?.nudTpl, hole, ck ? 'cooked' : 'template', c.site!, `matchTemplateW(${c.site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, `nud${c.i}`)))}${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c; ${leaveTs(c.went, backTs(c), 'save')} }`,
+    nudSeq: (c) => candTs(c, m, won(c, seqFin(c))),
     // (first at its key: its slot c is the list's b, as a committed arm's; parser-ir.ts cutsFirst)
     // (with the trail: the committed arm that matched is settled and kept, its mark popped: won(true, ..))
-    nudCut: (c) => `{ const c = ${markTs(c)}, pc = cutHit; cutHit = false;${memoOpenTs(c.site)} const ok = ${memoCondTs(c.site, c.cond, 'save', 'cfmEndCut')}; const h = cutHit; cutHit = pc;
-    if (h) { if (ok) { ${c.slash ? 'won(true, bestPos, _mks.pop()!); ' : ''}${seqFin(c)};${setNud(c)} return true; }${droppedTs()} ${leaveTs(c.went, backTs(c), 'save')} _n = b; return nudNone(); }
-    if (ok && ${beatsTs(c)}) { ${won(c, seqFin(c))}${PLACE ? ` ${readTs(c.went, 'save')} } else { _n = c; ${goneTs(c.went, 'save')} }` : ` } else _n = c; ${leaveTs(c.went, backTs(c), 'save')}`} }`,
+    nudCut: (c) => `{ const c = ${markTs(c)}, pc = cutHit; cutHit = false;${keepT}${memoOpenTs(c.site)} const ok = ${memoCondTs(c.site, c.cond, 'save', 'cfmEndCut')}; const h = cutHit; cutHit = pc;
+    if (h) { if (ok) { ${c.slash ? 'won(true, bestPos, _mks.pop()!); ' : ''}${seqFin(c)};${setNud(c)} return true; }${droppedTs()} ${leaveTs(c.went, backTs(c), 'save')} _n = b;${rec ? ' _tn = t0;' : ''} return nudNone(); }
+    if (ok && ${beatsTs(c)}) { ${won(c, seqFin(c))}${PLACE ? ` ${readTs(c.went, 'save')} } else { _n = c;${undoT} ${goneTs(c.went, 'save')} }` : ` } else ${dropT} ${leaveTs(c.went, backTs(c), 'save')}`} }`,
     prefixForm: `${r.name}_PRE_FORM[${T.lid('t')}]!`,
     prefix: (c, commit) => { const back = leaveTs(c.went, commit ? 'back' : backTs(c), 'save'); return `${commit ? '' : '  '}{ const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined${preCap && ` && ${preCap}`}) {
-      ${commit ? 'const save = pos, b = _n;' : `const c = ${markTs(c)};`}
+      ${commit ? 'const save = pos, b = _n;' : `const c = ${markTs(c)};${keepT}`}
       leafSlotW('$operator', t);
       pos++;
-      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`), { kind: 'power', rule: r.name, recognized: false, bp: 'pbp' })}) {
+      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bp${X}(pbp)`), rec ? undefined : { kind: 'power', rule: r.name, recognized: false, bp: 'pbp' })}) {
         if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(${T.lid('t')})) {${commit ? '' : droppedTs()} ${back} _n = b; _capped = false; return false; }
         ${commit ? `${finPTs(r.name, `nud${c.i}`, 'b')}; _form = ${c.form}; _tail = ${c.tail}; _capped = ${c.capped}; return true;`
-        : `if (${beatsTs(c)}) { ${won(c, leafFin(c))} } else _n = c;`}
-      }${commit ? '' : ' else _n = c;'}
+        : `if (${beatsTs(c)}) { ${down}${won(c, leafFin(c))} } else ${dropT}`}
+      }${commit ? '' : ` else ${dropT}`}
       ${back}${commit ? ' _n = b;' : ''}
     } }`; },
     dispatch: dispatchTsL('t'),
@@ -1445,12 +1457,12 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     // one slot at b), form, tail and capped flag; failing, no node and the frame's empty state.
     committed: (conds, body, returns) => commitTs(conds, body, NUD_FAIL_TS, returns),
     commitLeaf: (i, s) => `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${s.form}; _tail = ${s.tail}; return true; }`,
-    commitSeq: (c) => `{ const s = pos, b = _n;${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 's')}${c.nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${c.i}`, 'b', 's')};${setNud(c)} return true; }${c.undo ? ` ${goneTs(c.went, 's')} _n = b;` : ''} }`,
+    commitSeq: (c) => `{ const s = pos, b = _n;${c.undo ? keepT : ''}${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 's')}${c.nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${c.i}`, 'b', 's')};${setNud(c)} return true; }${c.undo ? ` ${goneTs(c.went, 's')} _n = b;${undoT}` : ''} }`,
     commitFail: NUD_FAIL_TS,
     nudEnd: '}',
     commitSw: commitSwTs('t'),
     // (at the heads: what the commit switch's own case would save here is not measured; the Go target: +0.6% of a parse)
-    demand: { inSwitch: false, nud: (test, bp) => `  if ((${test}) && demand(1)) return ${r.name}_nudW(${bp ? 'minBp' : ''});`, led: (kid) => `    if (${T.kid('t')} === ${kid} && demand(0)) continue;` },
+    demand: { inSwitch: false, nud: (test, bp) => `  if ((${test}) && demand(1)) return ${r.name}_nud${X}(${bp ? 'minBp' : ''});`, led: (kid) => `    if (${T.kid('t')} === ${kid} && demand(0)) continue;` },
     led: {
       tailOpen: '!tailClosed',
       lbpAbove: (lbp) => `${lbp} > minBp`,
@@ -1463,9 +1475,9 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       // Matched: the node over the left operand; capped by its trailing operand, it returns at once (as `binary`).
       const ok = `${finPTs(r.name, `led${i}`, 'b')};${capsFromTail ? ` if (_capped) { _form = ${form}; return true; }` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue ledLoop;`;
       return `{${rsOf(r.name) ? `\n      ${rsCheck(r.name, J(rsOf(r.name)!.leds[i] ?? false), 'pos')}` : ''}
-      const ledSave = pos;${memoOpenTs(site)}
+      const ledSave = pos;${keepT}${memoOpenTs(site)}
       if (${memoCondTs(site, cond, 'ledSave')}) { ${ok} }
-      ${goneTs(went, 'ledSave')} _n = b + 1;${exit ? ' break ledLoop;' : ''}
+      ${goneTs(went, 'ledSave')} _n = b + 1;${undoT}${exit ? ' break ledLoop;' : ''}
     }`;
     },
     alike: { open: (guarded) => (guarded ? 'let sl = -1; ' : `const sl = ${SLASH_TS ? '_lg.length' : '0'}; `), note: `sl = ${SLASH_TS ? '_lg.length' : '0'}; `, retry: 'cfmRetry(sl)' },
@@ -1481,7 +1493,7 @@ ${kids.map((k) => `      case ${k}:
         break;`).join('\n')}
     }`,
     postfixTpl: (hole, site) => `
-    if (!tailClosed && ${T.kid('t')} === ${kidOf(ids, '$templateHead')}) { if (${tplLvTs(r.lv?.postfixTpl, hole, 'template', site, `matchTemplateW(${site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
+    if (!tailClosed && ${T.kid('t')} === ${kidOf(ids, '$templateHead')}) { if (${tplLv(r.lv?.postfixTpl, hole, 'template', site, `matchTemplateW(${site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ` && !${T.nl('t')}` : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
@@ -1494,23 +1506,23 @@ ${kids.map((k) => `      case ${k}:
     if ((row & ${OP_ROW.lead}) !== 0) { opLid = _opLid(t); info = ${r.name}_ROW[opLid]!; } else { _opN = 1; _opEnd = ${T.end('t', 'pos')}; }`}
     if ((info & ${OP_ROW.bpMask}) <= minBp) break;
     if (${B.refuse}) { _n = b; return false; }
-    const ledSave = pos;
+    const ledSave = pos;${keepT}
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
-    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`), { kind: 'power', rule: r.name, recognized: false, bp: `(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})` })}) { back(ledSave); _n = b + 1;${B.once ? ` if (${B.once}) { _capped = true; _form = form; return true; }` : ''} break; }${B.refuseRight ? `
-    if (${B.refuseRight}) { ${goneTs(true, 'ledSave')} _n = b; return false; }` : ''}
+    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bp${X}(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`), rec ? undefined : { kind: 'power', rule: r.name, recognized: false, bp: `(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})` })}) { back(ledSave); _n = b + 1;${undoT}${B.once ? ` if (${B.once}) { _capped = true; _form = form; return true; }` : ''} break; }${B.refuseRight ? `
+    if (${B.refuseRight}) { ${goneTs(!rec, 'ledSave')} _n = b; return false; }` : ''}
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${B.form}; return true; }
     form = ${B.form};${prattTail(r) === 'none' ? '' : ' tailClosed = true;'}
   }`,
-    entry: (bp) => `${tsPrattOpTables(r, ids)}
-function parse${r.name}W(): boolean {
-  return ${r.name}_bpW(${bp ? '0' : ''});
+    entry: (bp) => `${rec ? '' : tsPrattOpTables(r, ids)}
+function parse${r.name}${X}(): boolean {
+  return ${r.name}_bp${X}(${bp ? '0' : ''});
 }`,
-    bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bpW(${bp ? 'minBp: number' : ''}): boolean {
+    bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bp${X}(${bp ? 'minBp: number' : ''}): boolean {
   const b = _n${sl ? ', m = _lg.length' : ''};${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
-  if (!${r.name}_nudW(${nudBp ? 'minBp' : ''})) ${sl ? '{ if (_lg.length > m) undo(m); return false; }' : 'return false;'}
+  if (!${r.name}_nud${X}(${nudBp ? 'minBp' : ''})) ${sl ? '{ if (_lg.length > m) undo(m); return false; }' : 'return false;'}
   let form = _form;
   if (_capped) return true;   // an assignment-level arrow admits no led${tail === 'none' ? '' : `
   ${tail === 'reassigned' ? 'let' : 'const'} tailClosed = _tail;`}
@@ -1521,11 +1533,11 @@ function parse${r.name}W(): boolean {
   _form = form;
   return true;
 }`,
-    nudEnter: (bp) => `function ${r.name}_nudW(${bp ? 'minBp: number' : ''}): boolean {
+    nudEnter: (bp) => `function ${r.name}_nud${X}(${bp ? 'minBp: number' : ''}): boolean {
   _capped = false;
   const t = peek();
   if (${T.none('t')}) return false;`,
-    nudOpen: (l) => `  const save = pos, b = _n;
+    nudOpen: (l) => `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};
   let bestPos = save${biTs(l)}, bf = 0, bt = false, bc = false;`,
     nudClose: `  // A sub-parse may leave _capped set (e.g. grouping a capped arrow): only a capped arm that
   // won makes THIS node capped.
@@ -1682,10 +1694,10 @@ function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;$
 // A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
 // slow path _deep when it ran out; past the limit the call is not made), given back after it.
 const levelTs = (call: string, to?: CallTo): string => { const k = to === undefined ? null : keyTs(to); return k === null ? `((--_bud >= 0 || _deep(1)) && _lv(${call}))` : `(--_bud >= 0 ? _lv(${call}) : cfmCall(${k}))`; };
-const lvTs = (on: true | undefined, call: string, to: CallTo): string => (on ? levelTs(call, to) : call);
+const lvTs = (on: true | undefined, call: string, to?: CallTo): string => (on ? levelTs(call, to) : call);
 const tplLvTs = (on: true | undefined, rule: string, kind: 'template' | 'cooked', site: number, call: string): string => lvTs(on, call, { kind, rule, recognized: false, bp: 0, site });
 // A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
-const lvBinTs = (on: true | undefined, info: string, call: string, to: CallTo): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call, to)})` : call);
+const lvBinTs = (on: true | undefined, info: string, call: string, to?: CallTo): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call, to)})` : call);
 // The key of a kept call (KEPT_TS), null: not kept.
 function keyTs(to: CallTo): string | null {
   const k = keptCall(KEPT_TS, to);
@@ -1725,7 +1737,8 @@ function callDrop(): void { if (_kh.length > 0) _kh = []; }
 `;
 }
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ir, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ir, ids, 's')),
+  const recF = (r: RuleIR): string[] => (SITES && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name)) ? [r.kind === 'pratt' ? prattRuleW(r, ir, ids, 's') : rdRuleW(r, ir, ids, 's')] : []);
+  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).flatMap((r) => [r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ir, ids), ...recF(r)]),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ir, ids)),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const ck = tplCookedUsed(ir), W = goneTs(true, 'save');
@@ -1871,9 +1884,10 @@ ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old 
 let _rcv = false, _obRec = false;
 ` : ''}` : ''}function siteRoom(rows: number): void {
   const need = rows * ${SPAN_ROW_W};
-  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, ${FLAT_SITES ? '1024' : '_ob === null || _tb.length === 0 ? 1024 : _ob.length'})); a.set(_tb); _tb = a; }
+  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, ${FLAT_SITES ? '1024' : '_ob === null || _tb.length === 0 ? 1024 : Math.min(_ob.length, need * 8)'})); a.set(_tb); _tb = a; }
 }${FLAT_SITES ? '' : `
-// (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)`}
+// (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many, but for no more than eight
+// times the rows it is grown for: siteEnd lets a larger one go, and one that every edit grew and let go would cost each its whole length)`}
 ${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SPAN_ROW_W}, (from + rows) * ${SPAN_ROW_W}), at * ${SPAN_ROW_W}); }
 ` : ''}${FLAT_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
 // (a longest match drops the beaten candidate's slots; the table stays the rows of the live slots).
@@ -2259,7 +2273,8 @@ ${FLAT_SITES ? '' : `    st.n = _rSd; st.ln = _rSb;`}${FLAT_SITES ? `    st.n = 
     if (st.tb !== null) st.spare = st.tb;
     st.tb = _tb; st.th = _th; reused = _ra;` : `// (the document's table, changed in place; the parse's is the next one's to fill)
     if (st.tb !== null) { _ob = st.tb; _oh = st.th; reused = siteCommit(_rowsKept); }
-    if (reused > 0) { st.tb = _ob; st.spare = _tb; }
+    // (one the first edit in a long expression filled, and the next ones do not need, is let go)
+    if (reused > 0) { st.tb = _ob; st.spare = _tb.length > ${SPAN_ROW_W * 8} * (_rowsKept + 64) ? _NOROWS : _tb; }
     else { if (st.tb !== null) st.spare = st.tb; st.tb = _tb; st.th = _th; _th.length = _rowsKept; }`}${ir.slash ? `
     if (_mt !== null) { st.spare = _tb; st.tb = null; st.th = []; }` : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
@@ -3003,6 +3018,7 @@ export const tsTarget = defineParserTarget({
   ext: 'ts',
   lowering: tsLowering,
   trail: true,
+  openRows: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = keepsCallsAs(portableIR(grammar, FACTS, opts.entries), opts);
     if (opts.shape) {
@@ -3013,7 +3029,7 @@ export const tsTarget = defineParserTarget({
       try { return withFresh(dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : ''))); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
-    TRAIL_VERIFY = TOK_VERIFY = opts.recovery === 'verify';
+    TRAIL_VERIFY = TOK_VERIFY = opts.recovery === 'verify'; OPEN_ROWS = opts.openRows === true;
     try { return withFresh(dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '') + (opts.checks ? checksRegionTs(ir, shared, opts.checks, rec) : ''))); } finally { TRAIL_VERIFY = TOK_VERIFY = false; }
   },
 });
@@ -3321,7 +3337,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_ITER = ENTRY_ALONE = ''; SLASH_RULES = slashReaders(ir)?.rules ?? new Set();
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
-    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
+    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared }; SITE_PRATT = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // This target has no CLI runner: the library is imported and called in process.
 // The next line keeps your compiler settings from judging generated code; what you import keeps its types.
@@ -3471,7 +3487,11 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
-  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
+  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = SITE_PRATT.has(name) ? `() => ${onEditTs(`parse${name}W()`, `parse${name}S()`)}` : `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
+  // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditTs)
+  const recBp = REC_ROWS ? nc.bp.filter(([, name]) => SITE_FORMS.rules.has(name)) : [], recSh = REC_ROWS ? nc.shared.filter(([, i]) => SITE_FORMS.shared[i]) : [];
+  const onRec = (on: string, arms: string[]): string => (arms.length === 0 ? '' : `if (_rec && _rb === 0${OPEN_ROWS ? '' : ' && _ob !== null'}) switch (${on}) {${arms.join('')} }
+  `);
   const iterFn = recRowsTs(ir)?.iter ? ENTRY_ITER : '';
   if (recRowsTs(ir)?.iter && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `const _RNAMES: string[] = ${J(withReservedRules(ar).ruleNames)};
@@ -3491,11 +3511,11 @@ function enRule(r: number): boolean {${REC_ROWS ? `
   ${disp('r', nc.rule, (r) => `parse${r}W`, (f) => `${f}()`)}
 }
 function enBp(r: number, bp: number): boolean {
-  ${nc.bp.length ? disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`) : `// Without a Pratt rule the interpreter never reaches enBp: it throws naming its arguments.
+  ${onRec('r', recBp.map(([k, name]) => ` case ${k}: return ${name}_bpS(bp);`))}${nc.bp.length ? disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`) : `// Without a Pratt rule the interpreter never reaches enBp: it throws naming its arguments.
   throw new Error('recovery: no Pratt rule (rule ' + r + ', binding power ' + bp + ')');`}
 }
 function enShared(i: number): boolean {
-  ${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
+  ${onRec('i', recSh.map(([k, i]) => ` case ${k}: return sub${i}S();`))}${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
 }
 function enTpl(hole: number): boolean {
   ${tplDisp(nc.tpl, false)}

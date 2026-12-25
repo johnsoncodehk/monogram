@@ -205,7 +205,7 @@ export declare function callTake(r: int, f: int): bool;
 // @method
 export declare function callDrop(): void;
 
-/* A parse whose calls may be kept begins (after cfmOpen). */
+/* A parse whose calls may be kept begins (after cfmOpen). Not one that records rows: it keeps no calls, and whoever changes that must say what a kept match with rows inside adopts. */
 // @method
 export function cfmMay(): void {
   cfmOn = 0;

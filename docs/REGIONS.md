@@ -979,8 +979,8 @@ compaction renumbers the same way.
   the JSX grammars: `Stmt` in a block, `ClassMember` in a class body, `SwitchCase` in a switch,
   typescript's `TypeMember`), a row's key is its site and the inherited context word it was parsed
   under (`[Await]`, `[Yield]`, …: a statement of a body is not reused when `async` or `*` is typed
-  on its function), and rows stop at a Pratt call (a statement inside an arrow function's block in
-  an expression is a row; the expression is not). Two row tables remain, by the grammar's plan,
+  on its function). An expression is never a row; a statement in a block below one (a function or a
+  class that is an operand) is, once an edit has parsed it: opening a text makes no rows there. Two row tables remain, by the grammar's plan,
   not by the target: the PRE-order table (`SITE_FNS` in `src/ir/reuse-family.ts`: a row before its
   sub-rows, the outermost row at a token by a hinted binary search, runs of sibling rows taken as
   one block, no per-token index) for every grammar with nested sites, markup included; and the
