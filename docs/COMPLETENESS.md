@@ -32,7 +32,7 @@ Three separations keep the claim honest:
   is bounded by Oniguruma, not by Monogram; §"The frontier" settles where that bound
   actually lies.
 
-This is **not** the README corpus metrics (empirical agreement with external oracles). It
+This is **not** the corpus metrics of [RESULTS.md](RESULTS.md) (empirical agreement with external oracles). It
 is the formal derivation property: the map from the DSL grammar to the emitted grammar
 loses nothing representable.
 
