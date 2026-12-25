@@ -1238,7 +1238,8 @@ function lookFns(ir: ParserIR, ids: LexIdPlan): string {
   // (with the place: what a lookahead read nobody took, so it notes nothing (unread) and puts `far` back, but where it says what is
   // wanted and refuses: how far it matched counts then)
   const undo = (body: Step[], id: number): string => { const w = looksWanted(ir, id) && !looksOne(body); return !PLACE ? undoTs('r') : `${w ? 'if (!m) { back(sp); return m; } ' : ''}${looksFlat(body) ? '' : 'far = f; '}unread(sp);`; };
-  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')}${PLACE && !looksFlat(body) ? ' const f = far;' : ''} const m = ${body.map((x) => stepCond(x, ids, 'r')).join(' && ')}; ${wentTs(KEPT_TS?.counted.list(body) ?? false, 'sp')}${undo(body, id)} return m; }\n`).join('');
+  const held = (body: Step[]): boolean => keepsReach(ir) && !looksFlat(body);
+  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')}${PLACE && !looksFlat(body) ? ' const f = far;' : ''}${held(body) ? ' looking++;' : ''} const m = ${body.map((x) => stepCond(x, ids, 'r')).join(' && ')};${held(body) ? ' looking--;' : ''} ${wentTs(KEPT_TS?.counted.list(body) ?? false, 'sp')}${undo(body, id)} return m; }\n`).join('');
 }
 
 // ParserIR.shared, one function per form it is printed in (ParserIR.forms): the step, run against
@@ -2252,7 +2253,7 @@ function siteHold(st: SiteDoc): boolean {
 ` : ''}${recovery || PLACE ? `let _eok = false;   // the last runW: its entry rule matched${recovery ? ' (rejectOf)' : ''}
 ` : ''}let _ok = false;
 function runW<H>(builder: Builder<H>): H | null {
-  pos = 0;${PLACE ? ' far = 0;' : ''}${keepsReach(ir) ? ' _fn = 0;' : ''}${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
+  pos = 0;${PLACE ? ' far = 0;' : ''}${keepsReach(ir) ? ' _fn = 0; looking = 0;' : ''}${ir.slash ? `\n  _lg.length = 0; _mks.length = 0; _mt = null; lgTaken = false;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}` : ''}
   lookReset();
   _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${hasSlashSkips(ir) ? ' slLo = slHi = slRan = 0;' : ''}${hasFailMemo(ir) ? ' cfmOpen();' : ''}${ir.calls ? ` ${sites ? 'if (!_rec) ' : ''}cfmMay();` : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
@@ -3326,7 +3327,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 ${PLACE ? `// The furthest position held (back)${hasFollowSteps(ir) ? '; more than 0 in a run for the place of an error (place, opened)' : ''}.\nlet far = 0${hasFollowSteps(ir) ? ', placing = 0' : ''};\n${keepsReach(ir) ? `// How far each attempt that may be kept came: the furthest position before it put aside, and given back.
-let _fs = new Int32Array(64), _fn = 0, cfmReach = 0;
+let _fs = new Int32Array(64), _fn = 0, cfmReach = 0, looking = 0;
 function reachIn(): void { if (_fn === _fs.length) { const g = new Int32Array(2 * _fn); g.set(_fs); _fs = g; } _fs[_fn++] = far; far = 0; }
 function reachOut(): number { const v = Math.max(far, pos); far = Math.max(far, _fs[--_fn]!); return v; }
 ` : ''}` : ''}let _capped = false;

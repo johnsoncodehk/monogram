@@ -144,12 +144,14 @@ declare let cfmOff: int;
 declare let cfmLn: int;
 declare let cfmLs: int;
 declare let cfmReach: int;
+declare let looking: int;
 declare let cutHit: bool;
 
 /* HOW FAR A KEPT ATTEMPT CAME ($.reach, place-family.ts keepsReach): the error names the furthest position held (far), and a lookahead
    puts far back. What it kept may answer the parse, which must then say how far that attempt came. So an attempt gathers a far of its
    own: reachIn puts the one before it aside, reachOut gives it back, the further of the two, and returns how far this one came (each
-   target's: a stack). Without such a lookahead a hit has nothing to add: the kept attempt's own run raised far. */
+   target's: a stack). Only inside such a lookahead (looking: how many are open): what an attempt outside one keeps has raised far for the
+   rest of the parse, and says 0. */
 // @method
 export declare function reachIn(): void;
 // @method
@@ -278,9 +280,13 @@ export function cfmKept(k: int): bool {
   if ($.log) m = lgLen();
   let low: int = cfmLow;
   cfmLow = cfmLeft();
-  if ($.reach) reachIn();
+  if ($.reach) {
+    if (looking > 0) reachIn();
+  }
   let ok: bool = callRun(k);
-  if ($.reach) cfmReach = reachOut();
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   cfmR = -1;
   if (!ok || cfmLow < cfmLeft()) {
     if ($.look) {
@@ -338,7 +344,9 @@ export function cfmIn(k: int): int {
   if (pos < cfmHi) {
     if (cfmHit(k)) return -1;
   }
-  if ($.reach) reachIn();
+  if ($.reach) {
+    if (looking > 0) reachIn();
+  }
   let ml: int = maxLook;
   maxLook = 0;
   return ml;
@@ -417,7 +425,9 @@ export function cfmHitCall(k: int): bool {
    its outcome. A failure is offered to the store (cfmFail). Either way ml is folded back. */
 // @inline @method
 export function cfmEnd(k: int, s: int, m: int, ml: int, ok: bool): bool {
-  if ($.reach) cfmReach = reachOut();
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   if (!ok) cfmFail(k, s, m);
   if ($.hold) {
     if (lgNow() > m) {
@@ -457,7 +467,9 @@ export function cfmRetry(m: int): bool {
    met it kept would skip the arm and try the others. */
 // @inline @method
 export function cfmEndCut(k: int, s: int, m: int, ml: int, ok: bool): bool {
-  if ($.reach) cfmReach = reachOut();
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   if (!ok) {
     if (cutHit) {
       if (pos > cfmFar) cfmFar = pos;
@@ -526,7 +538,11 @@ export function cfmNo(k: int, s: int, m: int): void {
     cfmRPut(r, 8, z);
   }
   if ($.mk) cfmRPut(r, 9, cfmMk());
-  if ($.reach) cfmRPut(r, $.cell, cfmReach);
+  if ($.reach) {
+    let f: int = 0;
+    if (looking > 0) f = cfmReach;
+    cfmRPut(r, $.cell, f);
+  }
   if (s >= cfmHi) cfmHi = s + 1;
 }
 
@@ -559,7 +575,11 @@ export function cfmNoCall(k: int, s: int, m: int): void {
     cfmRPut(r, 8, z);
   }
   if ($.mk) cfmRPut(r, 9, cfmMk());
-  if ($.reach) cfmRPut(r, $.cell, cfmReach);
+  if ($.reach) {
+    let f: int = 0;
+    if (looking > 0) f = cfmReach;
+    cfmRPut(r, $.cell, f);
+  }
   if (s >= cfmHi) cfmHi = s + 1;
 }
 

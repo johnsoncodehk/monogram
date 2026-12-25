@@ -594,8 +594,8 @@ function lookFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean):
     if (ir.forms.cursorOnly.looks[id] !== onCursor) return '';
     const builds = ir.forms.lookBuilds[id]!;
     // (with the place, as the TS target's: a lookahead's tokens nobody took, but where it says what is wanted and refuses)
-    const flat = !PLACE || looksFlat(body), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = `${wentGo(KEPT_GO?.counted.list(body) ?? false, builds ? 'm.pos' : 'sp')}${builds ? e.reset : PLACE ? `p.${goLib('unread')}(sp)` : 'p.back(sp)'}`;
-    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'}${flat ? '' : ' f := p.far;'} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${wants ? `if !r { ${builds ? e.reset : 'p.back(sp)'}; return r }; ` : ''}${undo}${flat ? '' : '; p.far = f'}; return r }\n`;
+    const flat = !PLACE || looksFlat(body), held = !flat && keepsReach(ir), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = `${wentGo(KEPT_GO?.counted.list(body) ?? false, builds ? 'm.pos' : 'sp')}${builds ? e.reset : PLACE ? `p.${goLib('unread')}(sp)` : 'p.back(sp)'}`;
+    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'}${flat ? '' : ' f := p.far;'}${held ? ' p.looking++;' : ''} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${held ? 'p.looking--; ' : ''}${wants ? `if !r { ${builds ? e.reset : 'p.back(sp)'}; return r }; ` : ''}${undo}${flat ? '' : '; p.far = f'}; return r }\n`;
   }).join('');
 }
 function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean): string {
@@ -2130,7 +2130,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, guessFn: string, recovery: boole
 \ttoks []Tok
 \tte []Tok // toks with end tokens behind it, up to the longest list of this parse and one: the token at pos is read here (setToks)
 ${hasRebind(ir) ? '\thid []hidTok // the tokens hidden by the capped stretches that are open (hide)\n' : ''}\tpos, maxLook int
-${keepsReach(ir) ? '\tfs []int32 // reachIn\n\tcfmReach int\n' : ''}${PLACE ? '\tfar int // the furthest position held (back)\n\teok bool // whether the last parse matched its entry rule\n' : ''}${PLACE && hasFollowSteps(ir) ? '\tplacing int // in a run for the place of an error more than 0 (place, opened)\n' : ''}${PLACE && ir.entries ? '\tbegan Entry // that rule\n' : ''}\tpeekEnd int // one past the token of the latest peek (see back)
+${keepsReach(ir) ? '\tfs []int32 // reachIn\n\tcfmReach int\n\tlooking int // the lookaheads open (candmemo.algo.ts HOW FAR)\n' : ''}${PLACE ? '\tfar int // the furthest position held (back)\n\teok bool // whether the last parse matched its entry rule\n' : ''}${PLACE && hasFollowSteps(ir) ? '\tplacing int // in a run for the place of an error more than 0 (place, opened)\n' : ''}${PLACE && ir.entries ? '\tbegan Entry // that rule\n' : ''}\tpeekEnd int // one past the token of the latest peek (see back)
 ${TOTAL_GO && endsLoops(ir) ? '\trepairs bool // a broken text is being recovered (parser-ir.ts binaryForms `strict`)\n' : ''}${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${STAY_GO && ir.elements?.signature ? '\tsigAsk bool // lgSig answered from the text: an edit inside a token may change the answer (TotalDoc.stay)\n' : ''}${hasSlashSkips(ir) ? '\tsl []int32 // the slash tokens\' indices (cursor.algo.ts slAt), the lexer\'s where slOk, else made from toks when asked (slLen)\n\tslOk bool\n\tslLo, slHi, slRan int // the stretch between them (cursor.algo.ts slashIn, slashSeek)\n' : ''}${ir.slash ? trailFieldsGo(ir, recovery) : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
 ${hasFailMemo(ir) ? `\tcfmStore // the failure memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n${ir.calls ? '\tcfmOk bool // what a kept call came to (callOn)\n' : ''}${goNeed('cfmTry') ? '\tcfmMl int // cfmTry\n' : ''}\tcfmHi${ir.failMemo.n > 0 ? ', cfmFar, cfmSeen' : ''}${hasSharedStart(ir) ? ', cfmStart' : ''}${hasRebind(ir) ? ', cfmOff' : ''}${ir.calls ? ', cfmOn, cfmGone, cfmLow, cfmR' : ''}${ir.slash ? ', cfmLn, cfmLs' : ''} int // one past the furthest start kept this run, the furthest place a failed site stopped${hasRebind(ir) ? ', the re-bind caps open' : ''}${ir.slash ? ', the log\'s state as last asked' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
@@ -3540,7 +3540,30 @@ func (p *cursor) cfmRPut(r, f, v int) {
 ${hitTells(ir) ? `func (p *cursor) cfmCtx() int { return ${inKey(ir, 'failmemo', 'word') ? 'int(p.ctx)' : '0'} }
 ` : ''}${KEPT_GO ? '' : 'func (p *cursor) cfmBud() int { return p.bud }\n'}func (p *cursor) cfmLeft() int { return p.bud + p.room }
 ${KEPT_GO && !callsAskOff(ir) ? '' : 'func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }'}${inKey(ir, 'failmemo', 'name') ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
-${keepsReach(ir) || callsOnly(ir) ? '' : `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
+${callsOnly(ir) ? '' : keepsReach(ir) ? `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling Go inlines (cost 80 and 79) for the frequent case: no lookahead open
+// (candmemo.algo.ts HOW FAR), nothing kept from here on, a success that read as far as the text before it. cfmInL and cfmEndL are the whole of them.
+func (p *cursor) cfmIn(k int) (ml int) {
+	if p.looking > 0 || p.pos < p.cfmHi { return p.cfmInL(k) }
+	ml, p.maxLook = p.maxLook, 0
+	return
+}
+func (p *cursor) cfmInL(k int) (ml int) {
+	if p.pos < p.cfmHi && p.cfmHit(k) { return -1 }
+	if p.looking > 0 { p.reachIn() }
+	ml, p.maxLook = p.maxLook, 0
+	return
+}
+func (p *cursor) cfmEnd(k int, s int, m int, ml int, ok bool) bool {
+	if ok && p.looking == 0 && ml <= p.maxLook { return ok }
+	return p.cfmEndL(k, s, m, ml, ok)
+}
+func (p *cursor) cfmEndL(k int, s int, m int, ml int, ok bool) bool {
+	if p.looking > 0 { p.cfmReach = p.reachOut() }
+	if !ok { p.cfmFail(k, s, m) }
+	p.maxLook = max(ml, p.maxLook)
+	return ok
+}
+` : `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
 // attempt pays no call: a named result with one tuple assignment, and one condition with max (cost 77 and 74
 // of the 80 Go's inliner allows, go 1.27 -gcflags=-m=2). cfmFail, the failure's path, is out of
 // line for it (@rare in the source): inlined there, it took cfmEnd to 97.
@@ -3566,7 +3589,7 @@ func (p *cursor) cfmShut(k int, s int, m int, ml int, ok bool) bool {
 	p.maxLook = max(ml, p.maxLook)
 	return ok
 }
-`}`}${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, [...(keepsReach(ir) ? [] : ['cfmIn', 'cfmEnd']), ...(KEPT_GO ? KEPT_ON_RECV : [])], recovery)}`;
+`}`}${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd', ...(KEPT_GO ? KEPT_ON_RECV : [])], recovery)}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
 // read, its memo cleared, the context word, and rbBracket.
@@ -6017,7 +6040,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.src = src
 \tp.te = nil
 \tp.setToks(t)
-\tp.pos = 0${PLACE ? '; p.far = 0' : ''}${keepsReach(ir) ? '; p.fs = p.fs[:0]' : ''}
+\tp.pos = 0${PLACE ? '; p.far = 0' : ''}${keepsReach(ir) ? '; p.fs, p.looking = p.fs[:0], 0' : ''}
 ${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}${REC_ROWS_GO ? '; if p.softIn { p.tot, p.kg = true, 0 }' : ''}\n` : ''}\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasSlashSkips(ir) ? '; p.slLo, p.slHi, p.slRan = 0, 0, 0' : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
 \tp.depReset()${ir.calls ? `; p.koN, p.koK = 0, 0; ${SITES ? 'if !p.rec { p.cfmMay() }' : 'p.cfmMay()'}` : ''}
 ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that may adopt (reuse sites: p.held) keeps the arena: the old tree's nodes are adopted where they

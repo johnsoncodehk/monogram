@@ -27,6 +27,7 @@ declare let pos: idx;
 declare let maxLook: idx;
 declare let far: idx;
 declare let cfmReach: int;
+declare let looking: int;
 declare let peekEnd: idx;
 declare let bud: int;
 declare let room: int;
@@ -90,7 +91,9 @@ export function pickHit(at: int): int {
    far below 0, and stays so: DEPTH_STICKY.) */
 // @method
 export function pickLend(): int {
-  if ($.reach) reachIn();
+  if ($.reach) {
+    if (looking > 0) reachIn();
+  }
   if ($.calls) {
     if (cfmOn === 1) return 0;
   }
@@ -107,7 +110,9 @@ export function pickLend(): int {
    goes on with the larger budget of its own and the run's: a site's bound covers both. */
 // @method
 export function pickKeep(at: int, ok: bool, ml: idx, b0: int): void {
-  if ($.reach) cfmReach = reachOut();
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   let b: int = bud;
   if ($.calls) b = cfmBud();
   if (b >= 0) {
@@ -118,7 +123,11 @@ export function pickKeep(at: int, ok: bool, ml: idx, b0: int): void {
     mmPut(at + 2, maxLook);
     mmPut(at + 3, peekEnd);
     if ($.ctx) mmPut(at + 4, mmCtx());
-    if ($.reach) mmPut(at + $.cell, cfmReach);
+    if ($.reach) {
+      let f: int = 0;
+      if (looking > 0) f = cfmReach;
+      mmPut(at + $.cell, f);
+    }
     if (b0 > b) {
       room = room - (b0 - b);
       bud = b0;

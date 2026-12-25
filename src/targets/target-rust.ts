@@ -2289,7 +2289,7 @@ const rsBestRs = (): string => (SHAPE_RS ? 'self.push_best(best)' : 'best');
 // the typed build's callee pushed it, so `built` pops it again (rec_built); `call` is over `p`.
 const rsDropRs = (recv: string, call: string, direct: string): string => (SHAPE_RS ? `${recv}.${rsLib('rec_built')}(|p| ${call})` : `${direct}.is_some()`);
 // The method a root read calls: the entry rule (its node returned), or parse_root (popped).
-const placeInitRs = (ir: ParserIR): string => (PLACE ? ` far: 0,${keepsReach(ir) ? ' fs: Vec::new(), cfm_reach: 0,' : ''}${hasFollowSteps(ir) ? ' placing: 0,' : ''}${ir.entries ? ' began: Entry::default(),' : ''}` : '');
+const placeInitRs = (ir: ParserIR): string => (PLACE ? ` far: 0,${keepsReach(ir) ? ' fs: Vec::new(), cfm_reach: 0, looking: 0,' : ''}${hasFollowSteps(ir) ? ' placing: 0,' : ''}${ir.entries ? ' began: Entry::default(),' : ''}` : '');
 const rsRootCall = (ir: ParserIR): string => (SHAPE_RS ? 'parse_root' : `parse_${ir.entry}`);
 // The failure-memo site of a template by its hole's rule id (the recovery engine's native calls).
 const tplSitesRs = (ir: ParserIR, cases: [number, string][], ck: boolean): string => cases.length === 1 ? `${tplSite(ir, cases[0]![1], ck)}` : `match hole { ${cases.slice(1).map(([k, h]) => `${k} => ${tplSite(ir, h, ck)}, `).join('')}_ => ${tplSite(ir, cases[0]![1], ck)} }`;
@@ -2440,8 +2440,8 @@ function lookFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
   return ir.lookaheads.map((body, id) => {
     const builds = ir.forms.lookBuilds[id]!;
     // (with the place, as the TS target's: a lookahead's tokens nobody took, but where it says what is wanted and refuses)
-    const flat = !PLACE || looksFlat(body), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = `${wentRs(KEPT_RS?.counted.list(body) ?? false, 'p', builds ? 'm.pos' : 'sp')}${builds ? undoRs('p') : PLACE ? `p.${rsLib('unread')}(sp);` : 'p.back(sp);'}`;
-    return `    fn look_${id}(&mut self) -> bool { let p = self; ${builds ? ckptRs('p') : 'let sp = p.pos;'}${flat ? '' : ' let f = p.far;'} let r = ${body.map((x) => stepCondP(x, ids, ar, true)).join(' && ')}; ${wants ? `if !r { ${builds ? undoRs('p') : 'p.back(sp);'} return r; } ` : ''}${undo}${flat ? '' : ' p.far = f;'} r }\n`;
+    const flat = !PLACE || looksFlat(body), held = !flat && keepsReach(ir), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = `${wentRs(KEPT_RS?.counted.list(body) ?? false, 'p', builds ? 'm.pos' : 'sp')}${builds ? undoRs('p') : PLACE ? `p.${rsLib('unread')}(sp);` : 'p.back(sp);'}`;
+    return `    fn look_${id}(&mut self) -> bool { let p = self; ${builds ? ckptRs('p') : 'let sp = p.pos;'}${flat ? '' : ' let f = p.far;'}${held ? ' p.looking += 1;' : ''} let r = ${body.map((x) => stepCondP(x, ids, ar, true)).join(' && ')}; ${held ? 'p.looking -= 1; ' : ''}${wants ? `if !r { ${builds ? undoRs('p') : 'p.back(sp);'} return r; } ` : ''}${undo}${flat ? '' : ' p.far = f;'} r }\n`;
   }).join('');
 }
 // ParserIR.shared, one method per form it is printed in (ParserIR.forms): the step, run against
@@ -4444,7 +4444,7 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     max_look: usize,
     /// One past the token of the latest peek. Between two moves back the position only grows,
     /// so the latest peek is the furthest one since the last move back.
-    peek_end: usize,${PLACE ? `\n    /// The furthest position held (back).\n    far: usize,${keepsReach(ir) ? '\n    /// reach_in: the furthest position before each attempt that may be kept.\n    fs: Vec<usize>,\n    cfm_reach: isize,' : ''}${hasFollowSteps(ir) ? '\n    /// In a run for the place of an error more than 0 (place, opened).\n    placing: isize,' : ''}${ir.entries ? '\n    /// The rule the parse began at.\n    began: Entry,' : ''}` : ''}
+    peek_end: usize,${PLACE ? `\n    /// The furthest position held (back).\n    far: usize,${keepsReach(ir) ? '\n    /// reach_in: the furthest position before each attempt that may be kept.\n    fs: Vec<usize>,\n    cfm_reach: isize,\n    /// The lookaheads open.\n    looking: isize,' : ''}${hasFollowSteps(ir) ? '\n    /// In a run for the place of an error more than 0 (place, opened).\n    placing: isize,' : ''}${ir.entries ? '\n    /// The rule the parse began at.\n    began: Entry,' : ''}` : ''}
     /// The nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): the levels left before
     /// the slow path (deep), the levels past them, the token where the first entry past the limit began (-1: none).
     bud: isize,
