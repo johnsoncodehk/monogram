@@ -1668,7 +1668,7 @@ ${ir.calls ? '  if (cfmDeep()) return true;\n' : ''}  if (_bud + _room >= 0) { c
   return false;
 }
 // A parse's start: depth 0, nothing past the limit.
-function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;${conf ? ' _conf = 0;' : ''} }
+function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;${conf ? ' _conf = 0;' : ''}${ir.calls ? ' cfmOn = 2;' : ''} }${ir.calls ? '   // (calls are kept by a budget moved: a new one ends it, cfmMay)' : ''}
 `;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the

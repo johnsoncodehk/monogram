@@ -422,7 +422,7 @@ register moves at the lexer loop's merges, not element work.
   target's verdict and diagnostics on every one; Rust debug on a 2 MB thread overflows (the process aborts) on a ladder of binary operators
   (`a || a && … * (` repeated) from 143 levels, below the limit.
 - Nests read again: where two alternatives of a rule begin with the same rule (`V = Id | '[' sep(alt(P, V), ',') ']'` with `P = V ':' V`), each nesting level reads
-  what is inside it twice, and the work doubled per level. A parser now counts the tokens it goes back over. Past 8 times the text's
+  what is inside it twice, and the work doubled per level. A parser now counts the tokens it goes back over. Past 8 times the text's (and 64 more)
   tokens it keeps what each call that counts for the nesting limit came to, a node or a failure, and takes it from there when the
   same rule is asked at the same place in the same state. The time then grows with the text (`test/portable-work.ts`, rows `pairlist`, `pairops` and `readagain`; at the nesting limit `test/kept-calls.ts`). The generator prints
   this only where a grammar has such a rule (`src/ir/kept-calls.ts`). **Limit:** where an operand is read again up to an earlier `:` (`Led.rebind`) nothing

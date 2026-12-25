@@ -1863,7 +1863,7 @@ ${PLACE ? `	to, rest := p.pos, false
 	at, why := rejectAt(src, p.toks, to, p.deepAt, rest)` : `	at, why := rejectAt(src, p.toks, p.pos, p.deepAt${ir.slash ? ', p.conf' : ''})`}
 	return &SyntaxError{Offset: at, Message: fmt.Sprintf("Parse error at offset %d: %s", at, why)}
 }
-func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1${ir.slash ? '; p.conf = 0' : ''} }
+func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1${ir.slash ? '; p.conf = 0' : ''}${ir.calls ? '; p.cfmOn = 2' : ''} }${ir.calls ? ' // (calls are kept by a budget moved: a new one ends it, cfmMay)' : ''}
 `;
   if (ir.depth.sites === 0 && !recovery) return reset;
   return `${reset}// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
