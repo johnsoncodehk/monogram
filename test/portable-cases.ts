@@ -21,7 +21,8 @@ import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
 // the sources of test/inert-cases.ts a grammar accepts, or rejects
 // (a raw element whose close tag is not finished, in a component body and in a page)
 const TYPED_RAW = ['component C() { <style></style x }', 'component C() { <style></sty }', 'component C() { <a><style></styl <b/></a> }', 'component C() { <style>a</style x }'];
-const TYPED_PAGE = ['<div><textarea></textarea <p>a</p></div>', '<div><textarea>a</texta<p>b</p></div>', '<div><style>a</style <b>c</b></div>'];
+// (the last of the page's: more than 64 tokens in one element before the cut, the first number of tokens its strict verdict is asked over)
+const TYPED_PAGE = ['<div><textarea></textarea <p>a</p></div>', '<div><textarea>a</texta<p>b</p></div>', '<div><style>a</style <b>c</b></div>', `<div>${'<p>x</p>'.repeat(12)}<textarea>x</textare\n</div>`];
 // (a quote open to the end of its line, and over escaped line ends: the next character may close it further on)
 const TYPED_QUOTE = ['a = "b;\nc(d);\ne = "f";\n', 'a = "b\\\nc(d);\ne = f;\n', "a = 'b\\\r\nc(d);\\\ne = f;\n", 'a = "b\\\\\\\n\\\nc = d;\n'];
 const inertRows = (rows: [string, string][], accepted: boolean): string[] => rows.filter(([, reading]) => (reading !== 'reject') === accepted).map(([src]) => src);

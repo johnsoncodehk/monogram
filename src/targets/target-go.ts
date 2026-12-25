@@ -5160,7 +5160,8 @@ ${PART_GO ? `${!ir.slash ? `// strictOfDoc is parse()'s error of the document's 
 		w, at, all, se := relexStrict(d.text, d.toks, d.tk, k, n${gwGo(ir, 'd.e.goal')})
 		toks := append(append(make([]Tok, 0, int(at)+len(w)), d.tk[:at]...), w...)
 		p.siteBegin(&d.st, adopt, prefix, sufStart, tokDelta, byteDelta, len(d.tk), len(d.text))
-		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k), 1<<30 }
+		// (toks may stop before k: a row past them must not be adopted, the parse would stand still at their end)
+		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k, len(toks)), 1<<30 }
 		nb, kb, base := len(p.nodes), len(p.kids), p.arenaBaseline
 ${ir.slash ? '		p.lxBad = false\n' : ''}		root, far := p.parse(d.text, toks), p.lookEnd()
 		var s *Diagnostic
