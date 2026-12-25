@@ -607,8 +607,8 @@ export function createParser(grammar: Grammar) {
       if (took) node.took = took;
     };
     const tookOf = names && new WeakMap<CstChild[], number[]>();   // the choices of a node's children, until it is built
-    // A plain parse runs its own functions, which know nothing of the choices: what one more test in them costs is paid at every token.
-    const childrenFrom = names ? childrenAndTook : taken, quantifier = names ? tookQuantifier : matchQuantifier, separated = names ? tookSep : matchSep;
+    // The functions a plain parse runs know nothing of the choices: what they are is asked once, here and where matchExpr comes to one.
+    const childrenFrom = names ? childrenAndTook : taken;
     const builtOp = (node: CstNode, form: 'binary' | 'prefix' | 'postfix', op: string): void => {
       tw?.op(node, node.rule, form, op);
       if (names) node.arm = names.ops.get(node.rule)?.[form] ?? fail(`${node.rule} has no ${form} operator form`);
@@ -1643,7 +1643,7 @@ export function createParser(grammar: Grammar) {
           return false;
         }
         case 'quantifier':
-          return quantifier(expr.body, expr.kind);
+          return names === null ? matchQuantifier(expr.body, expr.kind) : tookQuantifier(expr.body, expr.kind);
         case 'group': {
           // atLevel(op, R): the Pratt rule R read at op's level (no memo: the memo is keyed by
           // position only, as for every operand parsePratt reads at a binding power).
@@ -1667,7 +1667,7 @@ export function createParser(grammar: Grammar) {
           expr = expr.body; continue;
         }
         case 'sep':
-          return separated(expr.element, expr.delimiter);
+          return names === null ? matchSep(expr.element, expr.delimiter) : tookSep(expr.element, expr.delimiter);
         default:
           return matchTest(expr);
       }
