@@ -2,8 +2,9 @@
 // not from the plan (parser-ir.ts depthPlan). The nesting limit rests on it, and that no nesting doubles the work: only the counted calls keep
 // what they came to (kept-calls.ts), so a cycle past them reads its text again at every level with every tree right.
 //
-// Two ways back are no nesting: an operator's operand at a higher power than its own (OP_ROW: at most as deep as there are powers), and a token
-// read once more with its slash taken the other way.
+// Three ways back are no nesting: an operator's operand at a higher power than its own (OP_ROW: at most as deep as there are powers), a token
+// read once more with its slash taken the other way, and a target inside a target read again as a pattern (_twinForm: inside what a counted call
+// has just read, so no deeper than that went).
 const COUNTED = /\((?:\(--_bud >= 0 \|\| _deep\(1\)\) && |--_bud >= 0 \? )_lv\(/g;
 /** The cycles found, and how many calls are counted. */
 export function uncountedCycles(ts: string): { cycles: string[]; counted: number } {
@@ -12,7 +13,7 @@ export function uncountedCycles(ts: string): { cycles: string[]; counted: number
   for (const m of ts.matchAll(/^function (\w+)[^\n]*?\{(.*)\}$/gm)) if (!body.has(m[1]!)) body.set(m[1]!, m[2]!);
   for (const m of ts.matchAll(/^const (\w+) = \([^\n]*=> (.*)$/gm)) if (!body.has(m[1]!)) body.set(m[1]!, m[2]!);
   // The lexer calls itself for a template's hole, and no rule; a kept call is made by callRun, for a counted one.
-  for (const n of [...body.keys()]) if (/^(re)?lex|^scan|^windowRelex|^undo$|^ended$/i.test(n) || n === 'callRun') body.delete(n);
+  for (const n of [...body.keys()]) if (/^(re)?lex|^scan|^windowRelex|^undo$|^ended$/i.test(n) || n === 'callRun' || n === '_twinForm') body.delete(n);
   let counted = 0;
   const calls = new Map<string, Set<string>>();
   for (const [n, text] of body) {

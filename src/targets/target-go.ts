@@ -16,7 +16,7 @@ import { type CallTo, prattTakesBp, lexReadsGoal, rowIdOf, tplSite, beats, bestM
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
-import { callsAskOff, callsOnly, cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
+import { callsAskOff, callsOnly, cfmCells, emitCandMemoFamily, hasFailMemo, hitTells, keepsReach } from '../ir/candmemo-family.ts';
 import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
 import { countedIn, keepsCallsAs, type Counted } from '../ir/kept-calls.ts';
@@ -1889,7 +1889,7 @@ func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
 // closures), where it was then called out of line; dec and leave cost a few each.
 const enterGo = (): string => `(p.${goLib('dec')}() || p.deep(1))`;
 // A kept call (k: its key) that finds the budget spent is made or answered by callOn, which leaves what it came to in cfmOk.
-const levelGo = (call: string, k: string | null = null): string => (k === null ? `(${enterGo()} && p.${goLib('leave')}(${call}))` : `((p.${goLib('dec')}() || p.callOn(${k})) && p.${goLib('leave')}(${call}) || p.cfmOk && p.callOk())`);
+const levelGo = (call: string, k: string | null = null): string => (k === null ? `(${enterGo()} && p.${goLib('leave')}(${call}))` : `((p.${goLib('dec')}() || p.${goLib('callOn')}(${k})) && p.${goLib('leave')}(${call}) || p.cfmOk && p.callOk())`);
 // The first key of a rule's calls in a form ('r': recognized), null: not kept; at: the call at a power of that name.
 function keyGo(recv: string, form: 'b' | 'r', rule: string, at: (bp: string) => string): number | null {
   const K = KEPT_GO;
@@ -1938,19 +1938,18 @@ func (p *${recv}) callB(k int) bool {
 	if k>>${S}&1 == 0${W ? ' && p.kn.present' : ''} { p.scratch = append(p.scratch, p.kn${W ? '.h' : ''}) }
 	return true`}
 }
-${on ? '' : `//go:noinline
+${on || !goNeed('callN') ? '' : `//go:noinline
 func (p *${recv}) callN(k int) ${W ? '(spanned, bool)' : 'int32'} {
 	if !p.cfmCall(k) { return ${W ? 'spanned{}, false' : '-1'} }
 	return p.kn${W ? ', true' : ''}
 }
-`}//go:noinline
+`}${goLibFn('callOn', `//go:noinline
 func (p *${recv}) callOn(k int) bool {
 	if p.cfmOn != 1 { return p.deep(1) }
 	p.cfmOk = p.callB(k)
 	return false
 }
-${on ? `func (p *cursor) callOk() bool { p.cfmOk = false; return true }
-func (p *cursor) callDrop() {}
+`)}${on ? `${goLibFn('callOn', 'func (p *cursor) callOk() bool { p.cfmOk = false; return true }\n')}func (p *cursor) callDrop() {}
 ` : ''}${emitCandMemoFamily(goLoweringFor('p', recv), ir, [], false, KEPT_ON_RECV)}${W ? `// keepBuilder is the builder while calls are kept: it restores no node that is kept (both numbers of a checkpoint grow with what is built).
 type keepBuilder struct { Builder; n, k int }
 func (b *keepBuilder) Restore(n, k int) { b.Builder.Restore(max(n, b.n), max(k, b.k)) }
@@ -1989,7 +1988,7 @@ const lvOutGo = (recv: string, ty: LvTyGo, call: (a: string) => string, arg?: st
   if (!f) {
     const name = `lv${goLvFns.size}`;
     const body = ty === '(spanned, bool)' ? `n, ok := ${c}; p.bud++; return n, ok` : `r := ${c}; p.bud++; return r`;
-    f = { name, text: `//go:noinline\nfunc (p *${recv}) ${name}(${arg === undefined ? '' : 'a int'}) ${ty} { if !p.${goLib('dec')}()${k === null ? ` && !p.deep(1) { return ${failGo(ty)} }` : ` { return p.${ty === 'bool' ? 'callB' : 'callN'}(${k}${arg === undefined ? '' : '+a'}) }`}; ${body} }\n` };
+    f = { name, text: `//go:noinline\nfunc (p *${recv}) ${name}(${arg === undefined ? '' : 'a int'}) ${ty} { if !p.${goLib('dec')}()${k === null ? ` && !p.deep(1) { return ${failGo(ty)} }` : ` { return p.${goLib(ty === 'bool' ? 'callB' : 'callN')}(${k}${arg === undefined ? '' : '+a'}) }`}; ${body} }\n` };
     goLvFns.set(key, f);
   }
   return `p.${f.name}(${arg ?? ''})`;
@@ -3467,7 +3466,7 @@ ${D.twins.map((t) => `\tcase ${t.k}:\n\t\treturn p.twin${t.k}()`).join('\n')}
 }
 ${D.twins.map((t) => `// twin of arm ${t.arm} of ${t.rule}\nfunc (p *${recv}) twin${t.k}() bool { return ${demandTwinCond(t, S)} }`).join('\n')}
 ${D.rd.map((r) => rdRuleGo(r, ir, ids, ar, E)).join('\n')}
-${shared.reparseFamily(goLoweringFor('p', recv))}
+${shared.reparseFamily(KEPT_GO !== null, goLoweringFor('p', recv))}
 func (p *${recv}) twinForm(k, p0, stop int) uint8 { if p.reparseFrom(p0, stop, k) { return p.accF }; return 0 }
 func (p *${recv}) dfix(q int, ok bool) bool {
 \tif !ok { return false }
@@ -3538,8 +3537,8 @@ func (p *cursor) cfmRPut(r, f, v int) {
 \tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), ${cfmCells(ir)}*2)); copy(g, p.cfr); p.cfr = g }
 \tp.cfr[at] = int32(v)
 }
-func (p *cursor) cfmCtx() int { return ${inKey(ir, 'failmemo', 'word') ? 'int(p.ctx)' : '0'} }
-${KEPT_GO ? '' : 'func (p *cursor) cfmBud() int { return p.bud }\n'}func (p *cursor) cfmLeft() int { return p.bud + p.room }
+${hitTells(ir) ? `func (p *cursor) cfmCtx() int { return ${inKey(ir, 'failmemo', 'word') ? 'int(p.ctx)' : '0'} }
+` : ''}${KEPT_GO ? '' : 'func (p *cursor) cfmBud() int { return p.bud }\n'}func (p *cursor) cfmLeft() int { return p.bud + p.room }
 ${KEPT_GO && !callsAskOff(ir) ? '' : 'func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }'}${inKey(ir, 'failmemo', 'name') ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
 ${keepsReach(ir) || callsOnly(ir) ? '' : `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
 // attempt pays no call: a named result with one tuple assignment, and one condition with max (cost 77 and 74

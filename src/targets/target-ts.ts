@@ -1619,7 +1619,7 @@ ${D.twins.map((t) => `    case ${t.k}: return _twin${t.k}();`).join('\n')}
 }
 ${D.twins.map((t) => `// twin of arm ${t.arm} of ${t.rule}\nfunction _twin${t.k}(): boolean { return ${demandTwinCond(t, S)}; }`).join('\n')}
 ${D.rd.map((r) => rdRuleW(r, ir, ids)).join('\n')}
-${shared.reparseFamily()}
+${shared.reparseFamily(KEPT_TS !== null)}
 function _twinForm(k: number, p0: number, stop: number): number { return reparseFrom(p0, stop, k) ? _accF : 0; }
 function _dfix(p: number, ok: boolean): boolean {
   if (!ok) return false;

@@ -32,13 +32,15 @@ export const REPARSE_EXTERNS: Fn[] = [
   ext('rpAt', [], ['int']), ext('rpSetAt', [['p', 'int']]), ext('rpCount', [['over', 'bool']]),
 ];
 
-export const REPARSE_FROM: Fn = {
+// went: the parser keeps counted calls (kept-calls.ts), and the stretch counts as gone back over.
+export const reparseFrom = (went: boolean): Fn => ({
   name: 'reparseFrom', doc: '', method: true, ret: ['bool'],
   params: [{ name: 'p0', ty: 'int' }, { name: 'stop', ty: 'int' }, { name: 'k', ty: 'int' }],
   body: [
     { k: 'letCall', names: ['m0', 'm1', 'm2', 'm3'], call: call('rpMark') },
     let_('at', call('rpAt')),
     run('rpCount', bin('le', v('p0'), v('at'))),
+    ...(went ? [run('wentBack', v('p0'))] : []),
     run('rpSetAt', v('p0')),
     run('rpReset', v('p0'), v('m1'), v('m2'), v('m3')),
     let_('ok', bin('and', call('rpTwin', v('k')), bin('eq', call('rpPos'), v('stop'))), 'bool'),
@@ -46,8 +48,8 @@ export const REPARSE_FROM: Fn = {
     run('rpReset', v('m0'), v('m1'), v('m2'), v('m3')),
     { k: 'return', es: [v('ok')] },
   ],
-};
+});
 
-export function emitReparseFamily(L: Lowering): string {
-  return printFns(L, [REPARSE_FROM, ...REPARSE_EXTERNS], [], [], [], (f) => f.method === true, false);
+export function emitReparseFamily(L: Lowering, went: boolean): string {
+  return printFns(L, [reparseFrom(went), ...REPARSE_EXTERNS, ...(went ? [ext('wentBack', [['sp', 'int']])] : [])], [], [], [], (f) => f.method === true, false);
 }

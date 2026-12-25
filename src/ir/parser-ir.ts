@@ -2721,7 +2721,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   // The goals: each one's context word and goal word, the two parts of the word its equations make.
   const goals = goalWords(grammar);
   const depth = depthPlan(rules, lookaheads, shared, assignTargets?.demand);
-  const calls = planKeptCalls({ rules: rules.filter((r) => forms.buildRules.includes(r.name) || forms.recognizeRules.includes(r.name)), lookaheads, tokenSets }, firstFacts, readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(assignTargets ? { assignTargets } : {}), ...(slash ? { slash } : {}) }), keep);
+  const calls = planKeptCalls({ rules: rules.filter((r) => forms.buildRules.includes(r.name) || forms.recognizeRules.includes(r.name)), lookaheads, tokenSets, ...(assignTargets ? { assignTargets } : {}) }, firstFacts, readsOf({ rules, lookaheads, ctxWords, gtComps, tpl, ...(assignTargets ? { assignTargets } : {}), ...(slash ? { slash } : {}) }), keep);
   // A guard only some targets take (ruleGuard) does not stand before a counted call: where it refuses, no level is
   // entered, and the target would hold one level more than the others, which enter it before the rule refuses the token.
   // Nor before a rule that looks further than the token it refuses (`[not(withHoles(Text, Value)), Name, …]`): the strict

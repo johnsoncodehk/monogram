@@ -11,7 +11,7 @@ import { callOf, KEPT, unheld, type Keep, type Kept } from './kept.ts';
 import { followOf, nudBody, ruleBodies, stepKids, stepsAfter, type FirstFacts, type FirstSig, type ParserIR, type PrattRule, type RuleIR, type Step } from './parser-ir.ts';
 import type { Reads } from './reads.ts';
 
-type Plan = Pick<ParserIR, 'rules' | 'lookaheads' | 'tokenSets'>;
+type Plan = Pick<ParserIR, 'rules' | 'lookaheads' | 'tokenSets' | 'assignTargets'>;
 /** What holds a counted call, its own or one of a rule it calls. */
 export type Counted = { rules: ReadonlySet<string>; list(steps: readonly Step[]): boolean; back(rule: string, steps: readonly Step[]): boolean };
 export function countedIn(ir: Plan): Counted {
@@ -114,6 +114,9 @@ export function readsTwice(ir: Plan, F: FirstFacts): string | null {
     return null;
   };
   const pair = (owner: string, as: { steps: readonly Step[]; first: FirstSig }[]): boolean => as.some((x, i) => as.some((y, j) => j !== i && C.back(owner, x.steps) && alike(x.first, y.first) && (C.list(y.steps) || endsAt(owner, x.steps, y.steps))));
+  // (an assignment target is read again as a pattern, and each target inside it once more)
+  const twin = ir.assignTargets?.demand?.twins[0];
+  if (twin !== undefined) return `${twin.rule}: a target read again as a pattern`;
   for (const r of ir.rules) {
     if (r.kind === 'rd' ? !r.predictive && pair(r.name, r.alts.map((steps) => ({ steps, first: F.first(steps) }))) : pair(r.name, arms(r, F))) return `${r.name}: two arms`;
     if (r.kind === 'pratt') for (const [i, l] of r.leds.entries()) if (C.back(r.name, l.steps)) {
@@ -129,6 +132,7 @@ export function readsTwice(ir: Plan, F: FirstFacts): string | null {
 
 /** The calls that are kept: every rule's, or null, nothing. (One that reads what no record holds, kept.ts, would run on beside them with the levels it takes not counted.) */
 export function planKeptCalls(ir: Plan, F: FirstFacts, reads: ReadonlyMap<string, Reads>, keep: Keep): Kept<string>[] | null {
+  if (process.env.WHY) console.error(readsTwice(ir, F), ir.rules.map((r) => [r.name, unheld(KEPT.calls, reads.get(r.name)!)]).filter((x) => x[1] !== null));
   if (readsTwice(ir, F) === null || ir.rules.some((r) => unheld(KEPT.calls, reads.get(r.name)!) !== null)) return null;
   return ir.rules.map((r) => keep('calls', r.name, callOf(r.name)));
 }

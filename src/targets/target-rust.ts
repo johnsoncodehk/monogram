@@ -2711,7 +2711,7 @@ ${D.twins.map((t) => `            ${t.k} => self.twin${t.k}(),`).join('\n')}
     }
 ${D.twins.map((t) => `    // twin of arm ${t.arm} of ${t.rule}\n    fn twin${t.k}(&mut self) -> bool { ${demandTwinCond(t, S)} }`).join('\n')}
 ${D.rd.map((r) => rdRule(r, ir, ids, ar)).join('\n')}
-${shared.reparseFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${shared.reparseFamily(KEPT_RS !== null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     fn twin_form(&mut self, k: isize, p0: isize, stop: isize) -> u8 { if self.reparse_from(p0, stop, k) { self.acc_f } else { 0 } }
     fn dfix(&mut self, q: isize, ok: bool) -> bool {
         if !ok { return false; }

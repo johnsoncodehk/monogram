@@ -28,7 +28,8 @@ const inertRows = (rows: [string, string][], accepted: boolean): string[] => row
 // timed: a parser may not end on these texts, so the lists gate first gives each target's a process of its own and a time limit.
 // goals: per goal the grammar declares (Grammar.goals), the texts that parse and those that do not when a caller names
 // it; accept / reject are the reading with no goal named.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }>; timed?: true };
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }>; timed?: true;
+  /** Texts past the nesting limit, which the interpreter has not: every target names the limit. */ tooDeep?: string[] };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -440,7 +441,7 @@ const TEMPLATE_ESCAPES = {
 };
 
 // keptstate's texts, behind a nest that is read again often enough. The last ones nest up to the limit (145 levels) and past it: `(` n times.
-const KEPT_STATE = ((): { accept: string[]; reject: string[] } => {
+const KEPT_STATE = ((): { accept: string[]; reject: string[]; tooDeep: string[] } => {
   const on = (x: string) => `${'[- '.repeat(10)}a${', a]'.repeat(10)} ;\n${x}`, at = (n: number, x: string) => `${'('.repeat(n)}${x}${')'.repeat(n)}`;
   const five = '[a, a, a, a, a]', far = Array.from({ length: 60 }, (_, i) => `[a${', [b]'.repeat(i % 3)}${', a'.repeat((i * 7) % 11)}]`).join(', ');
   return {
@@ -448,9 +449,10 @@ const KEPT_STATE = ((): { accept: string[]; reject: string[] } => {
       'for [[a in b], a, a, a];', 'for - [a, a, a, a] in b!', 'a = x => {[a, a, a, a]};', '++ % [a, a, a, a] % ;', '++ [a, a, a, a] . a ;', 'a ? [a, a, a, a] : {a} |;', 'a ? [a, a, a, a] : a;',
       `- - ${at(138, `[- [- ${five}, a], a]`)};`, `[- ${at(140, '[[[a, a, a, a], a], a]')}];`].map(on),
     reject: ['for [a in b, a, a] in c!', '[[- x => {[a, a, a, a]} + a]];', '% [{a}, a, a, a] | %;', '< [a, a, {a}, a] | >;', 'b = x => {[a, a, a, a]} ? a : b;', '[a, [a, a]] = x => {[a, a]} + a;', 'a = x => {[a, a, a, a]} + a;',
-      '++ - [a, a, a, a] ;', '- [a, a, a, a] = b;', '[a, a, a, a] . a = - [a, a, a, a] = b;', `- ${at(138, '- [- - [- ([a, a, a, a, [a]])]]')};`, `- - ${at(139, `[- [- ${five}, a], a]`)};`, `[- - ${at(140, '[[[a, a, a, a], a], a]')}, a];`].map(on)
+      '++ - [a, a, a, a] ;', '- [a, a, a, a] = b;', '[a, a, a, a] . a = - [a, a, a, a] = b;'].map(on)
       // (without the first statement: keeping begins inside the nest, and the calls it begins in have used more levels than are counted from there on)
       .concat(`[${'[- '.repeat(8)}${'x => {'.repeat(3)}${at(131, 'a')}${'}'.repeat(3)}${', a]'.repeat(8)}];`),
+    tooDeep: [`- ${at(138, '- [- - [- ([a, a, a, a, [a]])]]')};`, `- - ${at(139, `[- [- ${five}, a], a]`)};`, `[- - ${at(140, '[[[a, a, a, a], a], a]')}, a];`].map(on),
   };
 })();
 
@@ -2172,7 +2174,7 @@ export const CASES: Case[] = [
     // What a call that is kept is told apart by, and what it leaves behind (test/fixtures/keptstate.ts). The first statement turns keeping on; each text
     // behind it is refused, read with another tree or named at another place when one part is forgotten (test/kept-calls.ts has the parts, one by one).
     grammar: 'keptstate', path: './fixtures/keptstate.ts',
-    accept: KEPT_STATE.accept, reject: KEPT_STATE.reject,
+    ...KEPT_STATE,
   },
   {
     // The same where the parse decides how a slash is read (test/fixtures/keptslash.ts).
@@ -2184,8 +2186,8 @@ export const CASES: Case[] = [
   {
     // Nests that one arm gives up and the rule's caller reads again (test/fixtures/readagain.ts; the work is counted in test/portable-work.ts).
     grammar: 'readagain', path: './fixtures/readagain.ts',
-    accept: ['', 'a;', 'a(a);', 'a(a)!a);', 'a(a(a(a(a(a(a(a(a(a))))))))));', 'a(a(a(a(a)!a))));', '^a;', '^a a a a a a a a a a a a;', '^a a! a a!;'],
-    reject: ['a(;', 'a(a;', 'a(a)!;', 'a(a(a(a(a(a(a(a(a(a)))))))));', '^;', '^!;', '^a a a a a a a a a a !'],
+    accept: ['', 'a;', 'a(a);', 'a(a)!a);', `${'a('.repeat(9)}a${')'.repeat(9)};`, 'a(a(a(a(a)!a))));', '^a;', '^a a a a a a a a a a a a;', '^a a! a a!;'],
+    reject: ['a(;', 'a(a;', 'a(a)!;', `${'a('.repeat(9)}a${')'.repeat(8)};`, '^;', '^!;', '^a a a a a a a a a a !'],
   },
   {
     // html with exact element names: an end tag in another case is another element's, and a name in another case has no

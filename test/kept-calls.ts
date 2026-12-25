@@ -67,7 +67,7 @@ async function parser(name: string, what: string, edits: readonly Edit[]): Promi
   return parsers.get(at)!;
 }
 const read = (p: Parser, text: string): string => { try { return JSON.stringify(p.parse(text)); } catch (e) { return `${(e as Error).message} @${(e as { offset?: number }).offset}`; } };
-const textsOf = (name: string): string[] => { const c = CASES.find((x) => x.grammar === name)!; return [...c.accept, ...c.reject]; };
+const textsOf = (name: string): string[] => { const c = CASES.find((x) => x.grammar === name)!; return [...c.accept, ...c.reject, ...(c.tooDeep ?? [])]; };
 
 const wanted = new Map<string, string[]>();
 for (const name of new Set(Object.values(MISTAKES).flatMap((m) => m.in))) {

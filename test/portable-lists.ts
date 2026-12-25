@@ -397,6 +397,11 @@ for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
     }
+    const deepOut = c.tooDeep ? outs(c.tooDeep) : [];
+    for (const [i, got] of deepOut.entries()) if (got.ok || !got.err.includes('nesting: deeper than')) {
+      gate.failures++;
+      console.log(`  ${c.grammar}/${r.label}: a text past the nesting limit is ${got.ok ? 'accepted' : `refused with ${JSON.stringify(got.err)}`}: ${JSON.stringify(c.tooDeep![i])}`);
+    }
     console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} CST differs` : ''}`);
     // Each goal's lists (Case.goals), and each rule's a text can be parsed as (Case.entries): parsed in that goal or as that rule, the
     // oracle's verdict and CST there, and the list's verdict (an entry point that ignored it would read the plain reading).
