@@ -3146,7 +3146,12 @@ export type StepLowering = {
   // form) as a reuse site of the group. Present only on the lowering of the entry rule's recording
   // form: that rule's own repetition and head are the group's (printed in place even when the step
   // is shared), and its inner() has none, so everything inside a site is the plain form.
-  iter?(body: string, gid: number): string;
+  // alone: the same iteration as the recovering parse runs it outside the repetition (recovery-family.ts enIter), where it differs (undone).
+  iter?(body: string, gid: number, alone: string): string;
+  // `call`, an alternative of the entry repetition that is a call of rule `name`, taking back the slash demands of its failure where it can
+  // make one (slashReaders; the log's length at the iteration's start is `lm`): natively no failed alternative does, the interpreter's
+  // each does (recovery-family.ts riTry), and what a recovering parse skips behind the iteration is read in the forms the log holds.
+  undone?(name: string, call: string): string;
   site?(name: string, rid: Kept<number>, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number | string): string;      // only a Pratt rule is called at a binding power
   // Declared target contexts (assign-targets.ts; asked for in a building form only): a
@@ -3308,10 +3313,11 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'star': {
       const I = L.inner(), st = s.step;
       const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true), callTo(st, I)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I, s.empty), I);
-      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, guardOf(s.guard, [st], L) ?? null, markOf(s, L));
+      const A: StepLowering = { ...I, rule: (name, rec) => L.undone!(name, I.rule(name, rec)), inner: () => A };
+      return L.star(L.iter ? L.iter(b, ENTRY_GID, L.undone && st.t === 'alt' ? stepExpr(st, A, s.empty) : b) : b, guardOf(s.guard, [st], L) ?? null, markOf(s, L));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
-    case 'opt': { const I = L.inner(), b = kept(s.fmemo, s.steps.map((x) => stepExpr(x, I)).join(' && '), I); return attempt(guardOf(s.guard, s.steps, L), L, (guarded) => L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, markOf(s, L), guarded)); }
+    case 'opt': { const I = L.inner(), b = kept(s.fmemo, s.steps.map((x) => stepExpr(x, I)).join(' && '), I); return attempt(guardOf(s.guard, s.steps, L), L, (guarded) => L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID, b) : b, markOf(s, L), guarded)); }
     case 'sep': { const I = L.inner(), b = `${s.accSep ? `${accSep(I)} && ` : ''}${kept(s.fmemo, stepExpr(s.elem, I), I)}`; return attempt(guardOf(s.guard, [s.elem], L), L, (guarded) => L.sep(b, sepDelimLid(L.ids, s.delim), markOf(s, L), guarded)); }
     case 'altlit': return L.altlit(s.opts.map((o) => lidOf(L.ids, o.value)));
     case 'alt': {
