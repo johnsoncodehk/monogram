@@ -19,7 +19,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { callsAskOff, callsOnly, cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
 import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
-import { countedIn, keptIn, type Counted } from '../ir/kept-calls.ts';
+import { countedIn, keepsCallsAs, type Counted } from '../ir/kept-calls.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -5775,7 +5775,7 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = keptIn(portableIR(grammar, FACTS, opts.entries), opts);
+    const ir = keepsCallsAs(portableIR(grammar, FACTS, opts.entries), opts);
     KEPT_GO = ir.calls ? { counted: countedIn(ir), rules: new Set(ir.calls), pratt: new Set(ir.rules.filter((r) => r.kind === 'pratt' && prattTakesBp(r, ir)).map((r) => r.name)), ids: [], runs: new Map(), state: ir.rules.some((r) => r.kind === 'pratt') } : null;
     ENTRIES = ir.entries !== undefined;
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.

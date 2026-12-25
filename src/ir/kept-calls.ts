@@ -134,4 +134,4 @@ export function planKeptCalls(ir: Plan, F: FirstFacts, reads: ReadonlyMap<string
 }
 
 /** The plan as the parser asked for keeps it: one that builds a shape's nodes keeps no calls yet. */
-export const keptIn = (ir: ParserIR, opts: { shape?: unknown }): ParserIR => { if (!opts.shape) return ir; const { calls: _, ...rest } = ir; return rest; };
+export const keepsCallsAs = (ir: ParserIR, opts: { shape?: unknown }): ParserIR => { if (!opts.shape) return ir; const { calls: _, ...rest } = ir; return rest; };

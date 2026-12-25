@@ -424,8 +424,9 @@ register moves at the lexer loop's merges, not element work.
 - Nests read again: where two alternatives of a rule begin with the same rule (`V = Id | '[' sep(alt(P, V), ',') ']'` with `P = V ':' V`), each nesting level reads
   what is inside it twice, and the work doubled per level. A parser now counts the tokens it goes back over. Past 8 times the text's
   tokens it keeps what each call that counts for the nesting limit came to, a node or a failure, and takes it from there when the
-  same rule is asked at the same place in the same state. The time then grows with the text (`test/portable-work.ts`, rows `pairlist` and `pairops`). The generator prints
-  this only where a grammar has such a rule (`src/ir/kept-calls.ts`). At most 4,096 results are held; the nodes are let go when the parse ends, and the list of numbers stays with the
+  same rule is asked at the same place in the same state. The time then grows with the text (`test/portable-work.ts`, rows `pairlist`, `pairops` and `readagain`; at the nesting limit `test/kept-calls.ts`). The generator prints
+  this only where a grammar has such a rule (`src/ir/kept-calls.ts`). **Limit:** under the cap of a re-bound operator nothing is kept, so `a ? a ? a : a : a` still
+  doubles in a grammar that also has an operator beginning with `:`. At most 4,096 results are held; the nodes are let go when the parse ends, and the list of numbers stays with the
   parser for the next one (at most about 180 KB in TypeScript). **Not yet:** a parser that recovers from errors, a document, and a typed
   parser (option `shape`). **Trigger:** the next change to kept calls.
 - Total parsing is an emit option: `emitParser(grammar, target, { recovery: true })` appends a

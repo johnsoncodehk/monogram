@@ -18,7 +18,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { callsAskOff, callsOnly, hitTells, cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
 import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
-import { countedIn, keptIn, type Counted } from '../ir/kept-calls.ts';
+import { countedIn, keepsCallsAs, type Counted } from '../ir/kept-calls.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
@@ -2976,7 +2976,7 @@ export const tsTarget = defineParserTarget({
   lowering: tsLowering,
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
-    const ir = keptIn(portableIR(grammar, FACTS, opts.entries), opts);
+    const ir = keepsCallsAs(portableIR(grammar, FACTS, opts.entries), opts);
     if (opts.shape) {
       if (opts.recovery) throw new Error('tsTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('tsTarget: the shape was defined on another grammar object than the one emitted');
