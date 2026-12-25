@@ -15,7 +15,7 @@
 
 import { type Expr, type Fn, type Lowering, type Stmt, printFns } from './algo-ir.ts';
 
-type Ty0 = 'int' | 'bool';
+type Ty0 = 'int' | 'idx' | 'bool';
 const v = (name: string): Expr => ({ k: 'var', name });
 const bin = (op: (Expr & { k: 'bin' })['op'], a: Expr, b: Expr): Expr => ({ k: 'bin', op, a, b });
 const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call', fn, args });
@@ -51,5 +51,5 @@ export const reparseFrom = (went: boolean): Fn => ({
 });
 
 export function emitReparseFamily(L: Lowering, went: boolean): string {
-  return printFns(L, [reparseFrom(went), ...REPARSE_EXTERNS, ...(went ? [ext('wentBack', [['sp', 'int']])] : [])], [], [], [], (f) => f.method === true, false);
+  return printFns(L, [reparseFrom(went), ...REPARSE_EXTERNS, ...(went ? [ext('wentBack', [['sp', 'idx']])] : [])], [], [], [], (f) => f.method === true, false);
 }

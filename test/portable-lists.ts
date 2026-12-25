@@ -398,7 +398,7 @@ for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
     }
     const deepOut = c.tooDeep ? outs(c.tooDeep) : [];
-    for (const [i, got] of deepOut.entries()) if (got.ok || !got.err.includes('nesting: deeper than')) {
+    for (const [i, got] of deepOut.entries()) if (got.ok || !got.err?.includes('nesting: deeper than')) {
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: a text past the nesting limit is ${got.ok ? 'accepted' : `refused with ${JSON.stringify(got.err)}`}: ${JSON.stringify(c.tooDeep![i])}`);
     }
