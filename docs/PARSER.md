@@ -210,7 +210,7 @@ The combinators of the grammar file come from `monogram/api`. A node is `{ rule,
 |---|---|
 | `entry: 'Tag'` | parse the text as this rule instead of the grammar's `entry` |
 | `goal: 'module'` | one of the grammar's `goals` |
-| `arms: true` | each node also says which alternative of its rule was taken (`node.arm`) |
+| `arms: true` | each node also says which alternative of its rule was taken (`node.arm`), and what was taken inside it (`node.took`) |
 
 You need no types or tree walkers written by hand: `node src/cli.ts mini.ts` writes `mini.cst-match.ts`, one function per rule
 that tells the alternatives apart and names their children, with their types.

@@ -297,12 +297,14 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
     return { info, frame };
   }
   const names = g.names.get(n.rule)!;
-  // The recorded arm: its children are the parser's greedy path (every repetition and option takes
-  // what it can, an alternation its first match, no backtracking: the interpreter's matchSeq), so
-  // they are bound the same way, once, with no search (gen-cst-match.ts binds by the same rule).
+  // The recorded arm: its children are bound by the choices the parser recorded with it (CstNode.took), none made again. A
+  // choice read off the children can be another one: the parser gave a match up for what failed behind it, and the children
+  // do not say so.
+  let took: number[] | null = null, t = 0;
   if (n.arm !== undefined) {
     const info = arms[0]!, frame = newFrame();
-    if (info.items && greedySeq(info.items, 0, frame) === kids.length) return { info, frame };
+    took = n.took ?? [];
+    if (info.items && greedySeq(info.items, 0, frame) === kids.length && t === took.length) return { info, frame };
   }
   // Not recorded: the first arm whose greedy path takes every child. An arm with a zero-width test (`not`, `sameLine`) is searched: the
   // children do not say where the test ended a repetition. So is every arm when no greedy path does.
@@ -313,7 +315,9 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
   }
   throw new Error(`shape2: ${n.arm !== undefined ? `the recorded arm ${n.arm} of ${n.rule} does not match` : `no arm of ${n.rule} matches`} the CST node at ${n.offset}..${n.end}`);
 
-  /** The greedy binder: where `e` matched from child i ends (-1: no match), its captures in `f`. */
+  /** The binder: where `e` matched from child i ends (-1: no match), its captures in `f`. A choice is the recorded one, else it is
+   *  greedy (every repetition and option takes what it can, an alternation its first match, nothing is given back), as
+   *  gen-cst-match.ts binds. */
   function greedySeq(items: RuleExpr[], i: number, f: Frame): number {
     for (const it of items) { i = greedy(it, i, f); if (i < 0) return -1; }
     return i;
@@ -338,12 +342,14 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
       case 'seq': return greedySeq(e.items, i, f);
       case 'alt': {
         if (e.items.length > 0 && e.items.every((x) => x.type === 'literal')) {
+          t++;   // (which literal it was is the leaf's text)
           return e.items.some((x) => isLit((x as { value: string }).value, c)) ? take({ k: 'leaf', leaf: c as CstLeaf }) : -1;
         }
         const tags = names.branches.get(e)!;
-        for (let b = 0; b < e.items.length; b++) {
+        for (let b = took ? took[t++]! : 0; b < e.items.length; b++) {
           const bf = newFrame();
           const j = greedy(e.items[b], i, bf);
+          if (j < 0 && took) return -1;
           if (j < 0) continue;
           const start = j > i ? kids[i].offset : (c?.offset ?? n.end);
           if (names.childOf.has(e)) f.caps.set(e, { k: 'branch', name: tags[b].name, info: g.branchScopes.get(e)![b], frame: bf, start, end: j > i ? kids[j - 1].end : start });
@@ -352,12 +358,13 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
         return -1;
       }
       case 'quantifier': {
-        const max = e.kind === '?' ? 1 : Infinity;
+        const max = took ? took[t++]! : e.kind === '?' ? 1 : Infinity;
         const its: Frame[] = [];
-        let j = i, none = false;
+        let j = i, none = took !== null;
         while (its.length < max) {
           const it = newFrame();
           const j2 = greedy(e.body, j, it);
+          if (j2 < 0 && took) return -1;
           if (j2 < 0 || j2 === j) { none = j2 === j; break; }   // no match, or a zero-width iteration, which is none: the repetition ends
           its.push(it);
           j = j2;
@@ -370,14 +377,14 @@ function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
         // element (delimiter element)* delimiter?, or nothing (the parsers' sep).
         const its: Frame[] = [];
         let j = i;
-        for (;;) {
+        for (let left = took ? took[t++]! : Infinity; left > 1; left -= 2) {   // (1: a delimiter ended the list)
           const it = newFrame();
           const j2 = greedy(e.element, j, it);
-          if (j2 < 0) break;
+          if (j2 < 0) { if (took) return -1; break; }
           its.push(it);
           j = j2;
           const d = kids[j];
-          if (!isLit(e.delimiter, d)) { f.caps.delete(e); break; }
+          if (left === 2 || !isLit(e.delimiter, d)) { f.caps.delete(e); break; }
           f.caps.set(e, { k: 'leaf', leaf: d });   // the delimiter no element follows (`trailing`)
           j++;
         }

@@ -69,7 +69,7 @@ export default defineShape(grammar, {
 
 <!-- shape-example-value:start -->
 ```js
-evaluateShape(shape, parse("let x = -(1 + y);"), "let x = -(1 + y);")
+evaluateShape(shape, parse("let x = -(1 + y);", { arms: true }), "let x = -(1 + y);")
 // =>
 { "kind": "Program", "start": 0, "end": 17, "body": [
   { "kind": "Let", "start": 0, "end": 17, "name": "x", "init":
@@ -79,6 +79,11 @@ evaluateShape(shape, parse("let x = -(1 + y);"), "let x = -(1 + y);")
         "right": { "kind": "Name", "start": 14, "end": 15, "name": "y" } } } } ] }
 ```
 <!-- shape-example-value:end -->
+
+With `{ arms: true }` the tree says what the parser took, and the value is that of the parse. Without it the arm and the choices
+inside it are read off the children, and children can fit in two ways: after `opt(opt(Sub), Word), many(Word)`, where `Sub` can read
+what a `Word` is, one word is the list's for the parser (it took `Sub`, found no `Word` behind it and gave the option up), and
+the option's for whoever sees one `Word`. The matchers that `node src/cli.ts` writes read a tree this second way too.
 
 A node is ONE flat object: its kind and span under the shape's node keys, then its fields in the
 term's order (an absent one left out). The keys default to `kind`, `start`, `end`; a shape declares

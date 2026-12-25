@@ -59,8 +59,6 @@ const said = (value: () => unknown): string => {
 export const where = (e: unknown): string => String((e as Error).stack ?? e).replace(/data:text\/javascript;base64,[\w+/=]*/g, 'generated.js').split('\n').slice(0, 4).join(' ');
 /** Faults of the generator that are known and not cured yet: counted by name, not failures. An entry goes out with its cure. */
 const KNOWN: [RegExp, string][] = [
-  // (`sep(alt(arm('x', '@', opt(C), ID)), ',')`, then `opt('@', …)`, on `@ a , b`: the parser's item fails, as C takes the `a`; the tree does not say so)
-  [/the recorded arm \w+ of \w+ does not match the CST node/, 'evaluateShape matches a tree against its arm again, and takes for an item of a list what the parser read after the list'],
 ];
 export const known = (e: unknown): string | undefined => KNOWN.find(([at]) => at.test(where(e)))?.[1];
 

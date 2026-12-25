@@ -704,8 +704,8 @@ check('docs/SHAPE.md holds the defineShape example verbatim, and its value is th
   assert.equal(block('shape-example'), readFileSync(new URL('./fixtures/shape-namedcalc.ts', import.meta.url), 'utf8'));
   // The value block: `evaluateShape(shape, parse(<source>), <source>)` on its first line, the value as JSON after.
   const [call, ...value] = block('shape-example-value').split('\n');
-  const text = JSON.parse(/parse\(("(?:[^"\\]|\\.)*")\)/.exec(call)![1]) as string;
-  assert.deepEqual(evaluateShape(calcExample, parse(calc, text), text), JSON.parse(value.join('\n').replace(/^\/\/ =>/, '')));
+  const text = JSON.parse(/parse\(("(?:[^"\\]|\\.)*"), \{ arms: true \}\)/.exec(call)![1]) as string;
+  assert.deepEqual(evaluateShape(calcExample, createParser(calc).parse(text, { arms: true }), text), JSON.parse(value.join('\n').replace(/^\/\/ =>/, '')));
 });
 
 check('coverage: what a shape leaves out, and whether evaluation from the entry rule reaches it (from the grammar)', () => {
@@ -876,6 +876,26 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   for (const [src, meant] of [['] =', 'two'], ['=', 'one'], ['a =', 'one'], ['( a )', 'all'], ['( a b )', 'last']] as const) {
     for (const arms of [false, true]) { assert.equal(evaluateShape(s, createParser(s.source).parse(src, { arms }), src), meant, `the arm taken on ${src}`); passed++; }
   }
+}
+
+// A match the parser gave up for what failed behind it: `a` is read as Sub, then no Word follows, so the option matched nothing and the
+// word is one of the rest. The children read as well the other way. `a?` reads the entry a second time from the same place.
+{
+  const { alt, arm, defineGrammar, field, many, opt, plus, range, rule, sep, token } = await import('../src/api.ts');
+  const ID = token(plus(range('a', 'z')), { identifier: true }), W = token(' ', { skip: true });
+  const Sub = rule(() => [ID]), Word = rule(() => [arm('word', field('w', ID))]);
+  const Entry = rule(() => [arm('entry', opt(opt(Sub), field('first', Word)), many(field('rest', Word)), alt(arm('no', '-'), arm('yes', '+', sep(ID, ','))))]);
+  const File = rule(() => [arm('one', field('entry', Entry), '!'), arm('two', field('entry', Entry), '?')]);
+  const g = defineGrammar({ name: 'givenup', tokens: { W, ID }, rules: { Sub, Word, Entry, File }, entry: File });
+  const s = defineShape(g, { name: 'givenup-ast', rules: { File: { one: child('entry'), two: child('entry') }, Entry: { entry: node('Entry', { first: child('first'), rest: child('rest') }) }, Word: { word: text('w') } } });
+  for (const [src, first, rest] of [['a-!', undefined, ['a']], ['a-?', undefined, ['a']], ['a b-?', 'b', []], ['a b c+a,b,?', 'b', ['c']], ['+?', undefined, []]] as const) {
+    const v = evaluateShape(s, createParser(g).parse(src, { arms: true }), src) as any;
+    check(`the choices of the parse, not the first that fits: ${src}`, () => assert.deepEqual([v.first, v.rest], [first, rest]));
+  }
+  check('the choices are recorded in their order, and only when asked for', () => {
+    const entry = (o?: object): any => createParser(g).parse('a b c+a,b,?', o).children[0];
+    assert.deepEqual([entry({ arms: true }).took, 'took' in entry()], [[1, 1, 1, 1, 5], false]);
+  });
 }
 
 console.log(`shape2-eval: ${passed} checks passed`);

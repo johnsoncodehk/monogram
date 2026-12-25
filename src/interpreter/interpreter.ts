@@ -17,6 +17,10 @@ export interface CstNode {
    * under `parse(text, { arms: true })`: the parser's own decision, for a consumer that reads a
    * node by its arm (the checks, src/shape/checks.ts) instead of matching it again. */
   arm?: string;
+  /** With `arm`, what the parser took inside the arm, one number for each choice it came to, in order: of an `alt` the
+   * branch, of `opt` / `many` / `many1` how often it matched, of a `sep` twice its elements, and one more where a
+   * delimiter with no element after it ends the list. Absent where the arm has no choice. */
+  took?: number[];
 }
 
 export interface CstLeaf {
@@ -48,7 +52,7 @@ export interface ParseOptions {
   entry?: string;
   /** One of the grammar's goals (Grammar.goals), the word the parse begins in (left out: the entry word, 0). */
   goal?: string;
-  /** Record on every node the arm that built it (CstNode.arm); off, the tree is unchanged. */
+  /** Record on every node the arm that built it and the choices made in it (CstNode.arm, CstNode.took); off, the tree is unchanged. */
   arms?: boolean;
 }
 // Every option's name (the type says when one is missing), with the ones `parseTotal` takes.
@@ -558,6 +562,17 @@ export function createParser(grammar: Grammar) {
     return result;
   }
 
+  // What a parse with arms reads in place of the branch of an `alt`, the body of a repetition and the element of a `sep`: the
+  // same, and it says so in the list of what was found (CstNode.took). `at`: where the count stands there; `end`: how long
+  // the list was after the last match.
+  type Took = { type: 'branch'; body: RuleExpr; index: number } | { type: 'one'; body: RuleExpr; adds: 1 | 2; at: number; end: number };
+  const branchesOf = new WeakMap<readonly RuleExpr[], Took[]>();
+  function branches(items: readonly RuleExpr[]): readonly Took[] {
+    let bs = branchesOf.get(items);
+    if (bs === undefined) branchesOf.set(items, bs = items.map((body, index) => ({ type: 'branch', body, index })));
+    return bs;
+  }
+
   const NO_ARMS: readonly RuleExpr[] = [];
   const armsOf = new Map(grammar.rules.map((r) => [r, r.body.type === 'alt' ? r.body.items : [r.body]] as const));
 
@@ -584,8 +599,16 @@ export function createParser(grammar: Grammar) {
     const names = opts?.arms ? armNamesOf() : null;
     const built = (node: CstNode, alt: RuleExpr): void => {
       tw?.built(node, alt);
-      if (names) node.arm = names.byAlt.get(alt) ?? fail(`no arm name for an arm of ${node.rule}`);
+      if (names) named(node, alt);
     };
+    const named = (node: CstNode, alt: RuleExpr): void => {
+      node.arm = names!.byAlt.get(alt) ?? fail(`no arm name for an arm of ${node.rule}`);
+      const took = tookOf!.get(node.children);
+      if (took) node.took = took;
+    };
+    const tookOf = names && new WeakMap<CstChild[], number[]>();   // the choices of a node's children, until it is built
+    // A plain parse runs its own functions, which know nothing of the choices: what one more test in them costs is paid at every token.
+    const childrenFrom = names ? childrenAndTook : taken, quantifier = names ? tookQuantifier : matchQuantifier, separated = names ? tookSep : matchSep;
     const builtOp = (node: CstNode, form: 'binary' | 'prefix' | 'postfix', op: string): void => {
       tw?.op(node, node.rule, form, op);
       if (names) node.arm = names.ops.get(node.rule)?.[form] ?? fail(`${node.rule} has no ${form} operator form`);
@@ -1072,7 +1095,7 @@ export function createParser(grammar: Grammar) {
           ? matchMarkupContainer()
           : isSeq(alt) ? matchSeq(alt.items) : matchExpr(alt);
         if (before >= 0) widen(before, saved);
-        const node = ok ? nodeOf(rule, taken(from), alt) : null;
+        const node = ok ? nodeOf(rule, childrenFrom(from), alt) : null;
         if (node !== null) settle(saved, bestPos);
         if (node !== null && pos > bestPos) {
           bestNode = node;
@@ -1114,7 +1137,7 @@ export function createParser(grammar: Grammar) {
         pos = saved;
         const from = list.length;
         if (!matchExpr(atom)) return null;
-        const children = taken(from);
+        const children = childrenFrom(from);
         const startOff = children.length > 0 ? childOffset(children[0]) : offset();
         const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
         const n: CstNode = { rule: rule.name, children, offset: startOff, end: endOff };
@@ -1162,7 +1185,7 @@ export function createParser(grammar: Grammar) {
           }
           if (!ok) cut(from);
           else {
-            const children = taken(from);
+            const children = childrenFrom(from);
             node = { rule: rule.name, children, offset: node.offset, end: childEnd(children[children.length - 1]) };
             built(node, contAlts[ci]!);
             if (tailClosingLeds.has(cont)) tailClosed = true;
@@ -1273,7 +1296,7 @@ export function createParser(grammar: Grammar) {
         const prev = cutHit; cutHit = false;
         const bp = nudBpOf.get(nud), cut = nud.cut!;
         const from = list.length;
-        const ch = (bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp)) ? taken(from) : null;
+        const ch = (bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp)) ? childrenFrom(from) : null;
         const hit = cutHit; cutHit = prev;
         if (hit) committed = nud;
         return ch;
@@ -1337,7 +1360,7 @@ export function createParser(grammar: Grammar) {
         const from = list.length;
         if (r !== undefined && r[2] === gen) { pos = r[1]; children = r[0]; }
         else if (r !== undefined) children = runCut(nud);
-        else children = (nudBp === undefined ? isSeq(nud) ? matchSeq(nud.items) : matchExpr(nud) : matchSeqAtBp(items, rule, nudBp)) ? taken(from) : null;
+        else children = (nudBp === undefined ? isSeq(nud) ? matchSeq(nud.items) : matchExpr(nud) : matchSeqAtBp(items, rule, nudBp)) ? childrenFrom(from) : null;
         if (children === null) return null;
         const startOff = children.length > 0 ? childOffset(children[0]) : offset();
         const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
@@ -1431,7 +1454,7 @@ export function createParser(grammar: Grammar) {
           }
           if (!ok) cut(from);
           else {
-            const children = taken(from);
+            const children = childrenFrom(from);
             lhs = { rule: rule.name, children, offset: lhs.offset, end: childEnd(children[children.length - 1]) };
             built(lhs, led.expr);
             // CAP PROPAGATION through a trailing operand: a node whose rightmost child is a
@@ -1546,14 +1569,23 @@ export function createParser(grammar: Grammar) {
 
     // What the match functions below find goes to one list, in the order of the text. A match adds its children and is true,
     // or is false and leaves the list as it found it; whoever builds a node takes what was added since its start.
-    const list: CstChild[] = [];
+    // Where the arms are asked for, a choice (CstNode.took) stands in the list before what it took, so that a match given up
+    // takes its choices with it.
+    const list: (CstChild | number)[] = [];
     function add(child: CstChild): void { list.push(child); }
     function found(child: CstChild | null): boolean { if (child === null) return false; list.push(child); return true; }
     // Back to `from` members. A child left above the mark would be held for as long as the parse runs.
     function cut(from: number): void { while (list.length > from) list.pop(); }
     function taken(from: number): CstChild[] {
       const n = list.length - from;     // most nodes have one or two children
-      const children = n === 1 ? [list[from]!] : n === 2 ? [list[from]!, list[from + 1]!] : list.slice(from);
+      const children = (n === 1 ? [list[from]!] : n === 2 ? [list[from]!, list[from + 1]!] : list.slice(from)) as CstChild[];
+      cut(from);
+      return children;
+    }
+    function childrenAndTook(from: number): CstChild[] {
+      const children: CstChild[] = [], took: number[] = [];
+      for (let i = from; i < list.length; i++) { const x = list[i]!; if (typeof x === 'number') took.push(x); else children.push(x); }
+      if (took.length) tookOf!.set(children, took);
       cut(from);
       return children;
     }
@@ -1577,7 +1609,7 @@ export function createParser(grammar: Grammar) {
     // one expression (a group, a sequence of one) is read in place, and the cases that never recurse
     // through a rule are in matchTest, so that their locals are not in every level's frame. A sequence and
     // a rule's reference go past this function where the caller can tell them (isSeq, isRule).
-    function matchExpr(expr: RuleExpr): boolean {
+    function matchExpr(expr: RuleExpr | Took): boolean {
       for (;;) switch (expr.type) {
         case 'literal': {
           const leaf = matchLiteral(expr.value);
@@ -1603,7 +1635,7 @@ export function createParser(grammar: Grammar) {
           return matchSeq(expr.items);
         case 'alt': {
           const saved = pos;
-          for (const item of expr.items) {
+          for (const item of names === null ? expr.items : branches(expr.items)) {
             pos = saved;
             if (isRule(item) ? matchRule(item) : matchExpr(item)) return true;
           }
@@ -1611,7 +1643,7 @@ export function createParser(grammar: Grammar) {
           return false;
         }
         case 'quantifier':
-          return matchQuantifier(expr.body, expr.kind);
+          return quantifier(expr.body, expr.kind);
         case 'group': {
           // atLevel(op, R): the Pratt rule R read at op's level (no memo: the memo is keyed by
           // position only, as for every operand parsePratt reads at a binding power).
@@ -1635,19 +1667,33 @@ export function createParser(grammar: Grammar) {
           expr = expr.body; continue;
         }
         case 'sep':
-          return matchSep(expr.element, expr.delimiter);
+          return separated(expr.element, expr.delimiter);
         default:
           return matchTest(expr);
       }
     }
-    const isSeq = (e: RuleExpr): e is RuleExpr & { type: 'seq' } => e.type === 'seq' && e.cutAhead === undefined;
-    const isRule = (e: RuleExpr): e is RuleExpr & { type: 'ref' } => e.type === 'ref' && !tokenNames.has(e.name);
+    const isSeq = (e: RuleExpr | Took): e is RuleExpr & { type: 'seq' } => e.type === 'seq' && e.cutAhead === undefined;
+    const isRule = (e: RuleExpr | Took): e is RuleExpr & { type: 'ref' } => e.type === 'ref' && !tokenNames.has(e.name);
     // An `op` / `prefix` / `postfix` marker: the Pratt parser reads it, a sequence skips it.
     const isMarker = (e: RuleExpr): boolean => e.type === 'op' || e.type === 'prefix' || e.type === 'postfix';
 
     // The zero-width tests
-    function matchTest(expr: RuleExpr): boolean {
+    function matchTest(expr: RuleExpr | Took): boolean {
       switch (expr.type) {
+        case 'branch': {
+          list.push(expr.index);
+          if (isRule(expr.body) ? matchRule(expr.body) : matchExpr(expr.body)) return true;
+          list.pop();
+          return false;
+        }
+        case 'one': {
+          const saved = pos, before = list.length;
+          if (!(isRule(expr.body) ? matchRule(expr.body) : matchExpr(expr.body))) return false;
+          if (expr.adds === 1 && pos === saved) cut(before);   // a repetition's match that took no token is none
+          else (list[expr.at] as number) += expr.adds;
+          expr.end = list.length;
+          return true;
+        }
         case 'not': {
           // Zero-width negative lookahead: succeed (nothing added) iff the body
           // does NOT match here; never consume input either way.
@@ -1722,7 +1768,7 @@ export function createParser(grammar: Grammar) {
     function matchSeqAssignTargets(items: RuleExpr[]): boolean {
       const saved = pos, from = list.length, outer = assignTargetPrev;
       const last = (): CstChild | undefined => {
-        for (let k = list.length - 1; k >= from; k--) if (!('tokenType' in list[k]!)) return list[k];
+        for (let k = list.length - 1; k >= from; k--) { const c = list[k]!; if (typeof c === 'object' && !('tokenType' in c)) return c; }
         return outer;
       };
       for (const item of items) {
@@ -1781,7 +1827,7 @@ export function createParser(grammar: Grammar) {
       // PARENT's content, which resumes once this element closes implicitly). Content
       // already stops at any `</…>` (the content rule can't begin with closeMarker), so
       // an ancestor end tag closes the element too — no extra check needed.
-      const contentBody = (c.items[c.contentIdx] as { body: RuleExpr }).body;
+      const { body } = c.items[c.contentIdx] as { body: RuleExpr }, contentBody = names ? oneOf(body, 1) : body;
       while (true) {
         if (triggers && atTriggerStartTag(triggers)) break;
         const before = pos, listedBefore = list.length;
@@ -1885,7 +1931,7 @@ export function createParser(grammar: Grammar) {
       return none();
     }
 
-    function matchQuantifier(body: RuleExpr, kind: '*' | '+' | '?'): boolean {
+    function matchQuantifier(body: RuleExpr | Took, kind: '*' | '+' | '?'): boolean {
       while (body.type === 'seq' && body.cutAhead === undefined && body.items.length === 1 && !tw && !isMarker(body.items[0]!)) body = body.items[0]!;
       const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr) => boolean;
       if (kind === '?') { match(body); return true; }
@@ -1902,7 +1948,22 @@ export function createParser(grammar: Grammar) {
       return true;
     }
 
-    function matchSep(element: RuleExpr, delimiter: string): boolean {
+    // The same with the choice in the list: the body, or the element, counts its matches there.
+    function oneOf(body: RuleExpr, adds: 1 | 2): Took & { type: 'one' } { return { type: 'one', body, adds, at: list.push(0) - 1, end: -1 }; }
+    function tookQuantifier(body: RuleExpr, kind: '*' | '+' | '?'): boolean {
+      const one = oneOf(body, 1);
+      if (matchQuantifier(one, kind)) return true;
+      cut(one.at);
+      return false;
+    }
+    function tookSep(element: RuleExpr, delimiter: string): boolean {
+      const one = oneOf(element, 2);
+      matchSep(one, delimiter);   // (a list of none matches)
+      if (one.end >= 0 && list.length > one.end) (list[one.at] as number)++;   // a delimiter after the last element
+      return true;
+    }
+
+    function matchSep(element: RuleExpr | Took, delimiter: string): boolean {
       // sep = (element (delimiter element)*)?
       const saved = pos;
       if (!matchExpr(element)) { pos = saved; return true; }
