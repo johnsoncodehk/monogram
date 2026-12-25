@@ -1662,13 +1662,13 @@ function _lv(r: boolean): boolean { _bud++; return r; }
 // The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
 // site), true. Past it: nothing entered, the token noted, false (and every later entry fails).
 function _deep(w: number): boolean {
-${ir.calls ? '  if (cfmDeep()) return true;\n' : ''}  if (_bud + _room >= 0) { const k = _room < ${deepQuant(ir)} ? _room : ${deepQuant(ir)}; _bud += k; _room -= k; return true; }
+  if (_bud + _room >= 0) {${ir.calls ? ' if (cfmOn === 1) return true;' : ''} const k = _room < ${deepQuant(ir)} ? _room : ${deepQuant(ir)}; _bud += k; _room -= k; return true; }
   _bud += w;
   if (_deepAt < 0) { _deepAt = pos; _bud -= ${DEPTH_STICKY}; }
   return false;
 }
 // A parse's start: depth 0, nothing past the limit.
-function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;${conf ? ' _conf = 0;' : ''}${ir.calls ? ' cfmOn = 2;' : ''} }${ir.calls ? '   // (calls are kept by a budget moved: a new one ends it, cfmMay)' : ''}
+function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1;${conf ? ' _conf = 0;' : ''}${ir.calls ? ' cfmOn = 2;' : ''} }
 `;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
@@ -1696,7 +1696,7 @@ function keptRuntimeTs(ir: ParserIR): string {
   // (a line of its own: what drops the functions nothing calls reads them by their first lines)
   return `
 function gone(sp: number): void { wentBack(sp); back(sp); }
-${PLACE ? 'function again(sp: number): void { wentBack(sp); unread(sp); }\n' : ''}// Kept calls (kept-calls.ts): their nodes, by record.
+${PLACE ? 'function again(sp: number): void { wentBack(sp); unread(sp); }\n' : ''}// kept-calls.ts: nodes by record.
 function callRun(k: number): boolean {
   switch (k >>> ${S}) {
 ${K.runs.flatMap((x, id) => (x === undefined ? [] : [`    case ${id}: return ${x};`])).join('\n')}
@@ -1705,7 +1705,7 @@ ${K.runs.flatMap((x, id) => (x === undefined ? [] : [`    case ${id}: return ${x
 }
 let _kh: { h: any; s: Int32Array }[] = [];
 function callKeep(r: number, ok: boolean): number {
-  if (ok && (cfmRGet(r, 1) - ${ir.failMemo.n} >>> ${S} & 1) === 0) _kh[r] = { h: _hs[_n - 1], s: _sp.slice((_n - 1) * _SW, _n * _SW) };
+  if (ok && (cfmRGet(r, 1)${ir.failMemo.n ? ` - ${ir.failMemo.n}` : ''} >>> ${S} & 1) === 0) _kh[r] = { h: _hs[_n - 1], s: _sp.slice((_n - 1) * _SW, _n * _SW) };
   return (ok ? 1 : 0)${pratt ? ' | (_capped ? 2 : 0) | _form << 2' : ''};
 }
 function callTake(r: number, f: number): boolean {
@@ -2266,7 +2266,7 @@ function runW<H>(builder: Builder<H>): H | null {
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
-  _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.calls ? ' (nor does the memo)\n  if (cfmOn === 1) cfmDrop();' : ''}${ir.slash ? `${relexCuts(ir) ? `\n  if (cutOff(_lxK)) { _cutOpen = _cutAsk || Math.max(pos, lookEnd()) >= ${T.n()}; _cutAsk = false; }` : ''}
+  _hs.fill(null);   // the stack keeps no handle of this parse alive${ir.calls ? '\n  if (cfmOn === 1) cfmDrop();' : ''}${ir.slash ? `${relexCuts(ir) ? `\n  if (cutOff(_lxK)) { _cutOpen = _cutAsk || Math.max(pos, lookEnd()) >= ${T.n()}; _cutAsk = false; }` : ''}
   settle(0, 0); _lxE = null; if (_lxBad) { _lxBad = false; _lxE = _mt === null && _lxK !== null ? _lxK : lexAll(_src${gwTs(ir, '_gw')})[1];${TRAIL_VERIFY ? ` ${relexCuts(ir) ? 'if (cutOff(_lxE)) cutCheck(); else ' : ''}if (JSON.stringify(_lxE) !== JSON.stringify(lexAll(_src${gwTs(ir, '_gw')})[1])) throw new Error('a kept lexer error is not the one its text gives');` : ''} }
   _lxK = null;
   _lg.length = 0;${recovery ? ' if (_ks.length + _kp.length > 0) kpEnd();' : ''}   // (the lexer reads the log only during a parse)
@@ -3349,7 +3349,7 @@ function _door<T>(${ir.goals ? 'goal: Goal | undefined, ' : ''}run: () => T): T 
   try { return run(); } catch (e) { _fresh(); throw e; } finally { _busy = false;${ir.entries ? ' _entry = undefined;' : ''} }
 }
 function peek(): Tok { peekEnd = pos + 1; return pos < ${T.n()} ? ${T.at('pos')} : 0${TOK_VERIFY ? ' as Tok' : ''}; }
-${hasFailMemo(ir) ? `// The failure memo (candmemo-family.ts): the buckets (${ir.calls ? 'the newest record in each, -1 none) and the records, kept for the next parse.' : `a power of two of int32: the newest record
+${hasFailMemo(ir) ? `// ${ir.calls ? 'The memo (candmemo-family.ts): buckets (newest record or -1) and records, kept for the next parse.' : `The failure memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (${cfmCells(ir)} int32 each), both grown with the records up to the store's maximum
 // (never with the text) and kept for the next parse; opened per parse run (runW, parseInterpreted, the recovering parse
 // where it goes on over other tokens), not per re-lex: a record's key holds the demand log.`}
