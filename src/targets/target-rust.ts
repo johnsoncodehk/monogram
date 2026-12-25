@@ -15,7 +15,7 @@ import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slas
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { lexReadsGoal, rowIdOf, tplSite, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, slashReaders, prattTakesBp, gtCompLit, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, hasSlashSkips, type ParserIR, type PickLowering, type RuleLowering, type RdRule, type PrattRule, type RuleIR, type Step, type LexTok, type NewlineCfg, type Guard, type FirstSig, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, guardTests, type MarkForm, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasNudCuts, hasSharedStart, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasAdjacentSteps, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -680,6 +680,8 @@ let HOLD_RS = false;
 let PART_RS = false;
 // The entry repetition's iteration body (entryStepsRs), which the recovering parse's en_iter runs through site.
 let ENTRY_ITER_RS = '';
+// The rules that can read a slash (slashReaders).
+let SLASH_RULES_RS: ReadonlySet<string> = new Set();
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
 const entrySitesRs = (): boolean => ENTRY_SITES_RS && sitesRs();
 const undoRs = (p: string) => `${p}.reset(m);`;
@@ -2546,7 +2548,11 @@ function pickFnRs(r: RdRule, ids: LexIdPlan): string {
 // rec: the rule's recording form (SITES_RS above; Forms.siteRules). entry: the entry rule's recording
 // form of an entry group: the plain form, its own repetition's body a site (site_iter, inside the
 // repetition's closure: receiver `p`); nothing below it records.
-const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gid) => (FLAT_RS ? `p.site_iter(|p| ${body}, ${gid})` : `p.site(|p| ${ENTRY_ITER_RS = body}, ${gid}, true)`) });
+const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gid, alone) => {
+  if (FLAT_RS) return `p.site_iter(|p| ${body}, ${gid})`;
+  ENTRY_ITER_RS = alone === body ? body : `{ let lm = p.lg_len(); ${alone} }`;
+  return `p.site(|p| ${body}, ${gid}, true)`;
+}, ...(HOLD_RS && !FLAT_RS ? { undone: (name: string, call: string) => (SLASH_RULES_RS.has(name) ? `(${call} || p.${rsLib('lg_back')}(lm))` : call) } : {}) });
 function rdRule(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const sig = `    fn ${rec ? 's' : ''}parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
@@ -2797,7 +2803,7 @@ ${relexCuts(ir) ? '        if self.cut_end() { self.tr.cut_open = self.tr.cut_as
         if full.is_some() { self.tr.lx_e = full; }
         self.tr.lx_e.is_none()
     }
-${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || rsNeed(snake(f))), true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${TRAIL_VERIFY ? '    fn lg_moved(&mut self, o: isize) { panic!("a re-lexed slash changed a token before it, at offset {}", o); }\n' : ''}${emitTrailFamily(rustLowering, hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (f === 'lgBack' ? rsNeed(snake(f)) : recovery || !['wonOf', 'won', 'ended'].includes(f) || rsNeed(snake(f))), true, TRAIL_VERIFY, recovery, ir.elements?.signature != null).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 `;
 }
 // A mark as its four cells, and the parse put back to them (rebind.algo.ts; the recovery interpreter's marks).
@@ -5533,7 +5539,7 @@ export const rustTarget = defineParserTarget({
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     REC_ROWS_RS = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI_RS; HOLD_RS = REC_ROWS_RS && ir.slash !== undefined; PART_RS = REC_ROWS_RS && (ir.slash !== undefined || shared.hasCut(ir)); STAY_RS = REC_ROWS_RS && shared.relexStays(ir);
-    ENTRY_ITER_RS = '';
+    ENTRY_ITER_RS = ''; SLASH_RULES_RS = slashReaders(ir)?.rules ?? new Set();
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('rustTarget: the shape was defined on another grammar object than the one emitted');

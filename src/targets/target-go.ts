@@ -12,7 +12,7 @@
 import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
-import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, slashReaders, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -186,6 +186,8 @@ let PART_GO = false;
 let STAY_GO = false;
 // The entry repetition's iteration body (entrySteps), which the recovering parse's enIter runs through site.
 let ENTRY_ITER_GO = '';
+// The rules that can read a slash (slashReaders).
+let SLASH_RULES_GO: ReadonlySet<string> = new Set();
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
 const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
@@ -2070,7 +2072,7 @@ func (p *cursor) show() { n := len(p.hid) - 1; *p.hid[n].at = p.hid[n].t; p.hid 
 \tp.peekEnd = p.pos + 1
 \treturn &p.te[p.pos]
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashFrom' || f === 'slashSeek') && slashSkipsGo(ir)) || PLACE && (f === 'lookEnd' || f === 'opened' && goNeed('follow') || (f === 'untake' || f === 'unread') && goNeed(f)), !!ir.slash, true, PLACE)}${PLACE ? placeCellsGo(ir, ids) : ''}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slHas() bool { return p.slOk }\nfunc (p *cursor) slashTok(i int) bool { t := &p.toks[i]; return ${slashToksGo(ir, ids, guessFn)} }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if p.slashTok(i) { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || goNeed(f === 'wonOf' ? 'won' : f)), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashFrom' || f === 'slashSeek') && slashSkipsGo(ir)) || PLACE && (f === 'lookEnd' || f === 'opened' && goNeed('follow') || (f === 'untake' || f === 'unread') && goNeed(f)), !!ir.slash, true, PLACE)}${PLACE ? placeCellsGo(ir, ids) : ''}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slHas() bool { return p.slOk }\nfunc (p *cursor) slashTok(i int) bool { t := &p.toks[i]; return ${slashToksGo(ir, ids, guessFn)} }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if p.slashTok(i) { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (f === 'lgBack' ? goNeed(f) : recovery || !['wonOf', 'won', 'ended'].includes(f) || goNeed(f === 'wonOf' ? 'won' : f)), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { return inTokenSet(k, p.peek()) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; return inCtxWords(p.ctx, p.peek()) }
@@ -3529,7 +3531,10 @@ const arenaCkpt = () => 'nb, kb := p.b.Checkpoint()';
 // The entry rule's recording form of an entry group (both engines): the plain lowering `P`, its own
 // repetition's body one site (`fn`: siteIter / siteIterW, the row id), every inner step plain.
 // (nested rows: the iteration is a site of the one site function, a run of its rows adopted at once)
-const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P.inner(), iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
+const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P.inner(), iter: (body, gid, alone) => {
+  if (fn === 'site') ENTRY_ITER_GO = alone === body ? `return ${body}` : `lm := len(p.lg); return ${alone}`;
+  return `p.${fn}(func() bool { return ${body} }, ${gid}${run ? ', true' : ''})`;
+}, ...(HOLD_GO && fn === 'site' ? { undone: (name: string, call: string) => (SLASH_RULES_GO.has(name) ? `(${call} || p.${goLib('lgBack')}(lm))` : call) } : {}) });
 // The builder engine's side of an entry group (the direct engine's: siteIter / siteAdoptRun in
 // docEditBlockGo). A row's slot is what the iteration left on the child list: one handle (kind 1),
 // or none when the builder dropped the node (kind 0: the row adopts nothing but its tokens); its
@@ -4772,7 +4777,7 @@ ${nc.pick.map(([k, r]) => `\tcase ${k}: return rv.p.pick${r}()`).join('\n')}
 }
 func (rv *${RV}) enPickOut() { rv.p.pkDepth-- }
 ` : ''}func (rv *${RV}) enSh() int { return len(rv.p.scratch) }
-${E ? `${iterBody === '' ? '' : `func (rv *recovE) enIterSite() bool { p := rv.p; return p.site(func() bool { return ${iterBody} }, ${ENTRY_GID}, false) }
+${E ? `${iterBody === '' ? '' : `func (rv *recovE) enIterSite() bool { p := rv.p; return p.site(func() bool { ${iterBody} }, ${ENTRY_GID}, false) }
 `}func (rv *recovE) enRun(r, set, lim int) {
 	p := rv.p
 	if !p.rec || p.ob == nil || ${hasRebind(ir) ? 'p.rb != 0 || ' : ''}p.pos >= len(p.toks) { return }
@@ -5734,7 +5739,7 @@ export const goTarget = defineParserTarget({
     TRAIL_VERIFY = opts.recovery === 'verify';
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI; HOLD_GO = REC_ROWS_GO && ir.slash !== undefined; PART_GO = REC_ROWS_GO && (ir.slash !== undefined || shared.hasCut(ir)); STAY_GO = REC_ROWS_GO && shared.relexStays(ir);
-    ENTRY_ITER_GO = '';
+    ENTRY_ITER_GO = ''; SLASH_RULES_GO = slashReaders(ir)?.rules ?? new Set();
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRuleGo(r, ir, ids, ar, ENGINE_GO);
