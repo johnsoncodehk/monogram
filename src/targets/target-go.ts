@@ -2833,7 +2833,7 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		st.freeTb, st.freeTh = st.tb, st.th
 		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true` : `// (the table the parse adopted from is changed in place, the parse's own is the next one's to fill)
 		if t.held {
-			reused = t.siteCommit(t.tn)
+			${ir.slash ? 't.ob, t.oh = st.tb, st.th // (a demand cut them off: lgPush)\n\t\t\t' : ''}reused = t.siteCommit(t.tn)
 			st.tb, st.th, st.freeTb, st.freeTh = t.ob, t.oh, t.tb, t.th
 		} else {
 			st.freeTb, st.freeTh = st.tb, st.th
