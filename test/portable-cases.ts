@@ -2160,6 +2160,12 @@ export const CASES: Case[] = [
     reject: ['a = b = !', '{ a = b + ! }', 'a + b = c;', 'k = l + { k = l + { k = l + {', 'a = b + ;'],
   },
   {
+    // A commit point without items, `cut()`: behind `(a) =` no other arm is tried, so `(a) = b` is no assignment.
+    grammar: 'commitpoint', path: './fixtures/commitpoint.ts',
+    accept: ['a;', '(a);', 'a = b;', '(a) = b !;', '(a + b) = c;', '((a)) = b;', 'a + b = c;', '(a) + (b);', '(a) = b !; (c);'],
+    reject: ['(a) = b;', '(a) = b + c;', '(a) = (b) !;', '(a) = ;', 'a = b !;'],
+  },
+  {
     // html with exact element names: an end tag in another case is another element's, and a name in another case has no
     // optional end tag and ends no element that has one.
     grammar: 'exactnames', path: './fixtures/exactnames.ts',

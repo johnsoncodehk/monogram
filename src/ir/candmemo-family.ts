@@ -21,12 +21,14 @@ const cfmExterns = (ir: ParserIR): Fn[] => [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBL
 export const keepsReach = (ir: ParserIR): boolean => ir.guards !== undefined && (hasFailMemo(ir) || (ir.memo?.length ?? 0) > 0) && ir.lookaheads.some((b) => !looksFlat(b));
 /** Whether the engine holds the memo: the grammar has a site, or a re-bind (which closes the memo under a cap). */
 export const hasFailMemo = (ir: ParserIR): boolean => ir.failMemo.n > 0 || hasRebind(ir);
+// Whether an arm with a commit point is a site of the memo (the recovering parse asks for every such arm).
+const cutsKept = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'pratt' && (r.nudCut ?? []).some((c) => ir.failMemo.of.get(r.name)!.nud[c.arm] !== null));
 // `recovery`: the parser that recovers (with a log, its extents put aside are held: trail.algo.ts HELD EXTENTS).
 export function candMemoFns(ir: ParserIR, recovery = false): Fn[] {
   const log = inKey(ir, 'failmemo', 'demands');
   const G = { rebind: hasRebind(ir), log, mk: inKey(ir, 'failmemo', 'name'), hold: log && recovery, start: hasSharedStart(ir), reach: keepsReach(ir), cell: keyCells(ir) };
   // (the re-bind's cap: only where the grammar has a re-bind; a commit point's candidate, the log's states likewise)
-  return [CM.cfmOpen(G), CM.cfmDrop(G), CM.cfmIn(G), CM.cfmHit(G), CM.cfmEnd(G), ...(hasNudCuts(ir) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), CM.cfmFail(), CM.cfmNo(G), CM.cfmFull(), CM.cfmNew(),
+  return [CM.cfmOpen(G), CM.cfmDrop(G), CM.cfmIn(G), CM.cfmHit(G), CM.cfmEnd(G), ...((recovery ? hasNudCuts(ir) : cutsKept(ir)) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), CM.cfmFail(), CM.cfmNo(G), CM.cfmFull(), CM.cfmNew(),
     ...(log ? [CM.cfmLog(), CM.cfmCut(), CM.cfmRedo()] : []), ...(G.rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...(G.hold ? [CM.lgNow(), CM.lookMap()] : []), ...cfmExterns(ir)];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
