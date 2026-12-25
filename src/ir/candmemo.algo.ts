@@ -205,7 +205,7 @@ export declare function callDrop(): void;
 // @method
 export function cfmMay(): void {
   cfmOn = 0;
-  cfmGone = toks.length << $.many;
+  cfmGone = (toks.length << $.many) + 256;
 }
 
 /* An attempt that may have read a counted call ends, and the parse goes back to sp. */

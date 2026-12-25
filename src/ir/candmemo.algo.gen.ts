@@ -112,7 +112,7 @@ export function callDrop(r: Rename = {}): Fn {
 export function cfmMay($: Pick<Gen, "many">, r: Rename = {}): Fn {
   return at(206, 1, { name: r.cfmMay ?? "cfmMay", doc: "", params: [], ret: [], body: [
     at(207, 3, { k: "setEng", f: "cfmOn", e: { k: "int", v: 0 } }),
-    at(208, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "shl", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "int", v: $.many } } }),
+    at(208, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "add", a: { k: "bin", op: "shl", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "int", v: $.many } }, b: { k: "int", v: 256 } } }),
   ], method: true });
 }
 

@@ -16,7 +16,7 @@ const siteCells = (ir: ParserIR): number => keyCells(ir) + (keepsReach(ir) ? 1 :
 export const cfmCells = (ir: ParserIR): number => siteCells(ir) + (ir.calls ? 2 : 0);
 /** What keeping moves from the nesting limit's budget to its room: above any depth, and below DEPTH_STICKY, so that past the limit no call is entered. */
 const CALL_BIAS = 1 << 23;
-/** Keeping begins when 2^CALL_MANY times the text's tokens were gone back over. 1,789 real files go back over 0.92 times their characters at most. */
+/** Keeping begins when 2^CALL_MANY times the text's tokens, and 256 more, were gone back over (without the 256 a text of five tokens began it, for a third more work). 1,789 real files go back over 0.92 times their characters at most. */
 const CALL_MANY = 3;
 // The storage accessors, the context word and the register: each target prints them (its arrays, its fields). The log's
 // are the trail's (trail-family.ts).

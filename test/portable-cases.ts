@@ -442,9 +442,9 @@ const TEMPLATE_ESCAPES = {
 // keptstate's texts, behind a nest that is read again often enough. The last ones nest up to the limit (145 levels) and past it: `(` n times.
 const KEPT_STATE = ((): { accept: string[]; reject: string[] } => {
   const on = (x: string) => `${'[- '.repeat(10)}a${', a]'.repeat(10)} ;\n${x}`, at = (n: number, x: string) => `${'('.repeat(n)}${x}${')'.repeat(n)}`;
-  const five = '[a, a, a, a, a]', far = Array.from({ length: 34 }, (_, i) => `[a, a, a, a, a, a, ${'abcdefg'[i % 7]}]`).join(', ');
+  const five = '[a, a, a, a, a]', far = Array.from({ length: 60 }, (_, i) => `[a${', [b]'.repeat(i % 3)}${', a'.repeat((i * 7) % 11)}]`).join(', ');
   return {
-    accept: ['', '[- - [b, b] + [b, b], a];', `[- ${five} + b, a];`, '% [a, a, a, a] %;', `% [${five}] %;`, `% [${five}] | %;`, `< [${five}] | >;`, `< [${five}] >;`, `[${far}];`,
+    accept: ['', '[- - [b, b] + [b, b], a];', `[- ${five} + b, a];`, '% [a, a, a, a] %;', `% [${five}] %;`, `% [${five}] | %;`, `< [${five}] | >;`, `< [${five}] >;`, `% [${far}] | %;`, `[- [${far}] + a, a];`,
       'for [[a in b], a, a, a];', 'for - [a, a, a, a] in b!', 'a = x => {[a, a, a, a]};', '++ % [a, a, a, a] % ;', '++ [a, a, a, a] . a ;', 'a ? [a, a, a, a] : {a} |;', 'a ? [a, a, a, a] : a;',
       `- - ${at(138, `[- [- ${five}, a], a]`)};`, `[- ${at(140, '[[[a, a, a, a], a], a]')}];`].map(on),
     reject: ['for [a in b, a, a] in c!', '[[- x => {[a, a, a, a]} + a]];', '% [{a}, a, a, a] | %;', '< [a, a, {a}, a] | >;', 'b = x => {[a, a, a, a]} ? a : b;', '[a, [a, a]] = x => {[a, a]} + a;', 'a = x => {[a, a, a, a]} + a;',
