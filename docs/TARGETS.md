@@ -428,7 +428,8 @@ register moves at the lexer loop's merges, not element work.
   this only where a grammar has such a rule (`src/ir/kept-calls.ts`). **Limit:** where an operand is read again up to an earlier `:` (`Led.rebind`) nothing
   is kept. TypeScript has it: conditionals with an arrow function, each nested between the `?` and the `:` of the next (`a ? a ? b : c => d : c => d`), take about 4.5
   times the work per level (38,034 token reads at 6 levels, 788,138 at 8), as before. **Trigger:** such a text a person wrote, 5 levels deep. At most 4,096 results are held; the nodes are let go when the parse ends, and the list of numbers stays with the
-  parser for the next one (at most about 180 KB in TypeScript). **Not yet:** a parser that recovers from errors, a document, and a typed
+  parser for the next one (at most about 180 KB in TypeScript). **Not yet:** the recovering parse, so a text with an
+  error still doubles in a parser with `recovery` and in its documents (a text without one is read by the strict parse, which keeps), and a typed
   parser (option `shape`). **Trigger:** the next change to kept calls.
 - Total parsing is an emit option: `emitParser(grammar, target, { recovery: true })` appends a
   region to the module, and its lexer takes a `total` flag (the default emission is unchanged; the
