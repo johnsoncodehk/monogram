@@ -321,6 +321,8 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         if kept == 0 { self.th.truncate(self.tn); return 0; }
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
+        // (one the first edit in a long expression filled, and the next ones do not need, is let go)
+        if self.ob.len() > ${SITE_W * 8} * (self.tn + 64) { self.ob = Vec::new(); self.oh = Vec::new(); }
         kept
     }
 ${HOLD_FN_RS()}

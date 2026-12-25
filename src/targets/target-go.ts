@@ -2850,6 +2850,8 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		}
 		if reused > 0 {
 			st.tb, st.th, st.freeTb, st.freeTh = t.ob, t.oh, t.tb, t.th
+			// (one the first edit in a long expression filled, and the next ones do not need, is let go)
+			if len(t.tb) > ${SITE_W * 8}*(t.tn+64) { st.freeTb, st.freeTh = nil, nil }
 		} else {
 			st.freeTb, st.freeTh = st.tb, st.th
 			st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true

@@ -2197,7 +2197,8 @@ ${FLAT_SITES ? '' : `    st.n = _rSd; st.ln = _rSb;`}${FLAT_SITES ? `    st.n = 
     if (st.tb !== null) st.spare = st.tb;
     st.tb = _tb; st.th = _th; reused = _ra;` : `// (the document's table, changed in place; the parse's is the next one's to fill)
     if (st.tb !== null) { _ob = st.tb; _oh = st.th; reused = siteCommit(_rowsKept); }
-    if (reused > 0) { st.tb = _ob; st.spare = _tb; }
+    // (one the first edit in a long expression filled, and the next ones do not need, is let go)
+    if (reused > 0) { st.tb = _ob; st.spare = _tb.length > ${SPAN_ROW_W * 8} * (_rowsKept + 64) ? _NOROWS : _tb; }
     else { if (st.tb !== null) st.spare = st.tb; st.tb = _tb; st.th = _th; _th.length = _rowsKept; }`}${ir.slash ? `
     if (_mt !== null) { st.spare = _tb; st.tb = null; st.th = []; }` : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
