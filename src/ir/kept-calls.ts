@@ -8,7 +8,7 @@
 // that is repeated or optional and what follows it, two arms of an operator rule, a led and another reader of its token, a lookahead. And the reading given
 // up must lead back to that place: where the place cannot stand inside itself, a text is read twice there and no more. Asked by first tokens alone: a grammar whose guards tell two readings apart by a later token counts as one that reads twice, which costs its parser some bytes.
 import { callOf, KEPT, unheld, type Keep, type Kept } from './kept.ts';
-import { followOf, nudBody, ruleBodies, stepKids, stepsAfter, type FirstFacts, type FirstSig, type ParserIR, type PrattRule, type RuleIR, type Step } from './parser-ir.ts';
+import { followOf, nudBody, OP_ROW, prattTakesBp, ruleBodies, stepKids, stepsAfter, type FirstFacts, type FirstSig, type ParserIR, type PrattRule, type RuleIR, type Step } from './parser-ir.ts';
 import type { Reads } from './reads.ts';
 
 type Plan = Pick<ParserIR, 'rules' | 'lookaheads' | 'tokenSets' | 'assignTargets'>;
@@ -132,10 +132,28 @@ export function readsTwice(ir: Plan, F: FirstFacts): string | null {
 
 /** The calls that are kept: every rule's, or null, nothing. (One that reads what no record holds, kept.ts, would run on beside them with the levels it takes not counted.) */
 export function planKeptCalls(ir: Plan, F: FirstFacts, reads: ReadonlyMap<string, Reads>, keep: Keep): Kept<string>[] | null {
-  if (process.env.WHY) console.error(readsTwice(ir, F), ir.rules.map((r) => [r.name, unheld(KEPT.calls, reads.get(r.name)!)]).filter((x) => x[1] !== null));
   if (readsTwice(ir, F) === null || ir.rules.some((r) => unheld(KEPT.calls, reads.get(r.name)!) !== null)) return null;
   return ir.rules.map((r) => keep('calls', r.name, callOf(r.name)));
 }
 
 /** The plan as the parser asked for keeps it: one that builds a shape's nodes keeps no calls yet. */
 export const keepsCallsAs = (ir: ParserIR, opts: { shape?: unknown }): ParserIR => { if (!opts.shape) return ir; const { calls: _, ...rest } = ir; return rest; };
+
+/** What a counted call runs: a rule by its name, an operator rule at a binding power, a template with its holes' rule (`cooked`: one whose pieces must each have a value). */
+export type CallKind = 'rule' | 'power' | 'template' | 'cooked';
+/** A counted call as its caller makes it. recognized: it leaves no node; bp: the power, a target's expression (0 where none is asked for); site: a template's failure-memo site. */
+export type CallTo = { kind: CallKind; rule: string; recognized: boolean; bp: number | string; site?: number };
+/** What a target prints the kept calls from; ids: which call each id is, an even id one that leaves a node, an odd one that leaves none. */
+export type KeptCalls = { counted: Counted; rules: ReadonlySet<string>; powers: ReadonlySet<string>; ids: string[] };
+export const keptCalls = (ir: ParserIR): KeptCalls | null => (ir.calls === undefined ? null
+  : { counted: countedIn(ir), rules: new Set(ir.calls), powers: new Set(ir.rules.filter((r) => r.kind === 'pratt' && prattTakesBp(r, ir)).map((r) => r.name)), ids: [] });
+/** A counted call's id, the first of its keys (the id above the bits of a binding power) and the call to run for it, or null: not kept.
+ *  The id is of what the caller says it calls, never of how a target spells it. */
+export function keptCall(K: KeptCalls | null, to: CallTo): { id: number; key: number; run: CallTo } | null {
+  if (K === null || !K.rules.has(to.rule)) return null;
+  // (built, an operator rule called by its name is the one asked for the power 0)
+  const run: CallTo = to.kind === 'rule' && !to.recognized && K.powers.has(to.rule) ? { ...to, kind: 'power' } : to, name = `${run.kind} ${run.rule} ${run.recognized}`;
+  let id = K.ids.indexOf(name);
+  if (id < 0) { id = to.recognized ? 1 : 0; while (K.ids[id] !== undefined) id += 2; K.ids[id] = name; }
+  return { id, key: id * (OP_ROW.bpMask + 1), run };
+}

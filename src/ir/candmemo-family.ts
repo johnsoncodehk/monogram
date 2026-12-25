@@ -37,7 +37,7 @@ export const callsAskOff = (ir: ParserIR): boolean => !callsOnly(ir) || (ir.memo
 export function candMemoFns(ir: ParserIR, recovery = false): Fn[] {
   const log = inKey(ir, 'failmemo', 'demands');
   const only = callsOnly(ir);
-  const G = { rebind: hasRebind(ir), log, mk: inKey(ir, 'failmemo', 'name'), hold: log && recovery, start: hasSharedStart(ir), reach: keepsReach(ir), cell: keyCells(ir), calls: ir.calls !== undefined, mixed: ir.calls !== undefined && callsAskOff(ir), look: !only, word: inKey(ir, 'calls', 'word'), tell: hitTells(ir), sites: ir.failMemo.n, ends: siteCells(ir), flags: siteCells(ir) + 1, bias: CALL_BIAS, many: CALL_MANY };
+  const G = { rebind: hasRebind(ir), log, mk: inKey(ir, 'failmemo', 'name'), hold: log && recovery, start: hasSharedStart(ir), reach: keepsReach(ir), cell: keyCells(ir), calls: ir.calls !== undefined, mixed: ir.calls !== undefined && callsAskOff(ir), look: !only, word: inKey(ir, 'calls', 'word'), tell: hitTells(ir), empty: ir.voids, sites: ir.failMemo.n, ends: siteCells(ir), flags: siteCells(ir) + 1, bias: CALL_BIAS, many: CALL_MANY };
   // (where calls are kept, the levels a site's attempt used are counted: cfmUsed under the name of the budget)
   // (the re-bind's cap: only where the grammar has a re-bind; a commit point's candidate, the log's states likewise)
   return [CM.cfmOpen(G), CM.cfmDrop(G), ...(G.look ? [CM.cfmIn(G)] : []), G.tell ? CM.cfmHit(G) : CM.cfmHitCall(G), ...(G.look ? [CM.cfmEnd(G)] : []), ...(G.look && hasNudCuts(ir) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), ...(G.look ? [CM.cfmFail(), CM.cfmNo(G)] : [CM.cfmNoCall(G)]), ...(G.look || log ? [CM.cfmFull()] : []), CM.cfmNew(),

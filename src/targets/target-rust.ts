@@ -22,7 +22,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import { callsAskOff, callsOnly, hitTells, cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
 import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
-import { countedIn, keepsCallsAs, type Counted } from '../ir/kept-calls.ts';
+import { type CallKind, type CallTo, keptCall, keptCalls, keepsCallsAs, type KeptCalls } from '../ir/kept-calls.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -610,25 +610,22 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
 // undo back to it.
 // The calls this parser keeps (kept-calls.ts), null: none; what each id runs, over `self`. A call's key: its id (odd: it leaves no node) above the
 // six bits of a binding power. A frame that may have read one counts what it goes back over (candmemo.algo.ts wentBack).
-let KEPT_RS: { counted: Counted; rules: ReadonlySet<string>; pratt: ReadonlySet<string>; runs: (string | undefined)[]; alone: boolean } | null = null;
+let KEPT_RS: (KeptCalls & { runs: string[]; alone: boolean }) | null = null;
 const wentRs = (went: boolean, p: string, at: string): string => (went && KEPT_RS ? `${p}.went_back(${at}); ` : '');
 // The builder taken back to a checkpoint, never before a node that is kept.
 const restoreRs = (p: string, ck: string): string => (KEPT_RS ? `${p}.restore(${ck})` : `${p}.b.restore(${ck})`);
 // (a led's: a call out of line, since the operator loop around it is the hottest code there is and its registers are few)
 const wentLedRs = (went: boolean): string => (went && KEPT_RS ? `self.${rsLib('went_led')}(led_save); ` : '');
-// The first key of a rule's calls ('r': recognized), null: not kept; at: the call over `p` at a power of that name.
-function keyRs(form: 'b' | 'r', rule: string, at: (bp: string) => string): number | null {
-  const K = KEPT_RS;
-  if (K === null || !K.rules.has(rule)) return null;
-  const bp = `(k & ${OP_ROW.bpMask}) as i64`;
-  let run = at(bp).replace(/^p\./, 'self.');
-  if (form === 'b') { run = /^self\.call_rule\((?:\|p\| p\.(.*)|Parser::(.*))\)$/.exec(run)?.slice(1).map((x, i) => (x === undefined ? '' : `self.${x}${i === 1 ? '()' : ''}`)).join('') ?? run; if (run === `self.parse_${rule}()` && K.pratt.has(rule)) run = `self.${rule}_bp(${bp})`; }
-  const name = `${form} ${run}`;
-  let id = K.runs.indexOf(name);
-  if (id < 0) { id = form === 'r' ? 1 : 0; while (K.runs[id] !== undefined) id += 2; K.runs[id] = name; }
-  return id * (OP_ROW.bpMask + 1);
+// The first key of a kept call, null: not kept.
+function keyRs(to: CallTo): number | null {
+  const k = keptCall(KEPT_RS, to);
+  if (k === null) return null;
+  const { kind, rule, recognized, site } = k.run;
+  KEPT_RS!.runs[k.id] = kind === 'rule' ? `self.${recognized ? 'rec' : 'parse'}_${rule}()`
+    : `${kind === 'power' ? `self.${rule}_bp((k & ${OP_ROW.bpMask}) as i64)` : `self.match_template${kind === 'cooked' ? '_ck' : ''}(${site}, Parser::parse_${rule})`}${recognized ? '.is_some()' : ''}`;
+  return k.key;
 }
-const keyOfRs = (on: true | undefined, rule: string, at: (bp: string) => string): string | null => { const k = on === undefined ? null : keyRs('b', rule, at); return k === null ? null : `${k}`; };
+const keyOfRs = (on: true | undefined, kind: CallKind, rule: string, site?: number): string | null => { const k = on === undefined ? null : keyRs({ kind, rule, recognized: false, bp: 0, site }); return k === null ? null : `${k}`; };
 const KEPT_HERE = '\n// (kept calls)';   // where keptRuntimeRs is put, once every rule that makes a call is printed
 // What candmemo.algo.ts KEPT CALLS asks of the parser. The nodes of the records are the parser's, not the store's, which outlives it.
 function keptRuntimeRs(ir: ParserIR): string {
@@ -639,7 +636,7 @@ function keptRuntimeRs(ir: ParserIR): string {
     /// call_run runs a kept call (kept-calls.ts) by its key, its node in \`kn\`; \`kh\`: the nodes of the records.
     fn call_run(&mut self, k: isize) -> bool {
         match k >> ${S} {
-${K.runs.flatMap((x, id) => (x === undefined ? [] : [`            ${id} => ${id & 1 ? x.slice(2) : `{ let r = ${x.slice(2)}; self.kn = r; r.is_some() }`},\n`])).join('')}            _ => false,
+${K.runs.flatMap((x, id) => (x === undefined ? [] : [`            ${id} => ${id & 1 ? x : `{ let r = ${x}; self.kn = r; r.is_some() }`},\n`])).join('')}            _ => false,
         }
     }
     fn call_keep(&mut self, r: isize, ok: bool) -> isize {
@@ -2276,7 +2273,7 @@ const lvBpRs = (on: true | undefined, name: string, bp: string): string => (on ?
 const lvBinRs = (on: true | undefined, name: string): string => (on ? `(if row & ${OP_ROW.lv} == 0 { self.${name}_bp(rbp) } else { self.${name}_bp_lv(rbp) })` : `self.${name}_bp(rbp)`);
 const lvBpFnRs = (r: PrattRule): string => (r.lv?.prefix || r.lv?.binary ? `
     #[inline(never)]
-    fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { ${((k) => (k === null ? `if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() }` : `if self.enter_kept() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { self.call_n(${k} + min_bp as isize) }`))(keyOfRs(true, r.name, (bp) => `self.${r.name}_bp(${bp})`))} }` : '');
+    fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { ${((k) => (k === null ? `if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() }` : `if self.enter_kept() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { self.call_n(${k} + min_bp as isize) }`))(keyOfRs(true, 'power', r.name))} }` : '');
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => `let t = ${p}.peek();`;
@@ -2318,7 +2315,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
     template: (hole, site, tpl) => (r ? rsDropRs(recv, `p.match_template(${site}, Parser::parse_${hole}${tplArgRs(tpl)})`, `${recv}.match_template(${site}, Parser::parse_${hole}${tplArgRs(tpl)})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(${site}, Parser::parse_${hole}${tplArgRs(tpl)}))`),
     ...(r || (rec && !REC_MEMO_RS) ? {} : { fmemo: (id: number, cond: string) => memoCondRs(id, cond, recv) }),
-    level: (call, to) => { const k = KEPT_RS && !rec ? keyRs(r ? 'r' : 'b', to.rule, (bp) => to.at(bp).replace(/^self\./, 'p.')) : null; return k === null ? levelRs(recv, call) : `(if ${recv}.enter_kept() { let r_ = ${call}; ${recv}.bud += 1; r_ } else { ${recv}.call_b(${k + Number(to.bp)}) })`; },
+    level: (call, to) => { const k = rec ? null : keyRs(to); return k === null ? levelRs(recv, call) : `(if ${recv}.enter_kept() { let r_ = ${call}; ${recv}.bud += 1; r_ } else { ${recv}.call_b(${k + Number(to.bp)}) })`; },
     ...(KEPT_RS && !rec ? { went: KEPT_RS.counted.list } : {}),
     rule: (name, s) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${s ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
@@ -3331,8 +3328,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudLeaf: (c) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), 'sb, t.off as usize, save')}); ${won(c)} ${PLACE ? 'self.pos = save;' : 'self.back(save);'} }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (c, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, hole, () => `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`))}; self.ctx = _c;
-            `}match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, hole, () => `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`)) : '_m'} {
+            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site))}; self.ctx = _c;
+            `}match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site)) : '_m'} {
                 Some(n) if ${beatsRs(c)} => { ${pushRs('n')} best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), `sb, self.off_at(n.${rsLib('span_tok') && 'tok_start'} as usize), n.tok_start as usize`)}); ${won(c)} }
                 _ => { ${lost} ${endSlRs(c.slash)}}
             }
@@ -3402,7 +3399,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
                 _ => {}
             }`,
     postfixTpl: (hole, site) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(${site}, Self::parse_${hole})`, keyOfRs(r.lv?.postfixTpl, hole, () => `self.match_template(${site}, Self::parse_${hole})`))} { let sb = self.scratch.len(); ${pushRs('left')} ${pushRs('n')} ${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(${site}, Self::parse_${hole})`, keyOfRs(r.lv?.postfixTpl, 'template', hole, site))} { let sb = self.scratch.len(); ${pushRs('left')} ${pushRs('n')} ${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
     postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { return None; } let sb = self.scratch.len(); ${pushRs('left')} self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
@@ -5599,7 +5596,7 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = keepsCallsAs(portableIR(grammar, FACTS, opts.entries), opts);
-    KEPT_RS = ir.calls ? { counted: countedIn(ir), rules: new Set(ir.calls), pratt: new Set(ir.rules.filter((r) => r.kind === 'pratt' && prattTakesBp(r, ir)).map((r) => r.name)), runs: [], alone: callsOnly(ir) } : null;
+    { const K = keptCalls(ir); KEPT_RS = K && { ...K, runs: [], alone: callsOnly(ir) }; }
     ENTRIES_RS = ir.entries !== undefined;
     ENTRY_SITES_RS = hasEntrySites(ir);
     GOALS_RS = ir.goals !== undefined; GOAL_CTX_RS = ir.goalCtx ?? 0;

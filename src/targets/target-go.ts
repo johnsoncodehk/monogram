@@ -12,14 +12,14 @@
 import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
-import { type CallTo, prattTakesBp, lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { callsAskOff, callsOnly, cfmCells, emitCandMemoFamily, hasFailMemo, hitTells, keepsReach } from '../ir/candmemo-family.ts';
 import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
-import { countedIn, keepsCallsAs, type Counted } from '../ir/kept-calls.ts';
+import { type CallKind, type CallTo, keptCall, keptCalls, keepsCallsAs, type KeptCalls } from '../ir/kept-calls.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -193,7 +193,7 @@ const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.
 // (sl: the arm may read a slash, slashReaders.arm: failing, it undoes the demands it made)
 // The calls this parser keeps (kept-calls.ts), null: none; what each id runs, by receiver. A call's key: its id (odd: it leaves no node) above the six
 // bits of a binding power. A frame that may have read one counts what it goes back over (candmemo.algo.ts wentBack).
-let KEPT_GO: { counted: Counted; rules: ReadonlySet<string>; pratt: ReadonlySet<string>; ids: string[]; runs: Map<string, string[]>; state: boolean } | null = null;
+let KEPT_GO: (KeptCalls & { runs: Map<string, string[]>; state: boolean }) | null = null;
 const wentGo = (went: boolean, at: string): string => (went && KEPT_GO ? `p.wentBack(${at}); ` : '');
 const commitBodyGo = (recv: string, { cond, site, nullable, went }: Omit<CommitArm, 'slash'>, undo: GoUndo | null, fin: (sb: string, save: string) => string, ret: (n: string) => string, sl = false) => {
   const u = undo ?? { take: 'save := p.pos; sb := len(p.scratch)', undo: 'p.back(save)', sb: 'sb', save: 'save' };
@@ -494,7 +494,7 @@ const goLibAs = (key: string, name: string): string => (goLib(key), name);
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
 function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan, lvOut = false): StepLowering {
   const lvl = (call: string, to: CallTo): string => {
-    const key = KEPT_GO && !rec ? keyGo(recv, f === 'R' ? 'r' : 'b', to.rule, to.at) : null, k = key === null ? null : `${key + Number(to.bp)}`;
+    const key = rec ? null : keyGo(recv, e, to), k = key === null ? null : `${key + Number(to.bp)}`;
     return lvOut ? lvOutGo(recv, 'bool', () => call, undefined, k) : levelGo(call, k);
   };
   const rec = f0 === 'S', f: '' | 'W' | 'R' = rec ? '' : f0;
@@ -1890,20 +1890,16 @@ func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
 const enterGo = (): string => `(p.${goLib('dec')}() || p.deep(1))`;
 // A kept call (k: its key) that finds the budget spent is made or answered by callOn, which leaves what it came to in cfmOk.
 const levelGo = (call: string, k: string | null = null): string => (k === null ? `(${enterGo()} && p.${goLib('leave')}(${call}))` : `((p.${goLib('dec')}() || p.${goLib('callOn')}(${k})) && p.${goLib('leave')}(${call}) || p.cfmOk && p.callOk())`);
-// The first key of a rule's calls in a form ('r': recognized), null: not kept; at: the call at a power of that name.
-function keyGo(recv: string, form: 'b' | 'r', rule: string, at: (bp: string) => string): number | null {
-  const K = KEPT_GO;
-  if (K === null || !K.rules.has(rule)) return null;
-  const bp = `k & ${OP_ROW.bpMask}`, w = recv === 'parserW' ? 'W' : '';
-  let run = at(bp);
-  if (form === 'b') { run = /^p\.callRuleW?\((p\..*)\)$/.exec(run)?.[1] ?? run; if (run === `p.parse${rule}${w}()` && K.pratt.has(rule)) run = `p.bp${w}_${rule}(${bp})`; }
+// The first key of a kept call made on the engine e (its receiver: recv), null: not kept.
+function keyGo(recv: string, e: GoEngine, to: CallTo): number | null {
+  const k = keptCall(KEPT_GO, to);
+  if (k === null) return null;
+  const { kind, rule, recognized } = k.run, bp = `k & ${OP_ROW.bpMask}`, runs = KEPT_GO!.runs;
+  if (!runs.has(recv)) runs.set(recv, []);
   // (one id for a call on every receiver: a record the cursor's recognizer made answers an engine's call of it)
-  const name = `${form} ${run.replace(/^p\.(bp|matchTemplate|matchTemplateCk)W_/, 'p.$1_').replace(/^p\.parse(\w+)W\(\)$/, 'p.parse$1()')}`;
-  let id = K.ids.indexOf(name);
-  if (id < 0) { id = form === 'r' ? 1 : 0; while (K.ids[id] !== undefined) id += 2; K.ids[id] = name; }
-  if (!K.runs.has(recv)) K.runs.set(recv, []);
-  K.runs.get(recv)![id] = run;
-  return id * (OP_ROW.bpMask + 1);
+  runs.get(recv)![k.id] = kind === 'rule' ? (recognized ? `p.rec${rule}()` : `p.parse${rule}${e.w}()`) : kind === 'power' ? (recognized ? e.bpFound(rule, bp) : `p.bp${e.w}_${rule}(${bp})`)
+    : recognized ? e.template(rule) : `p.matchTemplate${kind === 'cooked' ? 'Ck' : ''}${e.w}_${rule}()`;
+  return k.key;
 }
 // What candmemo.algo.ts KEPT CALLS asks of a receiver. The cursor's recognizers build nothing and touch no engine's flags (4: a record of theirs).
 function keptRuntimeGo(ir: ParserIR, recv: string): string {
@@ -2450,7 +2446,7 @@ function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
   const bpFn = `bp${E.w}_${r.name}`, nudFn = `nud${E.w}_${r.name}`;
   const ok = (s: NudState, n: string) => (s.form === '0' ? `return p.${E.lib('nudOk')}(${n}, ${s.tail}, ${s.capped})` : `return p.${E.lib('nudOkF')}(${n}, ${s.form}, ${s.tail}, ${s.capped})`);
   const nv = E.q.tplNode;
-  const keyOf = (on: true | undefined, rule: string, at: (bp: string) => string): string | null => { const k = on === undefined ? null : keyGo(E.recv, 'b', rule, at); return k === null ? null : `${k}`; }, bpAt = (a: string) => `p.${bpFn}(${a})`;
+  const keyOf = (on: true | undefined, kind: CallKind, rule: string): string | null => { const k = on === undefined ? null : keyGo(E.recv, E, { kind, rule, recognized: false, bp: 0 }); return k === null ? null : `${k}`; }, bpAt = (a: string) => `p.${bpFn}(${a})`;
   const L: PrattLowering = {
     opRow: `\t\trow := ${goRowAt(r, ids, 't.Lid')}`,
     ifAll: ifGo,
@@ -2494,7 +2490,7 @@ ${cases.map((c) => `\t\tcase ${c.idx}:\n${c.arms.map((a) => `\t\t\t${a}`).join('
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (c, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {${c.slash ? ' lm := len(p.lg)' : ''}
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
-`}${lvDeclGo(E.recv, r.lv?.nudTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${ck ? 'Ck' : ''}${E.w}_${hole}()`, undefined, keyOf(r.lv?.nudTpl, hole, () => `p.matchTemplate${ck ? 'Ck' : ''}${E.w}_${hole}()`))}
+`}${lvDeclGo(E.recv, r.lv?.nudTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${ck ? 'Ck' : ''}${E.w}_${hole}()`, undefined, keyOf(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole))}
 ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)} { ${E.push(nv)}; best = ${E.fin(rid, 'sb', E.off(nv), E.tokStart(nv))}; ${won(c)} } else { ${lostSlGo(lost(), c.slash)} }
 \t\t${wentGo(c.went, 'save')}p.back(save)
 \t}`,
@@ -2503,7 +2499,7 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)
     prefixForm: 'pbp.form',
     prefix: (c, commit) => `${commit ? '' : '\t'}if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCap && ` && ${preCap}`} {
 \t\t${lmGo(c.slash)}${commit ? `save := p.pos; sb := len(p.scratch); ${E.ckpt}\n\t\t` : ''}${E.leaf(op, 't')}; p.pos++
-${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, bpAt, 'pbp.rbp', keyOf(r.lv?.prefix, r.name, bpAt))}
+${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, bpAt, 'pbp.rbp', keyOf(r.lv?.prefix, 'power', r.name))}
 \t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${PLACE && !commit ? 'if bestPos > p.far { p.far = bestPos }; ' : ''}${wentGo(c.went, 'save')}${endSlGo(c.slash)}; ${lost()}; p.capped = false; return ${E.none} }
 \t\tif ${E.hit('operand', 'ook')}${commit ? '' : ` && ${beatsGo(c)}`} { ${E.push('operand')}; ${commit
       ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${wentGo(c.went, 'save')}${endSlGo(c.slash)}; ${lost()}`
@@ -2526,7 +2522,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
-${lvDeclGo(E.recv, r.lv?.postfixTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${E.w}_${hole}()`, undefined, keyOf(r.lv?.postfixTpl, hole, () => `p.matchTemplate${E.w}_${hole}()`))}
+${lvDeclGo(E.recv, r.lv?.postfixTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTemplate${E.w}_${hole}()`, undefined, keyOf(r.lv?.postfixTpl, 'template', hole))}
 ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${F.tpl.form}; continue LedLoop`)}
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
@@ -2540,7 +2536,7 @@ ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${F.tpl.form}; continu
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\t${E.push('left')}; ${E.leaf(op, 't', 'opEnd')}
 \t\tp.pos += opN
-${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, bpAt, 'infoRbp', keyOf(r.lv?.binary, r.name, bpAt))}
+${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, bpAt, 'infoRbp', keyOf(r.lv?.binary, 'power', r.name))}
 \t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; ${B.once ? `if ${B.once} { p.capped = true; p.form = form; return ${E.ok('left')} }; ` : ''}break }${B.refuseRight ? `\n\t\tif ${B.refuseRight} { ${wentGo(true, 'ledSave')}p.back(ledSave); p.scratch = p.scratch[:sb]; return ${E.none} }` : ''}
 \t\t${E.push('rhs')}
 \t\tleft = ${fin}
@@ -5798,7 +5794,7 @@ export const goTarget = defineParserTarget({
   trail: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = keepsCallsAs(portableIR(grammar, FACTS, opts.entries), opts);
-    KEPT_GO = ir.calls ? { counted: countedIn(ir), rules: new Set(ir.calls), pratt: new Set(ir.rules.filter((r) => r.kind === 'pratt' && prattTakesBp(r, ir)).map((r) => r.name)), ids: [], runs: new Map(), state: ir.rules.some((r) => r.kind === 'pratt') } : null;
+    { const K = keptCalls(ir); KEPT_GO = K && { ...K, runs: new Map(), state: ir.rules.some((r) => r.kind === 'pratt') }; }
     ENTRIES = ir.entries !== undefined;
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));

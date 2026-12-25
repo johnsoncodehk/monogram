@@ -8,6 +8,7 @@
 import { stripTypeScriptTypes } from 'node:module';
 import { emitParser, tsTarget } from '../src/emit.ts';
 import { CASES } from './portable-cases.ts';
+import entrytwice from './fixtures/entrytwice.ts';
 
 type Edit = [RegExp, string];
 const key = (by: string): Edit[] => [[/cfmHit\((\d+) \+ k\)/, `cfmHit($1 + (${by}))`], [/cfmNo(Call)?\((\d+) \+ k, s, m\)/, `cfmNo$1($2 + (${by}), s, m)`]];
@@ -95,6 +96,21 @@ for (const [what, { in: name, text, depth, edits }] of Object.entries(NESTS)) {
   for (const t of texts) if (read(kept, t) !== read(none, t)) fail(`lookrec: ${JSON.stringify(t)} is read otherwise with calls kept from the start`);
   const seen = texts.filter((t) => read(bad, t) !== read(none, t)).length;
   if (seen === 0) fail(`nothing shows the mistake "${what}"`); else console.log(`  ✓ ${what}: forgotten, ${seen} of ${texts.length} texts are refused at another place`);
+}
+// One node, one place in the tree: a match of no token is not kept, or two that stand side by side were one node. No text of a tree shows it, a builder
+// that changes a node or keeps data by it does.
+{
+  const src = emitParser(entrytwice, tsTarget, {}), what = 'a match of no token is made anew', text = `${'['.repeat(6)}a${']'.repeat(6)};`;
+  const mistake = src.replace(/if \(ok && pos === s\) \{/, 'if (false) {');
+  if (mistake === src) fail('entrytwice: the emitted parser does not ask whether a match took a token');
+  const twice = async (s: string, label: string): Promise<number> => {
+    const p = await import(`data:text/javascript;base64,${Buffer.from(`${stripTypeScriptTypes(s, { mode: 'transform' })}\n// entrytwice ${label}`).toString('base64')}`) as Parser, seen = new Set<unknown>();
+    const again = (x: unknown): number => (typeof x !== 'object' || x === null ? 0 : seen.has(x) ? 1 : (seen.add(x), Object.values(x).reduce((n: number, v) => n + again(v), 0)));
+    return again(p.parse(text));
+  };
+  const shipped = await twice(src, 'as shipped'), forgotten = await twice(mistake, what);
+  if (shipped > 0) fail(`entrytwice: ${shipped} nodes stand at two places of the tree of ${text}`);
+  if (forgotten === 0) fail(`nothing shows the mistake "${what}"`); else console.log(`  ✓ ${what}: forgotten, ${forgotten} nodes stand at two places of one tree`);
 }
 for (const [name, before, open, middle, close, after] of DEEP) {
   const p = await parser(name, 'as shipped, counted', COUNT), at = (d: number): string => before + open.repeat(d) + middle + close.repeat(d) + after;

@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { planKeptCalls } from './kept-calls.ts';
+import { type CallTo, planKeptCalls } from './kept-calls.ts';
 import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, innerTagTokenPlan, innerTagTokensOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
@@ -3297,17 +3297,17 @@ export function stepBody(s: Step, L: StepLowering): string {
       if (s.hole === undefined) return t;
       if (s.fmemo === undefined) throw new Error(`failure memo: a template with holes of ${s.hole} has no site: a fault of the generator`);
       const c = L.template(s.hole, s.fmemo, s.tpl);
-      return `(${t.includes(' && ') ? `(${t})` : t} || ${s.lv ? L.level(c, { rule: s.hole, bp: 0, at: () => c }) : c})`;
+      return `(${t.includes(' && ') ? `(${t})` : t} || ${s.lv ? L.level(c, { kind: 'template', rule: s.hole, recognized: !L.builds, bp: 0, site: s.fmemo }) : c})`;
     }
     case 'rule': case 'ruleBp': {
       const c1 = s.t === 'rule' ? (s.site !== undefined && L.site ? L.site(s.name, s.site) : L.rule(s.name, L.records?.rules.has(s.name) === true)) : L.ruleBp(s.name, s.bp);
-      const c0 = s.lv ? L.level(c1, callTo(s, c1, L)) : c1;
+      const c0 = s.lv ? L.level(c1, callTo(s, L)) : c1;
       const c = s.dfix !== undefined && L.builds ? L.dfix(c0, s.dfix) : c0;
       return s.acc !== undefined && L.builds ? L.acc(c, s.acc) : c;
     }
     case 'star': {
       const I = L.inner(), st = s.step;
-      const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true), callTo(st, '', I)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I, s.empty), I);
+      const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true), callTo(st, I)) : I.site(st.name, st.site, true)) : kept(s.fmemo, stepExpr(st, I, s.empty), I);
       return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, guardOf(s.guard, [st], L) ?? null, markOf(s, L));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
@@ -3378,9 +3378,7 @@ export function stepStmts(s: Step, L: StepLowering): string {
   }
 }
 
-/** A counted call: the rule it runs (a template: its holes'), the binding power it asks for (a target's expression), and the call at a power of that name. */
-export type CallTo = { rule: string; bp: number | string; at(bp: string): string };
-const callTo = (s: Extract<Step, { t: 'rule' | 'ruleBp' }>, call: string, L: StepLowering): CallTo => (s.t === 'rule' ? { rule: s.name, bp: 0, at: () => call } : { rule: s.name, bp: s.bp, at: (bp) => L.ruleBp(s.name, bp) });
+const callTo = (s: Extract<Step, { t: 'rule' | 'ruleBp' }>, L: StepLowering): CallTo => ({ kind: s.t === 'rule' ? 'rule' : 'power', rule: s.name, recognized: !L.builds, bp: s.t === 'rule' ? 0 : s.bp });
 
 // ── The candidate dispatch: one walk over a Dispatch, rendered by every target ──
 // A DispatchLowering spells a `lid` / `kid` section's switch on the buffered token (each case: its

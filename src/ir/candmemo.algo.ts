@@ -77,7 +77,7 @@ import { type int, type idx, type bool, type toks } from './algo-ts-prelude.ts';
    `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS).
    `start`: two leds share a start (parser-ir.ts ledStarts).
    `calls`: what calls came to is kept too (KEPT CALLS below); `sites`: the count of sites, before the calls' keys; `ends`, `flags`: the two cells a call's record has more; `mixed`: calls are kept, and a site or a pick asks for levels while they are not; `look`: a record holds the extent (not where calls alone are kept: no document keeps them); `tell`: a hit asks more than the key's first cells; `word`: the parse has a context word (asked where there is no site); `bias`, `many`: candmemo-family.ts CALL_BIAS, CALL_MANY. */
-declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool; reach: bool; cell: int; calls: bool; mixed: bool; look: bool; tell: bool; word: bool; sites: int; ends: int; flags: int; bias: int; many: int };
+declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool; reach: bool; cell: int; calls: bool; mixed: bool; look: bool; tell: bool; word: bool; empty: bool; sites: int; ends: int; flags: int; bias: int; many: int };
 
 /* The storage: the newest record in the bucket of first cell s (-1 none) and its replacement, the bucket count
    (0 before the first record), the buckets doubled (at least 4, all -1: a file that keeps one or two pays for no more), cell f of record r (written
@@ -176,6 +176,8 @@ export declare function reachOut(): int;
    The levels exactly: ON, cfmLow is the least levels left since the innermost kept call began, so a call used what was left less that, and what
    a site used is at most as much. Below 0: not known, for an attempt begun before (as all it holds count from there), so
    its outcome is not kept. (0 is a call that used them all: kept, or a nest as deep as the limit would double.) A failure kept before counts as many levels as the budget had left at its end: at least what it used, so it answers less often, never wrongly.
+
+   A match of no token is not kept either ($.empty: only the entry has one, where a rule names it): the calls inside it are, so none doubles.
 
    A match that read no counted call is not kept: it is cheaper to read again. (Not one of few tokens: `- - - - a` can be read to its end and come out as `-`.) The store drops all it holds when it is full, as it does with failures alone.
 
@@ -288,6 +290,13 @@ export function cfmKept(k: int): bool {
     if (looking > 0) cfmReach = reachOut();
   }
   cfmR = -1;
+  if ($.empty) {
+    // (made anew: two can stand side by side, and one node would be in the tree twice)
+    if (ok && pos === s) {
+      if (low < cfmLow) cfmLow = low;
+      return ok;
+    }
+  }
   if (!ok || cfmLow < cfmLeft()) {
     if ($.look) {
       cfmNo($.sites + k, s, m);
