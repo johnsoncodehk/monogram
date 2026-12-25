@@ -30,7 +30,7 @@ import { ASSIGN, mendQuotes, quoteRows } from './mend-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { ATOM, type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Printed, type R, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, continuesAt, examinedUnits, exitsWhereBodyStops, failRead, farClass, info, intersect, leadIn, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, type ReadWalk, readWalk, union, walkPasses, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -525,7 +525,8 @@ class LexScan {
   // a few units). The fixed leading items of the pattern are walked as the matcher took them, so
   // an attempt that failed among them reports only what it read there; past them, the attempt
   // read at most up to and including the first unit no path can go past, or the end of the source.
-  readEnd(t: LexTok): Fn {
+  // `walk` (the relex's look plan): a read a line feed does not bound is followed state by state instead (lineWalk).
+  readEnd(t: LexTok, walk: ReadWalk | null = null): Fn {
     const name = readEndName(t.name);
     const end1 = add(len('s'), I(1));
     const doc = `${t.name}: where what a failed attempt at p read ends.`;
@@ -536,6 +537,7 @@ class LexScan {
       case 'line': return mk([ret(add('p', litLen(t.prefix)))]);
       case 'run': return mk([ret(add('p', I(1)))]);
       case 'runBail': case 'pattern': {
+        if (walk !== null) return mk(this.walkReads(walk));
         const items = typeof t.pattern !== 'string' && t.pattern.type === 'seq' ? t.pattern.items : [t.pattern];
         const body: Stmt[] = [let_('q', 'p')];
         let k = 0;
@@ -577,6 +579,41 @@ class LexScan {
         return mk(body);
       }
     }
+  }
+
+  // Where the reads of `w` (lex-match-plan.ts readWalk) from p end: one past the first unit no state goes on after.
+  private walkReads(w: ReadWalk): Stmt[] {
+    const many = w.rows.length > 1;
+    type Out = { set: CSet; wide: boolean; to: number };
+    const test = (e: Out): Expr => {
+      const t = e.set.length > 2 ? inSet(this.unitSet(e.set), 'c') : inRanges('c', e.set);
+      return !e.wide ? t : e.set.length ? or(t, ge('c', I(128))) : ge('c', I(128));
+    };
+    const states = w.rows.map((row, s): Stmt[] => {
+      const taken = row.reduce((a, e) => union(a, e.set), [] as CSet);
+      // every unit has one outcome: a state, or the end of the read; the one with the longest test is the rest
+      const outs: Out[] = [...row, { set: intersect(complement(taken), [[0, 127]]), wide: !row.some((e) => e.wide), to: -1 }].filter((e) => e.set.length > 0 || e.wide);
+      const cost = (e: Out): number => e.set.length + (e.wide ? 1 : 0);
+      const last = outs.reduce((a, e) => (cost(e) > cost(a) ? e : a)), self = outs.find((e) => e.to === s);
+      const go = (e: Out): Stmt[] => (e.to < 0 ? [BREAK] : e === self ? [] : [set('st', I(e.to))]);
+      const tail = self && last !== self ? [if_(not(test(self)), go(last))] : go(last);
+      return outs.filter((e) => e !== last && e !== self).reduceRight<Stmt[]>((rest, e) => [if_(test(e), go(e), rest.length ? rest : undefined)], tail);
+    });
+    return [
+      let_('q', 'p'),
+      ...(many ? [let_('st', I(0))] : []),
+      while_(lt('q', len('s')), [
+        let_('c', code('q')),
+        ...(many ? states.reduceRight<Stmt[]>((rest, body, s) => (s === states.length - 1 ? body : [if_(eq('st', I(s)), body, rest)]), []) : states[0]!),
+        set('q', add('q', I(1))),
+      ]),
+      ret(add('q', I(1))),
+    ];
+  }
+
+  // Where the attempts that decided the end p of a match of t read to.
+  readOver(t: LexTok, walk: ReadWalk): Fn {
+    return { ...sig(readOverName(t.name), `${t.name}: where what decided the end p of a match read ends.`, [if_(lt('p', I(0)), [ret(I(0))]), ...this.walkReads(walk)]), cold: true };
   }
 
   // A pattern match that consumed nothing is no token. An identifier's pattern match is checked
@@ -784,6 +821,19 @@ const FREE_OVER = 2;
 export const readEndName = (tok: string): string => `lexReadEnd${ident(tok)}`;
 // What a failed attempt of t reads to: its read-end routine, or, for a line comment, which fails in its prefix, the prefix.
 export type ReadEnd = { fn: string } | { lit: string };
+const readOverName = (tok: string): string => `lexReadOver${ident(tok)}`;
+// The units a token's reads can pass bound a read by its line where a line feed is none of them. Where it is one (a value
+// whose quoted part may hold an escaped line end, a name looked at up to the end of its line), reading on through that set
+// runs to the end of the file from any such token, and every edit would lex from the file's first one: the read is followed
+// state by state. Null: the set does.
+const walks = new WeakMap<object, Map<string, ReadWalk | null>>();
+export function lineWalk(t: LexTok, from: 'start' | 'end'): ReadWalk | null {
+  if ((t.kind !== 'pattern' && t.kind !== 'runBail') || typeof t.pattern === 'string') return null;
+  const known = walks.get(t.pattern) ?? new Map<string, ReadWalk | null>();
+  walks.set(t.pattern, known);
+  if (!known.has(from)) known.set(from, intersect(examinedUnits(t.pattern), [[10, 10]]).length > 0 ? readWalk(t.pattern, from) : null);
+  return known.get(from)!;
+}
 const readEndOf = (t: LexTok): ReadEnd => (t.kind === 'line' ? { lit: t.prefix } : { fn: readEndName(t.name) });
 
 /** The relex window's lookahead plan of a grammar's lexer.
@@ -792,14 +842,15 @@ const readEndOf = (t: LexTok): ReadEnd => (t.kind === 'line' ? { lit: t.prefix }
  *  another candidate: its candidates in order up to the last such one (`tok` null for
  *  punctuation), that one with the name of its read-end routine, of the source and a position, (the exclusive
  *  end of what its failed attempt at p read), or with the literal it reads at most from p. `over`: the tokens whose match can read past their
- *  end + 1. `reach`: every unit any of those reads can go past.
+ *  end + 1 (`fn`: the routine that says where to, of the source and the end; null: through the units `examined` from one of
+ *  `trig`). `reach`: every unit any of those reads can go past.
  *  With `total`, the plan of the total lexer (the emit option `recovery`): its arms are tried in its own
  *  order, the scanned tokens, then the unterminated forms (`open`: a token of the kind `tok`, flagged, made
  *  where that kind's own scan failed), then the punctuation; and every arm ends in a token (the character
  *  no token begins with), so a failed attempt decides a token wherever it is in its arm. */
 export type LookPlan = {
   arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: ReadEnd | null }[] }[];
-  over: { tok: string; trig: CSet; examined: CSet }[];
+  over: { tok: string; trig: CSet; examined: CSet; fn: string | null }[];
   reach: CSet;
   // (total) the kinds with an unterminated form
   opens: string[];
@@ -840,7 +891,7 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
         : i < cands.length ? { tok: opens[i - toks.length]!.name, open: true, readEnd: noted[k] ? { fn: readEndName(cands[i]!.name) } : null }
         : { tok: null, open: false, readEnd: null })),
     });
-    for (let k = 0; k <= lastNoted; k++) if (noted[k]) reachSet = union(reachSet, looks[idx[k]!]!.examined);
+    for (let k = 0; k <= lastNoted; k++) if (noted[k]) { const w = lineWalk(cands[idx[k]!]!, 'start'); reachSet = union(reachSet, w ? walkPasses(w) : looks[idx[k]!]!.examined); }
   };
   for (const a of arms) armOf(a.bytes, a.indices, false);
   armOf(null, fallbackIndices, !!ir.identToken);
@@ -855,7 +906,11 @@ export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
   }
   toks.forEach((t, i) => {
     const l = looks[i]!;
-    if (l.over > FREE_OVER && l.trig.length > 0) { plan.over.push({ tok: t.name, trig: l.trig, examined: l.examined }); reachSet = union(reachSet, l.examined); }
+    if (l.over <= FREE_OVER || l.trig.length === 0) return;
+    const walk = lineWalk(t, 'end');
+    if (walk !== null && walk.rows[0]!.length === 0) return;   // nothing is read on after the unit at the end
+    plan.over.push({ tok: t.name, trig: l.trig, examined: l.examined, fn: walk ? readOverName(t.name) : null });
+    reachSet = union(reachSet, walk ? walkPasses(walk) : l.examined);
   });
   plan.reach = reachSet;
   return plan;
@@ -2260,12 +2315,13 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     if (ir.container) b.fns.push(...containerFns(ir.container));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
-    for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
+    for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t, lineWalk(t, 'start')));
+    for (const o of lexLookPlan(ir).over) if (o.fn !== null) { const t = scannedTokens(ir).find((d) => d.name === o.tok)!; b.fns.push(b.readOver(t, lineWalk(t, 'end')!)); }
     // the total relex's (relex-family.ts relexTotalFns): its plan notes more failed scans, the unterminated forms' too
     if (open) {
       const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd !== null && 'fn' in c.readEnd));
-      for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
-      for (const t of openScans(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
+      for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t, lineWalk(t, 'start')));
+      for (const t of openScans(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t), lineWalk(openTok(t), 'start')));
     }
     if (open && cutQuotes(ir).length) b.fns.push(quoteCutFn(ir, b), ...quoteEndFns(ir, (name) => b.fns.find((f) => f.name === name)!));
     if (open) for (const t of openScans(ir)) {

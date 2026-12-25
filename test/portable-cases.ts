@@ -22,6 +22,8 @@ import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
 // (a raw element whose close tag is not finished, in a component body and in a page)
 const TYPED_RAW = ['component C() { <style></style x }', 'component C() { <style></sty }', 'component C() { <a><style></styl <b/></a> }', 'component C() { <style>a</style x }'];
 const TYPED_PAGE = ['<div><textarea></textarea <p>a</p></div>', '<div><textarea>a</texta<p>b</p></div>', '<div><style>a</style <b>c</b></div>'];
+// (a quote open to the end of its line, and over escaped line ends: the next character may close it further on)
+const TYPED_QUOTE = ['a = "b;\nc(d);\ne = "f";\n', 'a = "b\\\nc(d);\ne = f;\n', "a = 'b\\\r\nc(d);\\\ne = f;\n", 'a = "b\\\\\\\n\\\nc = d;\n'];
 const inertRows = (rows: [string, string][], accepted: boolean): string[] => rows.filter(([, reading]) => (reading !== 'reject') === accepted).map(([src]) => src);
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
@@ -741,6 +743,7 @@ export const CASES: Case[] = [
     // identifiers, the decimal/hex number family with a boundary, both-quote strings —
     // compiled to a backtracking-free matcher in all three targets.
     grammar: 'richtokens', path: './fixtures/richtokens.ts',
+    typed: ['a "b\nc 1 /* d */\ne "f" g', "a 'b\\\nc\\\\\nd 1 // e\nf", 'a /* b\nc "d"\ne * f'],
     accept: [
       '123', '0xFF', '1_000_000', '3.14', 'foo', 'bar_$x9', '"hi"', "'single'",
       '"esc\\"q\\n"', '123 0xa foo "s" 3.14', '0xDEADbeef 42 _id $x cafe // line\n 7',
@@ -767,6 +770,7 @@ export const CASES: Case[] = [
     // brace-depth stack — adjacent/multiple holes, exprs in holes, nested templates, and a
     // nested `{…}` object inside a hole (which must NOT close the hole).
     grammar: 'templatejs', path: './fixtures/templatejs.ts',
+    typed: ['f("b\nc);\nvar d = `e`;', 'f("b\\"c);\nvar d = `e${"g}`;\nh;', 'var a = "b\\\nc";\nvar d = e;'],
     accept: [
       'var a = `hello`;', 'var b = `hi ${name}!`;', 'var c = `${x}${y}`;',
       'var d = `a${ x + 1 }b${ y * 2 }c`;', 'var e = `outer ${ `inner ${z}` } end`;',
@@ -1182,6 +1186,7 @@ export const CASES: Case[] = [
     // ASCII corpus only (byte-based go/rust use UTF-8 offsets, identical to the JS oracle's
     // UTF-16 offsets for ASCII; non-ASCII offset units differ inherently).
     grammar: 'javascript', path: '../javascript.ts', goals: jsGoals(true),
+    typed: TYPED_QUOTE,
     accept: [
       'var x = 1, y = 2;', 'function f(a, b) { return a + b; }', 'const g = (x) => x * 2;',
       'x => x + 1;', 'a ? b : c;', 'a.b.c();', 'f(g(1, 2), 3);', '[1, 2, 3].map(f);',
@@ -1316,6 +1321,7 @@ export const CASES: Case[] = [
     // The real typescript.ts grammar — the second, most complex full language proving the
     // agnostic emitter (types, generics, interfaces, enums, assertions, variance). ASCII.
     grammar: 'typescript', path: '../typescript.ts',
+    typed: TYPED_QUOTE,
     accept: [
       'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...NO_IN_HEADS.prefixLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
       ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...NUMERIC_FRACTION.accept, ...RESTRICTED_FORMS.accept, ...COALESCE_MIX.accept, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.accept, ...JS_AWAIT_RETURN_SUPER.jsReject,
@@ -1820,7 +1826,7 @@ export const CASES: Case[] = [
     // the whole text dialect: and directives (derived openers, heads lexed as code, bodies lexed as
     // children, continuations after a body; a code block): test/fixtures/textdialect.ts
     grammar: 'textdialect', path: './fixtures/textdialect.ts',
-    typed: TYPED_RAW,
+    typed: [...TYPED_RAW, 'component C(a) { const b = "c\\\nd; <p>e</p>; }', "component C(a) { f('b\n); <p>c</p>; }"],
     accept: [
       'component C(a) { <p>@if (a) {y}</p>; <p>@if x</p>; <p>@iffy (a)</p>; <p>a@if (a) {y}</p>; <p>x y@if (a) {z}</p>; }',
       'component C(a) { <p>@for await (i of a) {y}</p>; <p>@for awaits (i)</p>; <p>@{ const q = 1; <b/> }</p>; }',
@@ -1994,6 +2000,7 @@ export const CASES: Case[] = [
     // Tokens that read before their start (lex-family.ts: lineStart, lookbehind) and a repeat of
     // two widths the pattern backs up into, in every target's string units.
     grammar: 'anchortokens', path: './fixtures/anchortokens.ts',
+    typed: ["a 'b\n%c d@1\n#e\nf", "'a''b\n%c ''\n'd' e", "a 'b''\n%é\n'c"],
     accept: [
       '%a', 'a\n%b', 'a\r%b', 'a\u2028%b', 'a\u2029%é', '%a\r\n%b\n\n%c', 'a #note\nb', '#note', 'a\t#n', 'a#b', 'é#あ', 'あ#b#c',
       'a@1', 'é@22', 'あ@3 b@4', "'it''s'", "''", "''''", "'a''b''' c", "'é''あ'", "a 'q' #n", "'#' a#b",
@@ -2166,6 +2173,7 @@ export const CASES: Case[] = [
   },
   {
     grammar: 'gitconfig', path: '../gitconfig.ts',
+    typed: ['[a]\nb = "c\nd = e\n[f "g"]\nh = i\n', '[a]\nb = c "d\\\ne = f\ng = "h"\n', '[a "b\nc = d\n[e]\nf = g # h\n', '[a]\nb = c\\\n"d \\\\\\\ne\nf = g\n', '[a]\nb \\\nc = "d\\\r\ne = f\n'],
     accept: GITCONFIG_ACCEPTED.map(([text]) => text),
     reject: GITCONFIG_REJECTED.map(([text]) => text),
   },
