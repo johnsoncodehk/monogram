@@ -25,9 +25,9 @@
   "rust": 40
  },
  "javascript": {
-  "typescript": 629,
-  "go": 629,
-  "rust": 629
+  "typescript": 978,
+  "go": 978,
+  "rust": 978
  },
  "nestedprogram": {
   "typescript": 2,
@@ -55,14 +55,14 @@
   "rust": 101
  },
  "typescript": {
-  "typescript": 176,
-  "go": 176,
-  "rust": 176
+  "typescript": 525,
+  "go": 525,
+  "rust": 525
  },
  "typescriptreact": {
-  "typescript": 2076,
-  "go": 2076,
-  "rust": 2076
+  "typescript": 2424,
+  "go": 2424,
+  "rust": 2424
  },
  "vuesfc": {
   "typescript": 362,

@@ -378,6 +378,8 @@ const CUT_FLOOR: Record<string, number> = { typescriptreact: 25, typescript: 11,
 const CUT_MORE = 4;
 const cutsAsked = (g: string, mode: Mode, edits: number): number => (mode === 'raw' && edits >= 2000 ? Math.ceil((CUT_FLOOR[g] ?? 0) * edits / 1000) : 0);
 const WRAPS = [['{\n', '}\n'], ['<i>', '</i>\n']] as const;
+// The text as the body of a function that stands in an expression: its rows are made by the recording forms of the operator rules.
+const EXPR_WRAPS = [['(function () {\n', '})();\n'], ['f(a, () => {\n', '}).g(1);\n'], ['x = [1, { m() {\n', '} }];\n'], ['x = class { m() {\n', '} };\n'], ['x = a ? b : function () {\n', '};\n'], ['x = a + (b => {\n', '});\n']] as const;
 const BLOCKS = ['{', '{', '<i>', '(', '- ', '<i a=', '{a('];
 const OPENS = ['(', '[', '{', '"', "'", '`', '`${', '/*', '<', '<i>', '<i a="b', '<!--', ')', ']', '}', '>', '</i>', '=', '/', '- ', '? ', '|\n', '<i a=', '<i ', '</i', '</', '{a(', '<i>{', '{a && <i'];
 type Hold = { at: number; end: number; old: string; left: number } | null;
@@ -531,6 +533,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
     if (N !== null) { perSession = Math.min(perSession, 8); t0 = deepText(rnd, P, lib, N); }
     // (held: half of the texts are one block or element, so that what lies behind a break is rows of a list inside a list)
     if (mode === 'held' && rnd(2) === 0) for (const [a, b] of WRAPS) if (freshOf(lib, a + t0 + b) !== null) { t0 = a + t0 + b; break; }
+    if ((mode === 'held' || mode === 'valid') && rnd(3) === 0) { const [a, b] = pick(rnd, EXPR_WRAPS); if (freshOf(lib, a + t0 + b) !== null) t0 = a + t0 + b; }
     const log: Edit[] = [], undo: Edit[] = [];
     // One session in four opens a new document (OPENINGS) and puts the text in by the call that makes its first edit: the
     // first parse that is refused then follows a tree nothing can be reused of.
