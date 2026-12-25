@@ -103,7 +103,7 @@ export const STEP_FIELDS: StepFields = {
   star: { step: 'read', empty: 'not', ...BODY }, opt: { steps: 'read', ...BODY }, sep: { elem: 'read', delim: 'read', accSep: 'read', ...BODY }, seq: { steps: 'read', share: 'not', some: 'not' },
   alt: { branches: 'read', branchNames: 'not', firsts: 'not', predictive: 'not', clean: 'not', lead: 'not', or: 'not', share: 'not', fmemos: 'not' },
   look: { id: 'read', is: 'not', pair: 'not' }, ahead: { set: 'not', is: 'not' }, aheadCtx: { set: 'read', is: 'not' }, cut: { test: 'not', ahead: 'read' },
-  adjacent: {}, sameLine: { flag: 'read' }, assignTarget: { ctx: 'read', mask: 'read' }, ctx: { keep: 'read', set: 'not', steps: 'read', share: 'not' }, when: { mask: 'read', val: 'not', goal: 'read' },
+  adjacent: {}, sameLine: { flag: 'read' }, assignTarget: { ctx: 'read', mask: 'read', since: 'not' }, ctx: { keep: 'read', set: 'not', steps: 'read', share: 'not' }, when: { mask: 'read', val: 'not', goal: 'read' },
   mk: { steps: 'read', close: 'not' }, mkTest: { op: 'read' }, follow: { open: 'not', close: 'not', set: 'not' }, passed: {},
   recode: { text: 'read', open: 'read', close: 'read' }, retag: { open: 'read', sig: 'read' },
 };

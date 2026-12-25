@@ -114,7 +114,7 @@ if (!HAS_GO) console.log('  go: (toolchain absent — skipped)');
 if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 
 // Each variant says the other's field is absent, so a reader may ask either variant for it.
-export type Outcome = { ok: true; cst: string; err?: undefined } | { ok: false; err?: string; stop?: string; cst?: undefined };
+export type Outcome = { ok: true; cst: string; err?: undefined } | { ok: false; err?: string; stop?: string; stopped?: string; at?: number; cst?: undefined };
 export function runProc(cmd: string, args: string[], src: string): Outcome {
   const r = spawnSync(cmd, args, { input: src, encoding: 'utf8', maxBuffer: 32 << 20 });
   if (r.status !== 0) return { ok: false, err: (r.stderr ?? '').replace(/\n$/, '') };
@@ -669,7 +669,7 @@ export async function prepareAll(cases: Case[] = selectedCases(), recovery: true
       const key = goal === undefined && entry === undefined ? src : `${goal}\0${entry}\0${src}`;
       let o = memo.get(key);
       if (o === undefined) {
-        try { o = { ok: true, cst: canon(oracle.parse(src, { goal, entry })) }; } catch (e) { o = { ok: false, err: errText(e), stop: parseErr(e) }; }
+        try { o = { ok: true, cst: canon(oracle.parse(src, { goal, entry })) }; } catch (e) { o = { ok: false, err: errText(e), stop: parseErr(e), stopped: (e as { stopped?: string }).stopped, at: (e as { at?: number }).at }; }
         memo.set(key, o);
       }
       return o;

@@ -7,8 +7,10 @@ import { type bool, type idx, type int, type lid, type tok, type toks } from './
    punctuation literals that begin as it does), whose tokens the parser may read in another form
    than the lexer's (a relex): a skip may not rest on a stretch that holds one (slashIn).
    `end`: the target keeps an end token behind the list (cursor-family.ts END_TOKEN), so the token at
-   pos is read without asking whether there is one. */
-declare const $: { slash: bool; end: bool };
+   pos is read without asking whether there is one.
+   `place`: the grammar's errors name their exact place (ParserIR.guards, place.algo.ts). `still`: back asks first
+   whether the position moved at all: fewer instructions in TypeScript and Go, more in Rust (docs/MEASUREMENT.md). */
+declare const $: { slash: bool; end: bool; place: bool; still: bool };
 
 /* The engine's fields (each target keeps them under these names): the position, the token list,
    and the look extent: peekEnd one past the latest peek, maxLook the furthest token peeked before
@@ -17,6 +19,10 @@ declare let pos: idx;
 declare let toks: toks;
 declare let peekEnd: idx;
 declare let maxLook: idx;
+/* With `$.place`: the furthest position held before a move back that gave tokens up, and in a run for the place
+   of an error more than 0 (place.algo.ts). */
+declare let far: idx;
+declare let placing: int;
 /* Set by a commit point the running arm reaches with its `ahead` next (cutAt); the arm's cut
    candidate (parser-ir.ts PrattRule.nudCut) clears it before the arm, reads it after, and puts back
    the one it found (an arm inside the arm has its own). */
@@ -32,8 +38,28 @@ declare let slRan: idx;
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 // @inline @method
 export function back(sp: idx): void {
+  if ($.place) {
+    if ($.still) {
+      if (pos === sp) return;
+    }
+    if (pos > far) far = pos;
+  }
   if (peekEnd > maxLook) maxLook = peekEnd;
   pos = sp;
+}
+
+// back where nothing was given up.
+// @inline @method
+export function unread(sp: idx): void {
+  if (peekEnd > maxLook) maxLook = peekEnd;
+  pos = sp;
+}
+
+// A target check behind n literals refused: nobody took them.
+// @method
+export function untake(n: int): bool {
+  unread(pos - n);
+  return false;
 }
 
 // One past the furthest token the current entry examined.
@@ -183,13 +209,21 @@ export function closeAt(open: lid, close: lid): idx {
     if (v - 1 < toks.length) return v - 1;
     return toks.length;
   }
-  if (v === 0 - 1 && bmNoneOk()) return toks.length;
+  if ($.place) {
+    if (v < 0 && bmNoneOk()) return toks.length;
+  } else {
+    if (v === 0 - 1 && bmNoneOk()) return toks.length;
+  }
   return bmScan(open, close, toks.length);
 }
 
 // Each target's: whether the tokens stop before the text ends (relex-family.ts THE CUT): what closes nothing here may be closed past them.
 // @method @reads
 export declare function cutEnd(): bool;
+
+// In a run for the place of an error, a bracket that nothing closes: whether to run its candidate (place.algo.ts).
+// @method
+export declare function opened(): bool;
 
 // The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`
 // step are followed by steps that must begin with a token of tokenSets[set]: false when the token
@@ -217,6 +251,9 @@ export function follow(open: lid, close: lid, set: int): bool {
   } else {
     if ($.slash) {
       if (cutEnd()) return true;
+    }
+    if ($.place) {
+      if (placing > 0) return opened();
     }
   }
   if (e > maxLook) maxLook = e;
@@ -249,7 +286,11 @@ export function closesBefore(open: lid, close: lid, end: idx): bool {
     return m + 1 < end && !slashIn(pos, m);
   } else {
     if (v > 0) return v < end;
-    if (v === 0 - 1 && bmNoneOk()) return false;
+    if ($.place) {
+      if (v < 0 && bmNoneOk()) return false;
+    } else {
+      if (v === 0 - 1 && bmNoneOk()) return false;
+    }
     return bmScan(open, close, end) + 1 < end;
   }
 }

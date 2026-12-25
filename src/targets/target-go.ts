@@ -13,10 +13,11 @@ import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slas
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
-import { cfmCells, emitCandMemoFamily, hasFailMemo } from '../ir/candmemo-family.ts';
+import { cfmCells, emitCandMemoFamily, hasFailMemo, keepsReach } from '../ir/candmemo-family.ts';
+import { emitPlaceFamily, placePairs } from '../ir/place-family.ts';
 import { inKey } from '../ir/kept.ts';
 import { emitPickFamily, deepQuant, pickCells, pickEpochEnd } from '../ir/pick-family.ts';
 import { emitRoomFamily } from '../ir/room-family.ts';
@@ -262,8 +263,11 @@ const memoFnGo = (recv: string, site: number, cond: string, end = 'cfmEnd'): str
 };
 // A candidate that may read a slash (Cand.slash): its mark lm, the log's length at
 // its start; its comparison settles it first (trail.algo.ts won) and the branch that did not take it undoes it (ended).
+// Whether the grammar's errors name their exact place (ParserIR.guards; the TS target's PLACE): a candidate that wins gave nothing up.
+let PLACE = false;
+const wonBackGo = (at: string) => (PLACE ? `; p.${goLib('unread')}(${at})` : ''), lostBackGo = (at: string) => (PLACE ? `; p.back(${at}) }` : ` }; p.back(${at})`);
 const candGo = (recv: string, c: Cand, win: string, lost: string) =>
-  `{ ${lmGo(c.slash)}${memoOpenGo(recv, c.site, c.cond, c.slash)}if ${memoCondGo(recv, c.site, c.cond, 'save', 'cfmEnd', c.slash)} && ${beatsGo(c)} { ${win} } else { ${lostSlGo(lost, c.slash)} }; p.back(save) }`;
+  `{ ${lmGo(c.slash)}${memoOpenGo(recv, c.site, c.cond, c.slash)}if ${memoCondGo(recv, c.site, c.cond, 'save', 'cfmEnd', c.slash)} && ${beatsGo(c)} { ${win}${wonBackGo('save')} } else { ${lostSlGo(lost, c.slash)}${lostBackGo('save')} }`;
 const lmGo = (sl: boolean) => (sl ? 'lm := len(p.lg); ' : '');
 const beatsGo = (c: Cand) => (c.slash ? `p.${goLib('won')}(${beats(c, 'p.pos', BEST_GO)}, bestPos, lm)` : beats(c, 'p.pos', BEST_GO));
 const lostSlGo = (lost: string, sl: boolean) => (sl ? `${lost}; p.${goLib('ended')}(lm)` : lost);
@@ -282,8 +286,8 @@ const memoRecGo = (site: number, cond: string) => `(p.${goLib('cfmTry')}(${site}
 // (with the trail: the committed arm that matched is settled and kept: won(true, ..))
 const cutCandGo = (recv: string, c: Cand, win: string, lost: string, ret: string, fail: string) =>
   `{ ${lmGo(c.slash)}pc := p.cutHit; p.cutHit = false; ${memoOpenGo(recv, c.site, c.cond, c.slash)}ok := ${memoCondGo(recv, c.site, c.cond, 'save', 'cfmEndCut', c.slash)}; h := p.cutHit; p.cutHit = pc
-\t\tif h { if ok { ${c.slash ? `p.${goLib('won')}(true, bestPos, lm); ` : ''}${ret} }; ${endSlGo(c.slash)}; ${lost}; ${fail} }
-\t\tif ok && ${beatsGo(c)} { ${win} } else { ${lostSlGo(lost, c.slash)} }; p.back(save) }`;
+\t\tif h { if ok { ${c.slash ? `p.${goLib('won')}(true, bestPos, lm); ` : ''}${ret} }; ${PLACE ? 'if bestPos > p.far { p.far = bestPos }; ' : ''}${endSlGo(c.slash)}; ${lost}; ${fail} }
+\t\tif ok && ${beatsGo(c)} { ${win}${wonBackGo('save')} } else { ${lostSlGo(lost, c.slash)}${lostBackGo('save')} }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
 // PREDICTIVE arms are joined on one line: Go's semicolon insertion after a line-final `}` would
@@ -470,7 +474,7 @@ let goLibUses = new Set<string>();
 const GO_LIB_DEPS: Record<string, string[]> = {
   sepByR: ['matchLitR'], sepByCR: ['matchLitR'], altLitR: ['matchLitR'], nllBlockedW: ['headLeafTextW'],
   follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], closeAt: ['bmAt', 'bmScan'], closesBefore: ['bmAt', 'bmScan'], bmScan: ['bmAt', 'bmPut', 'bmNoneOk', 'bmNoneSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], nthIn: ['inTokenSet'], matchComp: ['gtOp'],
-  star: ['reset'], starIn: ['ahead', 'reset'], starInL: ['ahead'], starInC: ['ahead'], opt: ['reset'],
+  untake: ['unread'], star: ['reset'], starIn: ['ahead', 'reset'], starInL: ['ahead'], starInC: ['ahead'], opt: ['reset'],
   sepBy: ['reset', 'matchLit'], sepByL: ['matchLit'], sepByC: ['matchLit'], altLit: ['matchLit'],
   starInW: ['ahead'], starInLW: ['ahead'], starInCW: ['ahead'],
   sepByW: ['litW', 'litTt'], sepByLW: ['litW', 'litTt'], sepByCW: ['litW', 'litTt'], altLitW: ['litW', 'litTt'],
@@ -520,7 +524,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     dfix: (call) => `p.dfix(p.rpPos(), ${call})`,
     moved: (cond) => `func() bool { q := p.pos; return (${cond}) && p.pos > q }()`,
     some: (cond, more) => `func() bool { q := p.pos; return (${cond}) && (p.pos == q || ${more}) }()`,
-    assignTarget: (mask) => `(p.form & ${mask}) != 0`,
+    assignTarget: (mask, since) => (PLACE ? `((p.form & ${mask}) != 0 || p.${goLib('untake')}(${since}))` : `(p.form & ${mask}) != 0`),
     accRun: (cond, af) => `p.accEnd(p.accSwap(${af.init}), ${cond}, ${af.low}, ${af.last})`,
     // A clean body (Step.clean) is attempted without a mark (starC / optC / sepByC). A body that
     // fails with leaves only (MarkForm 'leaves') takes the L forms: the position and the scratch
@@ -563,8 +567,8 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
       // beat, as its children do (by rows, not by slots: the test is the table's own lengths).
       const rows = rec ? `p.${goLib('rowsDown')}(ct, tm); ` : '';
       const tries = branches.map((b) => (f === 'R'
-        ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
-        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''} }; p.back(p0) }`));
+        ? `if ${b} && (!won || p.pos > e) { ${win}${PLACE ? `; p.${goLib('unread')}(p0) } else { p.back(p0) }` : ' }; p.back(p0)'}`
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win}${wonBackGo('p0')} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''}${lostBackGo('p0')} }`));
       return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${rec ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
     },
     // Same-line `} else if`: newlines break Go ASI.
@@ -580,7 +584,9 @@ function lookFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean):
   return ir.lookaheads.map((body, id) => {
     if (ir.forms.cursorOnly.looks[id] !== onCursor) return '';
     const builds = ir.forms.lookBuilds[id]!;
-    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${builds ? e.reset : 'p.back(sp)'}; return r }\n`;
+    // (with the place, as the TS target's: a lookahead's tokens nobody took, but where it says what is wanted and refuses)
+    const flat = !PLACE || looksFlat(body), held = !flat && keepsReach(ir), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = builds ? e.reset : PLACE ? `p.${goLib('unread')}(sp)` : 'p.back(sp)';
+    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'}${flat ? '' : ' f := p.far;'}${held ? ' p.looking++;' : ''} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${held ? 'p.looking--; ' : ''}${wants ? `if !r { ${builds ? e.reset : 'p.back(sp)'}; return r }; ` : ''}${undo}${flat ? '' : '; p.far = f'}; return r }\n`;
   }).join('');
 }
 function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean): string {
@@ -615,7 +621,7 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR)
     fail: () => '\tp.back(save)\n\treturn false',
     openBest: () => '\tsave := p.pos; bestPos := save',
     peekOpt: `\t_ft := p.${e.peek}()`,
-    cand: ({ cond }) => `{ if ${cond} && p.pos > bestPos { bestPos = p.pos }; p.back(save) }`,
+    cand: ({ cond }) => `{ if ${cond} && p.pos > bestPos { bestPos = p.pos${PLACE ? `; p.${goLib('unread')}(save) } else { p.back(save) }` : ' }; p.back(save)'} }`,
     closeBest: () => '\tp.pos = bestPos\n\treturn bestPos > save',
     commitPeek: `\t_ft := p.${e.peek}()`,
     committed: (conds, body) => commitGo(conds, body, 'return false'),
@@ -1842,7 +1848,9 @@ function depthRuntimeGo(ir: ParserIR, recovery: boolean): string {
 // failed is the error of a parse of src that gave no tree: its lex error e, or where it stopped.
 func (p *cursor) failed(src string, e *lexErr) *SyntaxError {
 	if e != nil { return lexError(src, e) }
-	at, why := rejectAt(src, p.toks, p.pos, p.deepAt${ir.slash ? ', p.conf' : ''})
+${PLACE ? `	to, rest := p.pos, false
+	if p.deepAt < 0 { x := &engine{cursor: *p, src: src${ir.entries ? ', entry: p.began' : ''}}; ${hasBracketCells(ir) ? 'x.bm, x.bmLog = append([]int32(nil), p.bm...), append([]int32(nil), p.bmLog...); ' : ''}${hasFailMemo(ir) ? 'x.cfmStore = cfmStore{}; ' : ''}to = x.place(); rest = p.eok && to == p.pos }
+	at, why := rejectAt(src, p.toks, to, p.deepAt, rest)` : `	at, why := rejectAt(src, p.toks, p.pos, p.deepAt${ir.slash ? ', p.conf' : ''})`}
 	return &SyntaxError{Offset: at, Message: fmt.Sprintf("Parse error at offset %d: %s", at, why)}
 }
 func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1${ir.slash ? '; p.conf = 0' : ''} }
@@ -2038,7 +2046,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, guessFn: string, recovery: boole
 \ttoks []Tok
 \tte []Tok // toks with end tokens behind it, up to the longest list of this parse and one: the token at pos is read here (setToks)
 ${hasRebind(ir) ? '\thid []hidTok // the tokens hidden by the capped stretches that are open (hide)\n' : ''}\tpos, maxLook int
-\tpeekEnd int // one past the token of the latest peek (see back)
+${keepsReach(ir) ? '\tfs []int32 // reachIn\n\tcfmReach int\n\tlooking int // the lookaheads open (candmemo.algo.ts HOW FAR)\n' : ''}${PLACE ? '\tfar int // the furthest position held (back)\n\teok bool // whether the last parse matched its entry rule\n' : ''}${PLACE && hasFollowSteps(ir) ? '\tplacing int // in a run for the place of an error more than 0 (place, opened)\n' : ''}${PLACE && ir.entries ? '\tbegan Entry // that rule\n' : ''}\tpeekEnd int // one past the token of the latest peek (see back)
 ${TOTAL_GO && endsLoops(ir) ? '\trepairs bool // a broken text is being recovered (parser-ir.ts binaryForms `strict`)\n' : ''}${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}${STAY_GO && ir.elements?.signature ? '\tsigAsk bool // lgSig answered from the text: an edit inside a token may change the answer (TotalDoc.stay)\n' : ''}${hasSlashSkips(ir) ? '\tsl []int32 // the slash tokens\' indices (cursor.algo.ts slAt), the lexer\'s where slOk, else made from toks when asked (slLen)\n\tslOk bool\n\tslLo, slHi, slRan int // the stretch between them (cursor.algo.ts slashIn, slashSeek)\n' : ''}${ir.slash ? trailFieldsGo(ir, recovery) : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)${ir.slash ? '\n\tconf int // 1: the parse stopped at deepAt for a slash read in two forms (lgConflict), 0: at the nesting limit' : ''}
 ${hasFailMemo(ir) ? `\tcfmStore // the failure memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n${goNeed('cfmTry') ? '\tcfmMl int // cfmTry\n' : ''}\tcfmHi, cfmFar, cfmSeen${hasSharedStart(ir) ? ', cfmStart' : ''}${hasRebind(ir) ? ', cfmOff' : ''}${ir.slash ? ', cfmLn, cfmLs' : ''} int // one past the furthest start kept this run, the furthest place a failed site stopped${hasRebind(ir) ? ', the re-bind caps open' : ''}${ir.slash ? ', the log\'s state as last asked' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
@@ -2062,7 +2070,7 @@ func (p *cursor) show() { n := len(p.hid) - 1; *p.hid[n].at = p.hid[n].t; p.hid 
 \tp.peekEnd = p.pos + 1
 \treturn &p.te[p.pos]
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashFrom' || f === 'slashSeek') && slashSkipsGo(ir)), !!ir.slash, true)}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slHas() bool { return p.slOk }\nfunc (p *cursor) slashTok(i int) bool { t := &p.toks[i]; return ${slashToksGo(ir, ids, guessFn)} }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if p.slashTok(i) { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || goNeed(f === 'wonOf' ? 'won' : f)), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES || relexCuts(ir))) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)) || ((f === 'slashIn' || f === 'slashFrom' || f === 'slashSeek') && slashSkipsGo(ir)) || PLACE && (f === 'lookEnd' || f === 'opened' && goNeed('follow') || (f === 'untake' || f === 'unread') && goNeed(f)), !!ir.slash, true, PLACE)}${PLACE ? placeCellsGo(ir, ids) : ''}${slashSkipsGo(ir) ? `\nfunc (p *cursor) slAt(k int) int { return int(p.sl[k]) }\nfunc (p *cursor) slHas() bool { return p.slOk }\nfunc (p *cursor) slashTok(i int) bool { t := &p.toks[i]; return ${slashToksGo(ir, ids, guessFn)} }\nfunc (p *cursor) slLen() int {\n\tif !p.slOk { p.sl = p.sl[:0]; for i := range p.toks { if p.slashTok(i) { p.sl = append(p.sl, int32(i)) } }; p.slOk = true }\n\treturn len(p.sl)\n}` : ''}${ir.slash ? `\n${trailRuntimeGo(ir, recovery, guessFn)}\n${emitTrailFamily(goLoweringFor('cu', 'cursor'), hasFailMemo(ir), (f) => !LEXER_TRAIL(f) && (recovery || !['wonOf', 'won', 'ended'].includes(f) || goNeed(f === 'wonOf' ? 'won' : f)), false, TRAIL_VERIFY, recovery, ir.elements?.signature != null)}${TRAIL_VERIFY ? `\nfunc (cu *cursor) lgMoved(o int) { panic(fmt.Sprintf("a re-lexed slash changed a token before it, at offset %d", o)) }` : ''}` : ''}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { return inTokenSet(k, p.peek()) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; return inCtxWords(p.ctx, p.peek()) }
@@ -2147,7 +2155,7 @@ function pickFnGo(r: RdRule, ids: LexIdPlan): string {
     fn: (lines) => `func (p *cursor) pick${r.name}() int {\n${lines.join('\n')}\n}`,
     open: '\tsave := p.pos\n\tbestPos := save; pi := -1\n\t_ft := p.peek()',
     live: (alts) => `\tif !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}) { return -2 }\n\tp.pickIn()`,
-    cand: (i, cond) => `{ if ${cond} && (p.pos > bestPos || p.pos == bestPos && ${i} < pi) { bestPos = p.pos; pi = ${i} }; p.back(save) }`,
+    cand: (i, cond) => `{ if ${cond} && (p.pos > bestPos || p.pos == bestPos && ${i} < pi) { bestPos = p.pos; pi = ${i}${PLACE ? `; p.${goLib('unread')}(save) } else { p.back(save) }` : ' }; p.back(save)'} }`,
     close: '\treturn pi',
   });
 }
@@ -2232,7 +2240,7 @@ func gtOp(ts []Tok, i int) (lid uint16, n int, end uint32) {
 \tif ${compLeadLids(ids).map((l) => `lid != ${l}`).join(' && ')} { return }
 \tfor j := i + 1; j < len(ts); j++ {
 \t\tu := &ts[j]
-\t\tif u.Kid != 0 || u.Off != end { break }
+\t\tif u.Kid != 0${PLACE ? ` && u.Kid != ${ids.kids.length}` : ''} || u.Off != end { break }
 \t\tc := gtStep(lid, u.Lid)
 \t\tif c == 0 { break }
 \t\tlid, n, end = c, n+1, u.End
@@ -2397,7 +2405,7 @@ ${cases.map((c) => `\t\tcase ${c.idx}:\n${c.arms.map((a) => `\t\t\t${a}`).join('
     },
     steps: goSteps(ids, E.w, E.recv, E, ar, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
-    nudLeaf: (c) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(rid, 'sb', 'int(t.Off)', 'save')}; ${won(c)}; p.back(save) }`,
+    nudLeaf: (c) => `{ ${E.leaf(E.kidTt, 't')}; p.pos++; best = ${E.fin(rid, 'sb', 'int(t.Off)', 'save')}; ${won(c)}; ${PLACE ? 'p.pos = save' : 'p.back(save)'} }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (c, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {${c.slash ? ' lm := len(p.lg)' : ''}
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
@@ -2411,10 +2419,10 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)
     prefix: (c, commit) => `${commit ? '' : '\t'}if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCap && ` && ${preCap}`} {
 \t\t${lmGo(c.slash)}${commit ? `save := p.pos; sb := len(p.scratch); ${E.ckpt}\n\t\t` : ''}${E.leaf(op, 't')}; p.pos++
 ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn}(${a})`, 'pbp.rbp')}
-\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${endSlGo(c.slash)}; ${lost()}; p.capped = false; return ${E.none} }
+\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${PLACE && !commit ? 'if bestPos > p.far { p.far = bestPos }; ' : ''}${endSlGo(c.slash)}; ${lost()}; p.capped = false; return ${E.none} }
 \t\tif ${E.hit('operand', 'ook')}${commit ? '' : ` && ${beatsGo(c)}`} { ${E.push('operand')}; ${commit
       ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${endSlGo(c.slash)}; ${lost()}`
-      : `best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(c)} } else { ${lostSlGo(lost(), c.slash)} }\n\t\tp.back(save)`}
+      : `best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(c)}${PLACE ? `; p.${goLib('unread')}(save) } else { ${lostSlGo(lost(), c.slash)}; p.back(save) }` : ` } else { ${lostSlGo(lost(), c.slash)} }\n\t\tp.back(save)`}`}
 \t}`,
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${E.ckpt}`}
@@ -3448,7 +3456,30 @@ func (p *cursor) cfmCtx() int { return ${inKey(ir, 'failmemo', 'word') ? 'int(p.
 func (p *cursor) cfmBud() int { return p.bud }
 func (p *cursor) cfmLeft() int { return p.bud + p.room }
 func (p *cursor) cfmTake(b int) { if b > p.bud { p.room -= b - p.bud; p.bud = b } }${inKey(ir, 'failmemo', 'name') ? '\nfunc (p *cursor) cfmMk() int { return p.mk }' : ''}
-// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
+${keepsReach(ir) ? `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling Go inlines (cost 80 and 79) for the frequent case: no lookahead open
+// (candmemo.algo.ts HOW FAR), nothing kept from here on, a success that read as far as the text before it. cfmInL and cfmEndL are the whole of them.
+func (p *cursor) cfmIn(k int) (ml int) {
+	if p.looking > 0 || p.pos < p.cfmHi { return p.cfmInL(k) }
+	ml, p.maxLook = p.maxLook, 0
+	return
+}
+func (p *cursor) cfmInL(k int) (ml int) {
+	if p.pos < p.cfmHi && p.cfmHit(k) { return -1 }
+	if p.looking > 0 { p.reachIn() }
+	ml, p.maxLook = p.maxLook, 0
+	return
+}
+func (p *cursor) cfmEnd(k int, s int, m int, ml int, ok bool) bool {
+	if ok && p.looking == 0 && ml <= p.maxLook { return ok }
+	return p.cfmEndL(k, s, m, ml, ok)
+}
+func (p *cursor) cfmEndL(k int, s int, m int, ml int, ok bool) bool {
+	if p.looking > 0 { p.cfmReach = p.reachOut() }
+	if !ok { p.cfmFail(k, s, m) }
+	p.maxLook = max(ml, p.maxLook)
+	return ok
+}
+` : `// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines, so a tried
 // attempt pays no call: a named result with one tuple assignment, and one condition with max (cost 77 and 74
 // of the 80 Go's inliner allows, go 1.27 -gcflags=-m=2). cfmFail, the failure's path, is out of
 // line for it (@rare in the source): inlined there, it took cfmEnd to 97.
@@ -3474,7 +3505,7 @@ func (p *cursor) cfmShut(k int, s int, m int, ml int, ok bool) bool {
 	p.maxLook = max(ml, p.maxLook)
 	return ok
 }
-`}${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd'], recovery)}`;
+`}`}${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd'], recovery)}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
 // read, its memo cleared, the context word, and rbBracket.
@@ -3829,6 +3860,40 @@ ${goLibFn('inTokenSet', `func inTokenSet(k int, t *Tok) bool {
 ${goLibFn('inCtxWords', `func inCtxWords(ctx uint8, t *Tok) bool { return false${ctxWordLids(ir, ids).map((w) => ` || (ctx&${w.bit} != 0 && t.Lid == ${w.lid})`).join('')} }`)}`;
 }
 
+// The place of an error (place.algo.ts): on the cursor what follow asks and the cells, and the marks and the runs on an engine of its
+// own (cursor.failed).
+function placeCellsGo(ir: ParserIR, ids: LexIdPlan): string {
+  const reach = keepsReach(ir) ? `
+// How far each attempt that may be kept came: the furthest position before it put aside, and given back.
+func (p *cursor) reachIn() { p.fs = append(p.fs, int32(p.far)); p.far = 0 }
+func (p *cursor) reachOut() int { v, n := max(p.far, p.pos), len(p.fs)-1; p.far = max(p.far, int(p.fs[n])); p.fs = p.fs[:n]; return v }` : '';
+  if (!hasFollowSteps(ir)) return reach;
+  return `${reach}
+func (p *cursor) placeClear() { p.${goLib('bmOpen')}() }
+func (p *cursor) placeHide(q int) { ${placePairs(ir, ids).map(([o, c]) => `p.hide(${o}, ${c}, q)`).join('; ')} }
+func (p *cursor) placeStop() { if p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} } }
+${emitPlaceFamily(CURSOR_LOWERING_GO(), ir, true, 'cells')}
+`;
+}
+function placeRuntimeGo(ir: ParserIR, ids: LexIdPlan): string {
+  const mark = ids.lids.length, kinds = ids.kids.length;
+  // (the mark needs twice the kinds, and one literal past the last, in 16 bits each: no grammar comes near)
+  return `func (p *engine) placeMark(i int, on bool) {
+	n := len(p.toks)
+	if i >= n { e := uint32(len(p.src)); p.setToks(append(p.toks, Tok{Off: e, End: e, Lid: ${mark}, Nl: true})); return }
+	t := &p.toks[i]
+	if t.Lid == ${mark} { if t.Kid == 0 { p.setToks(p.toks[:n-1]) } else { t.Lid = 0 } } else if t.Lid == 0 { t.Lid = ${mark} } else if on { t.Kid += ${kinds} } else { t.Kid -= ${kinds} }
+}
+func (p *engine) placeParse() {
+	p.pos = 0; p.lookReset(); p.depReset()${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
+	p.nodes, p.kids, p.scratch${SITES ? ', p.tn' : ''} = p.nodes[:0], p.kids[:0], p.scratch[:0]${SITES ? ', 0' : ''}
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${ir.goals ? `p.gw & ${ir.goalCtx}` : '0'}
+	${ir.entries ? 'p.parseRoot()' : `p.parse${ir.entry}()`}
+}
+${emitPlaceFamily(goLoweringFor('p', 'engine'), ir, true, 'runs')}
+`;
+}
+
 function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery = false): string {
   // The leaf types SlimBuilder never keeps: its Leaf's switch and its drop table (dropsLeaves).
   const slimDropIdList = ['$punct', '$keyword', '$operator'].map((n) => ttIdOf(ar, n));
@@ -4097,7 +4162,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 ${ir.slash ? (recovery && hardLexTest(!!ir.indent, 'err.Kind', '==', true) !== null ? `\tif err != nil && total && ${hardLexTest(!!ir.indent, 'err.Kind', '==', true)} { return p, spanned{}, false, err }\n` : '') : `\tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==', true) === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==', true)})`}` : ''} { return p, spanned{}, false, err }\n`}\t*p = parserW{cursor: cursor{${hasBracketCells(ir) ? 'bm: p.bm, bmLog: p.bmLog, ' : ''}${hasSlashSkips(ir) ? 'sl: w.lex.sl, ' : ''}${hasFailMemo(ir) ? 'cfmStore: p.cfmStore, ' : ''}bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}; p.setToks(toks)${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 ${ir.slash ? `\tp.lgOpen(src); p.lxK = err; p.lxBad = err != nil${recovery ? ' && !total; p.tot = err != nil && total' : ''}${ENTRY_SITES ? '; p.st, p.dem = &p.siteTab, false' : ''}${hasSlashSkips(ir) ? '; p.slOk = true' : ''}\n` : ''}\tfr, ok := ${EN('p.parseRootW(e)', `p.parse${ir.entry}W()`)}
-\tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
+${PLACE ? `\tp.eok = ok${EN('; p.began = e')}\n` : ''}\tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
 ${ir.slash ? '\tif !p.lexEnd() { return p, fr, false, p.lxE }\n' : ''}${recovery ? `\tif err != nil${ir.slash ? ' && total' : ''} { return p, fr, ok, err }\n` : ''}\treturn p, fr, ok, nil
 }
@@ -5659,6 +5724,7 @@ export const goTarget = defineParserTarget({
     ENTRY_SITES = hasEntrySites(ir);
     SLASH_LC_GO = !!ir.slash; REC_MEMO_GO = !!opts.recovery && shared.hasCut(ir);
     GOALS = ir.goals !== undefined;
+    PLACE = ir.guards !== undefined;
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     VOIDS_GO = !!opts.recovery || ir.voids;
@@ -5760,7 +5826,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \tliveMark []uint64
 \tvtk []Tok // validate: the tokens of the text the table is of
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
-` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
+` : ''}${opts.recovery && !PLACE ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}
@@ -5889,7 +5955,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.src = src
 \tp.te = nil
 \tp.setToks(t)
-\tp.pos = 0
+\tp.pos = 0${PLACE ? '; p.far = 0' : ''}${keepsReach(ir) ? '; p.fs, p.looking = p.fs[:0], 0' : ''}
 ${ir.slash ? `\tp.lgOpen(src)${SITES ? '; p.dem = false' : ''}${REC_ROWS_GO ? '; if p.softIn { p.tot, p.kg = true, 0 }' : ''}\n` : ''}\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${hasSlashSkips(ir) ? '; p.slLo, p.slHi, p.slRan = 0, 0, 0' : ''}${hasFailMemo(ir) ? '; p.cfmOpen()' : ''}
 \tp.depReset()
 ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that may adopt (reuse sites: p.held) keeps the arena: the old tree's nodes are adopted where they
@@ -5902,14 +5968,14 @@ ${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := ${EN('p.parseRoot()', `p.parse${ir.entry}()`)}
 \tp.arenaBaseline = len(p.nodes)
-`}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}${ir.slash ? '\tif !p.lexEnd() { return -1 } // (a lex error in the forms the parse demanded: the entry reports it, lxE)\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
+`}${opts.recovery || PLACE ? `\tp.eok = root >= 0${PLACE ? EN('; p.began = p.entry') : ''}\n` : ''}${ir.slash ? '\tif !p.lexEnd() { return -1 } // (a lex error in the forms the parse demanded: the entry reports it, lxE)\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
 \t// edit's reuse path resurrects it as if it were a valid old tree.
 \tif root >= 0 && (p.pos != len(p.toks) || p.deepAt >= 0) { return -1 }
 \treturn root
 }
 
-${docEdit}
+${PLACE ? placeRuntimeGo(ir, ids) : ''}${docEdit}
 ${builderAddon}
 ${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}${opts.checks ? checksRegionGo(ir, shared, opts.checks, !!opts.recovery) : ''}`);
   },

@@ -1934,7 +1934,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
 
 export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
   const { fns, sets } = relexFamily({ ...relexMode(ir, lowering.leafToks, lowering.stepsElements), log: lowering.logParam === true && ir.slash !== undefined });
-  return printFns(lowering, [...fns, rejectFn(ir.slash !== undefined)], sets, [LEX_ERR]);
+  return printFns(lowering, [...fns, rejectFn(ir.slash !== undefined, ir.guards !== undefined)], sets, [LEX_ERR]);
 }
 
 // The strict tokens of a text a total lex found an error in, as far as its strict parse may need them. Up to the first flagged token

@@ -14,7 +14,10 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { cachedGoBuild, cachedRustc } from './build-cache.ts';
 import templatejs from './fixtures/templatejs.ts';
 import regexjs from './fixtures/regexjs.ts';
+import arrowdef from './fixtures/arrowdef.ts';
 import yaml from '../yaml.ts';
+import gitconfig from '../gitconfig.ts';
+import { SMALL_TOKS } from '../src/targets/target-ts.ts';
 import namedcalc from './fixtures/shape-namedcalc.ts';
 import { LEAF_TOKS, TEXT_BYTES } from '../src/ir/reject-family.ts';
 import { FARTHEST_HINT, parseErr } from './portable-harness.ts';
@@ -22,13 +25,13 @@ import { scratchDir } from './scratch.ts';
 
 const LONG = 100_000, x = (s: string, n = LONG): string => s.repeat(n);
 type Said = string;   // 'ok', or `<offset> <message>`
-type Row = [string, Said, Said?];   // a text, what each function says of it, and what tokenize does where that is not the same
+type Row = [string, Said, Said?, Said?];   // a text, what each function says of it, what tokenize does where that is not the same, and total parsing's `strict` (where the parse stopped)
 const DEEP = (at: number): Said => `${at} Parse error at offset ${at}: unexpected nesting: deeper than 145 levels`;
 // Texts of both grammars, then the ones only templatejs has tokens for. The interpreter says what each must give, except where
 // the row says it: the interpreter has no nesting limit, and reads a long text slowly.
 const COMMON: (string | Row)[] = ['', ' ', 'a;', '1 + 2 * 3;', 'a b', 'a + ;', '(', ')', 'a; #', '#', '\0', 'é; é é;', 'é; #', '𝒳', '😀', 'é; x😀', 'a; 𝒳𝒳; b b', '\ufeff',
   [x('('), DEEP(146)], [x('(', 146), DEEP(146)], x('(', 145), [`${x('(')}a${x(')')};`, DEEP(146)], `${x('(', 144)}a${x(')', 144)};`, [`${x('-')}a;`, DEEP(146)],
-  [`${x('a + ')}a;`, 'ok'], [x('a;'), 'ok'], [`${x('a;')}a b`, `${2 * LONG} Parse error at offset ${2 * LONG}: unexpected 'a' after successful parse`]];
+  [`${x('a + ')}a;`, 'ok'], [x('a;'), 'ok'], [`${x('a;')}a b`, `${2 * LONG + 2} Parse error at offset ${2 * LONG + 2}: unexpected 'b'`, undefined, `${2 * LONG} Parse error at offset ${2 * LONG}: unexpected 'a' after successful parse`]];
 // (its half has more templates open than the 8 bits a document's lexer state has for them)
 const DEEP_HALVES = `${x('`x${', 257)}q${x('}y`', 257)};`.padEnd(2 * 4 * 257);
 const TEMPLATES: typeof COMMON = [[DEEP_HALVES, DEEP(580)], '`', 'a; `x', 'é; `a${ b', '`a${ `b', '`a${b}`;', 'a; "x', '`${ b b }`;', 'é + `é${ #', [x('`${'), DEEP(435)], [`a${x('.b')};`, 'ok'], [`a${x('()')};`, 'ok']];
@@ -37,7 +40,7 @@ const bytes = (src: string, at: number): number => Buffer.byteLength(src.slice(0
 /** What each text must give, in UTF-16 units: the row's word, or the interpreter's primary error. */
 const expected = (g: Grammar, rows: typeof COMMON): Row[] => { const p = createParser(g); return rows.map((r) => {
   if (typeof r !== 'string') return r;
-  try { p.parse(r); return [r, 'ok']; } catch (e) { const m = parseErr(e).replace(FARTHEST_HINT, ''); return [r, `${/ at offset (\d+)/.exec(m)![1]} ${m}`]; }
+  try { p.parse(r); return [r, 'ok']; } catch (e) { const [m, stopped] = [parseErr(e).replace(FARTHEST_HINT, ''), (e as { stopped?: string }).stopped].map((t) => t && (`${/ at offset (\d+)/.exec(t)![1]} ${t}` as Said)); return [r, m!, undefined, stopped]; }
 }); };
 /** The same in bytes. */
 const inBytes = ([src, said]: Row): Said => (said === 'ok' ? said : said.replace(/^\d+/, (n) => `${bytes(src, Number(n))}`).replace(/ at offset (\d+)/, (_, n: string) => ` at offset ${bytes(src, Number(n))}`));
@@ -51,7 +54,7 @@ function compare(target: string, table: Row[], out: string, utf8: boolean): void
   if (lines.length !== fns.size * inputs.length) bad.push(`${target}: ${lines.length} answers of ${fns.size} functions to ${inputs.length} texts: ${lines.at(-1)}`);
   for (const [fn, i, said] of lines) {
     rows++;
-    const alone = table[Number(i)]![2], w = alone !== undefined && /tokenize$/i.test(fn!) ? (utf8 ? inBytes([inputs[Number(i)]!, alone]) : alone) : fn!.startsWith('lex ') ? lexed(want[Number(i)]!) : want[Number(i)]!;
+    const [, , alone, stop] = table[Number(i)]!, w = alone !== undefined && /tokenize$/i.test(fn!) ? (utf8 ? inBytes([inputs[Number(i)]!, alone]) : alone) : fn!.startsWith('lex ') ? lexed(want[Number(i)]!) : stop !== undefined && /total/i.test(fn!) ? (utf8 ? inBytes([inputs[Number(i)]!, stop]) : stop) : want[Number(i)]!;
     if (said !== JSON.stringify(w)) bad.push(`${target} ${fn} on ${JSON.stringify(inputs[Number(i)]!.slice(0, 40))}: ${said!.slice(0, 200)}, expected ${JSON.stringify(w)}`);
   }
 }
@@ -63,7 +66,7 @@ const AT = (at: number, c: string): Said => `${at} Unexpected character at offse
 // (its half has more parens open than 16 bits hold, and what stands before the outermost one says what the slash is)
 const OPEN_HALVES = ((r: string) => `if ${x('(', 65540)}`.padStart(r.length) + r)(`q${x(')', 65540)} /a/.b;`);
 const SLASHES: Row[] = expected(regexjs, [[OPEN_HALVES, DEEP(155)], 'return /b+c/ 1;', 'return /b;"/ 1;', 'return /"/ + "a;', 'return /f("/ + ")/a;', 'return /é("/ + ")/a; "', 'return /b;"/ 1; "x', 'return /b/ c d;', 'return /b;c/ 1; #'])
-  .map(([s, said]) => [s, said, ({ 'return /b;"/ 1;': 'ok', 'return /f("/ + ")/a;': AT(15, '"'), 'return /é("/ + ")/a; "': 'ok', 'return /b;"/ 1; "x': AT(16, '"') } as Record<string, Said>)[s]]);
+  .map(([s, said, , stop]) => [s, said, ({ 'return /b;"/ 1;': 'ok', 'return /f("/ + ")/a;': AT(15, '"'), 'return /é("/ + ")/a; "': 'ok', 'return /b;"/ 1; "x': AT(16, '"') } as Record<string, Said>)[s], stop]);
 const send = (inputs: string[]): string => `${inputs.map((s) => Buffer.byteLength(s)).join(' ')}\n${inputs.join('')}`;
 
 // ── TypeScript ──
@@ -86,6 +89,17 @@ for (const [name, grammar, table] of [['ts', templatejs, TABLE], ['ts-slashes', 
     createTotalDoc: (s) => strict(m.createTotalDoc(s).strict()),
   };
   compare(name, table, Object.entries(fns).flatMap(([n, f]) => table.map(([s], i) => { let said: Said; try { said = f(s); } catch (e) { said = `THROWN ${String(e)}`; } return `${n}\t${i}\t${JSON.stringify(said)}`; })).join('\n'), false);
+}
+
+// A text whose tokens fill the TypeScript parser's array to the last one: the mark that the run for the place puts behind them (place.algo.ts)
+// makes it grow, and the run must read the new array. Without that `[` is the place, not the end.
+{
+  const file = join(TMP, 'gitconfig.ts'), { parse } = (writeFileSync(file, emitParser(gitconfig, tsTarget, {})), await import(pathToFileURL(file).href)), want = createParser(gitconfig);
+  const said = (f: (s: string) => unknown, s: string): string => { try { f(s); return 'ok'; } catch (e) { return `${(e as { offset?: number }).offset} ${(e as Error).message.replace(FARTHEST_HINT, '')}`; } };
+  for (const n of [-1, 0, 1]) {
+    const lines = Math.floor(SMALL_TOKS / 3), s = '[a]\n'.repeat(lines) + '['.repeat(SMALL_TOKS - 3 * lines + n), got = said(parse, s), exp = said((x) => want.parse(x), s); rows++;
+    if (got !== exp) bad.push(`ts gitconfig, a text of ${SMALL_TOKS + n} tokens: ${got}, the interpreter ${exp}`);
+  }
 }
 
 // A list of edits that passes a text that does not lex, on an indent grammar, whose document keeps the lexer's state at each token: what is
@@ -112,8 +126,8 @@ const AT_LIMITS: Row[] = [
   [x('a;', 32), 'ok'], [`${x('a;', 32)}a`, FULL(64)], [x('a;', 90), FULL(64)], [x('é;', 33), FULL(64)], [x('(', 70), FULL(64)],
   // a lexer error before the first token too many, in its place, and behind it
   [`#${x('a;', 40)}`, "0 Unexpected character at offset 0: '#'"], [`${x('a;', 32)}#`, "64 Unexpected character at offset 64: '#'"], [`${x('a;', 33)}#`, FULL(64)], [`${x('a;', 32)} a#`, FULL(65)],
-  // a text the parser refuses (at `b b`, the 41st token), under and over the limit (`b`, `ba`, `;` at 44 is the 43rd)
-  [`${x('a;', 20)}b b${x('a;', 5)}`, "40 Parse error at offset 40: unexpected 'b' after successful parse"], [`${x('a;', 20)}b b${x('a;', 20)}`, FULL(66)],
+  // a text the parser refuses (at `ba`, the 42nd token; the first parse stops before `b`), under and over the limit (`b`, `ba`, `;` at 44 is the 43rd)
+  [`${x('a;', 20)}b b${x('a;', 5)}`, "42 Parse error at offset 42: unexpected 'ba'", undefined, "40 Parse error at offset 40: unexpected 'b' after successful parse"], [`${x('a;', 20)}b b${x('a;', 20)}`, FULL(66)],
   // bytes: at the limit, one more, one more inside a character, spaces only, with too many tokens and a lexer error as well
   [`${x('a', BYTES - 1)};`, 'ok'], [`${x('a', BYTES)};`, TOO_LONG(200)], [`a${x('é', 150)}`, TOO_LONG(100)], [x(' ', 300), TOO_LONG(200)], [`#${x('a;', 5000)}`, TOO_LONG(200)],
 ];
@@ -305,6 +319,27 @@ rust('typed rust', emitParser(namedcalc.source, rustTarget, { shape: namedcalc }
         ("parse_shape", |s| match parse_shape(s) { Ok(_) => "ok".to_string(), Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
         ("to_json", |s| match parse_shape(s) { Ok(a) => { let j = a.to_json(); if j.starts_with('{') && j.ends_with('}') { "ok".to_string() } else { j } } Err(ShapeError::Syntax(e)) => said(Some(&e)), Err(e) => e.to_string() }),
 `, expected(namedcalc.source, COMMON));
+
+// A refused text is parsed again to find its place, with every bracket opened that the first parse passed by. In a nest where each
+// opens another such attempt that is each level times the levels under it, unless the count in place-family.ts (PLACE_AGAIN) ends it:
+// twice as deep must be about twice the calls (1.6 times; 4.7 without the count).
+{
+  const calls = (s: string): string => `let __calls = 0; export const calls = (): number => __calls;\n${s.replace(/^((?:export )?function \w+\([^{}\n]*\): [^{}\n]+ )\{/gm, '$1{ __calls++;')}`;
+  const file = join(TMP, 'arrowdef.ts');
+  writeFileSync(file, calls(emitParser(arrowdef, tsTarget)));
+  const m = await import(pathToFileURL(file).href) as { parse(s: string): unknown; calls(): number };
+  for (const [open, close] of [['(a = ', ')'], ['(a = f(', '))']] as const) {
+    const cost = [12, 24].map((n) => {
+      const text = `${x(open, n)}1+ )${x(close, n)};`, at = open.length * n + 3, from = m.calls();
+      let said = 'ok';
+      try { m.parse(text); } catch (e) { said = parseErr(e); }
+      rows++;
+      if (said !== `Parse error at offset ${at}: unexpected ')'`) bad.push(`arrowdef: ${open} ${n} deep: ${said}, expected the place ${at}`);
+      return m.calls() - from;
+    });
+    if (cost[0]! < 1000 || cost[1]! > 2.5 * cost[0]!) bad.push(`arrowdef: a refused nest of ${open} 12 and 24 deep takes ${cost.join(' and ')} calls: not linear`);
+  }
+}
 
 for (const b of bad.slice(0, 40)) console.log(`  ✗ ${b}`);
 console.log(`bad input: ${rows} answers of the public functions, ${bad.length} not the interpreter's`);

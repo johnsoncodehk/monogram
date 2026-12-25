@@ -19,12 +19,15 @@ import { type bool, type idx, type int } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `ctx`: the parse has a context word. `bits`: the levels' bits in cell 0
    (they hold the limit), the epoch's above them. `quant`: a step of levels (pick-family.ts). */
-declare const $: { ctx: bool; bits: int; quant: int };
+declare const $: { ctx: bool; bits: int; quant: int; reach: bool; cell: int };
 
 /* The engine's fields: the cursor's (cursor.algo.ts), the nesting limit's (the budget, the levels past
    it), the epoch. */
 declare let pos: idx;
 declare let maxLook: idx;
+declare let far: idx;
+declare let cfmReach: int;
+declare let looking: int;
 declare let peekEnd: idx;
 declare let bud: int;
 declare let room: int;
@@ -37,6 +40,12 @@ export declare function mmGet(at: int): int;
 export declare function mmPut(at: int, v: int): void;
 // @method @reads
 export declare function mmCtx(): int;
+
+/* How far a kept run came (candmemo.algo.ts HOW FAR). */
+// @method
+export declare function reachIn(): void;
+// @method
+export declare function reachOut(): int;
 
 /* The kept end at the cell, taken: 1 a match (the position moved), 0 no match, -1 nothing that holds here. */
 // @method
@@ -53,6 +62,10 @@ export function pickHit(at: int): int {
   let l: idx = mmGet(at + 2);
   if (l > maxLook) maxLook = l;
   peekEnd = mmGet(at + 3);
+  if ($.reach) {
+    let f: int = mmGet(at + $.cell);
+    if (f > far) far = f;
+  }
   let e: int = mmGet(at + 1);
   if (e < 0) return 0;
   pos = e;
@@ -63,6 +76,9 @@ export function pickHit(at: int): int {
    far below 0, and stays so: DEPTH_STICKY.) */
 // @method
 export function pickLend(): int {
+  if ($.reach) {
+    if (looking > 0) reachIn();
+  }
   let b0: int = bud;
   let r: int = b0 + room;
   let n: int = r;
@@ -76,6 +92,9 @@ export function pickLend(): int {
    goes on with the larger budget of its own and the run's: a site's bound covers both. */
 // @method
 export function pickKeep(at: int, ok: bool, ml: idx, b0: int): void {
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   let b: int = bud;
   if (b >= 0) {
     mmPut(at, (pkEpoch << $.bits) + b);
@@ -85,6 +104,11 @@ export function pickKeep(at: int, ok: bool, ml: idx, b0: int): void {
     mmPut(at + 2, maxLook);
     mmPut(at + 3, peekEnd);
     if ($.ctx) mmPut(at + 4, mmCtx());
+    if ($.reach) {
+      let f: int = 0;
+      if (looking > 0) f = cfmReach;
+      mmPut(at + $.cell, f);
+    }
     if (b0 > b) {
       room = room - (b0 - b);
       bud = b0;

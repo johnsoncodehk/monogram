@@ -6,7 +6,10 @@ performance claim in a pull request or in the README comes from one of these, ru
 ## What decides what
 
 - **Instruction counts decide a logic change.** Callgrind counts are deterministic: the same
-  commit gives the same count on any runner. A change that deletes work shows as fewer
+  commit gives the same count on the same kind of machine. Between two runners they can differ: the same Rust HTML parser, byte for byte,
+  against the same baseline was +0.17 % in one profile and +0.50 % in another on `html-text`, +0.21 % and +0.56 % on `html-dense`
+  (runs 51599362366 and 51608115820; the baseline itself read 19,413,869 and 19,453,814). So a Rust difference under 0.35 points between
+  two RUNS says nothing: compare inside one run, or run twice. A change that deletes work shows as fewer
   instructions; one that does not, does not.
 - **But a Rust total moves with code layout, by up to about 1% of a parse.** In a function of
   thousands of instructions (`Expr_nud` is about 13k; the lexer's dispatch function likewise) any

@@ -219,9 +219,11 @@ that tells the alternatives apart and names their children, with their types.
 
 A text the grammar does not derive throws an `Error` with the place in it. Nothing has to be read out of the message:
 
-- `offset`: where the parse stopped, the number the message has too;
-- `at` (the interpreter alone): the farthest token it reached. When a long construct breaks at its end, `offset` is the
-  construct's start and `at` is near the mistake. Underline `at`.
+- `offset`: the place of the mistake, the number the message has too: the first token that no attempt of the parse could take. For
+  `host  "localhost";` in the language above it is the `"`, and the message `unexpected '"localhost"'`. In a language with
+  a regex that a `/` can also begin, with markup, or with an operator of two parts like `? :` (so in JavaScript, TypeScript, HTML
+  and Vue) it is still where the parse stopped, often the start of the statement that has the mistake;
+- `at` (the interpreter alone): the place of the mistake in every language. Underline `at`.
 
 ```ts
 import { type ParseError } from 'monogram/interpreter';
@@ -233,9 +235,8 @@ function report(source: string, e: ParseError) {
 }
 ```
 
-`offset` counts UTF-16 units, as `source.slice` does. A generated TypeScript parser throws a `SyntaxError` with `offset`. Where `parse` stopped is
-often not where the mistake is: for `host  "localhost";` above it is the start of the line, and the message `unexpected 'host'`. `parseTotal` of
-a parser written with `--recovery` says `expected '='` at the right place.
+`offset` counts UTF-16 units, as `source.slice` does. A generated TypeScript parser throws a `SyntaxError` with `offset`. What was
+expected at the place, and more than one mistake at a time, `parseTotal` of a parser written with `--recovery` says: `expected '='`.
 
 ## Upgrading
 

@@ -3,7 +3,7 @@
 // SECOND). A set that lacks a token makes all of them refuse the same valid text, or read it another way, and no gate
 // that compares one engine with another sees it. This one compares the interpreter with one that has no sets
 // (MONOGRAM_START_SETS=0) and tries everything everywhere: tree, or error text and offset, must be equal (not the
-// "farthest" place an error names: that says how far the arms tried came, and more are tried).
+// place an error names: that says how far the arms tried came, and more are tried; but where the parse stopped).
 //
 // On grammars written for the shapes that once lacked something, on the lists of every grammar of
 // test/portable-cases.ts, and on random small grammars (test/random-grammar.ts, fixed seeds; the random run, test/random-run.ts, does others every night).
