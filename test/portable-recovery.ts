@@ -2,7 +2,7 @@
 import type { Grammar } from '../src/grammar/types.ts';
 import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
-import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, FARTHEST_HINT, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
+import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
 import { checkContract, damage, slashLexOf, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { MEMO_KINDS, RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
@@ -325,11 +325,12 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         if (!lexed) lexTot++;
         const [off, , msg, relOff] = g.strict;
         const mine = `Parse error at offset ${off}: ${msg}`;
-        if (mine !== werr.replace(FARTHEST_HINT, '')) bad.push(`P7: strict error ${JSON.stringify(mine)}, the interpreter's ${JSON.stringify(werr)} — ${at(i)}`);
+        if (mine !== w.stopped) bad.push(`P7: strict error ${JSON.stringify(mine)}, the interpreter's ${JSON.stringify(w.stopped)} — ${at(i)}`);
         else primary++;
-        const far = FARTHEST_HINT.exec(werr);
+        // (the related location against the place of the interpreter's error, where that is past the stop and not the end)
+        const far = w.at !== undefined && w.at < srcs[i]!.length && w.at > Number(/ at offset (\d+)/.exec(mine)![1]) ? w.at : -1;
         farN++;
-        if ((far ? Number(far[1]) : -1) === relOff) farEq++;
+        if (far === relOff) farEq++;
         const first = repairs[0]?.[0] ?? -1;
         if (first === off) firstEq++; else if (first < off) firstBefore++; else firstAfter++;
         // The strict parse stops at the failing entry's start; where it got farthest is its related location.

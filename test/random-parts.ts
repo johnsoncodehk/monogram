@@ -88,22 +88,32 @@ const sets: Part = {
 // random grammars some do (`excused`), in every shape where a call comes twice at one start and what follows it fails, or both succeed (`sep(alt(Pair, Value), ',')`
 // with `Pair = Value ':' Value` on `[[[[a]]]]`, `[opt(Value, '<'), Value]`): a generated parser keeps failures and not what it read.
 const calls: Part = {
-  // (measured over 7,000 grammars: 3.0 to 3.7 % pass the limit, 1.0 to 1.3 % fifty times it. No bound on one grammar would hold: twice at each level has none)
-  excused: [{ said: /more/, atMost: 0.046 }, { said: /^more than 50 times that$/, atMost: 0.018 }],
+  // (measured over 19,000 grammars: 2.8 to 3.4 % pass the limit, 1.7 to 2.4 % ten times it, where it is stopped. No bound on one grammar would hold: twice at each level has none)
+  // (the interpreter keeps what it reads again. 2 grammars of 19,000 pass the limit in it, both with a slash read as a regex and as an
+  // operator at one place, and 202612244429, an operand read again under a cap at each level, `$ '>' $ '?' $`, of which it keeps nothing)
+  excused: [{ said: /more/, atMost: 0.046 }, { said: /^more than 10 times that$/, atMost: 0.03 }, { said: /^over the limit$/, atMost: 0.001 }],
   fixed: GRAMMAR,
-  who: ['the limit', 'generated TypeScript parser'],
+  who: ['the limit', 'interpreter', 'generated TypeScript parser'],
   draw: (n) => { const data = make(n); return { data, inputs: nests(data, n, 6).map((src) => ({ src })) }; },
   source,
   async load(data: Spec) {
+    const most = (src: string): number => 1000 + 20 * (src.match(/[a-z]+|\d+|[^\s\w]/gi) ?? []).length ** 2;
+    const g = build(data), was = process.env.PROF;
+    process.env.PROF = '1';   // (its count of the rules it enters; read when it is made)
+    const { parse, profCounts } = createParser(g), enter = profCounts.set.bind(profCounts);
+    if (was === undefined) delete process.env.PROF; else process.env.PROF = was;
+    let left = 0;
+    profCounts.set = (rule, n) => { if (--left < 0) throw new RangeError('over the limit'); return enter(rule, n); };
+    const readings: Reading[] = [
+      { who: this.who[0]!, read: ({ src }) => `at most ${most(src)} calls of a rule` },
+      { who: this.who[1]!, read: ({ src }) => { const max = left = most(src); try { parse(src); } catch { } return left < 0 ? 'over the limit' : `${max - left}`; }, like: (own) => /^\d+$/.test(own) }];
     let text: string;
-    try { text = whole(emitParser(build(data), tsTarget)); } catch (e) { if (!isRefusal(e)) throw e; return { readings: [], accepted: () => true, left: `the generator refuses the grammar: ${(e as Error).message.split('\n')[0]}` }; }
-    const count = 'if (++CALLS.n > CALLS.max) throw new RangeError(CALLS.over);', js = stripTypeScriptTypes(text, { mode: 'transform' }), own = js.replace(/^function (?:parse\w+|\w+_bp|\w+_nud)W\([^)]*\) \{/gm, `$& ${count}`);
+    try { text = whole(emitParser(g, tsTarget)); } catch (e) { if (!isRefusal(e)) throw e; return { readings, accepted: () => true, left: `the generator refuses the grammar: ${(e as Error).message.split('\n')[0]}` }; }
+    const count = 'if (++CALLS.n > CALLS.max) throw new RangeError(CALLS.over);', js = stripTypeScriptTypes(text, { mode: 'transform' }), own = js.replace(/^function (?:parse|\w+_(?:bp|nud))\w*\([^)]*\) \{/gm, `$& ${count}`);
     if (own === js) throw new Error('random-parts: no rule function to count in: a fault of the generator');
     const lib = await import(`data:text/javascript;base64,${Buffer.from(`export const CALLS = { n: 0, max: 0, over: 'over' };\n${own}`).toString('base64')}`);
-    const most = (src: string): number => 1000 + 20 * (src.match(/[a-z]+|\d+|[^\s\w]/gi) ?? []).length ** 2;
-    return { accepted: () => true, readings: [
-      { who: this.who[0]!, read: ({ src }) => `at most ${most(src)} calls of a rule` },
-      { who: this.who[1]!, read: ({ src }) => { const max = most(src); Object.assign(lib.CALLS, { n: 0, max: 50 * max }); try { lib.parse(src); } catch (e) { if ((e as Error).message === lib.CALLS.over) return 'more than 50 times that'; } return lib.CALLS.n > max ? `${lib.CALLS.n}: more` : `${lib.CALLS.n}`; }, like: (own) => /^\d+$/.test(own) }] };
+    return { accepted: () => true, readings: [...readings,
+      { who: this.who[2]!, read: ({ src }) => { const max = most(src); Object.assign(lib.CALLS, { n: 0, max: 10 * max }); try { lib.parse(src); } catch (e) { if ((e as Error).message === lib.CALLS.over) return 'more than 10 times that'; } return lib.CALLS.n > max ? `${lib.CALLS.n}: more` : `${lib.CALLS.n}`; }, like: (own) => /^\d+$/.test(own) }] };
   },
 };
 

@@ -1867,6 +1867,22 @@ export const CASES: Case[] = [
     reject: ['=a.;', '[\n];', '[\na];', '< >;', '<< #>;', '%a.;', '[a\nb];', '<<# #>;', '%#a.;', '(#);', '(a #);', '(', '=.', ...['#', '=a.', ''].map((x) => `${'('.repeat(60)}${x}${')'.repeat(x ? 60 : 0)};`)],
   },
   {
+    grammar: 'thirdtoken', path: './fixtures/thirdtoken.ts',
+    accept: ['@ + - a ;', '@ + - - ;', '@ a - ;', '@ + + a -', '@ + + + -', '% a - ;', '% + - ;', '% + + ;', '; a @', '; + @'],
+    reject: ['', '@', '@ +', '@ + @', '@ + @ @', '@ + ;', '@ + - ;', '@ + + ;', '% -', '% - @ @', '% - - ;', '% - + ;', '% + @', '% a a', '; -', '; a a', '@ a - ; ;'],
+  },
+  {
+    // (what the parser kept while it only looked must not hide the place: the long ones)
+    grammar: 'lookedat', path: './fixtures/lookedat.ts',
+    accept: ['`${a}`;', '`${((a))}`+;', '`${1}`=a;', '`${((1+1)+(1+1)+1)}`=b;', '`${1+`${(1+1)+1+1}`}`=c;', '`${(((((a)))))}`;'],
+    reject: ['', '`${1}`;', '`${1}`+;', '`${a}`=a;', '`${((1+1)+(1+)+1)}`=a;', '`${((1+1)+(1+1a)}`=a;', '`${((1+1)+(1+1)+)}`=a;', '`${1+`${(1+1)+1+}`}`=c;', '`${(((((a))))}`;'],
+  },
+  {
+    grammar: 'lookedpast', path: './fixtures/lookedpast.ts',
+    accept: ['', 'a = !', 'a = b(;', 'a(b = !) = !', 'a.b(c = d(;).e = f.g(;', 'a = b(c = !)(;'],
+    reject: ['a', 'a = b', 'a =b(c;', 'a=b(c;d', 'a = b(c = !)', 'a.b = c(a = b.).d;', 'a(b = c(;) = d(e = f(;);', 'a = b(c = d(e = f.(;'],
+  },
+  {
     // Settings whose values are expressions that hold lists of lists: the generator stopped at each of the fixture's five facts
     // (its head), and the interpreter refused every `>=`.
     grammar: 'limits', path: './fixtures/limits.ts',

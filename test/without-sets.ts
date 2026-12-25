@@ -10,8 +10,8 @@ export function withAndWithoutSets(g: Grammar): [Parser, Parser] {
   process.env.MONOGRAM_START_SETS = '0';
   try { return [sets, createParser(g)]; } finally { delete process.env.MONOGRAM_START_SETS; }
 }
-/** A text's tree, or the error's text and offset without the "farthest" place: that says how far the arms tried came. */
+/** A text's tree, or the error as where the parse stopped: the place it names says how far the arms tried came, and more are tried without sets. */
 export const readBy = (p: Parser, src: string, options: { goal?: string; entry?: string } = {}): string => {
   try { return canon(p.parse(src, options)); }
-  catch (e) { return `${errText(e).replace(/ \[farthest: [\s\S]*\]$/, '')} @${(e as { offset?: number }).offset}`; }
+  catch (e) { return (e as { stopped?: string }).stopped ?? `${errText(e)} @${(e as { offset?: number }).offset}`; }
 };

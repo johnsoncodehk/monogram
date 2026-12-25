@@ -352,13 +352,22 @@ register moves at the lexer loop's merges, not element work.
   which gives no root and that one diagnostic. The TypeScript parser has no limit of its own. Where a parse reads a `/` in another
   way than the lexer first did, the tokens it ends with are counted, which `tokenize` alone cannot know. Total parsing counts its
   own, so for a malformed text at the limit it can have a tree where `parse` says there are too many.
-- **What it points at:** the message is the reference interpreter's, without its hint
-  (`[farthest: …]`). A parser that backtracks reports where the last thing it completed ends: for
-  `a; b = ;` that is `b`, the start of the statement that failed, not the `;` where it failed.
-  `parse` keeps no farther place, since Rust's parser would pay for it in every parse. For a place to
-  underline, and more than one error, use total parsing (below): its `strict` is this same error with the
-  farthest place as `related`, and its `errors` are the repairs, whose first is often elsewhere and in
-  other words (`expected …`): on broken JavaScript and TypeScript the first repair is mostly later in the text.
+- **What it points at:** the first token that no attempt of the parse could take, the same in the interpreter and in
+  every target: for `a; b = ;` the last `;`. The text is parsed again to find it, only when it is refused: the
+  first parse skips an attempt that the token after the next, or the one behind a closing bracket, rules out, and
+  that attempt may have got further (`src/ir/place.algo.ts`). At most three parses in all, and one more for each token past the second that
+  alternatives of the grammar are told apart by; in TypeScript and Go most errors need no
+  second one, in Rust each needs one. A second parse opens a bracket whose attempt was ruled out, and where it opens brackets it has opened
+  before more than 4 times in a row it ends, so that nested ones cost no more than a parse each: past that limit the place could be nearer
+  the start of the text than the interpreter's. The 4 is a margin: in 61,800 damaged texts no place needed more than one.
+- **Not in every grammar yet:** in one with a regex that a slash literal can also begin, with markup, with an
+  operator of two parts whose first operand can take its second part (`? :`), or with a `not()` reached inside another
+  (`exactPlace` in `src/grammar/grammar-analysis.ts`; so JavaScript, TypeScript, HTML, XML and Vue), `parse` names where
+  it stopped, where the last thing it completed ends: for `a; b = ;` that is `b`. The interpreter
+  has the place as the error's `at`, and says it in the message (`[farthest: …]`).
+- **Total parsing** (below) names the repairs, whose first is often elsewhere and in other words (`expected …`): on broken
+  JavaScript and TypeScript the first repair is mostly later in the text. Its `strict` is in every grammar the error where the
+  parse stopped, with the farthest token examined as `related` (the interpreter's `stopped`).
 - **One difference to the interpreter:** a tagless template with an escape no string can hold. In ``x = `\x0`;`` the
   interpreter and total parsing's `strict` name the escape (offset 5, `invalid escape sequence in template`), which
   is the better place; `parse` reports where it stopped (offset 0, `unexpected 'x'`). The
@@ -456,9 +465,9 @@ register moves at the lexer loop's merges, not element work.
   statements of one bad template each: 40 diagnostics); 40 such statements in one function body
   give 39 escape diagnostics and one skipped span, as the recovery gate's named inputs record
   (test/portable-recovery.ts). The error of the
-  strict parse comes with them (TS `strict`; for a text a total lex found an error in, parse()'s
-  error: the strict lexer's, or the strict parse's). It is
-  the interpreter's primary error: the token where the entry rule stopped
+  strict parse comes with them (TS `strict`; for a text a total lex found an error in, the
+  strict lexer's, or the strict parse's). It is
+  the interpreter's `stopped`: the token where the entry rule stopped
   (`unexpected 'x'`, with `after successful parse` when the entry rule consumed tokens and input
   is left over). Its related location is the furthest token the parse examined, when that lies
   past the error. That token is usually the interpreter's `[farthest: …]` token, but not always:
@@ -793,8 +802,9 @@ Cost model:
   eight times, so what a parse leaves allocated for them is within about a tenth of what they take.
 - A TypeScript parser holds its tokens as three 32-bit integers each, in one array. Between two plain
   parses the module keeps an array of at most 1,024 tokens (12 KB); a larger one is let go when the
-  parse ends. An open document has an array of its own. A grammar with more than 1,023 kinds of token
-  or 262,143 literals is refused when the parser is emitted.
+  parse ends. An open document has an array of its own. The lexer of a language with indentation writes to
+  a second array first, which grows with the text and is dropped when the text is read (one of 64 tokens,
+  1 KB, is kept). A grammar with more than 1,023 kinds of token or 262,143 literals is refused when the parser is emitted.
 
 The CLI shape `test/portable-targets.ts` runs (stdin → CST JSON) is a *harness* wrapper,
 `target.emitRunner()`, written next to the library by the gate; it is not part of the parser.

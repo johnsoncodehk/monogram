@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, kindOfKey, ledConnector, markupContainerOf, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, kindOfKey, ledConnector, markupContainerOf, SLASH_CONFLICT, signatureStart, slashFormsOf, typeParameterLists, exactPlace } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 import { nameRule } from '../grammar/grammar-names.ts';
@@ -27,10 +27,11 @@ export interface CstLeaf {
 
 export type CstChild = CstNode | CstLeaf;
 
-/** The error a parse throws for a text it does not derive. `at`: how far the parse read before it could not go on. */
-export type ParseError = Error & { offset: number; at?: number };
-// The error of a text the grammar does not derive: `offset` as the emitted parsers' SyntaxError has it (where the
-// message says it stopped), `at` the deepest token the parse reached.
+/** The error a parse throws for a text it does not derive. `at`: the first token that no attempt of the parse could take. `offset`: the same number; in a grammar with a regex that a
+ *  slash can also be, with markup, or with an operator of two parts like `? :`, where the parse stopped, which can be far before it.
+ *  `stopped`: the error where the parse stopped, in the words of the generated parsers' total parsing (its `strict`). */
+export type ParseError = Error & { offset: number; at?: number; stopped?: string };
+// The error of a text the grammar does not derive: `offset` as the emitted parsers' SyntaxError has it.
 const parseError = (message: string, offset: number, options?: ErrorOptions): ParseError => Object.assign(new Error(message, options), { offset });
 /** The error for a text nested deeper than the native stack holds: no verdict on the text, and no fault of the
  * program either (`tooDeep` tells it from both). `node --stack-size` moves the limit. The generated parsers have a
@@ -458,12 +459,12 @@ export function createParser(grammar: Grammar) {
     return false;
   }
   // (a slash may be read in its other form, which moves what stands second)
-  const altCanStart = (alt: RuleExpr, tok: Token | null, tok2: Token | null): boolean => altMightStart(alt, tok) && (slashLead(tok) || altMightSecond(alt, tok2));
+  const altMightStart2 = (alt: RuleExpr, tok: Token | null, tok2: Token | null): boolean => altMightStart(alt, tok) && (slashLead(tok) || altMightSecond(alt, tok2));
 
   // ── What a kind of token can start, kept ──
   // The tests above are asked of the same few kinds of token at every place. A parser that has read KEEP_FROM characters
   // keeps their answers: from then on a loop over alternatives walks the list of those that can start with the tokens at
-  // hand, and a rule reference reads whether its rule can. Before that `lists` is null and the loops ask the tests: a
+  // hand, and a rule reference reads whether its rule can. Before that `starts` is null and the loops ask the tests: a
   // parser made for a few short texts never pays for the lists. Both read every text alike. Decided at the start of a
   // parse, for all of it.
   // An answer is kept under everything the tests read, and they read nothing else (not the context word, the binding
@@ -475,7 +476,7 @@ export function createParser(grammar: Grammar) {
   // would change: every test says yes there, and a rule that cannot match empty fails where no token is left.)
   // MONOGRAM_KEEP_FROM sets the number of characters (test/kept-starts.ts reads each text on both sides of it).
   const KEEP_FROM = env?.MONOGRAM_KEEP_FROM === undefined ? 2400 : Number(env.MONOGRAM_KEEP_FROM);
-  let seen = 0, lists: ReturnType<typeof keepStarts> | null = null;
+  let seen = 0, starts: ReturnType<typeof keepStarts> | null = null;
   function keepStarts() {
     const asked = new Map<string, number>();
     const texts = [altDispatch, altSecondDispatch, ruleStarts].flatMap((of: ReadonlyMap<unknown, readonly Start[] | null>) => [...of.values()].flatMap((starts) => starts ?? [])).concat([...ledFirst.values()].filter((f) => f !== null)).map((s) => s.lit);
@@ -503,7 +504,7 @@ export function createParser(grammar: Grammar) {
     // (what is asked for the first time is answered in functions of their own: a closure in `alts` would cost every call)
     const newList = (all: readonly RuleExpr[]): Kept<RuleExpr> => { const l = { pairs: all.some((alt) => altSecondDispatch.get(alt) != null), of: new Map() }; altsOf.set(all, l); return l; };
     const keep = <A>(of: Map<number, readonly A[]>, key: number, all: readonly A[], can: (a: A) => boolean): readonly A[] => { const now = all.filter(can), l = now.length === all.length ? all : now; of.set(key, l); return l; };
-    const newAlts = (of: Map<number, readonly RuleExpr[]>, key: number, all: readonly RuleExpr[], tok: Token | null, tok2: Token | null) => keep(of, key, all, (alt) => altCanStart(alt, tok, tok2));
+    const newAlts = (of: Map<number, readonly RuleExpr[]>, key: number, all: readonly RuleExpr[], tok: Token | null, tok2: Token | null) => keep(of, key, all, (alt) => altMightStart2(alt, tok, tok2));
     const newLeds = <L extends object>(all: readonly L[], tok: Token, kind: number): readonly L[] => {
       let of = ledsOf.get(all) as Map<number, readonly L[]> | undefined;
       if (of === undefined) ledsOf.set(all, of = new Map());
@@ -563,8 +564,21 @@ export function createParser(grammar: Grammar) {
   // ── Parser core ──
 
   const profCounts = new Map<string, number>();
-  function parse(source: string, opts?: ParseOptions): CstNode {
+  // A text the grammar does not derive is parsed twice. The first run only says no: it skips every alternative that the next
+  // two tokens rule out. The second (`place`) runs those too, and finds THE PLACE of the error: the first token that no
+  // attempt of the parse could take. It always throws. The error's `at` is that place. Its offset is the place too where the generated
+  // parsers find it (exactPlace); else it is where the first run stopped, as theirs is, and the message says how far the parse got.
+  const exact = exactPlace(grammar);
+  // (escape: a piece a cooked reference refused, where no match reached past it)
+  type Stop = { off: number; text: string | null; whole: boolean; escape: number };
+  let stop: Stop = { off: 0, text: null, whole: false, escape: -1 };
+  const escapeText = (q: number): string => `Parse error at offset ${q}: invalid escape sequence in template`;
+  const stopText = (s: Stop): string => `Parse error at offset ${s.off}: unexpected ${s.text !== null ? `'${s.text}'` : 'end of input'}${s.whole && s.text !== null ? ' after successful parse' : ''}`;
+  const parse = (source: string, opts?: ParseOptions): CstNode => {
     if (opts) checkOptions('parse', opts, PARSE_OPTIONS);
+    return run(source, opts, false) ?? run(source, opts, true)!;
+  };
+  function run(source: string, opts: ParseOptions | undefined, place: boolean): CstNode | null {
     const startWord = goalWord(grammar, opts?.goal);
     // Node finish: the assign-target walk's record, and the arm when asked for.
     const names = opts?.arms ? armNamesOf() : null;
@@ -585,16 +599,30 @@ export function createParser(grammar: Grammar) {
     let tokens: Token[];
     try { tokens = tokenize(source, undefined, startWord); } catch (e) { if (rxName === null) throw e; total = true; tokens = tokenizeTotal(source, undefined, startWord); }
     let pos = 0;
-    let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
-    // The farthest piece a `cooked` template reference refused (its token index; -1: none) and the
+    // The furthest the parse got: the furthest token index it held in this stream (raised where a token is taken), and the
+    // furthest place in the text before the stream last changed (fold: placeOf). HIDDEN: what is taken now does not count, a lookahead's body.
+    let maxPos = 0, maxOff = 0;
+    const HIDDEN = Infinity;
+    const offsetOf = (i: number): number => tokens[i]?.offset ?? source.length;
+    // Token i as a place in the text, whichever list it is in: its offset, and as a fraction how many tokens before it begin there too
+    // (an indentation grammar's layout tokens have no text).
+    const placeOf = (i: number): number => { const o = offsetOf(i); let k = 0; while (i - k > 0 && offsetOf(i - k - 1) === o) k++; return o + k / 4096; };
+    // Everything reached so far into maxOff; the index starts again.
+    function fold(): void {
+      if (maxPos === HIDDEN) return;
+      maxOff = Math.max(maxOff, placeOf(maxPos));
+      maxPos = 0;
+    }
+    // The farthest piece a `cooked` template reference refused (its offset; -1: none) and the
     // backslash it refused at: the reject's error when no match reached past it.
-    let tplFailTok = -1, tplFailQ = -1;
-    // Whether the template piece tok (token index i, its lead delimiter `lead` units) has a cooked
+    let tplFailOff = -1, tplFailQ = -1;
+    const escapeAt = (): number => { fold(); return tplFailOff >= Math.floor(Math.max(placeOf(pos), maxOff)) ? tplFailQ : -1; };
+    // Whether the template piece tok (its lead delimiter `lead` units) has a cooked
     // value; a piece without one is recorded as a failure.
-    function tplCooked(tok: Token, i: number, lead: number): boolean {
+    function tplCooked(tok: Token, lead: number): boolean {
       const q = tplBadEscape(source, tok.offset + lead, tok.offset + tok.text.length);
       if (q < 0) return true;
-      if (i > tplFailTok) { tplFailTok = i; tplFailQ = q; }
+      if (tok.offset > tplFailOff) { tplFailOff = tok.offset; tplFailQ = q; }
       return false;
     }
     for (const r of entered.values()) { r.kept = r.always; r.last = r.far = -1; r.spare = 0; }
@@ -615,7 +643,7 @@ export function createParser(grammar: Grammar) {
     // An entry is keyed by (position, the context word masked by what the rule reads: ctxObserve), in the memo
     // of the log its run began with (memoNow): a demand re-lexes the text, and what was read before it holds
     // again once it is undone. `made`: the demands an entry's run left in the log, where it left any; a hit makes them again.
-    type Entry = { node: CstNode | null; end: number; capped: boolean };
+    type Entry = { node: CstNode | null; end: number; capped: boolean; far?: number; farHidden?: number };
     type Memo = Map<string, Map<number, Entry>>;
     const memos = new Map<number, Memo>(), logIds = new Map<number, number>();   // by the log's number, the one last asked for last
     let memo: Memo | null = null;            // the log's; null: the log changed since it was asked for
@@ -639,7 +667,10 @@ export function createParser(grammar: Grammar) {
       return tokens[pos] ?? null;
     }
     // With the lists: each token's kind (lists.kindOf), as the stream stands.
-    if (lists === null && (seen += source.length) > KEEP_FROM) lists = keepStarts();
+    // (they hold the answers of the second-token test, which the run for the place does not ask)
+    if (starts === null && !place && (seen += source.length) > KEEP_FROM) starts = keepStarts();
+    const lists = place ? null : starts;
+    const altCanStart = place ? altMightStart : altMightStart2;
     let kinds: number[] = lists === null ? [] : tokens.map(lists.kindOf);
     // The alternatives to try at token i: all, or with the lists those its token and the next can start.
     function candidates(all: readonly RuleExpr[], i: number, tok: Token | null, tok2: Token | null): readonly RuleExpr[] {
@@ -697,8 +728,7 @@ export function createParser(grammar: Grammar) {
         while (k < b && nt[k].offset < tokens[j].offset) k++;
         return k;
       };
-      maxPos = map(maxPos); nodeReach = map(nodeReach);
-      if (tplFailTok >= 0) tplFailTok = map(tplFailTok);
+      if (maxPos !== HIDDEN) { fold(); nodeReach = 0; }
       if (parseLimit >= 0) parseLimit = map(parseLimit);
       pos = map(pos);
       tokens = nt;
@@ -803,7 +833,6 @@ export function createParser(grammar: Grammar) {
     // after it while the text stays a composite (gtComposites; one token per character); any other
     // token reads as itself. Not bounded by parseLimit: an operator leaf's extent is a function of
     // the token stream alone.
-    // A composite read counts its tokens as reached (maxPos), like the emitted engine's watermark.
     function opText(i: number): string {
       const t = tokens[i];
       if (gtComps.size === 0 || t.type !== '' || !gtLeads.has(t.text)) return t.text;
@@ -813,7 +842,6 @@ export function createParser(grammar: Grammar) {
         if (u.type !== '' || u.text.length !== 1 || u.offset !== t.offset + (j - i) || !gtComps.has(text + u.text)) break;
         text += u.text;
       }
-      if (text.length > 1 && i + text.length - 1 > maxPos) maxPos = i + text.length - 1;
       return text;
     }
 
@@ -861,6 +889,37 @@ export function createParser(grammar: Grammar) {
       return null;
     }
 
+    // Whether a not()'s body matches here, for the place. What a lookahead reads nobody takes, so it does not count; but a
+    // not() that refuses inside another one says what was wanted there (`not(not(x))`: x is), so within it, it counts again.
+    // It counts for nothing where the outer one lets the parse go on.
+    function hiddenIn(body: RuleExpr): boolean {
+      const outer = maxPos === HIDDEN;
+      fold();
+      const kept = maxOff;
+      maxPos = outer ? pos : HIDDEN;
+      const hit = matchExpr(body);
+      fold();
+      maxPos = outer ? HIDDEN : 0;
+      if (!outer && !hit) maxOff = kept;
+      return hit;
+    }
+    // An alternative whose first token stands here and whose second cannot stand next got to that second one and no further, whatever a
+    // lookahead in it read (`[a, not(not(b)), c]` before `a b`). narrowed: what was reached before such a one is run, else -1.
+    // (Asked in the run for the place only: a text that is right makes neither call.)
+    function narrowed(alt: RuleExpr, tok: Token | null, tok2: Token | null): number {
+      if (altMightStart2(alt, tok, tok2)) return -1;
+      fold();
+      const before = maxOff;
+      maxOff = 0;
+      return before;
+    }
+    function widen(before: number, start: number): void {
+      fold();
+      maxOff = Math.max(before, Math.min(maxOff, placeOf(start + 1)));
+    }
+    // Whether a condition on the context rules the sequence out: nothing of it is an attempt then, whatever stands before the condition.
+    const ruledOut = (items: readonly RuleExpr[]): boolean => items.some((i) => { if (i.type !== 'group' || i.when === undefined) return false; const w = whenOf(i.when); return (ctxWord & w.mask) !== w.val; });
+
     // The node before the item the current sequence is matching, for a target check that opens an
     // opt / alternation branch (matchSeqAssignTargets); undefined at a rule's start.
     let assignTargetPrev: CstChild | undefined;
@@ -877,14 +936,14 @@ export function createParser(grammar: Grammar) {
       const tok = peek();
       if (!tok) return null;
       if (tok.type === templateTokenName) {
-        if (cooked === 'all' && !tplCooked(tok, pos, tplDecl!.template!.open.length)) return null;
+        if (cooked === 'all' && !tplCooked(tok, tplDecl!.template!.open.length)) return null;
         if (++pos > maxPos) maxPos = pos;
         return { tokenType: templateTokenName, offset: tok.offset, end: tok.offset + tok.text.length };
       }
       if (tok.type === '$templateHead') {
         const children: CstChild[] = [];
         const save = pos;
-        if (cooked !== undefined && !tplCooked(tok, pos, tplDecl!.template!.open.length)) return null;
+        if (cooked !== undefined && !tplCooked(tok, tplDecl!.template!.open.length)) return null;
         if (++pos > maxPos) maxPos = pos;
         children.push({ tokenType: '$templateHead', offset: tok.offset, end: tok.offset + tok.text.length });
         // a head COMMITS to the full chain: every substitution must hold an
@@ -900,7 +959,7 @@ export function createParser(grammar: Grammar) {
           children.push(exprNode);
           const next = peek();
           if (!next) { pos = save; return null; }
-          if ((next.type === '$templateMiddle' || next.type === '$templateTail') && cooked !== undefined && !tplCooked(next, pos, tplDecl!.template!.interpClose.length)) { pos = save; return null; }
+          if ((next.type === '$templateMiddle' || next.type === '$templateTail') && cooked !== undefined && !tplCooked(next, tplDecl!.template!.interpClose.length)) { pos = save; return null; }
           if (next.type === '$templateMiddle') {
             if (++pos > maxPos) maxPos = pos;
             children.push({ tokenType: '$templateMiddle', offset: next.offset, end: next.offset + next.text.length });
@@ -949,18 +1008,22 @@ export function createParser(grammar: Grammar) {
       const own = capped ? null : memo ?? memoNow(), logged = log.length;
       let m = own?.get(name);
       const key = start * CTX_SPAN + (ctxWord & ctxObserve.get(name)!);
-      const hit = m?.get(key);
+      const sense = maxPos === HIDDEN ? 'farHidden' : 'far';
+      const had = m?.get(key), hit = place && had?.[sense] === undefined ? undefined : had;
       // A hit met inside a verifying re-parse is returned: verifying it too would re-parse every
       // nesting level again (exponential in depth); each entry is still verified where it is hit
       // outside one.
       const verify = hit !== undefined && MEMO_VERIFY && !memoVerifying;
       if (hit !== undefined && !verify) {
+        if (place) maxOff = Math.max(maxOff, hit[sense]!);
         const again = made?.get(hit);
         if (again !== undefined) { log.push(...again); adopt(lexLog(), Math.min(...again.map(([o]) => o))); }
         pos = hit.end; _prattCapped = hit.capped;
         return hit.node;
       }
 
+      let before = 0;
+      if (place && !capped) { fold(); before = maxOff; maxOff = 0; }
       let result: CstNode | null;
       if (verify) memoVerifying = true;
       try {
@@ -977,7 +1040,8 @@ export function createParser(grammar: Grammar) {
       }
       if (own !== null) {
         if (!m) { m = new Map(); own.set(name, m); }
-        const entry = { node: result, end: pos, capped: isPratt && result !== null && _prattCapped };
+        const entry: Entry = { node: result, end: pos, capped: isPratt && result !== null && _prattCapped };
+        if (place) { fold(); entry.far = had?.far; entry.farHidden = had?.farHidden; entry[sense] = maxOff; maxOff = Math.max(maxOff, before); }
         m.set(key, entry);
         if (log.length > logged) (made ??= new WeakMap()).set(entry, log.slice(logged));
       }
@@ -1003,10 +1067,11 @@ export function createParser(grammar: Grammar) {
         // dedicated path that honours optional end tags — content stops at a trigger
         // sibling and the close tag may be omitted (see matchMarkupContainer). For all
         // OTHER elements it reproduces the plain sequence match byte-for-byte.
-        const from = list.length;
+        const from = list.length, before = place ? narrowed(alt, startTok, startTok2) : -1;
         const ok = (markupContainer && alt === markupContainer.arm)
           ? matchMarkupContainer()
           : isSeq(alt) ? matchSeq(alt.items) : matchExpr(alt);
+        if (before >= 0) widen(before, saved);
         const node = ok ? nodeOf(rule, taken(from), alt) : null;
         if (node !== null) settle(saved, bestPos);
         if (node !== null && pos > bestPos) {
@@ -1059,7 +1124,8 @@ export function createParser(grammar: Grammar) {
       const base0 = base; base = log.length; try {
       for (const atom of candidates(atoms, saved, startTok, startTok2)) {
         if (lists === null && !altCanStart(atom, startTok, startTok2)) continue;
-        const n = run(atom);
+        const before = place ? narrowed(atom, startTok, startTok2) : -1, n = run(atom);
+        if (before >= 0) widen(before, saved);
         if (n !== null) settle(saved, bestAtomPos);
         if (n !== null && pos > bestAtomPos) {
           node = n;
@@ -1220,7 +1286,8 @@ export function createParser(grammar: Grammar) {
         if (capBp !== null && minBp >= capBp) continue;
         if (lists === null && !altCanStart(nud, startTok, startTok2)) continue;
         pos = saved;
-        const ch = runCut(nud);
+        const before = place ? narrowed(nud, startTok, startTok2) : -1, ch = runCut(nud);
+        if (before >= 0) widen(before, saved);
         ran.set(nud, [ch, pos, gen]);
         drop();
         if (committed !== null) break;
@@ -1294,7 +1361,8 @@ export function createParser(grammar: Grammar) {
         const capBp = nudCapOf(nud);
         if (capBp !== null && minBp >= capBp) continue;
         if (lists === null && !altCanStart(nud, startTok, startTok2)) continue;
-        const run = runNud(nud, capBp);
+        const before = place ? narrowed(nud, startTok, startTok2) : -1, run = runNud(nud, capBp);
+        if (before >= 0) widen(before, saved);
         if (run === 'fail') { undoTo(m0); return null; }
         if (run !== null) settle(saved, bestNudPos);
         if (run !== null && pos > bestNudPos) {
@@ -1530,7 +1598,7 @@ export function createParser(grammar: Grammar) {
         }
         case 'seq':
           // A commit point (RuleExpr.cutAhead): zero-width; sets cutHit where its `ahead` follows.
-          if (expr.cutAhead !== undefined) { const at = pos, from = list.length; if (matchSeq(expr.cutAhead)) cutHit = true; pos = at; cut(from); return true; }
+          if (expr.cutAhead !== undefined) { const at = pos, from = list.length; fold(); const kept = maxOff; if (matchSeq(expr.cutAhead)) cutHit = true; fold(); maxOff = kept; pos = at; cut(from); return true; }
           if (expr.items.length === 1 && !tw && !isMarker(expr.items[0]!)) { expr = expr.items[0]!; continue; }
           return matchSeq(expr.items);
         case 'alt': {
@@ -1585,12 +1653,13 @@ export function createParser(grammar: Grammar) {
           // does NOT match here; never consume input either way.
           const kw = SETS ? notKwSet(expr) : null;
           if (kw) {                                              // fast path: one membership test
+            if (place && maxPos === HIDDEN) maxOff = Math.max(maxOff, placeOf(pos));
             const tok = peek();
             const hit = !!tok && tok.type !== '' && tokenNames.has(tok.type) && (kw.kw.has(tok.text) || kw.ctxw.some((w) => (ctxWord & w.mask) === w.val && w.text === tok.text));
             return !hit;
           }
           const saved = pos, from = list.length;
-          const hit = matchExpr(expr.body);
+          const hit = place ? hiddenIn(expr.body) : matchExpr(expr.body);
           pos = saved; cut(from);
           return !hit;
         }
@@ -1635,6 +1704,7 @@ export function createParser(grammar: Grammar) {
     }
 
     function matchSeq(items: RuleExpr[]): boolean {
+      if (place && ruledOut(items)) return false;
       if (tw) return matchSeqAssignTargets(items);
       const saved = pos, from = list.length;
       for (const item of items) {
@@ -1683,20 +1753,25 @@ export function createParser(grammar: Grammar) {
       // between them do not count), lowercased where the grammar says so (ElementRegion.ignoreNameCase).
       const name = (first: number) => tokens.slice(first, pos).map((t) => (c.ignoreCase ? t.text.toLowerCase() : t.text));
       // items[from .. to-1] in order; the name read at items[at].
-      const run = (first: number, to: number, at: number): string[] | null => {
+      const read = (first: number, to: number, at: number, want: string[] | null = null): string[] | null => {
         let named: string[] = [];
         for (let i = first; i < to; i++) {
           const item = c.items[i];
           if (item.type === 'op' || item.type === 'prefix' || item.type === 'postfix') continue;
           const start = pos;
+          if (i === at) fold();
+          const kept = maxOff;
           if (!matchExpr(item)) return null;
-          if (i === at) named = name(start);
+          if (i !== at) continue;
+          named = name(start);
+          // (an end tag of another name: nothing took the name)
+          if (want !== null && (named.length !== want.length || !named.every((t, k) => t === want[k]))) { fold(); maxOff = kept; return null; }
         }
         return named;
       };
 
       // Open tag: items[0 .. contentIdx-1]  (tagOpen, Name, many(Attr), …, tagClose).
-      const openName = run(0, c.contentIdx, c.openNameIdx);
+      const openName = read(0, c.contentIdx, c.openNameIdx);
       if (openName === null) { pos = saved; cut(from); return false; }
 
       const triggers = c.optionalEnd.get(openName.join(''));
@@ -1719,8 +1794,7 @@ export function createParser(grammar: Grammar) {
       // mismatched close belongs to an ANCESTOR, so an optional-end element must not greedily consume
       // it (`<ul><li>a</ul>`: the li must leave `</ul>` for the ul).
       const beforeClose = pos, kept = list.length;
-      const closeName = run(c.closeStart, c.items.length, c.closeNameIdx);
-      if (closeName !== null && closeName.length === openName.length && closeName.every((t, i) => t === openName[i])) return true;
+      if (read(c.closeStart, c.items.length, c.closeNameIdx, openName) !== null) return true;
       cut(kept);
       // No (matching) close tag here. Allowed only for an optional-end element (it was closed
       // by a trigger sibling or an ancestor end tag); a normal element still REQUIRES its close.
@@ -1755,6 +1829,7 @@ export function createParser(grammar: Grammar) {
         const outer = ctxWord; ctxWord = (ctxWord & info.eq.keep) | info.eq.set;
         try { return parseRule(ruleName); } finally { ctxWord = outer; }
       };
+      if (place && ruledOut(led.items)) return false;
       const saved = pos, from = list.length;
       const none = (): boolean => { pos = saved; cut(from); return false; };
       if (info.pre.length > 0 && !matchSeq(info.pre)) return none();
@@ -1852,24 +1927,21 @@ export function createParser(grammar: Grammar) {
       return empty;
     }
     let result: CstNode | null;
-    try { result = parseRule(entry); } catch (e) { throw isOverflow(e) ? tooDeep(tokens[Math.max(pos, maxPos)]?.offset ?? source.length, e) : e; }
-    if (total) tokenize(source, new Map(log), startWord);   // the forms the parse demanded must lex (throws the lexer's error)
-    const tok = tokens[pos];
-    const error: ParseError | null = !result ? parseError(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`, tok?.offset ?? 0)
-      : tok ? parseError(`Parse error at offset ${tok.offset}: unexpected '${tok.text}' after successful parse${farthest(pos)}`, tok.offset) : null;
-    // A piece a cooked reference refused, where no match reached past it: the parse's error (its cause: the place it stopped at).
-    if (error && tplFailTok >= 0 && tplFailTok >= maxPos) throw parseError(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`, tplFailQ, { cause: error });
-    if (error) error.at = tokens[Math.max(pos, maxPos)]?.offset ?? source.length;
-    if (!result || error) throw error;
-    return result;
-
-    // Diagnostic: when backtracking reached further than the reported error
-    // position, point at that deepest spot — it's usually nearer the real cause.
-    function farthest(errPos: number): string {
-      if (maxPos <= errPos || maxPos >= tokens.length) return '';
-      const tok = tokens[maxPos];
-      return ` [farthest: offset ${tok.offset} near '${tok.text.slice(0, 20)}']`;
+    try { result = parseRule(entry); } catch (e) { if (!isOverflow(e)) throw e; fold(); throw tooDeep(Math.floor(Math.max(placeOf(pos), maxOff)), e); }
+    if (!place) {
+      if (total) tokenize(source, new Map(log), startWord);   // the forms the parse demanded must lex (throws the lexer's error)
+      if (result && pos === tokens.length) return result;
+      stop = { off: tokens[pos]?.offset ?? 0, text: tokens[pos]?.text ?? null, whole: result !== null, escape: escapeAt() };
+      return null;
     }
+    if (result && pos === tokens.length) throw new Error('a text that its first parse refused has a parse');
+    fold();
+    // `after successful parse`: what stands before the place is a whole text, and nothing went on from there.
+    const far = Math.max(placeOf(pos), maxOff), at = Math.floor(far), tok = tokens.find((t, i) => t.offset >= at && placeOf(i) >= far), rest = result !== null && far === placeOf(pos);
+    const where: Stop = exact ? { off: at, text: tok?.text ?? null, whole: rest, escape: escapeAt() } : stop;
+    const error = parseError(`${stopText(where)}${at > where.off && tok ? ` [farthest: offset ${at} near '${tok.text.slice(0, 20)}']` : ''}`, where.off);
+    // (an escape is the parse's error, its cause the place it stopped at)
+    throw Object.assign(where.escape < 0 ? error : parseError(escapeText(where.escape), where.escape, { cause: error }), { at, stopped: stop.escape < 0 ? stopText(stop) : escapeText(stop.escape) });
   }
 
   // API parity with the emitted engine's handle surface: edit() re-parses and

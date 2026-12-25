@@ -3,13 +3,8 @@
 // (createParser) — the oracle. The portable gates pin accept/reject parity and CSTs but not
 // error text; this gate pins the text.
 //
-// The PRIMARY error (offset + reason) is the consumer-facing contract and must be EQUAL for
-// every input both parsers reject. The related location (`the parse reached this far`; the
-// interpreter's trailing `[farthest: …]` hint) is the parser's exploration HIGH-WATER mark and
-// may differ: the engine also counts a guard's read of the next token, so it gives one where the
-// interpreter gives none on some inputs (docs/TARGETS.md, "Total parsing"; accepted). A
-// farthest-only difference is reported and counted, not failed: on master when this gate moved
-// off the emitted-JS parser it was 2 in-repo and 78 external inputs (that parser's was 0 / 0).
+// Compared is the error where the strict parse stopped (the interpreter's ParseError.stopped): offset and reason must be EQUAL for
+// every input both parsers reject. The related location (how far the parse read) is the engine's own and not compared.
 //
 // HARD gate = the in-repo corpus (test/emit-corpus.ts); the optional /tmp/ts-repo corpus
 // is also swept when present. Corpus-free, so it runs in `npm run check` everywhere.
@@ -35,11 +30,11 @@ const emitted = (await import(EMITTED + '?v=' + Date.now())) as { parseTotal(s: 
 
 function errOf(parse: (s: string) => unknown, code: string): string | null {
   try { parse(code); return null; }
-  catch (e) { return (e as Error).message; }
+  catch (e) { return (e as { stopped?: string }).stopped ?? (e as Error).message; }
 }
 // The TS target's strict error in the interpreter's message form: a lexer error is the strict
 // lexer's message (tokenize's; strict must carry it unchanged); a parse error is `Parse error at
-// offset N: reason`, its related location as the `[farthest: offset M near 'x']` hint.
+// offset N: reason`.
 // A lexer error the total lex stops at (an invalid escape in a template) gives no tree and that
 // error as the one diagnostic, without strict (src/targets/target-ts.ts parseTotal).
 function emittedErr(code: string): string | null {
@@ -51,17 +46,12 @@ function emittedErr(code: string): string | null {
     return carried?.message === lex ? lex : `strict ${JSON.stringify(carried)} is not tokenize's error ${lex}`;
   }
   if (d === undefined) return null;
-  const far = d.related ? ` [farthest: offset ${d.related.offset} near '${code.slice(d.related.offset, d.related.end)}']` : '';
-  return `Parse error at offset ${d.offset}: ${d.message}${far}`;
+  return `Parse error at offset ${d.offset}: ${d.message}`;
 }
 
-const FARTHEST = / \[farthest: .*\]$/;
-const primary = (m: string) => m.replace(FARTHEST, '');
-
 function sweep(samples: { name: string; code: string }[]) {
-  let bothReject = 0, mismatches = 0, farthestOnly = 0;
+  let bothReject = 0, mismatches = 0;
   const out: { name: string; oracle: string; emit: string }[] = [];
-  const fout: { name: string; oracle: string; emit: string }[] = [];
   for (const { name, code } of samples) {
     const o = errOf(oracle.parse, code);
     if (o === null) continue;
@@ -70,20 +60,18 @@ function sweep(samples: { name: string; code: string }[]) {
     if (e === null) continue; // accept/reject parity is the portable-targets gates'
     bothReject++;
     if (o === e) continue;
-    if (primary(o) === primary(e)) { farthestOnly++; if (fout.length < 5) fout.push({ name, oracle: o, emit: e }); continue; }
     mismatches++; if (out.length < 10) out.push({ name, oracle: o, emit: e });
   }
-  return { bothReject, mismatches, farthestOnly, samples: out, fsamples: fout };
+  return { bothReject, mismatches, samples: out };
 }
 
 function report(label: string, r: ReturnType<typeof sweep>) {
-  console.log(`${label}: both-reject ${r.bothReject}, primary mismatches ${r.mismatches}, farthest-only ${r.farthestOnly}`);
+  console.log(`${label}: both-reject ${r.bothReject}, primary mismatches ${r.mismatches}`);
   for (const s of r.samples) {
     console.log(`  ✗ ${s.name}`);
     console.log(`    oracle: ${s.oracle}`);
     console.log(`    emit:   ${s.emit}`);
   }
-  for (const s of r.fsamples) console.log(`  ~ farthest-only: ${s.name} (oracle ${primary(s.oracle) === s.oracle ? '' : 'hint'} differs only in the exploration hint)`);
 }
 
 // ── 1) HARD gate: in-repo corpus ──
@@ -103,7 +91,7 @@ if (ext.length) {
 }
 
 if (r1.mismatches + extMismatch > 0) {
-  console.error('✗ emitted reject messages diverge from the interpreter (primary error)');
+  console.error('✗ emitted reject messages diverge from the interpreter');
   process.exit(1);
 }
-console.log('✓ emitted reject messages ≡ interpreter (primary error; farthest-exploration hint may differ — see header)');
+console.log('✓ emitted reject messages ≡ interpreter (where the parse stopped)');

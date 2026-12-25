@@ -1621,6 +1621,39 @@ export function directivesOf(grammar: Grammar, region: CodeElementRegion): Direc
 /** The syntax error at a slash two candidates of one longest match read in two forms (interpreter.ts settle; trail.algo.ts settle). */
 export const SLASH_CONFLICT = 'the slash is read both as division and as a regular expression';
 
+// ── The place of an error ──
+// The first token that no attempt of the parse could take: the interpreter's `place`, and what the generated parsers of a grammar name
+// where this is true (parser-ir.ts ParserIR.guards). Elsewhere an error still names where the parse stopped: the generated parsers do not
+// find the place yet in a grammar with slash forms or markup, with an operator of two parts whose first operand may take its second part
+// (`? :`, the mixfix re-bind), or with a `not()` that is reached inside another one's body
+// (`not(not(x))`, which asks for an x, is none in itself).
+export function exactPlace(grammar: Pick<Grammar, 'tokens' | 'rules' | 'precs' | 'elements' | 'markup'>): boolean {
+  if (slashFormsOf(grammar) !== null || grammar.elements || grammar.markup) return false;
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body])), seen = new Set<string>();
+  const bare = (e: RuleExpr): RuleExpr => (e.type === 'seq' && e.items.length === 1 ? bare(e.items[0]!) : e);
+  const self = (e: RuleExpr | undefined, name: string): boolean => e?.type === 'ref' ? e.name === name : e?.type === 'group' && self(e.body, name);
+  const twoParts = (e: RuleExpr, name: string): boolean => {
+    if (e.type === 'alt') return e.items.some((x) => twoParts(x, name));
+    if (e.type !== 'seq') return false;
+    const [a, b, c, d, more] = e.items.filter((x) => !isZeroWidthMarker(x.type) && x.type !== 'not' && !(x.type === 'group' && x.body.type === 'seq' && x.body.items.length === 0));
+    return self(a, name) && b?.type === 'literal' && self(c, name) && d?.type === 'literal' && more !== undefined;
+  };
+  // (hidden: in the body of a `not()`)
+  const plain = (e: RuleExpr, hidden: boolean): boolean => {
+    if (e.type === 'ref') {
+      const key = `${hidden} ${e.name}`;
+      if (seen.has(key)) return true;
+      seen.add(key);
+      return (rules.has(e.name) ? plain(rules.get(e.name)!, hidden) : true) && (e.hole === undefined || plain({ type: 'ref', name: e.hole }, hidden));
+    }
+    if (e.type === 'not') { const b = bare(e.body); return !hidden && (b.type === 'not' ? plain(b.body, false) : plain(b, true)); }
+    if (e.type === 'seq' || e.type === 'alt') return e.items.every((x) => plain(x, hidden));
+    if (e.type === 'quantifier' || e.type === 'group') return plain(e.body, hidden);
+    return e.type !== 'sep' || plain(e.element, hidden);
+  };
+  return grammar.rules.every((r) => !twoParts(r.body, r.name) && plain(r.body, false));
+}
+
 // ── Slash forms (parser-directed regex / division) ──
 // The regex token (flag `regex`) and the punctuation literals that begin where it begins (`/`,
 // `/=`): the two forms the lexer gives the same text in, chosen by its context rule

@@ -76,7 +76,7 @@ import { type int, type idx, type bool } from './algo-ts-prelude.ts';
    `log`: it has slash forms (a demand log). `mk`: it has a markup container (an element-name register).
    `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS).
    `start`: two leds share a start (parser-ir.ts ledStarts). */
-declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool };
+declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool; reach: bool; cell: int };
 
 /* The storage: the newest record in the bucket of first cell s (-1 none) and its replacement, the bucket count
    (0 before the first record), the buckets doubled (at least 4, all -1: a file that keeps one or two pays for no more), cell f of record r (written
@@ -132,6 +132,7 @@ export declare function lookMap(m: int, e: int): int;
    carried with a zero count kept stale buckets whose chains looped). */
 declare let pos: idx;
 declare let maxLook: idx;
+declare let far: idx;
 declare let peekEnd: idx;
 declare let cfmHi: int;
 declare let cfmFar: int;
@@ -141,7 +142,19 @@ declare let cfmN: int;
 declare let cfmOff: int;
 declare let cfmLn: int;
 declare let cfmLs: int;
+declare let cfmReach: int;
+declare let looking: int;
 declare let cutHit: bool;
+
+/* HOW FAR A KEPT ATTEMPT CAME ($.reach, place-family.ts keepsReach): the error names the furthest position held (far), and a lookahead
+   puts far back. What it kept may answer the parse, which must then say how far that attempt came. So an attempt gathers a far of its
+   own: reachIn puts the one before it aside, reachOut gives it back, the further of the two, and returns how far this one came (each
+   target's: a stack). Only inside such a lookahead (looking: how many are open): what an attempt outside one keeps has raised far for the
+   rest of the parse, and says 0. */
+// @method
+export declare function reachIn(): void;
+// @method
+export declare function reachOut(): int;
 
 /* A parse run over a text begins (before its first site; every target opens it where a parse sets the
    token list): what the last run kept is dropped. A re-lex under a demand is the same run: the log is in the key. */
@@ -179,6 +192,9 @@ export function cfmIn(k: int): int {
   if (pos < cfmHi) {
     if (cfmHit(k)) return -1;
   }
+  if ($.reach) {
+    if (looking > 0) reachIn();
+  }
   let ml: int = maxLook;
   maxLook = 0;
   return ml;
@@ -214,6 +230,10 @@ export function cfmHit(k: int): bool {
         let e: int = cfmRGet(r, 3);
         if (e > maxLook) maxLook = e;
         peekEnd = cfmRGet(r, 4);
+        if ($.reach) {
+          let f: int = cfmRGet(r, $.cell);
+          if (f > far) far = f;
+        }
         return true;
       }
     }
@@ -226,6 +246,9 @@ export function cfmHit(k: int): bool {
    its outcome. A failure is offered to the store (cfmFail). Either way ml is folded back. */
 // @inline @method
 export function cfmEnd(k: int, s: int, m: int, ml: int, ok: bool): bool {
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   if (!ok) cfmFail(k, s, m);
   if ($.hold) {
     if (lgNow() > m) {
@@ -265,6 +288,9 @@ export function cfmRetry(m: int): bool {
    met it kept would skip the arm and try the others. */
 // @inline @method
 export function cfmEndCut(k: int, s: int, m: int, ml: int, ok: bool): bool {
+  if ($.reach) {
+    if (looking > 0) cfmReach = reachOut();
+  }
   if (!ok) {
     if (cutHit) {
       if (pos > cfmFar) cfmFar = pos;
@@ -332,6 +358,11 @@ export function cfmNo(k: int, s: int, m: int): void {
     cfmRPut(r, 8, z);
   }
   if ($.mk) cfmRPut(r, 9, cfmMk());
+  if ($.reach) {
+    let f: int = 0;
+    if (looking > 0) f = cfmReach;
+    cfmRPut(r, $.cell, f);
+  }
   if (s >= cfmHi) cfmHi = s + 1;
 }
 

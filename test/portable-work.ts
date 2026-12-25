@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
+import { exactPlace } from '../src/grammar/grammar-analysis.ts';
 import { portableIR } from '../src/ir/parser-ir.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
@@ -501,7 +502,9 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   const [refLabel, refCounts] = ref!;
   for (const [label, cs] of others) {
     const diff = [...names, ...chainNames, ...openNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : k < names.length + chainNames.length ? [CHAIN_DEPTH, 2 * CHAIN_DEPTH] : [UNCLOSED_DEPTH, 2 * UNCLOSED_DEPTH]).flatMap((d, j) => {
-      const a = refCounts[2 * k + j], b = cs[2 * k + j];
+      // (Rust reads every text it refuses twice where the error names its exact place, and nowhere else: its parser keeps no extents, which tell
+      // the others that a second run would find nothing, src/ir/place.algo.ts)
+      const twice = label === 'rust' && k >= names.length + chainNames.length && exactPlace(grammar), one = refCounts[2 * k + j], a = twice && one ? { ...one, nodes: 2 * one.nodes } : one, b = cs[2 * k + j];
       return JSON.stringify(a) === JSON.stringify(b) ? [] : [`${n} ×${d}: ${refLabel} ${JSON.stringify(a)} vs ${label} ${JSON.stringify(b)}`];
     }));
     check(`${name} ${label}: token and node counts ≡ ${refLabel}`, diff.length === 0, diff.slice(0, 3).join('; '));
@@ -744,7 +747,8 @@ const ONE_ERROR_READS = 3;
 // that reads a rule twice at one place doubles them per level, unless the parse keeps what it reads again (interpreter.ts isKept).
 // So each construct, however deep, takes at most INTERP_MOST entries a token (the most today is 5.5, of Python's parenthesized
 // pattern); one that passes it is stopped there.
-const INTERP_MOST = 7, INTERP_DEPTHS = [1, DEEP, 32, 200];
+// (No deeper than 100: the interpreter reads about 190 levels of the first of them before the stack is full, and how many exactly changes from run to run.)
+const INTERP_MOST = 7, INTERP_DEPTHS = [1, DEEP, 32, 100];
 const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
   'test/fixtures/readtwice': {
     'a list of pairs or values': (d) => `${wrap(d, '[', ']', 'a')};`,

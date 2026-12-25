@@ -25,7 +25,7 @@ import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, inne
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { typeParameterLists, KIND, kindKey, kindOfKey, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
+import { exactPlace, typeParameterLists, KIND, kindKey, kindOfKey, type MarkupContainer, type SlashForms, analyzeGrammar, closeSlash, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, slashFormsOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, literalsOf, notCtxWords, notStaticBody, punctNotBeforeOf, reachedRules, tokenGates, type TokenGate, whenTest, writtenLiterals } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -150,7 +150,7 @@ type StepOp =
   | { t: 'seq'; steps: Step[]; share?: number; some?: true }    // some: an `x x*` whose x can match no token (plusOf): after an x that took none, no x* is tried. A grouped sub-sequence (e.g. a star body `(',' Expr)`)
   | { t: 'adjacent' }                                                     // zero-width: the next token begins where the token before it ends (no trivia between; RuleExpr 'adjacent')
   | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
-  | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
+  | { t: 'assignTarget'; ctx: string; mask?: number; since?: number }   // since: the literals of its list between the node and the check (exactPlace); zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number; goal?: true }      // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`); goal: the GOAL word does ("The goal word")
   | { t: 'mk'; steps: Step[]; close?: number }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
@@ -846,7 +846,7 @@ export type IndentPlan = {
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
 export type EntryGroup = { gid: Kept<number>; rules: string[]; head: Kept<number> | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { records: ReadonlySet<string>; rules: Kept<string>[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
+export type SitePlan = { records: ReadonlySet<string>; edits: number; rules: Kept<string>[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
 /** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
 export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
@@ -892,7 +892,7 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
   // (a multi-slot entry group's iterations are its only sites)
-  if (off !== null) return entry !== null ? { records: new Set(), rules: [], refused: [], entry, base, word: false } : null;
+  if (off !== null) return entry !== null ? { records: new Set(), edits: base + 1, rules: [], refused: [], entry, base, word: false } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
   // The rules a rule calls (a template token's hole rule included).
@@ -963,19 +963,23 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
     enter(entryName);
     return new Map([...names].map((n) => { const out = new Set<string>(); callsOf(n, (c) => { if (names.has(c.name)) out.add(c.name); }); return [n, out]; }));
   };
-  const plainly = sitesOf(edgesOver((c) => c.kind === 'rd'), () => {}).holders;
+  const plainly = sitesOf(edgesOver((c) => c.kind === 'rd'), () => {});
   const plainCalls: Edges = new Map(rds.map((r) => [r.name, new Set([...calls.get(r.name)!].filter((c) => byName.get(c)?.kind === 'rd'))]));
-  const edges = edgesOver((c, rep) => rep || (c.kind === 'rd' && [...reach(c.name, plainCalls)].some((x) => plainly.has(x))));
+  const edges = edgesOver((c, rep) => rep || (c.kind === 'rd' && [...reach(c.name, plainCalls)].some((x) => plainly.holders.has(x))));
   const { cands, kept } = sitesOf(edges, refuse);
-  const plan: SitePlan = { records: new Set(edges.keys()), rules: [], refused: [], entry, base, word: false };
-  for (const c of cands) {
+  const plan: SitePlan = { records: new Set(edges.keys()), edits: base + 1, rules: [], refused: [], entry, base, word: false };
+  // Rows below an operator rule are made in an edit's parse only (SitePlan.edits), and so are those of a rule that is a container by what
+  // stands below an operator rule alone (a declarator, a parameter): their ids come last, from `edits` on.
+  const late = (c: Cand): boolean => !plainly.kept.has(c.step.name);
+  for (const c of [...cands.filter((c) => !late(c)), ...cands.filter(late)]) {
     if (!kept.has(c.step.name)) { refuse(c.step.name, 'holds no site itself (not a container)'); continue; }
     if (rowIdOf(plan, c.step.name) === null) plan.rules.push(keep('rows', c.step.name, callOf(c.step.name)));
     c.step.site = rowIdOf(plan, c.step.name)!;
+    if (!late(c)) plan.edits = base + plan.rules.length + 1;
   }
-  // The same call in a Pratt rule's repetition carries the mark too, though no recording form runs
-  // there (a Pratt frame calls the plain forms): a marked step is another step to shareSteps, and
-  // the plain forms of a grammar must not depend on which of its repetitions record.
+  // The same call in a Pratt rule's repetition carries the mark too, also where that rule has no recording
+  // form: a marked step is another step to shareSteps, and the plain forms of a grammar must not depend on
+  // which of its repetitions record.
   const markOnly = (steps: Step[], inStar: boolean): void => {
     for (const s of steps) {
       if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined && rowIdOf(plan, s.name) !== null) s.site = rowIdOf(plan, s.name)!;
@@ -990,7 +994,7 @@ export function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup
   // key, whoever calls it, so such a call adopts the row a repetition's iteration made, and the other
   // way round: a node that changes level between two parses (vuetpl / html: an element at the top
   // level and the same element as a `Node` child; a statement that is a body of its own) is reused
-  // where the callee is the same. In Pratt rules' bodies the mark is inert, as above.
+  // where the callee is the same.
   const cross = (steps: Step[]): void => {
     for (const s of steps) {
       if (s.t === 'rule' && s.site === undefined && s.acc === undefined && s.dfix === undefined && rowIdOf(plan, s.name) !== null) s.site = rowIdOf(plan, s.name)!;
@@ -1096,6 +1100,11 @@ export type ParserIR = {
   voids: boolean;
   /** The nesting limit (DepthPlan): which rules count a level, and how many levels a parse may hold. */
   depth: DepthPlan;
+  /** Set where the generated parsers name the exact place of an error (grammar-analysis.ts exactPlace, place.algo.ts): the token sets that
+   *  test the token BEHIND the next one. Absent: they name where the parse stopped. */
+  guards?: number[];
+  /** How many tokens after its first the farthest-reading of them reads, where that is more than one (Guard.paths). */
+  guardReach?: number;
 };
 
 // ── THE NESTING LIMIT ──
@@ -2764,7 +2773,68 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
     r.ledAlike.forEach((n, i) => { if (n > 0) { const a = ledBefore(r, i); r.leds[a] = { ...r.leds[a]!, steps: [...r.leds[a]!.steps.slice(0, n), { t: 'passed' }, ...r.leds[a]!.steps.slice(n)] }; } });
   }
   const gates = tokenGates(grammar);
-  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, spareLits: rules.length < grammar.rules.length ? writtenLiterals(grammar) : [], punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, kept, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth };
+  const place = exactPlace(grammar) ? placeGuards(rules, lookaheads, shared, tokenSets) : {};
+  return { grammarName: grammar.name, entry, ...(asked.length ? { entries } : {}), tokens, puncts, spareLits: rules.length < grammar.rules.length ? writtenLiterals(grammar) : [], punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, failMemo, kept, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, ...(slash ? { slash } : {}), tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), ...(gates ? { gates } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), voids, depth, ...place };
+}
+
+// ── THE PLACE OF AN ERROR ──
+// The first token that no attempt of the parse could take: how far its position ever got (cursor.algo.ts `far`), the attempts that a
+// check on a later token spares included (place.algo.ts runs those after a refusal). The interpreter defines it (`place` there).
+// The sets of the guards' second tokens (ParserIR.guards), and two facts the place asks of the plan. A lookahead's `pair` tests the
+// same token for an answer of its own, so its set has an id that no guard has.
+function placeGuards(rules: RuleIR[], lookaheads: Alt[], shared: Step[], tokenSets: TokenSet[]): { guards: number[]; guardReach?: number } {
+  let reach = 1;
+  // (tests: the sets every other test asks; held: where a guard's sets stand)
+  const tests = new Set<number>(), held: { set: GuardSet; put: (s: GuardSet) => void }[] = [], done = new Set<object>(), opened = new Set<object>();
+  const hold = (set: GuardSet, put: (s: GuardSet) => void): void => { held.push({ set, put }); };
+  // (a guard on the tokens after the second takes the mark wherever it meets it)
+  const open = (n: PathNode<GuardSet>): void => {
+    if (opened.has(n)) return;
+    opened.add(n);
+    reach = Math.max(reach, n.at);
+    if (n.accept === null) n.accept = { id: tokenSets.push({ lits: [], toks: [] }) - 1, lits: [], toks: [] };
+    hold(n.accept, (s) => { n.accept = s; });
+    for (const d of n.deep) { if (d.when !== null) tests.add(d.when.id); open(d.then); }
+  };
+  const walk = (x: unknown): void => {
+    if (typeof x !== 'object' || x === null || done.has(x)) return;
+    done.add(x);
+    const g = x as { first?: GuardSet | number | null; second?: GuardSet | number | null; when?: GuardSet | null; paths?: (Path | number)[]; set?: number; guard?: number };
+    for (const p of g.paths ?? []) if (typeof p === 'object') open(p.path);   // (a commit's test names its paths by index)
+    if (typeof g.second === 'object' && g.second !== null && typeof g.second.id === 'number') hold(g.second, (s) => { g.second = s; });
+    for (const q of [g.first, g.when]) if (typeof q === 'object' && q !== null && typeof q.id === 'number') tests.add(q.id);
+    for (const q of [g.set, g.guard, g.first, g.second]) if (typeof q === 'number') tests.add(q);   // (a step's; a lookahead's two tokens)
+    if (Array.isArray(x)) x.forEach((s: Step, i) => {
+      if (s?.t !== 'assignTarget') return;
+      let n = 0;
+      while (i - n > 0 && (x[i - n - 1] as Step).t === 'lit') n++;
+      s.since = n;
+    });
+    // A condition on the context rules its sequence out as a whole: nothing before it was an attempt. The context is the same all along a
+    // sequence, so its tests are asked before its first token, but behind the tests that stand first (a guard may have taken those over:
+    // Guard.skip). One that begins a sequence inside is asked there too: another place may hold the same inner sequence.
+    if (Array.isArray(x)) {
+      const from = x.findIndex((s: Step) => !['when', 'ahead', 'aheadCtx'].includes(s?.t)), tests: Step[] = [], rest: Step[] = [];
+      (from < 0 ? [] : x.slice(from) as Step[]).forEach((s, i) => {
+        if (s?.t === 'when') { tests.push(s); return; }
+        rest.push(s);
+        if (i > 0 && s?.t === 'seq') { const n = s.steps.findIndex((q) => q.t !== 'when'); tests.push(...s.steps.slice(0, n < 0 ? s.steps.length : n)); }
+      });
+      if (tests.length > 0) x.splice(from, x.length, ...tests, ...rest);
+    }
+    for (const v of x instanceof Map ? x.values() : Object.values(x)) walk(v);
+  };
+  walk(rules); walk(lookaheads); shared.forEach(walk);   // (a table, no sequence)
+  if (hasRebind({ rules })) throw new Error('portable: a mixfix re-bind in a grammar that names the place of an error (grammar-analysis.ts exactPlace)');
+  const guards = new Set<number>(), own = new Map<number, number>();
+  for (const { set, put } of held) {
+    if (tests.has(set.id)) {
+      if (!own.has(set.id)) own.set(set.id, tokenSets.push(tokenSets[set.id]!) - 1);
+      put({ ...set, id: own.get(set.id)! });
+    }
+    guards.add(own.get(set.id) ?? set.id);
+  }
+  return { guards: [...guards].sort((a, b) => a - b), ...(reach > 1 ? { guardReach: reach } : {}) };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -3099,7 +3169,7 @@ export type StepLowering = {
   // pass bit `mask` on the form of the node just returned.
   acc(call: string, mask: number): string;
   accSep(): string;
-  assignTarget(mask: number): string;
+  assignTarget(mask: number, since: number): string;
   dfix(call: string, rule: string): string;    // a demand twin's Pratt call `call`, its form read as rule's (DemandIR): the position before it is the mark a re-parse starts from
   accRun(cond: string, f: ArmForm & { k: 'acc' }): string;   // a container arm's steps `cond` in a fresh accumulator; matched, the arm's form is `armForm` of it
   // body: the inner step, as a boolean expression; mark: the mark an attempt takes (MarkForm). A star's
@@ -3174,6 +3244,35 @@ const pathTest = (n: PathNode<GuardSet>, L: GuardLowering): string => {
   const is = (s: GuardSet) => (n.at === 1 ? L.second(s.id) : L.nth(n.at, s.id));
   const ways = [...(n.accept === null ? [] : [is(n.accept)]), ...n.deep.map((d) => (d.when === null ? pathTest(d.then, L) : `${is(d.when)} && ${pathTest(d.then, L)}`))];
   return ways.length === 1 ? ways[0]! : `(${ways.join(' || ')})`;
+};
+/** A lookahead's body that moves back nowhere inside. */
+export const looksFlat = (body: Step[]): boolean => body.every((s) => (s.t === 'tok' ? s.hole === undefined : s.t === 'seq' ? looksFlat(s.steps) : ['lit', 'altlit', 'ahead', 'look', 'ctxWord', 'sameLine', 'adjacent'].includes(s.t)));
+/** A lookahead that reads the token at the position alone. */
+export const looksOne = (body: Step[]): boolean => looksFlat(body) && body.every((s) => s.t !== 'look' && s.t !== 'seq') && body.slice(0, -1).every((s) => s.t === 'ahead' || s.t === 'sameLine' || s.t === 'adjacent');
+/** The lookaheads that say what is WANTED: one the parse goes on only where it matches, or one denied inside another (and that other). */
+const wanted = new WeakMap<object, Set<number>>();
+export const looksWanted = (ir: Pick<ParserIR, 'rules' | 'lookaheads'>, id: number): boolean => {
+  let w = wanted.get(ir.rules);
+  if (w === undefined) {
+    const got = w = new Set<number>(), done = new Set<string>();
+    // counts: what a lookahead met here refuses at is a place where something was wanted (a denied one turns the sense)
+    const enter = (id: number, counts: boolean, from: number): void => {
+      if (counts) { got.add(id); if (from >= 0) got.add(from); }
+      if (done.has(`${id} ${counts}`)) return;
+      done.add(`${id} ${counts}`);
+      walk(ir.lookaheads[id], counts, id, new Set());
+    };
+    const walk = (x: unknown, on: boolean, from: number, seen: Set<object>): void => {
+      if (typeof x !== 'object' || x === null || seen.has(x) || x === ir.lookaheads) return;
+      seen.add(x);
+      const s = x as { t?: string; id?: number; is?: boolean };
+      if (s.t === 'look') enter(s.id!, on === s.is, from);
+      for (const v of x instanceof Map ? x.values() : Object.values(x)) walk(v, on, from, seen);
+    };
+    walk(ir, true, -1, new Set());
+    wanted.set(ir.rules, w);
+  }
+  return w.has(id);
 };
 export const guardTests = (g: Guard, keyed: boolean, L: GuardLowering): string[] => (g === null ? [] : [
   ...(keyed || g.first === null ? [] : [L.inSet(g.first.id)]), ...(g.second === null ? [] : [L.second(g.second.id)]),
@@ -3259,7 +3358,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'cut': return L.cutAt(stepExpr(s.test, L));
     case 'assignTarget':
       if (!L.builds) throw new Error('portable: an assignTarget() step in a recognized body');
-      return L.assignTarget(s.mask!);
+      return L.assignTarget(s.mask!, s.since ?? 0);
     case 'ctx': return L.inPlace('ctx', L.ctx(s.keep, s.set, conjOf(s.steps, L)));
   }
 }
@@ -4031,6 +4130,7 @@ export type NudState = { form: string; tail: boolean; capped: string; capKept: b
 export type NudCand = Cand & NudState;
 export type PrattLowering = {
   steps: StepLowering;                           // the arms' steps
+  bare: StepLowering;                            // a re-bind's steps: in the plain forms, also in a recording form (what ran under a cap that is taken back, or read the list as if it ended there, leaves no rows)
   ifAll(conds: string[], stmt: string): string;  // `if conds then stmt` as one statement (stmt alone when none)
   kidIs(kid: number): string;                    // the buffered token's kind is kid
   lidIs(lid: number): string;                    // the buffered token's literal is lid
@@ -4204,7 +4304,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   // A re-bind led's condition is its rbLed call (rebind-family.ts): its steps are the cases of the
   // engine's one step method (rbStep), so they are spelled in the lowering of the method's body
   // (not a closure's).
-  const outer = L.steps;
+  const outer = L.bare;
   const rebinds = r.leds.map((b, i) => {
     const sep = r.ledRebind[i];
     if (sep === null || sep === undefined) return null;
@@ -4991,7 +5091,13 @@ export type LexIdPlan = {
    *  is a word (isKeywordLiteral; a `$punct` leaf otherwise), and the words are the lids
    *  from here on, so a target tells the two apart by its lid and no site passes the type. */
   kwLid: number;
+  /** ParserIR.guards. The parser then knows, beside the lexer's, the tokens a run for the place of an error marks (place.algo.ts):
+   *  the literal id `lids.length` for a token without a literal, and for one with a literal its kind + `kids.length`. */
+  guards: readonly number[] | null;
 };
+/** The parser's literal ids and kinds: the lexer's, and those of marked tokens (LexIdPlan.guards). */
+export const lidCount = (plan: LexIdPlan): number => plan.lids.length + (plan.guards ? 1 : 0);
+export const kidCount = (plan: LexIdPlan): number => plan.kids.length * (plan.guards ? 2 : 1);
 
 /**
  * The token kinds that can carry a literal text, by the lexer's plan: `''` (punctuation) for a
@@ -5114,7 +5220,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   const lids: string[] = ['', ...ir.puncts, ...rest.filter((t) => !isKeywordLiteral(t)), ...rest.filter((t) => isKeywordLiteral(t))];
   const kwLid = lids.findIndex((t, i) => i > 0 && isKeywordLiteral(t));
   if (lids.some((t, i) => i > 0 && isKeywordLiteral(t) !== (kwLid >= 0 && i >= kwLid))) throw new Error('buildLexIdPlan: a punctuation literal is a word');
-  return { kids, lids, gtComps: ir.gtComps, kwLid: kwLid < 0 ? lids.length : kwLid };
+  return { kids, lids, gtComps: ir.gtComps, kwLid: kwLid < 0 ? lids.length : kwLid, guards: ir.guards ?? null };
 }
 
 /**
@@ -5136,9 +5242,9 @@ function rowWords(n: number): number {
   for (let w = n; ; w++) { let a = w; while (a % 2 === 0) a /= 2; if (a === 1 || a === 3 || a === 5 || a === 9) return w; }
 }
 export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenSetBits {
-  const kidBase = plan.lids.length;
+  const kidBase = lidCount(plan);
   const width = rowWords(Math.max(1, Math.ceil(sets.length / 32)));
-  const words = new Array<number>((kidBase + plan.kids.length) * width).fill(0);
+  const words = new Array<number>((kidBase + kidCount(plan)) * width).fill(0);
   const put = (row: number, k: number) => { words[row * width + (k >>> 5)] = (words[row * width + (k >>> 5)] | (1 << (k & 31))) >>> 0; };
   sets.forEach((s, k) => {
     for (const l of s.lits) {
@@ -5150,8 +5256,10 @@ export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenS
       const kid = plan.kids.indexOf(t);
       if (kid <= 0) throw new Error(`tokenSetBits: token kind ${JSON.stringify(t)} has no kid`);
       put(kidBase + kid, k);
+      if (plan.guards) put(kidBase + plan.kids.length + kid, k);
     }
   });
+  for (const k of plan.guards ?? []) { put(plan.lids.length, k); for (let i = 0; i < plan.kids.length; i++) put(kidBase + plan.kids.length + i, k); }
   return { width, kidBase, words };
 }
 
@@ -5236,7 +5344,7 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
     });
   };
   return {
-    size: plan.lids.length,
+    size: lidCount(plan),
     bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, opAt: !!b.operandsAt, skip: !!b.skipped, lv: binRhsCounted(r, b), ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
     pre: keyed('prefix', r.prefix, (p, lid) => ({ lid, rbp: p.rbp, tgt: p.requireAssignTarget, form: p.form | (r.preLeaf ?? 0), ...(p.when ? { when: p.when } : {}), ...(p.cap !== undefined ? { cap: p.cap } : {}) })),
     post: keyed('postfix', r.postfix, (p, lid) => ({ lid, lbp: p.lbp, tgt: p.requireAssignTarget })),

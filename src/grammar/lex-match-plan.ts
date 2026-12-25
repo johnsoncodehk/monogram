@@ -679,9 +679,9 @@ export function wordSet(p: TokenPattern): { words: string[]; run: TokenPattern }
 }
 
 // Whether some match of p can span exactly `text` from its start. Every zero-width test (a
-// lookaround or an anchor) is taken as passing and a character may be one or two units (a
-// surrogate pair), so the answer is a superset of the texts p's tokens can have: false proves that
-// no token of p is `text`, whatever surrounds it.
+// lookaround or an anchor) is taken as passing and a surrogate pair may be one character or two, so
+// the answer is a superset of the texts p's tokens can have: false proves that no token of p is
+// `text`, whatever surrounds it.
 export function mayMatchText(p: TokenPattern, text: string): boolean {
   return endsOf(p, text, new Set([0])).has(text.length);
 }
@@ -698,10 +698,10 @@ function endsOf(p: TokenPattern, t: string, from: Set<number>): Set<number> {
     case 'charClass':
       for (const i of from) {
         if (i >= t.length) continue;
-        const hit = (w: number) => p.items.some((it) => (it.type === 'char'
-          ? t.startsWith(it.value, i) && it.value.length === w
-          : w === 1 && t.charCodeAt(i) >= it.from.charCodeAt(0) && t.charCodeAt(i) <= it.to.charCodeAt(0)));
-        for (const w of [1, 2]) if (i + w <= t.length && (p.negate || hit(w))) out.add(i + w);
+        const own = (c: number) => p.items.some((it) => (it.type === 'char' ? it.value.codePointAt(0) === c : c >= it.from.codePointAt(0)! && c <= it.to.codePointAt(0)!)) !== p.negate;
+        const pair = t.codePointAt(i)!;
+        if (own(t.charCodeAt(i))) out.add(i + 1);
+        if (pair > 0xffff && own(pair)) out.add(i + 2);
       }
       return out;
     case 'seq': {

@@ -27,21 +27,22 @@ const last = (list: Ex): Expr => at(list, bin('sub')(len(list), I(1))), ti = (t:
 export const REJECT_END = 'unexpected end of input', rejectDeep = (): string => `unexpected nesting: deeper than ${DEPTH_LIMIT} levels`; // (a function: parser-ir.ts imports back here)
 /* rejectAt: where a parse of toks that stopped at pos rejected src, and why: the interpreter's primary error, which a target puts
    `Parse error at offset N: ` before. deep: the token the nesting limit was passed at, or whose slash two forms claim (conf 1; the
-   token count: after the last token), else -1. */
-export function rejectFn(slash: boolean): Fn {
+   token count: after the last token), else -1. `place` (ParserIR.guards): pos is the error's place, and rest says whether the
+   tokens before it are a whole text; without it, tokens before pos always are. */
+export function rejectFn(slash: boolean, place = false): Fn {
   const off = (e: Expr): Stmt => ({ k: 'set', name: 'off', e }), says = (e: Expr): Stmt => ({ k: 'return', es: [x('off'), e] });
   const unexpected = (after: string): Stmt => says({ k: 'cat', parts: [S("unexpected '"), { k: 'substr', s: x('src'), a: x('off'), b: ti(at('toks', 'i'), 'end') }, S(`'${after}`)] });
   return {
     name: 'rejectAt', doc: '', ret: ['int', 'str'],
-    params: [{ name: 'src', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'deep', ty: 'int' }, ...(slash ? [{ name: 'conf', ty: 'int' as const }] : [])],
+    params: [{ name: 'src', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'deep', ty: 'int' }, ...(slash ? [{ name: 'conf', ty: 'int' as const }] : []), ...(place ? [{ name: 'rest', ty: 'bool' as const }] : [])],
     body: [
       { k: 'let', name: 'i', ty: 'int', init: x('pos') }, { k: 'let', name: 'off', ty: 'int', init: I(0) },
       { k: 'if', c: bin('ge')('deep', I(0)), then: [{ k: 'set', name: 'i', e: x('deep') }] },
-      { k: 'if', c: bin('lt')('i', len('toks')), then: [off(ti(at('toks', 'i'), 'off'))], else: [{ k: 'if', c: bin('gt')(len('toks'), I(0)), then: [off(ti(last('toks'), 'end'))] }] },
+      { k: 'if', c: bin('lt')('i', len('toks')), then: [off(ti(at('toks', 'i'), 'off'))], else: [{ k: 'if', c: bin('gt')(len('toks'), I(0)), then: [off(ti(last('toks'), 'end'))] }, ...(place ? [{ k: 'if', c: bin('lt')('deep', I(0)), then: [off(len('src'))] } as Stmt] : [])] },
       ...(slash ? [{ k: 'if', c: bin('eq')('conf', I(1)), then: [says(S(SLASH_CONFLICT))] } as Stmt] : []),
       { k: 'if', c: bin('ge')('deep', I(0)), then: [says(S(rejectDeep()))] },
       { k: 'if', c: bin('ge')('i', len('toks')), then: [says(S(REJECT_END))] },
-      { k: 'if', c: bin('gt')('i', I(0)), then: [unexpected(' after successful parse')] },
+      { k: 'if', c: place ? bin('and')('rest', bin('gt')('i', I(0))) : bin('gt')('i', I(0)), then: [unexpected(' after successful parse')] },
       unexpected(''),
     ],
   };
