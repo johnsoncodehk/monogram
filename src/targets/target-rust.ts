@@ -234,8 +234,10 @@ impl<H: Copy> Sites<H> {
     }
     #[cold]
     fn site_grow(&mut self, rows: isize) {
-        let n = rows as usize * ${SITE_W};
-        if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
+        // (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)
+        let n = rows as usize * ${SITE_W}; let k = self.tb.len();
+        let m = n + k / 2 + ${SITE_W * 64};
+        self.tb.resize(if self.adopt && k > 0 { m.max(self.ob.len()) } else { m }, 0);
     }
     ${RS_INLINE}
     fn site_suf(&self) -> isize { self.r_suf_tok }
@@ -255,11 +257,26 @@ impl<H: Copy> Sites<H> {
     fn site_old(&self, i: isize) -> isize { self.ob[i as usize] as isize }
     ${RS_INLINE}
     fn site_old_set(&mut self, i: isize, x: isize) { self.ob[i as usize] = x as i32; }
-    /// Old rows from.. (rows of them) copied to rows at.. of the table as one block (room made before).
-    fn site_take(&mut self, from: isize, at: isize, rows: isize) {
-        let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
-        self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
+    ${RS_INLINE}
+    fn site_iv_cut(&mut self, n: isize) { self.iv.truncate(2 * n as usize); }
+    // The document's table changed in place (reuse-family.ts site_commit), its handles with it: ob as long as its storage, oh its rows.
+    fn site_old_room(&mut self, rows: isize) {
+        let n = rows as usize * ${SITE_W};
+        if n > self.ob.len() { let m = n + self.ob.len() / 2; self.ob.resize(m, 0); }
+        // (every new place is written before the table is read: a handle to fill them with)
+        if rows as usize > self.oh.len() { let h = self.th[0]; self.oh.resize(rows as usize, h); }
     }
+    fn site_old_move(&mut self, from: isize, to: isize, rows: isize) {
+        let (f, t, n) = (from as usize, to as usize, rows as usize);
+        self.ob.copy_within(f * ${SITE_W}..(f + n) * ${SITE_W}, t * ${SITE_W});
+        self.oh.copy_within(f..f + n, t);
+    }
+    fn site_keep(&mut self, i: isize, at: isize, n: isize) {
+        let (q, o, n) = (i as usize, at as usize, n as usize);
+        self.ob[o * ${SITE_W}..(o + n) * ${SITE_W}].copy_from_slice(&self.tb[q * ${SITE_W}..(q + n) * ${SITE_W}]);
+        self.oh[o..o + n].copy_from_slice(&self.th[q..q + n]);
+    }
+    fn site_old_end(&mut self, rows: isize) { self.oh.truncate(rows as usize); }
 ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
     /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
     /// (a recording longest match).
@@ -291,15 +308,20 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.rec = true; self.rcv = false; self.ob_rec = self.rec_tree; self.rb = 0;` : ''}
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
-    /// oh.len() rows; the nodes the edit reused are returned); a rejected one leaves the document none.
+    /// oh.len() rows; the nodes the edit reused are returned): the table it adopted from, changed in place, or its
+    /// own; a rejected one leaves the document none.
     fn end(&mut self, accepted: bool) -> usize {
         self.adopt = false;${REC_ROWS_RS ? `
         // (the caller marks a recovered tree's table: rec_tree)
         self.rec = false; self.rec_tree = false;` : ''}
         if !accepted { return 0; }
-        self.th.truncate(self.tn); self.ok = true;
+        self.ok = true;
         self.n = self.r_sd; self.ln = self.r_sb; self.p = self.n as usize; self.s = self.p;
-        self.site_reused(self.tn as isize) as usize
+        let kept = if self.held { self.site_commit(self.tn as isize) as usize } else { 0 };
+        if kept == 0 { self.th.truncate(self.tn); return 0; }
+        std::mem::swap(&mut self.tb, &mut self.ob);
+        std::mem::swap(&mut self.th, &mut self.oh);
+        kept
     }
 ${HOLD_FN_RS()}
 }
@@ -499,10 +521,10 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
     }
     /// Old row r taken as the node at the position, and with it (run) the rows of the iterations after
     /// it for as long as the site would adopt each: the next row (the row after r's sub-rows) starts
-    /// where the one before ends, has the site's key and passes site_seek's tests. Their rows are
-    /// copied as one block, each one's node pushed, the position after the last. After the edit each
-    /// node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is parsed
-    /// when it is the first). The rows are copied as they are (reuse-family.ts, positions) and counted in ca.${ENTRY_SITES_RS ? `
+    /// where the one before ends, has the site's key and passes site_seek's tests. The rows are one slot
+    /// of the parse's table (site_take_rows), each block's node pushed, the position after the last. After the
+    /// edit each node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is
+    /// parsed when it is the first).${ENTRY_SITES_RS ? `
     /// An entry run needs no test per iteration where no row of it was shifted:
     ///  before the edit, it ends at the first iteration (its sub-rows need no test) whose parse read past the prefix:
     ///  a sub-row's look lies inside its row's (validate: assert_rows_vs_nodes), so that row is an
@@ -594,13 +616,13 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
         }
         if e == r { return false; }
         if hm * ${DEPTH_QUANT} > self.bud { self.room -= hm * ${DEPTH_QUANT} - self.bud; self.bud = hm * ${DEPTH_QUANT}; }
-        let (tn, count) = (self.st.tn, e - r);
-        self.st.site_take_rows(r as isize, tn as isize, count as isize);
-        self.st.site_adopted(tn as isize, count as isize);
-        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
+        let tn = self.st.tn;
+        self.st.site_take_rows(r as isize, tn as isize, (e - r) as isize);
+        // (a run's slot has a handle, as every slot: th is as long as the table; nothing reads it)
+        self.st.th.truncate(tn); self.st.th.push(B::dummy_h());
         let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
-        self.pos = (last as usize).min(self.toks.len()); self.st.tn = tn + count; self.st.r_hint = e;
+        self.pos = (last as usize).min(self.toks.len()); self.st.tn = tn + 1; self.st.r_hint = e;
         true
     }`;
 // ── The two frames of a construct that may have to undo what it tried ──
@@ -3401,8 +3423,9 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
 /// The reclaim rule's counts, kept from edit to edit in the builder that holds the arena (a parse afresh
 /// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks; edit_k: the
 /// kids' length before the last edit's parse (edit_room).
-/// The probe (Builder::should_reclaim, &self) reads them and walks when they are not this tree's; they are
-/// written after an edit that adopted (Builder::live_after), so one more walk follows each parse afresh.
+/// Builder::live_after writes them: before the probe (Builder::should_reclaim, &self) for the tree an edit finds, which is walked
+/// where they are another's or none (after a parse afresh), and for the new tree after an edit that adopted. An edit that leaves the tree
+/// as it is, or whose text is rejected, leaves them too. The probe walks only for a builder that wraps this one and passes no live_after on.
 #[derive(Default)]
 pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64>, edit_k: usize }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
@@ -3416,16 +3439,11 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, ba
     let lim = baseline.max(n);
     nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * k
 }
-${REC_ROWS_RS ? `// Whether at least half of the arena's nodes are no longer in the tree at root.
-fn half_garbage(nodes: &[Node], kids: &[i32], live: &Live, root: i32) -> bool {
-    let n = if live.of == root + 1 { live.n } else { ArenaRead::new(nodes, kids, &mut Vec::new(), &mut []).ar_live(root as isize, 0).0 as usize };
-    nodes.len() > 2 * n
-}
-` : ''}// Room in the arena for an edit that keeps it, made before its parse: for what the arena takes until it is compacted
+// Room in the arena for an edit that keeps it, made before its parse: for what the arena takes until it is compacted
 // (room.algo.ts editRoomFor), and one edit beyond (the Go target's editRoom).
 fn edit_room_arena(nodes: &mut Vec<Node>, kids: &mut Vec<i32>, live: &mut Live, root: i32, baseline: usize) {
     let (n, k) = (nodes.len(), kids.len());
-    // (no counts kept for this tree: the first edit after a parse afresh, whose lists are the tree)
+    // (no counts kept for this tree, in a builder that wraps this one and passes no live_after on: the lists for it)
     let (ln, lk) = if live.of == root + 1 { (live.n, live.k) } else { (n, k) };
     let (mn, mk) = (ARENA_COMPACT_K * baseline.max(ln), ARENA_COMPACT_K * lk);
     if n == baseline { live.edit_k = k; }
@@ -3438,23 +3456,26 @@ fn edit_room_arena(nodes: &mut Vec<Node>, kids: &mut Vec<i32>, live: &mut Live, 
 // After an edit that kept the arena made the tree at root from the one at old_root (nb nodes in the list before
 // it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
 // another tree, or none (the first edit after a parse afresh), or a new tree that is a node of the old one: root
-// is walked. check: whether the moved counts equal the walk's.
+// is walked. Counts that are root's already stay (old_root = root: asked before the probe; the arena only grows between two
+// compactions, and a node's kid list never changes). check: whether they equal the walk's.
 fn live_after_arena(nodes: &[Node], kids: &[i32], st: &mut Vec<i32>, live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
     if root < 0 { return true; }
-    if old_root < 0 || live.of != old_root + 1 || (root as usize) < nb {
+    let kept = live.of == root + 1;
+    if !kept && (old_root < 0 || live.of != old_root + 1 || (root as usize) < nb) {
         let (n, k) = ArenaRead::new(nodes, kids, st, &mut []).ar_live(root as isize, 0);
         live.n = n as usize; live.k = k as usize; live.of = root + 1;
         return true;
     }
-    let words = (nb + 63) >> 6;
-    if live.mark.len() < words { live.mark.resize(words, 0); }
-    let mut w = ArenaRead::new(nodes, kids, st, &mut live.mark[..words]);
-    let (n, k) = w.ar_live(root as isize, nb as isize);
-    let (dn, dk) = w.ar_live_old(old_root as isize);
-    for x in w.m.iter_mut() { *x = 0; }
-    let whole = if check { Some(w.ar_live(root as isize, 0)) } else { None };
-    live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
-    match whole { Some((cn, ck)) => cn as usize == live.n && ck as usize == live.k, None => true }
+    if !kept {
+        let words = (nb + 63) >> 6;
+        if live.mark.len() < words { live.mark.resize(words, 0); }
+        let mut w = ArenaRead::new(nodes, kids, st, &mut live.mark[..words]);
+        let (n, k) = w.ar_live(root as isize, nb as isize);
+        let (dn, dk) = w.ar_live_old(old_root as isize);
+        for x in w.m.iter_mut() { *x = 0; }
+        live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
+    }
+    !check || ArenaRead::new(nodes, kids, st, &mut []).ar_live(root as isize, 0) == (live.n as isize, live.k as isize)
 }
 /// An arena read by the reclaim counts (arena-family.ts arLive / arLiveOld), from the probe (&self) and live_after:
 /// the stack's first PROBE_ST slots in st (no allocation), the rest in spill above its length sb.
@@ -3607,8 +3628,8 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         self.torn = true; self.align = None;
 ${sitesRs() ? `        // A new builder where nothing is adopted: no table, no shift, or a reclaim that does not compact.
         let (new_n, len) = (ntoks.len(), self.text.len());
-        let mut reclaim = false;
-        if let Some(r) = self.root { if B::SUPPORTS_SHIFT && self.b.should_reclaim(r, self.baseline) {
+        let (mut reclaim, mut live_ok) = (false, true);
+        if let (true, Some(r)) = (B::SUPPORTS_SHIFT, self.root) { live_ok = self.b.live_after(r, r, 0, self.validate); if self.b.should_reclaim(r, self.baseline) {
             let th: &mut [B::H] = if self.st.ok { &mut self.st.th } else { &mut [] };
             match self.b.compact(r, &self.st.tb, th) { Some(nr) => { self.root = Some(nr); self.baseline = self.b.arena_len(); } None => reclaim = true }
         } }
@@ -3628,9 +3649,9 @@ ${ir.slash ? `        if err.is_none() { p.tr.win = Some(Box::new(Win { step: So
         self.lex_err = if cut_off(&e) { Default::default() } else { e.map(|e| lex_error(&self.text, e)).into() };
 ` : ir.slash ? '        self.lex_err = if p.lex_end() { None } else { p.tr.lx_e.take().map(|e| lex_error(&self.text, e)) };\n' : ''}        let root = match r { Some(fr) if ${ir.slash ? relexCuts(ir) ? 'matches!(self.lex_err.get(), Some(None)) && ' : 'self.lex_err.is_none() && ' : ''}p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };
         self.live = root.is_some();
-${sitesRs() ? `        let (mut reused, mut live_ok) = (0usize, true);
+${sitesRs() ? `        let mut reused = 0usize;
         if self.live || !B::SUPPORTS_SHIFT {
-            if let (true, Some(o), Some(r)) = (adopt, old_root, root) { live_ok = p.b.live_after(o, r, mark.0, self.validate); }
+            if let (true, Some(o), Some(r)) = (adopt, old_root, root) { live_ok &= p.b.live_after(o, r, mark.0, self.validate); }
             self.root = root;
             if B::SUPPORTS_SHIFT { reused = p.st.end(true); }${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}${rowToksRs() ? '\n            self.held_tk = if self.validate { Some(p.toks.to_vec()) } else { None };' : ''}
         } else {
@@ -3982,7 +4003,8 @@ ${rsCstPub()}trait Builder {
     ${RS_INLINE}
     fn should_reclaim(&self, _root: Self::H, _baseline: usize) -> bool { false }
     /// After an edit that kept the arena made the tree at root from the one at old_root (nb: arena_len
-    /// before it): the reclaim probe's kept counts follow; check: whether they equal a walk's. Default: none kept.
+    /// before it): the reclaim probe's kept counts follow; also before the probe, for the tree at old_root = root (nb 0).
+    /// check: whether they equal a walk's. Default: none kept.
     ${RS_INLINE}
     fn live_after(&mut self, _old_root: Self::H, _root: Self::H, _nb: usize, _check: bool) -> bool { true }
     /// When the reclaim probe fires: the tree at root moved to the front of the arena, the document's rows (tb: their
@@ -6157,7 +6179,8 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             if let (Some(r), Some((old_text, ${rowToksRs() ? '_, ' : ''}old_n, prefix, suffix))) = (old_root, old) {
 ${REC_ROWS_RS ? `                // (a broken text's tree is often a small part of the accepted one's before it: compacted at half garbage, so that the text's
                 // repair finds room instead of a larger arena)
-` : ''}                let keep = if self.b.should_reclaim(r, self.baseline)${REC_ROWS_RS ? ` || self.st.rec_tree${STAY_RS ? ' && held.is_none()' : ''} && half_garbage(&self.b.nodes, &self.b.kids, &self.b.live, r)` : ''} {
+` : ''}                self.live_ok = self.b.live_after(r, r, 0, self.validate);
+                let keep = if self.b.should_reclaim(r, self.baseline)${REC_ROWS_RS ? ` || self.st.rec_tree${STAY_RS ? ' && held.is_none()' : ''} && self.b.nodes.len() > 2 * self.b.live.n` : ''} {
                     let th: &mut [i32] = if self.st.ok { &mut self.st.th } else { &mut [] };
                     match self.b.compact(r, &self.st.tb, th) { Some(nr) => { old_root = Some(nr); self.baseline = self.b.arena_len(); true } None => false }
                 } else { true };
@@ -6251,7 +6274,7 @@ ${REC_ROWS_RS && ir.slash ? `            if self.soft {
                 let (h, errs, ${STAY_RS ? 'rep' : '_'}, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo${mend ? `, false, None${own ? ', &mut own' : ''}` : ''});
                 // (the table is the rows of the tree; no row was counted where it was adopted: end counts them)
                 p.st.rcv = false;
-                if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
+                if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok &= p.b.live_after(o, r, nb, self.validate); }
                 let n = p.st.end(true);
                 ${ir.slash ? 'if p.tr.any { p.st.ok = false; p.st.th.clear(); } p.st.rec_tree = p.st.ok;' : 'p.st.rec_tree = true;'}
                 std::mem::swap(&mut p.st, &mut self.st);
@@ -6262,7 +6285,7 @@ ${STAY_RS ? `${ir.elements?.signature ? '                self.tr.sig |= sig;\n' 
 ` : ''}                if self.validate${ir.slash ? ' && self.st.ok' : ''} { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n); } }
                 return n;
             }` : ''}
-            if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
+            if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok &= p.b.live_after(o, r, nb, self.validate); }
             let n = p.st.end(root.is_some());${ir.slash ? '\n            if p.tr.any { p.st.ok = false; p.st.th.clear(); }' : ''}
             std::mem::swap(&mut p.st, &mut self.st);
 ${REC_ROWS_RS ? `${mend ? '            if root.is_some() {\n' : ''}            // (a text with lexer diagnostics only: the tree is held as a recovered one)

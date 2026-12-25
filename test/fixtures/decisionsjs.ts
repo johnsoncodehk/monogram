@@ -1,5 +1,5 @@
 // The example grammar of the DECISION REPORT (`node src/cli.ts test/fixtures/decisionsjs.ts
-// --decisions` writes test/fixtures/decisionsjs.decisions.md, the page README's "Adding a language"
+// --decisions` writes test/fixtures/decisionsjs.decisions.md, the page docs/GRAMMAR.md's "Adding a language"
 // points at). It is small on purpose and has one finding of each kind a grammar author meets
 // first: no word is reserved here, so Ident admits `true` and `this`:
 //   • `'true'` is a DEAD alternative: Ident, declared first, takes every token it admits;
