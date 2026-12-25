@@ -19,6 +19,9 @@ import { GITCONFIG_ACCEPTED, GITCONFIG_REJECTED } from './gitconfig-cases.ts';
 import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
 
 // the sources of test/inert-cases.ts a grammar accepts, or rejects
+// (a raw element whose close tag is not finished, in a component body and in a page)
+const TYPED_RAW = ['component C() { <style></style x }', 'component C() { <style></sty }', 'component C() { <a><style></styl <b/></a> }', 'component C() { <style>a</style x }'];
+const TYPED_PAGE = ['<div><textarea></textarea <p>a</p></div>', '<div><textarea>a</texta<p>b</p></div>', '<div><style>a</style <b>c</b></div>'];
 const inertRows = (rows: [string, string][], accepted: boolean): string[] => rows.filter(([, reading]) => (reading !== 'reject') === accepted).map(([src]) => src);
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
@@ -28,7 +31,9 @@ const inertRows = (rows: [string, string][], accepted: boolean): string[] => row
 // timed: a parser may not end on these texts, so the lists gate first gives each target's a process of its own and a time limit.
 // goals: per goal the grammar declares (Grammar.goals), the texts that parse and those that do not when a caller names
 // it; accept / reject are the reading with no goal named.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }>; timed?: true };
+// typed: texts while a person types them, broken at one place and valid up to it: one raw session in four of the edit fuzzer
+// (test/fuzz-edits.ts) starts from one. Its other texts are accepted ones, whose first broken place is wherever an edit falls.
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; typed?: string[]; goals?: Record<string, { accept: string[]; reject: string[] }>; entries?: Record<string, { accept: string[]; reject: string[] }>; timed?: true };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -1749,6 +1754,7 @@ export const CASES: Case[] = [
   {
     // code children, and the derived entry: every `<` in code opens an element
     grammar: 'elementdialect', path: './fixtures/elementdialect.ts',
+    typed: TYPED_RAW,
     accept: [
       'component C(a) {\n  <a k="v">@if (a) { <b/> } @else { "e" } {a}</a> "z" <c/>\n}',
       'component D() { <a><b>{1}</b><{t} id="d">"s"</{t}></a> }\ncomponent E() { "q" }',
@@ -1785,6 +1791,7 @@ export const CASES: Case[] = [
     // `<style>{a}</style>` an element with a hole (test/fixtures/textdialect.ts, without its text
     // tokens and directives)
     grammar: 'textdialect-tagstart', path: './fixtures/textdialect.ts', parts: { textTokens: false, directives: false },
+    typed: [...TYPED_RAW, 'component C(T, s) { const c = T<style></s; }'],
     accept: [
       'component C(a) { <p>1 < 2 > 0</p>; <p>a<9 a <</p>; <p>< b</p>; }', 'component C(a) { <p>1<b/>2<>3</><{a}>x</{a}><_a/><$b/></p> }',
       'component C(a) { const c = a <c; return <p>x</p>; }', 'component C(a) { <p>1 < 2 <b>x</b> a<9 <></> <{a}>y</{a}></p>; }',
@@ -1799,6 +1806,7 @@ export const CASES: Case[] = [
     // and comments in text (`textTokens`): `/* */` anywhere in a run, `//` at a run's start or after
     // a blank; an unterminated `/*` is text (its failed attempt reads to the end: a recorded read)
     grammar: 'textdialect-text', path: './fixtures/textdialect.ts', parts: { textTokens: true, directives: false },
+    typed: TYPED_RAW,
     accept: [
       'component C(a) { <p>a/* c */b</p>; <p>hi // note\n x</p>; <p>a//b https://x.dev</p>; }',
       'component C(a) { <p><b>z</b>// n\n</p>; <p>{a}// n\n</p>; <p>a // </p>\n</p>; <p>q /*</p>; }',
@@ -1812,6 +1820,7 @@ export const CASES: Case[] = [
     // the whole text dialect: and directives (derived openers, heads lexed as code, bodies lexed as
     // children, continuations after a body; a code block): test/fixtures/textdialect.ts
     grammar: 'textdialect', path: './fixtures/textdialect.ts',
+    typed: TYPED_RAW,
     accept: [
       'component C(a) { <p>@if (a) {y}</p>; <p>@if x</p>; <p>@iffy (a)</p>; <p>a@if (a) {y}</p>; <p>x y@if (a) {z}</p>; }',
       'component C(a) { <p>@for await (i of a) {y}</p>; <p>@for awaits (i)</p>; <p>@{ const q = 1; <b/> }</p>; }',
@@ -1834,6 +1843,7 @@ export const CASES: Case[] = [
     // open in its trivia is the only record of that read (with text tokens the comment is also a
     // text token's failed attempt, recorded as its own)
     grammar: 'textdialect-dir', path: './fixtures/textdialect.ts', parts: { textTokens: false, directives: true },
+    typed: TYPED_RAW,
     accept: [
       'component C(a) { <p>@if (a) {y}</p>; <p>@if x</p>; <p>@iffy (a)</p>; <p>a@if (a) {y}</p>; <p>x y@if (a) {z}</p>; }',
       'component C(a) { <p>@for await (i of a) {y}</p>; <p>@for awaits (i)</p>; <p>@{ const q = 1; <b/> }</p>; }',
@@ -2131,6 +2141,7 @@ export const CASES: Case[] = [
     // holds against parse5 (accept) and the WHATWG syntax (reject); the corpus gate adds the shared
     // parity inputs and the markup lexer goldens.
     grammar: 'html', path: '../html.ts',
+    typed: TYPED_PAGE,
     accept: HTML_WELL_FORMED,
     reject: HTML_MALFORMED,
   },
