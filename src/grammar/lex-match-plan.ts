@@ -177,7 +177,8 @@ export function readsOnAfter(p: TokenPattern, c: number, more = false): boolean 
 export type ReadWalk = { rows: { set: CSet; wide: boolean; to: number }[][] };
 /** The units some state of a walk goes on after. */
 export const walkPasses = (w: ReadWalk): CSet => w.rows.flat().reduce((a, e) => union(a, e.wide ? union(e.set, [[128, TOP]]) : e.set), NONE);
-// More states than this are not printed: the caller keeps the coarser set (examinedUnits).
+// More states than this are not printed: the caller keeps the coarser set (examinedUnits). A state is a branch of 100 to 150
+// characters of the generated parser; strings, line values and names need 1 to 11 of them, an XML declaration in one token 29 to 66.
 const WALK_STATES = 12;
 // One way an attempt can be under way: the pattern still ahead of it; `look`: a lookahead's body, after which nothing follows.
 type Way = { p: TokenPattern; look: boolean };
