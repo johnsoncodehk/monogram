@@ -2828,7 +2828,7 @@ func (p *engine) arCheck(ok bool, what int) { if !ok { panic("arena compaction: 
 // The table of the parse running (tb: ${W} ints per row, th: the rows' nodes; tn rows are alive),
 // recorded while rec; the document's table before the edit (ob nil: nothing to adopt), its nodes, and
 // the edit (the tokens kept before it, the first new token after it, the token and text deltas); ra:
-// the rows this parse adopted${FLAT_SITES ? '' : ` (a flat table; nested: reuse-family.ts siteReused counts them); the
+// the rows this parse adopted${FLAT_SITES ? '' : ` (a flat table; nested: reuse-family.ts siteCommit counts them); the
 // old rows that start before the edit (reuse-family.ts siteZone: rows [0, rGa), absolute; the rows after
 // it relative to the end) and what a row the parse makes from rSufTok on is relative to (rSd
 // tokens, rSb bytes); iv: the blocks of old rows this edit shifted (siteShift), in order`}.
@@ -2860,13 +2860,29 @@ ${siteGrowGo(W)}
 	if rows*${W} > len(t.tb) || rows > len(t.th) { t.siteGrow(rows) }`}
 }${FLAT_SITES ? '' : `
 func (t *siteTab) siteGrow(rows int) {
+	// (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)
+	if len(t.tb) > 0 && rows*${W} < len(t.ob) { rows = len(t.ob) / ${W} }
 ${siteGrowGo(W)}
 	if n := rows - len(t.th); n > 0 { t.th = append(t.th, make([]int32, n+len(t.th)/2+64)...) }
 }`}
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
-${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
+${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}${FLAT_SITES ? `func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }` : `func (t *siteTab) siteIvCut(n int) { t.iv = t.iv[:2*n] }
+// The document's table changed in place (reuse-family.ts siteCommit), its nodes with it: ob as long as its storage, oh its rows.
+func (t *siteTab) siteOldRoom(rows int) {
+	if n := rows*${W} - len(t.ob); n > 0 { t.ob = append(t.ob, make([]int32, n+len(t.ob)/2)...) }
+	if n := rows - len(t.oh); n > 0 { t.oh = append(t.oh, make([]int32, n)...) }
+}
+func (t *siteTab) siteOldMove(from, to, rows int) {
+	copy(t.ob[to*${W}:(to+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}])
+	copy(t.oh[to:to+rows], t.oh[from:from+rows])
+}
+func (t *siteTab) siteKeep(i, at, n int) {
+	copy(t.ob[at*${W}:(at+n)*${W}], t.tb[i*${W}:(i+n)*${W}])
+	copy(t.oh[at:at+n], t.th[i:i+n])
+}
+func (t *siteTab) siteOldEnd(rows int) { t.oh = t.oh[:rows] }`}
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
@@ -2898,9 +2914,18 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 	reused := 0
 	if accepted {
 		// (th cut to the rows: siteSeek searches len(oh) rows)
-		reused = ${FLAT_SITES ? 't.ra' : 't.siteReused(t.tn)'}
+		${FLAT_SITES ? `reused = t.ra
 		st.freeTb, st.freeTh = st.tb, st.th
-		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true
+		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true` : `// (the table the parse adopted from is changed in place, the parse's own is the next one's to fill)
+		if t.held {${ir.slash ? '\n\t\t\tt.ob, t.oh = st.tb, st.th // (a demand cut them off: lgPush)' : ''}
+			reused = t.siteCommit(t.tn)
+		}
+		if reused > 0 {
+			st.tb, st.th, st.freeTb, st.freeTh = t.ob, t.oh, t.tb, t.th
+		} else {
+			st.freeTb, st.freeTh = st.tb, st.th
+			st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true
+		}`}
 		st.n, st.ln, st.p, st.s = t.rSd, t.rSb, t.rSd, t.rSd${ir.slash ? `
 		if t.dem { st.freeTb, st.freeTh = t.tb, t.th; st.tb, st.th, st.ok = nil, nil, false }` : ''}
 	} else {
@@ -3086,10 +3111,9 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 }
 // Old row r taken as the node at the position, and with it (run) the rows of the iterations after it for
 // as long as the site would adopt each: the next row (the row after r's sub-rows) starts where the one
-// before ends, has the site's key and passes siteSeek's tests. Their rows are copied as one block, each
-// one's node pushed, the position after the last. After the edit each node is moved in place (siteShift:
-// once per edit; a row it refuses ends the run, and is parsed when it is the first). The rows are copied as
-// they are (no row is rewritten: reuse-family.ts, positions) and counted in ca.${ENTRY_SITES ? `
+// before ends, has the site's key and passes siteSeek's tests. The rows are one slot of the parse's table
+// (siteTakeRows), each block's node pushed, the position after the last. After the edit each node is moved in place
+// (siteShift: once per edit; a row it refuses ends the run, and is parsed when it is the first).${ENTRY_SITES ? `
 // An entry run needs no test per iteration where no row of it was shifted:
 //  before the edit, it ends at the first iteration whose parse read past the prefix (its sub-rows need
 //  no test: a sub-row's look lies inside its row's, validate: assertRowsVsNodes);
@@ -3175,13 +3199,11 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	if e == r { return false }
 	if h := int(hm) << ${DEPTH_ROW_SHIFT}; h > p.bud { p.room -= h - p.bud; p.bud = h }
 	p.scratch = sc
-	tn, count := p.tn, e-r
-	p.siteTakeRows(r, tn, count)
-	p.siteAdopted(tn, count)
-	copy(p.th[tn:tn+count], oh[r:e])
+	tn := p.tn
+	p.siteTakeRows(r, tn, e-r)
 	if look := int(ext) + sd; look > p.maxLook { p.maxLook = look }
 	last := min(int(end)+sd, len(p.toks)) // (POSITION: a number out of a table)
-	p.pos, p.tn, p.rHint = last, tn+count, e
+	p.pos, p.tn, p.rHint = last, tn+1, e
 	return true
 }
 // validate: the rows against the old tree. Every row: its tokens and look, its sub-rows (the rows after
@@ -3654,8 +3676,7 @@ func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 \tp.maxLook = svM
 \treturn ok
 }
-// The run of old rows from r (siteRun) taken as the iterations from the position: the rows copied as
-// one block, their handles pushed, the position after the last; after the edit each handle is the
+// The run of old rows from r taken as the iterations from the position: their handles pushed, the position after the last; after the edit each handle is the
 // builder's Shift of it (the document records only over a Builder that shifts).
 func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tcount := p.siteRun(len(p.oh), r, p.pos, rid, p.rPrefix)
@@ -3671,17 +3692,17 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tif suf { rows, sd = len(p.oh), p.rSd }
 \te, end := r, int32(0)
 \tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+4]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
-\tcount, tn, td, bd := e-r, p.tn, 0, 0
+\ttn, td, bd := p.tn, 0, 0
 \tif suf { td, bd = p.rTd, p.rBd }
-\tp.siteTakeRows(r, tn, count)
+\tp.siteTakeRows(r, tn, e-r)
 \tp.rHint = e`}
-\ths := p.th[tn : tn+count]
+${FLAT_SITES ? `\ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter
 \tif td != 0 || bd != 0 { sh = p.b.(Shifter); p.rEnd = true }
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
-\t\tif e := int(p.tb[q+2])${FLAT_SITES ? '' : ' + sd'}; e > look { look = e }${ENTRY_MULTI ? `
+\t\tif e := int(p.tb[q+2]); e > look { look = e }${ENTRY_MULTI ? `
 \t\tif p.tb[q+4] != 0 { p.ra++ } // (an iteration of several slots counts once, its head row; a multi-slot group has a flat table)
 \t\tif k := p.tb[q+5] & 3; k == 0 || k == 3 { continue }` : `
 \t\tif p.tb[q+5]&3 == 0 { continue }`}
@@ -3689,8 +3710,18 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
 \tp.maxLook = look
-\tp.tn = tn + count${FLAT_SITES ? (ENTRY_MULTI ? '' : '\n\tp.ra += count') : '\n\tp.siteAdopted(tn, count)'}
-\tp.pos = min(int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}])${FLAT_SITES ? '' : ' + sd'}, len(p.toks)) // (POSITION: a number out of a table)
+\tp.tn = tn + count${ENTRY_MULTI ? '' : '\n\tp.ra += count'}
+\tp.pos = min(int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}]), len(p.toks)) // (POSITION: a number out of a table)` : `\tvar sh Shifter
+\tif td != 0 || bd != 0 { sh = p.b.(Shifter); p.rEnd = true }
+\tlook := p.maxLook
+\tfor i := r; i < e; i++ {
+\t\tif x := int(ob[i*${SITE_W}+2]) + sd; x > look { look = x }
+\t\tif ob[i*${SITE_W}+5]&3 == 0 { continue }
+\t\tif sh != nil { p.oh[i] = sh.Shift(p.oh[i], bd, td) }
+\t\tp.scratch = append(p.scratch, p.oh[i])
+\t}
+\tp.maxLook, p.tn = look, tn+1
+\tp.pos = min(int(end)+sd, len(p.toks)) // (POSITION: a number out of a table)`}
 }
 `;
 

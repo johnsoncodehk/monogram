@@ -15,12 +15,8 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
 // parse read), size (the rows of its subtree, itself included), the site rule's row key, and flags: the slot's kind (0: the builder dropped the node, 1:
 // one handle, 2: several; bits 0-1), the levels its call reached (the nesting limit, parser-ir.ts
-// DepthPlan: a bound in DEPTH_QUANT steps, bits 2-6: an adoption needs that many levels left), plus,
-// on the first row of a run of rows a parse adopted, 128 x the run's rows (siteAdopted; a row the
-// parse made holds its kind and reach alone; a row the table copied holds the flags it had, read for
-// its kind and reach only). (A run of 2^24 rows overflows the int. A text can have one, in every target:
-// 17 MB of `;`, half the tokens one may have. Only the count an edit reports, align().reused, is then too low: no parse reads it, and a
-// row's kind and reach are the low bits, which stay.) The handles are a parallel list each target keeps.
+// DepthPlan: a bound in DEPTH_QUANT steps, bits 2-6: an adoption needs that many levels left). (A nested table's parse
+// writes slots, not rows: siteTakeRows.) The handles are a parallel list each target keeps.
 // A target that pushes an adopted node with its span (Lowering.rowSpans: SPAN_ROW_W ints) has the slot's after them: off, end, headOff, headEnd. Sub-rows
 // exist only under a one-handle row: the builder's shift moves that subtree in place.
 // Rows are in PRE-order: a row's slot is taken when its site opens and filled when it closes, its
@@ -31,15 +27,14 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // its positions relative to the text's end (tokens minus the token count, bytes minus the text length;
 // its start is then negative, which is how a reader tells), every other row absolute, and the absolute
 // rows come before the relative ones (siteZone keeps it; the validators check it). So the rows an
-// edit takes from after it are copied as they are, and an edit moves no row: the next edit converts the
+// edit takes from before and after it stay as they are: the next edit converts the
 // rows between the two edit points only (siteZone) and reads the rows after it by adding its counts.
 const T = { start: 0, end: 1, ext: 2, size: 3, rid: 4, flags: 5, off: 6, endOff: 7, headOff: 8, headEnd: 9 } as const;
 const TOK_F: number[] = [T.start, T.end, T.ext];
-// A flags int's kind (the run size above it dropped).
+// A flags int's kind.
 const kindOf = (f: Expr): Expr => bin('sub', f, bin('shl', bin('shr', f, n(2)), n(2)));
-// A flags int's kind and reach (the run size above them dropped), and the run size's place.
+// The first bit above a flags int's kind and reach: set in a slot that is a run of old rows (siteTakeRows).
 const FLAG_RUN = 7;
-const kindReachOf = (f: Expr): Expr => bin('sub', f, bin('shl', bin('shr', f, n(FLAG_RUN)), n(FLAG_RUN)));
 // The tables are the engine's (each target's own ints: a typed array, a slice, a Vec): `tb` the table
 // of the parse running, `old` the document's before the edit. The family reads and writes them
 // through these externs only. The edit, for the rows a parse makes: siteSuf the first token after
@@ -58,6 +53,15 @@ const ZONE_EXTERNS: Fn[] = [
   ...['siteSuf', 'siteSd', 'siteSb', 'siteIvLen'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
   { name: 'siteIv', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
   { name: 'siteIvIns', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'lo', ty: 'int' }, { name: 'hi', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  // siteIvCut(n): the list cut to its first n blocks.
+  { name: 'siteIvCut', doc: '', params: [{ name: 'n', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  // The document's table changed in place (siteCommit), rows with their handles: siteOldRoom(rows) makes room for that many
+  // (all of it, before a row is written), siteOldMove(from, to, rows) moves a block (the two places may overlap),
+  // siteKeep(i, at, n) writes n slots of the parse's table from slot i as its rows from `at`, siteOldEnd(rows) cuts it to its rows.
+  { name: 'siteOldRoom', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteOldMove', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'to', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteKeep', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'n', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteOldEnd', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
 const TABLE = { tb: ['siteNew', 'siteNewSet'], old: ['siteOld', 'siteOldSet'] } as const;
 const cell = (list: 'tb' | 'old', o: Expr, f: number): Expr => call(TABLE[list][0], f === 0 ? o : bin('add', o, n(f)));
@@ -366,9 +370,16 @@ const siteFns = (spans: boolean) => {
   };
 
   const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
-  // Old rows r.. (`rows` of them: one row with its sub-rows, or a run of such blocks) become rows at.. of
-  // the new table as they are: one block. Nothing in a row is rewritten: its positions are absolute
-  // before the edit and relative to the end after it (siteZone).
+  // ── What a parse adopts, and the table after it ──
+  // A parse's table holds SLOTS: a row the parse made (its size counts slots), or a RUN of old rows it adopted (one row
+  // with its sub-rows, or such blocks one after the other), in one slot whatever its length: its first row's start (a site
+  // asks whether the slot before it starts at its token), the first old row, their number, and in the flags' place
+  // 1 << FLAG_RUN, which no made row has. An undo cuts the table back to a length it had, so a run already in it is never
+  // made longer: it may outlive what was adopted after it. No row is copied and the old table is not written, whatever is
+  // tried and undone.
+  // A row holds at least one token (a site makes none for a node without: `pos > s0`), so a parse that adopted a run stands
+  // behind the start of each of its rows and can neither adopt one of them again nor, later, one before them: siteCommit's order rests on that.
+  const RUN = { next: T.start, from: T.end, at: T.ext, rows: T.size, up: T.rid, tail: T.flags } as const;
   const siteTakeRows: Fn = {
     name: 'siteTakeRows',
     doc: '',
@@ -376,51 +387,101 @@ const siteFns = (spans: boolean) => {
     params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }],
     ret: [],
     body: [
-      { k: 'run', call: call('siteRoom', bin('add', v('at'), v('rows'))) },
-      { k: 'run', call: call('siteTake', v('r'), v('at'), v('rows')) },
+      { k: 'run', call: call('siteRoom', bin('add', v('at'), n(1))) },
+      { k: 'let', name: 'o', ty: 'int', init: rowAt(v('at')) },
+      setCell('tb', v('o'), T.start, cell('old', rowAt(v('r')), T.start)),
+      setCell('tb', v('o'), RUN.from, v('r')),
+      setCell('tb', v('o'), RUN.rows, v('rows')),
+      setCell('tb', v('o'), T.flags, n(1 << FLAG_RUN)),
     ],
   };
-  // ADOPTED COUNT (Align.Reused): an undo drops rows (a failed site, a longest match's loser, a reset to a
-  // mark), so a run adopted may not stay. A run's first row, once taken, carries its rows (flags: kind and
-  // reach + 128 x rows, siteAdopted); a row the parse makes holds its kind and reach alone (< 128). The table's rows [0, tn) are
-  // a partition into rows the parse made and runs it adopted (a run is taken whole at the table's end;
-  // an undo, a mark and a longest match's bounds are table lengths between calls, never inside a run;
-  // siteMove moves whole runs), each written after the last undo below it, so a walk from row 0 that
-  // steps over a run whole and into a made row meets only rows this parse wrote (siteReused): one
-  // visit per made row and per run, no list.
-  const siteAdopted: Fn = {
-    name: 'siteAdopted',
-    doc: '',
-    method: true,
-    params: [{ name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }],
-    ret: [],
-    body: [
-      { k: 'let', name: 'o', ty: 'int', init: bin('add', rowAt(v('at')), n(T.flags)) },
-      { k: 'run', call: call('siteNewSet', v('o'), bin('add', kindReachOf(call('siteNew', v('o'))), bin('shl', v('rows'), n(FLAG_RUN)))) },
-    ],
-  };
-  const siteReused: Fn = {
-    name: 'siteReused',
+  // An ACCEPTED parse's table (`tn` slots) becomes the document's: the old table is changed in place. A run that stays
+  // where it was costs nothing, whatever its length; one that moves is moved as one block, and so are the made rows between two. Runs
+  // stand in the order of their old rows and share none, so: first the runs that move up, the last one first, then,
+  // from the front, the runs that move down and the made rows; no block is written over one still to be moved.
+  // Returns the old rows that stayed (Align.Reused); 0: none did, and nothing is changed (the parse's own table is the document's: its slots are rows).
+  // The first walk turns a made row's size from slots to rows (the open rows and their last slots lie on top of the
+  // shifted-blocks list), gives each run its new place, joins to it the runs that go on
+  // where it ends (RUN.tail: the slot after them; no undo comes any more) and links the runs, first to last (RUN.next)
+  // and those that move up, last to first (RUN.up: slot + 1).
+  const isRun = (o: Expr): Expr => bin('ge', cell('tb', o, T.flags), n(1 << FLAG_RUN));
+  const top = (back: number): Expr => call('siteIv', bin('sub', bin('shl', v('d'), n(1)), n(back)));
+  const close: Stmt[] = [
+    { k: 'let', name: 'q', ty: 'int', init: rowAt(top(2)) },
+    setCell('tb', v('q'), T.size, bin('sub', v('at'), cell('tb', v('q'), T.size))),
+    { k: 'set', name: 'd', e: bin('sub', v('d'), n(1)) },
+    { k: 'run', call: call('siteIvCut', v('d')) },
+  ];
+  const siteCommit: Fn = {
+    name: 'siteCommit',
     doc: '',
     method: true,
     params: [{ name: 'tn', ty: 'int' }],
     ret: ['int'],
     body: [
-      { k: 'let', name: 'sum', ty: 'int', init: n(0) },
-      { k: 'let', name: 'i', ty: 'int', init: n(0) },
-      { k: 'while', c: bin('lt', v('i'), v('tn')), body: [
-        { k: 'let', name: 'f', ty: 'int', init: cell('tb', rowAt(v('i')), T.flags) },
-        { k: 'if', c: bin('ge', v('f'), n(1 << FLAG_RUN)), then: [
-          { k: 'let', name: 'c', ty: 'int', init: bin('shr', v('f'), n(FLAG_RUN)) },
-          { k: 'set', name: 'sum', e: bin('add', v('sum'), v('c')) },
-          { k: 'set', name: 'i', e: bin('add', v('i'), v('c')) },
-        ], else: [{ k: 'set', name: 'i', e: bin('add', v('i'), n(1)) }] },
+      { k: 'let', name: 'base', ty: 'int', init: call('siteIvLen') },
+      { k: 'let', name: 'd', ty: 'int', init: v('base') },
+      { k: 'let', name: 'at', ty: 'int', init: n(0) },
+      { k: 'let', name: 'kept', ty: 'int', init: n(0) },
+      { k: 'let', name: 'up', ty: 'int', init: n(0) },
+      { k: 'let', name: 'first', ty: 'int', init: n(0) },
+      { k: 'let', name: 'last', ty: 'int', init: n(0) },
+      { k: 'let', name: 'tail', ty: 'int', init: bin('sub', n(0), n(1)) },
+      { k: 'for', v: 'i', from: n(0), to: v('tn'), body: [
+        { k: 'while', c: bin('and', bin('gt', v('d'), v('base')), bin('le', top(1), v('i'))), body: close },
+        { k: 'let', name: 'o', ty: 'int', init: rowAt(v('i')) },
+        { k: 'let', name: 'c', ty: 'int', init: cell('tb', v('o'), T.size) },
+        { k: 'if', c: isRun(v('o')), then: [
+          { k: 'let', name: 'l', ty: 'int', init: rowAt(v('last')) },
+          { k: 'if', c: bin('and', bin('eq', v('i'), v('tail')), bin('eq', bin('add', cell('tb', v('l'), RUN.from), cell('tb', v('l'), RUN.rows)), cell('tb', v('o'), RUN.from))), then: [
+            setCell('tb', v('l'), RUN.rows, bin('add', cell('tb', v('l'), RUN.rows), v('c'))),
+          ], else: [
+            { k: 'if', c: bin('eq', v('kept'), n(0)), then: [{ k: 'set', name: 'first', e: v('i') }], else: [setCell('tb', v('l'), RUN.next, v('i')), setCell('tb', v('l'), RUN.tail, v('tail'))] },
+            { k: 'set', name: 'last', e: v('i') },
+            setCell('tb', v('o'), RUN.at, v('at')),
+            { k: 'if', c: bin('gt', v('at'), cell('tb', v('o'), RUN.from)), then: [
+              setCell('tb', v('o'), RUN.up, v('up')),
+              { k: 'set', name: 'up', e: bin('add', v('i'), n(1)) },
+            ] },
+          ] },
+          { k: 'set', name: 'tail', e: bin('add', v('i'), n(1)) },
+          { k: 'set', name: 'kept', e: bin('add', v('kept'), v('c')) },
+          { k: 'set', name: 'at', e: bin('add', v('at'), v('c')) },
+        ], else: [
+          { k: 'if', c: bin('gt', v('c'), n(1)), then: [
+            { k: 'run', call: call('siteIvIns', v('d'), v('i'), bin('add', v('i'), v('c'))) },
+            { k: 'set', name: 'd', e: bin('add', v('d'), n(1)) },
+            setCell('tb', v('o'), T.size, v('at')),
+          ] },
+          { k: 'set', name: 'at', e: bin('add', v('at'), n(1)) },
+        ] },
       ] },
-      ret(v('sum')),
+      { k: 'while', c: bin('gt', v('d'), v('base')), body: close },
+      { k: 'if', c: bin('eq', v('kept'), n(0)), then: [ret(n(0))] },
+      setCell('tb', rowAt(v('last')), RUN.next, v('tn')),
+      setCell('tb', rowAt(v('last')), RUN.tail, v('tail')),
+      { k: 'run', call: call('siteOldRoom', v('at')) },
+      { k: 'while', c: bin('gt', v('up'), n(0)), body: [
+        { k: 'let', name: 'u', ty: 'int', init: rowAt(bin('sub', v('up'), n(1))) },
+        { k: 'run', call: call('siteOldMove', cell('tb', v('u'), RUN.from), cell('tb', v('u'), RUN.at), cell('tb', v('u'), RUN.rows)) },
+        { k: 'set', name: 'up', e: cell('tb', v('u'), RUN.up) },
+      ] },
+      { k: 'if', c: bin('gt', v('first'), n(0)), then: [{ k: 'run', call: call('siteKeep', n(0), n(0), v('first')) }] },
+      { k: 'while', c: bin('lt', v('first'), v('tn')), body: [
+        { k: 'let', name: 'w', ty: 'int', init: rowAt(v('first')) },
+        { k: 'let', name: 'to', ty: 'int', init: cell('tb', v('w'), RUN.at) },
+        { k: 'let', name: 'rows', ty: 'int', init: cell('tb', v('w'), RUN.rows) },
+        { k: 'let', name: 'i1', ty: 'int', init: cell('tb', v('w'), RUN.tail) },
+        { k: 'if', c: bin('lt', v('to'), cell('tb', v('w'), RUN.from)), then: [{ k: 'run', call: call('siteOldMove', cell('tb', v('w'), RUN.from), v('to'), v('rows')) }] },
+        { k: 'set', name: 'first', e: cell('tb', v('w'), RUN.next) },
+        { k: 'if', c: bin('gt', v('first'), v('i1')), then: [{ k: 'run', call: call('siteKeep', v('i1'), bin('add', v('to'), v('rows')), bin('sub', v('first'), v('i1'))) }] },
+      ] },
+      { k: 'run', call: call('siteOldEnd', v('at')) },
+      ret(v('kept')),
     ],
   };
   // The nested tables' functions (rows in pre-order).
-  const nested: Fn[] = [...SITE_EXTERNS, ...ZONE_EXTERNS.filter((f) => spans || f.name !== 'siteSb'), SITE_TAKE, siteRowFn(true), siteSeek, siteAt, siteConv, siteZone, siteShift, siteTakeRows, siteMove, siteAdopted, siteReused];
+  const nested: Fn[] = [...SITE_EXTERNS, ...ZONE_EXTERNS.filter((f) => spans || f.name !== 'siteSb'), siteRowFn(true), siteSeek, siteAt, siteConv, siteZone, siteShift, siteTakeRows, siteMove, siteCommit];
   // An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
   // index, and need no marks (siteShift's, siteTakeRows'): a row is adopted at most once in an edit and
   // never dropped again, the entry repetition never going back over an iteration, so the engine

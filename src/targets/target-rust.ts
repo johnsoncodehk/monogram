@@ -235,8 +235,10 @@ impl<H: Copy> Sites<H> {
     }
     #[cold]
     fn site_grow(&mut self, rows: isize) {
-        let n = rows as usize * ${SITE_W};
-        if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
+        // (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)
+        let n = rows as usize * ${SITE_W}; let k = self.tb.len();
+        let m = n + k / 2 + ${SITE_W * 64};
+        self.tb.resize(if self.adopt && k > 0 { m.max(self.ob.len()) } else { m }, 0);
     }
     ${RS_INLINE}
     fn site_suf(&self) -> isize { self.r_suf_tok }
@@ -256,11 +258,26 @@ impl<H: Copy> Sites<H> {
     fn site_old(&self, i: isize) -> isize { self.ob[i as usize] as isize }
     ${RS_INLINE}
     fn site_old_set(&mut self, i: isize, x: isize) { self.ob[i as usize] = x as i32; }
-    /// Old rows from.. (rows of them) copied to rows at.. of the table as one block (room made before).
-    fn site_take(&mut self, from: isize, at: isize, rows: isize) {
-        let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
-        self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
+    ${RS_INLINE}
+    fn site_iv_cut(&mut self, n: isize) { self.iv.truncate(2 * n as usize); }
+    // The document's table changed in place (reuse-family.ts site_commit), its handles with it: ob as long as its storage, oh its rows.
+    fn site_old_room(&mut self, rows: isize) {
+        let n = rows as usize * ${SITE_W};
+        if n > self.ob.len() { let m = n + self.ob.len() / 2; self.ob.resize(m, 0); }
+        // (every new place is written before the table is read: a handle to fill them with)
+        if rows as usize > self.oh.len() { let h = self.th[0]; self.oh.resize(rows as usize, h); }
     }
+    fn site_old_move(&mut self, from: isize, to: isize, rows: isize) {
+        let (f, t, n) = (from as usize, to as usize, rows as usize);
+        self.ob.copy_within(f * ${SITE_W}..(f + n) * ${SITE_W}, t * ${SITE_W});
+        self.oh.copy_within(f..f + n, t);
+    }
+    fn site_keep(&mut self, i: isize, at: isize, n: isize) {
+        let (q, o, n) = (i as usize, at as usize, n as usize);
+        self.ob[o * ${SITE_W}..(o + n) * ${SITE_W}].copy_from_slice(&self.tb[q * ${SITE_W}..(q + n) * ${SITE_W}]);
+        self.oh[o..o + n].copy_from_slice(&self.th[q..q + n]);
+    }
+    fn site_old_end(&mut self, rows: isize) { self.oh.truncate(rows as usize); }
 ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
     /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
     /// (a recording longest match).
@@ -292,15 +309,20 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.rec = true; self.rcv = false; self.ob_rec = self.rec_tree; self.rb = 0;` : ''}
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
-    /// oh.len() rows; the nodes the edit reused are returned); a rejected one leaves the document none.
+    /// oh.len() rows; the nodes the edit reused are returned): the table it adopted from, changed in place, or its
+    /// own; a rejected one leaves the document none.
     fn end(&mut self, accepted: bool) -> usize {
         self.adopt = false;${REC_ROWS_RS ? `
         // (the caller marks a recovered tree's table: rec_tree)
         self.rec = false; self.rec_tree = false;` : ''}
         if !accepted { return 0; }
-        self.th.truncate(self.tn); self.ok = true;
+        self.ok = true;
         self.n = self.r_sd; self.ln = self.r_sb; self.p = self.n as usize; self.s = self.p;
-        self.site_reused(self.tn as isize) as usize
+        let kept = if self.held { self.site_commit(self.tn as isize) as usize } else { 0 };
+        if kept == 0 { self.th.truncate(self.tn); return 0; }
+        std::mem::swap(&mut self.tb, &mut self.ob);
+        std::mem::swap(&mut self.th, &mut self.oh);
+        kept
     }
 ${HOLD_FN_RS()}
 }
@@ -500,10 +522,10 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
     }
     /// Old row r taken as the node at the position, and with it (run) the rows of the iterations after
     /// it for as long as the site would adopt each: the next row (the row after r's sub-rows) starts
-    /// where the one before ends, has the site's key and passes site_seek's tests. Their rows are
-    /// copied as one block, each one's node pushed, the position after the last. After the edit each
-    /// node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is parsed
-    /// when it is the first). The rows are copied as they are (reuse-family.ts, positions) and counted in ca.${ENTRY_SITES_RS ? `
+    /// where the one before ends, has the site's key and passes site_seek's tests. The rows are one slot
+    /// of the parse's table (site_take_rows), each block's node pushed, the position after the last. After the
+    /// edit each node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is
+    /// parsed when it is the first).${ENTRY_SITES_RS ? `
     /// An entry run needs no test per iteration where no row of it was shifted:
     ///  before the edit, it ends at the first iteration (its sub-rows need no test) whose parse read past the prefix:
     ///  a sub-row's look lies inside its row's (validate: assert_rows_vs_nodes), so that row is an
@@ -595,13 +617,13 @@ ${HOLD_RS ? '        if self.tr.lg.len() > sm { sv = self.look_map(sm as isize, 
         }
         if e == r { return false; }
         if hm * ${DEPTH_QUANT} > self.bud { self.room -= hm * ${DEPTH_QUANT} - self.bud; self.bud = hm * ${DEPTH_QUANT}; }
-        let (tn, count) = (self.st.tn, e - r);
-        self.st.site_take_rows(r as isize, tn as isize, count as isize);
-        self.st.site_adopted(tn as isize, count as isize);
-        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
+        let tn = self.st.tn;
+        self.st.site_take_rows(r as isize, tn as isize, (e - r) as isize);
+        // (a run's slot has a handle, as every slot: th is as long as the table; nothing reads it)
+        self.st.th.truncate(tn); self.st.th.push(B::dummy_h());
         let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
-        self.pos = (last as usize).min(self.toks.len()); self.st.tn = tn + count; self.st.r_hint = e;
+        self.pos = (last as usize).min(self.toks.len()); self.st.tn = tn + 1; self.st.r_hint = e;
         true
     }`;
 // ── The two frames of a construct that may have to undo what it tried ──
