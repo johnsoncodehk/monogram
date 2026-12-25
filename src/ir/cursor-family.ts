@@ -56,9 +56,9 @@ export const slashTokTest = (ir: ParserIR, ids: LexIdPlan, x: SlashTokText): str
   [`${x.tok(0, t.at.f)} ${x.eq} ${t.at.id}`, ...(t.before.length > 0 ? [beforeTest(t, x)] : []), ...(t.guess ? [x.guess] : [])].join(' && ')).join(' || ');
 
 // `slash`: the grammar has slash forms (ParserIR.slash): the bracket checks ask slashIn before a skip. `end`: the target keeps END_TOKEN.
-const cursorFns = (slash: boolean, end: boolean, place: boolean, still: boolean): Fn[] => [CU.back({ place, still }), ...(place ? [CU.unread(), CU.untake(), CU.opened()] : []), CU.lookEnd(), CU.lookReset(), ...(end ? [CU.here()] : []), CU.matchLitR({ end }), CU.matchTokR({ end }), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt({ place }), { ...CU.follow({ slash, place }), inline: slash }, CU.closesBefore({ slash, place }), ...(slash ? [CU.cutEnd(), CU.slAt(), CU.slLen(), CU.slHas(), CU.slashTok(), CU.slashIn(), CU.slashFrom(), CU.slashSeek()] : []), CU.mkText(), CU.mkNames(), CU.cutAt()];
+const cursorFns = (slash: boolean, end: boolean, place: boolean, ask: 'still' | 'moved' | 'none'): Fn[] => [CU.back({ place, still: ask === 'still', moved: ask === 'moved' }), ...(place ? [CU.unread(), CU.untake(), CU.opened()] : []), CU.lookEnd(), CU.lookReset(), ...(end ? [CU.here()] : []), CU.matchLitR({ end }), CU.matchTokR({ end }), CU.adjacent(), CU.followIn(), CU.bmAt(), CU.bmPut(), CU.bmNoneOk(), CU.bmNoneSet(), CU.bmScan(), CU.closeAt({ place }), { ...CU.follow({ slash, place }), inline: slash }, CU.closesBefore({ slash, place }), ...(slash ? [CU.cutEnd(), CU.slAt(), CU.slLen(), CU.slHas(), CU.slashTok(), CU.slashIn(), CU.slashFrom(), CU.slashSeek()] : []), CU.mkText(), CU.mkNames(), CU.cutAt()];
 
 // The family's methods `only` admits (a target prints the helpers its plan calls).
-export function emitCursorFamily(L: Lowering, only: (name: string) => boolean, slash: boolean, end: boolean, place = false, still = true): string {
-  return printFns(L, cursorFns(slash, end, place, still), [], [], [], (f) => only(f.name), false, CU.ENGINE_FIELDS);
+export function emitCursorFamily(L: Lowering, only: (name: string) => boolean, slash: boolean, end: boolean, place = false, ask: 'still' | 'moved' | 'none' = 'still'): string {
+  return printFns(L, cursorFns(slash, end, place, ask), [], [], [], (f) => only(f.name), false, CU.ENGINE_FIELDS);
 }

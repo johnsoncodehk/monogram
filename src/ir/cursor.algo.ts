@@ -9,8 +9,10 @@ import { type bool, type idx, type int, type lid, type tok, type toks } from './
    `end`: the target keeps an end token behind the list (cursor-family.ts END_TOKEN), so the token at
    pos is read without asking whether there is one.
    `place`: the grammar's errors name their exact place (ParserIR.guards, place.algo.ts). `still`: back asks first
-   whether the position moved at all: fewer instructions in TypeScript and Go, more in Rust (docs/MEASUREMENT.md). */
-declare const $: { slash: bool; end: bool; place: bool; still: bool };
+   whether the position moved at all (Go: fewer instructions). `moved`: it asks that only of a position that is the
+   furthest (TypeScript: fewer blocks, and none more than without `place` in a document, whose furthest position
+   nothing passes). Neither in Rust, where both cost more. */
+declare const $: { slash: bool; end: bool; place: bool; still: bool; moved: bool };
 
 /* The engine's fields (each target keeps them under these names): the position, the token list,
    and the look extent: peekEnd one past the latest peek, maxLook the furthest token peeked before
@@ -42,7 +44,11 @@ export function back(sp: idx): void {
     if ($.still) {
       if (pos === sp) return;
     }
-    if (pos > far) far = pos;
+    if ($.moved) {
+      if (pos > far && pos !== sp) far = pos;
+    } else {
+      if (pos > far) far = pos;
+    }
   }
   if (peekEnd > maxLook) maxLook = peekEnd;
   pos = sp;

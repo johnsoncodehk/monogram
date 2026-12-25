@@ -5027,7 +5027,7 @@ const rsBlock = (lines: string[]): string[] => lines.map((l) => RS_IND + l);
 
 // The cursor family's methods (cursor.algo.ts) `only` admits, inside the Parser impl.
 const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
-  const t = emitCursorFamily(rustLowering, only, rsNeed('sl'), true, PLACE, false);
+  const t = emitCursorFamily(rustLowering, only, rsNeed('sl'), true, PLACE, 'none');
   return t ? t.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n') + (nl ? '\n' : '') : '';
 };
 // Shared-algorithm lowering: snake_case, `as` casts, owned String/Vec vs borrowed &str/&[T].
