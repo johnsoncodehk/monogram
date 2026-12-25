@@ -6,7 +6,7 @@ The suite produces **four kinds of report**, each answering a different question
 | Kind | Question it answers | One command | Output |
 |---|---|---|---|
 | **1. Gate** | Is the repo CORRECT? (pass/fail) | `npm run check` | one ✓/✗ summary + exit code |
-| **2. Metric** | How does Monogram compare to the OFFICIAL grammar/parser? | `npm run coverage:table` | the README coverage table |
+| **2. Metric** | How does Monogram compare to the OFFICIAL grammar/parser? | `npm run coverage:table` | the coverage table in [RESULTS.md](RESULTS.md) |
 | **3. Ledger** | What valid-input highlighter GAPS exist that the metric is blind to? | `npm run ledger` | `KNOWN-GAPS.md` (+ auto-filed issues) |
 | **4. Bench** | How fast / how much is covered? (informational) | `npm run bench:*`, `npm run bench:perf` | per-tool numbers, on demand |
 
@@ -301,7 +301,7 @@ of `test/portable-cases.ts` can be driven (`--grammars=`); a grammar that declar
 
 ## 2. Metrics — `npm run coverage:table`
 
-The COMPARATIVE numbers (Monogram **vs the official** grammar / parser) the README publishes:
+The COMPARATIVE numbers (Monogram **vs the official** grammar / parser) [RESULTS.md](RESULTS.md) publishes:
 - **Parser** (`test/src-coverage*`) — Monogram's accept/reject (and HTML tree shape) vs the
   official parser, weighted by the official parser's own branch coverage.
 - **Highlighter** (`test/style-grade.ts`) — what themes draw wrong on a pinned sample of real code, with
@@ -386,7 +386,7 @@ Neither subsumes the other. `check` (self-consistency) does **not** replace the 
 
 ## 4. Bench — on demand
 
-`npm run bench:perf`, `bench:html-official`, `bench:issues` (the bug ledger in `HIGHLIGHTER-EVIDENCE.md`, its summary in the README),
+`npm run bench:perf`, `bench:html-official`, `bench:issues` (the bug ledger in `HIGHLIGHTER-EVIDENCE.md`, its summary in `RESULTS.md`),
 `gate:tree-sitter`, `compat`. Informational — perf, official-comparison detail, repo-compat. Not gates.
 
 ---
@@ -395,6 +395,6 @@ Neither subsumes the other. `check` (self-consistency) does **not** replace the 
 
 ```
 npm run check          # gates — is it correct? (one ✓/✗ summary)
-npm run coverage:table # metrics — how it compares to official (README table)
+npm run coverage:table # metrics — how it compares to official (docs/RESULTS.md table)
 npm run ledger         # ledger — valid-input gaps the metric is blind to (KNOWN-GAPS.md)
 ```

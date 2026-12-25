@@ -1,7 +1,7 @@
 # Measuring performance
 
 What the project has learned about its own measurements, and the harnesses that apply it. Every
-performance claim in a pull request or in the README comes from one of these, run in CI.
+performance claim in a pull request, in the README or in RESULTS.md comes from one of these, run in CI.
 
 ## What decides what
 
@@ -341,7 +341,7 @@ a cell is the lowest and the highest of the runs' medians. The base is `6feead7b
   once Intel Xeon Platinum 8573C, EPYC 9V74, 7763; fresh EPYC 9V45, 9V74 x2; reuse EPYC 7763, 9V45, 9V74. `javascript`: EPYC 9V74.
 - The one cell above 1 is one machine: `jsx-corpus.tsx`, typed AST, once, on the Xeon 8573C 1.052; 0.975 and 0.993 on the EPYCs.
 - The `fresh` column depends on the exact size of the file ("new buffers" in the section of `land/typed-one-arena`). That this explains `gen-textmate.ts` at 0.47 and the typed AST at 0.46 to 0.60
-  here too is an inference, not measured for these runs; the figures at the top of the README leave the column out.
+  here too is an inference, not measured for these runs; the README's figures leave the column out.
 - Parsing alone: neither side's search for JavaScript's early errors is in these figures. The next section has them.
 
 Instructions (`measure-profile` full scope, run 51363821837), monogram ÷ oxc:

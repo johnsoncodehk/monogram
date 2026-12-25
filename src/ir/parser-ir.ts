@@ -223,7 +223,7 @@ export type TokenSet = { lits: string[]; toks: string[] };
 // ── How a rule chooses among its alternatives: LONGEST MATCH ──
 // A rule's alternatives (an rd rule's `alts`, a Pratt rule's NUD arms) are all candidates at a
 // position: the one that advances FARTHEST wins, the EARLIEST-declared one on a tie, and an
-// alternative that advances nothing cannot win (README "Adding a language"; interpreter.ts
+// alternative that advances nothing cannot win (docs/GRAMMAR.md "Adding a language"; interpreter.ts
 // parseNonRec / the NUD loop of prattCore). So the IR hands every target the alternatives in
 // the grammar's DECLARATION order — `RdRule.alts`, `PrattRule.nudOrder` — and a target tries
 // them in that order, keeping an alternative only when it ends strictly past the best so far

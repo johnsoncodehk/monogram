@@ -2,7 +2,7 @@
 
 A grammar is a TypeScript module built from the combinators of [`src/api.ts`](../src/api.ts):
 tokens, operator precedence, and rules. Everything language-specific lives in it; the engine
-knows no language. The README has a minimal example; this file has the rules a grammar
+knows no language. The [README](../README.md#a-language-of-your-own) has a small example; this file has the rules a grammar
 author needs.
 
 ## Token patterns are combinators
@@ -530,3 +530,66 @@ A dialect (`.tsx`/`.jsx`, or a markup dialect on [`html.ts`](../html.ts)) reuses
 grammar's rules by name: [`typescriptreact.ts`](../typescriptreact.ts) is 13 lines.
 TypeScript's grammar imports JavaScript's vocabulary (tokens, reserved-word guards, precedence,
 scope map) and adds the type layer; the dependency runs subset to superset only.
+
+## Adding a language
+
+1. **Write the grammar** with [`src/api.ts`](../src/api.ts): tokens, precedence, rules. Rules
+   choose by longest match; only the entry rule may match the empty string. The full rules
+   are above. `node src/cli.ts <grammar.ts> --decisions` also writes
+   `<name>.decisions.md`: how the generated parser decides each choice point, and the dead
+   alternatives and declaration-order ties to fix, each with its action (example:
+   [test/fixtures/decisionsjs.decisions.md](../test/fixtures/decisionsjs.decisions.md)).
+2. **Check it as a parser** against the language's own test suite, in both directions: accept
+   what the reference accepts, reject what it rejects.
+3. **Compare the highlighter** with the official TextMate grammar as the baseline.
+
+The lexer, the CST types and the highlighters come from step 1; a dialect reuses a base
+grammar's rules by name. The conformance and highlighter harnesses are written for the
+languages here (they call `tsc`, parse5 and VS Code's grammars); point them at your own
+reference parser. The test taxonomy (gates, metrics, ledger, benches): [docs/TESTING.md](TESTING.md).
+
+### A dialect with elements
+
+A language with JSX-like elements declares them once on the grammar, as an `elements` region:
+the tag delimiters (`tagOpen`, `tagClose`, `closeMarker`), the `closeTag` and `selfClose`
+tokens and the `hole` braces, and as needed
+
+| field | what it declares |
+|---|---|
+| `text` | children are text; leave it out and children are code |
+| `tagTokens` | tokens lexed only inside a tag (attribute strings) |
+| `rawText` | tags such as `<style>` / `<script>` whose body is one raw token, with `ignoreCase` and `unlessBodyStarts` |
+| `tagStart` | which characters after the tag opener open a tag; otherwise it is text |
+| `textTokens` | tokens tried before a text run (comments in text), with an `after` class |
+| `highlight` | highlighter data: tag-name scopes, patterns inside text, a children scope |
+
+The language of a raw body (`source.css` for `<style>`) is not part of the region: the grammar's
+`embeds` list says which language tokenizes a token's content, for raw-text bodies and attribute
+values alike (`{ token: StyleBody, tag: ['style'], language: 'source.css' }`).
+
+Directives in children (`@if (…) { … } @else { … }`) and dynamic tags (`<{expr}>`) need no
+declaration: they are derived from the rules. How code enters an element is derived too, from
+whether the tag opener is also an operator in the grammar.
+
+From that one file the lexer tokenizes elements, and the generated TextMate grammar highlights
+tags, attributes, holes, code or text children, raw bodies in their embedded language, comments
+in text, directives and dynamic tags. JSX and TSX are declared this way
+([`jsx.ts`](../jsx.ts)); two fixtures exercise the rest
+([`test/fixtures/elementdialect.ts`](../test/fixtures/elementdialect.ts),
+[`test/fixtures/textdialect.ts`](../test/fixtures/textdialect.ts)). The model, what a lexer-local
+region cannot decide, and the generators' limits with a witness each:
+[docs/REGIONS.md](REGIONS.md).
+
+The generated Monarch grammar (Monaco) highlights tags, attributes, holes, text or code children,
+dynamic tags, raw bodies in their embedded language, comments in text and directives from the
+same declaration.
+
+The portable parsers (TypeScript, Go, Rust) parse every one of these features: JSX, TSX and the
+text dialect fixture emit to all three, checked against the interpreter token for token and on
+every one-character edit.
+
+Not there yet: the tree-sitter generator still carries
+its own JSX vocabulary and reads none of the other region features.
+
+**Changed behaviour:** a grammar that declares no region gets no element layer. Elements are no
+longer guessed from a `/>` token or a rule that starts with `<`.

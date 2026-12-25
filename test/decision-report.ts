@@ -32,7 +32,7 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const NM = `${ROOT}node_modules`;
 const OUT = `${ROOT}docs/decisions`;
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact'] as const;
-// The example page README's "Adding a language" points at: what the CLI writes next to a grammar.
+// The example page docs/GRAMMAR.md's "Adding a language" points at: what the CLI writes next to a grammar.
 const EXAMPLE = 'test/fixtures/decisionsjs.ts';
 const filesUnder = (dir: string, ext: RegExp): string[] => {
   if (!existsSync(dir)) return [];

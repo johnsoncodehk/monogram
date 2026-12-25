@@ -1,8 +1,8 @@
-// coverage-table.ts — regenerate the README per-language table: per grammar, the parser against the
+// coverage-table.ts — regenerate docs/RESULTS.md's per-language table: per grammar, the parser against the
 // official parser (test/src-coverage-run.ts) and the TextMate grammar against VS Code's on real code
 // (test/style-grade.ts), each run as a subprocess whose ##COV## / ##STYLE## summary line is read.
-//   node test/coverage-table.ts            # print the table (don't touch the README)
-//   node test/coverage-table.ts --write    # rewrite the README region between <!-- coverage:start --> / <!-- coverage:end -->
+//   node test/coverage-table.ts            # print the table (don't touch the page)
+//   node test/coverage-table.ts --write    # rewrite the page's region between <!-- coverage:start --> / <!-- coverage:end -->
 // Needs the parser corpora (/tmp/ts-repo, /tmp/test262, /tmp/yaml-test-suite) and the real code
 // (`node test/real-code.ts --fetch`, and `--fetch=html,yaml --unseen`); an adapter whose inputs are missing renders as "—".
 import { execFile } from 'node:child_process';
@@ -72,10 +72,10 @@ if (missing.length) {
   process.exit(1);
 }
 
-const README = 'README.md';
-let txt = readFileSync(README, 'utf8');
+const PAGE = 'docs/RESULTS.md';
+let txt = readFileSync(PAGE, 'utf8');
 if (!/<!-- coverage:start -->[\s\S]*?<!-- coverage:end -->/.test(txt)) {
-  console.error('No <!-- coverage:start/end --> markers in README.md — add them first.');
+  console.error('No <!-- coverage:start/end --> markers in docs/RESULTS.md — add them first.');
   process.exit(1);
 }
 
@@ -103,5 +103,5 @@ if (!/<!-- coverage:start -->[\s\S]*?<!-- coverage:end -->/.test(txt)) {
 }
 
 txt = txt.replace(/<!-- coverage:start -->[\s\S]*?<!-- coverage:end -->/, () => block);
-writeFileSync(README, txt);
-console.error('✓ README coverage region updated.');
+writeFileSync(PAGE, txt);
+console.error('✓ docs/RESULTS.md coverage region updated.');
