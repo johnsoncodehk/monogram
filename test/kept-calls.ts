@@ -32,9 +32,18 @@ const MISTAKES: Record<string, { in: string[]; edits: Edit[] }> = {
 };
 // The same by the work: token reads of one nest, which grow with the text in the shipped parser and pass the bound with the part forgotten.
 const NESTS: Record<string, { in: string; text: (d: number) => string; depth: number; edits: Edit[] }> = {
+  'left: a call that used the last level is kept too': { in: 'pairlist', text: (d) => `${'['.repeat(d)}a${']'.repeat(d)};`, depth: 145, edits: [[/(function cfmNoCall[^]*?)if \(cfmLow < 0\) return;/, '$1if (cfmLow <= 0) return;']] },
   'pick: a run is lent no levels while calls are kept': { in: 'picklevels', text: (d) => `${'<|'.repeat(d)}[a].${'|}'.repeat(d)}`, depth: 32, edits: [[/  if \(cfmOn === 1\) return 0;\n/, '']] },
 };
 const READS_PER_TOKEN = 100;
+// A nest at the nesting limit, a level below it and a level above: where the last level is used, every call around it has used them all, and what is not
+// kept there doubles however well the same nest reads a level higher. Each fixture whose texts hold a nest: before, what opens a level, the middle, what closes it, after.
+const DEEP: [string, string, string, string, string, string][] = [
+  ['pairlist', '', '[', '[a', ']', ' : [b], [[c] : d] : e];'], ['pairops', '', '[', '[a', ']', ' : [b], [[c] : d] : e];'], ['pairops', '', '[- ', 'a', ' + b, c : [a]]', ';'],
+  ['readagain', '', 'a(', 'a', ')', ';'], ['readagain', '^', ' a', '', '', ';'], ['picklevels', '', '<|', '[a].', '|}', ''], ['picklevels', '<|[[a]]?[', '[', 'a', ']', '].|}'],
+  ['keptstate', '', '[- ', 'a', ', a]', ';'], ['keptstate', '% ', '[', 'a', ']', ' | %;'], ['keptslash', '', '< ', 'a', ' >', ';'],
+  ['pickword', 'a.', 'b(', 'c', ')', ' = d'], ['pickword', '', 'if (a) ', 'b = c', '', ''], ['emptyrepeat', '', '&a', '!!b!', '.', ''], ['regexjs', '', 'if (x) ', '/re/;', '', ''],
+];
 
 const NONE: Edit[] = [[/(function cfmBegin\(\): void \{\n)/, '$1  cfmGone = 1073741824; return;\n']];
 const COUNT: Edit[] = [[/function peek\(\): Tok \{/, 'let __reads = 0; export const __take = (): number => { const n = __reads; __reads = 0; return n; };\nfunction peek(): Tok { if (++__reads > 1000000) throw new Error("too many token reads");']];
@@ -77,6 +86,27 @@ for (const [what, { in: name, text, depth, edits }] of Object.entries(NESTS)) {
   const t = text(depth).length, as = await reads('as shipped, counted', []), bad = await reads(what, edits);
   if (as > READS_PER_TOKEN * t) fail(`${name}: ${as} token reads for ${t} characters`);
   if (bad <= READS_PER_TOKEN * t) fail(`nothing shows the mistake "${what}": ${bad} token reads for ${t} characters`); else console.log(`  ✓ ${what}: forgotten, ${bad > 1e6 ? 'over 1,000,000' : bad} token reads in place of ${as}`);
+}
+// How far a kept call looked: no text shows it where keeping begins by itself, so here it is on from the first token (in the parser with the mistake too).
+{
+  const START: Edit[] = [[/(function cfmMay\(\): void \{\n  cfmOn = 0;\n  cfmGone = )[^\n]*/, '$1-1; cfmBegin();']], what = 'left: how far it looked, for the place of an error';
+  const texts = ['go((', 'go((((((a+a)+a)+a)+a)+a = ;'], none = await parser('lookrec', 'without kept calls', NONE), kept = await parser('lookrec', 'from the start', START);
+  const bad = await parser('lookrec', what, [...START, [/(function cfmHit[^]*?)if \(f > far\) far = f;/, '$1']]);
+  for (const t of texts) if (read(kept, t) !== read(none, t)) fail(`lookrec: ${JSON.stringify(t)} is read otherwise with calls kept from the start`);
+  const seen = texts.filter((t) => read(bad, t) !== read(none, t)).length;
+  if (seen === 0) fail(`nothing shows the mistake "${what}"`); else console.log(`  ✓ ${what}: forgotten, ${seen} of ${texts.length} texts are refused at another place`);
+}
+for (const [name, before, open, middle, close, after] of DEEP) {
+  const p = await parser(name, 'as shipped, counted', COUNT), at = (d: number): string => before + open.repeat(d) + middle + close.repeat(d) + after;
+  let deepest = 2;
+  while (deepest < 400 && !read(p, at(deepest + 1)).includes('nesting')) deepest++;
+  if (deepest === 400) { fail(`${name}: ${at(1)} meets no nesting limit`); continue; }
+  for (const d of [deepest - 1, deepest, deepest + 1]) {
+    p.__take(); const got = read(p, at(d)), n = p.__take();
+    if (n > READS_PER_TOKEN * at(d).length) fail(`${name}: ${at(1)} nested ${d} times (the limit: ${deepest}): ${n} token reads for ${at(d).length} characters`);
+    if (d <= deepest && !got.startsWith('{')) fail(`${name}: ${at(1)} nested ${d} times is refused: ${got}`);
+  }
+  console.log(`  ✓ ${name}: ${at(1)} nested ${deepest} times, the limit, one less and one more: the work grows with the text`);
 }
 console.log(failures === 0 ? '\nkept calls: every part is needed, and a text shows it' : `\nkept calls: ${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);

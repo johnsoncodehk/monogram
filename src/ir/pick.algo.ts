@@ -34,7 +34,9 @@ declare let pkEpoch: int;
 
 /* The levels while calls are kept ($.calls; candmemo.algo.ts KEPT CALLS): the budget is spent on purpose, and a run lent levels would give it back:
    it is lent nothing. Its cell holds what the kept call around it has used so far, the run with it: at least what the run did, and where the end is
-   taken, inside that call, no more than is counted already. Where that is not known (cfmBud below 0) nothing is kept. */
+   taken, inside that call, no more than is counted already. Where that is not known (cfmBud below 0) nothing is kept.
+   (No text is known that shows the cell's count or its use on a hit to be needed, test/kept-calls.ts: without them a call around a hit would say it
+   used fewer levels than it did, and answer where it no longer fits.) */
 declare let cfmOn: int;
 // @method
 export declare function cfmBud(): int;

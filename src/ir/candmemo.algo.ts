@@ -175,7 +175,10 @@ export declare function reachOut(): int;
    a site used is at most as much. Below 0: not known, for an attempt begun before (as all it holds count from there), so
    its outcome is not kept. (0 is a call that used them all: kept, or a nest as deep as the limit would double.) A failure kept before counts as many levels as the budget had left at its end: at least what it used, so it answers less often, never wrongly.
 
-   A match that read no counted call is not kept: it is cheaper to read again. (Not one of few tokens: `- - - - a` can be read to its end and come out as `-`.) The store drops all it holds when it is full, as it does with failures alone. */
+   A match that read no counted call is not kept: it is cheaper to read again. (Not one of few tokens: `- - - - a` can be read to its end and come out as `-`.) The store drops all it holds when it is full, as it does with failures alone.
+
+   test/kept-calls.ts forgets each part once and shows a text for it, but for the element name ($.mk): the name in force at a token follows from the
+   text before it, so two calls at one token meet the same one. It is in the key because a failure's record has it, whose cells these are. */
 declare let toks: toks;
 declare let bud: int;
 declare let room: int;

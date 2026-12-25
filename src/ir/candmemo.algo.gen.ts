@@ -90,571 +90,571 @@ export function reachOut(r: Rename = {}): Fn {
 }
 
 export function deep(r: Rename = {}): Fn {
-  return at(191, 1, { name: r.deep ?? "deep", doc: "", params: [{ name: "w", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
+  return at(194, 1, { name: r.deep ?? "deep", doc: "", params: [{ name: "w", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
 }
 
 export function callRun(r: Rename = {}): Fn {
-  return at(193, 1, { name: r.callRun ?? "callRun", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
+  return at(196, 1, { name: r.callRun ?? "callRun", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
 }
 
 export function callKeep(r: Rename = {}): Fn {
-  return at(195, 1, { name: r.callKeep ?? "callKeep", doc: "", params: [{ name: "r", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["int"], body: [], method: true, extern: true });
+  return at(198, 1, { name: r.callKeep ?? "callKeep", doc: "", params: [{ name: "r", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["int"], body: [], method: true, extern: true });
 }
 
 export function callTake(r: Rename = {}): Fn {
-  return at(197, 1, { name: r.callTake ?? "callTake", doc: "", params: [{ name: "r", ty: "int" }, { name: "f", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
+  return at(200, 1, { name: r.callTake ?? "callTake", doc: "", params: [{ name: "r", ty: "int" }, { name: "f", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
 }
 
 export function callDrop(r: Rename = {}): Fn {
-  return at(199, 1, { name: r.callDrop ?? "callDrop", doc: "", params: [], ret: [], body: [], method: true, extern: true });
+  return at(202, 1, { name: r.callDrop ?? "callDrop", doc: "", params: [], ret: [], body: [], method: true, extern: true });
 }
 
 export function cfmMay($: Pick<Gen, "many">, r: Rename = {}): Fn {
-  return at(203, 1, { name: r.cfmMay ?? "cfmMay", doc: "", params: [], ret: [], body: [
-    at(204, 3, { k: "setEng", f: "cfmOn", e: { k: "int", v: 0 } }),
-    at(205, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "shl", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "int", v: $.many } } }),
+  return at(206, 1, { name: r.cfmMay ?? "cfmMay", doc: "", params: [], ret: [], body: [
+    at(207, 3, { k: "setEng", f: "cfmOn", e: { k: "int", v: 0 } }),
+    at(208, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "shl", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "int", v: $.many } } }),
   ], method: true });
 }
 
 export function wentBack(r: Rename = {}): Fn {
-  return at(210, 1, { name: r.wentBack ?? "wentBack", doc: "", params: [{ name: "sp", ty: "idx" }], ret: [], body: [
-    at(211, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmGone" }, b: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "var", name: "sp" } } } }),
-    at(212, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmGone" }, b: { k: "int", v: 0 } }, then: [
-      at(212, 20, { k: "run", call: { k: "call", fn: r.cfmBegin ?? "cfmBegin", args: [] } }),
+  return at(213, 1, { name: r.wentBack ?? "wentBack", doc: "", params: [{ name: "sp", ty: "idx" }], ret: [], body: [
+    at(214, 3, { k: "setEng", f: "cfmGone", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmGone" }, b: { k: "bin", op: "sub", a: { k: "eng", f: "pos" }, b: { k: "var", name: "sp" } } } }),
+    at(215, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmGone" }, b: { k: "int", v: 0 } }, then: [
+      at(215, 20, { k: "run", call: { k: "call", fn: r.cfmBegin ?? "cfmBegin", args: [] } }),
     ] }),
   ], inline: true, method: true });
 }
 
 export function cfmBegin($: Pick<Gen, "bias">, r: Rename = {}): Fn {
-  return at(216, 1, { name: r.cfmBegin ?? "cfmBegin", doc: "", params: [], ret: [], body: [
-    at(217, 3, { k: "setEng", f: "cfmGone", e: { k: "int", v: 1073741824 } }),
-    at(218, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 0 } }, then: [
-      at(218, 20, { k: "return", es: [] }),
+  return at(219, 1, { name: r.cfmBegin ?? "cfmBegin", doc: "", params: [], ret: [], body: [
+    at(220, 3, { k: "setEng", f: "cfmGone", e: { k: "int", v: 1073741824 } }),
+    at(221, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 0 } }, then: [
+      at(221, 20, { k: "return", es: [] }),
     ] }),
-    at(219, 3, { k: "setEng", f: "cfmOn", e: { k: "int", v: 1 } }),
-    at(220, 3, { k: "setEng", f: "cfmLow", e: { k: "int", v: -1 } }),
-    at(221, 3, { k: "setEng", f: "bud", e: { k: "bin", op: "sub", a: { k: "eng", f: "bud" }, b: { k: "int", v: $.bias } } }),
-    at(222, 3, { k: "setEng", f: "room", e: { k: "bin", op: "add", a: { k: "eng", f: "room" }, b: { k: "int", v: $.bias } } }),
+    at(222, 3, { k: "setEng", f: "cfmOn", e: { k: "int", v: 1 } }),
+    at(223, 3, { k: "setEng", f: "cfmLow", e: { k: "int", v: -1 } }),
+    at(224, 3, { k: "setEng", f: "bud", e: { k: "bin", op: "sub", a: { k: "eng", f: "bud" }, b: { k: "int", v: $.bias } } }),
+    at(225, 3, { k: "setEng", f: "room", e: { k: "bin", op: "add", a: { k: "eng", f: "room" }, b: { k: "int", v: $.bias } } }),
   ], rare: true, method: true });
 }
 
 export function cfmDeep(r: Rename = {}): Fn {
-  return at(227, 1, { name: r.cfmDeep ?? "cfmDeep", doc: "", params: [], ret: ["bool"], body: [
-    at(228, 3, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, b: { k: "bin", op: "ge", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "int", v: 0 } } }] }),
+  return at(230, 1, { name: r.cfmDeep ?? "cfmDeep", doc: "", params: [], ret: ["bool"], body: [
+    at(231, 3, { k: "return", es: [{ k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, b: { k: "bin", op: "ge", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "int", v: 0 } } }] }),
   ], method: true });
 }
 
 export function cfmUsed(r: Rename = {}): Fn {
-  return at(233, 1, { name: r.cfmUsed ?? "cfmUsed", doc: "", params: [], ret: ["int"], body: [
-    at(234, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
-      at(234, 20, { k: "return", es: [{ k: "eng", f: "bud" }] }),
+  return at(236, 1, { name: r.cfmUsed ?? "cfmUsed", doc: "", params: [], ret: ["int"], body: [
+    at(237, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
+      at(237, 20, { k: "return", es: [{ k: "eng", f: "bud" }] }),
     ] }),
-    at(235, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "int", v: 0 } }, then: [
-      at(235, 19, { k: "return", es: [{ k: "int", v: -1 }] }),
+    at(238, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "int", v: 0 } }, then: [
+      at(238, 19, { k: "return", es: [{ k: "int", v: -1 }] }),
     ] }),
-    at(236, 3, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "eng", f: "cfmLow" } }] }),
+    at(239, 3, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "eng", f: "cfmLow" } }] }),
   ], method: true });
 }
 
 export function cfmUse($: Pick<Gen, "mixed">, r: Rename = {}): Fn {
-  return at(239, 1, { name: r.cfmUse ?? "cfmUse", doc: "", params: [{ name: "b", ty: "int" }], ret: [], body: [
+  return at(242, 1, { name: r.cfmUse ?? "cfmUse", doc: "", params: [{ name: "b", ty: "int" }], ret: [], body: [
     ...($.mixed ? [
-      at(241, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
-        at(242, 7, { k: "run", call: { k: "call", fn: r.cfmTake ?? "cfmTake", args: [{ k: "var", name: "b" }] } }),
-        at(243, 7, { k: "return", es: [] }),
+      at(244, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
+        at(245, 7, { k: "run", call: { k: "call", fn: r.cfmTake ?? "cfmTake", args: [{ k: "var", name: "b" }] } }),
+        at(246, 7, { k: "return", es: [] }),
       ] }),
     ] : []),
-    at(246, 3, { k: "let", name: "l", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "var", name: "b" } } }),
-    at(247, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "eng", f: "cfmLow" } }, then: [
-      at(247, 19, { k: "setEng", f: "cfmLow", e: { k: "var", name: "l" } }),
+    at(249, 3, { k: "let", name: "l", ty: "int", init: { k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "var", name: "b" } } }),
+    at(250, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "l" }, b: { k: "eng", f: "cfmLow" } }, then: [
+      at(250, 19, { k: "setEng", f: "cfmLow", e: { k: "var", name: "l" } }),
     ] }),
   ], method: true });
 }
 
 export function cfmCall(r: Rename = {}): Fn {
-  return at(252, 1, { name: r.cfmCall ?? "cfmCall", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
-    at(253, 3, { k: "if", c: { k: "not", e: { k: "call", fn: r.deep ?? "deep", args: [{ k: "int", v: 1 }] } }, then: [
-      at(253, 17, { k: "return", es: [{ k: "bool", v: false }] }),
+  return at(255, 1, { name: r.cfmCall ?? "cfmCall", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
+    at(256, 3, { k: "if", c: { k: "not", e: { k: "call", fn: r.deep ?? "deep", args: [{ k: "int", v: 1 }] } }, then: [
+      at(256, 17, { k: "return", es: [{ k: "bool", v: false }] }),
     ] }),
-    at(254, 3, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.cfmKept ?? "cfmKept", args: [{ k: "var", name: "k" }] } }),
-    at(255, 3, { k: "setEng", f: "bud", e: { k: "bin", op: "add", a: { k: "eng", f: "bud" }, b: { k: "int", v: 1 } } }),
-    at(256, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
+    at(257, 3, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.cfmKept ?? "cfmKept", args: [{ k: "var", name: "k" }] } }),
+    at(258, 3, { k: "setEng", f: "bud", e: { k: "bin", op: "add", a: { k: "eng", f: "bud" }, b: { k: "int", v: 1 } } }),
+    at(259, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
   ], rare: true, method: true });
 }
 
 export function cfmKept($: Pick<Gen, "tell" | "sites" | "ends" | "flags" | "log" | "reach" | "look">, r: Rename = {}): Fn {
-  return at(260, 1, { name: r.cfmKept ?? "cfmKept", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
-    at(261, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
-      at(261, 20, { k: "return", es: [{ k: "call", fn: r.callRun ?? "callRun", args: [{ k: "var", name: "k" }] }] }),
+  return at(263, 1, { name: r.cfmKept ?? "cfmKept", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
+    at(264, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "eng", f: "cfmOn" }, b: { k: "int", v: 1 } }, then: [
+      at(264, 20, { k: "return", es: [{ k: "call", fn: r.callRun ?? "callRun", args: [{ k: "var", name: "k" }] }] }),
     ] }),
-    at(262, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
+    at(265, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
     ...($.tell ? [
-      at(264, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, b: { k: "call", fn: r.cfmHit ?? "cfmHit", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }] } }, then: [
-        at(265, 7, { k: "setEng", f: "pos", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }] } }),
-        at(266, 7, { k: "return", es: [{ k: "call", fn: r.callTake ?? "callTake", args: [{ k: "eng", f: "cfmR" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }] }] }] }),
+      at(267, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, b: { k: "call", fn: r.cfmHit ?? "cfmHit", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }] } }, then: [
+        at(268, 7, { k: "setEng", f: "pos", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }] } }),
+        at(269, 7, { k: "return", es: [{ k: "call", fn: r.callTake ?? "callTake", args: [{ k: "eng", f: "cfmR" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }] }] }] }),
       ] }),
     ] : [
-      at(269, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, b: { k: "call", fn: r.cfmHitCall ?? "cfmHitCall", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }] } }, then: [
-        at(270, 7, { k: "setEng", f: "pos", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }] } }),
-        at(271, 7, { k: "return", es: [{ k: "call", fn: r.callTake ?? "callTake", args: [{ k: "eng", f: "cfmR" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }] }] }] }),
+      at(272, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, b: { k: "call", fn: r.cfmHitCall ?? "cfmHitCall", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }] } }, then: [
+        at(273, 7, { k: "setEng", f: "pos", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }] } }),
+        at(274, 7, { k: "return", es: [{ k: "call", fn: r.callTake ?? "callTake", args: [{ k: "eng", f: "cfmR" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }] }] }] }),
       ] }),
     ]),
-    at(274, 3, { k: "let", name: "m", ty: "int", init: { k: "int", v: 0 } }),
+    at(277, 3, { k: "let", name: "m", ty: "int", init: { k: "int", v: 0 } }),
     ...($.log ? [
-      at(275, 14, { k: "set", name: "m", e: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+      at(278, 14, { k: "set", name: "m", e: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
     ] : []),
-    at(276, 3, { k: "let", name: "low", ty: "int", init: { k: "eng", f: "cfmLow" } }),
-    at(277, 3, { k: "setEng", f: "cfmLow", e: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } }),
+    at(279, 3, { k: "let", name: "low", ty: "int", init: { k: "eng", f: "cfmLow" } }),
+    at(280, 3, { k: "setEng", f: "cfmLow", e: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } }),
     ...($.reach ? [
-      at(278, 16, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
+      at(281, 16, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
     ] : []),
-    at(279, 3, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.callRun ?? "callRun", args: [{ k: "var", name: "k" }] } }),
+    at(282, 3, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.callRun ?? "callRun", args: [{ k: "var", name: "k" }] } }),
     ...($.reach ? [
-      at(280, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
+      at(283, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
     ] : []),
-    at(281, 3, { k: "setEng", f: "cfmR", e: { k: "int", v: -1 } }),
-    at(282, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "not", e: { k: "var", name: "ok" } }, b: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
+    at(284, 3, { k: "setEng", f: "cfmR", e: { k: "int", v: -1 } }),
+    at(285, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "not", e: { k: "var", name: "ok" } }, b: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
       ...($.look ? [
-        at(284, 7, { k: "run", call: { k: "call", fn: r.cfmNo ?? "cfmNo", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
+        at(287, 7, { k: "run", call: { k: "call", fn: r.cfmNo ?? "cfmNo", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
       ] : [
-        at(286, 7, { k: "run", call: { k: "call", fn: r.cfmNoCall ?? "cfmNoCall", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
+        at(289, 7, { k: "run", call: { k: "call", fn: r.cfmNoCall ?? "cfmNoCall", args: [{ k: "bin", op: "add", a: { k: "int", v: $.sites }, b: { k: "var", name: "k" } }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
       ]),
     ] }),
-    at(289, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "eng", f: "cfmR" }, b: { k: "int", v: 0 } }, then: [
-      at(290, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }, { k: "eng", f: "pos" }] } }),
-      at(291, 5, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.callKeep ?? "callKeep", args: [{ k: "eng", f: "cfmR" }, { k: "var", name: "ok" }] } }),
-      at(292, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }, { k: "var", name: "f" }] } }),
+    at(292, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "eng", f: "cfmR" }, b: { k: "int", v: 0 } }, then: [
+      at(293, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.ends }, { k: "eng", f: "pos" }] } }),
+      at(294, 5, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.callKeep ?? "callKeep", args: [{ k: "eng", f: "cfmR" }, { k: "var", name: "ok" }] } }),
+      at(295, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "eng", f: "cfmR" }, { k: "int", v: $.flags }, { k: "var", name: "f" }] } }),
     ] }),
-    at(294, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "low" }, b: { k: "eng", f: "cfmLow" } }, then: [
-      at(294, 21, { k: "setEng", f: "cfmLow", e: { k: "var", name: "low" } }),
+    at(297, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "low" }, b: { k: "eng", f: "cfmLow" } }, then: [
+      at(297, 21, { k: "setEng", f: "cfmLow", e: { k: "var", name: "low" } }),
     ] }),
-    at(295, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
+    at(298, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
   ], method: true });
 }
 
 export function cfmOpen($: Pick<Gen, "look" | "start" | "rebind" | "calls">, r: Rename = {}): Fn {
-  return at(301, 1, { name: r.cfmOpen ?? "cfmOpen", doc: "", params: [], ret: [], body: [
-    at(302, 3, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
+  return at(304, 1, { name: r.cfmOpen ?? "cfmOpen", doc: "", params: [], ret: [], body: [
+    at(305, 3, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
     ...($.look ? [
-      at(304, 5, { k: "setEng", f: "cfmFar", e: { k: "int", v: 0 } }),
-      at(305, 5, { k: "setEng", f: "cfmSeen", e: { k: "int", v: 0 } }),
+      at(307, 5, { k: "setEng", f: "cfmFar", e: { k: "int", v: 0 } }),
+      at(308, 5, { k: "setEng", f: "cfmSeen", e: { k: "int", v: 0 } }),
     ] : []),
     ...($.start ? [
-      at(307, 16, { k: "setEng", f: "cfmStart", e: { k: "int", v: 0 } }),
+      at(310, 16, { k: "setEng", f: "cfmStart", e: { k: "int", v: 0 } }),
     ] : []),
     ...($.rebind ? [
-      at(308, 17, { k: "setEng", f: "cfmOff", e: { k: "int", v: 0 } }),
+      at(311, 17, { k: "setEng", f: "cfmOff", e: { k: "int", v: 0 } }),
     ] : []),
     ...($.calls ? [
-      at(309, 16, { k: "setEng", f: "cfmOn", e: { k: "int", v: 2 } }),
+      at(312, 16, { k: "setEng", f: "cfmOn", e: { k: "int", v: 2 } }),
     ] : []),
   ], method: true });
 }
 
 export function cfmDrop($: Pick<Gen, "calls" | "log">, r: Rename = {}): Fn {
-  return at(314, 1, { name: r.cfmDrop ?? "cfmDrop", doc: "", params: [], ret: [], body: [
-    at(315, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: 0 } }),
-    at(316, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "eng", f: "cfmN" } }, body: [
-      at(317, 5, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, { k: "int", v: -1 }] } }),
-      at(318, 5, { k: "set", name: "r", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
+  return at(317, 1, { name: r.cfmDrop ?? "cfmDrop", doc: "", params: [], ret: [], body: [
+    at(318, 3, { k: "let", name: "r", ty: "int", init: { k: "int", v: 0 } }),
+    at(319, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "eng", f: "cfmN" } }, body: [
+      at(320, 5, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, { k: "int", v: -1 }] } }),
+      at(321, 5, { k: "set", name: "r", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(320, 3, { k: "setEng", f: "cfmHi", e: { k: "int", v: 0 } }),
-    at(321, 3, { k: "setEng", f: "cfmN", e: { k: "int", v: 0 } }),
+    at(323, 3, { k: "setEng", f: "cfmHi", e: { k: "int", v: 0 } }),
+    at(324, 3, { k: "setEng", f: "cfmN", e: { k: "int", v: 0 } }),
     ...($.calls ? [
-      at(322, 16, { k: "run", call: { k: "call", fn: r.callDrop ?? "callDrop", args: [] } }),
+      at(325, 16, { k: "run", call: { k: "call", fn: r.callDrop ?? "callDrop", args: [] } }),
     ] : []),
     ...($.log ? [
-      at(324, 5, { k: "setEng", f: "cfmLn", e: { k: "int", v: 0 } }),
-      at(325, 5, { k: "setEng", f: "cfmLs", e: { k: "int", v: 0 } }),
+      at(327, 5, { k: "setEng", f: "cfmLn", e: { k: "int", v: 0 } }),
+      at(328, 5, { k: "setEng", f: "cfmLs", e: { k: "int", v: 0 } }),
     ] : []),
   ], method: true });
 }
 
 export function cfmIn($: Pick<Gen, "reach">, r: Rename = {}): Fn {
-  return at(334, 1, { name: r.cfmIn ?? "cfmIn", doc: "", params: [{ name: "k", ty: "int" }], ret: ["int"], body: [
-    at(335, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmHi" } }, then: [
-      at(336, 5, { k: "if", c: { k: "call", fn: r.cfmHit ?? "cfmHit", args: [{ k: "var", name: "k" }] }, then: [
-        at(336, 20, { k: "return", es: [{ k: "int", v: -1 }] }),
+  return at(337, 1, { name: r.cfmIn ?? "cfmIn", doc: "", params: [{ name: "k", ty: "int" }], ret: ["int"], body: [
+    at(338, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmHi" } }, then: [
+      at(339, 5, { k: "if", c: { k: "call", fn: r.cfmHit ?? "cfmHit", args: [{ k: "var", name: "k" }] }, then: [
+        at(339, 20, { k: "return", es: [{ k: "int", v: -1 }] }),
       ] }),
     ] }),
     ...($.reach ? [
-      at(338, 16, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
+      at(341, 16, { k: "run", call: { k: "call", fn: r.reachIn ?? "reachIn", args: [] } }),
     ] : []),
-    at(339, 3, { k: "let", name: "ml", ty: "int", init: { k: "eng", f: "maxLook" } }),
-    at(340, 3, { k: "setEng", f: "maxLook", e: { k: "int", v: 0 } }),
-    at(341, 3, { k: "return", es: [{ k: "var", name: "ml" }] }),
+    at(342, 3, { k: "let", name: "ml", ty: "int", init: { k: "eng", f: "maxLook" } }),
+    at(343, 3, { k: "setEng", f: "maxLook", e: { k: "int", v: 0 } }),
+    at(344, 3, { k: "return", es: [{ k: "var", name: "ml" }] }),
   ], inline: true, method: true });
 }
 
 export function cfmHit($: Pick<Gen, "mk" | "log" | "hold" | "calls" | "look" | "reach" | "cell">, r: Rename = {}): Fn {
-  return at(346, 1, { name: r.cfmHit ?? "cfmHit", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
-    at(347, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
-    at(348, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] } }),
-    at(349, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] } }),
-    at(350, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, body: [
-      at(351, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "s" } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "k" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }] }, b: { k: "var", name: "c" } } }, b: { k: "bin", op: "le", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
-        at(353, 7, { k: "let", name: "same", ty: "bool", init: { k: "bool", v: true } }),
+  return at(349, 1, { name: r.cfmHit ?? "cfmHit", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
+    at(350, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
+    at(351, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] } }),
+    at(352, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] } }),
+    at(353, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, body: [
+      at(354, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "s" } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "k" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }] }, b: { k: "var", name: "c" } } }, b: { k: "bin", op: "le", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
+        at(356, 7, { k: "let", name: "same", ty: "bool", init: { k: "bool", v: true } }),
         ...($.mk ? [
-          at(354, 17, { k: "set", name: "same", e: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }] }, b: { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] } } }),
+          at(357, 17, { k: "set", name: "same", e: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }] }, b: { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] } } }),
         ] : []),
         ...($.log ? [
-          at(356, 9, { k: "if", c: { k: "var", name: "same" }, then: [
-            at(356, 19, { k: "set", name: "same", e: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, b: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: false }] } } }),
+          at(359, 9, { k: "if", c: { k: "var", name: "same" }, then: [
+            at(359, 19, { k: "set", name: "same", e: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, b: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: false }] } } }),
           ] }),
-          at(357, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "var", name: "same" }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] } } }, then: [
+          at(360, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "var", name: "same" }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] } } }, then: [
             ...($.hold ? [
-              at(359, 13, { k: "let", name: "ml", ty: "int", init: { k: "eng", f: "maxLook" } }),
-              at(360, 13, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.lgNow ?? "lgNow", args: [] } }),
-              at(361, 13, { k: "run", call: { k: "call", fn: r.cfmRedo ?? "cfmRedo", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }] } }),
-              at(362, 13, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
-                at(362, 30, { k: "set", name: "ml", e: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
+              at(362, 13, { k: "let", name: "ml", ty: "int", init: { k: "eng", f: "maxLook" } }),
+              at(363, 13, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.lgNow ?? "lgNow", args: [] } }),
+              at(364, 13, { k: "run", call: { k: "call", fn: r.cfmRedo ?? "cfmRedo", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }] } }),
+              at(365, 13, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
+                at(365, 30, { k: "set", name: "ml", e: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
               ] }),
-              at(363, 13, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
+              at(366, 13, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
             ] : [
-              at(365, 13, { k: "run", call: { k: "call", fn: r.cfmRedo ?? "cfmRedo", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }] } }),
+              at(368, 13, { k: "run", call: { k: "call", fn: r.cfmRedo ?? "cfmRedo", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }] }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }] }] } }),
             ]),
           ] }),
         ] : []),
-        at(369, 7, { k: "if", c: { k: "var", name: "same" }, then: [
+        at(372, 7, { k: "if", c: { k: "var", name: "same" }, then: [
           ...($.calls ? [
-            at(371, 11, { k: "run", call: { k: "call", fn: r.cfmUse ?? "cfmUse", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
-            at(372, 11, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
+            at(374, 11, { k: "run", call: { k: "call", fn: r.cfmUse ?? "cfmUse", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
+            at(375, 11, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
           ] : [
-            at(374, 11, { k: "run", call: { k: "call", fn: r.cfmTake ?? "cfmTake", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
+            at(377, 11, { k: "run", call: { k: "call", fn: r.cfmTake ?? "cfmTake", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
           ]),
           ...($.look ? [
-            at(377, 11, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 3 }] } }),
-            at(378, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-              at(378, 28, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+            at(380, 11, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 3 }] } }),
+            at(381, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+              at(381, 28, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
             ] }),
-            at(379, 11, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 4 }] } }),
+            at(382, 11, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 4 }] } }),
           ] : []),
           ...($.reach ? [
-            at(382, 11, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }] } }),
-            at(383, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
-              at(383, 24, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
+            at(385, 11, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }] } }),
+            at(386, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
+              at(386, 24, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
             ] }),
           ] : []),
-          at(385, 9, { k: "return", es: [{ k: "bool", v: true }] }),
+          at(388, 9, { k: "return", es: [{ k: "bool", v: true }] }),
         ] }),
       ] }),
-      at(388, 5, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
+      at(391, 5, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
     ] }),
-    at(390, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(393, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], rare: true, method: true });
 }
 
 export function cfmHitCall($: Pick<Gen, "reach" | "cell">, r: Rename = {}): Fn {
-  return at(395, 1, { name: r.cfmHitCall ?? "cfmHitCall", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
-    at(396, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
-    at(397, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] } }),
-    at(398, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, body: [
-      at(399, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "s" } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "k" } } }, b: { k: "bin", op: "le", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
-        at(400, 7, { k: "run", call: { k: "call", fn: r.cfmUse ?? "cfmUse", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
-        at(401, 7, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
+  return at(398, 1, { name: r.cfmHitCall ?? "cfmHitCall", doc: "", params: [{ name: "k", ty: "int" }], ret: ["bool"], body: [
+    at(399, 3, { k: "let", name: "s", ty: "int", init: { k: "eng", f: "pos" } }),
+    at(400, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] } }),
+    at(401, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, body: [
+      at(402, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "s" } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "k" } } }, b: { k: "bin", op: "le", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }, b: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] } } }, then: [
+        at(403, 7, { k: "run", call: { k: "call", fn: r.cfmUse ?? "cfmUse", args: [{ k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }] }] } }),
+        at(404, 7, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
         ...($.reach ? [
-          at(403, 9, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }] } }),
-          at(404, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
-            at(404, 22, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
+          at(406, 9, { k: "let", name: "f", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }] } }),
+          at(407, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "f" }, b: { k: "eng", f: "far" } }, then: [
+            at(407, 22, { k: "setEng", f: "far", e: { k: "var", name: "f" } }),
           ] }),
         ] : []),
-        at(406, 7, { k: "return", es: [{ k: "bool", v: true }] }),
+        at(409, 7, { k: "return", es: [{ k: "bool", v: true }] }),
       ] }),
-      at(408, 5, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
+      at(411, 5, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
     ] }),
-    at(410, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(413, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], method: true });
 }
 
 export function cfmEnd($: Pick<Gen, "reach" | "hold">, r: Rename = {}): Fn {
-  return at(416, 1, { name: r.cfmEnd ?? "cfmEnd", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }, { name: "ml", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["bool"], body: [
+  return at(419, 1, { name: r.cfmEnd ?? "cfmEnd", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }, { name: "ml", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["bool"], body: [
     ...($.reach ? [
-      at(417, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
+      at(420, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
     ] : []),
-    at(418, 3, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
-      at(418, 12, { k: "run", call: { k: "call", fn: r.cfmFail ?? "cfmFail", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
+    at(421, 3, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
+      at(421, 12, { k: "run", call: { k: "call", fn: r.cfmFail ?? "cfmFail", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
     ] }),
     ...($.hold ? [
-      at(420, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
-        at(421, 7, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
-        at(422, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-          at(422, 24, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+      at(423, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
+        at(424, 7, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
+        at(425, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+          at(425, 24, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
         ] }),
-        at(423, 7, { k: "return", es: [{ k: "var", name: "ok" }] }),
+        at(426, 7, { k: "return", es: [{ k: "var", name: "ok" }] }),
       ] }),
     ] : []),
-    at(426, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(426, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
+    at(429, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(429, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
     ] }),
-    at(427, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
+    at(430, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
   ], inline: true, method: true });
 }
 
 export function cfmPassed(r: Rename = {}): Fn {
-  return at(438, 1, { name: r.cfmPassed ?? "cfmPassed", doc: "", params: [], ret: ["bool"], body: [
-    at(439, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmStart" } }, then: [
-      at(439, 23, { k: "setEng", f: "cfmStart", e: { k: "eng", f: "pos" } }),
+  return at(441, 1, { name: r.cfmPassed ?? "cfmPassed", doc: "", params: [], ret: ["bool"], body: [
+    at(442, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmStart" } }, then: [
+      at(442, 23, { k: "setEng", f: "cfmStart", e: { k: "eng", f: "pos" } }),
     ] }),
-    at(440, 3, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(443, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], method: true });
 }
 
 export function cfmRetry($: Pick<Gen, "log">, r: Rename = {}): Fn {
-  return at(444, 1, { name: r.cfmRetry ?? "cfmRetry", doc: "", params: [{ name: "m", ty: "int" }], ret: ["bool"], body: [
-    at(445, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
-      at(445, 14, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(447, 1, { name: r.cfmRetry ?? "cfmRetry", doc: "", params: [{ name: "m", ty: "int" }], ret: ["bool"], body: [
+    at(448, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
+      at(448, 14, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
     ...($.log ? [
-      at(447, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "m" } }, then: [
-        at(447, 22, { k: "return", es: [{ k: "bool", v: true }] }),
+      at(450, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgLen ?? "lgLen", args: [] }, b: { k: "var", name: "m" } }, then: [
+        at(450, 22, { k: "return", es: [{ k: "bool", v: true }] }),
       ] }),
     ] : []),
-    at(449, 3, { k: "return", es: [{ k: "bin", op: "gt", a: { k: "eng", f: "cfmStart" }, b: { k: "eng", f: "pos" } }] }),
+    at(452, 3, { k: "return", es: [{ k: "bin", op: "gt", a: { k: "eng", f: "cfmStart" }, b: { k: "eng", f: "pos" } }] }),
   ], method: true });
 }
 
 export function cfmEndCut($: Pick<Gen, "reach" | "hold">, r: Rename = {}): Fn {
-  return at(456, 1, { name: r.cfmEndCut ?? "cfmEndCut", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }, { name: "ml", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["bool"], body: [
+  return at(459, 1, { name: r.cfmEndCut ?? "cfmEndCut", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }, { name: "ml", ty: "int" }, { name: "ok", ty: "bool" }], ret: ["bool"], body: [
     ...($.reach ? [
-      at(457, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
+      at(460, 16, { k: "setEng", f: "cfmReach", e: { k: "call", fn: r.reachOut ?? "reachOut", args: [] } }),
     ] : []),
-    at(458, 3, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
-      at(459, 5, { k: "if", c: { k: "eng", f: "cutHit" }, then: [
-        at(460, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmFar" } }, then: [
-          at(460, 25, { k: "setEng", f: "cfmFar", e: { k: "eng", f: "pos" } }),
+    at(461, 3, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
+      at(462, 5, { k: "if", c: { k: "eng", f: "cutHit" }, then: [
+        at(463, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmFar" } }, then: [
+          at(463, 25, { k: "setEng", f: "cfmFar", e: { k: "eng", f: "pos" } }),
         ] }),
       ], else: [
-        at(462, 7, { k: "run", call: { k: "call", fn: r.cfmFail ?? "cfmFail", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
+        at(465, 7, { k: "run", call: { k: "call", fn: r.cfmFail ?? "cfmFail", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
       ] }),
     ] }),
     ...($.hold ? [
-      at(466, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
-        at(467, 7, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
-        at(468, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-          at(468, 24, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+      at(469, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.lgNow ?? "lgNow", args: [] }, b: { k: "var", name: "m" } }, then: [
+        at(470, 7, { k: "let", name: "e", ty: "int", init: { k: "call", fn: r.lookMap ?? "lookMap", args: [{ k: "var", name: "m" }, { k: "var", name: "ml" }] } }),
+        at(471, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+          at(471, 24, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
         ] }),
-        at(469, 7, { k: "return", es: [{ k: "var", name: "ok" }] }),
+        at(472, 7, { k: "return", es: [{ k: "var", name: "ok" }] }),
       ] }),
     ] : []),
-    at(472, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(472, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
+    at(475, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(475, 21, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
     ] }),
-    at(473, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
+    at(476, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
   ], inline: true, method: true });
 }
 
 export function cfmFail(r: Rename = {}): Fn {
-  return at(487, 1, { name: r.cfmFail ?? "cfmFail", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
-    at(488, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmFar" } }, then: [
-      at(488, 21, { k: "setEng", f: "cfmFar", e: { k: "eng", f: "pos" } }),
+  return at(490, 1, { name: r.cfmFail ?? "cfmFail", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
+    at(491, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "pos" }, b: { k: "eng", f: "cfmFar" } }, then: [
+      at(491, 21, { k: "setEng", f: "cfmFar", e: { k: "eng", f: "pos" } }),
     ] }),
-    at(489, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "bin", op: "sub", a: { k: "eng", f: "cfmFar" }, b: { k: "var", name: "s" } }, b: { k: "int", v: 8 } }, then: [
-      at(490, 5, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmSeen" } }, then: [
-        at(490, 23, { k: "setEng", f: "cfmSeen", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+    at(492, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "bin", op: "sub", a: { k: "eng", f: "cfmFar" }, b: { k: "var", name: "s" } }, b: { k: "int", v: 8 } }, then: [
+      at(493, 5, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmSeen" } }, then: [
+        at(493, 23, { k: "setEng", f: "cfmSeen", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
       ], else: [
-        at(491, 10, { k: "run", call: { k: "call", fn: r.cfmNo ?? "cfmNo", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
+        at(494, 10, { k: "run", call: { k: "call", fn: r.cfmNo ?? "cfmNo", args: [{ k: "var", name: "k" }, { k: "var", name: "s" }, { k: "var", name: "m" }] } }),
       ] }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function cfmNo($: Pick<Gen, "rebind" | "log" | "calls" | "mk" | "reach" | "cell">, r: Rename = {}): Fn {
-  return at(496, 1, { name: r.cfmNo ?? "cfmNo", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
-    at(497, 3, { k: "let", name: "e", ty: "int", init: { k: "eng", f: "maxLook" } }),
-    at(498, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "peekEnd" }, b: { k: "var", name: "e" } }, then: [
-      at(498, 20, { k: "set", name: "e", e: { k: "eng", f: "peekEnd" } }),
+  return at(499, 1, { name: r.cfmNo ?? "cfmNo", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
+    at(500, 3, { k: "let", name: "e", ty: "int", init: { k: "eng", f: "maxLook" } }),
+    at(501, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "peekEnd" }, b: { k: "var", name: "e" } }, then: [
+      at(501, 20, { k: "set", name: "e", e: { k: "eng", f: "peekEnd" } }),
     ] }),
     ...($.rebind ? [
-      at(500, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 0 } }, then: [
-        at(500, 21, { k: "return", es: [] }),
+      at(503, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 0 } }, then: [
+        at(503, 21, { k: "return", es: [] }),
       ] }),
     ] : []),
-    at(502, 3, { k: "let", name: "b", ty: "int", init: { k: "call", fn: r.cfmBud ?? "cfmBud", args: [] } }),
-    at(503, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, then: [
-      at(503, 14, { k: "return", es: [] }),
+    at(505, 3, { k: "let", name: "b", ty: "int", init: { k: "call", fn: r.cfmBud ?? "cfmBud", args: [] } }),
+    at(506, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "b" }, b: { k: "int", v: 0 } }, then: [
+      at(506, 14, { k: "return", es: [] }),
     ] }),
-    at(506, 3, { k: "let", name: "n", ty: "int", init: { k: "bin", op: "add", a: { k: "int", v: 1 }, b: { k: "var", name: "m" } } }),
+    at(509, 3, { k: "let", name: "n", ty: "int", init: { k: "bin", op: "add", a: { k: "int", v: 1 }, b: { k: "var", name: "m" } } }),
     ...($.log ? [
-      at(507, 14, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } } }),
+      at(510, 14, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } } }),
     ] : []),
-    at(508, 3, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
-      at(509, 5, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
-      at(510, 5, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
-        at(510, 21, { k: "return", es: [] }),
+    at(511, 3, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
+      at(512, 5, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
+      at(513, 5, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
+        at(513, 21, { k: "return", es: [] }),
       ] }),
     ] }),
-    at(512, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "s" }] } }),
+    at(515, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "s" }] } }),
     ...($.calls ? [
-      at(513, 16, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
+      at(516, 16, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
     ] : []),
-    at(514, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "k" }] } }),
-    at(515, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }, { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] }] } }),
-    at(516, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 3 }, { k: "var", name: "e" }] } }),
-    at(517, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 4 }, { k: "eng", f: "peekEnd" }] } }),
-    at(518, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }, { k: "var", name: "b" }] } }),
+    at(517, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "k" }] } }),
+    at(518, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }, { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] }] } }),
+    at(519, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 3 }, { k: "var", name: "e" }] } }),
+    at(520, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 4 }, { k: "eng", f: "peekEnd" }] } }),
+    at(521, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }, { k: "var", name: "b" }] } }),
     ...($.log ? [
-      at(520, 5, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
-      at(521, 5, { k: "let", name: "z", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: true }] } }),
-      at(522, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }, { k: "var", name: "a" }] } }),
-      at(523, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }, { k: "var", name: "z" }] } }),
+      at(523, 5, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
+      at(524, 5, { k: "let", name: "z", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: true }] } }),
+      at(525, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }, { k: "var", name: "a" }] } }),
+      at(526, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }, { k: "var", name: "z" }] } }),
     ] : []),
     ...($.mk ? [
-      at(525, 13, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }, { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] }] } }),
+      at(528, 13, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }, { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] }] } }),
     ] : []),
     ...($.reach ? [
-      at(526, 16, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }, { k: "eng", f: "cfmReach" }] } }),
+      at(529, 16, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }, { k: "eng", f: "cfmReach" }] } }),
     ] : []),
-    at(527, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, then: [
-      at(527, 19, { k: "setEng", f: "cfmHi", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+    at(530, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, then: [
+      at(530, 19, { k: "setEng", f: "cfmHi", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
     ] }),
   ], method: true });
 }
 
 export function cfmNoCall($: Pick<Gen, "rebind" | "log" | "word" | "mk" | "reach" | "cell">, r: Rename = {}): Fn {
-  return at(532, 1, { name: r.cfmNoCall ?? "cfmNoCall", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
-    at(533, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "int", v: 0 } }, then: [
-      at(533, 19, { k: "return", es: [] }),
+  return at(535, 1, { name: r.cfmNoCall ?? "cfmNoCall", doc: "", params: [{ name: "k", ty: "int" }, { name: "s", ty: "int" }, { name: "m", ty: "int" }], ret: [], body: [
+    at(536, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLow" }, b: { k: "int", v: 0 } }, then: [
+      at(536, 19, { k: "return", es: [] }),
     ] }),
     ...($.rebind ? [
-      at(535, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 0 } }, then: [
-        at(535, 21, { k: "return", es: [] }),
+      at(538, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 0 } }, then: [
+        at(538, 21, { k: "return", es: [] }),
       ] }),
     ] : []),
     ...($.log ? [
-      at(538, 5, { k: "let", name: "n", ty: "int", init: { k: "bin", op: "add", a: { k: "bin", op: "add", a: { k: "int", v: 1 }, b: { k: "var", name: "m" } }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } } }),
-      at(539, 5, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
-        at(540, 7, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
-        at(541, 7, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
-          at(541, 23, { k: "return", es: [] }),
+      at(541, 5, { k: "let", name: "n", ty: "int", init: { k: "bin", op: "add", a: { k: "bin", op: "add", a: { k: "int", v: 1 }, b: { k: "var", name: "m" } }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } } }),
+      at(542, 5, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
+        at(543, 7, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
+        at(544, 7, { k: "if", c: { k: "call", fn: r.cfmFull ?? "cfmFull", args: [{ k: "var", name: "n" }] }, then: [
+          at(544, 23, { k: "return", es: [] }),
         ] }),
       ] }),
     ] : [
-      at(545, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "var", name: "m" } }, b: { k: "int", v: 4096 } }, then: [
-        at(545, 28, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
+      at(548, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "var", name: "m" } }, b: { k: "int", v: 4096 } }, then: [
+        at(548, 28, { k: "run", call: { k: "call", fn: r.cfmDrop ?? "cfmDrop", args: [] } }),
       ] }),
     ]),
-    at(547, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "s" }] } }),
-    at(548, 3, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
-    at(549, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "k" }] } }),
+    at(550, 3, { k: "let", name: "r", ty: "int", init: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "s" }] } }),
+    at(551, 3, { k: "setEng", f: "cfmR", e: { k: "var", name: "r" } }),
+    at(552, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "k" }] } }),
     ...($.word ? [
-      at(550, 15, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }, { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] }] } }),
+      at(553, 15, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 2 }, { k: "call", fn: r.cfmCtx ?? "cfmCtx", args: [] }] } }),
     ] : []),
-    at(551, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }, { k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "eng", f: "cfmLow" } }] } }),
+    at(554, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 6 }, { k: "bin", op: "sub", a: { k: "call", fn: r.cfmLeft ?? "cfmLeft", args: [] }, b: { k: "eng", f: "cfmLow" } }] } }),
     ...($.log ? [
-      at(553, 5, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
-      at(554, 5, { k: "let", name: "z", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: true }] } }),
-      at(555, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }, { k: "var", name: "a" }] } }),
-      at(556, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }, { k: "var", name: "z" }] } }),
+      at(556, 5, { k: "let", name: "a", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "var", name: "m" }, { k: "bool", v: true }] } }),
+      at(557, 5, { k: "let", name: "z", ty: "int", init: { k: "call", fn: r.cfmLog ?? "cfmLog", args: [{ k: "call", fn: r.lgLen ?? "lgLen", args: [] }, { k: "bool", v: true }] } }),
+      at(558, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 7 }, { k: "var", name: "a" }] } }),
+      at(559, 5, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 8 }, { k: "var", name: "z" }] } }),
     ] : []),
     ...($.mk ? [
-      at(558, 13, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }, { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] }] } }),
+      at(561, 13, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 9 }, { k: "call", fn: r.cfmMk ?? "cfmMk", args: [] }] } }),
     ] : []),
     ...($.reach ? [
-      at(559, 16, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }, { k: "eng", f: "cfmReach" }] } }),
+      at(562, 16, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: $.cell }, { k: "eng", f: "cfmReach" }] } }),
     ] : []),
-    at(560, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, then: [
-      at(560, 19, { k: "setEng", f: "cfmHi", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+    at(563, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "s" }, b: { k: "eng", f: "cfmHi" } }, then: [
+      at(563, 19, { k: "setEng", f: "cfmHi", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
     ] }),
   ], method: true });
 }
 
 export function cfmFull(r: Rename = {}): Fn {
-  return at(567, 1, { name: r.cfmFull ?? "cfmFull", doc: "", params: [{ name: "n", ty: "int" }], ret: ["bool"], body: [
-    at(568, 3, { k: "return", es: [{ k: "bin", op: "gt", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "var", name: "n" } }, b: { k: "int", v: 4096 } }] }),
+  return at(570, 1, { name: r.cfmFull ?? "cfmFull", doc: "", params: [{ name: "n", ty: "int" }], ret: ["bool"], body: [
+    at(571, 3, { k: "return", es: [{ k: "bin", op: "gt", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "var", name: "n" } }, b: { k: "int", v: 4096 } }] }),
   ], method: true, reads: true });
 }
 
 export function cfmNew(r: Rename = {}): Fn {
-  return at(573, 1, { name: r.cfmNew ?? "cfmNew", doc: "", params: [{ name: "s", ty: "int" }], ret: ["int"], body: [
-    at(574, 3, { k: "let", name: "r", ty: "int", init: { k: "eng", f: "cfmN" } }),
-    at(575, 3, { k: "setEng", f: "cfmN", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
-    at(576, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "eng", f: "cfmN" } }, b: { k: "call", fn: r.cfmBLen ?? "cfmBLen", args: [] } }, then: [
-      at(577, 5, { k: "run", call: { k: "call", fn: r.cfmBGrow ?? "cfmBGrow", args: [] } }),
-      at(578, 5, { k: "let", name: "q", ty: "int", init: { k: "int", v: 0 } }),
-      at(579, 5, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "q" }, b: { k: "var", name: "r" } }, body: [
-        at(580, 7, { k: "let", name: "t", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "q" }, { k: "int", v: 0 }] } }),
-        at(581, 7, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "q" }, { k: "int", v: 5 }, { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "t" }] }] } }),
-        at(582, 7, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "var", name: "t" }, { k: "var", name: "q" }] } }),
-        at(583, 7, { k: "set", name: "q", e: { k: "bin", op: "add", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } } }),
+  return at(576, 1, { name: r.cfmNew ?? "cfmNew", doc: "", params: [{ name: "s", ty: "int" }], ret: ["int"], body: [
+    at(577, 3, { k: "let", name: "r", ty: "int", init: { k: "eng", f: "cfmN" } }),
+    at(578, 3, { k: "setEng", f: "cfmN", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
+    at(579, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "bin", op: "add", a: { k: "eng", f: "cfmN" }, b: { k: "eng", f: "cfmN" } }, b: { k: "call", fn: r.cfmBLen ?? "cfmBLen", args: [] } }, then: [
+      at(580, 5, { k: "run", call: { k: "call", fn: r.cfmBGrow ?? "cfmBGrow", args: [] } }),
+      at(581, 5, { k: "let", name: "q", ty: "int", init: { k: "int", v: 0 } }),
+      at(582, 5, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "q" }, b: { k: "var", name: "r" } }, body: [
+        at(583, 7, { k: "let", name: "t", ty: "int", init: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "q" }, { k: "int", v: 0 }] } }),
+        at(584, 7, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "q" }, { k: "int", v: 5 }, { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "t" }] }] } }),
+        at(585, 7, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "var", name: "t" }, { k: "var", name: "q" }] } }),
+        at(586, 7, { k: "set", name: "q", e: { k: "bin", op: "add", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } } }),
       ] }),
     ] }),
-    at(586, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }, { k: "var", name: "s" }] } }),
-    at(587, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }, { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] }] } }),
-    at(588, 3, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "var", name: "s" }, { k: "var", name: "r" }] } }),
-    at(589, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
+    at(589, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }, { k: "var", name: "s" }] } }),
+    at(590, 3, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }, { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "s" }] }] } }),
+    at(591, 3, { k: "run", call: { k: "call", fn: r.cfmBPut ?? "cfmBPut", args: [{ k: "var", name: "s" }, { k: "var", name: "r" }] } }),
+    at(592, 3, { k: "return", es: [{ k: "var", name: "r" }] }),
   ], method: true });
 }
 
 export function cfmLog(r: Rename = {}): Fn {
-  return at(595, 1, { name: r.cfmLog ?? "cfmLog", doc: "", params: [{ name: "n", ty: "int" }, { name: "add", ty: "bool" }], ret: ["int"], body: [
-    at(596, 3, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "n" }] } }),
-    at(597, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLn" }, b: { k: "var", name: "n" } }, body: [
-      at(598, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "eng", f: "cfmLn" }] } }),
-      at(599, 5, { k: "let", name: "up", ty: "int", init: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "eng", f: "cfmLs" } } }),
-      at(600, 5, { k: "let", name: "r", ty: "int", init: { k: "int", v: -1 } }),
-      at(601, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.cfmBLen ?? "cfmBLen", args: [] }, b: { k: "int", v: 0 } }, then: [
-        at(601, 24, { k: "set", name: "r", e: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "v" }] } }),
+  return at(598, 1, { name: r.cfmLog ?? "cfmLog", doc: "", params: [{ name: "n", ty: "int" }, { name: "add", ty: "bool" }], ret: ["int"], body: [
+    at(599, 3, { k: "run", call: { k: "call", fn: r.cfmCut ?? "cfmCut", args: [{ k: "var", name: "n" }] } }),
+    at(600, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "eng", f: "cfmLn" }, b: { k: "var", name: "n" } }, body: [
+      at(601, 5, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "eng", f: "cfmLn" }] } }),
+      at(602, 5, { k: "let", name: "up", ty: "int", init: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "eng", f: "cfmLs" } } }),
+      at(603, 5, { k: "let", name: "r", ty: "int", init: { k: "int", v: -1 } }),
+      at(604, 5, { k: "if", c: { k: "bin", op: "gt", a: { k: "call", fn: r.cfmBLen ?? "cfmBLen", args: [] }, b: { k: "int", v: 0 } }, then: [
+        at(604, 24, { k: "set", name: "r", e: { k: "call", fn: r.cfmBGet ?? "cfmBGet", args: [{ k: "var", name: "v" }] } }),
       ] }),
-      at(602, 5, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "v" } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "up" } } } }, body: [
-        at(602, 69, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
+      at(605, 5, { k: "while", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "or", a: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 0 }] }, b: { k: "var", name: "v" } }, b: { k: "bin", op: "ne", a: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }] }, b: { k: "var", name: "up" } } } }, body: [
+        at(605, 69, { k: "set", name: "r", e: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "var", name: "r" }, { k: "int", v: 5 }] } }),
       ] }),
-      at(603, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, then: [
-        at(604, 7, { k: "if", c: { k: "not", e: { k: "var", name: "add" } }, then: [
-          at(604, 17, { k: "return", es: [{ k: "int", v: -1 }] }),
+      at(606, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "r" }, b: { k: "int", v: 0 } }, then: [
+        at(607, 7, { k: "if", c: { k: "not", e: { k: "var", name: "add" } }, then: [
+          at(607, 17, { k: "return", es: [{ k: "int", v: -1 }] }),
         ] }),
-        at(605, 7, { k: "set", name: "r", e: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "v" }] } }),
-        at(606, 7, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "up" }] } }),
+        at(608, 7, { k: "set", name: "r", e: { k: "call", fn: r.cfmNew ?? "cfmNew", args: [{ k: "var", name: "v" }] } }),
+        at(609, 7, { k: "run", call: { k: "call", fn: r.cfmRPut ?? "cfmRPut", args: [{ k: "var", name: "r" }, { k: "int", v: 1 }, { k: "var", name: "up" }] } }),
       ] }),
-      at(608, 5, { k: "setEng", f: "cfmLs", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
-      at(609, 5, { k: "setEng", f: "cfmLn", e: { k: "bin", op: "add", a: { k: "eng", f: "cfmLn" }, b: { k: "int", v: 1 } } }),
+      at(611, 5, { k: "setEng", f: "cfmLs", e: { k: "bin", op: "add", a: { k: "var", name: "r" }, b: { k: "int", v: 1 } } }),
+      at(612, 5, { k: "setEng", f: "cfmLn", e: { k: "bin", op: "add", a: { k: "eng", f: "cfmLn" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(611, 3, { k: "return", es: [{ k: "eng", f: "cfmLs" }] }),
+    at(614, 3, { k: "return", es: [{ k: "eng", f: "cfmLs" }] }),
   ], rare: true, method: true });
 }
 
 export function cfmCut(r: Rename = {}): Fn {
-  return at(616, 1, { name: r.cfmCut ?? "cfmCut", doc: "", params: [{ name: "n", ty: "int" }], ret: [], body: [
-    at(617, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmLn" }, b: { k: "var", name: "n" } }, body: [
-      at(618, 5, { k: "setEng", f: "cfmLs", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "eng", f: "cfmLs" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
-      at(619, 5, { k: "setEng", f: "cfmLn", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmLn" }, b: { k: "int", v: 1 } } }),
+  return at(619, 1, { name: r.cfmCut ?? "cfmCut", doc: "", params: [{ name: "n", ty: "int" }], ret: [], body: [
+    at(620, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "eng", f: "cfmLn" }, b: { k: "var", name: "n" } }, body: [
+      at(621, 5, { k: "setEng", f: "cfmLs", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "eng", f: "cfmLs" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
+      at(622, 5, { k: "setEng", f: "cfmLn", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmLn" }, b: { k: "int", v: 1 } } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function cfmRedo(r: Rename = {}): Fn {
-  return at(626, 1, { name: r.cfmRedo ?? "cfmRedo", doc: "", params: [{ name: "a", ty: "int" }, { name: "z", ty: "int" }], ret: [], body: [
-    at(627, 3, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(628, 3, { k: "let", name: "q", ty: "int", init: { k: "var", name: "z" } }),
-    at(629, 3, { k: "while", c: { k: "bin", op: "ne", a: { k: "var", name: "q" }, b: { k: "var", name: "a" } }, body: [
-      at(630, 5, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "int", v: 0 }] } }),
-      at(631, 5, { k: "set", name: "q", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
+  return at(629, 1, { name: r.cfmRedo ?? "cfmRedo", doc: "", params: [{ name: "a", ty: "int" }, { name: "z", ty: "int" }], ret: [], body: [
+    at(630, 3, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+    at(631, 3, { k: "let", name: "q", ty: "int", init: { k: "var", name: "z" } }),
+    at(632, 3, { k: "while", c: { k: "bin", op: "ne", a: { k: "var", name: "q" }, b: { k: "var", name: "a" } }, body: [
+      at(633, 5, { k: "run", call: { k: "call", fn: r.lgPush ?? "lgPush", args: [{ k: "int", v: 0 }] } }),
+      at(634, 5, { k: "set", name: "q", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
     ] }),
-    at(633, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
-    at(634, 3, { k: "set", name: "q", e: { k: "var", name: "z" } }),
-    at(635, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } }, body: [
-      at(636, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
-      at(637, 5, { k: "run", call: { k: "call", fn: r.lgSet ?? "lgSet", args: [{ k: "var", name: "k" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 0 }] }] } }),
-      at(638, 5, { k: "set", name: "q", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
+    at(636, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }),
+    at(637, 3, { k: "set", name: "q", e: { k: "var", name: "z" } }),
+    at(638, 3, { k: "while", c: { k: "bin", op: "gt", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } }, body: [
+      at(639, 5, { k: "set", name: "k", e: { k: "bin", op: "sub", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+      at(640, 5, { k: "run", call: { k: "call", fn: r.lgSet ?? "lgSet", args: [{ k: "var", name: "k" }, { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 0 }] }] } }),
+      at(641, 5, { k: "set", name: "q", e: { k: "bin", op: "sub", a: { k: "int", v: -1 }, b: { k: "call", fn: r.cfmRGet ?? "cfmRGet", args: [{ k: "bin", op: "sub", a: { k: "var", name: "q" }, b: { k: "int", v: 1 } }, { k: "int", v: 1 }] } } }),
     ] }),
-    at(640, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }, body: [
-      at(641, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } }] } }),
-      at(642, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
+    at(643, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "k" }, b: { k: "call", fn: r.lgLen ?? "lgLen", args: [] } }, body: [
+      at(644, 5, { k: "run", call: { k: "call", fn: r.relexOff ?? "relexOff", args: [{ k: "bin", op: "shr", a: { k: "call", fn: r.lgAt ?? "lgAt", args: [{ k: "var", name: "k" }] }, b: { k: "int", v: 1 } }] } }),
+      at(645, 5, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "int", v: 1 } } }),
     ] }),
   ], rare: true, method: true });
 }
 
 export function cfmCapOpen(r: Rename = {}): Fn {
-  return at(649, 1, { name: r.cfmCapOpen ?? "cfmCapOpen", doc: "", params: [], ret: ["int"], body: [
-    at(650, 3, { k: "let", name: "h", ty: "int", init: { k: "eng", f: "cfmHi" } }),
-    at(651, 3, { k: "setEng", f: "cfmHi", e: { k: "int", v: 0 } }),
-    at(652, 3, { k: "setEng", f: "cfmOff", e: { k: "bin", op: "add", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 1 } } }),
-    at(653, 3, { k: "return", es: [{ k: "var", name: "h" }] }),
+  return at(652, 1, { name: r.cfmCapOpen ?? "cfmCapOpen", doc: "", params: [], ret: ["int"], body: [
+    at(653, 3, { k: "let", name: "h", ty: "int", init: { k: "eng", f: "cfmHi" } }),
+    at(654, 3, { k: "setEng", f: "cfmHi", e: { k: "int", v: 0 } }),
+    at(655, 3, { k: "setEng", f: "cfmOff", e: { k: "bin", op: "add", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 1 } } }),
+    at(656, 3, { k: "return", es: [{ k: "var", name: "h" }] }),
   ], method: true });
 }
 
 export function cfmCapClose(r: Rename = {}): Fn {
-  return at(657, 1, { name: r.cfmCapClose ?? "cfmCapClose", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [
-    at(658, 3, { k: "setEng", f: "cfmHi", e: { k: "var", name: "h" } }),
-    at(659, 3, { k: "setEng", f: "cfmOff", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 1 } } }),
+  return at(660, 1, { name: r.cfmCapClose ?? "cfmCapClose", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [
+    at(661, 3, { k: "setEng", f: "cfmHi", e: { k: "var", name: "h" } }),
+    at(662, 3, { k: "setEng", f: "cfmOff", e: { k: "bin", op: "sub", a: { k: "eng", f: "cfmOff" }, b: { k: "int", v: 1 } } }),
   ], method: true });
 }
