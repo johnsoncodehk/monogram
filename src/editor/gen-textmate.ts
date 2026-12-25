@@ -2432,12 +2432,31 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // character at a time, it would read the line once per character (`<a<a<a` is ONE name). Taken whole first; only a name
   // that holds a quote or a non-ASCII space, which the rest of a start tag reads otherwise, is then tried shorter.
   const tagNameOnce = (after = '') => `(?>${namePat}${after})|(?=${namePat})(?=[^\\s${ccSlash}${ccClose}"']*+(?![\\t\\n\\f\\r ${ccSlash}${ccClose}]|$))${namePat}${after}`;
-  const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }) => {
+  // `not`: the tags whose own rules read this `lang` value (`<script lang="ts">` beside a '*' `ts`). `forceClose`: the
+  // block's body ends at its close tag whatever its language leaves open, as a named tag's does (emitRaw's `-inline` and
+  // `while` forms, the name a backreference); content before the close on the close's line is then plain, the line names no `lang`.
+  const anyBlock = (k: string, lang: string | undefined, scope: string, not: string[] = [], forceClose = false) => nameLooks(rootNames).flatMap(({ ahead, e }) => {
     const key = lookKey(k, e), { sOpen, sClose, sName } = tagScopes(L, e);
+    const others = not.length ? `(?!(?:${not.map(escapeRegex).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
+    const begin = `(${o})${ahead}${voids}${others}(${tagNameOnce('\\b')})${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`;
+    const beginCaptures = { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } };
+    if (forceClose) {
+      repository[`${key}-inline`] = {
+        name: `meta.block.${L}`,
+        begin: `${begin}(.*?)(${o}${slash})(\\2)(?=\\s*(?:${c}|$))`,
+        beginCaptures: { ...beginCaptures, '5': bodyCapture(scope, [{ include: scope }]), '6': { name: sOpen }, '7': { name: sName(7) } },
+        end: `(${c})`, endCaptures: { '1': { name: sClose } },
+      };
+      repository[key] = {
+        name: `meta.block.${L}`, begin, beginCaptures,
+        while: `^(?!.*${o}${slash}\\2(?:[\\s${ccClose}]|$))`, contentName: scope, patterns: embedPatterns(scope),
+      };
+      return [{ include: `#${key}-inline` }, { include: `#${key}` }];
+    }
     repository[key] = {
       name: `meta.block.${L}`,
-      begin: `(${o})${ahead}${voids}(${tagNameOnce('\\b')})${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
-      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
+      begin,
+      beginCaptures,
       // the close tag, with the content before it on its line (capture 1, the embed); one whose `>` is not on its line
       // ends the block before it, and the host's tag rule draws it. The end is tried only where the block is the innermost
       // region (the embed at its top level, the state a fresh read of the capture starts in), so the content is drawn as
@@ -2448,7 +2467,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       contentName: scope,
       patterns: embedPatterns(scope),
     };
-    return { include: `#${key}` };
+    return [{ include: `#${key}` }];
   });
   // A root block of ANY tag whose start tag is across lines (its `>` on a later line), one rule per root name entry: the
   // multi-line rule with the name captured; the element ends at its own close (`\2`), and its `lang` dialects are the '*'
@@ -2571,10 +2590,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   }
   // The top level's raw tags in the lexer's order: a root entry naming the tag before the '*' entry. A markup body's
   // rule first (it takes only a start tag the lexer reads as markup), then the '*' entry's `lang` values: they win over
-  // a named block's default, which lists no such `lang` (`<script lang="json">`). Then the named blocks' rules: the
+  // a named block's default, which lists no such `lang` (`<script lang="json">`), and leave a tag that lists the value
+  // itself, or whose default is that language, to its own rules (`<script lang="ts">`). Then the named blocks' rules: the
   // root's named entries, then every tag a named embed or the region's list names (a '*' block, with a rule of its
   // own name for its embed and close shape). Last, the '*' default: a block no rule above takes.
-  for (const [lang, scope] of anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang ?? {}))) top.push(...anyBlock(`block-${lang}`, lang, scope));
+  const namedBlocks = any ? [...new Set(embedsOf(grammar).flatMap(e => e.token === any.token && Array.isArray(e.tag) ? e.tag : []))] : [];
+  for (const e of anyTagEmbeds(grammar)) for (const [lang, scope] of Object.entries(e.lang ?? {})) {
+    const own = namedBlocks.filter(tag => rawTextDialects(grammar, any!.token, tag).some(d => d.value === lang) || (e.forceClose && rawTextEmbed(grammar, any!.token, tag)?.language === scope));
+    top.push(...anyBlock(`block-${lang}`, lang, scope, own, !!e.forceClose));
+  }
   for (const { tag, token, markup } of markupRaw) emitRawTag(topSet, tag, token, markup);
   const topRaw = rootList.length
     ? [...rootList.flatMap(r => r.tags !== '*' && !r.unlessAttribute ? r.tags.map(tag => ({ tag, token: r.token })) : []),

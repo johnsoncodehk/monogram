@@ -290,6 +290,19 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
     inDefault(custom, 'qq', 'source.raw') && !sfcScopes(custom, 'qq').some(x => x.startsWith('entity.name.tag')) && !sfcScopes(custom, 'after').some(x => x.startsWith('meta.')));
   embedCheck('a void name or a self-closed start tag at the root opens no block',
     ['<br>\n<qq>', '<blk/>\n<qq>', '<blk lang="yamlish" />\n<qq>'].every(src => sfcScopes(src, 'qq').some(x => x.startsWith('entity.name.tag'))));
+  // a custom block in a language that leaves a region open at the close (pugish's `div(`): it ends at its own close tag, on one
+  // line, over lines, with the start tag across lines, and when another element's close is in it
+  for (const [shape, src] of [
+    ['over lines', '<blk lang="pugish">\ndiv(\n</blk>\nafter'], ['on one line', '<blk lang="pugish">div(</blk>\nafter'],
+    ['close on a line with content', '<blk lang="pugish">\ndiv(\nx</blk>\nafter'], ['`>` of the close on the next line', '<blk lang="pugish">\ndiv(\n</blk\n>\nafter'],
+    ['start tag across lines', '<blk\n lang="pugish"\n>\ndiv(\n</blk>\nafter'],
+  ])
+    embedCheck(`custom block, forceClose (${shape}): its language, and nothing after its close`,
+      sfcScopes(src, 'div').includes('text.pugish') && !sfcScopes(src, 'after').some(x => x.startsWith('meta.') || x === 'text.pugish') && sfcScopes(src, 'blk', 1).includes('entity.name.tag.blk.sfc'));
+  embedCheck('custom block, forceClose: another element\'s close tag does not end it', sfcScopes('<blk lang="pugish">\n</qq>\ndiv(\n</blk>\nafter', 'div').includes('text.pugish'));
+  // ... and a named tag that reads the `lang` value itself, or whose default is that language, keeps its own rules
+  embedCheck('custom block languages: a named tag\'s own `lang` value is its own', sfcScopes('<tpl lang="pugish">\ndiv(\n</tpl>', 'div').includes('meta.tpl.sfc'));
+  embedCheck('custom block languages: a named tag\'s own default is its own', sfcScopes('<scr lang="exprish">\nfoo\n</scr>', 'foo').includes('meta.scr.sfc'));
   embedCheck('default embed: other attributes around no `lang`', inDefault('<scr a="b" c>\nfoo\n</scr>', 'foo', 'variable.expr'));
   embedCheck('default embed: a `>` inside another attribute\'s value does not hide a following dialect', !inDefault('<scr a="x>y" lang="gone">\nfoo\n</scr>', 'foo', 'variable.expr'));
 }

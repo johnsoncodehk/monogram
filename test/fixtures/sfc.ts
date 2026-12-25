@@ -78,6 +78,8 @@ export default defineGrammar({
     // custom blocks: any tag whose `lang` selects one (`html`: the value a `tpl` with a markup body may carry);
     // `cgone`: a dialect whose grammar is absent; another block's body is `source.raw`
     { token: BlockText, tag: '*', language: 'source.raw', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish', html: 'text.html.basic' } },
+    // ... in a language that can hold the close: a force-close body. `pugish` is a value `tpl` lists itself, `exprish` names `scr`'s default
+    { token: BlockText, tag: '*', lang: { pugish: 'text.pugish', exprish: 'source.expr' }, forceClose: true },
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
     // a top-level comment `<!-- @name value -->`: `@` and the name in their scopes, the value an expression (another is plain)
