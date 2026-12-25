@@ -3311,11 +3311,11 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, 
             ` : ''}${candRs(c, aid(r.name, `nud${c.i}`, rid), state(c), rec, 'ok', false)} }`,
     prefixForm: 'pform',
     prefix: (c, commit) => {
-      const undo = `${endSlRs(c.slash)}self.back(save); ${lost}`, call = lvBpRs(r.lv?.prefix, bpFn, 'pbp');
+      const undo = `${endSlRs(c.slash)}self.back(save); ${lostRs}`, call = lvBpRs(r.lv?.prefix, bpFn, 'pbp');
       const refuse = `{ ${undo} self.capped = false; return None; }`, fin = () => finRs(aid(r.name, `nud${c.i}`, rid), 'sb, self.off_at(save), save');
       const win = () => `best = Some(${fin()}); ${won(c)}`, lose = `{ ${lost} ${endSlRs(c.slash)}}`, set = `self.form = ${c.form}; self.tail = ${c.tail}; self.capped = ${c.capped}; `;
       return `${commit ? '' : '        '}if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''})${preCapRs(r)} {
-            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${commit ? 'let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();' + keepT + '\n            ' : ''}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
+            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${commit ? 'let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();\n            ' : ''}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
             match ${call} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => ${refuse}
                 Some(operand)${commit ? '' : ` if ${beatsRs(c)}`} => { ${pushRs('operand')} ${commit ? `let n = ${fin()}; ${set}return Some(n);` : win()} }

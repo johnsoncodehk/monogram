@@ -2424,14 +2424,14 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ${E.hit(nv, 'ok')} && ${beatsGo(c)
 \t\tp.back(save)
 \t}`,
     nudSeq: (c) => candGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost()),
-    nudCut: (c) => cutCandGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost(), ok(c, E.fin(rid, 'sb', 'p.offAt(save)', 'save')), `${rec ? 'p.tn = t0; ' : ''}${blockBody(fail())}`),
+    nudCut: (c) => cutCandGo(E.recv, c, `best = ${E.fin(rid, 'sb', 'p.offAt(save)', 'save')}; ${won(c)}`, lost(), ok(c, E.fin(rid, 'sb', 'p.offAt(save)', 'save')), fail()),
     prefixForm: 'pbp.form',
     prefix: (c, commit) => `${commit ? '' : '\t'}if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCap && ` && ${preCap}`} {
-\t\t${lmGo(c.slash)}${commit ? `save := p.pos; sb := len(p.scratch); ${keepT}${E.ckpt}\n\t\t` : ''}${E.leaf(op, 't')}; p.pos++
+\t\t${lmGo(c.slash)}${commit ? `save := p.pos; sb := len(p.scratch); ${E.ckpt}\n\t\t` : ''}${E.leaf(op, 't')}; p.pos++
 ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn}(${a})`, 'pbp.rbp')}
-\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${PLACE && !commit ? 'if bestPos > p.far { p.far = bestPos }; ' : ''}${endSlGo(c.slash)}; ${lost()}; p.capped = false; return ${E.none} }
+\t\tif ${E.hit('operand', 'ook')} && pbp.tgt && ${lf('p.form')} != 0 { ${PLACE && !commit ? 'if bestPos > p.far { p.far = bestPos }; ' : ''}${endSlGo(c.slash)}; ${E.drop()}; p.capped = false; return ${E.none} }
 \t\tif ${E.hit('operand', 'ook')}${commit ? '' : ` && ${beatsGo(c)}`} { ${E.push('operand')}; ${commit
-      ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${endSlGo(c.slash)}; ${lost()}`
+      ? `n := ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; p.form = ${c.form}; p.tail = ${c.tail}; p.capped = ${c.capped}; return ${E.ok('n')} }\n\t\t${endSlGo(c.slash)}; ${E.drop()}`
       : `best = ${E.fin(rid, 'sb', E.q.leadOff, 'save')}; ${won(c)}${PLACE ? `; p.${goLib('unread')}(save) } else { ${lostSlGo(lost(), c.slash)}; p.back(save) }` : ` } else { ${lostSlGo(lost(), c.slash)} }\n\t\tp.back(save)`}`}
 \t}`,
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
