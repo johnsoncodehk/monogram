@@ -272,10 +272,10 @@ function show(lib: TsLib, S: Session): boolean {
 const pick = <T>(rnd: (n: number) => number, a: readonly T[]): T => a[rnd(a.length)]!;
 // an offset not inside a surrogate pair (the documents reject an edit that splits one)
 const whole = (text: string, o: number) => (o > 0 && o < text.length && /[\uDC00-\uDFFF]/.test(text[o]!) && /[\uD800-\uDBFF]/.test(text[o - 1]!) ? o - 1 : o);
-type Pools = { opens: string[]; units: string[]; ins: string[]; byKind: Map<string, string[]> };
+type Pools = { typed: string[]; opens: string[]; units: string[]; ins: string[]; byKind: Map<string, string[]> };
 // The texts a new document may hold: nothing, blanks, a comment (those the grammar accepts).
 const OPENINGS = ['', ' ', '\n', '// c\n', '# c\n', '/* c */', '<!-- c -->'];
-function pools(lib: TsLib, accept: string[], goalTexts: string[] = []): Pools {
+function pools(lib: TsLib, accept: string[], goalTexts: string[] = [], typed: string[] = []): Pools {
   const units = accept.filter((s) => s.length < 200).map((s) => (s.endsWith('\n') ? s : `${s}\n`));
   const byKind = new Map<string, Set<string>>(), texts = new Set<string>([' ', '\n']);
   for (const u of units) {
@@ -292,7 +292,7 @@ function pools(lib: TsLib, accept: string[], goalTexts: string[] = []): Pools {
   const own = GOAL === undefined ? [] : goalTexts.flatMap((s) => [s, ...s.split(/\s+/), '\n']).filter((s) => s !== '' && s.length <= 12);
   const ins = [...texts], n = own.length ? ins.length / 3 : 0;
   for (let i = 0; i < n; i++) ins.push(own[i % own.length]!);
-  return { opens, units, ins, byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
+  return { typed, opens, units, ins, byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
 }
 function rawEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[]): Edit {
   const kind = rnd(10);
@@ -515,6 +515,8 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       if (mode === 'raw' || freshOf(lib, t0) !== null) break;
       if (tries === 19) t0 = pick(rnd, P.units);
     }
+    // (raw: a text broken at one place, near which the edits then fall)
+    if (mode === 'raw' && P.typed.length && S.sessions % 4 === 2) t0 = pick(rnd, P.typed);
     const N = nests.length ? pick(rnd, nests) : null;
     if (N !== null) { perSession = Math.min(perSession, 8); t0 = deepText(rnd, P, lib, N); }
     // (held: half of the texts are one block or element, so that what lies behind a break is rows of a list inside a list)
@@ -741,7 +743,7 @@ for (const g of grammars) {
   const { c, p, lib, checked } = await libOf(g);
   countMoves(lib);
   const goalTexts = GOAL === undefined ? [] : c.goals?.[GOAL]?.accept ?? [];
-  const P = pools(lib, GOAL === undefined ? c.accept : [...c.accept.filter((t) => freshOf(lib, t) !== null), ...goalTexts], goalTexts);
+  const P = pools(lib, GOAL === undefined ? c.accept : [...c.accept.filter((t) => freshOf(lib, t) !== null), ...goalTexts], goalTexts, c.typed);
   const sessions: Session[] = [];
   for (const mode of modes) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
