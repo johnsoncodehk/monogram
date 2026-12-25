@@ -5078,7 +5078,7 @@ pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
 `}`;
 }
 
-const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', idxs: 'u32', edits: 'Edit' };
+const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', cells: 'isize', idxs: 'u32', edits: 'Edit' };
 const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', byte: 'u8', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
 const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
 const RS_MK: Record<keyof MkMeta, string> = { fd: 'u32', pd: 'u32', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u32' };
@@ -5319,7 +5319,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val};`],
       // (several at once: one capacity check)
-      push: (_cx, l, rs) => [rs.length === 1 ? `${l}.push(${rs[0]!.c});` : `${l}.extend_from_slice(&[${rs.map((r) => r.c).join(', ')}]);`],
+      push: (_cx, l, rs, ty) => (rs.length === 1 || ty === 'cells' ? rs.map((r) => `${l}.push(${r.c});`) : [`${l}.extend_from_slice(&[${rs.map((r) => r.c).join(', ')}]);`]),
       truncate: (cx, l, r) => [`${l}.truncate(${cx.coerce(r, 'usize')});`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
       // (over the slice: no bounds check)

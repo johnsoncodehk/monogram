@@ -78,6 +78,8 @@ const if_ = (c: Ex, then: Stmt[], els?: Stmt[]): Stmt => ({ k: 'if', c: x(c), th
 const while_ = (c: Ex, body: Stmt[]): Stmt => ({ k: 'while', c: x(c), body });
 const ret = (e: Ex): Stmt => ({ k: 'return', es: [x(e)] });
 const push = (list: string, e: Ex): Stmt => ({ k: 'push', list, e: x(e) });
+// A token of the lexer's list.
+const cells = (off: Ex, end: Ex, kf: Ex, lid: Ex): Stmt => ({ k: 'push', list: 'out', e: x(off), more: [x(end), x(kf), x(lid)] });
 const setAt = (list: string, i: Ex, e: Ex): Stmt => ({ k: 'setAt', list, i: x(i), e: x(e) });
 const BREAK: Stmt = { k: 'break' };
 const isOne = (v: Ex, cs: number[]): Expr => any(...[...new Set(cs)].map((c) => eq(v, I(c))));
@@ -385,8 +387,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   };
   // A token pushed (the interpreter's tkPush): its flags, then what the push changes.
   const tok = (k: number, lidE: Ex, off: Ex, end: Ex, litLid = 0): Stmt[] => [
-    push('out', off), push('out', end),
-    push('out', add(I(k * 8), add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2)))))), push('out', lidE),
+    cells(off, end, add(I(k * 8), add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2))))), lidE),
     set('pNl', I(0)), set('pCmt', I(0)), set('pFlow', I(0)),
     ...(structKids.has(k) ? [] : [set('content', I(1)), ...setLead(0)]),
     ...(k === 0 && flowOpenLids.includes(litLid) ? [
@@ -773,7 +774,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
 
   const ints = (name: string): Stmt => ({ k: 'let', name, ty: 'ints', init: { k: 'newList', ty: 'ints' } });
   const body: Stmt[] = [
-    ints('out'), ints('st'), ...(ts ? [ints('hs')] : []),
+    { k: 'let', name: 'out', ty: 'cells', init: { k: 'newList', ty: 'cells', text: x('s') } }, ints('st'), ...(ts ? [ints('hs')] : []),
     push('st', I(0)), let_('sp', I(1)),
     ...(total ? [let_('soft', I(-1))] : []),
     let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
@@ -785,7 +786,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     // resumed after a token (relexIndAt's record): the state a lex from the start has there
     if_(gt(len('at'), I(0)), [
       set('pos', at('at', I(0))), set('ls', I(0)), set('content', I(1)),
-      push('out', at('at', I(1))), push('out', at('at', I(2))), push('out', shl(at('at', I(3)), I(3))), push('out', I(0)),
+      cells(at('at', I(1)), at('at', I(2)), shl(at('at', I(3)), I(3)), I(0)),
       ...(keepPar ? [set('par', at('at', I(AT_HEAD)))] : []),
       let_('ai', I(AT_HEAD + 2)), while_(lt('ai', len('at')), [...stPush(at('at', 'ai')), inc('ai')]),
     ]),
@@ -804,7 +805,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ]),
     let_('w', I(0)),
     if_(ok, [
-      ...(tpl && total ? [if_('total', [while_(gt('tn', I(0)), [set('tn', sub('tn', I(1))), ...tok(kid('$templateTail'), lidFor(tplLits.tail.length > 0, n, n), n, n).slice(0, 7), set('soft', n)])])] : []),
+      ...(tpl && total ? [if_('total', [while_(gt('tn', I(0)), [set('tn', sub('tn', I(1))), ...tok(kid('$templateTail'), lidFor(tplLits.tail.length > 0, n, n), n, n).slice(0, 4), set('soft', n)])])] : []),
       if_(ge('pos', n), [while_(gt('sp', I(1)), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')])]),
       ...merge(),
     ]),
@@ -818,7 +819,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   const main: Fn = {
     name: INDENT_LEX_FN,
     doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (the length of the state,\nwhere the lex stopped, error kind or -1, start, end, token count).\nat: a resume record (relexIndAt), or empty: from the start. lim: -1, or where to stop: at the first line that starts after a token from there on\nthat a lex can be resumed after; the state (par, the indent stack) then stands before the trailer.',
-    params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['ints'], body,
+    params: [{ name: 's', ty: 'str' }, { name: 'at', ty: 'ints' }, { name: 'lim', ty: 'int' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['cells'], body,
   };
   // Only the sniffs this grammar's lexer calls (a grammar without block scalars or flows calls fewer):
   // Go compiles an uncalled function; the uncalled-function check (test/portable-lists.ts goUncalled) refuses it.

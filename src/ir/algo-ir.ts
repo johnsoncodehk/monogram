@@ -16,12 +16,13 @@ export type RecListTy = `recs_${string}`;
 // An optional record: one record of a declared type, or none.
 export type OptTy = `opt_${string}`;
 // `ints`: a list of plain ints (an int stack, a decoded int table). `idxs`: a list of token indices, in the engine's width.
+// `cells`: the ints a lexer writes (indent-family.ts), a token's in one push; Go and Rust hold them as `ints` and print a push an int.
 // A SHAPE VALUE (the AST a shape builds, src/shape/shape-plan.ts): `val_any` is the uniform handle (a
 // node, a list, a record, a scalar, or absent); `vals_any` a list of them. The suffix leaves room
 // for typed handles (`val_<Kind>`).
 export type ValTy = `val_${string}`;
 export type ValListTy = `vals_${string}`;
-export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'idxs' | 'edits' | RecListTy | ValListTy;
+export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'cells' | 'idxs' | 'edits' | RecListTy | ValListTy;
 // `log`: a parse's slash log, or none (relex-family.ts RelexMode.log): only a parameter, handed on to the lexer's step. A target
 // whose lexer reads the log from the module has none (Lowering.logParam).
 export type Ty = Num | 'log' | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
@@ -236,7 +237,7 @@ export function unitMask(rs: CodeRange[], base: number): string {
   return `0x${m.toString(16)}`;
 }
 
-export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', idxs: 'idx', edits: 'edit' };
+export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', cells: 'int', idxs: 'idx', edits: 'edit' };
 
 // A constant int table a family reads (`tab`): its values, each >= -1. It is printed PACKED (one
 // string literal, `packInts`) and decoded by the shared `unpackInts` when the target's engine first
@@ -545,8 +546,8 @@ export interface RelexLowering {
     zeros(cx: Cx, n: R): R;
   };
   stmt: {
-    setAt(id: string, i: string, val: string, elem: Ty): Lines;
-    push(cx: Cx, list: string, rs: R[]): Lines;
+    setAt(id: string, i: string, val: string, elem: Ty, ty: ListTy): Lines;
+    push(cx: Cx, list: string, rs: R[], ty: ListTy): Lines;
     truncate(cx: Cx, list: string, n: R, ty: Ty): Lines;
     // list = list with [a, b) replaced by from[0, n) (in place where the target can); a token list's [from..] moved by delta (it
     // runs for every token after an edit).
@@ -982,12 +983,12 @@ class Printer implements Cx {
         const elem = elemOf(l.ty);
         const i = this.expr(s.i), r = this.expr(s.e);
         const val = isNum(elem) ? this.coerce(r, this.nat(elem)) : r.c;
-        return this.rx().stmt.setAt(l.id, this.coerce(i, this.rx().index), val, elem);
+        return this.rx().stmt.setAt(l.id, this.coerce(i, this.rx().index), val, elem, l.ty);
       }
       case 'push': {
         // a numeric element is coerced to the list's element type, as setAt does
         const l = this.listAt(s), elem = elemOf(l.ty);
-        return this.rx().stmt.push(this, l.id, [s.e, ...(s.more ?? [])].map((e) => { const r = this.expr(e); return isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r; }));
+        return this.rx().stmt.push(this, l.id, [s.e, ...(s.more ?? [])].map((e) => { const r = this.expr(e); return isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r; }), l.ty);
       }
       case 'truncate': { const l = this.listAt(s); return this.rx().stmt.truncate(this, l.id, this.expr(s.n), l.ty); }
       case 'vPush': {
