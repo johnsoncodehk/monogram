@@ -5825,7 +5825,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
     }
     // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditRs)
     const onRec = (on: string, as: string[]): string => (as.length === 0 ? '' : `\n        if self.p.st.rec && self.p.st.held && self.p.st.rb == 0 { match ${on} { ${as.join(' ')} _ => {} } }`);
-    recBp = onRec('r', nc.bp.filter(([, name]) => SITE_FORMS_RS.rules.has(name)).map(([k, name]) => `${k} => return self.p.${rsLib('call_rule')}(|p| p.${name}_sbp(bp as i64)),`));
+    recBp = onRec('r', nc.bp.filter(([, name]) => SITE_FORMS_RS.rules.has(name)).map(([k, name]) => `${k} => return match self.p.${name}_sbp(bp as i64) { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false },`));
     recSh = onRec('i', nc.shared.filter(([, i]) => SITE_FORMS_RS.shared[i]).map(([k, i]) => `${k} => return self.p.${rsLib(`sub_${i}_s`)}(),`));
     if (arms.length) recRule = `\n        if self.p.st.rec && self.p.st.rb == 0 { match r { ${arms.join(' ')} _ => {} } }\n       `;
   }
