@@ -729,9 +729,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // At the end of the text: a backslash that ends the last value, then a line it continues on; a name, then its value.
     { init: '[a]\nb = c\\', batches: [[[10, 10, '\nd']]] },
     { init: '[a]\nb', batches: [[[5, 5, ' ']], [[6, 6, '= c']]] },
-    // A quote opened over an escaped line end and closed on the next line; a character beyond ASCII behind the backslash and taken away.
+    // A quote opened over an escaped line end and closed on the next line; a character beyond ASCII, then an escape before it.
     { init: '[a]\nb = c\nd = e\n', batches: [[[8, 8, '"']], [[10, 10, '\\']], [[16, 16, '"']]] },
-    { init: '[a]\nb = "c\\\u00e9d"\ne = f\n', batches: [[[11, 12, '']], [[11, 12, 'n']]] },
+    { init: '[a]\nb = "cd"\ne = f\n', batches: [[[10, 10, '\u00e9']], [[10, 10, '\\n']]] },
   ],
   // An indent grammar with a reuse plan (test/fixtures/indententries.ts): a comment that replaces
   // white space of its length changes only the Indent's comment flag, which the item's
@@ -1086,7 +1086,7 @@ const TOTAL_FAILED_SCAN_SESSIONS: { name: string; init: string; batches: EditBat
   // An open quote whose text goes on over an escaped line end (one unit or two), edits on the line it reaches and on the one behind it.
   { name: 'unterminated string over an escaped line end', init: 'a = "b\\\nc\nd;\ne;', batches: [[[9, 9, 'x']], [[12, 12, 'y']], [[10, 10, '"']], [[10, 11, '']], [[7, 7, ' ']]] },
   { name: 'unterminated string over an escaped CR LF', init: "a = 'b\\\r\nc\nd;", batches: [[[9, 9, 'x']], [[7, 8, '']], [[9, 9, "'"]]] },
-  { name: 'unterminated string, a character beyond ASCII behind its backslash', init: 'a = "b\\\u00e9\nc;', batches: [[[9, 9, 'x']], [[7, 8, '']], [[9, 9, '"']]] },
+  { name: 'unterminated string, a character beyond ASCII behind its backslash', init: 'a = "b\\n\nc;', batches: [[[7, 8, '\u00e9']], [[5, 5, 'x']]] },
   // A bracket check of the edited text asks for its slash tokens (cursor.algo.ts slashIn: the arrow head, whose guessed
   // regex `/ b(1), c = (3 /` hides a bracket); the Go document answered from the list of the text before, which has none.
   { name: 'slash tokens typed into a bracket checked before', init: '(a = {} * b(1), c = (3 * 1)) => a;', batches: [[[8, 9, '/'], [23, 24, '/']], [[8, 9, '*']], [[8, 9, '/']]] },
