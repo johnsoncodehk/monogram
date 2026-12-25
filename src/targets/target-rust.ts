@@ -6064,7 +6064,7 @@ struct Stay { rep: Vec<isize>, lx: Vec<isize>, no: Option<Diag>, voids: Option<V
         let (toks, tk, err${slResRs(ir, 'sl')}) = scan_meta_toks_total(&text${gwRs(ir, 'goal_word(goal)')});
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
-        let flags = lex_flags(&text, &tk);
+        let flags = ${shared.flagsFn(ir) ? `${shared.flagsFn(ir)}(&text, &toks, &tk, Vec::new(), -1, -1, tk.len() as isize)` : 'lex_flags(&text, &tk)'};
         let mut d = TotalDoc { text, toks,${STAY_RS ? ' stay: None, held: None,' : ''}${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false,${G(' gw: goal_word(goal),')} b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${ir.slash ? ` tr: ${hasSlashSkips(ir) ? 'sl' : 'Trail::default()'},` : mend || cut ? ' own: None,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${PART_RS ? ', soft_more: false' : ''}${sitesRs() ? ', live_ok: true' : ''}${J ? ', whole: None' : ''} };
         d.reparse(None);${J ? '\n        d.judge();' : ''}
         d
@@ -6122,7 +6122,7 @@ ${STAY_RS ? `        self.held = if held.is_empty() { None } else { Some((held[0
 ` : ''}        let reused = self.reparse(Some((&old_text, ${rowToksRs() ? '&old_tk, ' : ''}old_n, prefix, suffix)));
 ${J ? '        self.judge();\n' : ''}        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text${gwRs(ir, 'self.gw')}).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, ${ownRs ? totTkRs : `&${totTkRs}`}${gwRs(ir, 'self.gw')})
             // (align_ok also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-            && self.soft == (${totTkRs}.iter().any(|t| t.kid == 0 && t.lid == 0) || !lex_diagnostics(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`}, &lex_flags(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`})).is_empty()${cut && !shared.cutEnds(ir) ? ` || !lex_flags(&self.text, ${totTkRs}).is_empty()` : ''})) };
+            && self.soft == (${totTkRs}.iter().any(|t| t.kid == 0 && t.lid == 0) || !lex_diagnostics(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`}, &lex_flags(&self.text, ${ownRs ? totTkRs : `&${totTkRs}`})).is_empty()${shared.flagsFn(ir) ? ` || !self.flags.is_empty()` : ''})) };
 ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh parse_total's: tree, diagnostics, and the strict error
         // ${ir.slash ? 'too)' : "of a text that is not soft: a soft text's is computed when asked, from the text alone)"}
         let tree_eq = if !self.validate || self.lex_err.is_some() { None } else {
@@ -6136,7 +6136,7 @@ ${J ? `    /// parse()'s verdict of a text whose first token a strict lex does n
     /// that token the strict parse adopts: made again at each edit.
     fn judge(&mut self) {
         let k = match self.flags.first() { Some(k) if self.hard.is_none() => *k, _ => return };
-        if !${snake(shared.cutTest)}(&self.text, ${totTkRs}, k) { return; }
+        if ${shared.cutTest(ir)[1] ? '!' : ''}${snake(shared.cutTest(ir)[0])}(&self.text, ${totTkRs}, k) { return; }
         let (own, shown) = (self.own.take(), std::mem::take(&mut self.b.toks));
         let tk = own.as_ref().unwrap_or(&shown);
         let mut p = Parser::<_, true> { toks: Toks::new(Vec::new()), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self', 'self.gw')} b: std::mem::take(&mut self.b), scratch: Vec::new() };
