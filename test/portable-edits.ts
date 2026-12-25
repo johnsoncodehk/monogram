@@ -127,6 +127,18 @@ const WRAPS: [string, string][] = [
   ['(function () {', '})();'], ["it('x', () => {", '});'], ["it('x', async function () {", '});'], ['x = function () {', '};'], ['const x = (a) => {', '};'],
   ['(() => {', '})();'], ['x = [() => {', '}];'], ['x = { m: () => {', '} };'], ['x = { m() {', '} };'], ['new P(() => {', '});'], ['a.f(() => {', '}).g(1);'], ['x = class { m() {', '} };'],
 ];
+// The rows an operator rule takes back (fixtures/operatorrows.ts), one text for each place. The first edit makes the rows of `a`, `b`, `c`, the second
+// looks at them: one that was not taken back is a second row for the same tokens (more entries reused, and the validator's error).
+const OPERATOR_ROWS: EditScenario[] = [
+  '#({a b c})! ;',        // the second candidate wins over the first one's rows
+  '#({a b c} ;',          // both candidates fail
+  '#[{a b c} ;',          // an arm that is alone at its token fails
+  '#@{a b c}. ;',         // an arm fails past its commit point
+  '#x:{a b c} ;',         // an operator with steps of its own fails
+  '%-{a b c}:x: ;',       // the prefix operator wins over a candidate's rows
+  '%-{a b c} ;',          // the prefix operator is no longer than the candidate
+  '%x+ ++ ++{a b c} ;',   // the right operand is refused, its rows left to the caller
+].map((t) => { const init = `x ${t} y`, at = init.indexOf(' b ') + 1; return { init, batches: [[[at, at + 1, 'd']], [[at, at + 1, 'e']]], reused: 4 }; });
 const WRAPPED_SCENARIOS: EditScenario[] = [
   ...WRAPS.map(([open, close]): EditScenario => {
     const init = `${open}\n${nestLets(30)}${close}\n`, at = init.indexOf('g(15)') + 2;
@@ -135,6 +147,7 @@ const WRAPPED_SCENARIOS: EditScenario[] = [
   // The operands of `?` … `:` that are read again up to an earlier `:` make no rows: an arrow function's body read as one
   // of them is not the one that stays when the `:` is typed.
   { init: 'r?(b)c=>{1}', batches: [[[11, 11, ':']], [[12, 12, 'd']]] },
+  { init: 'x = a ? (b = function () { c; d; }) : e => f;', batches: [[[27, 28, 'g']], [[27, 28, 'h']]] },
 ];
 // ── A statement whose parse refused a template piece in an attempt it undid ──
 // `await` / `declare` tried as a keyword over a template with an invalid escape (refused: an untagged
@@ -1038,6 +1051,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x ; (a : b c)! ; y', batches: [[[0, 0, 'z ']]], reused: 5 },
     { init: 'x ; [t a : (b : c d)! e]! ; y', batches: [[[0, 0, 'z ']], [[26, 27, '']], [[22, 23, '']]], longSession: true, reused: 7 },
   ],
+  operatorrows: OPERATOR_ROWS,
   // An entry rule that a rule calls (fixtures/nestedprogram.ts). Its rows were taken as the entry's: the statement after the edit
   // inside a block, and with it all that follows, over the `}`, so the document refused a text a fresh parse accepts.
   nestedprogram: [
