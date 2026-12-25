@@ -33,6 +33,8 @@ export const callsOnly = (ir: ParserIR): boolean => ir.calls !== undefined && ir
 export const hitTells = (ir: ParserIR): boolean => !callsOnly(ir) || inKey(ir, 'calls', 'word') || inKey(ir, 'calls', 'demands') || inKey(ir, 'calls', 'name');
 /** Whether a site or a pick (pick-family.ts) asks for levels while calls are not kept. */
 export const callsAskOff = (ir: ParserIR): boolean => !callsOnly(ir) || (ir.memo?.length ?? 0) > 0;
+// Whether an arm with a commit point is a site of the memo (the recovering parse asks for every such arm).
+const cutsKept = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'pratt' && (r.nudCut ?? []).some((c) => ir.failMemo.of.get(r.name)!.nud[c.arm] !== null));
 // `recovery`: the parser that recovers (with a log, its extents put aside are held: trail.algo.ts HELD EXTENTS).
 export function candMemoFns(ir: ParserIR, recovery = false): Fn[] {
   const log = inKey(ir, 'failmemo', 'demands');
@@ -40,7 +42,7 @@ export function candMemoFns(ir: ParserIR, recovery = false): Fn[] {
   const G = { rebind: hasRebind(ir), log, mk: inKey(ir, 'failmemo', 'name'), hold: log && recovery, start: hasSharedStart(ir), reach: keepsReach(ir), cell: keyCells(ir), calls: ir.calls !== undefined, mixed: ir.calls !== undefined && callsAskOff(ir), look: !only, word: inKey(ir, 'calls', 'word'), tell: hitTells(ir), empty: ir.voids, sites: ir.failMemo.n, ends: siteCells(ir), flags: siteCells(ir) + 1, bias: CALL_BIAS, many: CALL_MANY };
   // (where calls are kept, the levels a site's attempt used are counted: cfmUsed under the name of the budget)
   // (the re-bind's cap: only where the grammar has a re-bind; a commit point's candidate, the log's states likewise)
-  return [CM.cfmOpen(G), CM.cfmDrop(G), ...(G.look ? [CM.cfmIn(G)] : []), G.tell ? CM.cfmHit(G) : CM.cfmHitCall(G), ...(G.look ? [CM.cfmEnd(G)] : []), ...(G.look && hasNudCuts(ir) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), ...(G.look ? [CM.cfmFail(), CM.cfmNo(G)] : [CM.cfmNoCall(G)]), ...(G.look || log ? [CM.cfmFull()] : []), CM.cfmNew(),
+  return [CM.cfmOpen(G), CM.cfmDrop(G), ...(G.look ? [CM.cfmIn(G)] : []), G.tell ? CM.cfmHit(G) : CM.cfmHitCall(G), ...(G.look ? [CM.cfmEnd(G)] : []), ...(G.look && (recovery ? hasNudCuts(ir) : cutsKept(ir)) ? [CM.cfmEndCut(G)] : []), ...(G.start ? [CM.cfmPassed(), CM.cfmRetry(G)] : []), ...(G.look ? [CM.cfmFail(), CM.cfmNo(G)] : [CM.cfmNoCall(G)]), ...(G.look || log ? [CM.cfmFull()] : []), CM.cfmNew(),
     ...(G.calls ? [CM.cfmMay(G), CM.wentBack(), CM.cfmBegin(G), CM.cfmDeep(), ...(callsAskOff(ir) ? [{ ...CM.cfmUsed(), name: 'cfmBud' }] : []), CM.cfmUse(G), CM.cfmCall(), CM.cfmKept(G), CM.deep(), CM.callRun(), CM.callKeep(), CM.callTake(), CM.callDrop()] : []),
     ...(log ? [CM.cfmLog(), CM.cfmCut(), CM.cfmRedo()] : []), ...(G.rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...(G.hold ? [CM.lgNow(), CM.lookMap()] : []), ...cfmExterns(ir)];
 }

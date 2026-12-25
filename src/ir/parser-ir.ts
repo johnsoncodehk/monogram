@@ -3308,7 +3308,9 @@ export const guardTests = (g: Guard, keyed: boolean, L: GuardLowering): string[]
   ...(g.paths ?? []).map((x) => { const t = pathTest(x.path, L), c = L.path ? L.path(t) : t; return x.when === null ? c : `(!${L.inSet(x.when.id)} || ${c})`; }),
   ...(g.pairs ?? []).map((x) => (L.pair ? L.pair(x.when.id, x.second.id) : `(!${L.inSet(x.when.id)} || ${L.second(x.second.id)})`))]);
 const kept = (id: Kept<number> | null | undefined, cond: string, L: StepLowering): string => (id === null || id === undefined || !L.fmemo ? cond : L.fmemo(id, cond));
-const conjOf = (steps: Step[], L: StepLowering): string => (steps.length ? steps.map((x) => stepExpr(x, L)).join(' && ') : 'true');
+// All of the tests; none (an empty group, the lookahead of a `cut()` without items) hold.
+export const allOf = (tests: string[]): string => (tests.length ? tests.join(' && ') : 'true');
+const conjOf = (steps: Step[], L: StepLowering): string => allOf(steps.map((x) => stepExpr(x, L)));
 /** An arm's own sequence as its accept site's condition (its records taken, when it has any). */
 const armConj = (steps: Step[], L: StepLowering): string => {
   const ks = L.shaped ? steps.flatMap((x) => (x.rec !== undefined ? [x.rec] : [])) : [];
