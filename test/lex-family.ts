@@ -41,6 +41,7 @@ import { type TextUnits, unitLen } from '../src/grammar/text-units.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { tokenPatternToRegex } from '../src/grammar/token-pattern.ts';
 import { scratchDir } from './scratch.ts';
+import type { TokenPattern } from '../src/grammar/types.ts';
 import { tokenEdgeTexts } from './token-edges.ts';
 
 let failures = 0;
@@ -310,7 +311,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // scanner must end where that regex's match ends, on the token's edge texts (test/token-edges.ts)
 // and on each of them followed by more source.
 {
-  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   let checked = 0;
   for (const path of PORTABLE) {
     const g = (await import(path)).default as Grammar;
@@ -503,7 +504,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // change in what the analysis proves is seen.
 {
   let pairs = 0;
-  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   for (const path of GS) {
     const g = (await import(path)).default as Grammar;
     const pir = portableIR(g);
@@ -538,7 +539,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // begin: proved here by lex-match-plan's own first-character analysis of the token pattern (a
 // punctuator: its first character), and seen on the token's regex at a sample of non-ASCII starts.
 {
-  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   const STARTS = ['\u0080', '\u00a0', 'é', 'ñ', '\u2028', '\u2029', '\u3000', '\ufeff', '日', 'ŉ', '😀', '\u0301', '\u200c', '\uffff'];
   let dropped = 0, kept = 0;
   for (const path of GS) {
@@ -608,7 +609,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // themselves: a scan's result (its end, or no match) is the same whatever the source holds at
 // and after the bound: `readEnd` (or failRead) for an attempt that fails, the end + 1 for a match,
 // or, where the unit at the end is one of `overTrigger`, the first unit after the end that is not
-// one of `examinedUnits`, + 1.
+// one of `examinedUnits`, + 1 (its read-over routine's answer, for a token that has one).
 {
   const { failRead, overRead, overTrigger, examinedUnits, reach, minUnits, maxUnits } = await import('../src/grammar/lex-match-plan.ts');
   const { tokLook, lexLookPlan, readEndName } = await import('../src/ir/lex-family.ts');
@@ -660,7 +661,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   console.log(`  ${rows} tokens of 6 grammars: read bounds consistent; javascript's pinned; its relex checks the failed attempts of ${noted.length} tokens and the matches of ${overToks.length}`);
 
   // Proved on the printed scanners.
-  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   const TAILS = ['', ' x', '\n;', '_x', '.x', '_1_1x', 'e+', '\\u{4', '\\u004', '*/', '/', '"', 'n', '1', 'x\n'];
   const REPL = ['', 'x', '0', '/', '*/', '}', '\n', '"', '\\u0041', ' ', '_5', 'e5', '{'];
   let proved = 0, unbounded = 0;
@@ -675,7 +676,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
-    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
+    const overFn = new Map(plans[0]!.over.flatMap((o) => (o.fn !== null ? [[o.tok, o.fn] as const] : [])));
+    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...overFn.values(), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
     writeFileSync(f, `${tsTarget.shared.lexScan(gir, true)}\n${stubs}export { ${exps.join(', ')} };\n`);
     const scan = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
     // (an unterminated form: its scanner, checked as a token of its own, read-end routine `<name>_open`)
@@ -693,7 +695,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
             else if (look.failRead <= 3) bound = Math.max(0, look.failRead);
             else if (withEnd.has(t.name)) bound = scan[readEndName(t.name)]!(src, 0);
             else { unbounded++; continue; }
-          } else if (e < src.length && inC(src.charCodeAt(e), look.trig)) {
+          } else if (!isOpen && overFn.has(t.name)) bound = scan[overFn.get(t.name)!]!(src, e);
+          else if (e < src.length && inC(src.charCodeAt(e), look.trig)) {
             let q = e;
             while (q < src.length && inC(src.charCodeAt(q), look.examined)) q++;
             bound = q + 1;
@@ -711,6 +714,57 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     }
   }
   console.log(`  every portable grammar: ${proved} scans unchanged by any text at or after their read bound (${unbounded} failed attempts no relex check needs: last in their arms)`);
+}
+
+// The automaton those routines are printed from (readWalk), on random patterns: the constructs one after the other no grammar here has
+// (a look-ahead inside a counted repeat before a lazy one). A look-ahead's own reads left out is found 394 times in 1,000 patterns.
+{
+  const { readWalk } = await import('../src/grammar/lex-match-plan.ts');
+  const { tokenPatternToRegex } = await import('../src/grammar/token-pattern.ts');
+  let seed = 1, asked = 0, bad = 0;
+  const n = (k: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % k; };
+  const ch = (): string => ['a', 'b', '"', '\\', '\n', ' ', '\r', 'é', '°'][n(9)]!, many = <T>(k: number, f: () => T): T[] => Array.from({ length: k }, f);
+  const cls = (): TokenPattern => ({ type: 'charClass', negate: n(2) === 0, items: many(1 + n(4), () => (n(10) === 0 ? { type: 'range', from: 'a', to: 'z' } : { type: 'char', value: ch() })) });
+  const pat = (d: number): TokenPattern => {
+    switch (d <= 0 ? n(3) : n(11)) {
+      case 0: return ch();
+      case 1: return cls();
+      case 2: return n(5) === 0 ? { type: 'anyChar' } : ch() + ch();
+      case 3: case 4: case 5: return { type: 'seq', items: many(2 + n(3), () => pat(d - 1)) };
+      case 6: return { type: 'alt', items: many(2 + n(2), () => pat(d - 1)) };
+      case 7: case 8: { const min = n(3) >> 1, q = pat(d - 1); return { type: 'repeat', body: typeof q !== 'string' && ['repeat', 'anchor', 'lookahead', 'lookbehind'].includes(q.type) ? cls() : q, min, max: n(5) < 3 ? undefined : min + 1 + n(2), greedy: n(7) > 0 }; }
+      case 9: return { type: 'lookahead', body: pat(d - 1), negate: n(2) === 0 };
+      default: return n(2) === 0 ? { type: 'anchor', kind: 'end' } : { type: 'lookbehind', body: cls(), negate: n(2) === 0 };
+    }
+  };
+  // Where the reads from p end; `units`: how many units a character beyond ASCII is.
+  const end = (w: NonNullable<ReturnType<typeof readWalk>>, s: string, p: number, units: number): number => {
+    for (let q = p, st = 0; ; q++) {
+      const c = s.charCodeAt(q);
+      for (let k = c > 127 ? units : 1; k > 0; k--) {
+        const e = w.rows[st]!.find((r) => (c < 128 ? r.set.some(([a, b]) => c >= a && c <= b) : r.wide));
+        if (q >= s.length || e === undefined) return q + 1;
+        st = e.to;
+      }
+    }
+  };
+  for (let i = 0; i < 400; i++) {
+    const p = pat(3), start = readWalk(p, 'start'), over = readWalk(p, 'end'), re = new RegExp(tokenPatternToRegex(p), 'y');
+    const match = (s: string): number => { re.lastIndex = 1; const m = re.exec(s); return m === null ? -1 : 1 + m[0].length; };
+    for (let j = 0; j < 20; j++) {
+      const s = many(2 + n(9), ch).join(''), e = match(s);
+      for (const units of [1, 2]) for (const b of [start && end(start, s, 1, units), e > 1 && over && Math.max(e + 1, end(over, s, e, units))]) {
+        if (!b || b > s.length) continue;
+        for (let k = 0; k < 4; k++) {
+          const alt = s.slice(0, b) + many(n(5), ch).join('');
+          asked++;
+          if (match(alt) !== e && bad++ < 3) fail(`readWalk: ${JSON.stringify(p)} on ${JSON.stringify(s)} ends at ${e}, on ${JSON.stringify(alt)} at ${match(alt)}: its reads were bounded by ${b}`);
+        }
+      }
+    }
+  }
+  if (asked < 20000) fail(`readWalk: only ${asked} random texts asked`);
+  console.log(`  ${asked} random texts changed behind what a random pattern's attempt read: the match is the same`);
 }
 
 // ── 11. the relex / scanMeta family has ONE source too, src/ir/relex-family.ts (formerly relex-family) ──

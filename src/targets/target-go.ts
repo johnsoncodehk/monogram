@@ -12,7 +12,7 @@
 import { beforeTest, checkEndToken, emitCursorFamily, END_TOKEN, slashToks, slashTokTest } from '../ir/cursor-family.ts';
 import { emitTrailFamily, LEXER_TRAIL } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
-import { lexReadsGoal, rowIdOf, tplSite, slashReaders, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { allOf, lexReadsGoal, rowIdOf, tplSite, slashReaders, beats, bestMark, type Cand, type CandList, type CommitArm, type NudCand, type NudState, hasSites, endsLoops, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasNudCuts, hasSharedStart, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, entryNames, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, binaryForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering, hasFollowSteps, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -597,7 +597,7 @@ function lookFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean):
     const builds = ir.forms.lookBuilds[id]!;
     // (with the place, as the TS target's: a lookahead's tokens nobody took, but where it says what is wanted and refuses)
     const flat = !PLACE || looksFlat(body), held = !flat && keepsReach(ir), wants = PLACE && looksWanted(ir, id) && !looksOne(body), undo = `${wentGo(KEPT_GO?.counted.list(body) ?? false, builds ? 'm.pos' : 'sp')}${builds ? e.reset : PLACE ? `p.${goLib('unread')}(sp)` : 'p.back(sp)'}`;
-    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'}${flat ? '' : ' f := p.far;'}${held ? ' p.looking++;' : ''} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${held ? 'p.looking--; ' : ''}${wants ? `if !r { ${builds ? e.reset : 'p.back(sp)'}; return r }; ` : ''}${undo}${flat ? '' : '; p.far = f'}; return r }\n`;
+    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'}${flat ? '' : ' f := p.far;'}${held ? ' p.looking++;' : ''} r := ${allOf(body.map((x) => stepCondR(x, ids, e)))}; ${held ? 'p.looking--; ' : ''}${wants ? `if !r { ${builds ? e.reset : 'p.back(sp)'}; return r }; ` : ''}${undo}${flat ? '' : '; p.far = f'}; return r }\n`;
   }).join('');
 }
 function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean): string {
@@ -5240,7 +5240,8 @@ ${PART_GO ? `${!ir.slash ? `// strictOfDoc is parse()'s error of the document's 
 		w, at, all, se := relexStrict(d.text, d.toks, d.tk, k, n${gwGo(ir, 'd.e.goal')})
 		toks := append(append(make([]Tok, 0, int(at)+len(w)), d.tk[:at]...), w...)
 		p.siteBegin(&d.st, adopt, prefix, sufStart, tokDelta, byteDelta, len(d.tk), len(d.text))
-		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k), 1<<30 }
+		// (toks may stop before k: a row past them must not be adopted, the parse would stand still at their end)
+		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k, len(toks)), 1<<30 }
 		nb, kb, base := len(p.nodes), len(p.kids), p.arenaBaseline
 ${ir.slash ? '		p.lxBad = false\n' : ''}		root, far := p.parse(d.text, toks), p.lookEnd()
 		var s *Diagnostic

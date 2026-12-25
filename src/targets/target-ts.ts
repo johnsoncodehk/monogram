@@ -9,7 +9,7 @@ import { beforeTest, emitCursorFamily, slashToks, slashTokTest } from '../ir/cur
 import { emitTrailFamily } from '../ir/trail-family.ts';
 import { hasMend } from '../ir/mend-family.ts';
 import { E_CUT } from '../ir/reject-family.ts';
-import { lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { allOf, lexReadsGoal, rowIdOf, tplSite, beats, bestMark, type Cand, type CandList, type NudCand, type NudState, type ParserIR, type RdRule, type PrattRule, type Step, type LexTok, type NewlineCfg, type Guard, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, endsLoops, slashReaders, SPAN_ROW_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { guardTests, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, innerInArm, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasFollowSteps, hasNudCuts, hasSharedStart, hasBoundedArms, hasBracketCells, hasSlashSkips, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, VALUE_FN, ESC_NOTE, tokenSetBits, prattOpTables, prefixCapTest, OP_ROW, prattOpRow, prattForms, binaryForms, stepExpr, stepStmts, ruleShell, prattShell, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering, looksFlat, looksOne, looksWanted } from '../ir/parser-ir.ts';
 import { repairAtToken, type RecRows, entryIterOne, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1247,7 +1247,7 @@ function lookFns(ir: ParserIR, ids: LexIdPlan): string {
   // wanted and refuses: how far it matched counts then)
   const undo = (body: Step[], id: number): string => { const w = looksWanted(ir, id) && !looksOne(body); return !PLACE ? undoTs('r') : `${w ? 'if (!m) { back(sp); return m; } ' : ''}${looksFlat(body) ? '' : 'far = f; '}unread(sp);`; };
   const held = (body: Step[]): boolean => keepsReach(ir) && !looksFlat(body);
-  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')}${PLACE && !looksFlat(body) ? ' const f = far;' : ''}${held(body) ? ' looking++;' : ''} const m = ${body.map((x) => stepCond(x, ids, 'r')).join(' && ')};${held(body) ? ' looking--;' : ''} ${wentTs(KEPT_TS?.counted.list(body) ?? false, 'sp')}${undo(body, id)} return m; }\n`).join('');
+  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')}${PLACE && !looksFlat(body) ? ' const f = far;' : ''}${held(body) ? ' looking++;' : ''} const m = ${allOf(body.map((x) => stepCond(x, ids, 'r')))};${held(body) ? ' looking--;' : ''} ${wentTs(KEPT_TS?.counted.list(body) ?? false, 'sp')}${undo(body, id)} return m; }\n`).join('');
 }
 
 // ParserIR.shared, one function per form it is printed in (ParserIR.forms): the step, run against
@@ -3609,19 +3609,19 @@ ${STRICT_PART ? `${ir.slash ? `// strictOf of a document's text, of which its to
 // more: a lexer error after what was read would be parse()'s error (strict() looks for it).`}
 function strictOfDoc<H>(src: string, meta: AlignMeta[], ts: Toks, k: number, builder: Builder<H>${SITES ? ', st: SiteDoc, adopt: [number, number, number, number] | null' : ''}): { root: H } | { d: Diagnostic; more: boolean } {
   _src = src;
-  const begin = (): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ${T.n('ts')}, src.length); if (k < _rPrefix) _rPrefix = k; _rSuf = 1 << 30;` : ''} };
+${SITES ? '  // (len: the tokens may stop before k, and a row past them must not be adopted)\n' : ''}  const begin = (${SITES ? 'len: number' : ''}): void => {${SITES ? ` if (adopt === null) return; siteBegin(st, true, adopt[0], adopt[1], adopt[2], adopt[3], ${T.n('ts')}, src.length); _rPrefix = Math.min(_rPrefix, k, len); _rSuf = 1 << 30;` : ''} };
   const end = (): void => {${SITES ? ` if (_rec) siteHold(st);` : ''} };
   for (let n = 64; ; n *= 4) {
     const [w, at, all, se] = relexStrict(src, meta, ts, k, n${gwTs(ir, '_gw')});
     setToks(toks_join(ts, at, w));
-    ${ir.slash ? `toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; ` : ''}begin();
+    ${ir.slash ? `toksNew();${hasFailMemo(ir) ? ' cfmOpen();' : ''} _tot = false; _lxBad = false; ` : ''}begin(${SITES ? T.n() : ''});
     const r = runW(builder), far = lookEnd(); end();${ir.slash ? `
     if (_mt !== null) break;` : ''}
     if (!all && far >= ${T.n()}) continue;
     if (r !== null && se === null) ${shared.hasCut(ir) ? 'return { root: r };' : "throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');"}
     return { d: se !== null ? lexDiag(src, se) : diagnosticOf(src, rejectOf()), more: !all };
   }${ir.slash ? `
-  const [sts, se] = lexAll(src${gwTs(ir, '_gw')}); begin();
+  const [sts, se] = lexAll(src${gwTs(ir, '_gw')}); begin(${SITES ? T.n('sts') : ''});
   const s = strictRun(src, sts, se, builder); end();
   return 'message' in s ? { d: s, more: false } : s;` : ''}
 }

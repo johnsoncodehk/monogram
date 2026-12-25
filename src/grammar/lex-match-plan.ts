@@ -171,6 +171,168 @@ export function readsOnAfter(p: TokenPattern, c: number, more = false): boolean 
   }
 }
 
+/** What an attempt of p can still read, as an automaton over the units from a place on: `rows[s]` gives, for state s, the
+ *  units after which the attempt reads on, with the state it is then in (ASCII units, and `wide`: any unit beyond ASCII).
+ *  At a unit of no entry the attempt has read that unit last. State 0 is the first. */
+export type ReadWalk = { rows: { set: CSet; wide: boolean; to: number }[][] };
+/** The units some state of a walk goes on after. */
+export const walkPasses = (w: ReadWalk): CSet => w.rows.flat().reduce((a, e) => union(a, e.wide ? union(e.set, [[128, TOP]]) : e.set), NONE);
+// More states than this are not printed: the caller keeps the coarser set (examinedUnits). A state is a branch of 100 to 150
+// characters of the generated parser; strings, line values and names need 1 to 11 of them, an XML declaration in one token 29 to 66.
+const WALK_STATES = 12;
+// One way an attempt can be under way: the pattern still ahead of it; `look`: a lookahead's body, after which nothing follows.
+type Way = { p: TokenPattern; look: boolean };
+const readsAny = (p: TokenPattern): boolean => {
+  if (typeof p === 'string') return p.length > 0;
+  switch (p.type) {
+    case 'seq': case 'alt': return p.items.some(readsAny);
+    case 'repeat': return p.max !== 0 && readsAny(p.body);
+    case 'lookahead': return readsAny(p.body);
+    case 'anchor': return p.kind === 'end';
+    case 'lookbehind': case 'never': return false;
+    default: return true;
+  }
+};
+// The ways of p after the character c: as `deriv`, but a lookahead's body is a way of its own beside what follows it
+// (an attempt reads both), and what follows a zero-width test that fails at c is not tried.
+function waysAfter(p: TokenPattern, c: number): Way[] {
+  if (typeof p === 'string') { const f = p.codePointAt(0); return f === c ? [{ p: p.slice(c > 0xffff ? 2 : 1), look: false }] : []; }
+  // (the pattern was simplified as a whole: what is left of it needs only its parts put in one row)
+  const then = (w: Way, rest: TokenPattern[]): Way => {
+    if (w.look) return w;
+    const items = [w.p, ...rest].flatMap((i) => (typeof i !== 'string' && i.type === 'seq' ? i.items : i === '' ? [] : [i]));
+    return { p: items.length === 0 ? '' : items.length === 1 ? items[0]! : { type: 'seq', items }, look: false };
+  };
+  switch (p.type) {
+    case 'anyChar': case 'charClass': return subset(one(c), info(p).first) ? [{ p: '', look: false }] : [];
+    case 'anchor': case 'lookbehind': case 'never': return [];
+    case 'lookahead': return waysAfter(p.body, c).map((w) => ({ p: w.p, look: true }));
+    case 'alt': return p.items.flatMap((it) => waysAfter(it, c));
+    case 'repeat': return p.max === 0 ? [] : waysAfter(p.body, c).map((w) => then(w, [{ ...p, min: Math.max(0, p.min - 1), max: p.max === undefined ? undefined : p.max - 1 }]));
+    case 'seq': {
+      const out: Way[] = [];
+      for (let k = 0; k < p.items.length; k++) {
+        out.push(...waysAfter(p.items[k]!, c).map((w) => then(w, p.items.slice(k + 1))));
+        const i = info(p.items[k]!);
+        if (!i.nullable || subset(one(c), i.zfail)) break;
+      }
+      return out;
+    }
+  }
+}
+
+/** The reads of an attempt of p as a `ReadWalk`: from the attempt's start (`from` 'start': whether it matches or fails), or
+ *  from the end of a match (`from` 'end': the attempts that decided the match ends there). Every path of the pattern is
+ *  followed at once, so no attempt, whatever a matcher backs up out of, reads past the first unit the walk does not go on
+ *  after. Null when the walk has more than WALK_STATES states: `examinedUnits` bounds the reads then. */
+export function readWalk(pattern: TokenPattern, from: 'start' | 'end'): ReadWalk | null {
+  const p = simplify(pattern);
+  // One character for each run of characters no part of p tells apart.
+  const cuts = new Set<number>([0, 128]);
+  const cut = (a: string, b = a): void => { cuts.add(a.codePointAt(0)!); cuts.add(b.codePointAt(0)! + 1); };
+  const walk = (q: TokenPattern): void => {
+    if (typeof q === 'string') { for (const ch of q) cut(ch); return; }
+    switch (q.type) {
+      case 'charClass': for (const it of q.items) it.type === 'char' ? cut(it.value) : cut(it.from, it.to); return;
+      case 'seq': case 'alt': q.items.forEach(walk); return;
+      case 'repeat': case 'lookahead': case 'lookbehind': walk(q.body); return;
+      default: return;
+    }
+  };
+  walk(p);
+  const all = [...cuts].filter((c) => c <= TOP).sort((a, b) => a - b), ascii = all.filter((c) => c < 128), beyond = all.filter((c) => c >= 128);
+  // Each way once, by number, with the ways after it at each cell; a state is its ways' numbers in order.
+  const ways: Way[] = [], known = new Map<string, number>(), afters: (number[] | undefined)[][] = [];
+  // (a part is written out once: the ways share the pattern's parts)
+  const written = new WeakMap<object, string>();
+  const write = (q: TokenPattern): string => {
+    if (typeof q === 'string') return JSON.stringify(q);
+    if (q.type === 'seq') return q.items.map(write).join();
+    let t = written.get(q);
+    if (t === undefined) written.set(q, t = JSON.stringify(q));
+    return t;
+  };
+  const num = (w: Way): number => {
+    const k = (w.look ? '>' : '') + write(w.p);
+    let i = known.get(k);
+    if (i === undefined) { i = ways.length; known.set(k, i); ways.push(w); afters.push([]); }
+    return i;
+  };
+  const sorted = (ws: Iterable<number>): number[] => [...new Set(ws)].sort((a, b) => a - b);
+  // A character beyond ASCII is one unit or several, by the target: the ways after such a unit are those after any such
+  // character, which must still be under way after a further unit of the same character (else the ways before it stay too).
+  const cells: (number | null)[] = [...ascii, null];
+  const wayStep = (w: number, i: number): number[] => (afters[w]![i] ??= sorted((cells[i] === null ? beyond : [cells[i]!]).flatMap((c) => waysAfter(ways[w]!.p, c).map((n) => num({ p: n.p, look: n.look || ways[w]!.look })))));
+  const step = (ws: number[], i: number): number[] => {
+    const n = sorted(ws.flatMap((w) => wayStep(w, i)));
+    if (cells[i] !== null) return n;
+    const again = new Set(n.flatMap((w) => wayStep(w, i)));
+    return n.every((w) => again.has(w)) ? n : sorted([...ws, ...n]);
+  };
+  const live = (ws: number[]): number[] => ws.filter((w) => readsAny(ways[w]!.p));
+  const LIMIT = 400, root = [num({ p, look: false })];
+  // The first state's ways after each cell.
+  let first = cells.map((_, i) => live(step(root, i)));
+  if (from === 'end') {
+    // every state a match can end in, at the cells its end's zero-width tests let stand there
+    first = cells.map(() => []);
+    const seen = new Set<string>(), todo = [root];
+    const stands = (z: CSet, c: number | null): boolean => (c === null ? beyond.some((b) => !subset(one(b), z)) : !subset(one(c), z));
+    while (todo.length) {
+      const s = todo.pop()!;
+      for (let j = 0; j < cells.length; j++) {
+        const n = step(s, j), k = n.join();
+        if (n.length === 0 || seen.has(k)) continue;
+        if (seen.size === LIMIT) return null;
+        seen.add(k);
+        todo.push(n);
+        const ends = n.filter((w) => !ways[w]!.look && info(ways[w]!.p).nullable).map((w) => info(ways[w]!.p).zfail);
+        if (ends.length) cells.forEach((c, i) => { if (ends.some((z) => stands(z, c))) first[i] = sorted([...first[i]!, ...live(step(n, i))]); });
+      }
+    }
+  }
+  const ids = new Map<string, number>(), states: number[][] = [[]], next: number[][] = [];
+  const id = (ws: number[]): number => {
+    if (ws.length === 0) return -1;
+    const k = ws.join();
+    if (!ids.has(k)) { ids.set(k, states.length); states.push(ws); }
+    return ids.get(k)!;
+  };
+  next.push(first.map(id));
+  for (let s = 1; s < states.length; s++) {
+    if (s === LIMIT) return null;
+    next.push(cells.map((_, i) => id(live(step(states[s]!, i)))));
+  }
+  // State b stands for state a where b reads on wherever a does, and the two agree at a line feed as long as both are under
+  // way: a read is then longer than a's by what is left of the line at most (`\u{` in a string: the string's own state).
+  // (cells every state answers alike are asked once)
+  const n = states.length, lf = ascii.filter((c) => c <= 10).length - 1;
+  const cols = [...new Map(cells.map((_, i) => [next.map((r) => r[i]).join(), i])).values()];
+  const at = next.map((r) => Int32Array.from(cols, (i) => r[i]!));
+  const stands = states.map((_, a) => Uint8Array.from(states, (_, b) => +(at[a]!.every((t, i) => t < 0 || at[b]![i]! >= 0) && (next[a]![lf]! < 0) === (next[b]![lf]! < 0))));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (stands[a]![b] && at[a]!.some((t, i) => t >= 0 && !stands[t]![at[b]![i]!])) { stands[a]![b] = 0; changed = true; }
+  }
+  // (of two that stand for each other, the earlier)
+  const rep = states.map((_, a) => { let r = a; for (let b = 0; b < n; b++) if (stands[r]![b] && (!stands[b]![r] || b < r)) r = b; return r; });
+  const order = new Map<number, number>([[rep[0]!, 0]]), queue = [rep[0]!], rows: ReadWalk['rows'] = [];
+  for (const s of queue) {
+    const row = new Map<number, { set: CSet; wide: boolean; to: number }>();
+    next[s]!.forEach((t0, i) => {
+      if (t0 < 0) return;
+      const t = rep[t0]!;
+      if (!order.has(t)) { order.set(t, queue.length); queue.push(t); }
+      const e = row.get(t) ?? { set: NONE, wide: false, to: order.get(t)! }, c = cells[i]!;
+      if (c === null) e.wide = true; else e.set = union(e.set, [[c, (ascii[i + 1] ?? 128) - 1]]);
+      row.set(t, e);
+    });
+    rows.push([...row.values()]);
+    if (queue.length > WALK_STATES) return null;
+  }
+  return { rows };
+}
+
 // n copies of a run of u units, where u may be Infinity: no copy reads nothing.
 const times = (n: number, u: number): number => (n === 0 ? 0 : n * u);
 
