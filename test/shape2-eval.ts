@@ -892,6 +892,7 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
     const v = evaluateShape(s, createParser(g).parse(src, { arms: true }), src) as any;
     check(`the choices of the parse, not the first that fits: ${src}`, () => assert.deepEqual([v.first, v.rest], [first, rest]));
   }
+  check('an empty text has the choices of its one arm too: no statement', () => assert.deepEqual(evaluateShape(calcExample, createParser(calcExample.source).parse('', { arms: true }), ''), evaluateShape(calcExample, createParser(calcExample.source).parse(''), '')));
   check('the choices are recorded in their order, and only when asked for', () => {
     const entry = (o?: object): any => createParser(g).parse('a b c+a,b,?', o).children[0];
     assert.deepEqual([entry({ arms: true }).took, 'took' in entry()], [[1, 1, 1, 1, 5], false]);

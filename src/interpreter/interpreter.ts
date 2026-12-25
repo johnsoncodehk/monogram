@@ -1933,7 +1933,7 @@ export function createParser(grammar: Grammar) {
 
     function matchQuantifier(body: RuleExpr | Took, kind: '*' | '+' | '?'): boolean {
       while (body.type === 'seq' && body.cutAhead === undefined && body.items.length === 1 && !tw && !isMarker(body.items[0]!)) body = body.items[0]!;
-      const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr) => boolean;
+      const match = (isRule(body) ? matchRule : matchExpr) as (e: RuleExpr | Took) => boolean;
       if (kind === '?') { match(body); return true; }
       if (kind === '+') {   // (a first one that took nothing would be the same again: not tried twice, at each level of a nest)
         const saved = pos, before = list.length;
@@ -1981,9 +1981,12 @@ export function createParser(grammar: Grammar) {
     if (tokens.length === 0 && entryDerivesEmpty(nullableRules, entry)) {
       const empty: CstNode = { rule: entry, children: [], offset: 0, end: 0 };
       if (names) {
-        // The empty text is no arm's match: the entry's one arm, or no decision to record.
-        const arms = nameRule(ruleByName.get(entry)!).arms;
-        empty.arm = arms.length === 1 ? arms[0]!.name : fail(`the empty ${entry} has ${arms.length} arms to choose from`);
+        // The empty text is no arm's match: the entry's one arm, with the choices it comes to where nothing stands, or no decision to record.
+        const alts = armsOf.get(ruleByName.get(entry)!)!;
+        if (alts.length !== 1) fail(`the empty ${entry} has ${alts.length} arms to choose from`);
+        matchExpr(alts[0]!);
+        empty.children = childrenFrom(0);
+        built(empty, alts[0]!);
       }
       return empty;
     }
