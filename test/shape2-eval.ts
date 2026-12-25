@@ -10,10 +10,11 @@ import { join } from 'node:path';
 import { createParser, type CstLeaf, type CstNode } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { armNameOf, dependencies, evaluateShape, evaluator, defineShape, ShapeSpecError, ShapeUnmapped, spineOf, type ShapeValue } from '../src/shape/shape2-eval.ts';
+import { defineChecks } from '../src/shape/checks.ts';
 import { nodeKeysOf } from '../src/shape/shape2-schema.ts';
 import {
   absent, and, armOf, branch, c, child, cook, fold, foldRight, iff, inh, let_, list, map, match, node, not, or, orElse,
-  dropLastIf, get, present, record, spread, syn, text, thread, typeByText, v, wrapIf, type ShapeSpec, type Term,
+  dropLastIf, get, present, record, spread, syn, text, thread, typeByText, union, name, v, wrapIf, type ShapeSpec, type Term,
 } from '../src/shape/shape2-schema.ts';
 import calc from './fixtures/namedcalc.ts';
 import calcExample from './fixtures/shape-namedcalc.ts';
@@ -617,6 +618,14 @@ rejects('a synthesized attribute that reads inherited context', calc, one({}, {
   inherited: { i: { type: 'bool', default: false, rules: {} } },
 }), '`inh` cannot appear in a synthesized');
 rejects('a synthesized attribute reading itself', calc, one({}, { synthesized: { s: { type: 'bool', default: false, rules: E({ number: syn('s') }) } } }), 'is a cycle');
+// (what an arm without an equation has, and how the generated check reads a value, come from the type: without one it could miss an error)
+for (const [said, type] of [['has none', undefined], ['is "name"', 'name']] as const) {
+  const of = <X,>(table: X) => ({ ...(type && { type }), rules: table }) as never, needles = ['the type is one of string, number, bool', said];
+  rejects(`a synthesized attribute whose type ${said}`, calc, one({}, { synthesized: { s: of(E({ number: orElse(text('number'), c(null)) })) } }), 'synthesized s', ...needles);
+  check(`rejects: attributes of a checks spec whose type ${said}`, () => assert.throws(() => defineChecks(calc, { name: 'bad',
+    synthesized: { read: of(E({ name: orElse(name('ident'), union()) })) }, inherited: { seen: of({}) }, checks: E({ binaryOp: [{ id: 'x', each: orElse(syn('read', 'left'), union()), message: 'm' }] }) } as never),
+  (e) => ['(2 problems)', 'synthesized read', 'inherited seen', ', names', ...needles].every((n) => (e as Error).message.includes(n))));
+}
 rejects('a synthesized attribute of the wrong type', calc, one({}, { synthesized: { s: { type: 'bool', default: false, rules: E({ number: text('number') }) } } }), 'has type string');
 rejects('an undeclared synthesized attribute', calc, one(E({ parenthesized: syn('nope', 'expression') })), 'no synthesized attribute nope');
 rejects('an undeclared inherited attribute', calc, one(E({ number: inh('nope') })), 'no inherited attribute nope');

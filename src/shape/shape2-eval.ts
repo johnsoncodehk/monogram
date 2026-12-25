@@ -568,6 +568,13 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
   const err = (where: string, msg: string): void => { problems.push(`${where}: ${msg}`); };
   const syns = spec.synthesized ?? {};
   const inhs = spec.inherited ?? {};
+  // Every attribute's type, before anything that reads one: a term over an attribute without a type would pass for any type, and
+  // what the attribute is where no equation gives it, and how a generated check holds its value, come from the type.
+  const scalars = ['string', 'number', 'bool'], types = forChecks ? [...scalars, 'names'] : scalars;
+  for (const [kind, attrs, may] of [['synthesized', syns, types], ['inherited', inhs, forChecks ? types : [...types, 'nodes']]] as const) {
+    for (const [attr, d] of Object.entries(attrs)) if (!may.includes(d.type)) err(`${kind} ${attr}`, `the type is one of ${may.join(', ')}; it ${d.type === undefined ? 'has none' : `is ${JSON.stringify(d.type)}`}`);
+  }
+  if (problems.length) throw new ShapeSpecError(spec.name, grammar.name, problems);
   const armIn = (rule: string, arm: string): ArmInfo | undefined => g.arms.get(rule)?.find((a) => a.arm === arm);
   const known = new Set(Object.keys(OPERATORS));
   const rightDependent: RightDependent[] = [];
@@ -613,7 +620,7 @@ export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<stri
     });
   }
   for (const [attr, d] of Object.entries(inhs)) {
-    if (d.type === 'nodes') { if (forChecks) err(`inherited ${attr}`, 'a checks spec has scalar attributes only'); nodesAttr(attr, d); continue; }
+    if (d.type === 'nodes') { nodesAttr(attr, d); continue; }
     if (d.copy !== undefined && typeof d.copy !== 'boolean') err(`inherited ${attr}`, 'copy is true or false');
     // A shape's dependency analysis (`dependencies`) reads equations only; an autocopy would hide a
     // context dependency from it, so a shape has none.
