@@ -2941,6 +2941,7 @@ export const tsTarget = defineParserTarget({
   ext: 'ts',
   lowering: tsLowering,
   trail: true,
+  openRows: true,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS, opts.entries);
     if (opts.shape) {

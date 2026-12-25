@@ -1296,21 +1296,21 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const states = ts[0]!.slice(1);
       // The strict Doc over each prefix of the trace: where the text parses strictly before and after the last edit, the total document
       // reused what the strict Doc reused, or more: the rows below an operator rule are made in an edit's parse and not on opening
-      // (onEditTs), and behind an unclosed string, template or comment the total document has parsed the rest of the text again, where the
-      // strict Doc kept the rows it opened with. Up to the first such token: the same.
+      // (onEditTs), and in a text that is refused the total document has parsed more of it again (behind an unclosed template: all the rest),
+      // where the strict Doc kept the rows it opened with. Up to the first such text: the same.
       const strictRuns = r.editBatch(trace.batches.map((_, k) => JSON.stringify({ init: trace.init, batches: trace.batches.slice(0, k + 1) })), true);
       const vvu: number[] = [], both: string[] = [];
-      let opened = false, same = 0;
+      let refused = false, same = 0;
       states.forEach((st, k) => {
         const prev = ts[0]![k]!, a = strictRuns[k]!.align;
-        opened ||= st.d.length > 0;
+        refused ||= !strictTree(st);
         if (!strictTree(prev) || !strictTree(st)) return;
         vvu.push(st.u);
         both.push(`${k + 1}: ${a?.reused}/${st.u}`);
-        if (!opened) same++;
-        if (a?.reused === undefined || a.reused > st.u || (!opened && a.reused !== st.u)) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
+        if (!refused) same++;
+        if (a?.reused === undefined || a.reused > st.u || (!refused && a.reused !== st.u)) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
       });
-      if (same === 0) tb.push('typing trace: no character before the first unclosed token was compared');
+      if (same === 0) tb.push('typing trace: no character before the first refused text was compared');
       // ... the counts are the same in every target, and in the parser that makes those rows on opening too (EmitOptions.openRows) both documents' are one.
       if ((traceReuse ??= both.join(' ')) !== both.join(' ')) tb.push(`typing trace: the strict and the total document reused ${both.join(' ')}, in the first target ${traceReuse}`);
       if (r.label === 'typescript') {

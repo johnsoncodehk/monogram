@@ -179,6 +179,7 @@ export interface TargetDefinition {
   // The target prints the slash trail (trail-family.ts) in its engine, so its recovery interpreter
   // carries the trail's hooks too (recoveryTables' `slash`). Absent: neither.
   trail?: boolean;
+  openRows?: boolean;                             // it has the emit option of that name (target.ts)
 }
 
 export interface PortableTarget extends Target {
@@ -272,7 +273,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     shared,
     emitParser: (grammar, opts = {}) => {
       checkEmitOptions(opts);
-      if (opts.openRows && def.name !== 'typescript') throw new Error(`portable: the emit option \`openRows\` is the typescript target's (a gate's), not ${def.name}'s`);
+      if (opts.openRows && !def.openRows) throw new Error(`portable: the emit option \`openRows\` (a gate's) is not one of the ${def.name} target's`);
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
       if (opts.entries && opts.shape) throw new Error('portable: the emit options `entries` and `shape` together: a shape builds the value of the grammar\'s entry rule alone');
       if (opts.checks && opts.shape) throw new Error('portable: the emit options `checks` and `shape` together: the checks read the tree, which a shape-building parser does not build');
