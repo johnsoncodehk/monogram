@@ -19,7 +19,7 @@ import { type bool, type idx, type int } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `ctx`: the parse has a context word. `bits`: the levels' bits in cell 0
    (they hold the limit), the epoch's above them. `quant`: a step of levels (pick-family.ts). */
-declare const $: { ctx: bool; bits: int; quant: int; reach: bool; cell: int };
+declare const $: { ctx: bool; bits: int; quant: int; reach: bool; cell: int; calls: bool };
 
 /* The engine's fields: the cursor's (cursor.algo.ts), the nesting limit's (the budget, the levels past
    it), the epoch. */
@@ -32,6 +32,17 @@ declare let peekEnd: idx;
 declare let bud: int;
 declare let room: int;
 declare let pkEpoch: int;
+
+/* The levels while calls are kept ($.calls; candmemo.algo.ts KEPT CALLS): the budget is spent on purpose, and a run lent levels would give it back:
+   it is lent nothing. Its cell holds what the kept call around it has used so far, the run with it: at least what the run did, and where the end is
+   taken, inside that call, no more than is counted already. Where that is not known (cfmBud below 0) nothing is kept.
+   (No text is known that shows the cell's count or its use on a hit to be needed, test/kept-calls.ts: without them a call around a hit would say it
+   used fewer levels than it did, and answer where it no longer fits.) */
+declare let cfmOn: int;
+// @method
+export declare function cfmBud(): int;
+// @method
+export declare function cfmUse(b: int): void;
 
 /* Each target's: a cell's int, and the context word. */
 // @method @reads
@@ -55,9 +66,13 @@ export function pickHit(at: int): int {
   if ($.ctx) {
     if (mmGet(at + 4) !== mmCtx()) return -1;
   }
-  if (b > bud) {
-    room = room - (b - bud);
-    bud = b;
+  if ($.calls) {
+    cfmUse(b);
+  } else {
+    if (b > bud) {
+      room = room - (b - bud);
+      bud = b;
+    }
   }
   let l: idx = mmGet(at + 2);
   if (l > maxLook) maxLook = l;
@@ -79,6 +94,9 @@ export function pickLend(): int {
   if ($.reach) {
     if (looking > 0) reachIn();
   }
+  if ($.calls) {
+    if (cfmOn === 1) return 0;
+  }
   let b0: int = bud;
   let r: int = b0 + room;
   let n: int = r;
@@ -96,6 +114,7 @@ export function pickKeep(at: int, ok: bool, ml: idx, b0: int): void {
     if (looking > 0) cfmReach = reachOut();
   }
   let b: int = bud;
+  if ($.calls) b = cfmBud();
   if (b >= 0) {
     mmPut(at, (pkEpoch << $.bits) + b);
     let e: int = -1;

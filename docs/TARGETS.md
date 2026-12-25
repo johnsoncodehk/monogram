@@ -421,6 +421,16 @@ register moves at the lexer loop's merges, not element work.
   it, at 4 times it and at 100,000 levels): Rust debug on 8 MB and release on 2 MB give the TS
   target's verdict and diagnostics on every one; Rust debug on a 2 MB thread overflows (the process aborts) on a ladder of binary operators
   (`a || a && … * (` repeated) from 143 levels, below the limit.
+- Nests read again: where two alternatives of a rule begin with the same rule (`V = Id | '[' sep(alt(P, V), ',') ']'` with `P = V ':' V`), each nesting level reads
+  what is inside it twice, and the work doubled per level. A parser now counts the tokens it goes back over. Past 8 times the text's (and 64 more)
+  tokens it keeps what each call that counts for the nesting limit came to, a node or a failure, and takes it from there when the
+  same rule is asked at the same place in the same state. The time then grows with the text (`test/portable-work.ts`, rows `pairlist`, `pairops` and `readagain`; at the nesting limit `test/kept-calls.ts`). The generator prints
+  this only where a grammar has such a rule (`src/ir/kept-calls.ts`). **Limit:** where an operand is read again up to an earlier `:` (`Led.rebind`) nothing
+  is kept. TypeScript has it: conditionals with an arrow function, each nested between the `?` and the `:` of the next (`a ? a ? b : c => d : c => d`), take about 4.5
+  times the work per level (38,034 token reads at 6 levels, 788,138 at 8), as before. **Trigger:** such a text a person wrote, 5 levels deep. At most 4,096 results are held; the nodes are let go when the parse ends, and the list of numbers stays with the
+  parser for the next one (at most about 180 KB in TypeScript). **Not yet:** the recovering parse, so a text with an
+  error still doubles in a parser with `recovery` and in its documents (a text without one is read by the strict parse, which keeps), and a typed
+  parser (option `shape`). **Trigger:** the next change to kept calls.
 - Total parsing is an emit option: `emitParser(grammar, target, { recovery: true })` appends a
   region to the module, and its lexer takes a `total` flag (the default emission is unchanged; the
   recovery module's strict entries lex as the default module does; the TypeScript module also has
@@ -736,6 +746,11 @@ Take the tree from the root the parse returns, not from the calls of `node`: the
 of a text, and nodes of a reading that lost can stay in the builder. In `x => 1`, `node` is also called
 for `x` as an expression. The optional `checkpoint` and `restore` (Go `Checkpoint`, `Restore`) let a builder drop
 most of them, not all.
+
+Where nests are read again and again, a parser keeps what it read of them (below, *Nests read again*). A handle that `node`
+returned can then come back as a child of another node, and `restore` can be called with a later state than the last
+`checkpoint` gave: each of the two numbers at its largest since then, so that the kept nodes stay. A builder of your own
+keeps to this when both numbers only grow as nodes are added, and when it does not change a node it is handed as a child.
 
 `TT_NAMES` and `RULE_NAMES` give the names for the numbers of a leaf and of a node. A `Tok` says its
 `offset()`, its `end()` and its `kind()`; its fields are the parser's own. A leaf's text can be longer

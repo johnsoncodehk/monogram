@@ -464,9 +464,15 @@ const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
   'block value flow sequence': (d) => 'a: ' + wrap(d, '[ ', ' ]', 'x') + '\n',
 };
 const YAML_GROWTH = 1.5;
-const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string>; known: Record<string, string>; growth: number; chains?: Record<string, (d: number) => string>; chainBound?: Record<string, number>; unclosed?: typeof UNCLOSED }[] = [
+const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string>; known: Record<string, string>; growth: number; chains?: Record<string, (d: number) => string>; chainBound?: Record<string, number>; chainDepth?: number; unclosed?: typeof UNCLOSED }[] = [
   { name: 'exactnames', constructs: {}, known: {}, growth: GROWTH, unclosed: { 'list items': ['', '<ul><li>'] } },
   { name: 'operandonce', constructs: {}, known: {}, growth: GROWTH, unclosed: { 'an operator without its operand': ['', 'k=l+{'] } },
+  // (deep enough that the engine keeps what its calls came to at both depths: before that a text is read up to 9 times)
+  { name: 'pairlist', chainDepth: 8, constructs: {}, known: {}, growth: GROWTH, chains: { 'a list as the element or the key of a list': (d) => `${wrap(d, '[', ']', 'a')};` } },
+  { name: 'pairops', chainDepth: 8, constructs: {}, known: {}, growth: GROWTH, chains: { 'the same with an operator before and after': (d) => `${wrap(d, '[- ', ' + b, c : [a]]', 'a')};` } },
+  { name: 'readagain', chainDepth: 12, constructs: {}, known: {}, growth: GROWTH, chains: { 'a nest the caller reads again': (d) => `${wrap(d, 'a(', ')', 'a')};`, 'the same, token by token': (d) => `^${' a'.repeat(d)};` } },
+  // (the ends a pick keeps lend the levels back that a kept call needs spent: pick.algo.ts pickLend)
+  { name: 'picklevels', chainDepth: 12, constructs: {}, known: {}, growth: GROWTH, chains: { 'frames, each read twice to its end': (d) => `${wrap(d, '<|', '|}', '[a].')}` } },
   { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {}, growth: YAML_GROWTH },
   { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND, unclosed: TS_UNCLOSED },
   { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS, unclosed: UNCLOSED },
@@ -481,16 +487,16 @@ const GRAMMARS: { name: string; constructs: Record<string, (d: number) => string
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
-for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {}, unclosed = {} } of GRAMMARS) {
+for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {}, unclosed = {}, chainDepth = CHAIN_DEPTH } of GRAMMARS) {
   const grammar = (await import(existsSync(new URL(`../${name}.ts`, import.meta.url)) ? `../${name}.ts` : `./fixtures/${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
   const names = Object.keys(constructs), chainNames = Object.keys(chains), openNames = Object.keys(unclosed);
   // Two inputs per construct, in `names` order: depth 1, then depth DEEP; then two per chain, in
-  // `chainNames` order: depth CHAIN_DEPTH, then twice that; then two per unclosed text, in `openNames` order:
+  // `chainNames` order: depth chainDepth, then twice that; then two per unclosed text, in `openNames` order:
   // depth UNCLOSED_DEPTH, then twice that.
   const counts = await measure(grammar, gdir, [...names.flatMap((n) => [constructs[n]!(1), constructs[n]!(DEEP)]),
-    ...chainNames.flatMap((n) => [chains[n]!(CHAIN_DEPTH), chains[n]!(2 * CHAIN_DEPTH)]),
+    ...chainNames.flatMap((n) => [chains[n]!(chainDepth), chains[n]!(2 * chainDepth)]),
     ...openNames.flatMap((n) => { const [prefix, open] = unclosed[n]!; return [prefix + open.repeat(UNCLOSED_DEPTH), prefix + open.repeat(2 * UNCLOSED_DEPTH)]; })]);
   targets = [...counts.keys()];
   const growth = (cs: Count[], k: number) => {
@@ -501,7 +507,7 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   const [ref, ...others] = [...counts];
   const [refLabel, refCounts] = ref!;
   for (const [label, cs] of others) {
-    const diff = [...names, ...chainNames, ...openNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : k < names.length + chainNames.length ? [CHAIN_DEPTH, 2 * CHAIN_DEPTH] : [UNCLOSED_DEPTH, 2 * UNCLOSED_DEPTH]).flatMap((d, j) => {
+    const diff = [...names, ...chainNames, ...openNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : k < names.length + chainNames.length ? [chainDepth, 2 * chainDepth] : [UNCLOSED_DEPTH, 2 * UNCLOSED_DEPTH]).flatMap((d, j) => {
       // (Rust reads every text it refuses twice where the error names its exact place, and nowhere else: its parser keeps no extents, which tell
       // the others that a second run would find nothing, src/ir/place.algo.ts)
       const twice = label === 'rust' && k >= names.length + chainNames.length && exactPlace(grammar), one = refCounts[2 * k + j], a = twice && one ? { ...one, nodes: 2 * one.nodes } : one, b = cs[2 * k + j];
@@ -522,9 +528,9 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   for (const [label, cs] of counts) {
     chainNames.forEach((n, c) => {
       const k = names.length + c, half = accepted(cs[2 * k]), deep = accepted(cs[2 * k + 1]);
-      if (half == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth ${CHAIN_DEPTH} and ${2 * CHAIN_DEPTH}`, false, half == null ? `depth ${CHAIN_DEPTH} rejected` : `depth ${2 * CHAIN_DEPTH} rejected`); return; }
+      if (half == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth ${chainDepth} and ${2 * chainDepth}`, false, half == null ? `depth ${chainDepth} rejected` : `depth ${2 * chainDepth} rejected`); return; }
       const g = growth(cs, k), cb = chainBound[n] ?? CHAIN_GROWTH;
-      check(`${name} ${label}: ${n} — work per token at most ${cb === CHAIN_GROWTH ? 'doubles' : `×${cb}`} with the depth`, g <= cb, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${CHAIN_DEPTH}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * CHAIN_DEPTH} (×${g.toFixed(2)})`);
+      check(`${name} ${label}: ${n} — work per token at most ${cb === CHAIN_GROWTH ? 'doubles' : `×${cb}`} with the depth`, g <= cb, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${chainDepth}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * chainDepth} (×${g.toFixed(2)})`);
     });
   }
   for (const [label, cs] of counts) {
@@ -540,7 +546,7 @@ for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {
   if (openNames.length) summary.push(`${name}: ${openNames.length} unclosed texts, largest growth ×${Math.max(...openNames.map((_, u) => { const k = names.length + chainNames.length + u; return refCounts[2 * k + 1]!.nodes / refCounts[2 * k]!.nodes; })).toFixed(2)} (depth ${UNCLOSED_DEPTH} to ${2 * UNCLOSED_DEPTH})`);
   if (!names.length) continue;
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
-  summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow${chainNames.length ? `; ${chainNames.length} re-bind chains, largest growth ×${Math.max(...chainNames.map((_, c) => growth(refCounts, names.length + c))).toFixed(2)} (depth ${CHAIN_DEPTH} to ${2 * CHAIN_DEPTH})` : ''}`);
+  summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow${chainNames.length ? `; ${chainNames.length} re-bind chains, largest growth ×${Math.max(...chainNames.map((_, c) => growth(refCounts, names.length + c))).toFixed(2)} (depth ${chainDepth} to ${2 * chainDepth})` : ''}`);
 }
 // ── yaml, the TS parser's token reads ──
 // A recognized candidate builds nothing, so the nodes above cannot see recognition that repeats
