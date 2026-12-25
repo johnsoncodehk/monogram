@@ -3225,6 +3225,10 @@ const pathTest = (n: PathNode<GuardSet>, L: GuardLowering): string => {
 };
 /** A lookahead's body that moves back nowhere inside. */
 export const looksFlat = (body: Step[]): boolean => body.every((s) => (s.t === 'tok' ? s.hole === undefined : s.t === 'seq' ? looksFlat(s.steps) : ['lit', 'altlit', 'ahead', 'look', 'ctxWord', 'sameLine', 'adjacent'].includes(s.t)));
+/** Whether a lookahead begins with a test of the token at the position alone: where that refuses, nothing was taken, so there is nothing to put back. */
+export const looksFirst = (body: Step[]): boolean => body.length > 1 && (body[0]!.t === 'lit' || body[0]!.t === 'altlit' || body[0]!.t === 'ahead' || (body[0]!.t === 'tok' && body[0]!.hole === undefined));
+/** A printed test, denied. */
+export const refuses = (test: string): string => (/ (\|\||&&) /.test(test) ? `!(${test})` : `!${test}`);
 /** A lookahead that reads the token at the position alone. */
 export const looksOne = (body: Step[]): boolean => looksFlat(body) && body.every((s) => s.t !== 'look' && s.t !== 'seq') && body.slice(0, -1).every((s) => s.t === 'ahead' || s.t === 'sameLine' || s.t === 'adjacent');
 /** The lookaheads that say what is WANTED: one the parse goes on only where it matches, or one denied inside another (and that other). */
