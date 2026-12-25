@@ -1274,13 +1274,15 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const states = ts[0]!.slice(1);
       // the strict Doc over each prefix of the trace: where the text parses strictly before and after
       // the last edit, the total document reused what the strict Doc reused
+      // (or more: rows below an operator rule are made in an edit's parse and not on opening, and the total document has parsed the rest of
+      // the text again behind each unclosed template or comment, where the strict Doc kept the rows it opened with. Made on opening too: equal)
       const strictRuns = r.editBatch(trace.batches.map((_, k) => JSON.stringify({ init: trace.init, batches: trace.batches.slice(0, k + 1) })), true);
       const vvu: number[] = [];
       states.forEach((st, k) => {
         const prev = ts[0]![k]!, a = strictRuns[k]!.align;
         if (!strictTree(prev) || !strictTree(st)) return;
         vvu.push(st.u);
-        if (a?.reused !== st.u) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
+        if (!a || a.reused > st.u) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
       });
       // the edit relexed to the end of input when its window holds every token from the edit on
       const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;

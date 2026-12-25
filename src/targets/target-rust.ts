@@ -3947,7 +3947,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // the farthest refused piece is read only by the strict error of total parsing (reject_diag)
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
-  if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); if (hasAdjacentSteps(ir)) rsLib('adjacent'); if (hasFollowSteps(ir)) rsLib('follow'); }
+  if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); if (REC_ROWS_RS) ir.forms.siteShared.forEach((b, id) => { if (b) rsLib(`sub_${id}_s`); }); if (hasAdjacentSteps(ir)) rsLib('adjacent'); if (hasFollowSteps(ir)) rsLib('follow'); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
     return rdRule(r, ir, ids, ar);
