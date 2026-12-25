@@ -5815,14 +5815,18 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   // A document's recovering parse calls a rule's recording form (a site callee's through its site: the old row
   // there adopted, or its row made), unless a re-bind is open; its row id by the rule's id (0: none).
   const recRid: [number, number][] = [];
-  let recRule = '';
+  let recRule = '', recBp = '', recSh = '';
   if (REC_ROWS_RS) {
     const arms: string[] = [];
     for (const [k, name] of nc.rule) if (SITE_FORMS_RS.rules.has(name)) {
       const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
-      arms.push(`${k} => return ${rid > 0 ? `self.p.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, false)` : `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`},`);
+      arms.push(`${k} => return ${rid > 0 ? `self.p.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, false)` : SITE_PRATT_RS.has(name) ? onEditRs('self.p', `self.p.${rsLib('call_rule')}(Parser::parse_${name})`, `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`) : `self.p.${rsLib('call_rule')}(Parser::sparse_${name})`},`);
     }
+    // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditRs)
+    const onRec = (on: string, as: string[]): string => (as.length === 0 ? '' : `\n        if self.p.st.rec && self.p.st.held && self.p.st.rb == 0 { match ${on} { ${as.join(' ')} _ => {} } }`);
+    recBp = onRec('r', nc.bp.filter(([, name]) => SITE_FORMS_RS.rules.has(name)).map(([k, name]) => `${k} => return self.p.${rsLib('call_rule')}(|p| p.${name}_sbp(bp as i64)),`));
+    recSh = onRec('i', nc.shared.filter(([, i]) => SITE_FORMS_RS.shared[i]).map(([k, i]) => `${k} => return self.p.${rsLib(`sub_${i}_s`)}(),`));
     if (arms.length) recRule = `\n        if self.p.st.rec && self.p.st.rb == 0 { match r { ${arms.join(' ')} _ => {} } }\n       `;
   }
   const iterBody = recRowsRs(ir)?.iter ? ENTRY_ITER_RS : '';
@@ -5845,11 +5849,11 @@ ${decls.join('')}${shared.recoveryFamily(ir, true, verify, recRowsRs(ir)).split(
     fn en_in_set(&self, k: isize, lid: isize, kid: isize) -> bool { let (k, l, c) = (k as usize, &TOKEN_SETS[lid as usize], &TOKEN_SETS[TOKEN_SET_KID + kid as usize]); (l[k >> 5] | c[k >> 5]) & (1 << (k & 31)) != 0 }
     fn en_look(&mut self, id: isize) -> bool { ${dLook} }
     fn en_rule(&mut self, r: isize) -> bool {${recRule} ${dRule} }
-    fn en_bp(&mut self, r: isize, bp: isize) -> bool {${nc.bp.length ? `
+    fn en_bp(&mut self, r: isize, bp: isize) -> bool {${recBp}${nc.bp.length ? `
         let n: Option<Spanned<B::H>> = ${dBp};
         match n { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false }` : ` ${dBp}`}
     }
-    fn en_shared(&mut self, i: isize) -> bool { ${dShared} }
+    fn en_shared(&mut self, i: isize) -> bool {${recSh} ${dShared} }
     fn en_tpl(&mut self, hole: isize) -> bool {${nc.tpl.length ? `
         let n: Option<Spanned<B::H>> = ${dTpl};
         match n { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false }` : ` ${dTpl}`}

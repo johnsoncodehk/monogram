@@ -1530,7 +1530,9 @@ function parse${r.name}${X}(): boolean {
   return _n !== b;
 }`,
   };
-  return prattShell(r, ir, ids, L);
+  const out = prattShell(r, ir, ids, L);
+  // (the loop's row length is kept where an exit puts it back: a rule with no refused operator has none)
+  return out.includes(undoB) ? out : out.replace(', tB = _tn', '');
 }
 
 /** The parse engine: the builder protocol, the child stack, the step helpers in building and
@@ -3408,7 +3410,11 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
   // (the recording forms the recovering parse of a document calls: by rule id)
   const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
   const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
-  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
+  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = SITE_PRATT.has(name) ? `() => ${onEditTs(`parse${name}W()`, `parse${name}S()`)}` : `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
+  // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditTs)
+  const recBp = REC_ROWS ? nc.bp.filter(([, name]) => SITE_FORMS.rules.has(name)) : [], recSh = REC_ROWS ? nc.shared.filter(([, i]) => SITE_FORMS.shared[i]) : [];
+  const onRec = (on: string, arms: string[]): string => (arms.length === 0 ? '' : `if (_rec && _rb === 0 && _ob !== null) switch (${on}) {${arms.join('')} }
+  `);
   const iterFn = recRowsTs(ir)?.iter ? ENTRY_ITER : '';
   if (recRowsTs(ir)?.iter && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `const _RNAMES: string[] = ${J(withReservedRules(ar).ruleNames)};
@@ -3428,11 +3434,11 @@ function enRule(r: number): boolean {${REC_ROWS ? `
   ${disp('r', nc.rule, (r) => `parse${r}W`, (f) => `${f}()`)}
 }
 function enBp(r: number, bp: number): boolean {
-  ${nc.bp.length ? disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`) : `// Without a Pratt rule the interpreter never reaches enBp: it throws naming its arguments.
+  ${onRec('r', recBp.map(([k, name]) => ` case ${k}: return ${name}_bpS(bp);`))}${nc.bp.length ? disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`) : `// Without a Pratt rule the interpreter never reaches enBp: it throws naming its arguments.
   throw new Error('recovery: no Pratt rule (rule ' + r + ', binding power ' + bp + ')');`}
 }
 function enShared(i: number): boolean {
-  ${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
+  ${onRec('i', recSh.map(([k, i]) => ` case ${k}: return sub${i}S();`))}${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
 }
 function enTpl(hole: number): boolean {
   ${tplDisp(nc.tpl, false)}

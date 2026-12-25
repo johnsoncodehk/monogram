@@ -4754,15 +4754,19 @@ function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
   // A document's recovering parse calls a rule's recording form (a site callee's through its site: the old row
   // there adopted, or its row made), unless a re-bind is open; its row id by the rule's id (0: none).
   const recRid: [number, number][] = [];
-  let recRule = '';
+  let recRule = '', recBp = '', recSh = '';
   if (E) {
     const arms: string[] = [];
     for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) {
       const rid = rowIdOf(ir.sites!, name) ?? 0;
       if (rid > 0) recRid.push([k, rid]);
-      const c = `p.${goLib('callRule')}(p.sparse${name}())`;
+      const c0 = `p.${goLib('callRule')}(p.sparse${name}())`, c = SITE_PRATT_GO.has(name) ? onEditGo(`p.${goLib('callRule')}(p.parse${name}())`, c0) : c0;
       arms.push(`\n\t\tcase ${k}: return ${rid > 0 ? `p.site(func() bool { return ${c} }, ${rid}, false)` : c}`);
     }
+    // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditGo)
+    const onRec = (on: string, as: string[]): string => (as.length === 0 ? '' : `\n\tif p := rv.p; p.rec && p.held${hasRebind(ir) ? ' && p.rb == 0' : ''} {\n\t\tswitch ${on} {${as.join('')}\n\t\t}\n\t}`);
+    recBp = onRec('r', nc.bp.filter(([, name]) => SITE_FORMS.rules.has(name)).map(([k, name]) => `\n\t\tcase ${k}: return p.${goLib('callRule')}(p.sbp_${name}(bp))`));
+    recSh = onRec('i', nc.shared.filter(([, i]) => SITE_FORMS.shared[i]).map(([k, i]) => `\n\t\tcase ${k}: return p.${goLib(`sub${i}S`)}()`));
     if (arms.length) recRule = `\n\tif p := rv.p; p.rec${hasRebind(ir) ? ' && p.rb == 0' : ''} {\n\t\tswitch r {${arms.join('')}\n\t\t}\n\t}`;
   }
   const iterBody = E && recRowsGo(ir)?.iter ? ENTRY_ITER_GO : '';
@@ -4790,10 +4794,10 @@ func (rv *${RV}) enLook(id int) bool {
 func (rv *${RV}) enRule(r int) bool {${E ? recRule : ''}
 	${disp('r', 'ntRule', E ? 'func(*engine) int32' : 'func(*parserW) (spanned, bool)', nc.rule, (r) => (E ? `parse${r}` : `parse${r}W`), (c) => callR(c('')))}
 }
-func (rv *${RV}) enBp(r, bp int) bool {
+func (rv *${RV}) enBp(r, bp int) bool {${recBp}
 	${disp('r', 'ntBp', E ? 'func(*engine, int) int32' : 'func(*parserW, int) (spanned, bool)', nc.bp, (r) => (E ? `bp_${r}` : `bpW_${r}`), (c) => callR(c('bp')))}
 }
-func (rv *${RV}) enShared(i int) bool {
+func (rv *${RV}) enShared(i int) bool {${recSh}
 	${disp('i', 'ntShared', `func(*${PT}) bool`, nc.shared, (i) => goLib(`sub${i}${E ? '' : 'W'}`), (c) => c(''))}
 }
 func (rv *${RV}) enTpl(hole int) bool {
