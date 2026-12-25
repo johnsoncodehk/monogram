@@ -263,6 +263,7 @@ class Lowering {
   // they are one region per delimiter.
   multiLine(t: TokenDecl, e: EmbedOf | undefined, lead: Lowered): TmRule[] {
     const parts = Lowering.delimited(t.pattern);
+    if (!parts && e?.forceClose) throw new Error(`embeds: the entry for token '${t.name}' has \`forceClose\`, and the token is not written open, body, close: it has no closing line`);
     if (!parts) return [];
     // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
     const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
@@ -270,7 +271,7 @@ class Lowering {
       const what = e && `${Lowering.embedWord(e)} value ${quoteScope(p.open)?.split('.').pop() ?? p.open}`;
       const lines = e && Lowering.contentPatterns(e, p.close);
       const content = e && [{ role: `${what} closing line`, match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close), patternsRole: Lowering.listRole(e, p.close) } } },
-        ...'when' in e && e.forceClose ? [{ role: `${what} lines before the closing one`, begin: '\\G', while: `(?:^|\\G)(?!${tokenPatternToRegex(p.body)}${escapeRegex(p.close)})`, patterns: lines!, patternsRole: Lowering.listRole(e, p.close) }] : lines!];
+        ...e.forceClose ? [{ role: `${what} lines before the closing one`, begin: '\\G', while: `(?:^|\\G)(?!${tokenPatternToRegex(p.body)}${escapeRegex(p.close)})`, patterns: lines!, patternsRole: Lowering.listRole(e, p.close) }] : lines!];
       // the region after the item's other parts on its line, or (`continued`) the item's last part alone on a later line
       const roles = e && { role: `${what} lines${lead.re === '\\s*' ? ' continued' : ''}`, patternsRole: `${what} lines content` };
       if (e && frame) return { at: lead.caps.length + 2, rule: {
@@ -754,6 +755,7 @@ class Lowering {
 
   textToken(t: TokenDecl, ctx: Ctx): TmRule {
     const e = this.embedOf(t.name, ctx.path);
+    if (e?.forceClose) fail(ctx.who, `embeds: the entry for token '${t.name}' has \`forceClose\`, which only an attribute's value has: the token is read as text`);
     const parts = Lowering.delimited(t.pattern);
     if (e && parts && parts.length === 1) {
       const [p] = parts;

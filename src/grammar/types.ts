@@ -273,7 +273,11 @@ export interface ContentEmbed {
   // `<!-- @strictTemplates true -->`: `@`, a name, a JSON value). TextMate only, on a markup grammar's top-level
   // comment (its comment token `within` the entry rule); refused elsewhere.
   head?: { pattern: TokenPattern; scope?: string }[];
-  tag?: never; when?: never; lang?: never; forceClose?: never; languageWhen?: never; valuePatterns?: never; valueScope?: never;
+  // As an attribute value's (`AttrValueEmbed`): the line that holds the token's close delimiter is drawn on its own, so a
+  // region the embedded grammar leaves open (`const a =` before the closing quote) ends with the value. Needs a token
+  // written open, body, close.
+  forceClose?: true;
+  tag?: never; when?: never; lang?: never; languageWhen?: never; valuePatterns?: never; valueScope?: never;
 }
 
 /**

@@ -81,7 +81,7 @@ export default defineGrammar({
     // ... in a language that can hold the close: a force-close body. `pugish` is a value `tpl` lists itself, `exprish` names `scr`'s default
     { token: BlockText, tag: '*', lang: { pugish: 'text.pugish', exprish: 'source.expr' }, forceClose: true },
     // a directive's value is an expression
-    { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
+    { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded', forceClose: true },
     // a top-level comment `<!-- @name value -->`: `@` and the name in their scopes, the value an expression (another is plain)
     { token: Comment, within: Document, language: 'source.expr', head: [{ pattern: star(space) }, { pattern: '@', scope: 'punctuation.definition.option' },
       { pattern: plus(oneOf(range('a', 'z'))), scope: 'keyword.other.option' }, { pattern: followedBy(space) }] },

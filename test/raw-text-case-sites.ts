@@ -203,7 +203,7 @@ if (official) {
 const heading = (l: string) => ({ match: '(?:^|\\G)#\\s+(\\w+)\\s*$', captures: { 1: { name: `entity.name.section.${l}` } } });
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
-  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '^\\s*(::)', captures: { 1: { name: 'keyword.line.expr' } } }, { match: '\\w+', name: 'variable.expr' }] },
+  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '^\\s*(::)', captures: { 1: { name: 'keyword.line.expr' } } }, { begin: '\\[\\[', end: '\\]\\]', name: 'meta.open.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] }, { match: '\\w+', name: 'variable.expr' }] },
   'source.cssish': { scopeName: 'source.cssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'source.scssish': { scopeName: 'source.scssish', patterns: [heading('scssish'), { begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
@@ -316,6 +316,12 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
 // An attribute whose value embeds a language, in the markup body's tags.
 embedCheck('attribute embed: `css="color: red"` in the template body embeds its language',
   sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
+// A directive's value over several lines whose expression is still open (`[[`) at the closing quote (`forceClose`).
+{
+  const src = '<tpl>\n<i @go="\n [[ qa\n" b="after"></i>\n</tpl>';
+  embedCheck('directive value, forceClose: an expression left open ends with the value',
+    sfcScopes(src, 'qa').includes('meta.open.expr') && !sfcScopes(src, 'after').includes('meta.open.expr') && sfcScopes(src, 'after').some(x => x.startsWith('string.quoted')));
+}
 // A raw-text element in the markup body has its own token's embeds: a block's `lang` dialects do not follow it there.
 {
   const src = '<tpl>\n<sty lang="scssish">\nqa\n</sty>\n<sty lang="scssish">qb</sty>\n</tpl>\n<sty lang="scssish">\nqc\n</sty>';
