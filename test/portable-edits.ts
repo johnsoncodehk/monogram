@@ -660,6 +660,8 @@ const CUT_IN_NAME: BrokenReuse = { name: 'a raw body cut to nothing by an edit i
 // The other way round, from a document opened with the cut (Rust: no strict error at all was left).
 const CUT_FROM_NAME: BrokenReuse = { name: 'a raw body no longer cut to nothing after an edit in the close tag\'s name', init: 'component C() { <style></stylee x }', batches: [[[30, 31, '']], [[30, 30, 'e']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
+  // Nodes of no token beside nodes with some (`[,,a;,]`), moved, broken and mended: a row for one would start where the next row does.
+  nestedprogram: [{ name: 'nodes of no token in a list', init: '[a;{b;}c;,,(d;)e;,,] f;', batches: [[[0, 0, 'g;']], [[11, 11, ',']], [[4, 4, '(']], [[4, 5, '']], [[11, 12, '']], [[21, 21, ',']], [[2, 2, '[,']], [[2, 4, '']]] }],
   elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME, CUT_FROM_NAME],
   'textdialect-tagstart': [NOT_CUT, CLOSE_NOT_CUT],
   tagdialect: [MEND_BY_EDIT],

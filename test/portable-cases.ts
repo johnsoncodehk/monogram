@@ -2010,8 +2010,8 @@ export const CASES: Case[] = [
   {
     // An entry rule that a rule calls (fixtures/nestedprogram.ts): the edits gate's documents over it.
     grammar: 'nestedprogram', path: './fixtures/nestedprogram.ts',
-    accept: ['', 'a;', '{}', '{a; b;} c;', '{a; (b;) c;} (d;) e;', '({a; {b;}} c;)'],
-    reject: ['a', '{a;', 'a;}', '{a;)', '(a;}', '{a; b; c;'],
+    accept: ['', 'a;', '{}', '{a; b;} c;', '{a; (b;) c;} (d;) e;', '({a; {b;}} c;)', '[a;,b; c;,]'],
+    reject: ['a', '{a;', 'a;}', '{a;)', '(a;}', '{a; b; c;', '[a;'],
   },
   {
     // An indent grammar with a reuse plan (a `many(Item)` entry) whose items read a token's comment
