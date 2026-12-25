@@ -659,6 +659,9 @@ const CLOSE_NOT_CUT: BrokenReuse = { name: 'a close tag with a `<` in it that re
 const CUT_IN_NAME: BrokenReuse = { name: 'a raw body cut to nothing by an edit in the close tag\'s name', init: 'component C() { <style></style x }', batches: [[[25, 25, 's']], [[25, 26, '']], [[30, 30, 'e']], [[30, 31, '']]] };
 // The other way round, from a document opened with the cut (Rust: no strict error at all was left).
 const CUT_FROM_NAME: BrokenReuse = { name: 'a raw body no longer cut to nothing after an edit in the close tag\'s name', init: 'component C() { <style></stylee x }', batches: [[[30, 31, '']], [[30, 30, 'e']]] };
+// The strict verdict of a text with a cut raw body is asked over the first 64 tokens after the last one at level zero, and a page has more in one element:
+// a row that starts at the 65th was adopted without a step forward, for ever (Go and Rust: memory to the end, one key).
+const VERDICT_WINDOW: BrokenReuse = { name: 'a raw body cut far behind the start of the element around it', init: `<div>${'<p>x</p>'.repeat(12)}<textarea>x</textare\n</div>\n`, batches: [[[121, 121, 'a']], [[121, 122, '']]] };
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   elementdialect: [MEND_BY_EDIT, cutEdits('a raw body cut and not', 'component C() { <a><style>a {}', ' b', '<b/></a> <c/> }', 'style'), CUT_IN_NAME, CUT_FROM_NAME],
   'textdialect-tagstart': [NOT_CUT, CLOSE_NOT_CUT],
@@ -693,7 +696,7 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
   // html 11851 -> 12416 (land/quotes): while `id="` and `id="s` are typed the value ends at its line's end, not at the next quote of the
   // page, so the elements behind it keep their rows.
-  html: [FROM_EMPTY, cutEdits('a raw body cut and not', '<div><textarea>a', 'b', '<p>c</p></div>', 'textarea'), MANY_CUTS,
+  html: [FROM_EMPTY, cutEdits('a raw body cut and not', '<div><textarea>a', 'b', '<p>c</p></div>', 'textarea'), MANY_CUTS, VERDICT_WINDOW,
     // (lex-family.ts lexQuoteCut: the edit is far behind the open quote, whose end it moves: relexCutsHold asks each of them again)
     { name: 'an open quote whose second one is typed far behind it', init: '<div><a b="c <p>d</p></div>', batches: [[[17, 17, '"']], [[17, 18, '']], [[18, 18, '"']], [[18, 19, '']], [[17, 17, '>']], [[17, 17, '"']]] },
     typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 12416)],
