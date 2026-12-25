@@ -4,7 +4,7 @@
 // instantiates it.
 
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
-import { hasNudCuts, hasRebind, hasSharedStart, looksFlat, type ParserIR } from './parser-ir.ts';
+import { hasNudCuts, hasRebind, hasSharedStart, hasTplSite, looksFlat, type ParserIR, tplSite } from './parser-ir.ts';
 import { inKey } from './kept.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
@@ -16,9 +16,45 @@ export const cfmCells = (ir: ParserIR): number => keyCells(ir) + (keepsReach(ir)
 // are the trail's (trail-family.ts).
 const cfmExterns = (ir: ParserIR): Fn[] => [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmCtx(), CM.cfmBud(), CM.cfmLeft(), CM.cfmTake(), ...(inKey(ir, 'failmemo', 'name') ? [CM.cfmMk()] : []),
   ...(keepsReach(ir) ? [CM.reachIn(), CM.reachOut()] : []), ...(ir.slash ? [CM.lgLen(), CM.lgAt(), CM.lgSet(), CM.lgPush(), CM.relexOff()] : [])];
+/** Everything kept that running `body` (steps) can meet: the failure memo's sites (their numbers: a rule's candidates, a
+ *  template's, those written on steps) and the rules whose ends are kept (ParserIR.memo). A rule the plan does not hold: '?', something kept for all we know. */
+export function keptIn(ir: ParserIR, body: unknown): Set<number | string> {
+  const got = new Set<number | string>(), done = new Set<object>(), rules = new Map(ir.rules.map((r) => [r.name, r]));
+  const sites = (x: unknown): void => { if (typeof x === 'number') got.add(x); else if (Array.isArray(x)) x.forEach(sites); };
+  const rule = (name: string): void => {
+    const r = rules.get(name);
+    if (r === undefined) { got.add('?'); return; }
+    if (ir.memo?.some((m) => m === name)) got.add(name);
+    Object.values(ir.failMemo.of.get(name) ?? {}).forEach(sites);
+    walk(r);
+  };
+  const hole = (name: string): void => { for (const cooked of [false, true]) if (hasTplSite(ir, name, cooked)) got.add(tplSite(ir, name, cooked)); rule(name); };
+  const walk = (x: unknown): void => {
+    if (typeof x !== 'object' || x === null || done.has(x)) return;
+    done.add(x);
+    const s = x as { t?: string; name?: string; id?: number; hole?: string; nudTplHole?: string; postfixTplHole?: string; fmemo?: number; fmemos?: (number | null)[] };
+    if (s.t === 'rule' || s.t === 'ruleBp') rule(s.name!);
+    if (s.t === 'look') walk(ir.lookaheads[s.id!]);
+    for (const h of [s.hole, s.nudTplHole, s.postfixTplHole]) if (h !== undefined) hole(h);
+    sites(s.fmemo); sites(s.fmemos);
+    for (const [k, v] of x instanceof Map ? x : Object.entries(x)) if (k !== 'src') walk(v);   // (src: the grammar's own node)
+  };
+  walk(body);
+  return got;
+}
 /** Whether a kept failure (here) or end (pick-family.ts) says how far its attempt came (candmemo.algo.ts HOW FAR): the errors name their exact
- *  place, and a lookahead of more than plain tokens may have kept it. */
-export const keepsReach = (ir: ParserIR): boolean => ir.guards !== undefined && (hasFailMemo(ir) || (ir.memo?.length ?? 0) > 0) && ir.lookaheads.some((b) => !looksFlat(b));
+ *  place, and an attempt inside a lookahead of more than plain tokens may be kept. (True as well where the walk over the whole plan misses
+ *  something kept: then it cannot tell what a lookahead meets.) */
+const reaches = new WeakMap<object, boolean>();
+export const keepsReach = (ir: ParserIR): boolean => {
+  if (ir.guards === undefined) return false;
+  let r = reaches.get(ir.rules);
+  if (r === undefined) {
+    const looks = ir.lookaheads.filter((b) => !looksFlat(b));
+    reaches.set(ir.rules, r = looks.length > 0 && (keptIn(ir, looks).size > 0 || keptIn(ir, ir.rules.map((r) => ({ t: 'rule', name: r.name }))).size < ir.failMemo.n + (ir.memo?.length ?? 0)));
+  }
+  return r;
+};
 /** Whether the engine holds the memo: the grammar has a site, or a re-bind (which closes the memo under a cap). */
 export const hasFailMemo = (ir: ParserIR): boolean => ir.failMemo.n > 0 || hasRebind(ir);
 // `recovery`: the parser that recovers (with a log, its extents put aside are held: trail.algo.ts HELD EXTENTS).

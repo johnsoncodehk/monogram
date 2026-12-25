@@ -3645,6 +3645,7 @@ type MemoSite = Kept<number> | null;
 export type MemoSites = { alt: MemoSite[]; nud: MemoSite[]; led: MemoSite[]; tpl: MemoSite; postTpl: MemoSite };
 export type FailMemoPlan = { n: number; of: Map<string, MemoSites>; tpl: Map<string, Kept<number>> };
 const tplKey = (hole: string, cooked: boolean): string => `${hole} ${cooked}`;
+export const hasTplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked: boolean): boolean => ir.failMemo.tpl.has(tplKey(hole, cooked));
 /** The site of a template whose holes `hole` parses; `cooked`: each piece must have a cooked value. */
 export const tplSite = (ir: Pick<ParserIR, 'failMemo'>, hole: string, cooked = false): Kept<number> => {
   const site = ir.failMemo.tpl.get(tplKey(hole, cooked));
