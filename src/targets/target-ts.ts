@@ -1379,7 +1379,9 @@ const ${r.name}_PRE_TGT = ${set(ops.pre)};`;
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRuleW's nudClose).
 const NUD_FAIL_TS = '{ return nudNone(); }';
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, m: 'w' | 's' = 'w'): string {
-  const rec = m === 's', X = rec ? 'S' : 'W', keepT = rec ? ' const tn = _tn;' : '', undoT = rec ? ' _tn = tn;' : '', undoB = rec ? ' _tn = tB;' : '', down = rec ? '_rowsDown(t0, tn); ' : '', dropT = rec ? '{ _n = c; _tn = tn; }' : '_n = c;';
+  // (rec: the recording form: the row table's length kept where an attempt is undone and the parse goes on, or where a rule that fails clean
+  // fails. Where an operator or a prefix one refuses its operand it is left: such a rule does not fail clean, and its callers take the whole mark.)
+  const rec = m === 's', X = rec ? 'S' : 'W', keepT = rec ? ' const tn = _tn;' : '', undoT = rec ? ' _tn = tn;' : '', down = rec ? '_rowsDown(t0, tn); ' : '', dropT = rec ? '{ _n = c; _tn = tn; }' : '_n = c;';
   // Slash forms (trail.algo.ts): a rule that reaches a read hooks its NUD candidates (candTs) and puts
   // the log back when its NUD fails.
   const sl = slashReaders(ir)?.rules.has(r.name) ?? false;
@@ -1421,26 +1423,26 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, m: 'w' | 's' = '
     // (with the trail: the committed arm that matched is settled and kept, its mark popped: won(true, ..))
     nudCut: (c) => `{ const c = ${markTs(c)}, pc = cutHit; cutHit = false;${keepT}${memoOpenTs(c.site)} const ok = ${memoCondTs(c.site, c.cond, 'save', 'cfmEndCut')}; const h = cutHit; cutHit = pc;
     if (h) { if (ok) { ${c.slash ? 'won(true, bestPos, _mks.pop()!); ' : ''}${seqFin(c)};${setNud(c)} return true; }${droppedTs()} ${backTs(c)}(save); _n = b;${rec ? ' _tn = t0;' : ''} return nudNone(); }
-    if (ok && ${beatsTs(c)}) { ${down}${won(c, seqFin(c))}${PLACE ? ` unread(save); } else { _n = c;${undoT} back(save); }` : ` } else ${dropT} ${backTs(c)}(save);`} }`,
+    if (ok && ${beatsTs(c)}) { ${won(c, seqFin(c))}${PLACE ? ` unread(save); } else { _n = c;${undoT} back(save); }` : ` } else ${dropT} ${backTs(c)}(save);`} }`,
     prefixForm: `${r.name}_PRE_FORM[${T.lid('t')}]!`,
     prefix: (c, commit) => { const back = `${commit ? 'back' : backTs(c)}(save);`; return `${commit ? '' : '  '}{ const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined${preCap && ` && ${preCap}`}) {
-      ${commit ? 'const save = pos, b = _n;' : `const c = ${markTs(c)};`}${keepT}
+      ${commit ? 'const save = pos, b = _n;' : `const c = ${markTs(c)};${keepT}`}
       leafSlotW('$operator', t);
       pos++;
       if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bp${X}(pbp)`))}) {
-        if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(${T.lid('t')})) {${commit ? '' : droppedTs()} ${back} _n = b;${undoT} _capped = false; return false; }
+        if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(${T.lid('t')})) {${commit ? '' : droppedTs()} ${back} _n = b; _capped = false; return false; }
         ${commit ? `${finPTs(r.name, `nud${c.i}`, 'b')}; _form = ${c.form}; _tail = ${c.tail}; _capped = ${c.capped}; return true;`
         : `if (${beatsTs(c)}) { ${down}${won(c, leafFin(c))} } else ${dropT}`}
       }${commit ? '' : ` else ${dropT}`}
-      ${back}${commit ? ` _n = b;${undoT}` : ''}
+      ${back}${commit ? ' _n = b;' : ''}
     } }`; },
     dispatch: dispatchTsL('t'),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node (the
     // one slot at b), form, tail and capped flag; failing, no node and the frame's empty state.
     committed: (conds, body, returns) => commitTs(conds, body, NUD_FAIL_TS, returns),
     commitLeaf: (i, s) => `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${s.form}; _tail = ${s.tail}; return true; }`,
-    commitSeq: (c) => `{ const s = pos, b = _n;${keepT}${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 's')}${c.nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${c.i}`, 'b', 's')};${setNud(c)} return true; }${c.undo ? ' back(s); _n = b;' : ''}${undoT} }`,
+    commitSeq: (c) => `{ const s = pos, b = _n;${c.undo ? keepT : ''}${memoOpenTs(c.site)} if (${memoCondTs(c.site, c.cond, 's')}${c.nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${c.i}`, 'b', 's')};${setNud(c)} return true; }${c.undo ? ` back(s); _n = b;${undoT}` : ''} }`,
     commitFail: NUD_FAIL_TS,
     nudEnd: '}',
     commitSw: commitSwTs('t'),
@@ -1479,7 +1481,7 @@ ${kids.map((k) => `      case ${k}:
     if (!tailClosed && ${T.kid('t')} === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(${site}, parse${hole}W${tplArgTs(SHAPE?.nudTemplates.get(SHAPE.armId(r.name, F.tpl.key)))})`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ` && !${T.nl('t')}` : ''}) {
-      if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b;${undoB} return false; }
+      if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
       leafSlotW('$operator', t); pos++; ${finPTs(r.name, 'postop', 'b')}; tailClosed = true; form = ${F.post}; continue;
     }`,
     noBinary: `    break;
@@ -1488,13 +1490,13 @@ ${kids.map((k) => `      case ${k}:
     binary: `${ids.gtComps.length === 0 ? `    const opLid = ${T.lid('t')}, info = row; _opN = 1; _opEnd = ${T.end('t', 'pos')};` : `    let opLid = ${T.lid('t')}, info = row;
     if ((row & ${OP_ROW.lead}) !== 0) { opLid = _opLid(t); info = ${r.name}_ROW[opLid]!; } else { _opN = 1; _opEnd = ${T.end('t', 'pos')}; }`}
     if ((info & ${OP_ROW.bpMask}) <= minBp) break;
-    if (${B.refuse}) { _n = b;${undoB} return false; }
+    if (${B.refuse}) { _n = b; return false; }
     const ledSave = pos;${keepT}
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
     if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bp${X}(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1;${undoT}${B.once ? ` if (${B.once}) { _capped = true; _form = form; return true; }` : ''} break; }${B.refuseRight ? `
-    if (${B.refuseRight}) { back(ledSave); _n = b;${undoB} return false; }` : ''}
+    if (${B.refuseRight}) { back(ledSave); _n = b; return false; }` : ''}
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${B.form}; return true; }
     form = ${B.form};${prattTail(r) === 'none' ? '' : ' tailClosed = true;'}
@@ -1504,7 +1506,7 @@ function parse${r.name}${X}(): boolean {
   return ${r.name}_bp${X}(${bp ? '0' : ''});
 }`,
     bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bp${X}(${bp ? 'minBp: number' : ''}): boolean {
-  const b = _n${rec ? ', tB = _tn' : ''}${sl ? ', m = _lg.length' : ''};${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
+  const b = _n${sl ? ', m = _lg.length' : ''};${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
   if (!${r.name}_nud${X}(${nudBp ? 'minBp' : ''})) ${sl ? '{ if (_lg.length > m) undo(m); return false; }' : 'return false;'}
   let form = _form;
   if (_capped) return true;   // an assignment-level arrow admits no led${tail === 'none' ? '' : `
@@ -1531,9 +1533,7 @@ function parse${r.name}${X}(): boolean {
   return _n !== b;
 }`,
   };
-  const out = prattShell(r, ir, ids, L);
-  // (the loop's row length is kept where an exit puts it back: a rule with no refused operator has none)
-  return out.includes(undoB) ? out : out.replace(', tB = _tn', '');
+  return prattShell(r, ir, ids, L);
 }
 
 /** The parse engine: the builder protocol, the child stack, the step helpers in building and

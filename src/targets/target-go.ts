@@ -2350,8 +2350,8 @@ function rdRuleGo(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, E: G
 }
 
 function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, E: GoBuild, rec = false): string {
-  // (rec: the recording form: the row table's length kept where the arena's is, and put back with it; tB the operator loop's, t0 the frame's)
-  const keepT = rec ? 'tn := p.tn; ' : '', undoT = rec ? '; p.tn = tn' : '', undoB = rec ? 'p.tn = tB; ' : '';
+  // (rec: the recording form: the row table's length kept where the arena's is, and put back with it; t0 the frame's. Not where an operand is refused: target-ts.ts prattRuleW)
+  const keepT = rec ? 'tn := p.tn; ' : '', undoT = rec ? '; p.tn = tn' : '';
   RECORDING_GO = rec;
   // `won` records the node just finished as the best so far and moves the checkpoint past it;
   // `lost` drops what the arm built.
@@ -2454,18 +2454,18 @@ ${lvDeclGo(E.recv, r.lv?.postfixTpl, E.res(nv, 'ok'), E.ty, () => `p.matchTempla
 ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${F.tpl.form}; continue LedLoop`)}
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
-\t\t\tif row&${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${undoB}return ${E.none} }
+\t\t\tif row&${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { return ${E.none} }
 \t\t\tsb := len(p.scratch); ${E.push('left')}; ${E.leaf(op, 't')}; p.pos++; tailClosed = true
 \t\t\tleft = ${fin}; form = ${F.post}; continue
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
     binary: `${goRowOpRead(r, ids, E.spans, F.lid)}
-\t\tif ${B.refuse} { ${undoB}return ${E.none} }
+\t\tif ${B.refuse} { return ${E.none} }
 \t\tledSave := p.pos; ${keepT}sb := len(p.scratch)
 \t\t${E.push('left')}; ${E.leaf(op, 't', 'opEnd')}
 \t\tp.pos += opN
 ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}(${a})`, 'infoRbp')}
-\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]${undoT}; ${B.once ? `if ${B.once} { p.capped = true; p.form = form; return ${E.ok('left')} }; ` : ''}break }${B.refuseRight ? `\n\t\tif ${B.refuseRight} { p.back(ledSave); p.scratch = p.scratch[:sb]; ${undoB}return ${E.none} }` : ''}
+\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]${undoT}; ${B.once ? `if ${B.once} { p.capped = true; p.form = form; return ${E.ok('left')} }; ` : ''}break }${B.refuseRight ? `\n\t\tif ${B.refuseRight} { p.back(ledSave); p.scratch = p.scratch[:sb]; return ${E.none} }` : ''}
 \t\t${E.push('rhs')}
 \t\tleft = ${fin}
 \t\tif p.capped { p.form = ${B.form}; return ${E.ok('left')} }
@@ -2474,7 +2474,7 @@ ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}
     entry: (bp) => `${E.tables && !rec ? `${goPrattOpTables(r, ir, ids)}\n` : ''}func (p *${E.recv}) ${rec ? 's' : ''}parse${r.name}${E.w}() ${E.ty} {
 \treturn p.${bpFn}(${bp ? '0' : ''})
 }`,
-    bpOpen: (label, nudBp, bp, tail) => `func (p *${E.recv}) ${bpFn}(${bp ? 'minBp int' : ''}) ${E.ty} {${F.dem.length ? '\n\tp0 := p.pos' : ''}${rec ? '\n\ttB := p.tn; _ = tB' : ''}
+    bpOpen: (label, nudBp, bp, tail) => `func (p *${E.recv}) ${bpFn}(${bp ? 'minBp int' : ''}) ${E.ty} {${F.dem.length ? '\n\tp0 := p.pos' : ''}
 \t${E.res('left', 'ok')} := p.${nudFn}(${nudBp ? 'minBp' : ''})
 \tif ${E.miss('left', 'ok')} { return ${E.none} }
 \tform := p.form

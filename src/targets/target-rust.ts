@@ -3241,9 +3241,9 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
 }
 function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = false): string {
   const rid = ruleIdOf(ar, r.name);
-  // (rec: the recording form: the row table's length kept where the builder's checkpoint is, and put back with it; tb the operator loop's, t0 the frame's)
+  // (rec: the recording form: the row table's length kept where the builder's checkpoint is, and put back with it; t0 the frame's. Not where an operand is refused: target-ts.ts prattRuleW)
   const bpFn = `${r.name}_${rec ? 's' : ''}bp`, nudFn = `${r.name}_${rec ? 's' : ''}nud`;
-  const keepT = rec ? ' let tn = self.st.tn;' : '', undoT = rec ? ' self.st.tn = tn;' : '', undoB = rec ? 'self.st.tn = tb; ' : '';
+  const keepT = rec ? ' let tn = self.st.tn;' : '', undoT = rec ? ' self.st.tn = tn;' : '';
   // The operator tables (parser-ir prattOpTables) as `match` functions: LLVM compiles a match
   // on the lid returning constants to a lookup table, no hashing.
   const ops = prattOpTables(r, ids);
@@ -3368,21 +3368,21 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
     postfixTpl: (hole, site) => `
             if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(${site}, Self::parse_${hole})`)} { let sb = self.scratch.len(); ${pushRs('left')} ${pushRs('n')} ${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
-    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${undoB}return None; } let sb = self.scratch.len(); ${pushRs('left')} self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
+    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { return None; } let sb = self.scratch.len(); ${pushRs('left')} self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
         }`,
     get binary() { return `            let (${F.lid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${F.lid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${F.lid ? 't.lid, ' : ''}1, t.end, row) };
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
             if lbp <= min_bp { break; }
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
-            if ${B.refuse} { ${undoB}return None; }
+            if ${B.refuse} { return None; }
             let led_save = self.pos;${keepT}
             let sb = self.scratch.len(); ${pushRs('left')}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
             let rhs = match ${lvBinRs(r.lv?.binary, bpFn)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb);${undoT} ${B.once ? `if ${B.once} { self.capped = true; self.form = form; return Some(left); } ` : ''}break; } };
             ${pushRs('rhs')}${B.refuseRight ? `
-            if ${B.refuseRight} { self.back(led_save); self.scratch.truncate(sb); ${undoB}return None; }` : ''}
+            if ${B.refuseRight} { self.back(led_save); self.scratch.truncate(sb); return None; }` : ''}
             ${finK('bin')}
             if self.capped { self.form = ${B.form}; return Some(left); }
             form = ${B.form};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}
@@ -3398,7 +3398,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
 ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Option<(i64, bool, u8)> { match op { ${preArms}, _ => None } }
 ` : '' /* no prefix operator: no prefix arm calls it */}`,
     // Rust's `loop` takes no label here: a led's `continue` / `break` are the innermost loop's.
-    bpOpen: (_label, nudBp, bp, tail) => `    fn ${bpFn}(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {${F.dem.length ? '\n        let p0 = self.pos as isize;' : ''}${rec ? '\n        let tb = self.st.tn; let _ = tb;' : ''}
+    bpOpen: (_label, nudBp, bp, tail) => `    fn ${bpFn}(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {${F.dem.length ? '\n        let p0 = self.pos as isize;' : ''}
         let mut left = self.${nudFn}(${nudBp ? 'min_bp' : ''})?;
         let mut form = self.form;
         if self.capped { return Some(left); }${tail === 'none' ? '' : `
