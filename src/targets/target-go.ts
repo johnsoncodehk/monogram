@@ -3173,7 +3173,7 @@ func (d *Doc) reparse(${reparseGo(ir, SITES)}) (reused int, liveOk bool) {
 ${SITES ? `	p.siteBegin(&d.st, d.root >= 0, prefix, len(toks)-suffix, len(toks)-d.st.n, len(d.text)-d.st.ln, len(toks), len(d.text))
 	if d.root >= 0 { if p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) } else { p.editRoom(d.root) } }
 ${ENTRY_SITES || !FLAT_SITES ? `	if p.vtk != nil && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}	nb, kb := len(p.nodes), len(p.kids)
-` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n	if !bad { p.gm, p.gl = d.toks, d.look }\n' : ''}	root := p.parse(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})
+` : ''}${ir.slash ? '	p.lxBad, p.lxK = bad, lerr\n	if !bad { p.gm, p.gl = d.toks, d.look }\n' : ''}	root := p.parse${PLACE ? 'At' : ''}(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})
 ${ir.slash ? '	p.gm, p.gl, p.mt, p.ml = nil, nil, nil, nil\n' : ''}${ir.slash ? '	d.lexErr = nil\n' + (relexCuts(ir) ? '	d.cut = nil\n	if cutOff(p.lxE) { d.cut = &cutText{} } else if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n' : '	if p.lxE != nil { d.lexErr = lexError(d.text, p.lxE) }\n') : ''}	d.live = root >= 0
 ${SITES ? `	if !d.live {
 ${FLAT_SITES ? '' : `		if p.held && !p.rEnd { for i := 0; i < len(p.iv); i += 2 { p.shift(&p.scratch, d.st.th[p.iv[i]], -p.rBd, -p.rTd) } }
@@ -3196,7 +3196,7 @@ func (p *engine) checkTreeEq(text string, root int32) bool {
 	f := &engine{}${G('; f.goal = p.goal')}
 	toks, err := ${lexReadsGoal(ir) ? 'lexInto(text, nil, f.lexIn())' : 'lexAll(text)'}
 	${ir.slash ? 'f.lxBad, f.lxK = err != nil, err // (as parseText: the tokens before a lex error, whose forms the parse demands)' : 'if err != nil { return !rootOk }'}
-	fresh := f.parse(text, toks${PLACE ? `, ${NO_PLACE}` : ''})
+	fresh := f.parse(text, toks)
 	freshOk := fresh >= 0 && f.pos == len(f.toks)${ir.slash ? ' && f.lxE == nil' : ''}
 	if !rootOk || !freshOk { return rootOk == freshOk }
 	var s1, s2 strings.Builder
@@ -4127,7 +4127,7 @@ func parseWithCst(src string, b *CstBuilder${G(', g Goal')}${EN(', e Entry')}) (
 \tp := &engine{${hasBracketCells(ir) || hasFailMemo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(hasFailMemo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}${EN('; p.entry = e')}
 ${lexReadsGoal(ir) ? '\tw.lex.gw = goalWords[g]\n' : ''}\ttoks, err := lexInto(src, b.Toks, &w.lex)
 ${ir.slash ? `\tp.lxBad, p.lxK${hasSlashSkips(ir) ? ', p.sl, p.slOk' : ''} = err != nil, err${hasSlashSkips(ir) ? ', w.lex.sl, true' : ''} // (with slash forms the parse reads the tokens before a lex error: lexEnd)` : '\tif err != nil { return 0, lexError(src, err) }'}
-\th := p.parse(src, toks${PLACE ? ', 0' : ''})
+\th := p.parse(src, toks)
 \tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${hasBracketCells(ir) ? `
 \t// (the bracket matches' cells are the workspace's, as the builder engine's: kept for the next parse)
 \tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}${hasFailMemo(ir) ? '\n\tw.w.cfmStore = p.cfmStore // (the memo\'s store and epoch likewise)' : ''}
@@ -5158,7 +5158,7 @@ ${PART_GO ? `${!ir.slash ? `// strictOfDoc is parse()'s error of the document's 
 		p.siteBegin(&d.st, adopt, prefix, sufStart, tokDelta, byteDelta, len(d.tk), len(d.text))
 		if adopt { p.rPrefix, p.rSuf = min(p.rPrefix, k), 1<<30 }
 		nb, kb, base := len(p.nodes), len(p.kids), p.arenaBaseline
-${ir.slash ? '		p.lxBad = false\n' : ''}		root, far := p.parse(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''}), p.lookEnd()
+${ir.slash ? '		p.lxBad = false\n' : ''}		root, far := p.parse${PLACE ? 'At' : ''}(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''}), p.lookEnd()
 		var s *Diagnostic
 		if se != nil { s = lexDiag(d.text, se) } else { s = rejected(d.text, &p.cursor, p.eok) }
 ${judgesGo(ir, shared) ? `		p.toks, p.arenaBaseline = d.tk, base
@@ -5272,7 +5272,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0, len(toks), len(d.text)) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
 		kb, fresh := len(p.kids), !p.held` : ''}
-		${hasSlashSkips(ir) ? `p.slOk = !hasOld${REC_ROWS_GO && ir.slash ? ' && !d.soft' : ''}   // (the opening lex records its slash tokens; an edit keeps no list${REC_ROWS_GO && ir.slash ? ", nor does a soft text's strict run" : ''})\n\t\t` : ''}${REC_ROWS_GO && ir.slash ? 'p.softIn = d.soft\n\t\t' : ''}${STAY_GO && ir.elements?.signature ? 'if !hasOld || oldRoot < 0 { p.sigAsk = false }   // (a row adopted may be of a parse that asked)\n\t\t' : ''}d.root = p.parse(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})${REC_ROWS_GO ? `
+		${hasSlashSkips(ir) ? `p.slOk = !hasOld${REC_ROWS_GO && ir.slash ? ' && !d.soft' : ''}   // (the opening lex records its slash tokens; an edit keeps no list${REC_ROWS_GO && ir.slash ? ", nor does a soft text's strict run" : ''})\n\t\t` : ''}${REC_ROWS_GO && ir.slash ? 'p.softIn = d.soft\n\t\t' : ''}${STAY_GO && ir.elements?.signature ? 'if !hasOld || oldRoot < 0 { p.sigAsk = false }   // (a row adopted may be of a parse that asked)\n\t\t' : ''}d.root = p.parse${PLACE ? 'At' : ''}(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})${REC_ROWS_GO ? `
 		${ir.slash ? 'p.softIn = false\n\t\t' : ''}if d.root < 0 {
 			// The recovering parse records and adopts too, in this engine (its arena holds the old tree an adopted
 			// row's node is in): the strict run's nodes are cut back (a parse afresh began at an empty arena) and
@@ -5302,7 +5302,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		if len(lexd) > 0 { d.rroot, d.root, d.errs, d.st.rec = d.root, -1, lexd, true }${STAY_GO ? `
 		if len(lexd) > 0 && d.st.ok${ir.elements?.signature ? ' && !p.sigAsk' : ''} { d.stay, d.rep, d.lx = true, d.rep[:0], lexDiags(d.text, d.tk, d.flags) }` : ''}
 		if d.validate { if d.root >= 0 { p.assertRows(&d.st, d.root) } else { p.assertRows(&d.st, d.rroot) } }
-		return n${hasMend(ir) ? '\n\t\t}' : ''}` : 'if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 { return n }'}` : `		d.root = p.parse(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})
+		return n${hasMend(ir) ? '\n\t\t}' : ''}` : 'if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 { return n }'}` : `		d.root = p.parse${PLACE ? 'At' : ''}(d.text, toks${PLACE ? `, ${NO_PLACE}` : ''})
 		if d.root >= 0 { return 0 }`}
 ${REC_ROWS_GO ? `${hasMend(ir) ? `		p.siteEnd(&d.st, false)
 		d.st.rec = false
@@ -5952,7 +5952,10 @@ ${goLibFn('headLeafText', `func (p *engine) headLeafText(id int32) string {
 `)}
 // parse runs the parser over t, the tokens of src, into p's arena (internal — the public CST
 // entries are ParseWith / NewDoc). src is also the source head-leaf lookups read.
-func (p *engine) parse(src string, t []Tok${PLACE ? ', far int' : ''}) int32 {
+${PLACE ? `func (p *engine) parse(src string, t []Tok) int32 { return p.parseAt(src, t, 0) }
+
+// parseAt is parse with the furthest position beginning at far (a document's: behind every token, it never asks for the place).
+func (p *engine) parseAt(src string, t []Tok, far int) int32 {` : 'func (p *engine) parse(src string, t []Tok) int32 {'}
 \tp.src = src
 \tp.te = nil
 \tp.setToks(t)
@@ -6054,7 +6057,7 @@ func goalNamed(n string) Goal {
 func (p *engine) parseText(src string) (int32, *SyntaxError) {
 	toks, err := ${opts.lexGoal ? 'lexInto(src, nil, p.lexIn())' : 'lexAll(src)'}
 	${opts.slash ? 'p.lxBad, p.lxK = err != nil, err' : 'if err != nil { return -1, lexError(src, err) }'}
-	root := p.parse(src, toks${PLACE ? ', 0' : ''})
+	root := p.parse(src, toks)
 	if root < 0 { return root, p.failed(src, ${opts.slash ? 'p.lxE' : 'nil'}) }
 	return root, nil
 }
