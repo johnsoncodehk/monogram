@@ -1812,8 +1812,9 @@ ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old 
 let _rcv = false, _obRec = false;
 ` : ''}` : ''}function siteRoom(rows: number): void {
   const need = rows * ${SPAN_ROW_W};
-  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
-}
+  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, ${FLAT_SITES ? '1024' : '_ob === null || _tb.length === 0 ? 1024 : _ob.length'})); a.set(_tb); _tb = a; }
+}${FLAT_SITES ? '' : `
+// (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)`}
 ${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SPAN_ROW_W}, (from + rows) * ${SPAN_ROW_W}), at * ${SPAN_ROW_W}); }
 ` : ''}${FLAT_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
 // (a longest match drops the beaten candidate's slots; the table stays the rows of the live slots).
@@ -1869,10 +1870,10 @@ function siteOldMove(from: number, to: number, rows: number): void {
   const oh = _oh;
   if (to < from) for (let i = 0; i < rows; i++) oh[to + i] = oh[from + i]; else for (let i = rows; --i >= 0;) oh[to + i] = oh[from + i];
 }
-function siteKeep(i: number, at: number): void {
-  const tb = _tb, ob = _ob!;
-  for (let q = i * ${SPAN_ROW_W}, o = at * ${SPAN_ROW_W}, e = q + ${SPAN_ROW_W}; q < e; q++, o++) ob[o] = tb[q]!;
-  _oh[at] = _th[i];
+function siteKeep(i: number, at: number, n: number): void {
+  const tb = _tb, ob = _ob!, q = i * ${SPAN_ROW_W}, o = at * ${SPAN_ROW_W}, w = n * ${SPAN_ROW_W};
+  if (n > 8) ob.set(tb.subarray(q, q + w), o); else for (let k = 0; k < w; k++) ob[o + k] = tb[q + k]!;
+  for (let k = 0; k < n; k++) _oh[at + k] = _th[i + k];
 }
 function siteOldEnd(rows: number): void { _oh.length = rows; }
 // Old row r taken as the node at the position, and with it (run: the site is a repetition's whole
@@ -2176,11 +2177,10 @@ ${FLAT_SITES ? '' : `    st.n = _rSd; st.ln = _rSb;`}${FLAT_SITES ? `    st.n = 
     ${FLAT_SITES ? `_th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
-    st.tb = _tb; st.th = _th; reused = _ra;` : `if (st.tb !== null) {
-      // (the document's table, changed in place; the parse's is the next one's to fill)
-      _ob = st.tb; _oh = st.th; reused = siteCommit(_rowsKept);
-      st.tb = _ob; st.spare = _tb;
-    } else { st.tb = _tb; st.th = _th; _th.length = _rowsKept; }`}${ir.slash ? `
+    st.tb = _tb; st.th = _th; reused = _ra;` : `// (the document's table, changed in place; the parse's is the next one's to fill)
+    if (st.tb !== null) { _ob = st.tb; _oh = st.th; reused = siteCommit(_rowsKept); }
+    if (reused > 0) { st.tb = _ob; st.spare = _tb; }
+    else { if (st.tb !== null) st.spare = st.tb; st.tb = _tb; st.th = _th; _th.length = _rowsKept; }`}${ir.slash ? `
     if (_mt !== null) { st.spare = _tb; st.tb = null; st.th = []; }` : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
   _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];

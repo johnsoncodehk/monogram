@@ -234,8 +234,10 @@ impl<H: Copy> Sites<H> {
     }
     #[cold]
     fn site_grow(&mut self, rows: isize) {
-        let n = rows as usize * ${SITE_W};
-        if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
+        // (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)
+        let n = rows as usize * ${SITE_W}; let k = self.tb.len();
+        let m = n + k / 2 + ${SITE_W * 64};
+        self.tb.resize(if self.adopt && k > 0 { m.max(self.ob.len()) } else { m }, 0);
     }
     ${RS_INLINE}
     fn site_suf(&self) -> isize { self.r_suf_tok }
@@ -269,11 +271,10 @@ impl<H: Copy> Sites<H> {
         self.ob.copy_within(f * ${SITE_W}..(f + n) * ${SITE_W}, t * ${SITE_W});
         self.oh.copy_within(f..f + n, t);
     }
-    ${RS_INLINE}
-    fn site_keep(&mut self, i: isize, at: isize) {
-        let (q, o) = (i as usize * ${SITE_W}, at as usize * ${SITE_W});
-        self.ob[o..o + ${SITE_W}].copy_from_slice(&self.tb[q..q + ${SITE_W}]);
-        self.oh[at as usize] = self.th[i as usize];
+    fn site_keep(&mut self, i: isize, at: isize, n: isize) {
+        let (q, o, n) = (i as usize, at as usize, n as usize);
+        self.ob[o * ${SITE_W}..(o + n) * ${SITE_W}].copy_from_slice(&self.tb[q * ${SITE_W}..(q + n) * ${SITE_W}]);
+        self.oh[o..o + n].copy_from_slice(&self.th[q..q + n]);
     }
     fn site_old_end(&mut self, rows: isize) { self.oh.truncate(rows as usize); }
 ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
@@ -316,8 +317,8 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         if !accepted { return 0; }
         self.ok = true;
         self.n = self.r_sd; self.ln = self.r_sb; self.p = self.n as usize; self.s = self.p;
-        if !self.held { self.th.truncate(self.tn); return 0; }
-        let kept = self.site_commit(self.tn as isize) as usize;
+        let kept = if self.held { self.site_commit(self.tn as isize) as usize } else { 0 };
+        if kept == 0 { self.th.truncate(self.tn); return 0; }
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
         kept

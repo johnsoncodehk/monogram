@@ -57,10 +57,10 @@ const ZONE_EXTERNS: Fn[] = [
   { name: 'siteIvCut', doc: '', params: [{ name: 'n', ty: 'int' }], ret: [], body: [], extern: true, method: true },
   // The document's table changed in place (siteCommit), rows with their handles: siteOldRoom(rows) makes room for that many
   // (all of it, before a row is written), siteOldMove(from, to, rows) moves a block (the two places may overlap),
-  // siteKeep(i, at) writes slot i of the parse's table as its row `at`, siteOldEnd(rows) cuts it to its rows.
+  // siteKeep(i, at, n) writes n slots of the parse's table from slot i as its rows from `at`, siteOldEnd(rows) cuts it to its rows.
   { name: 'siteOldRoom', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
   { name: 'siteOldMove', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'to', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
-  { name: 'siteKeep', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'at', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteKeep', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'n', ty: 'int' }], ret: [], body: [], extern: true, method: true },
   { name: 'siteOldEnd', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
 const TABLE = { tb: ['siteNew', 'siteNewSet'], old: ['siteOld', 'siteOldSet'] } as const;
@@ -377,7 +377,7 @@ const siteFns = (spans: boolean) => {
   // 1 << FLAG_RUN, which no made row has. An undo cuts the table back to a length it had, so a run already in it is never
   // made longer: it may outlive what was adopted after it. No row is copied and the old table is not written, whatever is
   // tried and undone.
-  const RUN = { from: T.end, at: T.ext, rows: T.size, up: T.rid } as const;
+  const RUN = { next: T.start, from: T.end, at: T.ext, rows: T.size, up: T.rid } as const;
   const siteTakeRows: Fn = {
     name: 'siteTakeRows',
     doc: '',
@@ -394,12 +394,13 @@ const siteFns = (spans: boolean) => {
     ],
   };
   // An ACCEPTED parse's table (`tn` slots) becomes the document's: the old table is changed in place. A run that stays
-  // where it was costs nothing, whatever its length; one that moves is moved as one block; made rows are written. Runs
+  // where it was costs nothing, whatever its length; one that moves is moved as one block, and so are the made rows between two. Runs
   // stand in the order of their old rows and share none, so: first the runs that move up, the last one first, then,
   // from the front, the runs that move down and the made rows; no block is written over one still to be moved.
-  // Returns the old rows that stayed (Align.Reused).
+  // Returns the old rows that stayed (Align.Reused); 0: none did, and nothing is changed (the parse's own table is the document's: its slots are rows).
   // The first walk turns a made row's size from slots to rows (the open rows and their last slots lie on top of the
-  // shifted-blocks list), gives each run its new place and links the runs that move up, last to first (RUN.up: slot + 1).
+  // shifted-blocks list), gives each run its new place and links the runs, first to last (RUN.next)
+  // and those that move up, last to first (RUN.up: slot + 1).
   const isRun = (o: Expr): Expr => bin('ge', cell('tb', o, T.flags), n(1 << FLAG_RUN));
   const top = (back: number): Expr => call('siteIv', bin('sub', bin('shl', v('d'), n(1)), n(back)));
   const close: Stmt[] = [
@@ -420,13 +421,17 @@ const siteFns = (spans: boolean) => {
       { k: 'let', name: 'at', ty: 'int', init: n(0) },
       { k: 'let', name: 'kept', ty: 'int', init: n(0) },
       { k: 'let', name: 'up', ty: 'int', init: n(0) },
+      { k: 'let', name: 'first', ty: 'int', init: n(0) },
+      { k: 'let', name: 'last', ty: 'int', init: n(0) },
       { k: 'for', v: 'i', from: n(0), to: v('tn'), body: [
         { k: 'while', c: bin('and', bin('gt', v('d'), v('base')), bin('le', top(1), v('i'))), body: close },
         { k: 'let', name: 'o', ty: 'int', init: rowAt(v('i')) },
         { k: 'let', name: 'c', ty: 'int', init: cell('tb', v('o'), T.size) },
         { k: 'if', c: isRun(v('o')), then: [
+          { k: 'if', c: bin('eq', v('kept'), n(0)), then: [{ k: 'set', name: 'first', e: v('i') }], else: [setCell('tb', rowAt(v('last')), RUN.next, v('i'))] },
+          { k: 'set', name: 'last', e: v('i') },
+          setCell('tb', v('o'), RUN.at, v('at')),
           { k: 'if', c: bin('gt', v('at'), cell('tb', v('o'), RUN.from)), then: [
-            setCell('tb', v('o'), RUN.at, v('at')),
             setCell('tb', v('o'), RUN.up, v('up')),
             { k: 'set', name: 'up', e: bin('add', v('i'), n(1)) },
           ] },
@@ -442,24 +447,23 @@ const siteFns = (spans: boolean) => {
         ] },
       ] },
       { k: 'while', c: bin('gt', v('d'), v('base')), body: close },
+      { k: 'if', c: bin('eq', v('kept'), n(0)), then: [ret(n(0))] },
+      setCell('tb', rowAt(v('last')), RUN.next, v('tn')),
       { k: 'run', call: call('siteOldRoom', v('at')) },
       { k: 'while', c: bin('gt', v('up'), n(0)), body: [
         { k: 'let', name: 'u', ty: 'int', init: rowAt(bin('sub', v('up'), n(1))) },
         { k: 'run', call: call('siteOldMove', cell('tb', v('u'), RUN.from), cell('tb', v('u'), RUN.at), cell('tb', v('u'), RUN.rows)) },
         { k: 'set', name: 'up', e: cell('tb', v('u'), RUN.up) },
       ] },
-      { k: 'set', name: 'at', e: n(0) },
-      { k: 'for', v: 'j', from: n(0), to: v('tn'), body: [
-        { k: 'let', name: 'w', ty: 'int', init: rowAt(v('j')) },
-        { k: 'if', c: isRun(v('w')), then: [
-          { k: 'if', c: bin('lt', v('at'), cell('tb', v('w'), RUN.from)), then: [
-            { k: 'run', call: call('siteOldMove', cell('tb', v('w'), RUN.from), v('at'), cell('tb', v('w'), RUN.rows)) },
-          ] },
-          { k: 'set', name: 'at', e: bin('add', v('at'), cell('tb', v('w'), RUN.rows)) },
-        ], else: [
-          { k: 'run', call: call('siteKeep', v('j'), v('at')) },
-          { k: 'set', name: 'at', e: bin('add', v('at'), n(1)) },
-        ] },
+      { k: 'if', c: bin('gt', v('first'), n(0)), then: [{ k: 'run', call: call('siteKeep', n(0), n(0), v('first')) }] },
+      { k: 'while', c: bin('lt', v('first'), v('tn')), body: [
+        { k: 'let', name: 'w', ty: 'int', init: rowAt(v('first')) },
+        { k: 'let', name: 'to', ty: 'int', init: cell('tb', v('w'), RUN.at) },
+        { k: 'let', name: 'rows', ty: 'int', init: cell('tb', v('w'), RUN.rows) },
+        { k: 'let', name: 'i1', ty: 'int', init: bin('add', v('first'), n(1)) },
+        { k: 'if', c: bin('lt', v('to'), cell('tb', v('w'), RUN.from)), then: [{ k: 'run', call: call('siteOldMove', cell('tb', v('w'), RUN.from), v('to'), v('rows')) }] },
+        { k: 'set', name: 'first', e: cell('tb', v('w'), RUN.next) },
+        { k: 'if', c: bin('gt', v('first'), v('i1')), then: [{ k: 'run', call: call('siteKeep', v('i1'), bin('add', v('to'), v('rows')), bin('sub', v('first'), v('i1'))) }] },
       ] },
       { k: 'run', call: call('siteOldEnd', v('at')) },
       ret(v('kept')),

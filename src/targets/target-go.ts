@@ -2777,6 +2777,8 @@ ${siteGrowGo(W)}
 	if rows*${W} > len(t.tb) || rows > len(t.th) { t.siteGrow(rows) }`}
 }${FLAT_SITES ? '' : `
 func (t *siteTab) siteGrow(rows int) {
+	// (an edit's own rows are few, or about as many as the document has: grown a second time, it has room for as many)
+	if len(t.tb) > 0 && rows*${W} < len(t.ob) { rows = len(t.ob) / ${W} }
 ${siteGrowGo(W)}
 	if n := rows - len(t.th); n > 0 { t.th = append(t.th, make([]int32, n+len(t.th)/2+64)...) }
 }`}
@@ -2793,9 +2795,9 @@ func (t *siteTab) siteOldMove(from, to, rows int) {
 	copy(t.ob[to*${W}:(to+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}])
 	copy(t.oh[to:to+rows], t.oh[from:from+rows])
 }
-func (t *siteTab) siteKeep(i, at int) {
-	*(*[${W}]int32)(t.ob[at*${W}:]) = *(*[${W}]int32)(t.tb[i*${W}:])
-	t.oh[at] = t.th[i]
+func (t *siteTab) siteKeep(i, at, n int) {
+	copy(t.ob[at*${W}:(at+n)*${W}], t.tb[i*${W}:(i+n)*${W}])
+	copy(t.oh[at:at+n], t.th[i:i+n])
 }
 func (t *siteTab) siteOldEnd(rows int) { t.oh = t.oh[:rows] }`}
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
@@ -2832,8 +2834,10 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		${FLAT_SITES ? `reused = t.ra
 		st.freeTb, st.freeTh = st.tb, st.th
 		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true` : `// (the table the parse adopted from is changed in place, the parse's own is the next one's to fill)
-		if t.held {
-			${ir.slash ? 't.ob, t.oh = st.tb, st.th // (a demand cut them off: lgPush)\n\t\t\t' : ''}reused = t.siteCommit(t.tn)
+		if t.held {${ir.slash ? '\n\t\t\tt.ob, t.oh = st.tb, st.th // (a demand cut them off: lgPush)' : ''}
+			reused = t.siteCommit(t.tn)
+		}
+		if reused > 0 {
 			st.tb, st.th, st.freeTb, st.freeTh = t.ob, t.oh, t.tb, t.th
 		} else {
 			st.freeTb, st.freeTh = st.tb, st.th
