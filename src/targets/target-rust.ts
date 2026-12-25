@@ -3328,8 +3328,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudLeaf: (c) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), 'sb, t.off as usize, save')}); ${won(c)} ${PLACE ? 'self.pos = save;' : 'self.back(save);'} }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (c, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site))}; self.ctx = _c;
-            `}match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site)) : '_m'} {
+            ${c.slash ? 'let lm = self.lg_len(); ' : ''}${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site!))}; self.ctx = _c;
+            `}match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(${c.site}, Self::parse_${hole})`, keyOfRs(r.lv?.nudTpl, ck ? 'cooked' : 'template', hole, c.site!)) : '_m'} {
                 Some(n) if ${beatsRs(c)} => { ${pushRs('n')} best = Some(${finRs(aid(r.name, `nud${c.i}`, rid), `sb, self.off_at(n.${rsLib('span_tok') && 'tok_start'} as usize), n.tok_start as usize`)}); ${won(c)} }
                 _ => { ${lost} ${endSlRs(c.slash)}}
             }
