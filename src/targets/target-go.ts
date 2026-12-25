@@ -192,6 +192,7 @@ let ENTRY_ITER_GO = '';
 // The rules that can read a slash (slashReaders).
 let SLASH_RULES_GO: ReadonlySet<string> = new Set();
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
+// (the row table's length with it: an operator rule that refuses an operand leaves its rows to this: parser-ir.ts cleanRules)
 const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
 // (sl: the arm may read a slash, slashReaders.arm: failing, it undoes the demands it made)
@@ -2350,7 +2351,7 @@ function rdRuleGo(r: RdRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, E: G
 }
 
 function prattRuleGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, E: GoBuild, rec = false): string {
-  // (rec: the recording form: the row table's length kept where the arena's is, and put back with it; t0 the frame's. Not where an operand is refused: target-ts.ts prattRuleW)
+  // (rec: the recording form: the row table's length kept where the arena's is, and put back with it; t0 the frame's. Not where an operand is refused: parser-ir.ts cleanRules)
   const keepT = rec ? 'tn := p.tn; ' : '', undoT = rec ? '; p.tn = tn' : '';
   RECORDING_GO = rec;
   // `won` records the node just finished as the best so far and moves the checkpoint past it;

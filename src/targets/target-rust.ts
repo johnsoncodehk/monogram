@@ -2261,7 +2261,8 @@ const tplSitesRs = (ir: ParserIR, cases: [number, string][], ck: boolean): strin
 function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, rec = false): StepLowering {
   const R = r ? '_r' : '';
   // A full-mark body in recording form: the combinator undoes the builder to its mark when the body
-  // fails; the body itself puts the table's length back (the combinators are the plain form's).
+  // fails; the body itself puts the table's length back (the combinators are the plain form's), also for an
+  // operator rule that refused an operand and left its rows (parser-ir.ts cleanRules).
   const formRs = (mk: MarkForm): string => (mk === 'none' ? '_c' : mk === 'leaves' ? '_l' : R);
   const bodyM = (body: string, C: string) => (rec && C === '' ? `{ let tm = p.st.tn; if ${body} { true } else { p.st.tn = tm; false } }` : body);
   const L: StepLowering = {
@@ -3241,7 +3242,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { self.pos += 1; ${
 }
 function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, rec = false): string {
   const rid = ruleIdOf(ar, r.name);
-  // (rec: the recording form: the row table's length kept where the builder's checkpoint is, and put back with it; t0 the frame's. Not where an operand is refused: target-ts.ts prattRuleW)
+  // (rec: the recording form: the row table's length kept where the builder's checkpoint is, and put back with it; t0 the frame's. Not where an operand is refused: parser-ir.ts cleanRules)
   const bpFn = `${r.name}_${rec ? 's' : ''}bp`, nudFn = `${r.name}_${rec ? 's' : ''}nud`;
   const keepT = rec ? ' let tn = self.st.tn;' : '', undoT = rec ? ' self.st.tn = tn;' : '';
   // The operator tables (parser-ir prattOpTables) as `match` functions: LLVM compiles a match

@@ -1995,7 +1995,7 @@ export const CASES: Case[] = [
   {
     // The rows below an operator rule (fixtures/operatorrows.ts): every place that takes some back, each on an accepted text (portable-edits.ts).
     grammar: 'operatorrows', path: './fixtures/operatorrows.ts',
-    accept: ['', 'a {b c} ~', '#({a b}) ;', '#({a b})! ;', '#({a ;', '#[{a} ;', '#@{a}. ;', '#@{a}.! ;', '#x:{a} ;', '#x:{a}: ;', '%-{a}:x: ;', '%-{a} ;', '%x+ ++ ++{a} ;', '%x+ ++{a} ;'],
+    accept: ['', 'a {b c} ~', '#({a b}) ;', '#({a b})! ;', '#({a ;', '#[{a} ;', '#@{a}. ;', '#@{a}.! ;', '#x:{a} ;', '#x:{a}: ;', '%-{a}:x: ;', '%-{a} ;', '%x+ ++ ++{a} ;', '%x+ ++{a} ;', '&{a} x+{a} ) ;', '&++ ++{a} ;'],
     reject: ['{', '#', '%a', '(a)', '#~;', '{#a}'],
   },
   {

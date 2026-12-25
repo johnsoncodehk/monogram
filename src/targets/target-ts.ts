@@ -178,7 +178,8 @@ const biTs = (l: CandList) => (l.ties ? ', bi = -1' : '');
 type Mode = 'w' | 'r' | 's';
 // ── The two frames of a construct that may have to undo what it tried ──
 // Every one is printed by one of these, so what a frame costs in the output is decided here. The
-// checkpoint (position; when building, the child stack's height) and the undo back to it.
+// checkpoint (position; when building, the child stack's height; when recording, the row table's length, which an operator rule that
+// refuses an operand leaves to its caller: parser-ir.ts cleanRules) and the undo back to it.
 const ckptTs = (m: Mode) => `const sp = pos;${m !== 'r' ? ' const bk = _n;' : ''}${m === 's' ? ' const tm = _tn;' : ''}`;
 const undoTs = (m: Mode) => `back(sp);${m !== 'r' ? ' _n = bk;' : ''}${m === 's' ? ' _tn = tm;' : ''}`;
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
@@ -1380,7 +1381,7 @@ const ${r.name}_PRE_TGT = ${set(ops.pre)};`;
 const NUD_FAIL_TS = '{ return nudNone(); }';
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, m: 'w' | 's' = 'w'): string {
   // (rec: the recording form: the row table's length kept where an attempt is undone and the parse goes on, or where a rule that fails clean
-  // fails. Where an operator or a prefix one refuses its operand it is left: such a rule does not fail clean, and its callers take the whole mark.)
+  // fails. Where an operator refuses its operand it is left to the callers: parser-ir.ts cleanRules.)
   const rec = m === 's', X = rec ? 'S' : 'W', keepT = rec ? ' const tn = _tn;' : '', undoT = rec ? ' _tn = tn;' : '', down = rec ? '_rowsDown(t0, tn); ' : '', dropT = rec ? '{ _n = c; _tn = tn; }' : '_n = c;';
   // Slash forms (trail.algo.ts): a rule that reaches a read hooks its NUD candidates (candTs) and puts
   // the log back when its NUD fails.

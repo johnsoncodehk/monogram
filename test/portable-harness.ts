@@ -739,7 +739,7 @@ export async function prepareAll(cases: Case[] = selectedCases(), recovery: true
           const rfile = `${dir}/main.rs`;
           writeFileSync(rfile, main);
           judgeEmittedRust(rfile);
-          try { execFileSync('rustc', [...RUSTC_PATH_FLAGS(dir, out), ...RUSTC_LINTS, rfile, '-o', `${out}/pr`], { stdio: 'pipe' }); }
+          try { execFileSync('rustc', [...RUSTC_PATH_FLAGS(dir, out), ...RUSTC_LINTS, rfile, '-o', `${out}/pr`], { stdio: 'pipe', maxBuffer: 1 << 30 }); }
           catch (e) { throw new Error(`rustc ${rfile} failed:\n${String((e as { stderr?: Buffer }).stderr ?? e)}`); }
         },
       } });

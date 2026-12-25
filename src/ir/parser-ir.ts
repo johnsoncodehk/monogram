@@ -2405,6 +2405,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
+  // WHO TAKES A REFUSED OPERAND'S ROWS BACK (a document's recording forms): the caller. The rule returns at the refusing operator and leaves
+  // the rows of what it had parsed, because each caller of a rule that is not clean here undoes the whole call, the row table's length with
+  // it: a repetition's or an option's body and a choice's branch by their full mark (markOf), an arm by its undo, a right operand and an
+  // operator's own steps by the loop's, a body without a mark (`doomed`, below) by the list around it. A caller that goes on after such a call failed
+  // without one of these keeps rows of nodes that are not in the tree (test/fixtures/operatorrows.ts has such texts).
   const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'passed' || s.t === 'follow' || s.t === 'recode' || s.t === 'retag' || s.t === 'cut';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
@@ -3236,7 +3241,8 @@ export type StepLowering = {
 // The mark a repetition's body attempt takes: 'none' (Step.clean: a failure undoes nothing),
 // 'leaves' (Step.leaves: the position and the scratch list's length, not the builder's checkpoint),
 // 'full' (the position, the scratch list's length and the builder's checkpoint). A recognizing form
-// keeps no list: its every mark is the position alone ('full').
+// keeps no list: its every mark is the position alone ('full'). In a recording form a full mark holds the row table's length too:
+// an operator rule that refuses an operand leaves its rows to it (cleanRules says which rules).
 export type MarkForm = 'none' | 'leaves' | 'full';
 const markOf = (s: { clean?: true; leaves?: true }, L: StepLowering): MarkForm => (s.clean ? 'none' : s.leaves && L.builds ? 'leaves' : 'full');
 // Whether the next token starts a branch or an alternative: its FIRST set's literals, then its kinds.

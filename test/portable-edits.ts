@@ -137,7 +137,9 @@ const OPERATOR_ROWS: EditScenario[] = [
   '#x:{a b c} ;',         // an operator with steps of its own fails
   '%-{a b c}:x: ;',       // the prefix operator wins over a candidate's rows
   '%-{a b c} ;',          // the prefix operator is no longer than the candidate
-  '%x+ ++ ++{a b c} ;',   // the right operand is refused, its rows left to the caller
+  '%x+ ++ ++{a b c} ;',   // the right operand is refused, its rows left to the loop
+  '%++ ++{a b c} ;',      // an operand is refused, its rows left to the choice around it
+  '&{a b c} ++ ++{x} ;', // ... and to the repetition around it
 ].map((t) => { const init = `x ${t} y`, at = init.indexOf(' b ') + 1; return { init, batches: [[[at, at + 1, 'd']], [[at, at + 1, 'e']]], reused: 4 }; });
 const WRAPPED_SCENARIOS: EditScenario[] = [
   ...WRAPS.map(([open, close]): EditScenario => {

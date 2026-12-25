@@ -45,9 +45,9 @@
   "rust": 2
  },
  "operatorrows": {
-  "typescript": 32,
-  "go": 32,
-  "rust": 32
+  "typescript": 40,
+  "go": 40,
+  "rust": 40
  },
  "regexjs": {
   "typescript": 120,

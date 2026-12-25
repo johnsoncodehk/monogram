@@ -172,6 +172,6 @@ export function cachedRustc(args: string[], opts: ExecFileSyncOptions = {}): voi
   const outputs = outputOf(args).length ? outputOf(args) : lib ? [`lib${args[args.indexOf('--crate-name') + 1]}.rlib`] : [];
   if (!outputs.length) throw new Error('cachedRustc: the build names no output');
   const base = roots.length ? dirname(roots[0]!) : cwd;
-  cached('rustc', args, cwd, base, inputs, outputs, () => { execFileSync('rustc', [...RUSTC_PATH_FLAGS(base, cwd), ...args], { stdio: 'pipe', ...opts }); });
+  cached('rustc', args, cwd, base, inputs, outputs, () => { execFileSync('rustc', [...RUSTC_PATH_FLAGS(base, cwd), ...args], { stdio: 'pipe', maxBuffer: 1 << 30, ...opts }); });
 }
 
