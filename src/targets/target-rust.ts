@@ -6380,7 +6380,7 @@ ${J ? `/// parse() of a document's text: its root and tokens, or its error, and 
         p.toks = Toks::new(toks);${ir.slash ? ' p.tr = p.tr.open(); p.toks_new();' : rsToksNew(ir, 'p')}${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         p.dep_reset();
 ${tplCookedUsed(ir) ? '        p.tf = -1;\n' : ''}        match edit {
-            Some((prefix, suf, td, bd)) => { p.st.begin(true, prefix, suf, td, bd, tk.len(), src.len()); p.st.prefix = prefix.min(k) as isize; p.st.suf = 1 << 30; }
+            Some((prefix, suf, td, bd)) => { p.st.begin(true, prefix, suf, td, bd, tk.len(), src.len()); p.st.prefix = prefix.min(k).min(len) as isize; p.st.suf = 1 << 30; } // (len: the tokens may stop before k, and a row past them must not be adopted)
             None => p.st.begin(false, 0, 0, 0, 0, tk.len(), src.len()),
         }
         let fr = p.sparse_${ir.entry}();

@@ -115,14 +115,20 @@ if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 
 // Each variant says the other's field is absent, so a reader may ask either variant for it.
 export type Outcome = { ok: true; cst: string; err?: undefined } | { ok: false; err?: string; stop?: string; stopped?: string; at?: number; cst?: undefined };
+// A native runner under an address limit: a parser that allocates without end fails its own check in seconds, and the machine stays up.
+// (sh sets it: Node has no option for it. A system that has no such limit runs without.) The largest runner of the edit fuzz takes 0.5 GB.
+const NATIVE_KB = 4 << 20;
+function spawnNative(cmd: string, args: string[], opts: { input: string; encoding: 'utf8'; maxBuffer?: number }) {
+  return spawnSync('sh', ['-c', `ulimit -v ${NATIVE_KB} 2>/dev/null; exec "$0" "$@"`, cmd, ...args], opts);
+}
 export function runProc(cmd: string, args: string[], src: string): Outcome {
-  const r = spawnSync(cmd, args, { input: src, encoding: 'utf8', maxBuffer: 32 << 20 });
+  const r = spawnNative(cmd, args, { input: src, encoding: 'utf8', maxBuffer: 32 << 20 });
   if (r.status !== 0) return { ok: false, err: (r.stderr ?? '').replace(/\n$/, '') };
   try { return { ok: true, cst: canon(JSON.parse(r.stdout)) }; }
   catch { return { ok: false, err: 'bad json' }; }
 }
 export function runTokSpans(cmd: string, args: string[], src: string): string | null {
-  const r = spawnSync(cmd, args, { input: src, encoding: 'utf8' });
+  const r = spawnNative(cmd, args, { input: src, encoding: 'utf8' });
   if (r.status !== 0) return null;
   return r.stdout;
 }
@@ -131,7 +137,7 @@ export function runTokSpans(cmd: string, args: string[], src: string): string | 
 // cannot travel that way and runs alone.
 export function runBatch(cmd: string, srcs: string[], goal?: string, entry?: string): Outcome[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, [...(entry !== undefined ? ['batch-entry', entry] : ['batch']), ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, [...(entry !== undefined ? ['batch-entry', entry] : ['batch']), ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) {
     throw new Error(`${cmd} batch: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
@@ -155,7 +161,7 @@ export function parseAlignStderr(stderr: string): Align | undefined {
   return undefined;
 }
 export function runEditSession(cmd: string, args: string[], json: string): EditOutcome {
-  const r = spawnSync(cmd, args, { input: json, encoding: 'utf8', maxBuffer: 32 << 20 });
+  const r = spawnNative(cmd, args, { input: json, encoding: 'utf8', maxBuffer: 32 << 20 });
   const align = parseAlignStderr(r.stderr ?? '');
   if (r.status !== 0) return { ok: false, align, err: r.stderr ?? '' };
   try {
@@ -170,7 +176,7 @@ export function runEditSession(cmd: string, args: string[], json: string): EditO
 // ways and throws on the first one whose outcome differs (the proof that batching changes nothing).
 export function editSessionBatch(cmd: string, jsons: string[], fast: boolean): EditOutcome[] {
   const one = (json: string) => runEditSession(cmd, [fast ? 'edit-session-fast' : 'edit-session'], json);
-  const r = spawnSync(cmd, [fast ? 'batch-edit-session-fast' : 'batch-edit-session'], { input: jsons.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, [fast ? 'batch-edit-session-fast' : 'batch-edit-session'], { input: jsons.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== jsons.length + 1) return jsons.map(one);
   const out = jsons.map((json, i): EditOutcome => {
@@ -241,7 +247,7 @@ export function tsTotalEdit(lib: TsLib, json: string): TotalState[] {
 // A native runner's batch-total-edit mode: the payloads NUL-separated in, one line per session out
 // (its tree as the runner's CST JSON, canonicalised here).
 export function totalEditBatch(cmd: string, jsons: string[]): TotalState[][] {
-  const r = spawnSync(cmd, ['batch-total-edit'], { input: jsons.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, ['batch-total-edit'], { input: jsons.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== jsons.length + 1) throw new Error(`${cmd} batch-total-edit: exit ${r.status}, ${lines.length - 1} lines for ${jsons.length} sessions\n${(r.stderr ?? '').slice(0, 2000)}`);
   return lines.slice(0, -1).map((l) => (JSON.parse(l) as TotalState[]).map((st) => ({ ...st, x: st.x === null || st.x === '' ? null : canon(JSON.parse(st.x)), p: st.p ?? null })));
@@ -318,10 +324,10 @@ export function tsDeepEdit(lib: TsLib, json: string, final: string): string | nu
 // fresh run's, byte for byte (the runner's own writer both times).
 const crashLine = (stderr: string | null): string => { const ls = (stderr ?? '').split('\n'); return (ls.find((l) => /overflow|exceeds|fatal|panic/.test(l)) ?? ls.filter(Boolean).at(-1) ?? '').slice(0, 300); };
 export function nativeDeepEdit(bin: string, json: string, final: string): string | null {
-  const e = spawnSync(bin, ['edit-session'], { input: json, encoding: 'utf8', maxBuffer: 1 << 30 });
+  const e = spawnNative(bin, ['edit-session'], { input: json, encoding: 'utf8', maxBuffer: 1 << 30 });
   if (e.status !== 0) return `edit-session: exit ${e.status ?? e.signal}: ${crashLine(e.stderr)}`;
   if (parseAlignStderr(e.stderr ?? '')?.treeEq !== true) return 'the edited tree is not a fresh parse\'s (treeEq)';
-  const f = spawnSync(bin, [], { input: final, encoding: 'utf8', maxBuffer: 1 << 30 });
+  const f = spawnNative(bin, [], { input: final, encoding: 'utf8', maxBuffer: 1 << 30 });
   if (f.status !== 0) return `fresh parse: exit ${f.status ?? f.signal}: ${crashLine(f.stderr)}`;
   return e.stdout === f.stdout ? null : 'the edited tree\'s JSON is not a fresh parse\'s';
 }
@@ -332,7 +338,7 @@ export type TokStream = string | null;
 export const unLid = (t: TokStream): TokStream => (t === null || t === 'NUL' ? t : JSON.stringify((JSON.parse(t) as unknown[][]).map((r) => r.slice(0, 3))));
 export function tokBatch(cmd: string, srcs: string[]): TokStream[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, ['batch-tokens'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, ['batch-tokens'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) {
     throw new Error(`${cmd} batch-tokens: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
@@ -351,7 +357,7 @@ export const tsTokens = (lib: TsLib, src: string): TokStream => {
 // tokens the Doc rebuilds from its metadata. One outcome per input (a rejection carries no message).
 export function docBatch(cmd: string, mode: string, srcs: string[]): (string | null)[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, [mode], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, [mode], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) {
     throw new Error(`${cmd} ${mode}: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
@@ -417,7 +423,7 @@ export type DiagRow = [number, number, string, number, number, string];
 export type Total = { ok: boolean; root: boolean; errors: DiagRow[]; cst?: string; steps: number; attempts: number; maxAttempts: number; strict: DiagRow | null; scanned: number };
 export function totalBatch(cmd: string, srcs: string[], goal?: string): Total[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, ['batch-total', ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, ['batch-total', ...(goal !== undefined ? [goal] : [])], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) throw new Error(`${cmd} batch-total: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
   let li = 0;
@@ -447,7 +453,7 @@ export function tsInterp(lib: TsLib, src: string, depth: number, every: TsLib = 
 }
 export function interpBatch(cmd: string, srcs: string[], depth: number): Interp[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, ['batch-interp', String(depth)], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, ['batch-interp', String(depth)], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) throw new Error(`${cmd} batch-interp: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
   let li = 0;
@@ -482,7 +488,7 @@ export function tsTrivia(lib: TsLib, src: string): TriviaRow[] | null {
 }
 export function triviaBatch(cmd: string, srcs: string[]): (TriviaRow[] | null)[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
-  const r = spawnSync(cmd, ['batch-trivia'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
+  const r = spawnNative(cmd, ['batch-trivia'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== sent.length + 1) throw new Error(`${cmd} batch-trivia: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
   let li = 0;
