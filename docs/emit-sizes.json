@@ -33,10 +33,10 @@
  },
  "textdialect": {
   "ts": 145589,
-  "ts+recovery": 275769,
+  "ts+recovery": 276026,
   "go": 192866,
-  "go+recovery": 364068,
+  "go+recovery": 364236,
   "rust": 244770,
-  "rust+recovery": 429487
+  "rust+recovery": 429623
  }
 }
