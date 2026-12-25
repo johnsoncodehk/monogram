@@ -723,6 +723,30 @@ const PAST_READS = 10, ARROW_READS = 6;
 // stray `}` at its end was interpreted: 3.6x (javascript) and 8.1x (typescript) the token reads per token of the strict
 // parse of the same statements (strayclose NOTES.md). parseTotal runs the strict parse first, so 2x is the floor.
 const ONE_ERROR_READS = 3;
+// ── What the lexer reads for one key, whatever the length of the text ──
+// A token whose pattern can hold a line end, or look at one, had counted as having read to the end of the file (lex-family.ts lineWalk): in a
+// git config file every key read every value of the file once for each value (1,689,279 characters at 10 KB, 95 since), and behind an open
+// quote in JavaScript everything from the quote on. Counted: the units read by a second key at one place, and the tokens relexed.
+function keyReads(name: string, m: any, make: (lines: number) => [string, RegExp]): void {
+  const charCodeAt = String.prototype.charCodeAt;
+  const [few, many] = [50, 1000].map((lines) => {
+    const [text, last] = make(lines), at = text.search(new RegExp(`${last.source}(?![^]*${last.source})`)) + last.exec(text)![0].length, d = m.createTotalDoc(text);
+    d.edit([{ start: at, end: at, text: 'y' }]);
+    let units = 0;
+    String.prototype.charCodeAt = function (this: string, i: number): number { units++; return charCodeAt.call(this, i); };
+    try { d.edit([{ start: at, end: at, text: 'z' }]); } finally { String.prototype.charCodeAt = charCodeAt; }
+    return { units, relexed: d.align().relexed as number };
+  }) as [{ units: number; relexed: number }, { units: number; relexed: number }];
+  check(`${name} — the characters read and the tokens relexed do not grow with the text`, few.units > 0 && many.relexed === few.relexed && many.units <= few.units + 40, `${few.units} characters and ${few.relexed} tokens at 50 lines, ${many.units} and ${many.relexed} at 1,000`);
+}
+{
+  const file = join(dir, 'gitconfig-key-reads.ts');
+  writeFileSync(file, emitParser((await import('../gitconfig.ts')).default, tsTarget, { recovery: true }));
+  const m = await import(file);
+  keyReads('gitconfig ts: a key in a section of values', m, (n) => [`[a]\n${'\tb = c\n\tdef\n'.repeat(n)}`, /b = c/]);
+  keyReads('gitconfig ts: a key behind an open quote', m, (n) => [`[a]\n\tb = "c\n${'\tb = c\n'.repeat(n)}`, /b = c/]);
+  keyReads('gitconfig ts: a key in a value with an open quote', m, (n) => [`[a]\n${'\tb = c\n'.repeat(n)}\td = "e\n`, /d = "e/]);
+}
 {
   const read = 'function peek(): Tok { peekEnd = pos + 1;';
   let worst = 0;
@@ -736,6 +760,7 @@ const ONE_ERROR_READS = 3;
     m.reads.n = 0; let ok = true; try { m.parse(text); } catch { ok = false; } const strict = m.reads.n / m.tokenize(text).length;
     m.reads.n = 0; const t = m.parseTotal(text + '}', m.cstBuilder); const total = m.reads.n / m.tokenizeTotal(text + '}').length;
     if (!ok || t.errors.length !== 1) { check(`${g} ts: 400 statements are accepted, and with a stray '}' after them recovered with one diagnostic`, false, `${t.errors.length} diagnostics`); continue; }
+    if (g === 'javascript') keyReads('javascript ts: a key behind an open quote', m, (n) => [`a = 'b;\n${'f(x);\n'.repeat(n)}`, /f\(x/]);
     worst = Math.max(worst, total / strict);
     check(`${g} ts: total parsing of a text with one error reads each token a bounded number of times`, total / strict <= ONE_ERROR_READS, `${strict.toFixed(2)} reads per token strict, ${total.toFixed(2)} total with one stray '}' (×${(total / strict).toFixed(2)})`);
   }
