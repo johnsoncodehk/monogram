@@ -683,24 +683,43 @@ function tsFlagTable(name: string, flags: boolean[]): string {
 }
 
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
-// tokens. A token's flags beyond nl are its own field (Tok.fl), read by the flag steps (tsSteps sameLine).
+// tokens. They are written to Cells, an array that grows (number[]'s pushes and growth were a fifth of a parse of YAML). It starts in a
+// kept one of 64 tokens, since a new one costs more than the parse of a few lines gains; nothing keeps a Cells: indToks copies. A token's flags beyond nl are its own field (Tok.fl), read by the flag steps (tsSteps sameLine).
 // recovery: lexAll takes `total` (default false: the strict entries lex as the default module does).
 function indentLexerTS(ids: LexIdPlan, scans: string, recovery: boolean, window: boolean): string {
   // the window's lexer of a document (relex-family.ts indFromExtern)
   const from = (total: boolean): string => `
 function ${IND_FROM}${total ? 'Total' : ''}(src: string, at: number[], lim: number): [Toks, number[], LexErr | null] {
   const r = ${INDENT_LEX_FN}(src, at, lim${recovery ? `, ${total}` : ''});
-  const [toks, err] = indToks(r, at.length > 0 ? 1 : 0);
-  return [toks, lim < 0 ? r.slice(-${IND_TAIL.sp}) : r.slice(-${IND_TAIL.sp} - r[r.length - ${IND_TAIL.sp}]!), err];
+  const [toks, err] = indToks(r, at.length > 0 ? 1 : 0), sp = r.n - ${IND_TAIL.sp};
+  return [toks, Array.from(r.a.subarray(lim < 0 ? sp : sp - r.a[sp]!, r.n)), err];
 }`;
-  return `${renderIdTablesTS(ids)}${scans}// The lexer's list r as tokens (from its first token, or after the resumed one), and its error.
-function indToks(r: number[], from: number): [Toks, LexErr | null] {
-  const n = Math.max(0, r[r.length - 1]! - from);
+  return `${renderIdTablesTS(ids)}// The lexer's list for a text of length t: n ints of a, four a token. It grows by the density so far, at most 8 times.
+type Cells = { a: Int32Array; n: number; t: number };
+const _cs = new Int32Array(256);
+function cells_new(t: number): Cells { return { a: _cs, n: 0, t }; }
+function cells_room(l: Cells): void {
+  const { a, n, t } = l, off = a[(n - 4) & -4]!;
+  l.a = new Int32Array(off > 0 && off < t ? Math.min(8 * n, n + 256 + n * (t - off) / off * 1.125) : 2 * n);
+  l.a.set(a);
+}
+function cell_push(l: Cells, v: number): void {
+  if (l.n === l.a.length) cells_room(l);
+  l.a[l.n++] = v;
+}
+function cells_push(l: Cells, off: number, end: number, kf: number, lid: number): void {
+  if (l.n + 4 > l.a.length) cells_room(l);
+  const { a, n } = l;
+  a[n] = off; a[n + 1] = end; a[n + 2] = kf; a[n + 3] = lid; l.n += 4;
+}
+${scans}// The lexer's list as tokens (from its first token, or after the resumed one), and its error.
+function indToks({ a: r, n: e }: Cells, from: number): [Toks, LexErr | null] {
+  const n = Math.max(0, r[e - 1]! - from);
   const a = new Int32Array(3 * n), toks: Toks = { a, n, t: 0 };
   // (its third int has the word's low bits as they are: nl, the flags, the kind)
   for (let j = 0, i = 4 * from; j < 3 * n; j += 3, i += 4) { a[j] = r[i]!; a[j + 1] = r[i + 1]!; a[j + 2] = r[i + 2]! | ${TOK_BIT} | r[i + 3]! << 14; }
-  const kind = r[r.length - 4]!;
-  return [toks, kind < 0 ? null : { kind, off: r[r.length - 3]!, end: r[r.length - 2]! }];
+  const kind = r[e - 4]!;
+  return [toks, kind < 0 ? null : { kind, off: r[e - 3]!, end: r[e - 2]! }];
 }
 function lexAll(src: string${recovery ? ', total = false' : ''}): [Toks, LexErr | null] { return indToks(${INDENT_LEX_FN}(src, [], -1${recovery ? ', total' : ''}), 0); }${window ? from(false) + (recovery ? from(true) : '') : ''}`;
 }
@@ -2530,7 +2549,7 @@ const TS_TYPES: Record<Ty, string> = {
   log: 'never',   // (the log is the module's)
   int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', byte: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'never',   // (three ints: splitToks)
   edit: 'Edit',
-  metas: 'AlignMeta[]', toks: 'Toks', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', idxs: 'number[]', edits: 'Edit[]',
+  metas: 'AlignMeta[]', toks: 'Toks', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', cells: 'Cells', idxs: 'number[]', edits: 'Edit[]',
 };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const TS_OPS: Record<BinOp, [string, number]> = {
@@ -2648,7 +2667,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       return { c: `${side(a, false)} ${sp} ${side(b, true)}`, prec: p };
     },
     call: (name, args) => (SHAPE && name in SHAPE_SLOT_TS ? SHAPE_SLOT_TS[name]!(args) : name in SITE_CELL_TS ? SITE_CELL_TS[name]!(args) : name === 'lgNow' ? '_lg.length' : `${TS_ENGINE_OWN.has(name) ? '_' : ''}${name}(${args.join(', ')})`),
-    len: (cx, l) => cx.atom(`${tsWrap(l, ATOM)}.${l.ty === 'toks' ? 'n' : 'length'}`, 'int', 'number'),
+    len: (cx, l) => cx.atom(`${tsWrap(l, ATOM)}.${l.ty === 'toks' || l.ty === 'cells' ? 'n' : 'length'}`, 'int', 'number'),
     code: (cx, s, i) => cx.atom(`${tsWrap(s, ATOM)}.charCodeAt(${i.c})`, 'int', 'number'),
     hasAt: (cx, s, i, lit) => cx.atom(`${tsWrap(s, ATOM)}.startsWith(${J(lit)}, ${i.c})`, 'bool', 'bool'),
     inSet: (_cx, set, c) => ({ c: `${set}[${c.c}] === 1`, ty: 'bool', nat: 'bool', prec: TS_OPS.eq[1] }),
@@ -2696,7 +2715,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     index: 'number',
     expr: {
       index: (l, i) => {
-        if (l.ty !== 'toks') return { c: `${tsWrap(l, ATOM)}[${i.c}]`, prec: ATOM };
+        if (l.ty !== 'toks') return { c: `${tsWrap(l, ATOM)}${l.ty === 'cells' ? '.a' : ''}[${i.c}]`, prec: ATOM };
         const list = l.eng ? undefined : tsWrap(l, ATOM), parts = [0, 1, 2].map((f) => tokCell(i.c, f, list)) as [string, string, string];
         return { c: parts.join(', '), prec: ATOM, parts };
       },
@@ -2715,14 +2734,14 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       tokEq: (_cx, a, b) => ({ c: a.parts!.map((p, i) => `${p} === ${b.parts![i]}`).join(' && '), ty: 'bool', nat: 'bool', prec: TS_OPS.and[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} === ${b.c}`, ty: 'bool', nat: 'bool', prec: TS_OPS.eq[1] }),
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
-      newList: (cx, ty, _cap, text) => cx.atom(ty === 'toks' ? `toks_new(${text === undefined ? '0' : `${tsWrap(text, ATOM)}.length`})` : '[]', ty, ty, { owned: true }),
+      newList: (cx, ty, _cap, text) => cx.atom(ty === 'toks' || ty === 'cells' ? `${ty}_new(${text === undefined ? '0' : `${tsWrap(text, ATOM)}.length`})` : '[]', ty, ty, { owned: true }),
       noLog: () => { throw new Error('ts: the lexer reads the log from the module'); },
       falses: (cx, n) => cx.atom(`new Array<boolean>(${n.c}).fill(false)`, 'bools', 'bools', { owned: true }),
       zeros: (cx, n) => cx.atom(`new Array<number>(${n.c}).fill(0)`, 'ints', 'ints', { owned: true }),
     },
     stmt: {
-      setAt: (id, i, val, elem) => [elem === 'tok' ? `tok_set(${id}, ${i}, ${val});` : `${id}[${i}] = ${val};`],
-      push: (_cx, l, rs) => (rs[0]!.ty === 'tok' ? rs.map((r) => `tok_push(${l}, ${r.c});`) : [`${l}.push(${rs.map((r) => r.c).join(', ')});`]),
+      setAt: (id, i, val, elem, ty) => [elem === 'tok' ? `tok_set(${id}, ${i}, ${val});` : `${id}${ty === 'cells' ? '.a' : ''}[${i}] = ${val};`],
+      push: (_cx, l, rs, ty) => (ty === 'toks' ? rs.map((r) => `tok_push(${l}, ${r.c});`) : ty === 'cells' ? [`${rs.length === 1 ? 'cell' : 'cells'}_push(${l}, ${rs.map((r) => r.c).join(', ')});`] : [`${l}.push(${rs.map((r) => r.c).join(', ')});`]),
       truncate: (_cx, l, r, ty) => [`${l}.${ty === 'toks' ? 'n' : 'length'} = ${r.c};`],
       spliceIn: (_cx, l, ty, a, b, from, n) => [`${l} = ${ty === 'toks' ? 'toks' : 'list'}_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
       shiftFrom: (_cx, l, from, d) => [`toks_shift(${l}, ${from.c}, ${d.c});`],

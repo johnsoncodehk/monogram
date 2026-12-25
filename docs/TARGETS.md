@@ -802,8 +802,9 @@ Cost model:
   eight times, so what a parse leaves allocated for them is within about a tenth of what they take.
 - A TypeScript parser holds its tokens as three 32-bit integers each, in one array. Between two plain
   parses the module keeps an array of at most 1,024 tokens (12 KB); a larger one is let go when the
-  parse ends. An open document has an array of its own. A grammar with more than 1,023 kinds of token
-  or 262,143 literals is refused when the parser is emitted.
+  parse ends. An open document has an array of its own. The lexer of a language with indentation writes to
+  a second array first, which grows with the text and is dropped when the text is read (one of 64 tokens,
+  1 KB, is kept). A grammar with more than 1,023 kinds of token or 262,143 literals is refused when the parser is emitted.
 
 The CLI shape `test/portable-targets.ts` runs (stdin → CST JSON) is a *harness* wrapper,
 `target.emitRunner()`, written next to the library by the gate; it is not part of the parser.

@@ -4275,7 +4275,7 @@ func SlimJSONWith(b *SlimBuilder, root int32) string {
 const GO_TYPES: Record<Ty, string> = {
   log: '*logView',
   int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', byte: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
-  metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', idxs: '[]int32', edits: '[]Edit',
+  metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', cells: '[]int', idxs: '[]int32', edits: '[]Edit',
 };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
 const GO_MK: Record<keyof MkMeta, string> = { fd: 'uint32', pd: 'uint32', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint32' };
@@ -4514,7 +4514,7 @@ func tab${name}Decoded() []int {
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val}`],
-      push: (_cx, l, rs) => [`${l} = append(${l}, ${rs.map((r) => r.c).join(', ')})`],
+      push: (_cx, l, rs, ty) => (ty === 'cells' ? rs.map((r) => `${l} = append(${l}, ${r.c})`) : [`${l} = append(${l}, ${rs.map((r) => r.c).join(', ')})`]),
       truncate: (cx, l, r) => [`${l} = ${l}[:${cx.coerce(r, 'int')}]`],
       spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
       // (four at a time: Go neither unrolls nor vectorizes, and the loop's own steps are more than the two additions)
