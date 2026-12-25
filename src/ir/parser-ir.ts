@@ -2411,7 +2411,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts, asked: readonly string[
   // WHO TAKES A REFUSED OPERAND'S ROWS BACK (a document's recording forms): the caller. The rule returns at the refusing operator and leaves
   // the rows of what it had parsed, because each caller of a rule that is not clean here undoes the whole call, the row table's length with
   // it: a repetition's or an option's body and a choice's branch by their full mark (markOf), an arm by its undo, a right operand and an
-  // operator's own steps by the loop's, a body without a mark (`doomed`, below) by the list around it. A caller that goes on after such a call failed
+  // operator's own steps by the loop's, a body without a mark (`doomed`, below) by the list around it, the recovering interpreter by the mark it
+  // takes before every native call (recovery-family.ts riNat). A caller that goes on after such a call failed
   // without one of these keeps rows of nodes that are not in the tree (test/fixtures/operatorrows.ts has such texts).
   const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'passed' || s.t === 'follow' || s.t === 'recode' || s.t === 'retag' || s.t === 'cut';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
