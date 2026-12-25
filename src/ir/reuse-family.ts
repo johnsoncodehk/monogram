@@ -377,6 +377,8 @@ const siteFns = (spans: boolean) => {
   // 1 << FLAG_RUN, which no made row has. An undo cuts the table back to a length it had, so a run already in it is never
   // made longer: it may outlive what was adopted after it. No row is copied and the old table is not written, whatever is
   // tried and undone.
+  // A row holds at least one token (a site makes none for a node without: `pos > s0`), so a parse that adopted a run stands
+  // behind the start of each of its rows and can neither adopt one of them again nor, later, one before them: siteCommit's order rests on that.
   const RUN = { next: T.start, from: T.end, at: T.ext, rows: T.size, up: T.rid, tail: T.flags } as const;
   const siteTakeRows: Fn = {
     name: 'siteTakeRows',
