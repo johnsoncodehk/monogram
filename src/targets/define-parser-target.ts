@@ -272,6 +272,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     shared,
     emitParser: (grammar, opts = {}) => {
       checkEmitOptions(opts);
+      if (opts.openRows && def.name !== 'typescript') throw new Error(`portable: the emit option \`openRows\` is the typescript target's (a gate's), not ${def.name}'s`);
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
       if (opts.entries && opts.shape) throw new Error('portable: the emit options `entries` and `shape` together: a shape builds the value of the grammar\'s entry rule alone');
       if (opts.checks && opts.shape) throw new Error('portable: the emit options `checks` and `shape` together: the checks read the tree, which a shape-building parser does not build');

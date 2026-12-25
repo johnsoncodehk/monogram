@@ -13,7 +13,9 @@ import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { CASES } from './portable-cases.ts';
-import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
+import { applyEdits, cstInOracleForm, finish, gate, prepareAll, selectedCases, utf16Offsets, TMP, type Align, type DiagRow, type EditBatch, type Runner, type Total, type TotalState, type TsLib } from './portable-harness.ts';
+import { emitParser } from '../src/targets/target.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
 import { QUICK } from './check-targets.ts';
 import { hasMend } from '../src/ir/mend-family.ts';
 import { hasCut } from '../src/ir/lex-family.ts';
@@ -1157,6 +1159,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
   // (Not seen here: a relex window too wide on a text the strict lexer refuses and the total one reads without a diagnostic.)
   const lexesClean = (text: string): boolean => { const r = runners.find((x) => x.lexToks)!, t = r.lexToks!(text); return t !== null && t.length === r.lexTotal!(text)?.length; };
   // The total document's states per runner, compared across the targets after the runners ran.
+  let traceReuse: string | undefined;   // the typing trace's reuse counts, of the first target
   const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
   for (const r of runners) {
     // Every one-character insertion and deletion at every offset of small documents with template
@@ -1272,18 +1275,39 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`, slash);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
       const states = ts[0]!.slice(1);
-      // the strict Doc over each prefix of the trace: where the text parses strictly before and after
-      // the last edit, the total document reused what the strict Doc reused
-      // (or more: rows below an operator rule are made in an edit's parse and not on opening, and the total document has parsed the rest of
-      // the text again behind each unclosed template or comment, where the strict Doc kept the rows it opened with. Made on opening too: equal)
+      // The strict Doc over each prefix of the trace: where the text parses strictly before and after the last edit, the total document
+      // reused what the strict Doc reused, or more: the rows below an operator rule are made in an edit's parse and not on opening
+      // (onEditTs), and behind an unclosed string, template or comment the total document has parsed the rest of the text again, where the
+      // strict Doc kept the rows it opened with. Up to the first such token: the same.
       const strictRuns = r.editBatch(trace.batches.map((_, k) => JSON.stringify({ init: trace.init, batches: trace.batches.slice(0, k + 1) })), true);
-      const vvu: number[] = [];
+      const vvu: number[] = [], both: string[] = [];
+      let opened = false, same = 0;
       states.forEach((st, k) => {
         const prev = ts[0]![k]!, a = strictRuns[k]!.align;
+        opened ||= st.d.length > 0;
         if (!strictTree(prev) || !strictTree(st)) return;
         vvu.push(st.u);
-        if (!a || a.reused === undefined || a.reused > st.u) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
+        both.push(`${k + 1}: ${a?.reused}/${st.u}`);
+        if (!opened) same++;
+        if (a?.reused === undefined || a.reused > st.u || (!opened && a.reused !== st.u)) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
       });
+      if (same === 0) tb.push('typing trace: no character before the first unclosed token was compared');
+      // ... the counts are the same in every target, and in the parser that makes those rows on opening too (EmitOptions.openRows) both documents' are one.
+      if ((traceReuse ??= both.join(' ')) !== both.join(' ')) tb.push(`typing trace: the strict and the total document reused ${both.join(' ')}, in the first target ${traceReuse}`);
+      if (r.label === 'typescript') {
+        const file = `${TMP}/open-rows-${c.grammar}.ts`;
+        writeFileSync(file, emitParser(grammar, tsTarget, { recovery: true, openRows: true }));
+        const lib = await import(file) as TsLib, strict = lib.createDoc(trace.init), total = lib.createTotalDoc(trace.init);
+        let ok = true, n = 0;
+        trace.batches.forEach((b, k) => {
+          const edits = b.map(([start, end, text]) => ({ start, end, text })), was = ok;
+          ok = strict.edit(edits) !== null;
+          total.edit(edits);
+          const s = (strict.align() as Align | null)?.reused, t = (total.align() as Align | null)?.reused;
+          if (was && ok && (n++, s !== t)) tb.push(`typing trace, rows made on opening too, character ${k + 1}: the total document reused ${t} entries, the strict Doc ${s}`);
+        });
+        if (n === 0) tb.push('typing trace, rows made on opening too: no character was compared');
+      }
       // the edit relexed to the end of input when its window holds every token from the edit on
       const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;
       const rs = states.map((st) => st.r), n = states.map((st) => st.t.length / 5);

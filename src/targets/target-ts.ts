@@ -1095,7 +1095,8 @@ let ENTRY_RULE = '';
 let SITE_PRATT = new Set<string>();
 // A call of an operator rule from a recording form: what stands below it records in an edit's parse only. (At a document's opening those rows cost
 // 2 to 6 % of it where the whole file is one wrapped function, and most are never asked for; the first edit in a statement makes them.)
-const onEditTs = (plain: string, rec: string): string => `(_ob === null ? ${plain} : ${rec})`;
+let OPEN_ROWS = false;   // EmitOptions.openRows
+const onEditTs = (plain: string, rec: string): string => (OPEN_ROWS ? rec : `(_ob === null ? ${plain} : ${rec})`);
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
@@ -2950,7 +2951,7 @@ export const tsTarget = defineParserTarget({
       try { return withFresh(dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : ''))); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
-    TRAIL_VERIFY = TOK_VERIFY = opts.recovery === 'verify';
+    TRAIL_VERIFY = TOK_VERIFY = opts.recovery === 'verify'; OPEN_ROWS = opts.openRows === true;
     try { return withFresh(dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : '') + (opts.checks ? checksRegionTs(ir, shared, opts.checks, rec) : ''))); } finally { TRAIL_VERIFY = TOK_VERIFY = false; }
   },
 });
@@ -3413,7 +3414,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
   if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = SITE_PRATT.has(name) ? `() => ${onEditTs(`parse${name}W()`, `parse${name}S()`)}` : `parse${name}S`; recrid[k] = rowIdOf(ir.sites!, name) ?? 0; }
   // (an operator rule's and a shared step's recording forms, in an edit's parse: onEditTs)
   const recBp = REC_ROWS ? nc.bp.filter(([, name]) => SITE_FORMS.rules.has(name)) : [], recSh = REC_ROWS ? nc.shared.filter(([, i]) => SITE_FORMS.shared[i]) : [];
-  const onRec = (on: string, arms: string[]): string => (arms.length === 0 ? '' : `if (_rec && _rb === 0 && _ob !== null) switch (${on}) {${arms.join('')} }
+  const onRec = (on: string, arms: string[]): string => (arms.length === 0 ? '' : `if (_rec && _rb === 0${OPEN_ROWS ? '' : ' && _ob !== null'}) switch (${on}) {${arms.join('')} }
   `);
   const iterFn = recRowsTs(ir)?.iter ? ENTRY_ITER : '';
   if (recRowsTs(ir)?.iter && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');

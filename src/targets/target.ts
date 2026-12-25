@@ -17,12 +17,14 @@ import type { Checks } from '../shape/checks.ts';
 // `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
 // memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck), and every re-lex of a slash is checked to have
 // left the tokens before it as they were (trail.algo.ts `verify`).
+// openRows (a gate's only, the TypeScript target's): a document's opening makes the rows below operator rules too, which else the
+// first edit there makes; the total and the strict document then hold the same rows (test/portable-edits.ts, the typing trace).
 // `checks`: a grammar's static semantics (src/checks.ts `defineChecks`), as an entry `check` over a parsed tree: the
 // diagnostics the reference evaluator `checkTree` gives (src/ir/check.algo.ts); the checks must be defined on `grammar`.
 // goals (a runner's only): the grammar's goal names (Grammar.goals), for the runner's `batch <goal>` mode.
 // slash (a runner's only): the grammar has slash forms, so the Go runner parses through the library's parseText.
 // lexGoal (a runner's only): the lexer reads the goal (parser-ir.ts lexReadsGoal), so the Go runner lexes in it.
-export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; checks?: Checks; entries?: readonly string[]; goals?: readonly string[]; slash?: boolean; lexGoal?: boolean }
+export interface EmitOptions { recovery?: boolean | 'verify'; openRows?: boolean; trivia?: boolean; shape?: Shape; checks?: Checks; entries?: readonly string[]; goals?: readonly string[]; slash?: boolean; lexGoal?: boolean }
 
 export interface Target {
   name: string;
@@ -36,7 +38,7 @@ export interface Target {
 }
 
 // Every option's name (the type says when one is missing). A misspelled one would emit a parser without what it asked for.
-const EMIT_OPTIONS: Record<keyof EmitOptions, true> = { recovery: true, trivia: true, shape: true, checks: true, entries: true, goals: true, slash: true, lexGoal: true };
+const EMIT_OPTIONS: Record<keyof EmitOptions, true> = { recovery: true, openRows: true, trivia: true, shape: true, checks: true, entries: true, goals: true, slash: true, lexGoal: true };
 export function checkEmitOptions(opts: EmitOptions): void {
   for (const key of Object.keys(opts)) {
     if (!Object.hasOwn(EMIT_OPTIONS, key)) throw new Error(`emitParser: unknown option '${key}' (known: recovery, trivia, shape, checks, entries)`);
