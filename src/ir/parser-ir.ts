@@ -831,14 +831,15 @@ export type IndentPlan = {
 // back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
 // plain form of every rule, and the checkpoint, are those of a grammar without sites.
 // STATEMENT-LEVEL SITES (every target): the conditions on a callee are that it is an rd rule and
-// nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
-// Pratt frame, a template's frame, a lookahead or a re-bind (they call the plain forms), so the
-// rows stop at a Pratt call and the frames that must put the table back are rd frames. "Reads the
+// nothing else. "Reaches a Pratt rule" is no refusal: an operator rule on the way to a site has a
+// recording form of its own, entered in an edit's parse only (planSites, THE RECORDED RULES); a
+// template's frame, a lookahead and a re-bind call the plain forms, so rows stop there. The frames
+// that must put the table back are those of both kinds of rule (cleanRules says which do). "Reads the
 // inherited context word" is no refusal: the word is part of a row's key (SitePlan.word; key =
 // row id | word << SITE_WORD_SHIFT), so a node is reused only under the word it was parsed under.
 // A grammar with an entry group then has nested sites below it (javascript: statements in a
 // block, class members, switch cases), their ids after the group's (SitePlan.base), and the same
-// in-repetition calls in Pratt rules' bodies carry the mark too (inert there: a mark makes a step
+// in-repetition calls in Pratt rules' bodies carry the mark too (inert in the plain forms: a mark makes a step
 // "another step" to shareSteps, and without it one shared plain function would be printed twice).
 // An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
 // iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
