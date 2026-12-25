@@ -310,7 +310,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // scanner must end where that regex's match ends, on the token's edge texts (test/token-edges.ts)
 // and on each of them followed by more source.
 {
-  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   let checked = 0;
   for (const path of PORTABLE) {
     const g = (await import(path)).default as Grammar;
@@ -503,7 +503,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // change in what the analysis proves is seen.
 {
   let pairs = 0;
-  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   for (const path of GS) {
     const g = (await import(path)).default as Grammar;
     const pir = portableIR(g);
@@ -538,7 +538,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // begin: proved here by lex-match-plan's own first-character analysis of the token pattern (a
 // punctuator: its first character), and seen on the token's regex at a sample of non-ASCII starts.
 {
-  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const GS = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   const STARTS = ['\u0080', '\u00a0', 'é', 'ñ', '\u2028', '\u2029', '\u3000', '\ufeff', '日', 'ŉ', '😀', '\u0301', '\u200c', '\uffff'];
   let dropped = 0, kept = 0;
   for (const path of GS) {
@@ -608,7 +608,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
 // themselves: a scan's result (its end, or no match) is the same whatever the source holds at
 // and after the bound: `readEnd` (or failRead) for an attempt that fails, the end + 1 for a match,
 // or, where the unit at the end is one of `overTrigger`, the first unit after the end that is not
-// one of `examinedUnits`, + 1.
+// one of `examinedUnits`, + 1 (its read-over routine's answer, for a token that has one).
 {
   const { failRead, overRead, overTrigger, examinedUnits, reach, minUnits, maxUnits } = await import('../src/grammar/lex-match-plan.ts');
   const { tokLook, lexLookPlan, readEndName } = await import('../src/ir/lex-family.ts');
@@ -660,7 +660,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   console.log(`  ${rows} tokens of 6 grammars: read bounds consistent; javascript's pinned; its relex checks the failed attempts of ${noted.length} tokens and the matches of ${overToks.length}`);
 
   // Proved on the printed scanners.
-  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits'].map((f) => `./fixtures/${f}.ts`)];
+  const PORTABLE = ['../javascript.ts', '../typescript.ts', ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'sljs', 'unilits', 'anchortokens'].map((f) => `./fixtures/${f}.ts`), '../gitconfig.ts'];
   const TAILS = ['', ' x', '\n;', '_x', '.x', '_1_1x', 'e+', '\\u{4', '\\u004', '*/', '/', '"', 'n', '1', 'x\n'];
   const REPL = ['', 'x', '0', '/', '*/', '}', '\n', '"', '\\u0041', ' ', '_5', 'e5', '{'];
   let proved = 0, unbounded = 0;
@@ -675,7 +675,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
     const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
-    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
+    const overFn = new Map(plans[0]!.over.flatMap((o) => (o.fn !== null ? [[o.tok, o.fn] as const] : [])));
+    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...overFn.values(), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
     writeFileSync(f, `${tsTarget.shared.lexScan(gir, true)}\n${stubs}export { ${exps.join(', ')} };\n`);
     const scan = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
     // (an unterminated form: its scanner, checked as a token of its own, read-end routine `<name>_open`)
@@ -693,7 +694,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
             else if (look.failRead <= 3) bound = Math.max(0, look.failRead);
             else if (withEnd.has(t.name)) bound = scan[readEndName(t.name)]!(src, 0);
             else { unbounded++; continue; }
-          } else if (e < src.length && inC(src.charCodeAt(e), look.trig)) {
+          } else if (!isOpen && overFn.has(t.name)) bound = scan[overFn.get(t.name)!]!(src, e);
+          else if (e < src.length && inC(src.charCodeAt(e), look.trig)) {
             let q = e;
             while (q < src.length && inC(src.charCodeAt(q), look.examined)) q++;
             bound = q + 1;
