@@ -118,6 +118,22 @@ const NEST_SCENARIOS: EditScenario[] = [
   // not reused although its tokens are unchanged; `d;` `e;` after it and `h();` are.
   { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], reused: 3 },
 ];
+// The same block inside an expression, once per way a file wraps its text in one. The first edit in it makes the
+// statements' rows (opening the document makes none there), the second parses its own statement again and keeps the
+// others: a way that lost its rows keeps the one or two nodes outside and fails here.
+const WRAPS: [string, string][] = [
+  ['(function () {', '})();'], ["it('x', () => {", '});'], ["it('x', async function () {", '});'], ['x = function () {', '};'], ['const x = (a) => {', '};'],
+  ['(() => {', '})();'], ['x = [() => {', '}];'], ['x = { m: () => {', '} };'], ['x = { m() {', '} };'], ['new P(() => {', '});'], ['a.f(() => {', '}).g(1);'], ['x = class { m() {', '} };'],
+];
+const WRAPPED_SCENARIOS: EditScenario[] = [
+  ...WRAPS.map(([open, close]): EditScenario => {
+    const init = `${open}\n${nestLets(30)}${close}\n`, at = init.indexOf('g(15)') + 2;
+    return { init, batches: [[[at, at + 2, '71']], [[at, at + 1, '2']]], minReused: 29 };
+  }),
+  // The operands of `?` … `:` that are read again up to an earlier `:` make no rows: an arrow function's body read as one
+  // of them is not the one that stays when the `:` is typed.
+  { init: 'r?(b)c=>{1}', batches: [[[11, 11, ':']], [[12, 12, 'd']]] },
+];
 // ── A statement whose parse refused a template piece in an attempt it undid ──
 // `await` / `declare` tried as a keyword over a template with an invalid escape (refused: an untagged
 // template needs a cooked value), then the statement parsed with the word as the template's tag. The
@@ -873,16 +889,19 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     ...REFUSED_PIECE_ROWS.javascript!,
   ],
   // The same edits of the [Await]/[Yield] context (test/context-cases.ts) on the typescript grammar.
   typescript: [
     ...CTX_EDITS,
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     ...REFUSED_PIECE_ROWS.typescript!,
   ],
   typescriptreact: [
     ...NEST_SCENARIOS,
+    ...WRAPPED_SCENARIOS,
     // One of an element's two names renamed (rejected), then the other (accepted again), around and inside another element.
     { init: 'x = <a.b k="1"><c>t</c>{y}</a.b>;\nz = 1;', batches: [[[7, 8, 'd']], [[30, 31, 'd']], [[16, 17, 'e']], [[21, 22, 'e']], [[5, 6, 'f']], [[28, 29, 'f']]] },
     // A text `(` behind a fragment's `<>`: the guess at `<Name>(` is not made there, so its read may not count for the `<`
