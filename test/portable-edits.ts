@@ -679,7 +679,11 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // rows that read was over are no longer adoptable at the next keystroke (states ≡ parseTotal at every keystroke).
   // typescript 2312 -> 2342, html 11503 -> 11851, javascript 2234 -> 2246 (land/recovery-kept-rows): where a key leaves the tokens as the parse reads
   // them, the whole broken tree is kept, and every row of its table counts.
-  typescript: [FROM_EMPTY, ...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2342)],
+  typescript: [
+    // a declaration that fails after it asked for a division, and a statement that ends before that slash: the document's parse left
+    // the slash read as a division, the fresh one as the regex the lexer guessed, and the skipped tokens show it
+    { name: 'a slash asked for by a declaration that failed', init: 'declare class C{x=B<>=', batches: [[[21, 21, '/e/']], [[25, 25, ' ']]] },
+    FROM_EMPTY, ...UNSOUND_TS, atLimit('type arguments that are a `<`', DEPTH_LIMIT, '[', 'y', ']', '<T'), atLimit('a pattern that is an array', DEPTH_LIMIT, '[', '', ']', '[]'), ...codeKeys(2024, 2342)],
   javascript: [...UNSOUND_JS, atLimit('a pattern that is an array', DEPTH_LIMIT - 1, '[', '', ']', '[]'), ...codeKeys(1976, 2246)],
   // (Go's parseTotal, not the edit: the strict parse reads the text after the last `>` in the form it needs, the recovery skips all of
   // it, and the tree named the strict parse's tokens: it ended a byte early. The document of the same text was right.)
