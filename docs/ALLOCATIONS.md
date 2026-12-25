@@ -46,19 +46,19 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | ts | html | html-raw.html | parseWith | 971 | 271 | 1,648 | 1.70 | 6.08 | 50,124 | 51.6 | 185.0 | 1,513 | 46,244 | 3,880 |
 | ts | html | html-dense.html | parse | 155,595 | 54,925 | 278,708 | 1.79 | 5.07 | 11,241,068 | 72.2 | 204.7 | 265,445 | 8,054,836 | 3,186,232 |
 | ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 278,708 | 1.79 | 5.07 | 11,241,068 | 72.2 | 204.7 | 265,445 | 8,054,836 | 3,186,232 |
-| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 70 | 0.00 | 0.00 | 3,148,528 | 74.5 | 110.8 | 3 | 1,576,876 | 1,571,652 |
+| go | typescript | acorn.js | fresh | 42,251 | 28,428 | 70 | 0.00 | 0.00 | 3,148,544 | 74.5 | 110.8 | 3 | 1,576,876 | 1,571,668 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,428 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | acorn.js | slim-reuse | 42,251 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,194 | 50 | 0.00 | 0.01 | 899,728 | 65.9 | 125.1 | 3 | 475,224 | 424,504 |
 | go | typescript | lib.es5.d.ts | reuse | 13,659 | 7,194 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | slim-reuse | 13,659 | 3,112 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js | fresh | 4,932 | 3,150 | 49 | 0.01 | 0.02 | 404,848 | 82.1 | 128.5 | 3 | 183,152 | 221,696 |
+| go | typescript | _tsserver.js | fresh | 4,932 | 3,150 | 49 | 0.01 | 0.02 | 404,896 | 82.1 | 128.5 | 3 | 183,152 | 221,744 |
 | go | typescript | _tsserver.js | reuse | 4,932 | 3,150 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js | slim-reuse | 4,932 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 63 | 0.00 | 0.01 | 1,502,016 | 76.1 | 119.2 | 3 | 739,416 | 762,600 |
+| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 63 | 0.00 | 0.01 | 1,502,256 | 76.1 | 119.3 | 3 | 739,416 | 762,840 |
 | go | typescript | _tsserver.js ×4 | reuse | 19,728 | 12,597 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 77 | 0.00 | 0.00 | 3,919,808 | 93.2 | 122.4 | 3 | 1,704,768 | 2,215,040 |
+| go | javascript | acorn.js | fresh | 42,051 | 32,029 | 77 | 0.00 | 0.00 | 3,920,048 | 93.2 | 122.4 | 3 | 1,704,768 | 2,215,280 |
 | go | javascript | acorn.js | reuse | 42,051 | 32,029 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | acorn.js | slim-reuse | 42,051 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 45 | 0.01 | 0.01 | 415,008 | 84.2 | 120.9 | 3 | 191,784 | 223,224 |
@@ -93,7 +93,7 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | array growth | `parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid])` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | array growth | `sl?.push(toks.n)` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | object | `{ pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, paren...` | 1 | 1 | 0.00 | 60 | 0.0% | 0 |
-| array | `[]` | 18 | 3 | 0.00 | 48 | 0.0% | 0 |
+| array | `[]` | 19 | 3 | 0.00 | 48 | 0.0% | 0 |
 | array | `[toks, lexFrom(src, N, false, N, N, N, false, false, [], false, fal...` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 | closure | `emit` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 
@@ -113,7 +113,7 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | array growth | `parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid])` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | array growth | `sl?.push(toks.n)` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | object | `{ pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, paren...` | 1 | 1 | 0.00 | 60 | 0.0% | 0 |
-| array | `[]` | 18 | 3 | 0.00 | 48 | 0.0% | 0 |
+| array | `[]` | 19 | 3 | 0.00 | 48 | 0.0% | 0 |
 | array | `[toks, lexFrom(src, N, false, N, N, N, false, false, [], false, fal...` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 | closure | `emit` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 
@@ -128,7 +128,7 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | `(*engine).pushLeaf` | 2 | 5,440 | 0.2% |
 | `(*engine).matchTok` | 1 | 128 | 0.0% |
 | `lexFrom[...]` | 3 | 112 | 0.0% |
-| `(*cursor).cfmRPut` | 1 | 80 | 0.0% |
+| `(*cursor).cfmRPut` | 1 | 96 | 0.0% |
 | `(*cursor).cfmBGrow` | 1 | 16 | 0.0% |
 | `lexFrom[...].func2` | 1 | 16 | 0.0% |
 
