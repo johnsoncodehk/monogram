@@ -69,14 +69,15 @@
    time, never a result: the attempt runs again. It does not bring the doubling back: an attempt is
    kept as it ends, so the level inside is the newest record when the construct around it is tried
    again. */
-import { type int, type idx, type bool } from './algo-ts-prelude.ts';
+import { type int, type idx, type bool, type toks } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `rebind`: the grammar has a re-bind, whose capped operand runs on a
    prefix of the token list (rebind.algo.ts rbScanFrom): no record is read or written under one.
    `log`: it has slash forms (a demand log). `mk`: it has a markup container (an element-name register).
    `hold`: a demand may leave another token list under an extent put aside (trail.algo.ts HELD EXTENTS).
-   `start`: two leds share a start (parser-ir.ts ledStarts). */
-declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool; reach: bool; cell: int };
+   `start`: two leds share a start (parser-ir.ts ledStarts).
+   `calls`: what calls came to is kept too (KEPT CALLS below); `sites`: the count of sites, before the calls' keys; `ends`, `flags`: the two cells a call's record has more; `mixed`: calls are kept, and a site or a pick asks for levels while they are not; `look`: a record holds the extent (not where calls alone are kept: no document keeps them); `tell`: a hit asks more than the key's first cells; `word`: the parse has a context word (asked where there is no site); `bias`, `many`: candmemo-family.ts CALL_BIAS, CALL_MANY. */
+declare const $: { rebind: bool; log: bool; mk: bool; hold: bool; start: bool; reach: bool; cell: int; calls: bool; mixed: bool; look: bool; tell: bool; word: bool; sites: int; ends: int; flags: int; bias: int; many: int };
 
 /* The storage: the newest record in the bucket of first cell s (-1 none) and its replacement, the bucket count
    (0 before the first record), the buckets doubled (at least 4, all -1: a file that keeps one or two pays for no more), cell f of record r (written
@@ -143,28 +144,169 @@ declare let cfmOff: int;
 declare let cfmLn: int;
 declare let cfmLs: int;
 declare let cfmReach: int;
-declare let looking: int;
 declare let cutHit: bool;
 
 /* HOW FAR A KEPT ATTEMPT CAME ($.reach, place-family.ts keepsReach): the error names the furthest position held (far), and a lookahead
    puts far back. What it kept may answer the parse, which must then say how far that attempt came. So an attempt gathers a far of its
    own: reachIn puts the one before it aside, reachOut gives it back, the further of the two, and returns how far this one came (each
-   target's: a stack). Only inside such a lookahead (looking: how many are open): what an attempt outside one keeps has raised far for the
-   rest of the parse, and says 0. */
+   target's: a stack). Without such a lookahead a hit has nothing to add: the kept attempt's own run raised far. */
 // @method
 export declare function reachIn(): void;
 // @method
 export declare function reachOut(): int;
+
+/* KEPT CALLS ($.calls, kept-calls.ts planKeptCalls). A failure kept ends a second reading only where it FAILED. Where two readings of one token
+   both match what they hold (`[a : b, c]` with `alt([V, ':', V], V)`), or fail behind it, the text inside is read twice at every nesting level. So what
+   a COUNTED call (DepthPlan) came to is kept, a match with its node or a failure: every cycle of rule calls passes one.
+
+   OFF at first, as almost every text goes back over little of itself (real files at most over 0.92 times their characters): cfmGone counts down by
+   the tokens the parse goes back over at the end of an attempt that may have read a counted call (wentBack), from 2^`many` times the text's (8).
+   Below 0 it is ON to the run's end (cfmBegin): so a text is read 8 times more before, whatever its depth, and in proportion after.
+   ON costs the straight path nothing, since the nesting limit's budget stands for it: `bias` is moved from the budget to the room, so every
+   counted call finds the budget spent and takes its slow path (cfmCall), where the lookup is. The levels left are the two together, as ever.
+
+   A call's record is a site's (its key: `sites` + the rule, the form and the binding power) with two cells more: where it ended, and what the target
+   notes of it (callKeep: whether it matched, and what an operator rule leaves for its caller: the capped flag and the target form), the node beside them. What the
+   outcome is a function of is what a failure's is (above), and what it leaves is put back: the position, the node, those two, the demands, how far it
+   came. Not the closed tail (its reader stands behind an operand's start, which sets it) nor the commit flag (each arm that sets it puts it back). The
+   extent, a document's matter, is gathered over the call and not told apart: no document keeps calls.
+
+   The levels exactly: ON, cfmLow is the least levels left since the innermost kept call began, so a call used what was left less that, and what
+   a site used is at most as much. Below 0: not known, for an attempt begun before (as all it holds count from there), so
+   its outcome is not kept. (0 is a call that used them all: kept, or a nest as deep as the limit would double.) A failure kept before counts as many levels as the budget had left at its end: at least what it used, so it answers less often, never wrongly.
+
+   A match that read no counted call is not kept: it is cheaper to read again. (Not one of few tokens: `- - - - a` can be read to its end and come out as `-`.) The store drops all it holds when it is full, as it does with failures alone. */
+declare let toks: toks;
+declare let bud: int;
+declare let room: int;
+/* 0: may begin; 1: on; 2: never (a parse that records rows, or recovers). */
+declare let cfmOn: int;
+declare let cfmGone: int;
+declare let cfmLow: int;
+/* The record cfmHit found, or cfmNo made (-1: none). */
+declare let cfmR: int;
+/* Each target's: the slow path of the nesting limit; call k run; its node kept as record r's, and what else it left as an int, bit 0: `ok`;
+   both put back, returning `ok`; every node dropped. */
+// @method
+export declare function deep(w: int): bool;
+// @method
+export declare function callRun(k: int): bool;
+// @method
+export declare function callKeep(r: int, ok: bool): int;
+// @method
+export declare function callTake(r: int, f: int): bool;
+// @method
+export declare function callDrop(): void;
+
+/* A parse whose calls may be kept begins (after cfmOpen). */
+// @method
+export function cfmMay(): void {
+  cfmOn = 0;
+  cfmGone = toks.length << $.many;
+}
+
+/* An attempt that may have read a counted call ends, and the parse goes back to sp. */
+// @inline @method
+export function wentBack(sp: idx): void {
+  cfmGone = cfmGone - (pos - sp);
+  if (cfmGone < 0) cfmBegin();
+}
+
+// @rare @method
+export function cfmBegin(): void {
+  cfmGone = 1073741824;
+  if (cfmOn !== 0) return;
+  cfmOn = 1;
+  cfmLow = -1;
+  bud = bud - $.bias;
+  room = room + $.bias;
+}
+
+/* The slow path's first question: whether it is only that calls are kept. (What the call then takes is counted in cfmKept.) */
+// @method
+export function cfmDeep(): bool {
+  return cfmOn === 1 && cfmLeft() >= 0;
+}
+
+/* The levels the attempt that ends used, -1: not known, or past the limit; and b levels used. */
+// @method
+export function cfmUsed(): int {
+  if (cfmOn !== 1) return bud;
+  if (cfmLow < 0) return -1;
+  return cfmLeft() - cfmLow;
+}
+// @method
+export function cfmUse(b: int): void {
+  if ($.mixed) {
+    if (cfmOn !== 1) {
+      cfmTake(b);
+      return;
+    }
+  }
+  let l: int = cfmLeft() - b;
+  if (l < cfmLow) cfmLow = l;
+}
+
+/* A counted call that finds the budget spent: whether it matched. */
+// @rare @method
+export function cfmCall(k: int): bool {
+  if (!deep(1)) return false;
+  let ok: bool = cfmKept(k);
+  bud = bud + 1;
+  return ok;
+}
+
+// @method
+export function cfmKept(k: int): bool {
+  if (cfmOn !== 1) return callRun(k);
+  let s: int = pos;
+  if ($.tell) {
+    if (s < cfmHi && cfmHit($.sites + k)) {
+      pos = cfmRGet(cfmR, $.ends);
+      return callTake(cfmR, cfmRGet(cfmR, $.flags));
+    }
+  } else {
+    if (s < cfmHi && cfmHitCall($.sites + k)) {
+      pos = cfmRGet(cfmR, $.ends);
+      return callTake(cfmR, cfmRGet(cfmR, $.flags));
+    }
+  }
+  let m: int = 0;
+  if ($.log) m = lgLen();
+  let low: int = cfmLow;
+  cfmLow = cfmLeft();
+  if ($.reach) reachIn();
+  let ok: bool = callRun(k);
+  if ($.reach) cfmReach = reachOut();
+  cfmR = -1;
+  if (!ok || cfmLow < cfmLeft()) {
+    if ($.look) {
+      cfmNo($.sites + k, s, m);
+    } else {
+      cfmNoCall($.sites + k, s, m);
+    }
+  }
+  if (cfmR >= 0) {
+    cfmRPut(cfmR, $.ends, pos);
+    let f: int = callKeep(cfmR, ok);
+    cfmRPut(cfmR, $.flags, f);
+  }
+  if (low < cfmLow) cfmLow = low;
+  return ok;
+}
 
 /* A parse run over a text begins (before its first site; every target opens it where a parse sets the
    token list): what the last run kept is dropped. A re-lex under a demand is the same run: the log is in the key. */
 // @method
 export function cfmOpen(): void {
   cfmDrop();
-  cfmFar = 0;
-  cfmSeen = 0;
+  if ($.look) {
+    cfmFar = 0;
+    cfmSeen = 0;
+  }
   if ($.start) cfmStart = 0;
   if ($.rebind) cfmOff = 0;
+  if ($.calls) cfmOn = 2;
 }
 
 /* Every record dropped. */
@@ -177,6 +319,7 @@ export function cfmDrop(): void {
   }
   cfmHi = 0;
   cfmN = 0;
+  if ($.calls) callDrop();
   if ($.log) {
     cfmLn = 0;
     cfmLs = 0;
@@ -192,9 +335,7 @@ export function cfmIn(k: int): int {
   if (pos < cfmHi) {
     if (cfmHit(k)) return -1;
   }
-  if ($.reach) {
-    if (looking > 0) reachIn();
-  }
+  if ($.reach) reachIn();
   let ml: int = maxLook;
   maxLook = 0;
   return ml;
@@ -226,10 +367,17 @@ export function cfmHit(k: int): bool {
         }
       }
       if (same) {
-        cfmTake(cfmRGet(r, 6));
-        let e: int = cfmRGet(r, 3);
-        if (e > maxLook) maxLook = e;
-        peekEnd = cfmRGet(r, 4);
+        if ($.calls) {
+          cfmUse(cfmRGet(r, 6));
+          cfmR = r;
+        } else {
+          cfmTake(cfmRGet(r, 6));
+        }
+        if ($.look) {
+          let e: int = cfmRGet(r, 3);
+          if (e > maxLook) maxLook = e;
+          peekEnd = cfmRGet(r, 4);
+        }
         if ($.reach) {
           let f: int = cfmRGet(r, $.cell);
           if (f > far) far = f;
@@ -242,13 +390,31 @@ export function cfmHit(k: int): bool {
   return false;
 }
 
+/* The same for a call where the grammar has no site (`tell`: and no word, log or register either, so that the start, the call and the levels say all). */
+// @method
+export function cfmHitCall(k: int): bool {
+  let s: int = pos;
+  let r: int = cfmBGet(s);
+  while (r >= 0) {
+    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 6) <= cfmLeft()) {
+      cfmUse(cfmRGet(r, 6));
+      cfmR = r;
+      if ($.reach) {
+        let f: int = cfmRGet(r, $.cell);
+        if (f > far) far = f;
+      }
+      return true;
+    }
+    r = cfmRGet(r, 5);
+  }
+  return false;
+}
+
 /* Site k's attempt, started at token s with the log m entries long and maxLook ml (cfmIn), ended: `ok`,
    its outcome. A failure is offered to the store (cfmFail). Either way ml is folded back. */
 // @inline @method
 export function cfmEnd(k: int, s: int, m: int, ml: int, ok: bool): bool {
-  if ($.reach) {
-    if (looking > 0) cfmReach = reachOut();
-  }
+  if ($.reach) cfmReach = reachOut();
   if (!ok) cfmFail(k, s, m);
   if ($.hold) {
     if (lgNow() > m) {
@@ -288,9 +454,7 @@ export function cfmRetry(m: int): bool {
    met it kept would skip the arm and try the others. */
 // @inline @method
 export function cfmEndCut(k: int, s: int, m: int, ml: int, ok: bool): bool {
-  if ($.reach) {
-    if (looking > 0) cfmReach = reachOut();
-  }
+  if ($.reach) cfmReach = reachOut();
   if (!ok) {
     if (cutHit) {
       if (pos > cfmFar) cfmFar = pos;
@@ -346,6 +510,7 @@ export function cfmNo(k: int, s: int, m: int): void {
     if (cfmFull(n)) return;
   }
   let r: int = cfmNew(s);
+  if ($.calls) cfmR = r;
   cfmRPut(r, 1, k);
   cfmRPut(r, 2, cfmCtx());
   cfmRPut(r, 3, e);
@@ -358,11 +523,40 @@ export function cfmNo(k: int, s: int, m: int): void {
     cfmRPut(r, 8, z);
   }
   if ($.mk) cfmRPut(r, 9, cfmMk());
-  if ($.reach) {
-    let f: int = 0;
-    if (looking > 0) f = cfmReach;
-    cfmRPut(r, $.cell, f);
+  if ($.reach) cfmRPut(r, $.cell, cfmReach);
+  if (s >= cfmHi) cfmHi = s + 1;
+}
+
+/* The same of a call where the grammar has no site: no extent, and the word and the log only where the parse has them. */
+// @method
+export function cfmNoCall(k: int, s: int, m: int): void {
+  if (cfmLow < 0) return;
+  if ($.rebind) {
+    if (cfmOff > 0) return;
   }
+  if ($.log) {
+    let n: int = 1 + m + lgLen();
+    if (cfmFull(n)) {
+      cfmDrop();
+      if (cfmFull(n)) return;
+    }
+  } else {
+    /* (cfmFull(1); m is 0) */
+    if (cfmN + m === 4096) cfmDrop();
+  }
+  let r: int = cfmNew(s);
+  cfmR = r;
+  cfmRPut(r, 1, k);
+  if ($.word) cfmRPut(r, 2, cfmCtx());
+  cfmRPut(r, 6, cfmLeft() - cfmLow);
+  if ($.log) {
+    let a: int = cfmLog(m, true);
+    let z: int = cfmLog(lgLen(), true);
+    cfmRPut(r, 7, a);
+    cfmRPut(r, 8, z);
+  }
+  if ($.mk) cfmRPut(r, 9, cfmMk());
+  if ($.reach) cfmRPut(r, $.cell, cfmReach);
   if (s >= cfmHi) cfmHi = s + 1;
 }
 

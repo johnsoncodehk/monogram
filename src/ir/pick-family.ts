@@ -21,7 +21,7 @@ export const PICK_QUANT = 4;
 export const deepQuant = (ir: ParserIR): number => (ir.memo?.length ? PICK_QUANT : DEPTH_QUANT);
 
 export function emitPickFamily(L: Lowering, ir: ParserIR): string {
-  const G = { ctx: inKey(ir, 'picks', 'word'), bits: pickBits(ir), quant: PICK_QUANT, reach: keepsReach(ir), cell: keyCells(ir) };
-  const fns: Fn[] = [PK.mmGet(), PK.mmPut(), PK.mmCtx(), PK.pickHit(G), PK.pickLend(G), PK.pickKeep(G), ...(G.reach ? [PK.reachIn(), PK.reachOut()] : [])];
+  const G = { ctx: inKey(ir, 'picks', 'word'), bits: pickBits(ir), quant: PICK_QUANT, reach: keepsReach(ir), cell: keyCells(ir), calls: ir.calls !== undefined };
+  const fns: Fn[] = [PK.mmGet(), PK.mmPut(), PK.mmCtx(), PK.pickHit(G), PK.pickLend(G), PK.pickKeep(G), ...(G.reach ? [PK.reachIn(), PK.reachOut()] : []), ...(G.calls ? [PK.cfmBud(), PK.cfmUse()] : [])];
   return printFns(L, fns, [], [], [], undefined, false, PK.ENGINE_FIELDS);
 }

@@ -15,6 +15,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { checkTree, defineChecks, type ChecksSpec, type Diagnostic } from '../src/checks.ts';
 import { evaluateShape, ShapeSpecError } from '../src/shape/shape2-eval.ts';
+import { uncountedCycles } from './counted-cycles.ts';
 import { emitParser, goTarget, rustTarget, tsTarget } from '../src/emit.ts';
 import { slashFormsOf } from '../src/grammar/grammar-analysis.ts';
 import { isInputError } from './input-error.ts';
@@ -133,6 +134,9 @@ async function natively(data: Spec, who: string[]): Promise<Loaded> {
   const g = build(data), options = { recovery: true, ...(data.entries ? { entries: data.entries } : {}) }, accepted = (s: string): boolean => s[0] === '{';
   let texts: string[];
   try { texts = [tsTarget, goTarget, rustTarget].map((t) => emitParser(g, t, options)); whole(texts[0]!); } catch (e) { if (!isRefusal(e)) throw e; return { readings: [], accepted, left: `the generator refuses the grammar: ${(e as Error).message.split('\n')[0]}` }; }
+  // (a cycle of rule calls past the calls counted for the nesting limit: a nest is read again at every level, with every tree right)
+  const { cycles } = uncountedCycles(texts[0]!);
+  if (cycles.length) throw new Error(`a fault of the generator: a cycle of rule calls that no counted call is on: ${cycles[0]}`);
   const lib = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(texts[0]!, { mode: 'transform' })).toString('base64')}`) as TsLib;
   // (a case's files go with the next one's: some megabytes each)
   builds ||= scratchDir('random-native'); if (built++) rmSync(join(builds, String(built - 1)), { recursive: true, force: true });

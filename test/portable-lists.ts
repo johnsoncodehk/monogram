@@ -3,6 +3,7 @@
 // and, when it accepts, the oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, and the recovery emission's default prefix.
+import { uncount, uncountedCycles } from './counted-cycles.ts';
 import { spawnSync } from 'node:child_process';
 import { SLASH_CONFLICT } from '../src/grammar/grammar-analysis.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
@@ -224,6 +225,13 @@ for (const { c, dir, runners, oracleOut, emitted } of await prepareAll()) {
     if (e.label === 'go') for (const [mode, src] of [['default', e.def()], ['recovery', e.rec]] as const) {
       const dead = goUncalled(src);
       if (dead.length) { gate.failures++; console.log(`  ${c.grammar}/go ${mode}: ${dead.length} function(s) nothing calls: ${dead.join(' ')}`); }
+    }
+    // A cycle of rule calls past the calls counted for the nesting limit: no nesting may go round one (test/counted-cycles.ts). The check is
+    // tried on the same parser with one call not counted.
+    if (e.label === 'typescript') {
+      const ts = e.def(), { cycles, counted } = uncountedCycles(ts);
+      if (cycles.length) { gate.failures++; console.log(`  ${c.grammar}: ${cycles.length} cycle(s) of rule calls that no counted call is on: ${cycles[0]}`); }
+      if (counted > 0 && ![0, 1, 2, 3].some((n) => uncountedCycles(uncount(ts, n)).cycles.length > 0)) { gate.failures++; console.log(`  ${c.grammar}: a call left uncounted is not found by the check for cycles`); }
     }
     if (hasInOrder(e.rec.replace(RESERVED_NAMES, ''), e.def())) continue;
     gate.failures++;

@@ -26,7 +26,7 @@ export type Answers = {
   inside: { [I in Inside]: Held };
 };
 /** The stores whose things the planner marks one by one (keep), and those that keep any rule of the plan. */
-export type Marked = 'rows' | 'entry' | 'failmemo' | 'start' | 'rebind' | 'picks';
+export type Marked = 'rows' | 'entry' | 'failmemo' | 'calls' | 'start' | 'rebind' | 'picks';
 const ANY_RULE = ['tree', 'native', 'outcomes'] as const;
 export type Store = Marked | (typeof ANY_RULE)[number];
 
@@ -91,6 +91,14 @@ export const KEPT: Record<Store, Answers> = {
       ...PARSE, levels: { key: always }, demands: { key: (ir) => ir.slash !== undefined },
       word: { key: (ir) => hasCtxSteps(ir), more: 'card envtpl freetext stage templatejs unilits (the TypeScript target compares it in every grammar)' },
       name: { key: (ir) => ir.container !== null, more: 'javascriptreact typescriptreact tagtokdialect' },
+    },
+  },
+  // What the counted calls came to (kept-calls.ts), in the failure memo's store: a match with its node, or a failure.
+  calls: {
+    at: 'candmemo.algo.ts cfmKept', inside: RUN,
+    before: {
+      ...PARSE, power: { key: always }, levels: { key: always }, demands: { key: (ir) => ir.slash !== undefined },
+      word: { key: (ir) => hasCtxSteps(ir), more: 'the TypeScript target compares it in every grammar' }, name: { key: (ir) => ir.container !== null },
     },
   },
   // The failure of a start two leds share: the second is not tried. (Asked right after the first, which put the word, the register and the levels back.)
