@@ -41,6 +41,7 @@ import { type TextUnits, unitLen } from '../src/grammar/text-units.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { tokenPatternToRegex } from '../src/grammar/token-pattern.ts';
 import { scratchDir } from './scratch.ts';
+import type { TokenPattern } from '../src/grammar/types.ts';
 import { tokenEdgeTexts } from './token-edges.ts';
 
 let failures = 0;
@@ -713,6 +714,57 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     }
   }
   console.log(`  every portable grammar: ${proved} scans unchanged by any text at or after their read bound (${unbounded} failed attempts no relex check needs: last in their arms)`);
+}
+
+// The automaton those routines are printed from (readWalk), on random patterns: the constructs one after the other no grammar here has
+// (a look-ahead inside a counted repeat before a lazy one). A look-ahead's own reads left out is found 394 times in 1,000 patterns.
+{
+  const { readWalk } = await import('../src/grammar/lex-match-plan.ts');
+  const { tokenPatternToRegex } = await import('../src/grammar/token-pattern.ts');
+  let seed = 1, asked = 0, bad = 0;
+  const n = (k: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % k; };
+  const ch = (): string => ['a', 'b', '"', '\\', '\n', ' ', '\r', 'é', '°'][n(9)]!, many = <T>(k: number, f: () => T): T[] => Array.from({ length: k }, f);
+  const cls = (): TokenPattern => ({ type: 'charClass', negate: n(2) === 0, items: many(1 + n(4), () => (n(10) === 0 ? { type: 'range', from: 'a', to: 'z' } : { type: 'char', value: ch() })) });
+  const pat = (d: number): TokenPattern => {
+    switch (d <= 0 ? n(3) : n(11)) {
+      case 0: return ch();
+      case 1: return cls();
+      case 2: return n(5) === 0 ? { type: 'anyChar' } : ch() + ch();
+      case 3: case 4: case 5: return { type: 'seq', items: many(2 + n(3), () => pat(d - 1)) };
+      case 6: return { type: 'alt', items: many(2 + n(2), () => pat(d - 1)) };
+      case 7: case 8: { const min = n(3) >> 1, q = pat(d - 1); return { type: 'repeat', body: typeof q !== 'string' && ['repeat', 'anchor', 'lookahead', 'lookbehind'].includes(q.type) ? cls() : q, min, max: n(5) < 3 ? undefined : min + 1 + n(2), greedy: n(7) > 0 }; }
+      case 9: return { type: 'lookahead', body: pat(d - 1), negate: n(2) === 0 };
+      default: return n(2) === 0 ? { type: 'anchor', kind: 'end' } : { type: 'lookbehind', body: cls(), negate: n(2) === 0 };
+    }
+  };
+  // Where the reads from p end; `units`: how many units a character beyond ASCII is.
+  const end = (w: NonNullable<ReturnType<typeof readWalk>>, s: string, p: number, units: number): number => {
+    for (let q = p, st = 0; ; q++) {
+      const c = s.charCodeAt(q);
+      for (let k = c > 127 ? units : 1; k > 0; k--) {
+        const e = w.rows[st]!.find((r) => (c < 128 ? r.set.some(([a, b]) => c >= a && c <= b) : r.wide));
+        if (q >= s.length || e === undefined) return q + 1;
+        st = e.to;
+      }
+    }
+  };
+  for (let i = 0; i < 400; i++) {
+    const p = pat(3), start = readWalk(p, 'start'), over = readWalk(p, 'end'), re = new RegExp(tokenPatternToRegex(p), 'y');
+    const match = (s: string): number => { re.lastIndex = 1; const m = re.exec(s); return m === null ? -1 : 1 + m[0].length; };
+    for (let j = 0; j < 20; j++) {
+      const s = many(2 + n(9), ch).join(''), e = match(s);
+      for (const units of [1, 2]) for (const b of [start && end(start, s, 1, units), e > 1 && over && Math.max(e + 1, end(over, s, e, units))]) {
+        if (!b || b > s.length) continue;
+        for (let k = 0; k < 4; k++) {
+          const alt = s.slice(0, b) + many(n(5), ch).join('');
+          asked++;
+          if (match(alt) !== e && bad++ < 3) fail(`readWalk: ${JSON.stringify(p)} on ${JSON.stringify(s)} ends at ${e}, on ${JSON.stringify(alt)} at ${match(alt)}: its reads were bounded by ${b}`);
+        }
+      }
+    }
+  }
+  if (asked < 20000) fail(`readWalk: only ${asked} random texts asked`);
+  console.log(`  ${asked} random texts changed behind what a random pattern's attempt read: the match is the same`);
 }
 
 // ── 11. the relex / scanMeta family has ONE source too, src/ir/relex-family.ts (formerly relex-family) ──

@@ -196,7 +196,12 @@ const readsAny = (p: TokenPattern): boolean => {
 // (an attempt reads both), and what follows a zero-width test that fails at c is not tried.
 function waysAfter(p: TokenPattern, c: number): Way[] {
   if (typeof p === 'string') { const f = p.codePointAt(0); return f === c ? [{ p: p.slice(c > 0xffff ? 2 : 1), look: false }] : []; }
-  const then = (w: Way, rest: TokenPattern[]): Way => (w.look ? w : { p: simplify({ type: 'seq', items: [w.p, ...rest] }), look: false });
+  // (the pattern was simplified as a whole: what is left of it needs only its parts put in one row)
+  const then = (w: Way, rest: TokenPattern[]): Way => {
+    if (w.look) return w;
+    const items = [w.p, ...rest].flatMap((i) => (typeof i !== 'string' && i.type === 'seq' ? i.items : i === '' ? [] : [i]));
+    return { p: items.length === 0 ? '' : items.length === 1 ? items[0]! : { type: 'seq', items }, look: false };
+  };
   switch (p.type) {
     case 'anyChar': case 'charClass': return subset(one(c), info(p).first) ? [{ p: '', look: false }] : [];
     case 'anchor': case 'lookbehind': case 'never': return [];
@@ -219,7 +224,8 @@ function waysAfter(p: TokenPattern, c: number): Way[] {
  *  from the end of a match (`from` 'end': the attempts that decided the match ends there). Every path of the pattern is
  *  followed at once, so no attempt, whatever a matcher backs up out of, reads past the first unit the walk does not go on
  *  after. Null when the walk has more than WALK_STATES states: `examinedUnits` bounds the reads then. */
-export function readWalk(p: TokenPattern, from: 'start' | 'end'): ReadWalk | null {
+export function readWalk(pattern: TokenPattern, from: 'start' | 'end'): ReadWalk | null {
+  const p = simplify(pattern);
   // One character for each run of characters no part of p tells apart.
   const cuts = new Set<number>([0, 128]);
   const cut = (a: string, b = a): void => { cuts.add(a.codePointAt(0)!); cuts.add(b.codePointAt(0)! + 1); };
@@ -236,8 +242,17 @@ export function readWalk(p: TokenPattern, from: 'start' | 'end'): ReadWalk | nul
   const all = [...cuts].filter((c) => c <= TOP).sort((a, b) => a - b), ascii = all.filter((c) => c < 128), beyond = all.filter((c) => c >= 128);
   // Each way once, by number, with the ways after it at each cell; a state is its ways' numbers in order.
   const ways: Way[] = [], known = new Map<string, number>(), afters: (number[] | undefined)[][] = [];
+  // (a part is written out once: the ways share the pattern's parts)
+  const written = new WeakMap<object, string>();
+  const write = (q: TokenPattern): string => {
+    if (typeof q === 'string') return JSON.stringify(q);
+    if (q.type === 'seq') return q.items.map(write).join();
+    let t = written.get(q);
+    if (t === undefined) written.set(q, t = JSON.stringify(q));
+    return t;
+  };
   const num = (w: Way): number => {
-    const k = (w.look ? '>' : '') + JSON.stringify(w.p);
+    const k = (w.look ? '>' : '') + write(w.p);
     let i = known.get(k);
     if (i === undefined) { i = ways.length; known.set(k, i); ways.push(w); afters.push([]); }
     return i;
