@@ -8,6 +8,8 @@
 //     (align().streamEq), and its tree, diagnostics and strict error ≡ a fresh parseTotal's;
 //   - the strict document (createDoc, validate): its relexed stream and tree ≡ a fresh parse's
 //     (align().streamEq / treeEq), and its root ≡ a fresh parse's (null where that rejects);
+//   - (the session's first text and its last) a NEW total document of the text ≡ a fresh parseTotal's, and its tokens the edited
+//     document's: a document parses a broken text in forms of its own (they keep rows), and so can differ with no edit made;
 //   - the documents of the CHECKED parser (EmitOptions.recovery 'verify': it lexes and parses again what a run keeps, and throws where the two
 //     differ) throw nothing and have a tree where a fresh parse has: what is kept may be wrong before any tree is. They are documents
 //     of their own beside the others, for a check that lexes again could put right what the emission without it has wrong.
@@ -103,6 +105,11 @@ function movedBack(): number {
   if (f === undefined) return 0;
   return f.bd === 0 && f.td === 0 ? moves.length >> 1 : moves.filter((m) => m.bd === -f.bd && m.td === -f.td).length;
 }
+/** Where a total document of text differs from a fresh parseTotal ('' nowhere). */
+function newDiffers(lib: TsLib, text: string, d: ReturnType<TsLib['createTotalDoc']>): string {
+  const t = lib.parseTotal(text, lib.cstBuilder);
+  return !same(t.root, d.root()) ? 'new total tree' : !same(t.errors, d.errors()) ? 'new total errors' : !same(t.strict, d.strict()) ? 'new total strict' : '';
+}
 class Docs {
   text: string;
   private d: ReturnType<TsLib['createTotalDoc']> | null;
@@ -120,11 +127,13 @@ class Docs {
   private cd: ReturnType<TsLib['createTotalDoc']> | null;
   private lib: TsLib;
   private call: { start: number; end: number; text: string }[] = [];
+  private first: string;   // what the first text's document has wrong (newDiffers), said at the first edit
   constructor(lib: TsLib, t0: string) {
     this.lib = lib;
     this.text = t0;
     // a grammar that declares target contexts emits no total document: its strict document alone
     this.d = typeof lib.createTotalDoc === 'function' ? lib.createTotalDoc(t0, { validate: true }) : null;
+    this.first = this.d ? newDiffers(lib, t0, this.d) : '';
     this.s = lib.createDoc(t0, { validate: true }) as unknown as StrictDoc;
     this.q = lib.createDoc(t0) as unknown as StrictDoc;
     const checked = CHECKED.get(lib);
@@ -139,8 +148,8 @@ class Docs {
     const call = this.call;
     this.call = [];
     const f = fresh !== undefined ? fresh : freshOf(this.lib, this.text);
-    let why = '', reused = 0, totalReused = 0, back = 0;
-    if (this.d) try {
+    let why = this.first, reused = 0, totalReused = 0, back = 0;
+    if (!why && this.d) try {
       this.d.edit(call);
       const t = this.lib.parseTotal(this.text, this.lib.cstBuilder), a = this.d.align();
       totalReused = a?.reused ?? 0;
@@ -148,6 +157,7 @@ class Docs {
       else if (!same(t.root, this.d.root())) why = 'total tree';
       else if (!same(t.errors, this.d.errors())) why = 'total errors';
       else if (!same(t.strict, this.d.strict())) why = 'total strict';
+      else if (last) { const n = this.lib.createTotalDoc(this.text); why = newDiffers(this.lib, this.text, n) || (same(n.tokens(), this.d.tokens()) ? '' : 'total tokens'); }
     } catch (e) { why = `total THROW ${String(e).slice(0, 300)}`; }
     if (!why) try {
       moves.length = 0;

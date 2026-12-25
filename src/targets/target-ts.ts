@@ -1087,6 +1087,10 @@ let STRICT_PART = false;
 let HOLD = false;
 // The function of the entry repetition's body in its recording form (the entry group's site calls it; so does enIter).
 let ENTRY_ITER = '';
+// The statements of the same iteration as enIter runs it, where they are others (StepLowering.iter, alone).
+let ENTRY_ALONE = '';
+// The rules that can read a slash (slashReaders).
+let SLASH_RULES: ReadonlySet<string> = new Set();
 let ENTRY_RULE = '';
 let SITE_PRATT = new Set<string>();
 // A call of an operator rule from a recording form: what stands below it records in an edit's parse only. (At a document's opening those rows cost
@@ -1125,7 +1129,11 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   if (entry) {
     // (with nested sites the iteration's own calls are the recording forms: its rows hold theirs)
     const W = tsSteps(ids, FLAT_SITES ? 'w' : 's');
-    return { ...W, inner: () => W, iter: (body, gid) => `_site(${ENTRY_ITER = /^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid}${FLAT_SITES ? '' : ', true'})` };
+    return { ...W, inner: () => W, iter: (body, gid, alone) => {
+      const f = ENTRY_ITER = /^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`);
+      if (alone !== body) ENTRY_ALONE = `const lm = _lg.length; return ${alone};`;
+      return `_site(${f}, ${gid}${FLAT_SITES ? '' : ', true'})`;
+    }, ...(HOLD ? { undone: (name, call) => (SLASH_RULES.has(name) ? `(${call} || lgBack(lm))` : call) } : {}) };
   }
   // Recording ('s') is the building form 'w' in everything but what `rec` selects below.
   const rec = m0 === 's', m: 'w' | 'r' = rec ? 'w' : m0;
@@ -3244,7 +3252,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     TOTAL = recovery;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI; HOLD = REC_ROWS && ir.slash !== undefined; STAY = REC_ROWS && shared.relexStays(ir); STRICT_PART = ir.slash !== undefined || shared.hasCut(ir);
-    ENTRY_ITER = '';
+    ENTRY_ITER = ENTRY_ALONE = ''; SLASH_RULES = slashReaders(ir)?.rules ?? new Set();
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared }; SITE_PRATT = new Set(ir.rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
@@ -3443,7 +3451,8 @@ function enTplEsc(): number {
 }
 function enPickOut(): void { _pkDepth--; }
 ` : ''}function enSh(): number { return _n; }
-${REC_ROWS ? `${iterFn === '' ? '' : `function enIterSite(): boolean { return _site(${iterFn}, ${ENTRY_GID}, false); }
+${REC_ROWS ? `${iterFn === '' ? '' : `${ENTRY_ALONE === '' ? '' : `function enIterAlone(): boolean { ${ENTRY_ALONE} }
+`}function enIterSite(): boolean { return _site(${ENTRY_ALONE === '' ? iterFn : 'enIterAlone'}, ${ENTRY_GID}, false); }
 `}function enRun(r: number, set: number, lim: number): void {
   if (!_rec || _ob === null || _rb !== 0 || pos >= ${T.n()}) return;
   const rid0 = _RECRID[r];

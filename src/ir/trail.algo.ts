@@ -497,6 +497,13 @@ export function wonOf(b: bool, best: idx, t: int): bool {
   return false;
 }
 
+/* An alternative that failed, begun at mark t, with no candidate frame around it: its demands undone; false. */
+// @rare @method
+export function lgBack(t: int): bool {
+  if (lgLen() > t) undo(t);
+  return false;
+}
+
 /* The end of a candidate of mark t that was not taken: its demands undone. The caller puts the position back after. */
 // @inline @method
 export function ended(t: int): void {
