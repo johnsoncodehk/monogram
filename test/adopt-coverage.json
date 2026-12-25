@@ -34,6 +34,11 @@
   "go": 978,
   "rust": 978
  },
+ "javascriptreact": {
+  "typescript": 348,
+  "go": 348,
+  "rust": 348
+ },
  "nestedprogram": {
   "typescript": 2,
   "go": 2,

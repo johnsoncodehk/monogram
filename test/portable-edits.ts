@@ -932,6 +932,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...WRAPPED_SCENARIOS,
     ...REFUSED_PIECE_ROWS.typescript!,
   ],
+  javascriptreact: WRAPPED_SCENARIOS,
   typescriptreact: [
     ...NEST_SCENARIOS,
     ...WRAPPED_SCENARIOS,
